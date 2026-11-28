@@ -2,6 +2,13 @@
 
 <p align="center"><b>The last code intelligence tool your agents will need.</b></p>
 
+<p align="center">
+  <a href="https://github.com/GaijinEntertainment/kartta/actions/workflows/ci.yml"><img src="https://github.com/GaijinEntertainment/kartta/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://crates.io/crates/kartta-mcp"><img src="https://img.shields.io/crates/v/kartta-mcp.svg" alt="crates.io"></a>
+  <a href="https://www.npmjs.com/package/@gaijin/kartta"><img src="https://img.shields.io/npm/v/@gaijin/kartta.svg" alt="npm"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue.svg" alt="MIT licence"></a>
+</p>
+
 Agents read text well and navigate code badly. Text is all they get: to learn who calls a function, an agent searches
 for its name, reads every file that matches, and tells the calls from the comments, the strings and the namesakes by
 itself. That is inefficient, to say the least: the agent pays with a context full of source for an answer a code graph
@@ -22,6 +29,109 @@ kartta answers LLM agents first, through an MCP server, and serves Rust, Go, Nod
 Its languages are Go, C and C++, TypeScript, TSX, JavaScript, Rust, Python, PHP, Ruby, Lua, Bash, Puppet, daslang,
 Quirrel, BLK and DSHL. TypeScript, TSX and JavaScript share one graph, every other language has its own, and no answer
 follows a call from one graph into another, such as a call through FFI.
+
+## Quick start
+
+```sh
+cargo install --locked kartta-mcp
+claude mcp add --scope user kartta -- kartta-mcp
+```
+
+Then ask the agent a question about the repository: it builds the index of a root the server does not hold yet. Other
+clients, the library and the bindings are under [Install](#install).
+
+## What an agent gets
+
+The MCP server gives an agent 19 tools. Each one answers a question the agent would otherwise answer by reading files:
+
+| The agent asks | Tool |
+| --- | --- |
+| Where is this defined? | `find_symbols` |
+| What does this file define? | `file_outline` |
+| Show me the source of these three functions. | `read_definitions` |
+| Who calls this, and who calls them? | `find_callers` |
+| What does this call? | `find_callees` |
+| Does this reach that through calls, and by which chain? | `find_call_path` |
+| Where is this type, field or constant used? | `find_references` |
+| What implements this interface or extends this class? | `find_implementations` |
+| Which files import or include this file? | `find_importers` |
+| What does an edit of these lines reach? | `impact_of_edit` |
+| What does this whole diff reach? | `impact_of_change` |
+| What does nothing call? | `find_unused` |
+| Which file has a name like this? | `find_files` |
+| Which files match this glob? | `glob_files` |
+| What is in this directory? | `list_dir` |
+| Which lines match this regular expression? | `grep` |
+
+`index_root` builds the index of a repository, `index_stats` shows what it holds, and `refresh` reads again what
+changed where the operating system reports no changes.
+
+- **Questions go by name.** The agent names a symbol, bare or qualified, and needs no file, line or column to ask. A
+  name that nothing defines answers the closest names that exist.
+- **Answers are small.** A caller or a use is one record with its file and lines, so the agent reads a list of sites
+  and not the files around them.
+- **A weak answer is marked.** A call the graph bound through the module layout or by its name alone says so, and the
+  agent can ask for the certain ones only.
+- **The index follows the tree.** By default it takes in each edit as the operating system reports it, so an answer
+  describes the code as it is and not as it was when the session began. On Kubernetes, a caller in a new file was
+  listed 56 ms to 1.4 s after the write, over five writes.
+- **Structure and text come from one index.** The same server answers path search, globs and regular expressions, so
+  the agent needs no second tool for the lines a graph does not hold.
+- **Vendored code answers too.** A dependency committed to the tree is in the graph with the rest, and ranks after the
+  repository's own code.
+- **One server holds several repositories.** Every query names the root it asks about, and `index_stats` without a
+  root lists them all.
+
+## On real repositories
+
+Figures of the 0.1.0 server on Kubernetes at `ce9710e5` and Linux at `7cd8495c0`, on an Apple M5 Max at 8 threads:
+
+| | Kubernetes | Linux |
+| --- | --- | --- |
+| Files | 32,100 | 97,373 |
+| Symbols | 531,108 | 2,178,038 |
+| Calls | 1,218,816 | 4,597,846 |
+| First build | 3.5-4.2 s | 26.1-27.2 s |
+| Build over a warm cache | 1.4 s | 4.4-4.9 s |
+| Peak memory of the first build | 677 MB | 1,776 MB |
+| Resident memory of the idle server | 392 MB | 1,498 MB |
+
+Queries, each the median of three:
+
+- The uses of `PodSpec` in Kubernetes, counted at 3,387 in 615 files with the first 100 listed: 3.5 ms.
+- The call chain from `Kubelet.Run` to `Kubelet.SyncPod`, 6 hops: 0.8 ms.
+- What an edit of `pkg/kubelet/kubelet.go` reaches, 326 symbols: 235 ms.
+- The files that include `include/linux/sched.h`, 20,988: 1 ms.
+- The callers of `kfree` in Linux, two hops: 162-167 ms.
+- A `grep` of the whole Linux tree for `spin_lock_irqsave`, 15,892 lines in 3,439 files: 58 ms.
+
+## Beside a language server
+
+A language server is the more precise of the two: a compiler stands behind it, and it knows types, generics and
+overloads. kartta reads the source without building it, so its graph is an approximation, and it marks the answers it
+is less sure of. What kartta adds is breadth:
+
+- **One process for every language.** A language server answers one language. A repository of Go, shell, Python and C++
+  needs four of them, and kartta answers all four through the same tools from one index.
+- **Nothing to set up in the project.** kartta needs the files alone: no dependencies fetched, no compilation database,
+  no toolchain of the project's language.
+- **Languages without a server.** A language is a crate with any parser behind it, so a language nobody wrote a server
+  for can still have a graph.
+- **Questions an agent asks.** A language server answers about a position in an open file, as an editor needs. kartta
+  answers about a name, across the repository.
+
+The two work together: kartta for structure and search, a language server for the exact type under a position.
+
+## What kartta does not do
+
+- **Languages it does not ship:** Java, C#, Swift, Kotlin, Scala and Dart among them. A file of such a language is
+  still found by path and by `grep`.
+- **No framework awareness.** It follows no HTTP route to its handler, no dependency injection and no event emitter.
+- **No edge between languages,** such as a call through FFI.
+- **Calls it cannot bind yet:** a Go type that satisfies an interface without naming it, a Go call on a field of
+  function type, and a C or C++ call inside a body that a function-like macro heads.
+- **No edit, rename or semantic search tools.** kartta answers questions about code and changes none of it.
+- **The index lives in memory.** A new server builds it again over its cache, in the time the table above gives.
 
 ## Install
 
