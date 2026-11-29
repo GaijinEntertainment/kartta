@@ -54,7 +54,7 @@ const TREE: &[(&str, &str)] = &[
 /// Each edit a refresh must follow, and the paths a watcher would name for it.
 const EDITED: &[&str] = &[
     "src/util.cpp",
-    "src/later.h",
+    "src/Later.h",
     "src/gone.cpp",
     "src/old.cpp",
     "src/renamed.cpp",
@@ -93,7 +93,7 @@ fn edit(root: &Path) {
         "src/util.cpp",
         "#include \"util.h\"\n\nvoid util() {}\n\nvoid twice() {\n  util();\n}\n",
     );
-    write(root, "src/later.h", "void later();\n");
+    write(root, "src/Later.h", "void later();\n");
     fs::remove_file(root.join("src/gone.cpp")).expect("remove gone.cpp");
     fs::rename(root.join("src/old.cpp"), root.join("src/renamed.cpp")).expect("rename old.cpp");
     write(root, "src/util.h", "#include \"extra.h\"\n\nvoid util();\n");
@@ -147,7 +147,7 @@ fn answers(engine: &Engine) -> String {
     }
     for path in [
         "src/util.h",
-        "src/later.h",
+        "src/Later.h",
         "src/extra.h",
         "lib/lib.go",
         "lib/extra.go",
