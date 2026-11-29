@@ -1291,9 +1291,12 @@ impl Server {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Find definitions nothing in the repository calls or uses - clean-up candidates. It judges \
-                       functions, methods and macros by calls, and Go types, fields, variables and constants by uses. \
-                       Scope it with path_prefix: unscoped, a large tree takes seconds. It answers a <symbol/> per \
+        description = "Find definitions nothing in the repository calls or uses - clean-up candidates, as in \
+                       \"which functions of this crate or directory does nothing call?\". It judges functions, methods \
+                       and macros by calls, and Go types, fields, variables and constants by uses. Scope it with \
+                       path_prefix, the crate's or the directory's path, and call it with no lookup before it: a \
+                       path_prefix the index does not hold answers the nearest paths it holds. Unscoped, a large tree \
+                       takes seconds. It answers a <symbol/> per \
                        definition in path order, exported=true on one its language exports as public API, and counts \
                        in <unjudged/> what it did not judge and why. A listing is a candidate, not a proof: calls \
                        through function values or callbacks, callers outside the repository (services, scripts, a \
