@@ -14,7 +14,7 @@ use crate::graph::{
     is_referent, keep_first, listed, narrow,
 };
 use crate::implementations::Types;
-use crate::resolution::Miss;
+use crate::resolution::{Miss, Unbound};
 use crate::resolve::{Call, Cascade, UseMiss};
 use crate::stored::{Entry, Site, SymbolAt};
 use crate::strings::Str;
@@ -29,6 +29,8 @@ pub struct Limits {
     pub min_confidence: u8,
     /// How many symbols the walk reaches before it stops, the symbol it starts from included; 0 sets no cap.
     pub max_symbols: usize,
+    /// How many of the calls that bound no definition a walk over callees lists in [`Walk::unbound`]; 0 lists none.
+    pub unbound: usize,
 }
 
 impl Limits {
@@ -39,6 +41,7 @@ impl Limits {
             depth,
             min_confidence: 0,
             max_symbols: 0,
+            unbound: 0,
         }
     }
 
@@ -58,6 +61,12 @@ impl Limits {
             max_symbols,
             ..self
         }
+    }
+
+    /// These limits listing at most `unbound` of the calls a walk over callees counts in [`Walk::unresolved`].
+    #[must_use]
+    pub const fn with_unbound(self, unbound: usize) -> Self {
+        Self { unbound, ..self }
     }
 }
 
@@ -112,6 +121,9 @@ pub struct Walk<'g> {
     /// code outside it, and calls the cascade could not tell apart. A construction of a class outside the graph is one
     /// such call, whatever the language records for its constructor. A walk over callers counts none.
     pub unresolved: usize,
+    /// The first of the [`unresolved`](Self::unresolved) calls, in the order the walk expanded their callers and each
+    /// caller's calls by name before its local calls, at most the limits' [`unbound`](Limits::unbound).
+    pub unbound: Vec<Unbound<'g>>,
     /// The calls of the root's name that bound no definition because several definitions of the name may be meant and
     /// none is nearer, made as a call of the root can be made: through a receiver for a member, and for a free
     /// definition bare, or through a receiver where no member of the name is a call target. Any of them may call the
@@ -593,6 +605,8 @@ pub(crate) struct Calls<'g> {
     pub(crate) cascade: Cascade<'g>,
     wanted: Wanted,
     unresolved: usize,
+    unbound_limit: usize,
+    unbound: Vec<Unbound<'g>>,
     callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     called_names: HashSet<Str, FixedState>,
     uncertain: HashMap<Str, Uncertain, FixedState>,
@@ -741,6 +755,8 @@ impl<'g> Calls<'g> {
             cascade: Cascade::new(graph),
             wanted,
             unresolved: 0,
+            unbound_limit: 0,
+            unbound: Vec::new(),
             callers: HashMap::default(),
             called_names: HashSet::default(),
             uncertain: HashMap::default(),
@@ -1076,10 +1092,12 @@ impl<'g> Calls<'g> {
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
         for site in sites {
             let call = self.cascade.call(site);
-            let Ok((callee, confidence)) = self.cascade.resolve_call(&call) else {
-                self.unresolved +=
-                    usize::from(!self.cascade.constructs_outside_the_graph(site, &call));
-                continue;
+            let (callee, confidence) = match self.cascade.resolve_call(&call) {
+                Ok(bound) => bound,
+                Err(miss) => {
+                    self.count_unbound(site, &call, miss);
+                    continue;
+                }
             };
             let callable = self.cascade.canonical(callee);
             for twin in self.cascade.twins(&call, (callee, confidence)) {
@@ -1094,6 +1112,16 @@ impl<'g> Calls<'g> {
         let mut edges: Vec<Edge> = strongest.into_values().collect();
         self.sort(&mut edges);
         edges
+    }
+
+    fn count_unbound(&mut self, site: Site, call: &Call, miss: Miss) {
+        if self.cascade.constructs_outside_the_graph(site, call) {
+            return;
+        }
+        self.unresolved += 1;
+        if self.unbound.len() < self.unbound_limit {
+            self.unbound.push(Unbound::new(self.graph, call, miss));
+        }
     }
 
     fn walked_callees(&mut self, body: SymbolAt) -> Cow<'_, [Edge]> {
@@ -1165,6 +1193,7 @@ impl<'g> Calls<'g> {
     fn walk(&mut self, root: SymbolAt, limits: Limits, edges_of: EdgesOf<'g>) -> Walk<'g> {
         let graph = self.graph;
         let mut reached = Vec::new();
+        self.unbound_limit = limits.unbound;
         let left_out = self.reach(WalkState::new(root, limits), edges_of, |edge, depth| {
             reached.push(edge.reached(graph, depth));
         });
@@ -1180,6 +1209,7 @@ impl<'g> Calls<'g> {
             unexpanded: left_out.unexpanded,
             below_confidence: left_out.below_confidence + usize::from(dropped),
             unresolved: self.unresolved,
+            unbound: std::mem::take(&mut self.unbound),
             ambiguous: 0,
             file_scope: Vec::new(),
             self_call: self_call.filter(|_| !dropped).map(|edge| SelfCall {
