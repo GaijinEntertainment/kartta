@@ -20,6 +20,7 @@ pub(crate) enum Query {
     Contains,
     InDir,
     Named,
+    NamedIgnoringCase,
     IgnoringCase,
     Read,
 }
@@ -117,12 +118,13 @@ pub(crate) fn asked(query: Query, text: &str) -> u32 {
 }
 
 /// The keys of every question whose answer a file's appearing or vanishing at `path` can change.
-pub(crate) fn reached_by_presence(path: &str) -> [u32; 5] {
+pub(crate) fn reached_by_presence(path: &str) -> [u32; 6] {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     [
         asked(Query::Contains, path),
         asked(Query::InDir, dir),
         asked(Query::Named, name),
+        asked(Query::NamedIgnoringCase, &name.to_ascii_lowercase()),
         asked(Query::IgnoringCase, &path.to_ascii_lowercase()),
         asked(Query::Read, path),
     ]
@@ -208,7 +210,7 @@ impl FileTables {
             let path = paths.get(at);
             if self.by_name.is_some() {
                 named.push(HashedAt {
-                    hash: name_hash(path::base(path)),
+                    hash: folded_hash(path::base(path)),
                     position,
                 });
             }
@@ -338,7 +340,7 @@ impl<'i> IndexRepository<'i> {
 
     fn by_name(&self) -> &[HashedAt] {
         self.by_name
-            .get_or_init(|| hashed_files(self.index, |entry| name_hash(entry.name())).into())
+            .get_or_init(|| hashed_files(self.index, |entry| folded_hash(entry.name())).into())
     }
 }
 
@@ -375,10 +377,26 @@ impl Repository for IndexRepository<'_> {
         let mut paths = self.index.paths();
 
         self.answering(
-            hashed(self.by_name(), name_hash(&name))
+            hashed(self.by_name(), folded_hash(&name))
                 .iter()
                 .map(move |named| paths.get(named.position as usize).to_owned())
                 .filter(move |found| path::base(found) == name),
+        )
+    }
+
+    fn files_named_ignoring_case<'a>(
+        &'a self,
+        name: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        let name = name.to_ascii_lowercase();
+        self.ask(Query::NamedIgnoringCase, &name);
+        let mut paths = self.index.paths();
+
+        self.answering(
+            hashed(self.by_name(), folded_hash(&name))
+                .iter()
+                .map(move |named| paths.get(named.position as usize).to_owned())
+                .filter(move |found| path::base(found).eq_ignore_ascii_case(&name)),
         )
     }
 
@@ -461,15 +479,7 @@ fn hashed(table: &[HashedAt], hash: u32) -> &[HashedAt] {
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "the table keeps the low half of the hash, and a lookup confirms each name it selects"
-)]
-fn name_hash(name: &str) -> u32 {
-    FixedState::default().hash_one(name) as u32
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the table keeps the low half of the hash, and a lookup confirms each path it selects"
+    reason = "the table keeps the low half of the hash, and a lookup confirms each path or name it selects"
 )]
 fn folded_hash(path: &str) -> u32 {
     let mut hasher = FixedState::default().build_hasher();
@@ -565,6 +575,24 @@ mod tests {
             assert_eq!(found, [format!("File{at}.blk")]);
         }
         assert_eq!(repository.files_ignoring_case("File300.blk").count(), 0);
+    }
+
+    #[test]
+    fn a_name_is_found_in_another_case_and_in_its_own_case_alone_where_exact() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        for path in ["math/SSE2NEON.h", "inc/sse2neon.h", "sse2neon/other.h"] {
+            write(dir.path(), path);
+        }
+        let index = Index::build(dir.path(), &BuildOptions::default())
+            .expect("build the index")
+            .index;
+        let repository = IndexRepository::new(&index);
+
+        let found: Vec<String> = repository.files_named_ignoring_case("Sse2Neon.h").collect();
+        assert_eq!(found, ["inc/sse2neon.h", "math/SSE2NEON.h"]);
+        let exact: Vec<String> = repository.files_named("sse2neon.h").collect();
+        assert_eq!(exact, ["inc/sse2neon.h"]);
+        assert_eq!(repository.files_named("Sse2Neon.h").count(), 0);
     }
 
     #[test]
