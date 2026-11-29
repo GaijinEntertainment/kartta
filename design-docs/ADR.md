@@ -302,6 +302,7 @@ lost, and what would reopen it.
 - [4.72 List a symbol's callers by hop, test and generated code last within each](/design-docs/adr/4.72-caller-list-order.md)
 - [4.73 Mark the definitions find_unused lists that their language exports](/design-docs/adr/4.73-mcp-unused-exports.md)
 - [4.74 Answer find_symbols with fuzzy hits only when no keyword matches](/design-docs/adr/4.74-mcp-fuzzy-hits.md)
+- [4.75 List the calls find_callees left unbound, each with why it missed](/design-docs/adr/4.75-mcp-unbound-callees.md)
 
 ## crates/kartta-node
 
