@@ -7377,7 +7377,8 @@ fn find_implementations_of_a_python_protocol_says_a_class_implementing_it_unname
              class Sq:\n    def area(self) -> float:\n        return 1.0\n\nclass Named(Shape):\n    pass\n\n\
              class Drawn(typing.Protocol):\n    def draw(self) -> None: ...\n\nclass Base:\n    pass\n\n\
              class Child(Base):\n    pass\n\nclass Echo(asyncio.Protocol):\n    pass\n\n\
-             class Sized(typing_extensions.Protocol):\n    def size(self) -> int: ...\n",
+             class Sized(typing_extensions.Protocol):\n    def size(self) -> int: ...\n\n\
+             class Holder(Protocol[T]):\n    def get(self) -> T: ...\n\nclass IntHolder(Holder[int]):\n    pass\n",
         )],
         &[
             ("find_implementations", json!({"name": "Shape"})),
@@ -7386,6 +7387,7 @@ fn find_implementations_of_a_python_protocol_says_a_class_implementing_it_unname
             ("find_implementations", json!({"name": "Base"})),
             ("find_implementations", json!({"name": "Echo"})),
             ("find_implementations", json!({"name": "Sized"})),
+            ("find_implementations", json!({"name": "Holder"})),
         ],
     );
 
@@ -7428,6 +7430,15 @@ fn find_implementations_of_a_python_protocol_says_a_class_implementing_it_unname
                 "</implementations>",
             )
             .to_owned(),
+            lines(&[
+                r#"<implementations of="Holder" total="1">"#,
+                concat!(
+                    "<note>a Python type that implements it by its members alone, without naming it, is not ",
+                    "listed</note>",
+                ),
+                r#"<type name="IntHolder" qn="p.shape.IntHolder" lang="python" loc="p/shape.py:32-33"/>"#,
+                "</implementations>",
+            ]),
         ]
     );
 }

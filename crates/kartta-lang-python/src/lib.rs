@@ -64,8 +64,9 @@
 //!
 //! A member call on `self`, `cls` or `other`, or on a class the module defines or imports, binds the member the nearest
 //! class above that class holds, where the class holds none itself. A parent is read by the last name its base writes,
-//! among the classes of the module and of the files its imports reach, unless the name the base starts with comes from
-//! outside the repository.
+//! that of the value a subscripted base subscripts, `Base` for `Base[int]`, where the class stands outside every
+//! function, among the classes of the module and of the files its imports reach, unless the name the base starts with
+//! comes from outside the repository.
 //!
 //! A file named `test_*`, `*_test` or `conftest`, or below a `test` or `tests` directory in any case, is test code. A
 //! `*_pb2` or `*_pb2_grpc` file, or one with a `@generated` or `DO NOT EDIT` marker in the comments and module

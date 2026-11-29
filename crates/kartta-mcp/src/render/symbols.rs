@@ -334,7 +334,8 @@ pub(crate) fn implementations(
 
 /// The types the answer cannot list, where a root's language lets a type implement it without naming it: a Go or
 /// TypeScript interface, or a Python protocol, a class whose bases list typing's `Protocol` itself, written bare or as
-/// `typing.Protocol` or `typing_extensions.Protocol`, each of which a type implements by its members alone.
+/// `typing.Protocol` or `typing_extensions.Protocol`, and subscripted where the class stands outside every function,
+/// each of which a type implements by its members alone.
 fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<String> {
     let languages: Vec<&str> = found
         .iter()
