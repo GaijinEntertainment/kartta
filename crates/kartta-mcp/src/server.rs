@@ -133,7 +133,8 @@ const CALLERS_LISTED: usize = 100;
 /// How many hops `find_callees` walks when the call names none: a body's callees fan out at every hop.
 const CALLEE_HOPS: u32 = 1;
 
-/// How many of the calls that bound nothing a `find_callees` match lists, in the order its walk met them.
+/// How many of the calls that bound nothing a `find_callees` match lists, in the order its walk met them, and of the
+/// calls a `find_call_path` miss could not follow.
 const CALLEES_UNRESOLVED: usize = 50;
 
 /// The MCP server: the tools, over each repository root it indexes.
@@ -1063,9 +1064,12 @@ impl Server {
                        answers per language a <match> with one <ref/> per caller in call order, the last one calling \
                        to, and hops=0 when from and to are one symbol. A match without a chain carries found=false and \
                        a note: no chain within hops, or the node cap stopped the search, and neither shows that the \
-                       code holds none; at_hops_bound= counts the callers a longer chain could pass through. Only the \
-                       picked pair is searched: passed_over_from= and passed_over_to= count the other symbols each \
-                       name selects."
+                       code holds none; at_hops_bound= counts the callers a longer chain could pass through. A miss \
+                       the cap did not stop counts in callees= the symbols from reaches within hops, and lists the \
+                       first 50 calls among them the graph could not follow as <unresolved/> records, each with a \
+                       miss= as find_callees writes it or a through= naming an interface method no method of the \
+                       graph implements. Only the picked pair is searched: passed_over_from= and passed_over_to= \
+                       count the other symbols each name selects."
     )]
     async fn find_call_path(
         &self,
@@ -1079,7 +1083,8 @@ impl Server {
             let floor = p.min_confidence.unwrap_or_default().floor();
             let limits = Limits::new(hops)
                 .with_min_confidence(floor)
-                .with_max_symbols(PATH_MAX_SYMBOLS);
+                .with_max_symbols(PATH_MAX_SYMBOLS)
+                .with_unbound(CALLEES_UNRESOLVED);
             let searched = selected(indexed, p.languages.as_deref());
             let written = [
                 Selector::new(

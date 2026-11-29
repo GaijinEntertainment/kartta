@@ -904,8 +904,8 @@ fn find_call_path_and_find_references_follow_the_calls() {
                 concat!(
                     r#"<match lang="go" from="main.main" from_loc="cmd/app/main.go:5-8" to="pkg.Service.Greet" "#,
                     r#"to_loc="pkg/service.go:12-14" max_hops="1" "#,
-                    r#"at_hops_bound="1" found="false">no call chain within 1 calls - the graph misses dynamic "#,
-                    "and unresolved calls, so this does not show that the code holds none</match>",
+                    r#"at_hops_bound="1" callees="2" found="false">no call chain within 1 calls - every call "#,
+                    "the graph records within 1 calls of from binds a definition it holds</match>",
                 ),
                 "</call_path>",
             ]),
@@ -5020,6 +5020,120 @@ fn find_callees_lists_each_call_that_bound_nothing_with_why_it_missed() {
 }
 
 #[test]
+fn find_call_path_states_what_from_reaches_and_each_call_a_miss_could_not_follow() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/fx\n\ngo 1.26\n"),
+        (
+            "fx.go",
+            concat!(
+                "package fx\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\ntype Token struct{ V int }\n\n",
+                "type Box struct{ T Token }\n\nvar g Token\n\nfunc mk() Token { return Token{V: 1} }\n\n",
+                "func use(t Token) int {\n\tfmt.Println(t.V)\n\treturn t.V\n}\n\n",
+                "func env() string { return os.Getenv(\"X\") }\n\nfunc a() { b() }\n\nfunc b() {}\n\n",
+                "func c() {}\n\ntype Runner interface{ Run() }\n\nfunc viaIface(r Runner) { r.Run() }\n\n",
+                "func top() { viaIface(nil) }\n\nfunc both() {\n\tenv()\n\tos.Exit(1)\n}\n",
+            ),
+        ),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answers = [
+        json!({"from": "a", "to": "c"}),
+        json!({"from": "top", "to": "c"}),
+        json!({"from": "both", "to": "c"}),
+    ]
+    .map(|arguments| client.answer("find_call_path", &arguments));
+
+    let records = "no call chain within 8 calls - each unresolved record is a call within 8 calls of from that the \
+                   graph could not follow, where a chain it does not hold can pass: miss= says why the call bound \
+                   nothing, through= names an interface method that no method of the graph implements";
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<call_path from="a" to="c" total="1">"#,
+                concat!(
+                    r#"<match lang="go" from="fx.a" from_loc="fx.go:23" to="fx.c" to_loc="fx.go:27" max_hops="8" "#,
+                    r#"callees="1" found="false">no call chain within 8 calls - every call the graph records "#,
+                    "within 8 calls of from binds a definition it holds</match>",
+                ),
+                "</call_path>",
+            ]),
+            lines(&[
+                r#"<call_path from="top" to="c" total="1">"#,
+                concat!(
+                    r#"<match lang="go" from="fx.top" from_loc="fx.go:33" to="fx.c" to_loc="fx.go:27" "#,
+                    r#"max_hops="8" callees="2" unresolved="1" found="false">"#,
+                ),
+                records,
+                r#"<unresolved name="Run" at="31" caller_loc="fx.go:31" through="fx.Runner.Run"/>"#,
+                "</match>",
+                "</call_path>",
+            ]),
+            lines(&[
+                r#"<call_path from="both" to="c" total="1">"#,
+                concat!(
+                    r#"<match lang="go" from="fx.both" from_loc="fx.go:35-38" to="fx.c" to_loc="fx.go:27" "#,
+                    r#"max_hops="8" callees="1" unresolved="2" found="false">"#,
+                ),
+                records,
+                r#"<unresolved name="Exit" receiver="os" at="37" miss="external_import"/>"#,
+                concat!(
+                    r#"<unresolved name="Getenv" receiver="os" at="21" caller_loc="fx.go:21" "#,
+                    r#"miss="external_import"/>"#,
+                ),
+                "</match>",
+                "</call_path>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn find_call_path_lists_the_first_50_calls_a_miss_could_not_follow_and_names_the_read_past_them() {
+    let calls = "\tos.Exit(1)\n".repeat(51);
+    let tree = tree(&[
+        ("go.mod", "module example.com/fx\n\ngo 1.26\n"),
+        (
+            "fx.go",
+            &format!("package fx\n\nimport \"os\"\n\nfunc run() {{\n{calls}}}\n\nfunc c() {{}}\n"),
+        ),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answer = client.answer("find_call_path", &json!({"from": "run", "to": "c"}));
+
+    let listed = (6..56).map(|line| {
+        format!(r#"<unresolved name="Exit" receiver="os" at="{line}" miss="external_import"/>"#)
+    });
+    let expected: Vec<String> = [
+        r#"<call_path from="run" to="c" total="1">"#.to_owned(),
+        concat!(
+            r#"<match lang="go" from="fx.run" from_loc="fx.go:5-57" to="fx.c" to_loc="fx.go:59" max_hops="8" "#,
+            r#"unresolved="51" unresolved_shown="50" found="false">"#,
+        )
+        .to_owned(),
+        "no call chain within 8 calls - each unresolved record is a call within 8 calls of from that the graph could \
+         not follow, where a chain it does not hold can pass: miss= says why the call bound nothing, through= names \
+         an interface method that no method of the graph implements"
+            .to_owned(),
+    ]
+    .into_iter()
+    .chain(listed)
+    .chain([
+        "a fixed cap cut these unresolved records - read_definitions of the symbols find_callees of from walks with \
+         these hops lists the rest"
+            .to_owned(),
+        "</match>".to_owned(),
+        "</call_path>".to_owned(),
+    ])
+    .collect();
+    assert_eq!(answer, expected.join("\n"));
+}
+
+#[test]
 fn find_callees_lists_the_first_50_calls_that_bound_nothing_and_names_the_read_past_them() {
     let calls = "\tos.Exit(1)\n".repeat(51);
     let tree = tree(&[
@@ -5197,7 +5311,8 @@ fn find_call_path_counts_the_callers_below_the_floor_that_it_did_not_follow() {
                     r#"<match lang="go" from="lib.Run" from_loc="run.go:3-5" to="lib.helper" to_loc="helper.go:3" "#,
                     r#"max_hops="8" below_confidence="2" "#,
                     r#"found="false">no call chain within 8 calls at this confidence floor - 2 callers bind below "#,
-                    r#"it, and min_confidence "any" follows them</match>"#,
+                    r#"it, and min_confidence "any" follows them - every call the graph records within 8 calls of "#,
+                    "from binds a definition it holds</match>",
                 ),
                 "</call_path>",
             ]),
@@ -5207,7 +5322,8 @@ fn find_call_path_counts_the_callers_below_the_floor_that_it_did_not_follow() {
                     r#"<match lang="go" from="lib.Run" from_loc="run.go:3-5" to="lib.Stop" to_loc="stop.go:3-5" "#,
                     r#"max_hops="8" below_confidence="1" "#,
                     r#"found="false">no call chain within 8 calls at this confidence floor - 1 caller binds below "#,
-                    r#"it, and min_confidence "any" follows it</match>"#,
+                    r#"it, and min_confidence "any" follows it - every call the graph records within 8 calls of "#,
+                    "from binds a definition it holds</match>",
                 ),
                 "</call_path>",
             ]),
@@ -5237,8 +5353,8 @@ fn find_call_path_writes_hops_for_a_chain_alone_and_zero_for_one_symbol() {
                 r#"<call_path from="Greet" to="main" total="1">"#,
                 concat!(
                     r#"<match lang="go" from="pkg.Service.Greet" from_loc="pkg/service.go:12-14" to="main.main" "#,
-                    r#"to_loc="cmd/app/main.go:5-8" max_hops="8" found="false">no call chain within 8 calls - the "#,
-                    "graph misses dynamic and unresolved calls, so this does not show that the code holds none</match>",
+                    r#"to_loc="cmd/app/main.go:5-8" max_hops="8" found="false">no call chain within 8 calls - "#,
+                    "every call the graph records within 8 calls of from binds a definition it holds</match>",
                 ),
                 "</call_path>",
             ]),
@@ -5263,8 +5379,8 @@ fn find_call_path_names_the_floor_only_where_it_dropped_callers() {
             concat!(
                 r#"<match lang="go" from="lib.helper" from_loc="helper.go:3" to="lib.Run" to_loc="run.go:3-5" "#,
                 r#"max_hops="8" found="false">no call "#,
-                "chain within 8 calls - the graph misses dynamic and unresolved calls, so this does not show that ",
-                "the code holds none</match>",
+                "chain within 8 calls - every call the graph records within 8 calls of from binds a definition it ",
+                "holds</match>",
             ),
             "</call_path>",
         ])]
@@ -7739,11 +7855,11 @@ fn a_call_path_from_a_shared_name_starts_where_from_path_prefix_picks() {
                 r#"<call_path from="util.Run" to="util.Check" total="1">"#,
                 concat!(
                     r#"<match lang="go" from="util.Run" from_loc="a/util/util.go:7" to="util.Check" "#,
-                    r#"to_loc="b/util/util.go:5" max_hops="8" passed_over_from="1" found="false">"#,
+                    r#"to_loc="b/util/util.go:5" max_hops="8" passed_over_from="1" callees="1" found="false">"#,
                 ),
                 concat!(
-                    "no call chain within 8 calls - the graph misses dynamic and unresolved calls, so this does not ",
-                    "show that the code holds none; only from_loc to to_loc was searched - from_path_prefix and ",
+                    "no call chain within 8 calls - every call the graph records within 8 calls of from binds a ",
+                    "definition it holds; only from_loc to to_loc was searched - from_path_prefix and ",
                     "from_line, or to_path_prefix and to_line, pick a candidate",
                 ),
                 concat!(
