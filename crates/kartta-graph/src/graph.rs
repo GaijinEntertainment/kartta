@@ -887,6 +887,9 @@ impl Graph {
                 if call.calls_a_method {
                     stored = stored.calling_a_method();
                 }
+                if call.calls_a_value {
+                    stored = stored.calling_a_value();
+                }
                 stored
             })
             .collect();

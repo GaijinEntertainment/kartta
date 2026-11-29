@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use kartta_lang::tree::{child_nodes, named_child_nodes, parse, preorder};
-use kartta_lang::{Extraction, Language, OwnMembers, Receiver, SymbolKind};
+use kartta_lang::{Extraction, Language, OwnMembers, Receiver, SymbolId, SymbolKind};
 use tree_sitter::Node;
 
 use super::{
@@ -1433,14 +1433,13 @@ fn a_bare_call_of_a_name_a_parameter_does_not_hold_keeps_its_call() {
 
     assert_eq!(
         calls(&extraction),
-        [
-            ("nested", None),
-            ("run", None),
-            ("walk", None),
-            ("other", None),
-            ("run", None),
-        ]
+        [("walk", None), ("other", None), ("run", None)]
     );
+    let name = |id: SymbolId| extraction.symbols[id.0 as usize].name.as_str();
+    let local_calls: Vec<(&str, &str, u32)> = (extraction.local_calls.iter())
+        .map(|call| (name(call.site_of), name(call.local), call.line))
+        .collect();
+    assert_eq!(local_calls, [("outer", "nested", 3), ("outer", "run", 4)]);
 }
 
 #[test]

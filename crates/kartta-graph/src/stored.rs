@@ -217,12 +217,14 @@ impl StoredCall {
     const ON_A_CLASS: u32 = 1 << 29;
     const BINDS_APART: u32 = 1 << 28;
     const CALLS_A_METHOD: u32 = 1 << 27;
+    const CALLS_A_VALUE: u32 = 1 << 26;
     const MARKS: u32 = Self::FROM_ROOT
         | Self::QUALIFIED
         | Self::ON_A_CLASS
         | Self::BINDS_APART
-        | Self::CALLS_A_METHOD;
-    pub(crate) const CALLERS: u32 = Self::CALLS_A_METHOD;
+        | Self::CALLS_A_METHOD
+        | Self::CALLS_A_VALUE;
+    pub(crate) const CALLERS: u32 = Self::CALLS_A_VALUE;
 
     pub(crate) const fn new(
         caller_index: u32,
@@ -286,6 +288,13 @@ impl StoredCall {
         }
     }
 
+    pub(crate) const fn calling_a_value(self) -> Self {
+        Self {
+            caller: self.caller | Self::CALLS_A_VALUE,
+            ..self
+        }
+    }
+
     pub(crate) const fn caller(self) -> u32 {
         self.caller & !Self::MARKS
     }
@@ -296,6 +305,10 @@ impl StoredCall {
 
     pub(crate) const fn calls_a_method(self) -> bool {
         self.caller & Self::CALLS_A_METHOD != 0
+    }
+
+    pub(crate) const fn calls_a_value(self) -> bool {
+        self.caller & Self::CALLS_A_VALUE != 0
     }
 
     pub(crate) const fn is_on_a_class(self) -> bool {
@@ -487,15 +500,16 @@ mod tests {
             .qualified()
             .on_a_class()
             .binding_apart()
-            .calling_a_method();
+            .calling_a_method()
+            .calling_a_value();
 
         assert_eq!((call.caller(), marked.caller()), (last, last));
         assert_eq!((marked.line(), marked.arguments()), (9, u8::MAX));
         assert_eq!(size_of::<StoredCall>(), 16);
         assert!(marked.is_written_from_root() && marked.is_qualified() && marked.is_on_a_class());
-        assert!(marked.binds_apart() && marked.calls_a_method());
+        assert!(marked.binds_apart() && marked.calls_a_method() && marked.calls_a_value());
         assert!(!call.is_written_from_root() && !call.is_qualified() && !call.is_on_a_class());
-        assert!(!call.binds_apart() && !call.calls_a_method());
+        assert!(!call.binds_apart() && !call.calls_a_method() && !call.calls_a_value());
     }
 
     #[test]

@@ -7,8 +7,8 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, FILE_SCOPE, IncludeReach,
-    IncludedRuntimeMembers, InheritedMembers, MemberCalls, NamespaceCalls, OwnMembers, Receivers,
-    SymbolFlags, SymbolKind, Twins, UntypedMembers, ValueUses, path,
+    IncludedRuntimeMembers, InheritedMembers, LocalFunctions, MemberCalls, NamespaceCalls,
+    OwnMembers, Receivers, SymbolFlags, SymbolKind, Twins, UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -52,6 +52,7 @@ pub(crate) struct Call {
     pub(crate) on_a_class: bool,
     pub(crate) binds_apart: bool,
     pub(crate) calls_a_method: bool,
+    pub(crate) calls_a_value: bool,
     pub(crate) arguments: u8,
     pub(crate) local: Option<SymbolAt>,
     pub(crate) line: u32,
@@ -70,6 +71,7 @@ impl Call {
             on_a_class: false,
             binds_apart: false,
             calls_a_method: false,
+            calls_a_value: false,
             arguments: 0,
             local: None,
             line: 0,
@@ -207,6 +209,7 @@ impl<'g> Cascade<'g> {
                     on_a_class: call.is_on_a_class(),
                     binds_apart: call.binds_apart(),
                     calls_a_method: call.calls_a_method(),
+                    calls_a_value: call.calls_a_value(),
                     arguments: call.arguments(),
                     local: None,
                     line: call.line(),
@@ -224,6 +227,7 @@ impl<'g> Cascade<'g> {
                     on_a_class: false,
                     binds_apart: false,
                     calls_a_method: false,
+                    calls_a_value: false,
                     arguments: 0,
                     local: Some(SymbolAt::new(site.file, call.local)),
                     line: call.line,
@@ -315,8 +319,16 @@ impl<'g> Cascade<'g> {
             && self.binds_if_made(symbol.kind, symbol.flags)
             && (file.locals.is_empty()
                 || file.holder(at.index).is_none_or(|holder| {
-                    symbol.owner.is_some() && SymbolAt::new(at.file, holder) == scope
+                    (symbol.owner.is_some() && SymbolAt::new(at.file, holder) == scope)
+                        || (self.reaches_escaped_locals(call) && !is_value(symbol.kind))
                 }))
+    }
+
+    const fn reaches_escaped_locals(&self, call: &Call) -> bool {
+        matches!(
+            self.conventions.local_functions,
+            LocalFunctions::CarriedByValues
+        ) && (call.receiver.is_some() || call.calls_a_value)
     }
 
     // constraint: a value a macro invocation writes is a list's entry, rust-analyzer's `sym::Some` among them, so a
@@ -1400,11 +1412,10 @@ impl<'g> Cascade<'g> {
         let shared = self.shared_candidates(call, named);
         let caller = call.caller_at();
         let scope = self.holder(caller).unwrap_or(caller);
-        if shared
-            .locals
-            .iter()
-            .any(|&local| local.file == call.file && self.is_candidate_in((scope, call), local))
-        {
+        let escaped = self.reaches_escaped_locals(call);
+        if shared.locals.iter().any(|&local| {
+            (escaped || local.file == call.file) && self.is_candidate_in((scope, call), local)
+        }) {
             return scoped();
         }
         CandidateSet::Shared(shared)
@@ -1612,10 +1623,10 @@ impl<'g> Cascade<'g> {
         }
     }
 
-    // constraint: a variable or a constant a body declares is no candidate of a call outside that body, yet where
-    // values are call targets it shows that a call of its name may call a value the graph does not follow, so it keeps
-    // a callable from being the one of its name wherever it would count as a candidate; a call apart or a method call
-    // calls no value
+    // constraint: a variable or a constant a body declares, and a function one declares where values carry it out of
+    // the body, is no candidate of a bare call outside that body, yet where values are call targets it shows that a call
+    // of its name may call a value the graph does not follow, so it keeps a callable from being the one of its name
+    // wherever it would count as a candidate; a call apart or a method call calls no value
     pub(crate) fn bodies_values<'c>(
         &'c self,
         call: &Call,
@@ -1631,10 +1642,14 @@ impl<'g> Cascade<'g> {
             } else {
                 candidates.named
             };
+        let escape = matches!(
+            self.conventions.local_functions,
+            LocalFunctions::CarriedByValues
+        ) && !self.reaches_escaped_locals(call);
         held_apart.iter().copied().filter(move |&at| {
             let symbol = self.graph.sym(at);
             symbol.owner.is_none()
-                && is_value(symbol.kind)
+                && (is_value(symbol.kind) || (escape && symbol.kind == SymbolKind::Function))
                 && (indexed || self.holder(at).is_some())
         })
     }

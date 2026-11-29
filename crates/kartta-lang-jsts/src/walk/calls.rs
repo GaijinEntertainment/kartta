@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use kartta_lang::tree::{signature_from, text};
-use kartta_lang::{CallRef, LocalCall, RawExtraction, Symbol, SymbolId, SymbolKind};
+use kartta_lang::{CallRef, FILE_SCOPE, LocalCall, RawExtraction, Symbol, SymbolId, SymbolKind};
 use tree_sitter::Node;
 
 use super::{Binding, Emitter, Held, Scope};
@@ -249,10 +249,12 @@ impl Emitter<'_> {
         if callee.is_empty() {
             return;
         }
-        let (mut arguments, mut binds_apart) = (0, false);
+        let (mut arguments, mut binds_apart, mut calls_a_value) = (0, false, false);
+        // constraint: a call at file scope, as the top level of a wrapper function's body, keeps its name alone, so a
+        // local it calls is named there and not called
         if receiver.is_none() && !self.function_spans.is_empty() {
             match self.bindings.get(callee.as_bytes()) {
-                Some(&Binding::Local(local, _)) => {
+                Some(&Binding::Local(local, _)) if site_of != FILE_SCOPE => {
                     self.raw
                         .local_calls
                         .push(LocalCall::new(site_of, local, start_line(node)));
@@ -262,13 +264,16 @@ impl Emitter<'_> {
                 Some(Binding::Parameter(_)) => {
                     self.parameter_calls = true;
                     arguments = THROUGH_A_PARAMETER;
+                    calls_a_value = true;
                 }
+                Some(Binding::Value(_)) => calls_a_value = true,
                 None => self.locals.defer(self.raw.calls.len(), node.start_byte()),
                 Some(_) => {}
             }
         }
         let mut call = CallRef::new(site_of, callee, receiver, start_line(node));
         call.binds_apart = binds_apart;
+        call.calls_a_value = calls_a_value;
         call.arguments = arguments;
         self.raw.calls.push(call);
     }

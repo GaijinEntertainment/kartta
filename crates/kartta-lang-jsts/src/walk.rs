@@ -136,7 +136,8 @@ enum Held {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Binding {
     Value(Option<Held>),
-    /// A variable or a constant a body declares by one name, local to that body: a call of the name calls it.
+    /// A variable, a constant or a function a body declares by one name, local to that body: a call of the name calls
+    /// it.
     Local(SymbolId, Option<Held>),
     Module(Option<Held>),
     /// A parameter, of the one type its annotation or, with no annotation, the function type of its context spells: a
@@ -212,8 +213,8 @@ impl<'s> Emitter<'s> {
 
         match node.kind() {
             "function_declaration" | "generator_function_declaration" => {
-                self.declare_function(node);
-                self.function_declaration(node);
+                let id = self.function_declaration(node);
+                self.declare_function(node, id);
             }
             "method_definition" => {
                 self.declare_parameters(node);
@@ -274,7 +275,13 @@ impl<'s> Emitter<'s> {
             "new_expression" => self.new_call(node, caller),
             "call_expression" => self.call(node, caller),
             "member_expression" => self.member_use(node, caller),
-            "object" => self.literal_keys(node, caller),
+            // constraint: an object literal's function is no member of the class or namespace around the literal
+            "object" => {
+                if self.enclosing_type().is_some() {
+                    self.push_type_barrier(node);
+                }
+                self.literal_keys(node, caller);
+            }
             "export_statement" => self.export_statement(node),
             "import_statement" => self.import_statement(node),
             kind if names_a_value(kind) => self.value_use(node, caller),
@@ -482,13 +489,22 @@ impl<'s> Emitter<'s> {
             .push(Scope::spanning(class, class, id, Some(id)));
     }
 
-    // constraint: a function declared inside a function body names a value of its scope, while one at module or
-    // namespace level keeps its name, because TypeScript merges it with a namespace of that name
-    fn declare_function(&mut self, function: Node<'_>) {
+    // constraint: a function declared inside a function body is a local of its scope, before its declaration too,
+    // while one at module or namespace level keeps its name, because TypeScript merges it with a namespace of that name
+    fn declare_function(&mut self, function: Node<'_>, id: Option<SymbolId>) {
         if !self.function_spans.is_empty()
-            && let Some(name) = function.child_by_field_name("name")
+            && let (Some(name), Some(id)) = (function.child_by_field_name("name"), id)
         {
-            self.declare(name.byte_range(), self.scope_end(), Binding::Value(None));
+            self.raw.local_symbols.push(id);
+            if let Some(scope) = self.scope_spans.last() {
+                let source = self.source;
+                (self.locals).declare(&source[name.byte_range()], scope.clone(), id);
+            }
+            self.declare(
+                name.byte_range(),
+                self.scope_end(),
+                Binding::Local(id, None),
+            );
         }
         self.declare_parameters(function);
     }
@@ -616,13 +632,14 @@ impl<'s> Emitter<'s> {
         }
     }
 
-    fn function_declaration(&mut self, node: Node<'_>) {
+    fn function_declaration(&mut self, node: Node<'_>) -> Option<SymbolId> {
         let id = self.named_symbol(node, SymbolKind::Function, self.is_export_target(node));
         self.overload_member(node, id, CallableRole::Definition);
         if let Some(id) = id {
             self.scopes.push(Scope::spanning(node, node, id, None));
         }
         self.push_type_barrier(node);
+        id
     }
 
     fn method_definition(&mut self, node: Node<'_>) {
@@ -634,6 +651,12 @@ impl<'s> Emitter<'s> {
         let id = self.named_symbol(node, kind, exported);
         self.overload_member(node, id, CallableRole::Definition);
         if let Some(id) = id {
+            if node
+                .parent()
+                .is_some_and(|parent| parent.kind() == "object")
+            {
+                self.raw.local_symbols.push(id);
+            }
             self.scopes.push(Scope::spanning(node, node, id, Some(id)));
         }
         self.push_type_barrier(node);
@@ -667,9 +690,9 @@ impl<'s> Emitter<'s> {
         Some(self.raw.push_symbol(symbol))
     }
 
-    // constraint: a variable or a constant a body declares is local to it, as a function or a class value is not: no
-    // use binds a local, and a call binds a local only as a local call, which the walk records for a variable's name
-    // alone, where it is written or, for a call before the declaration, once the top-level function around it ends
+    // constraint: a variable, a constant or a function a body declares is local to it, as a class value is not: no use
+    // binds a local, and a call binds a local only as a local call, which the walk records for a variable's name alone,
+    // where it is written or, for a call before the declaration, once the top-level function around it ends
     fn declarator(&mut self, node: Node<'_>) -> Option<SymbolId> {
         let name = node
             .child_by_field_name("name")
@@ -702,7 +725,11 @@ impl<'s> Emitter<'s> {
             let this_of = self.lexical_this(function);
             self.scopes
                 .push(Scope::spanning(value, function, id, this_of));
-            return None;
+            if self.function_spans.is_empty() {
+                return None;
+            }
+            self.raw.local_symbols.push(id);
+            return Some(id);
         }
         if let Some(class) = value.filter(|value| value.kind() == "class") {
             self.scopes
@@ -730,6 +757,7 @@ impl<'s> Emitter<'s> {
         let mut symbol = self.unowned(name, SymbolKind::Function, node);
         symbol.signature = signature_from(node.start_byte(), function, self.source);
         let id = self.raw.push_symbol(symbol);
+        self.raw.local_symbols.push(id);
         let this_of = self.lexical_this(function);
         self.scopes
             .push(Scope::spanning(value, function, id, this_of));
