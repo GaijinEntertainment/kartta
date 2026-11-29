@@ -1,6 +1,6 @@
 //! Call resolution through the public queries: each tier of the cascade, and what each query answers and leaves out.
 
-use kartta_graph::{Candidate, Graph, Limits, Selector, SiteQuery, Walk};
+use kartta_graph::{Candidate, Graph, Limits, Miss, Selector, SiteQuery, Walk};
 use kartta_lang::{
     BareReceivers, CallRef, Callable, CallableRole, CallsOnValues, Conventions, Extraction,
     FILE_SCOPE, ImportBinding, IncludeReach, IncludeRef, IncludedRuntimeMembers, InheritedMembers,
@@ -2285,6 +2285,55 @@ fn two_included_files_that_define_the_name_leave_the_call_to_later_tiers() {
 
     assert_eq!(reached(&walk), Vec::<String>::new());
     assert_eq!(walk.unresolved, 1);
+}
+
+#[test]
+fn a_walk_over_callees_lists_the_calls_that_bound_nothing_up_to_its_limit_and_counts_every_one() {
+    let graph = graph(&[file(
+        "src/run.c",
+        vec![function("run", 1), function("helper", 5)],
+        vec![
+            member_call(0, "os", "Getenv", 2),
+            call(0, "printf", 3),
+            call(0, "helper", 4),
+            call(1, "abort", 6),
+        ],
+    )]);
+    let unbound = |limits: Limits| {
+        let walk = graph.callees("run", limits).expect("run is defined");
+        let listed: Vec<_> = (walk.unbound.iter())
+            .map(|call| {
+                (
+                    call.caller.name,
+                    call.receiver,
+                    call.callee,
+                    call.line,
+                    call.miss,
+                )
+            })
+            .collect();
+        (walk.unresolved, listed)
+    };
+
+    assert_eq!(
+        unbound(Limits::new(2)),
+        (3, Vec::new()),
+        "no limit lists none"
+    );
+    assert_eq!(
+        unbound(Limits::new(2).with_unbound(2)),
+        (
+            3,
+            vec![
+                ("run", Some("os"), "Getenv", 2, Miss::Undefined),
+                ("run", None, "printf", 3, Miss::Undefined),
+            ]
+        )
+    );
+    assert_eq!(
+        unbound(Limits::new(2).with_unbound(5)).1.last(),
+        Some(&("helper", None, "abort", 6, Miss::Undefined))
+    );
 }
 
 #[test]

@@ -109,6 +109,20 @@ pub struct Unbound<'g> {
     pub miss: Miss,
 }
 
+impl<'g> Unbound<'g> {
+    pub(crate) fn new(graph: &'g Graph, call: &Call, miss: Miss) -> Self {
+        Self {
+            caller: graph.definition_at(call.caller_at()),
+            line: call.line,
+            callee: graph.strings.resolve(call.callee),
+            receiver: call
+                .receiver
+                .map(|receiver| graph.strings.resolve(receiver)),
+            miss,
+        }
+    }
+}
+
 /// How a graph's call sites bind, every one of them resolved.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -245,14 +259,7 @@ impl<'g> Tally<'g> {
     fn miss(&mut self, miss: Miss, call: &Call) {
         self.misses.add(miss, call);
         if self.unbound.len() < self.limit {
-            let strings = &self.graph.strings;
-            self.unbound.push(Unbound {
-                caller: self.graph.definition_at(call.caller_at()),
-                line: call.line,
-                callee: strings.resolve(call.callee),
-                receiver: call.receiver.map(|receiver| strings.resolve(receiver)),
-                miss,
-            });
+            self.unbound.push(Unbound::new(self.graph, call, miss));
         }
     }
 
