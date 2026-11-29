@@ -9,7 +9,11 @@ const IMPORT_FORM: u32 = 0;
 
 impl Emitter<'_> {
     pub(super) fn import_statement(&mut self, node: Node<'_>) {
-        let Some(source) = node.child_by_field_name("source") else {
+        let Some(source) = node.child_by_field_name("source").or_else(|| {
+            child_nodes(node)
+                .find(|clause| clause.kind() == "import_require_clause")
+                .and_then(|clause| clause.child_by_field_name("source"))
+        }) else {
             return;
         };
         let specifier = unquote(text(source, self.source));
@@ -135,9 +139,9 @@ pub(super) fn binds_a_require(declarator: Node<'_>, source: &[u8]) -> bool {
         })
 }
 
-// constraint: an import binds its default name, its namespace's name, and each named import by its alias, else by
-// its name; a declarator that takes a `require` binds each name of its pattern, a property key and a default value
-// none
+// constraint: an import binds its default name, its namespace's name, the name an `import … = require` gives
+// its module, and each named import by its alias, else by its name; a declarator that takes a `require` binds each
+// name of its pattern, a property key and a default value none
 fn imported_names(node: Node<'_>, bound: &mut impl FnMut(Node<'_>)) {
     let mut waiting = vec![node];
     while let Some(node) = waiting.pop() {
@@ -161,6 +165,7 @@ fn imported_names(node: Node<'_>, bound: &mut impl FnMut(Node<'_>)) {
             node.kind(),
             "import_statement"
                 | "import_clause"
+                | "import_require_clause"
                 | "namespace_import"
                 | "named_imports"
                 | "object_pattern"

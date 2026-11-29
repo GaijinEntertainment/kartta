@@ -3432,3 +3432,45 @@ fn a_javascript_require_of_a_package_binds_its_names_outside_the_repository() {
         (vec![("f", SymbolKind::Function, "src/lib.js")], 0)
     );
 }
+
+#[test]
+fn a_typescript_import_equals_require_binds_its_name_through_the_module_it_names() {
+    let tree = tree_of(&[
+        ("package.json", "{\"name\":\"app\"}\n"),
+        (
+            "src/app.ts",
+            "import fs = require(\"fs\");\nimport lib = require(\"./lib\");\n\n\
+             export function run() { fs.readFileSync(\"x\"); }\n\n\
+             export function use() { lib.f(); }\n",
+        ),
+        ("src/lib.ts", "export function f() {}\n"),
+        (
+            "other/io.ts",
+            "export function readFileSync(p: string) {}\n\nexport function f() {}\n",
+        ),
+    ]);
+    let engine = build(&tree, &["typescript"]);
+    let (_, graph) = engine
+        .graph_of("src/app.ts")
+        .expect("typescript claims the file");
+    let used = graph
+        .callees("use", Limits::new(1))
+        .expect("the name is defined");
+    let reached: Vec<_> = (used.reached.iter())
+        .map(|reached| (reached.symbol.file, reached.confidence))
+        .collect();
+    let importers: Vec<&str> = (graph.dependents("src/lib.ts", 1, 0))
+        .expect("the graph holds the file")
+        .found
+        .iter()
+        .map(|dependent| dependent.file)
+        .collect();
+
+    assert_eq!(callees(&engine, "src/app.ts", "run"), (vec![], 1));
+    assert_eq!(
+        reached,
+        [("src/lib.ts", confidence::INCLUDE)],
+        "the member call binds through the file the import names, as `import * as lib` does"
+    );
+    assert_eq!(importers, ["src/app.ts"]);
+}
