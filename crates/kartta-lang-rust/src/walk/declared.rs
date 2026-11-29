@@ -402,10 +402,13 @@ fn unwrapping_receiver<'t>(call: Node<'t>, unwrapped: bool, source: &[u8]) -> Op
         .then(|| function.child_by_field_name("value"))?
 }
 
-// constraint: the path of the type a call constructs: `T::f()`; a function named for a builder constructs that builder,
-// another type; `f`'s return type goes unread, so any other function that returns another type still names `T`, an
-// approximation ADR 3.55 accepts by its measured precision
+// constraint: the path of the type a call or a struct literal constructs: `T::f()` or `T { .. }`; a function named for
+// a builder constructs that builder, another type; `f`'s return type goes unread, so any other function that returns
+// another type still names `T`, an approximation ADR 3.55 accepts by its measured precision
 fn constructed_path<'t>(value: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    if value.kind() == "struct_expression" {
+        return literal_path(value.child_by_field_name("name")?, source);
+    }
     if value.kind() != "call_expression" {
         return None;
     }
@@ -419,6 +422,21 @@ fn constructed_path<'t>(value: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
     (named.kind() == "scoped_identifier" && !name.ends_with(b"builder"))
         .then(|| named.child_by_field_name("path"))
         .flatten()
+}
+
+// constraint: a struct expression names a struct, a union or an enum's variant (Rust Reference,
+// expressions/struct-expr.md, `expr.struct.intro`); a variant's path runs through its enum, told from a module by a
+// capitalised segment, so `E::V { .. }` constructs `E` and `m::T { .. }` constructs `m::T`
+fn literal_path<'t>(name: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    let name = if name.kind() == "generic_type_with_turbofish" {
+        name.child_by_field_name("type")?
+    } else {
+        name
+    };
+    let variant_of = name
+        .child_by_field_name("path")
+        .filter(|path| names_a_type(*path, source));
+    Some(variant_of.unwrap_or(name))
 }
 
 fn constructed_name<'t>(path: Node<'t>, function: Node<'_>, source: &[u8]) -> Option<Node<'t>> {
