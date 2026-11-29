@@ -148,17 +148,41 @@ fn enclosing_copy(candidates: &[String], spec: &str, path: &str) -> Option<Strin
 
 // constraint: a file under no copy's root reaches the copy that the include path of its build sets, and a build sets
 // the copy that sits beside the code it builds, so the copy whose directory shares the most leading directories with
-// the including file's is meant, and none where two share as many; a bare name in angle brackets names none, since
-// it spells a system header, `<time.h>`, that some library of the repository vendors a copy of for another platform
+// the including file's is meant, else the one copy beside it, and none where two are as near; a bare name in angle
+// brackets names none, since it spells a system header, `<time.h>`, that some library of the repository vendors a copy
+// of for another platform
 fn nearest_copy(candidates: &[String], spec: &str, quoted: bool, path: &str) -> Option<String> {
     if !quoted && !spec.contains('/') {
         return None;
     }
     let from = dir(path);
-    sole_highest(
-        copies(candidates, spec)
-            .map(|(_, candidate)| (shared_segments(dir(candidate), from), candidate)),
-    )
+    let shared = |candidate: &String| shared_segments(dir(candidate), from);
+    let nearest = copies(candidates, spec)
+        .map(|(_, candidate)| shared(candidate))
+        .max()?;
+    let tied =
+        || copies(candidates, spec).filter(move |(_, candidate)| shared(candidate) == nearest);
+    sole_highest(tied().map(|(_, candidate)| (0, candidate))).or_else(|| {
+        sole_highest(
+            tied()
+                .filter(|(root, _)| sits_beside(root, path))
+                .map(|(_, candidate)| (0, candidate)),
+        )
+    })
+}
+
+// constraint: a build sets the include directory of the project it builds, which sits in a directory that holds the
+// project's sources, `include/` beside `drivers/`, so of the copies nearest the including file, the one whose root sits
+// in a directory holding the including file is meant, and none where two do
+fn sits_beside(root: &str, path: &str) -> bool {
+    let parent = root
+        .trim_end_matches('/')
+        .rsplit_once('/')
+        .map_or("", |(parent, _)| parent);
+    parent.is_empty()
+        || path
+            .strip_prefix(parent)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Each candidate that ends in `spec` at a segment, with its root: its path less the specifier.
@@ -339,7 +363,7 @@ mod tests {
             ["main/app.h", "zlib.h"],
             "a bare name in angle brackets spells a system header"
         );
-        assert_eq!(modules(&between_nested), ["zlib.h"]);
+        assert_eq!(targets(&between_nested), ["libs/zlib/zlib.h"]);
     }
 
     #[test]
@@ -361,6 +385,50 @@ mod tests {
             ]
         );
         assert_eq!(modules(&extraction), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn copies_as_near_the_includer_name_the_one_whose_root_sits_beside_it() {
+        let files = [
+            "include/core/blk.h",
+            "include/api/core/blk.h",
+            "include/core/sg.h",
+            "tools/sim/core/sg.h",
+            "tools/one/api/core/blk.h",
+            "tools/two/api/core/blk.h",
+            "arch/one/include/asm/io.h",
+            "arch/two/include/asm/io.h",
+            "tools/include/asm/io.h",
+            "inc1/kit/w.h",
+            "inc2/kit/w.h",
+            "lib/zinc/zlib/zlib.h",
+            "lib/vendor/z/zlib/zlib.h",
+        ];
+        let source = b"#include <core/blk.h>\n#include \"core/sg.h\"\n#include <asm/io.h>\n\
+                       #include <kit/w.h>\nvoid run() {}\n";
+        let nested = b"#include <zlib/zlib.h>\nvoid run() {}\n";
+
+        let driver = resolved(source, "drivers/disk/disk.c", &files);
+        let library = resolved(nested, "lib/png/png.c", &files);
+        let tool = resolved(source, "tools/test/test.c", &files);
+        let sibling = resolved(source, "toolsets/test.c", &files);
+
+        assert_eq!(
+            targets(&driver),
+            ["include/core/blk.h", "include/core/sg.h"]
+        );
+        assert_eq!(
+            modules(&driver),
+            ["asm/io.h", "kit/w.h"],
+            "no root sits beside the includer, or two do"
+        );
+        assert_eq!(targets(&library), ["lib/zinc/zlib/zlib.h"]);
+        assert_eq!(
+            modules(&tool)[0],
+            "core/blk.h",
+            "the copy beside a farther directory is not meant"
+        );
+        assert_eq!(targets(&sibling), targets(&driver));
     }
 
     #[test]
