@@ -6,7 +6,7 @@ use std::ops::Range;
 use kartta::{
     CallPath, Candidate, Conventions, Definition, DirectCalls, EngineChange, FileScope, Hotspot,
     Reached, Reference, References, Seed, Segment, SegmentSymbol, Selector, SelfCall, SymbolFlags,
-    SymbolKind, TypeUses, Walk,
+    SymbolKind, TypeUses, Unbound, Walk,
 };
 
 use super::{
@@ -1182,9 +1182,11 @@ fn callee_match(family: &str, walk: &Walk<'_>) -> String {
         .count("unexpanded", walk.unexpanded)
         .count("below_confidence", walk.below_confidence)
         .count("unresolved", walk.unresolved)
+        .count("unresolved_shown", unresolved_shown(walk))
         .count("passed_over", walk.passed_over);
     let passed_over = candidates(&walk.candidates, "callers", walk.passed_over, family);
     let itself = walk.self_call.map(self_call);
+    let unbound = unbound_records(walk);
     if walk.reached.is_empty() {
         let (none, other) = if itself.is_some() {
             ("no callees but itself", "no other call")
@@ -1198,16 +1200,25 @@ fn callee_match(family: &str, walk: &Walk<'_>) -> String {
                 ("callee binds", "callees bind"),
                 "min_confidence \"any\" lists",
             )
-        } else {
+        } else if walk.unbound.is_empty() {
             format!(
                 "{none} - {other} in its body binds a definition the graph holds; a call into a library or a builtin, \
                  through a function value, or by dynamic dispatch binds none"
+            )
+        } else {
+            format!(
+                "{none} - {other} in its body binds a definition the graph holds; each unresolved record is a call \
+                 that binds none, and its miss says why"
             )
         };
         return noted(
             element,
             &text,
-            itself.into_iter().chain(passed_over).collect(),
+            itself
+                .into_iter()
+                .chain(unbound)
+                .chain(passed_over)
+                .collect(),
         );
     }
     let refs = walk.reached.iter().map(|reached| {
@@ -1216,7 +1227,49 @@ fn callee_match(family: &str, walk: &Walk<'_>) -> String {
             .optional("at", (reached.depth == 1).then_some(reached.line))
             .close()
     });
-    element.children(itself.into_iter().chain(refs).chain(passed_over))
+    element.children(
+        itself
+            .into_iter()
+            .chain(refs)
+            .chain(unbound)
+            .chain(passed_over),
+    )
+}
+
+/// How many of a walk's unresolved calls its `<unresolved>` records list, where the cap left some out; 0 otherwise.
+const fn unresolved_shown(walk: &Walk<'_>) -> usize {
+    if walk.unbound.len() < walk.unresolved {
+        walk.unbound.len()
+    } else {
+        0
+    }
+}
+
+/// The `<unresolved>` record of each call the walk listed of those that bound nothing: the callee and the receiver as the
+/// call writes them, its line, the caller's place where the caller is not the root, and why it bound nothing; then the
+/// line that names the way to the rest, where the cap cut them.
+fn unbound_records<'a>(walk: &'a Walk<'_>) -> impl Iterator<Item = String> + 'a {
+    let cut = (unresolved_shown(walk) > 0).then(|| {
+        fixed_cut(
+            "these unresolved records",
+            Some("read_definitions of the symbols walked"),
+        )
+    });
+    walk.unbound
+        .iter()
+        .map(|call: &Unbound<'_>| {
+            Element::new("unresolved")
+                .attr("name", call.callee)
+                .optional("receiver", call.receiver)
+                .attr("at", call.line)
+                .optional(
+                    "caller_loc",
+                    (call.caller != walk.root).then(|| span(&call.caller)),
+                )
+                .attr("miss", call.miss.label())
+                .close()
+        })
+        .chain(cut)
 }
 
 /// Starts a `<match>`: the family graph, and the symbol a name selected in it with its place.
