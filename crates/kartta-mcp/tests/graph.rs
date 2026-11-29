@@ -7325,17 +7325,19 @@ fn find_implementations_of_an_interface_a_type_implements_unnamed_says_that_type
         answers,
         [
             lines(&[
-                r#"<implementations of="Shape" total="1">"#,
+                r#"<implementations of="Shape" total="2">"#,
                 concat!(
-                    "<note>a Go or TypeScript type that implements it by its members alone, without naming it, is not ",
-                    "listed</note>",
+                    "<note>a Go type that holds one of its methods through an embedded field is not listed; a ",
+                    "TypeScript type that implements it by its members alone, without naming it, is not listed</note>",
                 ),
+                r#"<type name="Sq" qn="g.Sq" lang="go" loc="g/shape.go:5" by="method_set"/>"#,
                 r#"<type name="Named" qn="g.Named" lang="go" loc="g/shape.go:9"/>"#,
                 "</implementations>",
             ]),
             concat!(
-                r#"<implementations of="Plain" total="0">the symbol is indexed but no type names it as a parent - a "#,
-                "Go type that implements it by its members alone, without naming it, is not listed</implementations>",
+                r#"<implementations of="Plain" total="0">the symbol is indexed but no type names it as a parent or "#,
+                "implements it by its method set - a Go type that holds one of its methods through an embedded ",
+                "field is not listed</implementations>",
             )
             .to_owned(),
             concat!(
@@ -7363,6 +7365,74 @@ fn find_implementations_of_an_interface_a_type_implements_unnamed_says_that_type
                 r#"<type name="Kernel" lang="php" loc="src/A.php:5-7"/>"#,
                 "</implementations>",
             ]),
+        ]
+    );
+}
+
+#[test]
+fn find_implementations_lists_a_go_type_that_implements_an_interface_by_its_method_set_marked_so() {
+    let answers = answers_over(
+        &[
+            ("go.mod", "module m\n\ngo 1.22\n"),
+            (
+                "p/p.go",
+                "package p\n\ntype Runner interface{ Run() }\n\ntype T struct{}\n\nfunc (T) Run() {}\n\n\
+                 type Ptr struct{}\n\nfunc (*Ptr) Run() {}\n\ntype Named struct{}\n\nfunc (Named) Run() {}\n\n\
+                 var _ Runner = Named{}\n\ntype Other struct{}\n\nfunc (Other) Run(int) {}\n\n\
+                 type Wide interface {\n\tRun()\n\tStop()\n}\n\ntype Only interface{ Runner }\n\n\
+                 func use(r Runner) { r.Run() }\n",
+            ),
+            (
+                "q/q.go",
+                "package q\n\ntype Far struct{}\n\nfunc (Far) Run() {}\n",
+            ),
+            (
+                "r/r.go",
+                "package r\n\nimport \"m/p\"\n\ntype Near struct{}\n\nfunc (Near) Run() {}\n\n\
+                 func start(r p.Runner) { r.Run() }\n",
+            ),
+        ],
+        &[
+            ("find_implementations", json!({"name": "p.Runner"})),
+            ("find_implementations", json!({"name": "p.Only"})),
+            ("find_implementations", json!({"name": "p.Wide"})),
+            ("find_implementations", json!({"name": "p.T"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<implementations of="p.Runner" total="5">"#,
+                "<note>a Go type that holds one of its methods through an embedded field is not listed</note>",
+                r#"<type name="T" qn="p.T" lang="go" loc="p/p.go:5" by="method_set"/>"#,
+                r#"<type name="Ptr" qn="p.Ptr" lang="go" loc="p/p.go:9" by="method_set"/>"#,
+                r#"<type name="Named" qn="p.Named" lang="go" loc="p/p.go:13"/>"#,
+                r#"<type name="Only" qn="p.Only" lang="go" loc="p/p.go:28"/>"#,
+                r#"<type name="Near" qn="r.Near" lang="go" loc="r/r.go:5" by="method_set"/>"#,
+                "</implementations>",
+            ]),
+            lines(&[
+                r#"<implementations of="p.Only" total="4">"#,
+                "<note>a Go type that holds one of its methods through an embedded field is not listed</note>",
+                r#"<type name="T" qn="p.T" lang="go" loc="p/p.go:5" by="method_set"/>"#,
+                r#"<type name="Ptr" qn="p.Ptr" lang="go" loc="p/p.go:9" by="method_set"/>"#,
+                r#"<type name="Named" qn="p.Named" lang="go" loc="p/p.go:13" by="method_set"/>"#,
+                r#"<type name="Near" qn="r.Near" lang="go" loc="r/r.go:5" by="method_set"/>"#,
+                "</implementations>",
+            ]),
+            concat!(
+                r#"<implementations of="p.Wide" total="0">the symbol is indexed but no type names it as a parent or "#,
+                "implements it by its method set - a Go type that holds one of its methods through an embedded ",
+                "field is not listed</implementations>",
+            )
+            .to_owned(),
+            concat!(
+                r#"<implementations of="p.T" total="0">the symbol is indexed but nothing implements or extends "#,
+                "it</implementations>",
+            )
+            .to_owned(),
         ]
     );
 }
@@ -7629,10 +7699,7 @@ fn implementations_of_a_shared_name_list_the_other_type_and_a_path_prefix_picks_
         [
             lines(&[
                 r#"<implementations of="Base" total="2" passed_over="1">"#,
-                concat!(
-                    "<note>a Go type that implements it by its members alone, without naming it, is not ",
-                    "listed</note>",
-                ),
+                "<note>a Go type that holds one of its methods through an embedded field is not listed</note>",
                 r#"<root name="Base" qn="alpha.Base" lang="go" loc="a/alpha/base.go:3"/>"#,
                 concat!(
                     r#"<candidate name="Base" qn="beta.Base" kind="interface" loc="b/beta/base.go:3" lang="go" "#,
@@ -7644,10 +7711,7 @@ fn implementations_of_a_shared_name_list_the_other_type_and_a_path_prefix_picks_
             ]),
             lines(&[
                 r#"<implementations of="Base" total="1">"#,
-                concat!(
-                    "<note>a Go type that implements it by its members alone, without naming it, is not ",
-                    "listed</note>",
-                ),
+                "<note>a Go type that holds one of its methods through an embedded field is not listed</note>",
                 r#"<type name="Narrow" qn="beta.Narrow" lang="go" loc="b/beta/base.go:5"/>"#,
                 "</implementations>",
             ]),
@@ -7772,10 +7836,7 @@ fn a_name_that_picks_no_one_of_several_lists_them_and_implementations_name_the_t
             ]),
             lines(&[
                 r#"<implementations of="Base" total="1" passed_over="1">"#,
-                concat!(
-                    "<note>a Go type that implements it by its members alone, without naming it, is not ",
-                    "listed</note>",
-                ),
+                "<note>a Go type that holds one of its methods through an embedded field is not listed</note>",
                 r#"<root name="Base" qn="alpha.Base" lang="go" loc="a/alpha/store.go:3"/>"#,
                 concat!(
                     r#"<candidate name="Base" qn="beta.Base" kind="interface" loc="b/beta/store.go:3" lang="go" "#,

@@ -3,6 +3,7 @@ use hashbrown::{HashMap, HashSet};
 
 use kartta_lang::{SymbolKind, ValueUses};
 
+use crate::dispatch::method_set_implementors;
 use crate::graph::{
     Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Selector, distinct, is_parent,
     last_segment, names_as_parent,
@@ -11,7 +12,8 @@ use crate::resolve::Cascade;
 use crate::stored::{Parent, StoredAssertion, SymbolAt};
 use crate::strings::Str;
 
-/// A type that names another as its parent, or names one of that type's implementors.
+/// A type that names another as its parent, or names one of that type's implementors, or that implements it by its
+/// method set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Implementor<'g> {
@@ -19,6 +21,9 @@ pub struct Implementor<'g> {
     pub symbol: Definition<'g>,
     /// How many parents away from the type asked about it is: 1 names that type as a parent.
     pub depth: u32,
+    /// Whether it implements the type asked about by its method set alone, naming it nowhere, as
+    /// [`Graph::implementations`] finds such a type.
+    pub by_method_set: bool,
 }
 
 /// The types that implement, extend or include one type, transitively, and what the query left out.
@@ -71,9 +76,11 @@ impl Graph {
     /// type of exactly that qualified name. Elsewhere, and for a parent those lookups do not reach, it names the type
     /// of that name nearest the file: in it, then in the files it
     /// includes, then in its directory, then anywhere, whose qualified name ends with what a qualified parent spells;
-    /// types of the name tied at the nearest of those each count the parent. A type that implements an interface
-    /// without naming it, as Go's structural typing allows, is not found. Every implementor within `depth` is found
-    /// before `limit` applies, so the limit bounds the answer, not the work, and `total` counts them all.
+    /// types of the name tied at the nearest of those each count the parent. Where a language implements an interface
+    /// by method sets, as Go does, a type that implements the interface asked about by its methods alone, read as
+    /// [`Graph::callers`] reads such a type, is one parent away from it too, marked [`Implementor::by_method_set`];
+    /// a method an embedded field promotes counts for none. Every implementor within `depth` is found before `limit`
+    /// applies, so the limit bounds the answer, not the work, and `total` counts them all.
     #[must_use]
     pub fn implementations<'s>(
         &self,
@@ -94,6 +101,7 @@ impl Graph {
         let mut level = vec![root];
         let mut found: Vec<Implementor<'_>> = Vec::new();
         let mut total = 0;
+        let mut by_method_set: Vec<SymbolAt> = Vec::new();
 
         for at_depth in 1..=depth {
             if level.is_empty() {
@@ -106,12 +114,19 @@ impl Graph {
                     .collect()
             });
             next.retain(|&at| visited.insert(at));
+            if at_depth == 1 {
+                by_method_set = method_set_implementors(&types, &types.cascade, root);
+                by_method_set.retain(|&at| visited.insert(at));
+                next.extend_from_slice(&by_method_set);
+                by_method_set.sort_unstable();
+            }
             next.sort_unstable_by_key(|&at| self.order_of(at));
             total += next.len();
             let unlisted = limit.saturating_sub(found.len());
             found.extend(next.iter().take(unlisted).map(|&at| Implementor {
                 symbol: self.definition_at(at),
                 depth: at_depth,
+                by_method_set: at_depth == 1 && by_method_set.binary_search(&at).is_ok(),
             }));
             level = next;
         }

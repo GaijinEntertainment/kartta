@@ -259,9 +259,9 @@ fn scope(nearness: Nearness, definition: &Definition<'_>) -> &'static str {
 }
 
 /// The `find_implementations` answer: a `<type/>` per implementor, nearest first, `depth` marking one that implements
-/// the type through another. Where the name selects several types, a `<root/>` names the one answered for, and
-/// `<candidate/>` records the most implemented of the others. Where a root's language lets a type implement it without
-/// naming it, the answer says such a type is not listed.
+/// the type through another and `by="method_set"` one that implements it by its method set alone. Where the name
+/// selects several types, a `<root/>` names the one answered for, and `<candidate/>` records the most implemented of
+/// the others. Where a root's language lets a type implement it in a way the answer does not list, the answer says so.
 pub(crate) fn implementations(
     ask: &CallersAsk<'_>,
     found: &[(&str, Implementations<'_>)],
@@ -309,12 +309,20 @@ pub(crate) fn implementations(
     if count == 0 {
         let text = unnamed.as_ref().map_or_else(
             || "the symbol is indexed but nothing implements or extends it".to_owned(),
-            |unnamed| format!("the symbol is indexed but no type names it as a parent - {unnamed} is not listed"),
+            |(go, unnamed)| {
+                let methods = if *go {
+                    " or implements it by its method set"
+                } else {
+                    ""
+                };
+                format!(
+                    "the symbol is indexed but no type names it as a parent{methods} - {unnamed}"
+                )
+            },
         );
         return noted(element, &text, selection);
     }
-    let note =
-        unnamed.map(|unnamed| Element::new("note").inline(&format!("{unnamed} is not listed")));
+    let note = unnamed.map(|(_, unnamed)| Element::new("note").inline(&unnamed));
     let types = found.iter().flat_map(|(family, found)| {
         found.found.iter().map(move |implementor| {
             let symbol = &implementor.symbol;
@@ -325,6 +333,7 @@ pub(crate) fn implementations(
                     "depth",
                     (implementor.depth > 1).then_some(implementor.depth),
                 )
+                .optional("by", implementor.by_method_set.then_some("method_set"))
                 .close()
         })
     });
@@ -332,11 +341,15 @@ pub(crate) fn implementations(
     element.children(note.into_iter().chain(selection).chain(types).chain(cut))
 }
 
-/// The types the answer cannot list, where a root's language lets a type implement it without naming it: a Go or
-/// TypeScript interface, or a Python protocol, a class whose bases list typing's `Protocol` itself, written bare or as
-/// `typing.Protocol` or `typing_extensions.Protocol`, and subscripted where the class stands outside every function,
-/// each of which a type implements by its members alone.
-fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<String> {
+/// The types the answer cannot list, where a root's language lets a type implement it without naming it, and whether a
+/// Go interface is among the roots: a type that holds a method of a Go interface through an embedded field, and a type
+/// that implements a TypeScript interface or a Python protocol, a class whose bases list typing's `Protocol` itself,
+/// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, and subscripted where the class stands outside
+/// every function, by its members alone.
+fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, String)> {
+    let go = found
+        .iter()
+        .any(|(family, found)| *family == "go" && found.root.kind == SymbolKind::Interface);
     let languages: Vec<&str> = found
         .iter()
         .filter_map(|(family, found)| {
@@ -350,19 +363,23 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<String>
                 })
             };
             match *family {
-                "go" if interface => Some("Go"),
                 "jsts" if interface => Some("TypeScript"),
                 "python" if protocol() => Some("Python"),
                 _ => None,
             }
         })
         .collect();
-    (!languages.is_empty()).then(|| {
+    let embedded = go.then(|| {
+        "a Go type that holds one of its methods through an embedded field is not listed".to_owned()
+    });
+    let members = (!languages.is_empty()).then(|| {
         format!(
-            "a {} type that implements it by its members alone, without naming it,",
+            "a {} type that implements it by its members alone, without naming it, is not listed",
             languages.join(" or ")
         )
-    })
+    });
+    let unlisted: Vec<String> = embedded.into_iter().chain(members).collect();
+    (!unlisted.is_empty()).then(|| (go, unlisted.join("; ")))
 }
 
 /// The `find_implementations` answer for a parent no searched graph holds a type of, `outside_graph` on its envelope:
