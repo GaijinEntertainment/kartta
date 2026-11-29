@@ -931,10 +931,11 @@ impl Server {
         description = "List the types that implement or extend a named interface, base class or trait, transitively, \
                        nearest first, depth= marking one reached through others, at most 500 listed. Use it when a \
                        contract changes and you need everything bound to it, or to find the real targets of a \
-                       dynamically dispatched call. A type that implements an interface without naming it, as Go's and \
-                       TypeScript's structural typing and a Python Protocol allow, is not found, and the answer says \
-                       so. A name no indexed type has, as a library's io.Reader, lists under outside_graph=true the \
-                       types whose written parents end with it, one hop. A name several types end with lists them \
+                       dynamically dispatched call. A Go type that implements an interface by its methods alone is \
+                       listed by=\"method_set\". The answer says what it cannot list: a type that holds a Go method \
+                       through an embedded field, or implements a TypeScript interface or a Python Protocol without \
+                       naming it. A name no indexed type has, as a library's io.Reader, lists under outside_graph=true \
+                       the types whose written parents end with it, one hop. A name several types end with lists them \
                        instead."
     )]
     async fn find_implementations(

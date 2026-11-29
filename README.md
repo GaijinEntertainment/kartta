@@ -128,8 +128,8 @@ The two work together: kartta for structure and search, a language server for th
   still found by path and by `grep`.
 - **No framework awareness.** It follows no HTTP route to its handler, no dependency injection and no event emitter.
 - **No edge between languages,** such as a call through FFI.
-- **Calls it cannot bind yet:** a Go type that satisfies an interface without naming it, a Go call on a field of
-  function type, and a C or C++ call inside a body that a function-like macro heads.
+- **Calls it cannot bind yet:** a Go type that satisfies an interface through a method an embedded field promotes, a Go
+  call on a field of function type, and a C or C++ call inside a body that a function-like macro heads.
 - **No edit, rename or semantic search tools.** kartta answers questions about code and changes none of it.
 - **The index lives in memory.** A new server builds it again over its cache, in the time the table above gives.
 

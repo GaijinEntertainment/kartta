@@ -132,6 +132,77 @@ pub(crate) fn parent_methods<'g>(
     dispatching
 }
 
+/// The types that implement `interface` by their method sets under [`Implements::MethodSets`], as
+/// [`parent_methods`] reads an interface for a method: each type, other than an interface or an alias, that declares a
+/// method of a name the interface spells, the one the fewest symbols share, and that its package gives every method the
+/// interface spells, once for each method of that name it declares. Empty under another reading, and for a type that is
+/// no interface.
+pub(crate) fn method_set_implementors<'g>(
+    types: &Types<'g>,
+    cascade: &Cascade<'g>,
+    interface: SymbolAt,
+) -> Vec<SymbolAt> {
+    let graph = cascade.graph;
+    let Implements::MethodSets(same) = cascade.conventions.implements else {
+        return Vec::new();
+    };
+    if graph.sym(interface).kind != SymbolKind::Interface {
+        return Vec::new();
+    }
+    let Some(spelled) = rarest_method(types, cascade, interface, &mut Vec::new()) else {
+        return Vec::new();
+    };
+    let mut found: Vec<SymbolAt> = Vec::new();
+    for &method in graph.named(spelled) {
+        let symbol = graph.sym(method);
+        let Some(owner) = symbol.owner.filter(|_| symbol.kind == SymbolKind::Method) else {
+            continue;
+        };
+        let interfaces = MethodSets {
+            types,
+            cascade,
+            same,
+            owner,
+            package: method.file,
+        };
+        let listed = found.len();
+        found.extend((graph.named(owner).iter().copied()).filter(|&at| {
+            let kind = graph.sym(at).kind;
+            kind.is_type()
+                && !matches!(kind, SymbolKind::Interface | SymbolKind::TypeAlias)
+                && interfaces.in_the_package(at.file)
+        }));
+        if found.len() > listed && !interfaces.implements(interface) {
+            found.truncate(listed);
+        }
+    }
+    found
+}
+
+/// The name of a method `interface` spells, or one an interface it embeds spells, that the fewest symbols share.
+fn rarest_method(
+    types: &Types<'_>,
+    cascade: &Cascade<'_>,
+    interface: SymbolAt,
+    walked: &mut Vec<SymbolAt>,
+) -> Option<Str> {
+    if walked.contains(&interface) {
+        return None;
+    }
+    walked.push(interface);
+    let graph = cascade.graph;
+    let name = graph.sym(interface).name;
+    let own = (graph.file(interface.file).symbols.iter())
+        .filter(|symbol| symbol.kind == SymbolKind::Method && symbol.owner == Some(name))
+        .map(|symbol| symbol.name)
+        .min_by_key(|&method| graph.named(method).len());
+    own.or_else(|| {
+        (types.named_by_parents(interface).iter().flatten())
+            .filter(|&&at| graph.sym(at).kind == SymbolKind::Interface)
+            .find_map(|&at| rarest_method(types, cascade, at, walked))
+    })
+}
+
 /// The interfaces one type implements by its method set: the type `owner` names in the package of the file at
 /// `package`.
 struct MethodSets<'a, 'g> {
@@ -168,12 +239,16 @@ impl MethodSets<'_, '_> {
                 .copied())
             .find(|&at| graph.sym(at).kind == SymbolKind::Interface)
         });
-        interface.is_some_and(|interface| {
-            (self.in_the_package(interface.file)
-                || self.imports(self.package, interface.file)
-                || self.imports(interface.file, self.package))
-                && self.is_satisfied(interface, &mut Vec::new())
-        })
+        interface.is_some_and(|interface| self.implements(interface))
+    }
+
+    /// Whether the owner implements `interface`, declared in its package, or in one that its package imports or that
+    /// imports its package.
+    fn implements(&self, interface: SymbolAt) -> bool {
+        (self.in_the_package(interface.file)
+            || self.imports(self.package, interface.file)
+            || self.imports(interface.file, self.package))
+            && self.is_satisfied(interface, &mut Vec::new())
     }
 
     // constraint: an import includes every file of the package it names that the importer's build reads, so the
