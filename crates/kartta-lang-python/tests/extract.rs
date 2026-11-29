@@ -845,6 +845,20 @@ fn superclasses_are_parents_as_written() {
 }
 
 #[test]
+fn a_subscripted_base_is_the_parent_its_value_names() {
+    let raw = extract(
+        b"class Box(Base[int], typing.Generic[T], metaclass=Meta):\n    pass\n\n\
+          class Reader(Protocol[T]):\n    pass\n\nclass Grid(table[0][1]):\n    pass\n\n\
+          def scope():\n    class Local(Base[int], Plain):\n        pass\n",
+    );
+
+    assert_eq!(named(&raw, "Box").parents, ["Base", "typing.Generic"]);
+    assert_eq!(named(&raw, "Reader").parents, ["Protocol"]);
+    assert_eq!(named(&raw, "Grid").parents, Vec::<String>::new());
+    assert_eq!(named(&raw, "Local").parents, ["Plain"]);
+}
+
+#[test]
 fn a_call_belongs_to_the_function_around_it() {
     let raw = extract(SAMPLE);
 
