@@ -83,6 +83,14 @@ impl Repository for MemoryRepository {
         self.matching(move |file| base(file) == name)
     }
 
+    fn files_named_ignoring_case<'a>(
+        &'a self,
+        name: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        let name = name.to_owned();
+        self.matching(move |file| base(file).eq_ignore_ascii_case(&name))
+    }
+
     fn files_ignoring_case<'a>(&'a self, path: &str) -> Box<dyn Iterator<Item = String> + 'a> {
         let path = path.to_owned();
         self.matching(move |file| file.eq_ignore_ascii_case(&path))
@@ -121,6 +129,28 @@ mod tests {
                 .files_ignoring_case("ui/HUD.nut")
                 .collect::<Vec<_>>(),
             ["UI/Hud.nut", "ui/hud.nut"]
+        );
+    }
+
+    #[test]
+    fn a_name_compared_without_case_finds_each_file_whose_last_component_differs_only_in_ascii_case()
+     {
+        let repository =
+            MemoryRepository::of_paths(["Math/SSE2NEON.h", "inc/sse2neon.h", "sse2neon/other.h"]);
+
+        assert_eq!(
+            repository
+                .files_named_ignoring_case("Sse2Neon.h")
+                .collect::<Vec<_>>(),
+            ["Math/SSE2NEON.h", "inc/sse2neon.h"]
+        );
+        let outside_ascii = MemoryRepository::of_paths(["inc/Ä.h", "inc/ä.h"]);
+        assert_eq!(
+            outside_ascii
+                .files_named_ignoring_case("ä.h")
+                .collect::<Vec<_>>(),
+            ["inc/ä.h"],
+            "a byte outside ASCII matches only itself"
         );
     }
 
