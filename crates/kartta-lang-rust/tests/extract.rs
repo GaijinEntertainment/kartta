@@ -1120,6 +1120,38 @@ fn a_method_call_on_a_local_records_the_type_its_initializer_constructs_or_its_l
 }
 
 #[test]
+fn a_method_call_on_a_local_records_the_type_its_struct_literal_names() {
+    let raw = extract(
+        b"struct Sink { x: u8 }\nstruct Wrapped<T>(T);\nenum Shape { Circle { r: u8 } }\n\
+          impl Sink {\n\
+          \x20   fn shapes() {\n\
+          \x20       let plain = Sink {};\n        plain.a();\n\
+          \x20       let pathed = a::Sink { x };\n        pathed.b();\n\
+          \x20       let generic = Wrapped::<u8> { 0: 1 };\n        generic.c();\n\
+          \x20       let own = Self { x: 1 };\n        own.d();\n\
+          \x20       let variant = Shape::Circle { r: 1 };\n        variant.e();\n\
+          \x20       Sink { x: 1 }.f();\n\
+          \x20   }\n\
+          }\n",
+    );
+
+    assert_eq!(
+        (raw.calls.iter())
+            .filter(|call| call.callee.len() == 1)
+            .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("a", Some("Sink")),
+            ("b", Some("Sink")),
+            ("c", Some("Wrapped")),
+            ("d", Some("Sink")),
+            ("e", Some("Shape")),
+            ("f", Some("Sink")),
+        ]
+    );
+}
+
+#[test]
 fn a_method_call_on_a_chain_records_the_type_the_chain_constructs_or_unwraps() {
     let raw = extract(
         b"use crate::Held;\nstruct Sink;\n\

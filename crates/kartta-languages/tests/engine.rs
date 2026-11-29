@@ -1808,6 +1808,94 @@ fn a_rust_call_on_a_local_binds_the_method_of_the_type_its_initializer_construct
 }
 
 #[test]
+fn a_rust_call_on_a_local_binds_the_method_of_the_type_its_struct_literal_names() {
+    let tree = tree_of(&[(
+        "src/lib.rs",
+        "pub struct Watcher;\n\
+         impl Watcher {\n\
+         \x20   pub fn new() -> Self {\n\
+         \x20       Watcher\n\
+         \x20   }\n\
+         \x20   pub fn drain(&self) {}\n\
+         }\n\
+         pub struct Other;\n\
+         impl Other {\n\
+         \x20   pub fn drain(&self) {}\n\
+         }\n\
+         pub fn constructed() {\n\
+         \x20   let w = Watcher::new();\n\
+         \x20   w.drain();\n\
+         }\n\
+         pub fn literal() {\n\
+         \x20   let w = Watcher {};\n\
+         \x20   w.drain();\n\
+         }\n",
+    )]);
+    let engine = build(&tree, &["rust"]);
+    let (_, graph) = engine
+        .graph_of("src/lib.rs")
+        .expect("a language claims the file");
+    let callers = graph
+        .callers("Watcher::drain", Limits::new(1))
+        .expect("the name is defined");
+
+    assert_eq!(
+        (callers.reached.iter())
+            .map(|reached| (reached.symbol.name, reached.symbol.line, reached.confidence))
+            .collect::<Vec<_>>(),
+        [
+            ("constructed", 12, confidence::RECEIVER),
+            ("literal", 16, confidence::RECEIVER),
+        ]
+    );
+}
+
+#[test]
+fn a_rust_call_on_a_local_binds_through_the_path_its_struct_literal_names() {
+    let tree = tree_of(&[
+        ("src/lib.rs", "mod b;\nmod caller;\n"),
+        (
+            "src/b.rs",
+            "pub struct Watcher;\n\
+             impl Watcher {\n\
+             \x20   pub fn new() -> Self {\n\
+             \x20       Watcher\n\
+             \x20   }\n\
+             \x20   pub fn drain(&self) {}\n\
+             }\n",
+        ),
+        (
+            "src/caller.rs",
+            "pub fn constructed() {\n\
+             \x20   let w = crate::b::Watcher::new();\n\
+             \x20   w.drain();\n\
+             }\n\
+             pub fn literal() {\n\
+             \x20   let w = crate::b::Watcher {};\n\
+             \x20   w.drain();\n\
+             }\n",
+        ),
+    ]);
+    let engine = build(&tree, &["rust"]);
+    let (_, graph) = engine
+        .graph_of("src/b.rs")
+        .expect("a language claims the file");
+    let callers = graph
+        .callers("Watcher::drain", Limits::new(1))
+        .expect("the name is defined");
+
+    assert_eq!(
+        (callers.reached.iter())
+            .map(|reached| (reached.symbol.file, reached.symbol.name, reached.confidence))
+            .collect::<Vec<_>>(),
+        [
+            ("src/caller.rs", "constructed", confidence::RECEIVER),
+            ("src/caller.rs", "literal", confidence::RECEIVER),
+        ]
+    );
+}
+
+#[test]
 fn a_rust_call_on_a_chain_binds_the_method_of_the_type_the_chain_holds() {
     let tree = tree_of(&[(
         "src/lib.rs",
