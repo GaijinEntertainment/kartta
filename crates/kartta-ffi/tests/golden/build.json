@@ -2,9 +2,9 @@
   "answer": {
     "ok": {
       "content_index": {
-        "bytes": 788530,
+        "bytes": 788590,
         "files": 14,
-        "trigrams": 629
+        "trigrams": 648
       },
       "entries": 18,
       "errors": {
@@ -20,18 +20,18 @@
           "kinds": {
             "const": 1,
             "func": 38,
-            "iface": 2,
-            "method": 4,
-            "struct": 2,
+            "iface": 3,
+            "method": 6,
+            "struct": 3,
             "var": 3
           },
           "local_calls": 0,
           "name": "go",
           "reads": 4,
-          "symbols": 50,
-          "types": 4,
+          "symbols": 54,
+          "types": 5,
           "updates": 0,
-          "uses": 8,
+          "uses": 9,
           "writes": 0
         },
         {

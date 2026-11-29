@@ -486,6 +486,8 @@ struct ImplementorDef<'g> {
     #[serde(with = "DefinitionDef")]
     symbol: Definition<'g>,
     depth: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    by_method_set: bool,
 }
 
 #[derive(Debug, Serialize)]
