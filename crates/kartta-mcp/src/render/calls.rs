@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use kartta::{
     CallPath, Candidate, Conventions, Definition, DirectCalls, EngineChange, FileScope, Hotspot,
-    Reached, Reference, References, Seed, Segment, SegmentSymbol, Selector, SelfCall, SymbolFlags,
-    SymbolKind, TypeUses, Unbound, Walk,
+    Reach, Reached, Reference, References, Seed, Segment, SegmentSymbol, Selector, SelfCall,
+    SymbolFlags, SymbolKind, TypeUses, Unbound, Walk,
 };
 
 use super::{
@@ -203,31 +203,110 @@ fn path_match(ask: &PathAsk<'_>, family: &str, path: &CallPath<'_>) -> String {
         return noted(element.attr("found", false), &text, passed_over);
     }
     if !path.found {
-        let text = if path.below_confidence > 0 {
-            below_the_floor(
-                &format!("no call chain within {} calls", ask.hops),
-                path.below_confidence,
-                ("caller binds", "callers bind"),
-                "min_confidence \"any\" follows",
-            )
-        } else {
-            format!(
-                "no call chain within {} calls - the graph misses dynamic and unresolved calls, so this does not show \
-                 that the code holds none",
-                ask.hops
-            )
-        };
-        return noted(
-            element.attr("found", false),
-            &format!("{text}{picked_only}"),
-            passed_over,
-        );
+        return path_miss(ask, element, path, (picked_only, passed_over));
     }
     let hops = path
         .hops
         .iter()
         .map(|hop| edge("ref", hop).attr("at", hop.line).close());
     element.children(hops.chain(passed_over))
+}
+
+/// The `<match>` of a call path's miss the cap did not stop: the note of the search, then, where the walk over
+/// `from`'s callees ran, what it reached and each call it could not follow; then the candidates `passed_over` and the
+/// `picked_only` note that names them.
+fn path_miss(
+    ask: &PathAsk<'_>,
+    element: Element,
+    path: &CallPath<'_>,
+    (picked_only, passed_over): (&str, Vec<String>),
+) -> String {
+    let none = format!("no call chain within {} calls", ask.hops);
+    let text = if path.below_confidence > 0 {
+        below_the_floor(
+            &none,
+            path.below_confidence,
+            ("caller binds", "callers bind"),
+            "min_confidence \"any\" follows",
+        )
+    } else if path.reach.is_none() {
+        format!(
+            "{none} - the graph misses dynamic and unresolved calls, so this does not show that the code holds none"
+        )
+    } else {
+        none
+    };
+    let Some(reach) = &path.reach else {
+        return noted(
+            element.attr("found", false),
+            &format!("{text}{picked_only}"),
+            passed_over,
+        );
+    };
+    let listed = reach.unbound.len() + reach.undispatched.len();
+    let shown = if listed < reach.unresolved { listed } else { 0 };
+    let element = element
+        .count("callees", reach.symbols)
+        .count("unresolved", reach.unresolved)
+        .count("unresolved_shown", shown)
+        .attr("found", false);
+    let records = unfollowed_records(reach, &path.from, shown > 0);
+    let text = format!("{text}{}{picked_only}", reach_note(reach, ask.hops));
+    noted(element, &text, records.chain(passed_over).collect())
+}
+
+/// What a call path's miss says of the walk over `from`'s callees within `hops` calls, after the note of the search:
+/// the cap that stopped the walk, then what its records are, or that every call the graph records along it binds.
+fn reach_note(reach: &Reach<'_>, hops: u32) -> String {
+    let stopped = if reach.truncated {
+        "; the node cap stopped the walk over from's callees, which callees= counts"
+    } else {
+        ""
+    };
+    let records = if reach.unresolved > 0 {
+        format!(
+            " - each unresolved record is a call within {hops} calls of from that the graph could not follow, where a \
+             chain it does not hold can pass: miss= says why the call bound nothing, through= names an interface \
+             method that no method of the graph implements"
+        )
+    } else if reach.truncated {
+        String::new()
+    } else {
+        format!(
+            " - every call the graph records within {hops} calls of from binds a definition it holds"
+        )
+    };
+    format!("{stopped}{records}")
+}
+
+/// The `<unresolved>` record of each call a call path's miss lists of those it could not follow: the first the walk
+/// met, of either kind, up to the cap, the calls that bound nothing before those bound to an interface's method no
+/// method implements, each kind in the order the walk met it; then the line that names the way to the rest, where the
+/// cap `cut` them.
+fn unfollowed_records<'a>(
+    reach: &'a Reach<'_>,
+    from: &'a Definition<'_>,
+    cut: bool,
+) -> impl Iterator<Item = String> + 'a {
+    let unbound = (reach.unbound.iter()).map(|call| unbound_record(call, from));
+    let undispatched = reach.undispatched.iter().map(|call| {
+        Element::new("unresolved")
+            .attr("name", call.method.name)
+            .attr("at", call.line)
+            .optional(
+                "caller_loc",
+                (call.caller != *from).then(|| span(&call.caller)),
+            )
+            .attr("through", call.method.qualified_name)
+            .close()
+    });
+    let cut = cut.then(|| {
+        fixed_cut(
+            "these unresolved records",
+            Some("read_definitions of the symbols find_callees of from walks with these hops"),
+        )
+    });
+    unbound.chain(undispatched).chain(cut)
 }
 
 /// Which of a symbol's sites a `find_references` call lists.
@@ -1257,19 +1336,23 @@ fn unbound_records<'a>(walk: &'a Walk<'_>) -> impl Iterator<Item = String> + 'a 
     });
     walk.unbound
         .iter()
-        .map(|call: &Unbound<'_>| {
-            Element::new("unresolved")
-                .attr("name", call.callee)
-                .optional("receiver", call.receiver)
-                .attr("at", call.line)
-                .optional(
-                    "caller_loc",
-                    (call.caller != walk.root).then(|| span(&call.caller)),
-                )
-                .attr("miss", call.miss.label())
-                .close()
-        })
+        .map(|call| unbound_record(call, &walk.root))
         .chain(cut)
+}
+
+/// The `<unresolved>` record of a call that bound nothing: the callee and the receiver as the call writes it, its line,
+/// the caller's place where the caller is not `root`, and why it bound nothing.
+fn unbound_record(call: &Unbound<'_>, root: &Definition<'_>) -> String {
+    Element::new("unresolved")
+        .attr("name", call.callee)
+        .optional("receiver", call.receiver)
+        .attr("at", call.line)
+        .optional(
+            "caller_loc",
+            (call.caller != *root).then(|| span(&call.caller)),
+        )
+        .attr("miss", call.miss.label())
+        .close()
 }
 
 /// Starts a `<match>`: the family graph, and the symbol a name selected in it with its place.
