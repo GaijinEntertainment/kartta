@@ -262,8 +262,20 @@ fn a_variable_or_a_constant_a_body_declares_is_local_to_it_and_a_call_of_its_nam
         .collect();
     assert_eq!(
         locals,
-        ["resp", "run", "cfg"],
-        "a function or a class value is no local, nor is the module's constant"
+        ["resp", "run", "cfg", "done"],
+        "a class value is no local, nor is the module's constant"
+    );
+    let anonymous = extracted(
+        "src/panel.js",
+        "register(class {\n    start() {}\n});\nconst actions = {\n    stop() {},\n};\n",
+    );
+    let locals: Vec<&str> = (anonymous.local_symbols.iter())
+        .map(|id| anonymous.symbols[id.0 as usize].name.as_str())
+        .collect();
+    assert_eq!(
+        locals,
+        ["stop"],
+        "an object literal's method is local, a class's is not"
     );
     let typed: Vec<_> = (uses(&extraction).into_iter())
         .filter(|&(_, name, ..)| name == "port")

@@ -199,6 +199,8 @@ pub struct Conventions {
     /// Whether a variable or a constant can be called. True where a function-valued binding is a callable form of the
     /// language; false where such a name is data, and a call of it is some other symbol's.
     pub values_are_call_targets: bool,
+    /// Where a call reaches a function a body declares.
+    pub local_functions: LocalFunctions,
     /// Whether a call can bind a namespace of the name it calls.
     pub namespace_calls: NamespaceCalls,
     /// The separator that joins an owner's chain of names, `.` in `A.Worker` and `::` in `a::Worker`, where an owner
@@ -330,6 +332,7 @@ impl Conventions {
         own_members: OwnMembers::Fallback,
         inherited_members: InheritedMembers::Unreached,
         values_are_call_targets: true,
+        local_functions: LocalFunctions::InTheirBody,
         namespace_calls: NamespaceCalls::Bound,
         owner_chain_separator: None,
         class_member_separator: None,
@@ -710,6 +713,21 @@ pub enum DataUses {
     /// nowhere the language reads but through a call on it, which the extraction records as a call, or by its
     /// runtime's reflection. A local stays unjudged, because no use binds a local.
     Every,
+}
+
+/// Where a call reaches a function local to a body, one of an extraction's
+/// [`local_symbols`](crate::Extraction::local_symbols).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum LocalFunctions {
+    /// From inside that body alone.
+    #[default]
+    InTheirBody,
+    /// Through the values that carry it out of that body too, as a TypeScript object literal's method or a closure a
+    /// body returns: a call through a receiver reaches it, and so does a bare call
+    /// [`CallRef::calls_a_value`](crate::CallRef::calls_a_value) marks. Where values are call targets, any other bare
+    /// call outside its body counts it among the callables of its name, though it binds it by no guess.
+    CarriedByValues,
 }
 
 /// Where a bare use of a name that its own file does not declare binds.

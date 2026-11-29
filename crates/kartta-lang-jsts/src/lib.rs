@@ -46,9 +46,11 @@
 //!   which records the call as a path the graph follows through return types
 //!   ([`Receivers::ReturnPaths`]); an import binding, a class, a namespace and a class declared in a nearer scope keep
 //!   their name.
-//! - A variable or a constant a function body declares by one name, unless a function or a class is its value, is
-//!   local to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or
-//!   a call of a namesake the module declares never binds it.
+//! - A variable, a constant or a function a function body declares by one name, unless a class is its value, is local
+//!   to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or a call
+//!   of a namesake the module declares never binds it. A function an object literal holds as a property or a method is
+//!   local to the code around it too. Outside its body such a function is reached only by a call through a receiver or
+//!   by a bare call of a parameter or of a name a pattern binds, each of which calls a value.
 //! - Data sites inside a definition, each a read, a write (`=`, a key of an object literal whose type is written
 //!   beside it) or an update (`+=`, `++`): a member taken without a call, on `this` as a member of the class around
 //!   the method, on a value whose declaration spells one type, `p: Props` or `new Pool()`, as a member of that type,
@@ -141,9 +143,9 @@ mod tsconfig;
 mod walk;
 
 use kartta_lang::{
-    CallsApart, Conventions, DocComments, IncludedRuntimeMembers, Language, MemberCalls,
-    OwnMembers, RawExtraction, Receivers, Repository, Resolver, TypeUses, UntypedMembers,
-    ValueUses,
+    CallsApart, Conventions, DocComments, IncludedRuntimeMembers, Language, LocalFunctions,
+    MemberCalls, OwnMembers, RawExtraction, Receivers, Repository, Resolver, TypeUses,
+    UntypedMembers, ValueUses,
 };
 
 use crate::flavor::Flavor;
@@ -156,6 +158,7 @@ const CONVENTIONS: Conventions = {
     conventions.own_members = OwnMembers::Unreached;
     conventions.owner_chain_separator = Some(".");
     conventions.bare_call_reaches_enclosing_owners = true;
+    conventions.local_functions = LocalFunctions::CarriedByValues;
     conventions.member_calls = MemberCalls::NearbyFreeFunctionsUnlessTyped;
     conventions.receivers = Receivers::ReturnPaths;
     conventions.calls_apart = CallsApart::Marked;

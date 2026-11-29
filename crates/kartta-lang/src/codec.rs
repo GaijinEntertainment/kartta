@@ -18,6 +18,7 @@ const CALL_RECEIVER: u8 = 1;
 const BINDS_APART: u8 = 1 << 1;
 const CALLS_A_METHOD: u8 = 1 << 2;
 const CALL_ARGUMENTS: u8 = 1 << 3;
+const CALLS_A_VALUE: u8 = 1 << 4;
 
 const FORM: u8 = 0b11;
 const BARE: u8 = 0;
@@ -216,6 +217,7 @@ impl Writer<'_> {
         let mark = |set, mark| if set { mark } else { 0 };
         let marks = mark(call.binds_apart, BINDS_APART)
             | mark(call.calls_a_method, CALLS_A_METHOD)
+            | mark(call.calls_a_value, CALLS_A_VALUE)
             | mark(call.arguments != 0, CALL_ARGUMENTS);
         match call.receiver.as_deref() {
             Some(receiver) => {
@@ -394,7 +396,9 @@ impl<'a> Reader<'a> {
         let site_of = self.id()?;
         let callee = self.text()?;
         let marks = self.byte()?;
-        if marks & !(BINDS_APART | CALLS_A_METHOD | CALL_ARGUMENTS | CALL_RECEIVER) != 0 {
+        if marks & !(BINDS_APART | CALLS_A_METHOD | CALLS_A_VALUE | CALL_ARGUMENTS | CALL_RECEIVER)
+            != 0
+        {
             return Err(Malformed);
         }
         let receiver = if marks & CALL_RECEIVER == 0 {
@@ -415,6 +419,7 @@ impl<'a> Reader<'a> {
             line,
             binds_apart: marks & BINDS_APART != 0,
             calls_a_method: marks & CALLS_A_METHOD != 0,
+            calls_a_value: marks & CALLS_A_VALUE != 0,
             arguments,
         })
     }
@@ -544,23 +549,24 @@ mod tests {
     fn every_call_mark() -> Vec<CallRef> {
         let call = |(site_of, callee, receiver): (SymbolId, &str, Option<&str>),
                     line,
-                    (apart, method, arguments)| CallRef {
+                    (apart, method, value, arguments)| CallRef {
             site_of,
             callee: callee.to_owned(),
             receiver: receiver.map(str::to_owned),
             line,
             binds_apart: apart,
             calls_a_method: method,
+            calls_a_value: value,
             arguments,
         };
         vec![
-            call((SymbolId(0), "read", Some("")), 4, (false, true, 0)),
-            call((FILE_SCOPE, "init", None), 300_000, (false, false, 3)),
-            call((SymbolId(0), "ready", None), 6, (true, false, 0)),
+            call((SymbolId(0), "read", Some("")), 4, (false, true, false, 0)),
+            call((FILE_SCOPE, "init", None), 300_000, (false, false, true, 3)),
+            call((SymbolId(0), "ready", None), 6, (true, false, false, 0)),
             call(
                 (SymbolId(0), "expand", Some("Parser")),
                 6,
-                (true, false, u8::MAX),
+                (true, false, false, u8::MAX),
             ),
         ]
     }
@@ -620,6 +626,7 @@ mod tests {
                 line: 200,
                 binds_apart: false,
                 calls_a_method: false,
+                calls_a_value: false,
                 arguments: 0,
             };
             let (mut written, mut expected) = (Vec::new(), Vec::new());

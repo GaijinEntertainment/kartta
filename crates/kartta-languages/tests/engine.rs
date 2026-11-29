@@ -2423,7 +2423,10 @@ fn a_typescript_bare_call_of_a_parameter_binds_no_method_of_its_name() {
 
     assert!(!self_call("onSuccess"));
     assert!(!self_call("onError"));
-    assert!(self_call("onSettled"));
+    assert!(
+        !self_call("onSettled"),
+        "an object literal's method binds no name in its own body"
+    );
     let resolution = graph.resolution(16);
     assert!(
         (resolution.unbound.iter()).any(|site| site.callee == "onSuccess"),

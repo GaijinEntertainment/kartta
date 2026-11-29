@@ -25,10 +25,12 @@ writes, spells its one type, a type parameter aside, or a variable written as on
 it, or that a call initializes, which names the type the call's return annotation spells, where the call's definition
 has one; as a receiver a
 `var` counts for the block that declares it only, so a call on it after that block keeps the name, though a use of it is
-a use of a module-level value as below. A variable or a constant a function body declares by one name, unless a function
-or a class is its value, is local to that body: no use binds it, a call of its name inside the scope that declares it
-calls it, and a read or a call of a namesake the module declares never binds it. CommonJS export assignments are not
-modelled.
+a use of a module-level value as below. A variable, a constant or a function a function body declares by one name,
+unless a class is its value, is local to that body: no use binds it, a call of its name inside the scope that declares
+it calls it, and a read or a call of a namesake the module declares never binds it. A function an object literal holds
+as a property or a method is local to the code around it too. Outside its body such a function is reached only by a
+call through a receiver or by a bare call of a parameter or of a name a pattern binds, each of which calls a value.
+CommonJS export assignments are not modelled.
 
 A class records the base its `extends` names, in JavaScript as in TypeScript: `Base` for `extends Base` and for
 `extends ns.Base`. An expression that names no class, `mixin(Base)` or `null`, records nothing, and a class expression a

@@ -141,7 +141,8 @@ pub struct Extraction {
     pub local_calls: Vec<LocalCall>,
     /// Uses of a name outside a call, unresolved.
     pub uses: Vec<UseRef>,
-    /// The symbols declared inside a function, method or function-literal body: each is local to that body.
+    /// The symbols declared inside a function, method or function-literal body, each local to that body, and those a
+    /// language reads as local to the code around them, as a TypeScript object literal's method.
     ///
     /// No use binds a local, and a call in `calls` binds one only from inside its holder, the declaration whose
     /// body declares it. The holder is the nearest symbol before the local in `symbols` that this list does not name:
@@ -218,6 +219,12 @@ pub struct CallRef {
     /// False where a member call can call what a module or a table holds, a class among it, as Python's `models.User()`
     /// does.
     pub calls_a_method: bool,
+    /// Whether a bare call's name is bound, where the call is written, to a value its scope holds, as a parameter, a
+    /// name a pattern binds or a named function expression's own name, so the call calls that value rather than a
+    /// declaration its scope finds: under
+    /// [`LocalFunctions::CarriedByValues`](crate::LocalFunctions::CarriedByValues), such a call may reach a function a
+    /// body declares, as a call through a receiver may. False for every other call.
+    pub calls_a_value: bool,
     /// How many arguments the call passes at least, the object of a member call among them, where the language counts
     /// them, or `0`. A call binds no definition that takes fewer ([`Symbol::most_arguments`](crate::Symbol)), and a
     /// count past `0` binds none that requires more ([`Symbol::fewest_arguments`](crate::Symbol)), so such a count
@@ -228,8 +235,9 @@ pub struct CallRef {
 }
 
 impl CallRef {
-    /// A call of `callee` from `site_of` on `line`, with [`binds_apart`](Self::binds_apart) and
-    /// [`calls_a_method`](Self::calls_a_method) false and [`arguments`](Self::arguments) 0. Set the fields that apply.
+    /// A call of `callee` from `site_of` on `line`, with [`binds_apart`](Self::binds_apart),
+    /// [`calls_a_method`](Self::calls_a_method) and [`calls_a_value`](Self::calls_a_value) false and
+    /// [`arguments`](Self::arguments) 0. Set the fields that apply.
     #[inline]
     #[must_use]
     pub const fn new(
@@ -245,6 +253,7 @@ impl CallRef {
             line,
             binds_apart: false,
             calls_a_method: false,
+            calls_a_value: false,
             arguments: 0,
         }
     }
@@ -611,6 +620,7 @@ pub struct FoldedDeclaration {
 ///     line: 1,
 ///     binds_apart: false,
 ///     calls_a_method: false,
+///     calls_a_value: false,
 ///     arguments: 0,
 /// };
 /// ```
