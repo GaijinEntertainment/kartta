@@ -1456,11 +1456,11 @@ fn a_go_type_defined_over_a_struct_takes_none_of_the_struct_s_methods() {
         [
             lines(&[
                 r#"<callees of="use" total="1">"#,
-                concat!(
-                    r#"<match lang="go" of="use" qn="p.use" loc="p.go:9-11" total="0" unresolved="1">no callees - no "#,
-                    "call in its body binds a definition the graph holds; a call into a library or a builtin, ",
-                    "through a function value, or by dynamic dispatch binds none</match>",
-                ),
+                r#"<match lang="go" of="use" qn="p.use" loc="p.go:9-11" total="0" unresolved="1">"#,
+                "no callees - no call in its body binds a definition the graph holds; each unresolved record is a call \
+                 that binds none, and its miss says why",
+                r#"<unresolved name="M" receiver="T" at="10" miss="not_admitted"/>"#,
+                "</match>",
                 "</callees>",
             ]),
             lines(&[
@@ -1470,6 +1470,7 @@ fn a_go_type_defined_over_a_struct_takes_none_of_the_struct_s_methods() {
                     r#"unresolved="1">"#,
                 ),
                 r#"<ref name="T" qn="p.T" loc="p.go:7" role="consumer" hops="1" at="14"/>"#,
+                r#"<unresolved name="M" receiver="T()" at="14" miss="not_admitted"/>"#,
                 "</match>",
                 "</callees>",
             ]),
@@ -4918,6 +4919,7 @@ fn find_callees_counts_the_calls_that_bound_nothing_and_the_callees_below_the_fl
                     r#"<ref name="helper" qn="lib.helper" loc="helper.go:3" role="consumer" confidence="likely" "#,
                     r#"hops="1" at="7"/>"#,
                 ),
+                r#"<unresolved name="Println" receiver="fmt" at="6" miss="external_import"/>"#,
                 "</match>",
                 "</callees>",
             ]),
@@ -4925,9 +4927,11 @@ fn find_callees_counts_the_calls_that_bound_nothing_and_the_callees_below_the_fl
                 r#"<callees of="Run" total="1">"#,
                 concat!(
                     r#"<match lang="go" of="Run" qn="lib.Run" loc="run.go:5-8" total="0" below_confidence="1" "#,
-                    r#"unresolved="1">no callees at this confidence floor - 1 callee binds below it, and "#,
-                    r#"min_confidence "any" lists it</match>"#,
+                    r#"unresolved="1">"#,
                 ),
+                r#"no callees at this confidence floor - 1 callee binds below it, and min_confidence "any" lists it"#,
+                r#"<unresolved name="Println" receiver="fmt" at="6" miss="external_import"/>"#,
+                "</match>",
                 "</callees>",
             ]),
             lines(&[
@@ -4942,6 +4946,117 @@ fn find_callees_counts_the_calls_that_bound_nothing_and_the_callees_below_the_fl
         ],
         "the floor is named only where it dropped a callee"
     );
+}
+
+#[test]
+fn find_callees_lists_each_call_that_bound_nothing_with_why_it_missed() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/fx\n\ngo 1.26\n"),
+        (
+            "fx.go",
+            concat!(
+                "package fx\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\ntype Token struct{ V int }\n\n",
+                "type Box struct{ T Token }\n\nvar g Token\n\nfunc mk() Token { return Token{V: 1} }\n\n",
+                "func use(t Token) int {\n\tfmt.Println(t.V)\n\treturn t.V\n}\n\n",
+                "func env() string { return os.Getenv(\"X\") }\n\nfunc a() { b() }\n\nfunc b() {}\n\n",
+                "func c() {}\n\ntype Runner interface{ Run() }\n\nfunc viaIface(r Runner) { r.Run() }\n\n",
+                "func top() { viaIface(nil) }\n\nfunc both() {\n\tenv()\n\tos.Exit(1)\n}\n",
+            ),
+        ),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answers = [
+        json!({"name": "env"}),
+        json!({"name": "use"}),
+        json!({"name": "viaIface"}),
+        json!({"name": "both", "hops": 2}),
+    ]
+    .map(|arguments| client.answer("find_callees", &arguments));
+
+    let note = "no callees - no call in its body binds a definition the graph holds; each unresolved record is a call \
+                that binds none, and its miss says why";
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="env" total="1">"#,
+                r#"<match lang="go" of="env" qn="fx.env" loc="fx.go:21" total="0" unresolved="1">"#,
+                note,
+                r#"<unresolved name="Getenv" receiver="os" at="21" miss="external_import"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="use" total="1">"#,
+                r#"<match lang="go" of="use" qn="fx.use" loc="fx.go:16-19" total="0" unresolved="1">"#,
+                note,
+                r#"<unresolved name="Println" receiver="fmt" at="17" miss="external_import"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="viaIface" total="1">"#,
+                r#"<match lang="go" of="viaIface" qn="fx.viaIface" loc="fx.go:31" total="1" unexpanded="1">"#,
+                r#"<ref name="Run" qn="fx.Runner.Run" loc="fx.go:29" role="consumer" hops="1" at="31"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="both" total="1">"#,
+                r#"<match lang="go" of="both" qn="fx.both" loc="fx.go:35-38" total="1" unresolved="2">"#,
+                r#"<ref name="env" qn="fx.env" loc="fx.go:21" role="consumer" hops="1" at="36"/>"#,
+                r#"<unresolved name="Exit" receiver="os" at="37" miss="external_import"/>"#,
+                concat!(
+                    r#"<unresolved name="Getenv" receiver="os" at="21" caller_loc="fx.go:21" "#,
+                    r#"miss="external_import"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn find_callees_lists_the_first_50_calls_that_bound_nothing_and_names_the_read_past_them() {
+    let calls = "\tos.Exit(1)\n".repeat(51);
+    let tree = tree(&[
+        ("go.mod", "module example.com/fx\n\ngo 1.26\n"),
+        (
+            "fx.go",
+            &format!("package fx\n\nimport \"os\"\n\nfunc run() {{\n{calls}}}\n"),
+        ),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answer = client.answer("find_callees", &json!({"name": "run"}));
+
+    let listed = (6..56).map(|line| {
+        format!(r#"<unresolved name="Exit" receiver="os" at="{line}" miss="external_import"/>"#)
+    });
+    let expected: Vec<String> = [
+        r#"<callees of="run" total="1">"#.to_owned(),
+        concat!(
+            r#"<match lang="go" of="run" qn="fx.run" loc="fx.go:5-57" total="0" unresolved="51" "#,
+            r#"unresolved_shown="50">"#,
+        )
+        .to_owned(),
+        "no callees - no call in its body binds a definition the graph holds; each unresolved record is a call that \
+         binds none, and its miss says why"
+            .to_owned(),
+    ]
+    .into_iter()
+    .chain(listed)
+    .chain([
+        "a fixed cap cut these unresolved records - read_definitions of the symbols walked lists the rest".to_owned(),
+        "</match>".to_owned(),
+        "</callees>".to_owned(),
+    ])
+    .collect();
+    assert_eq!(answer, expected.join("\n"));
 }
 
 #[test]

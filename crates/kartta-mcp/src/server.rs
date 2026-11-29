@@ -133,6 +133,9 @@ const CALLERS_LISTED: usize = 100;
 /// How many hops `find_callees` walks when the call names none: a body's callees fan out at every hop.
 const CALLEE_HOPS: u32 = 1;
 
+/// How many of the calls that bound nothing a `find_callees` match lists, in the order its walk met them.
+const CALLEES_UNRESOLVED: usize = 50;
+
 /// The MCP server: the tools, over each repository root it indexes.
 #[derive(Clone)]
 pub struct Server {
@@ -1377,10 +1380,12 @@ impl Server {
         description = "Trace what a function or method calls, forward from it - the forward half of find_callers: \
                        \"what does X depend on, what runs when it runs?\" without reading every body it calls. It \
                        answers per language a <match> with its callees as <ref/> records nearest first. unresolved= \
-                       counts the calls in the bodies walked that bound no definition the graph holds - a library, a \
-                       builtin, or a name it could not tell apart: read the body for those. A call through a function \
-                       value, an interface or a virtual method binds only where the graph can name its target, so a \
-                       callee missing here can still run."
+                       counts the calls in the bodies walked that bound no definition the graph holds, and the first \
+                       50 follow as <unresolved/> records, each with the callee as written and a miss=: \
+                       external_import, a package outside the tree; not_exported; undefined, a builtin or code outside \
+                       the graph; not_admitted, a definition the call cannot bind; ambiguous; or past_bound. A call \
+                       through a function value, an interface or a virtual method binds only where the graph can name \
+                       its target, so a callee missing here can still run."
     )]
     async fn find_callees(
         &self,
@@ -1391,7 +1396,8 @@ impl Server {
         self.answer(&p.root, move |indexed| {
             let limits = Limits::new(p.hops.map_or(CALLEE_HOPS, NonZeroU32::get))
                 .with_min_confidence(p.min_confidence.unwrap_or_default().floor())
-                .with_max_symbols(CALLERS_MAX_SYMBOLS);
+                .with_max_symbols(CALLERS_MAX_SYMBOLS)
+                .with_unbound(CALLEES_UNRESOLVED);
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
             let written = Selector::new(&p.name, path_prefix)
