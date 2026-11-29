@@ -815,6 +815,13 @@ impl Repository for CountingReads<'_> {
         self.repository.files_named(name)
     }
 
+    fn files_named_ignoring_case<'a>(
+        &'a self,
+        name: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        self.repository.files_named_ignoring_case(name)
+    }
+
     fn files_ignoring_case<'a>(&'a self, path: &str) -> Box<dyn Iterator<Item = String> + 'a> {
         self.repository.files_ignoring_case(path)
     }

@@ -139,6 +139,21 @@ pub trait Repository: Sync {
     /// The regular files whose last component is `name`, in index order.
     fn files_named<'a>(&'a self, name: &str) -> Box<dyn Iterator<Item = String> + 'a>;
 
+    /// The regular files whose last component equals `name` when ASCII letters are compared without case, in index
+    /// order. A byte outside ASCII matches only itself.
+    ///
+    /// This is for a language whose files a build finds on a file system that ignores letter case, such as a C++
+    /// include that Windows opens in whatever case it is written. The default answers [`files_named`] alone, for a
+    /// repository that cannot compare names without case.
+    ///
+    /// [`files_named`]: Repository::files_named
+    fn files_named_ignoring_case<'a>(
+        &'a self,
+        name: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        self.files_named(name)
+    }
+
     /// The regular files whose path equals `path` when ASCII letters are compared without case, `path` itself among
     /// them when it is one, in index order. A byte outside ASCII matches only itself.
     ///
