@@ -37,10 +37,11 @@ often, is a use at file scope that keeps only the name it spells.
 
 From the path and the repository: each `#include` resolved to the file of the repository it names — the path relative to
 the including file, the exact path, the one file whose path ends in it, else of the copies that end in it the one that
-holds the including file or shares the most directories with it — with no compiler search path, or kept as an
-unresolved import when no file matches or two match equally well, and for a bare name in angle brackets, the spelling
-of a system header, that several copies end in and none holds the including file; and test or generated code marked
-by the file's name.
+holds the including file or shares the most directories with it — with no compiler search path, or kept as an unresolved
+import when no file matches or two match equally well, and for a bare name in angle brackets, the spelling of a system
+header, that several copies end in and none holds the including file; where no file matches in the specifier's letter
+case, the one file that matches it in another ASCII case, by the same paths without ranking copies; and test or
+generated code marked by the file's name.
 
 ## Parse repairs
 

@@ -1,4 +1,4 @@
-use kartta_lang::path::{base, dir, has_component, join, shared_segments};
+use kartta_lang::path::{base, dir, has_component, join, shared_segments, sole};
 use kartta_lang::{
     Callable, CallableRole, Extraction, ImportRef, IncludeRef, RawExtraction, Repository, Resolver,
     Symbol, SymbolFlags, SymbolId, SymbolKind,
@@ -59,6 +59,42 @@ impl<'r> Includes<'r> {
         self.probe(spec)
     }
 
+    // constraint: clang opens the file the build's file system finds, and one that ignores letter case, as Windows'
+    // does, finds a file whose path differs from the specifier in case alone, which clang enters with only a warning
+    // that the path is not portable; so an include that names no file in its own case names the one file that it
+    // names in another: the file at its own path, from the including file's directory first if quoted or relative,
+    // else the one that ends in it at a `/`, and none where two do; a file only of its last component's name is not
+    // taken, since a specifier whose directories no file's path holds spells a library the tree does not hold, as
+    // `<boost/tuple/tuple.hpp>` does
+    fn in_another_case(&self, spec: &str, quoted: bool, path: &str) -> Option<String> {
+        let candidates: Vec<String> = self
+            .repository
+            .files_named_ignoring_case(base(spec))
+            .collect();
+        let named = |target: &str| {
+            sole(
+                candidates
+                    .iter()
+                    .filter(|candidate| candidate.eq_ignore_ascii_case(target))
+                    .cloned(),
+            )
+        };
+        if (quoted || spec.starts_with("./") || spec.starts_with("../"))
+            && let Some(local) = join(dir(path), spec)
+            && let Some(hit) = named(&local)
+        {
+            return Some(hit);
+        }
+
+        named(spec).or_else(|| {
+            sole(
+                (candidates.iter())
+                    .filter(|candidate| ends_at_segment_ignoring_case(candidate, spec))
+                    .cloned(),
+            )
+        })
+    }
+
     fn probe(&self, stem: &str) -> Option<String> {
         HEADER_EXTENSIONS
             .iter()
@@ -81,7 +117,11 @@ impl Includes<'_> {
         }
 
         for directive in directives {
-            match self.include(&directive.spec, directive.form == QUOTED_INCLUDE, path) {
+            let quoted = directive.form == QUOTED_INCLUDE;
+            match self
+                .include(&directive.spec, quoted, path)
+                .or_else(|| self.in_another_case(&directive.spec, quoted, path))
+            {
                 Some(target) => extraction.includes.push(IncludeRef::new(target)),
                 None => extraction.imports.push(ImportRef::new(
                     directive.spec,
@@ -215,6 +255,12 @@ fn sole_highest<'c>(ranked: impl Iterator<Item = (usize, &'c String)>) -> Option
 fn ends_at_segment(path: &str, spec: &str) -> bool {
     path.strip_suffix(spec)
         .is_some_and(|head| head.ends_with('/'))
+}
+
+fn ends_at_segment_ignoring_case(path: &str, spec: &str) -> bool {
+    (path.len().checked_sub(spec.len()))
+        .and_then(|at| path.split_at_checked(at))
+        .is_some_and(|(head, tail)| head.ends_with('/') && tail.eq_ignore_ascii_case(spec))
 }
 
 fn is_test_file(path: &str) -> bool {
@@ -429,6 +475,60 @@ mod tests {
             "the copy beside a farther directory is not meant"
         );
         assert_eq!(targets(&sibling), targets(&driver));
+    }
+
+    #[test]
+    fn an_include_no_file_names_in_its_case_names_the_one_file_it_names_in_another() {
+        let files = [
+            "math/sse2neon/SSE2NEON.h",
+            "math/lib/ml.h",
+            "geom/nurbs/nurbsCurve.h",
+            "app/core/Config.h",
+            "app/Core/config.h",
+            "app/src/Header.h",
+            "app/src/main.cpp",
+            "lib/util.h",
+            "app/src/Util.h",
+            "gui/Widget.h",
+            "gui/WIDGET.h",
+            "common/Math.hpp",
+            "rapidcheck/gen/Tuple.hpp",
+            "other/HEADER.h",
+            "geom/xnurbs/NURBSCURVE.h",
+            "Root.h",
+            "deep/root.h",
+        ];
+        let source =
+            b"#include \"sse2neon.h\"\n#include <nurbs/NurbsCurve.h>\n#include \"header.h\"\n\
+                       #include \"util.h\"\n#include \"widget.h\"\n#include \"core/CONFIG.h\"\n\
+                       #include <../../common/math.hpp>\n#include <boost/tuple/tuple.hpp>\n#include <ROOT.h>\n\
+                       void run() {}\n";
+
+        let extraction = resolved(source, "app/src/main.cpp", &files);
+        let from_math = resolved(
+            b"#include \"sse2neon.h\"\nvoid run() {}\n",
+            "math/lib/ml.h",
+            &files,
+        );
+
+        assert_eq!(targets(&from_math), ["math/sse2neon/SSE2NEON.h"]);
+        assert_eq!(
+            targets(&extraction),
+            [
+                "math/sse2neon/SSE2NEON.h",
+                "geom/nurbs/nurbsCurve.h",
+                "app/src/Header.h",
+                "lib/util.h",
+                "common/Math.hpp",
+                "Root.h"
+            ],
+            "a file in the specifier's own case wins over one beside the includer in another"
+        );
+        assert_eq!(
+            modules(&extraction),
+            ["widget.h", "core/CONFIG.h", "boost/tuple/tuple.hpp"],
+            "two files that differ only in case name none, and one of the name alone none"
+        );
     }
 
     #[test]
