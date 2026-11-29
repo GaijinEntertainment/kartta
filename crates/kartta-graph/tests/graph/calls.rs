@@ -4770,6 +4770,90 @@ fn a_call_path_names_each_hop_from_the_start() {
 }
 
 #[test]
+fn a_call_path_miss_counts_what_from_reaches_and_lists_the_calls_it_could_not_follow_up_to_its_limit()
+ {
+    let graph = graph(&[file(
+        "src/fx.c",
+        vec![
+            function("top", 1),
+            function("via", 5),
+            function("a", 10),
+            function("b", 13),
+            function("c", 16),
+            Symbol::new("Runner", SymbolKind::Interface, 20, 23),
+            member("Runner", "Run", SymbolKind::Method, 21),
+            Symbol::new("Stopper", SymbolKind::Interface, 25, 28),
+            member("Stopper", "Stop", SymbolKind::Method, 26),
+            member("Machine", "Stop", SymbolKind::Method, 30),
+            Symbol::new("Logger", SymbolKind::Interface, 32, 36),
+            member("Logger", "flush", SymbolKind::Method, 33),
+        ],
+        vec![
+            call(0, "via", 2),
+            call(0, "printf", 3),
+            member_call(1, "Runner", "Run", 6),
+            call(1, "abort", 7),
+            member_call(1, "Stopper", "Stop", 8),
+            member_call(1, "Logger", "flush", 9),
+            call(2, "b", 11),
+            call(11, "write", 34),
+        ],
+    )]);
+    let reach = |from: &str, limits: Limits| {
+        let path = graph
+            .call_path(from, "c", limits)
+            .expect("both are defined");
+        path.reach.map(|reach| {
+            let unbound: Vec<_> = (reach.unbound.iter())
+                .map(|call| (call.caller.name, call.callee, call.line))
+                .collect();
+            let undispatched: Vec<_> = (reach.undispatched.iter())
+                .map(|call| (call.caller.name, call.method.qualified_name, call.line))
+                .collect();
+            (reach.symbols, reach.unresolved, unbound, undispatched)
+        })
+    };
+
+    assert_eq!(reach("top", Limits::new(8)), None, "no limit walks nothing");
+    assert_eq!(
+        reach("top", Limits::new(8).with_unbound(5)),
+        Some((
+            4,
+            4,
+            vec![
+                ("top", "printf", 3),
+                ("via", "abort", 7),
+                ("flush", "write", 34)
+            ],
+            vec![("via", "Runner::Run", 6)]
+        )),
+        "a method of the name outside an interface may run for Stopper::Stop, and Logger::flush has a body"
+    );
+    assert_eq!(
+        reach("top", Limits::new(8).with_unbound(2)),
+        Some((
+            4,
+            4,
+            vec![("top", "printf", 3)],
+            vec![("via", "Runner::Run", 6)]
+        )),
+        "the limit keeps the first calls the walk meets, of either kind"
+    );
+    assert_eq!(
+        reach("a", Limits::new(8).with_unbound(5)),
+        Some((1, 0, Vec::new(), Vec::new()))
+    );
+    assert_eq!(
+        graph
+            .call_path("a", "b", Limits::new(8).with_unbound(5))
+            .expect("both are defined")
+            .reach,
+        None,
+        "a chain found walks nothing more"
+    );
+}
+
+#[test]
 fn a_call_path_takes_the_shorter_of_two_chains() {
     let graph = graph(&[file(
         "a.go",
