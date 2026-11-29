@@ -128,10 +128,11 @@
 //! path less the specifier, holds the including file is named, the deepest root where roots nest, as a file of one
 //! vendored copy of a library reaches its own copy. Where no root holds the including file, the one of those files
 //! whose directory shares the most leading directories with the including file's is named, as the build of the code
-//! beside a copy sets that copy's include path; none of them is named where two share as many, or for a bare name in
-//! angle brackets, which spells a system header such as `<time.h>`, since a missing include is better than a wrong
-//! one. A file sees what the files it includes include in turn, as the preprocessor pastes them in, so its includes
-//! are [`IncludeReach::Transitive`].
+//! beside a copy sets that copy's include path. Of those that share as many, the one whose root sits in a directory
+//! holding the including file is named, as a project's `include/` sits beside its sources. None of them is named where
+//! no such root or two of them do, or for a bare name in angle brackets, which spells a system header such as
+//! `<time.h>`, since a missing include is better than a wrong one. A file sees what the files it includes include
+//! in turn, as the preprocessor pastes them in, so its includes are [`IncludeReach::Transitive`].
 //!
 //! The resolver also flags a file's symbols by its path: as test code under a `test`, `tests`, `unittest` or
 //! `unittests` directory in any case, or with a name ending in `Test`, `_test` or `_unittest` or starting with
