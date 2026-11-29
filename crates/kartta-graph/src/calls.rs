@@ -334,6 +334,43 @@ pub struct CallPath<'g> {
     /// The most called of each end's passed-over callables, `from`'s then `to`'s, the most first, then in path order,
     /// at most each end's selector's [`candidate_limit`](Selector::candidate_limit).
     pub candidates: (Vec<Candidate<'g>>, Vec<Candidate<'g>>),
+    /// On a miss the symbol cap did not stop, under limits that list [`unbound`](Limits::unbound) calls, what `from`
+    /// reaches within the same limits; `None` otherwise.
+    pub reach: Option<Reach<'g>>,
+}
+
+/// What a walk over the callees of a call path's `from` found where no chain joins the ends.
+///
+/// It counts how far the walk got and lists the calls along it the graph could not follow, past which a chain the
+/// graph does not hold can run.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Reach<'g> {
+    /// The symbols `from` reaches through the calls the graph binds, each once, as [`Graph::callees`] walks them.
+    pub symbols: usize,
+    /// Whether the symbol cap stopped the walk, so `from` reaches more than [`symbols`](Self::symbols).
+    pub truncated: bool,
+    /// The calls of the symbols the walk expanded that the graph could not follow: those [`Walk::unresolved`] counts,
+    /// and those bound to a method an interface declares with no call of its own, of whose name the graph holds no
+    /// method outside an interface, so what runs is code the graph does not hold.
+    pub unresolved: usize,
+    /// The first of the calls that bound no definition, as [`Walk::unbound`] lists them.
+    pub unbound: Vec<Unbound<'g>>,
+    /// The first of the calls bound to such an interface method, in the same order; with
+    /// [`unbound`](Self::unbound), at most the limits' [`unbound`](Limits::unbound).
+    pub undispatched: Vec<Undispatched<'g>>,
+}
+
+/// A call bound to a method an interface declares that no method the graph holds may implement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Undispatched<'g> {
+    /// The definition whose body makes the call.
+    pub caller: Definition<'g>,
+    /// The one-based line of the call.
+    pub line: u32,
+    /// The interface's method the call binds.
+    pub method: Definition<'g>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -607,6 +644,8 @@ pub(crate) struct Calls<'g> {
     unresolved: usize,
     unbound_limit: usize,
     unbound: Vec<Unbound<'g>>,
+    lists_undispatched: bool,
+    undispatched: Vec<Undispatched<'g>>,
     callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     called_names: HashSet<Str, FixedState>,
     uncertain: HashMap<Str, Uncertain, FixedState>,
@@ -757,6 +796,8 @@ impl<'g> Calls<'g> {
             unresolved: 0,
             unbound_limit: 0,
             unbound: Vec::new(),
+            lists_undispatched: false,
+            undispatched: Vec::new(),
             callers: HashMap::default(),
             called_names: HashSet::default(),
             uncertain: HashMap::default(),
@@ -1100,6 +1141,9 @@ impl<'g> Calls<'g> {
                 }
             };
             let callable = self.cascade.canonical(callee);
+            if self.lists_undispatched && self.is_undispatched(callable) {
+                self.count_undispatched(&call, callable);
+            }
             for twin in self.cascade.twins(&call, (callee, confidence)) {
                 keep_stronger(&mut strongest, twin, Edge::new(twin, confidence, call.line));
             }
@@ -1119,9 +1163,40 @@ impl<'g> Calls<'g> {
             return;
         }
         self.unresolved += 1;
-        if self.unbound.len() < self.unbound_limit {
+        if self.unbound.len() + self.undispatched.len() < self.unbound_limit {
             self.unbound.push(Unbound::new(self.graph, call, miss));
         }
+    }
+
+    fn count_undispatched(&mut self, call: &Call, method: SymbolAt) {
+        self.unresolved += 1;
+        if self.unbound.len() + self.undispatched.len() < self.unbound_limit {
+            self.undispatched.push(Undispatched {
+                caller: self.graph.definition_at(call.caller_at()),
+                line: call.line,
+                method: self.graph.definition_at(method),
+            });
+        }
+    }
+
+    /// Whether `method` is a method an interface declares that makes no call, of whose name the graph holds no method
+    /// outside an interface: no implementation the graph holds can run in its place.
+    fn is_undispatched(&self, method: SymbolAt) -> bool {
+        let graph = self.graph;
+        let on_an_interface = |at: SymbolAt| {
+            graph.sym(at).kind == SymbolKind::Method
+                && (self.cascade.class_of(at))
+                    .is_some_and(|class| graph.sym(class).kind == SymbolKind::Interface)
+        };
+        let file = graph.file(method.file);
+        on_an_interface(method)
+            && file.calls_by(method.index).is_empty()
+            && file.local_calls_by(method.index).is_empty()
+            && (graph.named(graph.sym(method).name).iter()).all(|&other| {
+                other == method
+                    || graph.sym(other).kind != SymbolKind::Method
+                    || on_an_interface(other)
+            })
     }
 
     fn walked_callees(&mut self, body: SymbolAt) -> Cow<'_, [Edge]> {
@@ -1269,6 +1344,8 @@ impl<'g> Calls<'g> {
             let edges = self.with_dispatched(current, dispatched);
             end = search.take(&self.cascade, (current, depth + 1), &edges);
         }
+        let reach = (end == PathEnd::Exhausted && limits.unbound > 0)
+            .then(|| self.reach_from(start, limits));
 
         CallPath {
             from: self.graph.definition_at(start),
@@ -1281,6 +1358,27 @@ impl<'g> Calls<'g> {
             below_confidence: search.below_confidence,
             passed_over: (0, 0),
             candidates: (Vec::new(), Vec::new()),
+            reach,
+        }
+    }
+
+    fn reach_from(&mut self, start: SymbolAt, limits: Limits) -> Reach<'g> {
+        self.unbound_limit = limits.unbound;
+        self.lists_undispatched = true;
+        let mut symbols = 0;
+        let left_out = self.reach(
+            WalkState::new(start, limits),
+            Calls::walked_callees,
+            |_, _| {
+                symbols += 1;
+            },
+        );
+        Reach {
+            symbols,
+            truncated: left_out.truncated,
+            unresolved: self.unresolved,
+            unbound: std::mem::take(&mut self.unbound),
+            undispatched: std::mem::take(&mut self.undispatched),
         }
     }
 }
