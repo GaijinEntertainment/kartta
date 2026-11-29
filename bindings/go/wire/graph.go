@@ -433,6 +433,9 @@ type Implementations struct {
 type Implementor struct {
 	Symbol Definition `json:"symbol"`
 	Depth  int        `json:"depth"`
+	// ByMethodSet is set when the implementor names the root nowhere and implements it by its method set alone, as a Go
+	// type implements an interface.
+	ByMethodSet bool `json:"by_method_set,omitempty"`
 }
 
 // DeadCodeParams are the params of the dead_code method.

@@ -55,6 +55,7 @@ import grepInvalidPattern from '../../../crates/kartta-ffi/tests/golden/grep-inv
 import grep from '../../../crates/kartta-ffi/tests/golden/grep.json' with {type: 'json'};
 import implementationsCandidateLimit from '../../../crates/kartta-ffi/tests/golden/implementations-candidate_limit.json' with {type: 'json'};
 import implementationsCandidates from '../../../crates/kartta-ffi/tests/golden/implementations-candidates.json' with {type: 'json'};
+import implementationsMethodSet from '../../../crates/kartta-ffi/tests/golden/implementations-method_set.json' with {type: 'json'};
 import implementationsOtherKind from '../../../crates/kartta-ffi/tests/golden/implementations-other_kind.json' with {type: 'json'};
 import implementations from '../../../crates/kartta-ffi/tests/golden/implementations.json' with {type: 'json'};
 import listCollapse from '../../../crates/kartta-ffi/tests/golden/list-collapse.json' with {type: 'json'};
@@ -150,6 +151,7 @@ const laterGoldens = {
 	'grep-cut': grepCut,
 	'implementations-candidate_limit': implementationsCandidateLimit,
 	'implementations-candidates': implementationsCandidates,
+	'implementations-method_set': implementationsMethodSet,
 	'implementations-other_kind': implementationsOtherKind,
 	'list-collapse': listCollapse,
 	'outline-declined': outlineDeclined,

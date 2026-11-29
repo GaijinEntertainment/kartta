@@ -839,6 +839,8 @@ The fields of [`References`](#references), and:
 
 - `symbol` ([`Definition`](#definition), always): The implementor.
 - `depth` (integer, always): How many levels below the root it is.
+- `by_method_set` (boolean, optional): Present, and true, when the implementor names the root nowhere and implements it
+  by its method set alone, as a Go type implements an interface.
 
 ### OutlineView
 

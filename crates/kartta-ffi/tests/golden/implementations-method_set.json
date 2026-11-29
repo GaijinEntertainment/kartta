@@ -1,0 +1,44 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "found": [
+            {
+              "by_method_set": true,
+              "depth": 1,
+              "symbol": {
+                "end_line": 11,
+                "exported": false,
+                "file": "go/lib/closer.go",
+                "kind": "struct",
+                "line": 11,
+                "name": "sink",
+                "qualified_name": "lib.sink"
+              }
+            }
+          ],
+          "graph": "go",
+          "passed_over": 0,
+          "root": {
+            "end_line": 9,
+            "exported": false,
+            "file": "go/lib/closer.go",
+            "kind": "iface",
+            "line": 7,
+            "name": "flusher",
+            "qualified_name": "lib.flusher"
+          },
+          "total": 1,
+          "unexpanded": 1
+        }
+      ]
+    }
+  },
+  "method": "implementations",
+  "params": {
+    "depth": 1,
+    "limit": 100,
+    "name": "lib.flusher"
+  }
+}

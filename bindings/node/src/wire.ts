@@ -795,7 +795,15 @@ export type Implementations = {
 	 * direct implementors.
 	 */
 	candidates?: Candidate[];
-	found: Array<{symbol: Definition; depth: number}>;
+	found: Array<{
+		symbol: Definition;
+		depth: number;
+		/**
+		 * Present, and true, when the implementor names the root nowhere and implements it by its method set alone, as a Go
+		 * type implements an interface.
+		 */
+		by_method_set?: boolean;
+	}>;
 	/** The implementors within the depth bound, before the limit. */
 	total: number;
 	unexpanded: number;
