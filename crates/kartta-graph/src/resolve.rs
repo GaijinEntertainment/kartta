@@ -1500,7 +1500,12 @@ impl<'g> Cascade<'g> {
         if let Some(bound) = self.through_the_receiver_s_owner(call, &candidates) {
             return bound;
         }
-        let reach = self.reach(call, &candidates);
+        self.bound_by_name(call, &candidates)
+            .map(|(at, tier)| (at, self.library_guess_or(call, at, tier)))
+    }
+
+    fn bound_by_name(&self, call: &Call, candidates: &Candidates<'_>) -> Result<Bound, Miss> {
+        let reach = self.reach(call, candidates);
         let reach = reach.as_ref();
         let path = (call, self.module_path(call));
 
@@ -1516,7 +1521,7 @@ impl<'g> Cascade<'g> {
             return Err(Miss::ExternalImport);
         }
         if call.receiver.is_none()
-            && let Some(at) = self.dot_imported(&candidates, call.file, Pick::FreeTarget(call))
+            && let Some(at) = self.dot_imported(candidates, call.file, Pick::FreeTarget(call))
         {
             return Ok((at, confidence::IMPORT));
         }
@@ -1528,8 +1533,7 @@ impl<'g> Cascade<'g> {
         if self.conventions.directory_packages
             && let Some(at) = self.scoped_target(
                 call,
-                self.in_package_of(&candidates, call.caller_at())
-                    .into_iter(),
+                self.in_package_of(candidates, call.caller_at()).into_iter(),
                 reach,
             )
         {
@@ -1541,7 +1545,7 @@ impl<'g> Cascade<'g> {
             return Err(self.unadmitted(call));
         }
         if let Some(at) = self
-            .included(call, &candidates, reach)
+            .included(call, candidates, reach)
             .filter(|&at| self.path_names(path, at))
         {
             let tier = if self.another_include_offers_a_type(call, at) {
@@ -1549,14 +1553,14 @@ impl<'g> Cascade<'g> {
             } else {
                 confidence::INCLUDE
             };
-            return Ok((at, self.library_guess_or(call, at, tier)));
+            return Ok((at, tier));
         }
         if !call.names_a_runtime_method
             && let Some(at) = self.re_exported(call)
         {
             return Ok((at, confidence::RE_EXPORT));
         }
-        self.resolve_outside_scope(call, &candidates, reach)
+        self.resolve_outside_scope(call, candidates, reach)
             .and_then(|bound| {
                 if self.path_names(path, bound.0) {
                     Ok(bound)
@@ -1622,7 +1626,7 @@ impl<'g> Cascade<'g> {
             Some(at)
                 if self.can_bind_by_name(call, at) && self.is_pasted_where_called(call, at) =>
             {
-                Ok((at, self.library_guess_or(call, at, confidence::UNIQUE)))
+                Ok((at, confidence::UNIQUE))
             }
             Some(_) => Err(Miss::NotAdmitted),
             None => self
@@ -1833,13 +1837,50 @@ impl<'g> Cascade<'g> {
     }
 
     /// The confidence of a guess where `call` names a library method on a value and its receiver does not spell
-    /// the owner of `at`, and `tier` otherwise.
+    /// the owner of `at`, in the caller's own file only where `at` is a member of the caller's own owner and the call
+    /// names a library method or the caller itself, and `tier` otherwise.
     fn library_guess_or(&self, call: &Call, at: SymbolAt, tier: u8) -> u8 {
-        if self.names_a_library_method_on_a_value(call, at) {
+        let guessed = if tier == confidence::SAME_FILE {
+            self.reaches_its_own_owner_through_a_value(call, at)
+        } else {
+            self.names_a_library_method_on_a_value(call, at)
+        };
+        if guessed {
             confidence::FIRST_PARTY
         } else {
             tier
         }
+    }
+
+    // constraint: where a call on `self` names the caller's owner, a method call that binds a member of that owner
+    // through a value the graph cannot type, or a type alias the graph does not follow to its type, reaches it through
+    // a field, a local or an element, which most often holds another type: a library type's method of the name, as
+    // `self.child.wait()` in `Client::wait`, or a wrapped value's method of the caller's own name
+    fn reaches_its_own_owner_through_a_value(&self, call: &Call, at: SymbolAt) -> bool {
+        let (caller, target) = (self.graph.sym(call.caller_at()), self.graph.sym(at));
+        let (true, Some(receiver), MemberCalls::ModulePaths) = (
+            call.calls_a_method,
+            call.receiver,
+            self.conventions.member_calls,
+        ) else {
+            return false;
+        };
+        if target.owner.is_none() || target.owner != caller.owner {
+            return false;
+        }
+        let strings = &self.graph.strings;
+        let written = strings.resolve(receiver);
+        let named = self.named(receiver);
+        let untyped = written.is_empty()
+            || written.starts_with('.')
+            || (!named.is_empty()
+                && (named.iter()).all(|&ty| self.graph.sym(ty).kind == SymbolKind::TypeAlias));
+        let library = (self.conventions.library_methods)
+            .binary_search(&strings.resolve(call.callee))
+            .is_ok();
+        untyped
+            && (library || target.qualified_name == caller.qualified_name)
+            && !self.receiver_spells_owner(call, at)
     }
 
     // constraint: test code is built apart from the code it tests, so of the definitions a call reaches by name alone,

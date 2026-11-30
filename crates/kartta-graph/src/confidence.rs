@@ -39,6 +39,10 @@ pub const RECEIVER: u8 = 85;
 ///
 /// A call on a bare name that the language writes only for a class, of which the graph holds no type, binds neither
 /// here nor at any tier below the include tiers.
+///
+/// Under [`kartta_lang::MemberCalls::ModulePaths`], a method call on a value the graph cannot type, or on a type
+/// alias, binds a member of the caller's own owner here only as a guess, at [`FIRST_PARTY`], where the language's
+/// standard library declares the name or the member is the caller itself: `self.child.wait()` in `Client::wait`.
 pub const SAME_FILE: u8 = 80;
 /// A definition in the caller's package directory binds, where a language's packages are directories.
 pub const PACKAGE: u8 = 75;
@@ -85,7 +89,9 @@ pub const MADE: u8 = 55;
 /// The one callable of the name in the caller's directory binds.
 ///
 /// Here and at the two steps after it, a call from outside test code binds no test definition, and a test definition
-/// still counts among the definitions of its name nearest the caller.
+/// still counts among the definitions of its name nearest the caller. A method call of a method the language's standard
+/// library declares, on a value the graph cannot type, binds here and at the next step only where its receiver spells
+/// the callable's owner, and otherwise at [`FIRST_PARTY`].
 pub const SAME_DIR: u8 = 50;
 /// The one callable of the name in the caller's parent directory binds.
 pub const PARENT_DIR: u8 = 30;

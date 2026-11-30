@@ -1748,6 +1748,106 @@ fn a_rust_call_of_a_standard_library_method_on_an_untyped_value_binds_the_one_me
     assert_eq!(callers("Watcher::stop"), [("stopped", confidence::UNIQUE)]);
 }
 
+fn bound_in_its_file(engine: &Engine, path: &str, caller: &str, line: u32) -> Vec<(u32, u8)> {
+    let (_, graph) = engine.graph_of(path).expect("a language claims the file");
+    let selector = Selector::new(caller, Some(path)).with_line(Some(line));
+    let walk = graph
+        .callees(selector, Limits::new(1))
+        .expect("the name is defined");
+    let others = (walk.reached.iter())
+        .filter(|reached| reached.symbol.file == path && reached.symbol.kind == SymbolKind::Method)
+        .map(|reached| (reached.symbol.line, reached.confidence));
+    let itself = (walk.self_call).map(|call| (line, call.confidence));
+    others.chain(itself).collect()
+}
+
+#[test]
+fn a_rust_call_of_a_standard_library_method_on_an_untyped_value_binds_its_caller_s_own_method_as_a_guess()
+ {
+    let tree = tree_of(&[
+        (
+            "src/send.rs",
+            "use core::ptr::NonNull;\n\n\
+             pub struct SendSyncPtr<T>(NonNull<T>);\n\n\
+             impl<T> SendSyncPtr<T> {\n\
+             \x20   pub fn cast<U>(&self) -> SendSyncPtr<U> {\n\
+             \x20       SendSyncPtr(self.0.cast::<U>())\n\
+             \x20   }\n\
+             }\n",
+        ),
+        (
+            "src/client.rs",
+            "pub struct Client {\n    child: std::process::Child,\n}\n\n\
+             impl Client {\n    pub fn wait(&mut self) {\n        self.child.wait();\n    }\n}\n",
+        ),
+        (
+            "src/raw.rs",
+            "pub type Raw = *mut u8;\n\n\
+             pub struct Unit {\n    x: Raw,\n}\n\n\
+             impl Unit {\n    pub fn is_null(&self) -> bool {\n        self.x.is_null()\n    }\n}\n",
+        ),
+    ]);
+    let engine = build(&tree, &["rust"]);
+
+    assert_eq!(
+        bound_in_its_file(&engine, "src/send.rs", "SendSyncPtr::cast", 6),
+        [(6, confidence::FIRST_PARTY)],
+        "an expression's value"
+    );
+    assert_eq!(
+        bound_in_its_file(&engine, "src/client.rs", "Client::wait", 6),
+        [(6, confidence::FIRST_PARTY)],
+        "a field of a standard library type"
+    );
+    assert_eq!(
+        bound_in_its_file(&engine, "src/raw.rs", "Unit::is_null", 8),
+        [(8, confidence::FIRST_PARTY)],
+        "a field of an alias to a pointer"
+    );
+}
+
+#[test]
+fn a_rust_call_on_an_untyped_value_binds_its_caller_itself_as_a_guess() {
+    let tree = tree_of(&[
+        (
+            "src/notify.rs",
+            "pub struct Notify;\n\nimpl Notify {\n    pub fn notified(&self) {}\n}\n",
+        ),
+        (
+            "src/watch.rs",
+            "use crate::notify::Notify;\n\n\
+             pub struct BigNotify {\n    inner: [Notify; 8],\n}\n\n\
+             impl BigNotify {\n\
+             \x20   pub fn notify_waiters(&self) {\n\
+             \x20       for notify in &self.inner {\n\
+             \x20           notify.notify_waiters();\n\
+             \x20       }\n\
+             \x20   }\n\n\
+             \x20   #[cfg(loom)]\n\
+             \x20   pub fn notified(&self) {\n\
+             \x20       self.inner[0].notified()\n\
+             \x20   }\n\n\
+             \x20   #[cfg(not(loom))]\n\
+             \x20   pub fn notified(&self) {\n\
+             \x20       self.inner[1].notified()\n\
+             \x20   }\n\
+             }\n",
+        ),
+    ]);
+    let engine = build(&tree, &["rust"]);
+
+    assert_eq!(
+        bound_in_its_file(&engine, "src/watch.rs", "BigNotify::notify_waiters", 8),
+        [(8, confidence::FIRST_PARTY)],
+        "a loop variable"
+    );
+    assert_eq!(
+        bound_in_its_file(&engine, "src/watch.rs", "BigNotify::notified", 20),
+        [(15, confidence::FIRST_PARTY)],
+        "an element of an array field, bound to the caller's cfg twin"
+    );
+}
+
 #[test]
 fn a_rust_call_on_a_parameter_binds_the_method_of_the_type_the_parameter_is_declared_as() {
     let tree = tree_of(&[(
