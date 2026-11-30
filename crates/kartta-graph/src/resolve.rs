@@ -889,10 +889,9 @@ impl<'g> Cascade<'g> {
     /// The declarations `bound` stands for in its package, itself among them.
     fn declarations_of(&self, file: u32, bound: SymbolAt) -> impl Iterator<Item = SymbolAt> {
         let named = self.named(self.graph.sym(bound).name);
+        let dir = self.graph.file(bound.file).dir;
         self.graph
-            .package_files(self.graph.file(bound.file).dir)
-            .iter()
-            .flat_map(move |&slot| self.graph.in_file(named, slot).iter().copied())
+            .in_package(named, dir)
             .filter(self.alike(file, bound))
     }
 

@@ -306,23 +306,31 @@ impl<'g> Cascade<'g> {
     // import sees the package's other files
     fn declarers(&self, read: PackageName) -> impl Iterator<Item = SymbolAt> {
         let package = read.viewer.map(|slot| self.graph.file(slot).package);
-        (self.graph.package_files(read.dir).iter())
-            .filter(move |&&slot| package.is_none_or(|own| self.graph.file(slot).package == own))
-            .filter_map(move |&slot| self.declaration_in(read, slot))
+        (self.graph.in_package(self.named(read.name), read.dir))
+            .filter(move |at| package.is_none_or(|own| self.graph.file(at.file).package == own))
+            .filter(self.declares(read))
     }
 
     fn declaration_in(&self, read: PackageName, slot: u32) -> Option<SymbolAt> {
+        let named = self.named(read.name);
+        self.graph
+            .in_file(named, slot)
+            .iter()
+            .copied()
+            .find(self.declares(read))
+    }
+
+    fn declares(&self, read: PackageName) -> impl Fn(&SymbolAt) -> bool {
         let sees_tests = read.viewer.is_some_and(|viewer| {
             let symbols = &self.graph.file(viewer).symbols;
             symbols.first().is_some_and(|first| first.flags.is_test())
         });
-        let named = self.named(read.name);
-        self.graph.in_file(named, slot).iter().copied().find(|&at| {
+        move |&at| {
             let symbol = self.graph.sym(at);
             symbol.owner.is_none()
                 && self.holder(at).is_none()
                 && (sees_tests || !symbol.flags.is_test())
-        })
+        }
     }
 
     // constraint: a type declared in a body is named only inside that body, and a body rarely declares two types of one
@@ -498,7 +506,6 @@ impl<'g> Cascade<'g> {
         let qualified = self.graph.strings.resolve(symbol.qualified_name);
         let holder = self.holder(ty);
         let file = self.graph.file(ty.file);
-        let in_package = |slot: &&u32| self.graph.file(**slot).package == file.package;
         let qualified_by_type = |member: &StoredSymbol| {
             self.graph
                 .strings
@@ -507,18 +514,13 @@ impl<'g> Cascade<'g> {
                 .and_then(|rest| rest.strip_prefix('.'))
                 == Some(self.graph.strings.resolve(member.name))
         };
-        self.graph
-            .package_files(file.dir)
-            .iter()
-            .filter(in_package)
-            .find_map(|&slot| {
-                self.graph.in_file(named, slot).iter().copied().find(|&at| {
-                    let member = self.graph.sym(at);
-                    member.owner == Some(owner)
-                        && self.holder(at) == holder
-                        && qualified_by_type(member)
-                })
-            })
+        self.graph.in_package(named, file.dir).find(|&at| {
+            let member = self.graph.sym(at);
+            self.graph.file(at.file).package == file.package
+                && member.owner == Some(owner)
+                && self.holder(at) == holder
+                && qualified_by_type(member)
+        })
     }
 
     // constraint: the fields of an anonymous struct are owned by the field or the variable it types and declared inside

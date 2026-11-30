@@ -102,6 +102,34 @@ fn a_receiver_that_names_a_type_binds_its_method_in_the_type_s_own_package() {
 }
 
 #[test]
+fn a_type_s_method_binds_in_its_own_directory_past_a_subdirectory_sorting_among_its_files() {
+    let caller = file(
+        "srv/a.go",
+        "srv",
+        vec![
+            function("srv", "Run", 1),
+            typed("srv", "Server", SymbolKind::Struct, 3),
+        ],
+        vec![member_call("Server", "Close", 2)],
+    );
+    let closer = file(
+        "srv/z.go",
+        "srv",
+        vec![member("srv.Server", "Close", SymbolKind::Method, 1)],
+        Vec::new(),
+    );
+    let mut nested = server_package();
+    nested.file = "srv/m/server.go".to_owned();
+
+    let graph = graph(&[caller, nested, closer]);
+
+    assert_eq!(
+        callees_of(&graph, "srv.Run"),
+        [("srv/z.go:srv.Server.Close".to_owned(), 85)]
+    );
+}
+
+#[test]
 fn a_receiver_that_names_a_type_binds_no_method_that_takes_fewer_than_the_call_passes() {
     let passing = |arguments| {
         let mut call = member_call("Server", "Close", 2);
