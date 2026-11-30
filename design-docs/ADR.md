@@ -193,6 +193,7 @@ lost, and what would reopen it.
 - [3.209 Reach every declaration of a Go name that a build can compile with the site](/design-docs/adr/3.209-go-package-twins.md)
 - [3.211 Bound a Go type path's read, and bind nothing past the bound](/design-docs/adr/3.211-go-type-path-bounds.md)
 - [3.214 Look an owner-chain parent up from the scope around its type](/design-docs/adr/3.214-owner-chain-parents.md)
+- [3.215 Bind a Go call on a field of function type to the functions its package assigns to it](/design-docs/adr/3.215-go-field-function-calls.md)
 
 ## crates/kartta-lang
 
