@@ -129,6 +129,50 @@ pub(crate) fn parent_methods<'g>(
     dispatching
 }
 
+/// The methods of `parent`'s name that a call bound to `parent` may run in its place: those whose parents, as
+/// [`parent_methods`] reads them, hold it, each once, in the order the graph holds them, with how a call may run it.
+/// None for a symbol that is no method, and none for a method no other method's parents can hold: under
+/// [`Implements::MethodSets`] one no interface declares, under [`Implements::Traits`] one no trait or interface
+/// declares, and under any other reading one outside a class.
+pub(crate) fn implementations<'g>(
+    types: &Types<'g>,
+    cascade: &Cascade<'g>,
+    parent: SymbolAt,
+) -> Vec<(SymbolAt, Dispatching)> {
+    let graph = cascade.graph;
+    let symbol = graph.sym(parent);
+    if symbol.kind != SymbolKind::Method {
+        return Vec::new();
+    }
+    let may_be_a_parent = |at: SymbolAt| match cascade.conventions.implements {
+        Implements::MethodSets(_) => (graph.sym(at).owner).is_some_and(|owner| {
+            (graph.in_file(graph.named(owner), at.file).iter())
+                .any(|&ty| graph.sym(ty).kind == SymbolKind::Interface)
+        }),
+        Implements::Traits => cascade.class_of(at).is_some_and(|ty| {
+            matches!(
+                graph.sym(ty).kind,
+                SymbolKind::Trait | SymbolKind::Interface
+            )
+        }),
+        _ => cascade.class_of(at).is_some(),
+    };
+    let named = graph.named(symbol.name);
+    let spelled: Vec<SymbolAt> = (named.iter().copied())
+        .filter(|&at| cascade.canonical(at) == parent && may_be_a_parent(at))
+        .collect();
+    if spelled.is_empty() {
+        return Vec::new();
+    }
+    (named.iter().copied())
+        .filter(|&method| method != parent && cascade.canonical(method) == method)
+        .filter_map(|method| {
+            let dispatching = parent_methods(types, cascade, method, spelled.iter().copied());
+            (!dispatching.parents.is_empty()).then_some((method, dispatching))
+        })
+        .collect()
+}
+
 /// The types that implement `interface` by their method sets under [`Implements::MethodSets`], as
 /// [`parent_methods`] reads an interface for a method: each type, other than an interface or an alias, that declares a
 /// method of a name the interface spells, the one the fewest symbols share, and that its package gives every method the

@@ -27,7 +27,7 @@ class Client {
 ",
 );
 
-/// The qualified name of each callee of `caller`, the first file's.
+/// The qualified name of each callee a call of `caller` binds, the first file's.
 fn callees(files: &[(&str, &str)], caller: &str) -> Vec<String> {
     let tree = tempfile::tempdir().expect("a temporary directory");
     for (path, source) in files {
@@ -49,6 +49,7 @@ fn callees(files: &[(&str, &str)], caller: &str) -> Vec<String> {
         .expect("the name is defined")
         .reached
         .iter()
+        .filter(|reached| reached.through.is_none())
         .map(|reached| reached.symbol.qualified_name.to_owned())
         .collect();
     reached.sort();
