@@ -26,16 +26,20 @@ fn compile(path: &str, contents: &str, repository: &dyn Repository) -> Option<Sc
     let dir = config_dir(path);
     let value = parse(contents)?;
 
-    let mut aliases = aliases_in(&value, dir, repository)
-        .unwrap_or_else(|| aliases_via_references(&value, dir, repository));
+    let (mut aliases, mut base_urls) = aliases_in(&value, dir, repository).map_or_else(
+        || aliases_via_references(&value, dir, repository),
+        |(aliases, base_url)| (aliases, base_url.into_iter().collect()),
+    );
     config::by_specificity(&mut aliases);
     aliases.dedup();
+    base_urls.dedup();
 
     // constraint: the nearest config governs alone, so one that yields no aliases keeps an empty entry that stops the
     // lookup at it
     Some(ScopedAliases {
         dir: dir.to_owned(),
         aliases,
+        base_urls,
     })
 }
 
@@ -45,12 +49,16 @@ fn parse(contents: &str) -> Option<Value> {
 
 // constraint: a config that declares neither `paths` nor `baseUrl` takes those of the configs it references in its own
 // directory, as the Vite scaffold splits them; a reference into a subdirectory is that subproject's
-fn aliases_via_references(value: &Value, dir: &str, repository: &dyn Repository) -> Aliases {
+fn aliases_via_references(
+    value: &Value,
+    dir: &str,
+    repository: &dyn Repository,
+) -> (Aliases, Vec<String>) {
     let Some(references) = value.get("references").and_then(Value::as_array) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
 
-    let mut merged = Vec::new();
+    let (mut merged, mut base_urls) = (Vec::new(), Vec::new());
     for reference in references
         .iter()
         .filter_map(|reference| reference.get("path")?.as_str())
@@ -64,13 +72,20 @@ fn aliases_via_references(value: &Value, dir: &str, repository: &dyn Repository)
         let Some(sibling) = config::read(repository, &target).as_deref().and_then(parse) else {
             continue;
         };
-        merged.extend(aliases_in(&sibling, dir, repository).into_iter().flatten());
+        if let Some((aliases, base_url)) = aliases_in(&sibling, dir, repository) {
+            merged.extend(aliases);
+            base_urls.extend(base_url);
+        }
     }
-    merged
+    (merged, base_urls)
 }
 
 // constraint: one `extends` hop applies, the child's `paths` and `baseUrl` each replacing the base's whole
-fn aliases_in(value: &Value, dir: &str, repository: &dyn Repository) -> Option<Aliases> {
+fn aliases_in(
+    value: &Value,
+    dir: &str,
+    repository: &dyn Repository,
+) -> Option<(Aliases, Option<String>)> {
     let base = value
         .get("extends")
         .and_then(Value::as_str)
@@ -116,13 +131,11 @@ fn aliases_in(value: &Value, dir: &str, repository: &dyn Repository) -> Option<A
 
     // constraint: TypeScript resolves a non-relative specifier that no `paths` pattern takes against an explicit
     // `baseUrl`, before it looks for a package; a `*` pattern takes every specifier, its targets usable or not
-    if let Some(Some(base_url)) = &base_url
-        && !paths.is_some_and(|(paths, _)| paths.contains_key("*"))
-    {
-        aliases.push(("*".to_owned(), join(base_url, "*").into_iter().collect()));
-    }
+    let base_url = base_url
+        .flatten()
+        .filter(|_| !paths.is_some_and(|(paths, _)| paths.contains_key("*")));
 
-    Some(aliases)
+    Some((aliases, base_url))
 }
 
 // constraint: a path a config declares is relative to the directory of the config that declares it, so an option a
@@ -209,9 +222,9 @@ mod tests {
     use super::*;
     use kartta_lang::MemoryRepository;
 
-    fn compiled(files: &[(&str, &str)]) -> Vec<(String, Aliases)> {
+    fn compiled(files: &[(&str, &str)]) -> Vec<(String, Aliases, Vec<String>)> {
         (alias_configs(&MemoryRepository::new(files.iter().copied()), Vec::new()).into_iter())
-            .map(|compiled| (compiled.dir, compiled.aliases))
+            .map(|compiled| (compiled.dir, compiled.aliases, compiled.base_urls))
             .collect()
     }
 
@@ -259,7 +272,8 @@ mod tests {
             got,
             [(
                 "web".to_owned(),
-                vec![alias("@/*", &["web/src/*"]), alias("*", &["web/*"])]
+                vec![alias("@/*", &["web/src/*"])],
+                vec!["web".to_owned()]
             )]
         );
     }
@@ -288,11 +302,8 @@ mod tests {
             got,
             [(
                 "web".to_owned(),
-                vec![
-                    alias("@/*", &["web/src/*"]),
-                    alias("~/*", &["web/tools/*"]),
-                    alias("*", &["web/*"])
-                ]
+                vec![alias("@/*", &["web/src/*"]), alias("~/*", &["web/tools/*"])],
+                vec!["web".to_owned()]
             )]
         );
     }
@@ -311,7 +322,8 @@ mod tests {
             got,
             [(
                 String::new(),
-                vec![alias("@/*", &["src/*"]), alias("*", &["*"])]
+                vec![alias("@/*", &["src/*"])],
+                vec![String::new()]
             )]
         );
     }
@@ -334,7 +346,8 @@ mod tests {
             got,
             [(
                 "web".to_owned(),
-                vec![alias("@/*", &["web/src/*"]), alias("*", &["web/*"])]
+                vec![alias("@/*", &["web/src/*"])],
+                vec!["web".to_owned()]
             )]
         );
     }
@@ -352,7 +365,10 @@ mod tests {
             ("web/tsconfig.app.json", APP),
         ]);
 
-        assert_eq!(got, [("web".to_owned(), vec![alias("*", &["web/src/*"])])]);
+        assert_eq!(
+            got,
+            [("web".to_owned(), Vec::new(), vec!["web/src".to_owned()])]
+        );
     }
 
     #[test]
@@ -371,8 +387,8 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("web".to_owned(), Vec::new()),
-                (String::new(), vec![alias("*", &["types/*"])])
+                ("web".to_owned(), Vec::new(), Vec::new()),
+                (String::new(), vec![alias("*", &["types/*"])], Vec::new())
             ]
         );
     }
@@ -390,7 +406,7 @@ mod tests {
             ("web/tsconfig.app.json", APP),
         ]);
 
-        assert_eq!(got, [("web".to_owned(), Vec::new())]);
+        assert_eq!(got, [("web".to_owned(), Vec::new(), Vec::new())]);
     }
 
     #[test]
@@ -408,12 +424,10 @@ mod tests {
             [
                 (
                     "packages/ui".to_owned(),
-                    vec![
-                        alias("@/*", &["packages/ui/src/*"]),
-                        alias("*", &["packages/ui/*"])
-                    ]
+                    vec![alias("@/*", &["packages/ui/src/*"])],
+                    vec!["packages/ui".to_owned()]
                 ),
-                (String::new(), Vec::new()),
+                (String::new(), Vec::new(), Vec::new()),
             ]
         );
     }
@@ -425,7 +439,10 @@ mod tests {
             "{ \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"], // the app\n } } }",
         )]);
 
-        assert_eq!(got, [(String::new(), vec![alias("@/*", &["src/*"])])]);
+        assert_eq!(
+            got,
+            [(String::new(), vec![alias("@/*", &["src/*"])], Vec::new())]
+        );
     }
 
     #[test]
@@ -445,6 +462,6 @@ mod tests {
             ("web/base.json", APP),
         ]);
 
-        assert_eq!(got, [("web".to_owned(), Vec::new())]);
+        assert_eq!(got, [("web".to_owned(), Vec::new(), Vec::new())]);
     }
 }
