@@ -285,6 +285,7 @@ lost, and what would reopen it.
 - [3.210 Define a Ruby `let` local to its file, and read a shared group's `let` through the groups pasted around a call](/design-docs/adr/3.210-ruby-spec-lets.md)
 - [3.212 Bind no TypeScript or JavaScript bare call of a parameter, unless its file defines the name](/design-docs/adr/3.212-jsts-parameter-calls.md)
 - [3.213 Resolve a TypeScript or JavaScript specifier through the nearest config's `paths` and `baseUrl`](/design-docs/adr/3.213-jsts-configured-paths.md)
+- [3.222 Read a C++ macro-headed body that holds only such bodies as a namespace](/design-docs/adr/3.222-cpp-macro-body-scopes.md)
 
 ## crates/kartta-languages
 
