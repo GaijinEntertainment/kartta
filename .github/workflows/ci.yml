@@ -22,6 +22,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - run: cargo fmt --all -- --check
+      # constraint: rustfmt leaves a comment or a string literal past the width as written, and grep counts characters
+      # only in a UTF-8 locale
+      - name: no Rust line is longer than 120 characters
+        run: "! git ls-files -z -- '*.rs' | LC_ALL=C.UTF-8 xargs -0 grep -nHE '^.{121,}'"
 
   clippy:
     strategy:
