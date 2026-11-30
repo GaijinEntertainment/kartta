@@ -43,13 +43,13 @@ impl Dispatching {
 /// The methods of `method`'s name that a call may bind and still run `method`: those a type its owner implements,
 /// extends or includes declares, as [`Types::ancestors`] reads them, under [`Implements::Overrides`] those of them it
 /// overrides, or under [`Implements::MethodSets`], those an interface near the owner's package declares whose every
-/// method the owner's package gives the owner. Only a method `called` keeps is looked at, so a name's uncalled methods
-/// cost nothing. A constructor has none.
+/// method the owner's package gives the owner. Only the methods among `candidates` are looked at, so the methods of the
+/// name a caller leaves out cost nothing. A constructor has none.
 pub(crate) fn parent_methods<'g>(
     types: &Types<'g>,
     cascade: &Cascade<'g>,
     method: SymbolAt,
-    called: impl Fn(SymbolAt) -> bool,
+    candidates: impl IntoIterator<Item = SymbolAt>,
 ) -> Dispatching {
     let graph = cascade.graph;
     let symbol = graph.sym(method);
@@ -59,11 +59,8 @@ pub(crate) fn parent_methods<'g>(
     if cascade.is_a_constructor(symbol) {
         return Dispatching::default();
     }
-    let candidates = graph
-        .named(symbol.name)
-        .iter()
-        .copied()
-        .filter(|&at| at != method && graph.sym(at).kind == SymbolKind::Method && called(at));
+    let candidates = (candidates.into_iter())
+        .filter(|&at| at != method && graph.sym(at).kind == SymbolKind::Method);
     let mut dispatching = match cascade.conventions.implements {
         Implements::MethodSets(same) => {
             let interfaces = MethodSets {
