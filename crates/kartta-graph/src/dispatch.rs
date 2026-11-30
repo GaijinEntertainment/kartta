@@ -4,6 +4,7 @@ use kartta_lang::{Implements, NamedMemberCalls, SameMethod, SymbolKind};
 
 use crate::implementations::Types;
 use crate::resolve::{Call, Cascade};
+use crate::scope::fields_spelled;
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
 
@@ -63,7 +64,8 @@ impl Dispatching {
 /// The class or struct `call`'s receiver names, as the resolver reads it, where it sits below the class of `method`,
 /// the method the call binds, as the parents read for implementors or the member walk reach it: a value of a class is
 /// one of that class or of a class below it. None for a receiver of the method's own class, an interface or a type the
-/// graph does not hold, and for a call that spells no receiver.
+/// graph does not hold, and for a call that spells no receiver. A C++ receiver that reads fields names the class its
+/// last field is declared as.
 pub(crate) fn declared_class(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     call: &Call,
@@ -75,7 +77,12 @@ pub(crate) fn declared_class(
     {
         return None;
     }
-    let receiver = cascade.named_receiver(call)?;
+    let mut receiver = cascade.named_receiver(call)?;
+    if cascade.conventions.scope_separator.is_some()
+        && let Some(chain) = fields_spelled(graph.strings.resolve(receiver))
+    {
+        receiver = cascade.class_of_fields(call, chain)?.0;
+    }
     let class = (cascade.class_from_the_root(call, receiver))
         .or_else(|| cascade.receiver_class(call, receiver))
         .filter(|&class| {

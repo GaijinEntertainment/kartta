@@ -54,11 +54,11 @@ void use(const Config &config, Config *pointer, T &generic, ns::Box<Item> boxed)
             path(""),
             path(""),
             path("ns::Box<Item>"),
-            path(""),
+            path("Config.inner"),
             path(""),
         ],
         "`.` takes a value or a reference, `->` a pointer, each with the scopes and the template arguments its type \
-         writes; a deduced, generic or chained operand names no type"
+         writes; a deduced or generic operand names no type, and a chained one the fields it reads through"
     );
     assert_eq!(named(&raw, "inner"), [(path("Config"), Access::Read, 6)]);
 }
@@ -205,7 +205,7 @@ fn only_the_outermost_target_of_an_assignment_is_written() {
     assert_eq!(
         sites(&raw),
         [
-            ("count", path(""), Access::Write),
+            ("count", path("State.inner"), Access::Write),
             ("inner", path("State"), Access::Read),
             ("total", path("State"), Access::Update),
             ("ticks", path("State"), Access::Update),

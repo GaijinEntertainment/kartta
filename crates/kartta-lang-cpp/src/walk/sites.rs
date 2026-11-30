@@ -398,7 +398,7 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     // constraint: the operand of `.` or `->` names a type only where the walk saw it declared as a value of one, or
-    // a pointer to one for `->`; any other operand records the empty path
+    // a pointer to one for `->`, or reads fields of such an operand; any other operand records the empty path
     fn record_member(&mut self, node: Node<'t>) {
         let (Some(operand), Some(field)) = (
             node.child_by_field_name("argument"),
@@ -421,20 +421,26 @@ impl<'s, 't> Replayer<'s, 't> {
         if called {
             return;
         }
+        let chained = match operand.kind() {
+            "field_expression" => true,
+            "subscript_expression" => operand
+                .child_by_field_name("argument")
+                .is_some_and(|indexed| indexed.kind() == "field_expression"),
+            _ => false,
+        };
         let receiver = match operand.kind() {
             "this" => Receiver::Own,
             "identifier" => Receiver::Path(self.declared_owner(operand, arrow).to_owned()),
+            _ if chained => {
+                Receiver::Path(self.spelled_operand(operand, arrow).unwrap_or_default())
+            }
             _ => Receiver::Path(String::new()),
         };
         let access = self.access_of(node);
         self.push_site(field, (text(field, self.source), receiver, access));
     }
 
-    /// The receiver of a member call on a named operand: the class a local or a parameter is declared as, as
-    /// `declared_owner` reads it, or the class an element of it holds, as `element_owner` reads it, and in a member
-    /// the name of what the body does not declare, `lock` or `this->lock`, after the operator, `.lock` or `->lock`,
-    /// which may be a field of the caller's class or of a base, or a namespace's value, for the graph to tell apart,
-    /// before a `[]` for an element of it, `locks[i]` as `.locks[]`; else empty.
+    /// The receiver of a member call on its operand, as `spelled_operand` spells it; else empty.
     pub(super) fn called_owner(&self, call: Node<'_>) -> String {
         let Some(function) = call
             .child_by_field_name("function")
@@ -448,49 +454,72 @@ impl<'s, 't> Replayer<'s, 't> {
         ) else {
             return String::new();
         };
-        let arrow = operator.kind() == "->";
-        let in_member = self.callers_owner().is_some();
+        self.spelled_operand(operand, operator.kind() == "->")
+            .unwrap_or_default()
+    }
+
+    /// The receiver an operand taken by `->` or `.` spells: the class a local or a parameter is declared as, as
+    /// `declared_owner` reads it, or the class an element of it holds, as `element_owner` reads it, followed by a link
+    /// for each field the operand reads through, the operator that takes what comes after the field, then the field,
+    /// `Out.value` for `o.value.f()` and `Out->next.value` for `o.next->value.f()` with `Out o`, before a `[]` for
+    /// an element of it; in a member, a name the body does not declare, `lock` or `this->lock`, is a link of its own
+    /// with no class before it, `.lock` or `.lock.inner`, which may be a field of the caller's class or of a base, or a
+    /// namespace's value, for the graph to tell apart. `None` where the operand's first name has no class.
+    fn spelled_operand(&self, operand: Node<'_>, arrow: bool) -> Option<String> {
+        let mut spelled = String::new();
+        self.spell_operand(operand, arrow, &mut spelled)?;
+        Some(spelled)
+    }
+
+    fn spell_operand(&self, operand: Node<'_>, arrow: bool, spelled: &mut String) -> Option<()> {
         let (operand, element) = match operand.kind() {
-            "subscript_expression" => match operand.child_by_field_name("argument") {
-                Some(indexed) => (indexed, "[]"),
-                None => return String::new(),
-            },
+            "subscript_expression" => (operand.child_by_field_name("argument")?, "[]"),
             _ => (operand, ""),
         };
         let field = match operand.kind() {
-            "identifier" => match self.borrowed(operand) {
-                Some(name)
-                    if in_member
-                        && !self.locals.declares(name)
-                        && !self.is_template_parameter(name) =>
-                {
-                    name
+            "identifier" if self.is_undeclared_in_a_member(operand) => self.borrowed(operand)?,
+            "identifier" if element.is_empty() => {
+                spelled.push_str(self.declared_owner(operand, arrow));
+                return Some(());
+            }
+            "identifier" => {
+                spelled.push_str(self.element_owner(operand, arrow));
+                return Some(());
+            }
+            "field_expression" => {
+                let (Some(inner), Some(operator), Some(field)) = (
+                    operand.child_by_field_name("argument"),
+                    operand.child_by_field_name("operator"),
+                    operand
+                        .child_by_field_name("field")
+                        .filter(|field| field.kind() == "field_identifier"),
+                ) else {
+                    return None;
+                };
+                let inner_arrow = operator.kind() == "->";
+                if inner.kind() == "this" {
+                    (inner_arrow && self.callers_owner().is_some()).then_some(())?;
+                } else {
+                    self.spell_operand(inner, inner_arrow, spelled)?;
+                    (!spelled.is_empty()).then_some(())?;
                 }
-                _ if element.is_empty() => return self.declared_owner(operand, arrow).to_owned(),
-                _ => return self.element_owner(operand, arrow).to_owned(),
-            },
-            "field_expression" if in_member => match self.field_of_this(operand) {
-                Some(name) => name,
-                None => return String::new(),
-            },
-            _ => return String::new(),
+                self.borrowed(field)?
+            }
+            _ => return None,
         };
-        let operator = if arrow { "->" } else { "." };
-        format!("{operator}{field}{element}")
+        spelled.push_str(if arrow { "->" } else { "." });
+        spelled.push_str(field);
+        spelled.push_str(element);
+        Some(())
     }
 
-    /// The field `this->field` names.
-    fn field_of_this(&self, operand: Node<'_>) -> Option<&'s str> {
-        let on_this = operand
-            .child_by_field_name("argument")
-            .is_some_and(|argument| argument.kind() == "this")
-            && operand
-                .child_by_field_name("operator")
-                .is_some_and(|operator| operator.kind() == "->");
-        operand
-            .child_by_field_name("field")
-            .filter(|field| on_this && field.kind() == "field_identifier")
-            .and_then(|field| self.borrowed(field))
+    /// Whether a name is one a member's body does not declare: a field of the caller's class or of a base, or a
+    /// namespace's value.
+    fn is_undeclared_in_a_member(&self, name: Node<'_>) -> bool {
+        self.callers_owner().is_some()
+            && self.borrowed(name).is_some_and(|name| {
+                !self.locals.declares(name) && !self.is_template_parameter(name)
+            })
     }
 
     fn declared_owner(&self, operand: Node<'_>, arrow: bool) -> &'s str {

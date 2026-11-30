@@ -1,0 +1,228 @@
+//! What a C++ call or use on a field reached through another field binds: the member of the class the last field is
+//! declared as, found from the class the chain's first operand is declared as, and no namesake member of another class.
+#![expect(
+    clippy::expect_used,
+    reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
+              test crate are neither; a failed build is the assertion"
+)]
+
+use std::fs;
+
+use kartta::{BuildOptions, Engine, Limits, SiteQuery};
+use tempfile::TempDir;
+
+const CHAINS: &str = "struct InA
+{
+\tint data;
+\tint f();
+};
+
+struct InB
+{
+\tint data;
+\tint f();
+};
+
+struct Out
+{
+\tInA value;
+\tInA *ptr;
+};
+
+struct Deep
+{
+\tOut out;
+};
+
+struct Holder
+{
+\tOut out;
+\tint viaOwnField() { return out.value.f() + out.value.data; }
+\tint viaThis() { return this->out.value.f() + this->out.value.data; }
+};
+
+struct Many
+{
+\tOut outs[4];
+};
+
+typedef Out OutAlias;
+
+struct Opaque
+{
+\tUnseen unseen;
+};
+
+struct Only
+{
+\tint count;
+};
+
+struct Known
+{
+\tint other;
+};
+
+struct HoldsKnown
+{
+\tKnown known;
+};
+
+struct Base
+{
+\tInA inherited;
+};
+
+struct Derived : Base
+{
+};
+
+struct Wrapper
+{
+\tOutAlias aliased;
+\tDerived derived;
+};
+
+int plainCall(Out o) { return o.value.f(); }
+int plainUse(Out o) { return o.value.data; }
+int viaPointer(Out *o) { return o->ptr->f() + o->ptr->data; }
+int viaDeepChain(Deep d) { return d.out.value.f() + d.out.value.data; }
+int viaElement(Many m) { return m.outs[1].value.f() + m.outs[1].value.data; }
+int viaAlias(OutAlias o) { return o.value.f() + o.value.data; }
+int direct(InA a) { return a.data + a.f(); }
+int throughAnUnseenClass(Opaque o) { return o.unseen.count; }
+int throughAClassWithoutTheField(HoldsKnown h) { return h.known.count; }
+int viaAliasedField(Wrapper w) { return w.aliased.value.f() + w.aliased.value.data; }
+int viaInheritedField(Wrapper w) { return w.derived.inherited.f() + w.derived.inherited.data; }
+";
+
+const NARROWED: &str = "struct Base
+{
+\tvirtual int f();
+};
+
+struct Middle : Base
+{
+};
+
+struct Beside : Base
+{
+\tint f() override;
+};
+
+struct Below : Middle
+{
+\tint f() override;
+};
+
+struct HoldsMiddle
+{
+\tMiddle middle;
+};
+
+int viaChain(HoldsMiddle h) { return h.middle.f(); }
+";
+
+fn build() -> (TempDir, Engine) {
+    build_of(CHAINS)
+}
+
+fn build_of(source: &str) -> (TempDir, Engine) {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::write(tree.path().join("a.cpp"), source).expect("the file is written");
+    let languages = kartta_languages::select(&["cpp"]).expect("every name is known");
+    let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
+        .expect("the tree builds");
+    assert!(outcome.errors.is_empty());
+    (tree, outcome.engine)
+}
+
+fn callers(engine: &Engine, name: &str) -> Vec<String> {
+    let (_, graph) = engine
+        .graph_of("a.cpp")
+        .expect("a language claims the file");
+    let callers = graph
+        .callers(name, Limits::new(1))
+        .expect("the name is defined");
+    let mut names: Vec<String> = (callers.reached.iter())
+        .map(|reached| reached.symbol.qualified_name.to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn users(engine: &Engine, name: &str) -> Vec<String> {
+    let (_, graph) = engine
+        .graph_of("a.cpp")
+        .expect("a language claims the file");
+    let references = graph
+        .references(name, SiteQuery::new(usize::MAX))
+        .expect("the name selects a symbol");
+    let mut names: Vec<String> = (references.sites.iter())
+        .map(|site| site.site_of.qualified_name.to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_call_on_a_field_of_a_field_binds_the_member_of_the_last_field_s_class() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callers(&engine, "InA::f"),
+        [
+            "Holder::viaOwnField",
+            "Holder::viaThis",
+            "direct",
+            "plainCall",
+            "viaAlias",
+            "viaAliasedField",
+            "viaDeepChain",
+            "viaElement",
+            "viaInheritedField",
+            "viaPointer"
+        ]
+    );
+    assert_eq!(callers(&engine, "InB::f"), Vec::<String>::new());
+}
+
+#[test]
+fn a_use_of_a_field_of_a_field_binds_the_field_of_the_last_field_s_class() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        users(&engine, "InA::data"),
+        [
+            "Holder::viaOwnField",
+            "Holder::viaThis",
+            "direct",
+            "plainUse",
+            "viaAlias",
+            "viaAliasedField",
+            "viaDeepChain",
+            "viaElement",
+            "viaInheritedField",
+            "viaPointer"
+        ]
+    );
+    assert_eq!(users(&engine, "InB::data"), Vec::<String>::new());
+}
+
+#[test]
+fn a_use_through_a_chain_whose_last_class_gives_no_such_field_binds_as_on_a_value_of_no_class() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        users(&engine, "Only::count"),
+        ["throughAClassWithoutTheField", "throughAnUnseenClass"]
+    );
+}
+
+#[test]
+fn a_call_through_a_chain_reaches_only_the_overrides_its_last_class_can_run() {
+    let (_tree, engine) = build_of(NARROWED);
+
+    assert_eq!(callers(&engine, "Below::f"), ["viaChain"]);
+    assert_eq!(callers(&engine, "Beside::f"), Vec::<String>::new());
+}

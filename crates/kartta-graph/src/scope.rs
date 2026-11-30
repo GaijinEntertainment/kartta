@@ -15,7 +15,7 @@ use crate::resolution::Miss;
 use crate::resolve::{Bound, Call, Cascade, derived, derives};
 use crate::stored::{Parent, SymbolAt, VALUE_TYPE_SEPARATOR};
 use crate::strings::Str;
-use crate::twins::{Twin, kept};
+use crate::twins::{Twin, kept, unargued};
 
 /// The distance [`Cascade::distance_from`] gives a definition in a file that the file it measures from neither is,
 /// includes nor shares a directory with.
@@ -1191,12 +1191,13 @@ impl Cascade<'_> {
             return OwnerMember::NotDeclared;
         };
         let written = self.graph.strings.resolve(receiver);
-        if let Some(field) = field_spelled(written) {
-            return self
-                .class_of_own_field(call, field)
-                .map_or(OwnerMember::Elsewhere, |class| {
-                    self.member_of_a_reached_class(call, candidates, class)
-                });
+        if let Some(chain) = fields_spelled(written) {
+            return self.class_of_fields(call, chain).map_or(
+                OwnerMember::Elsewhere,
+                |(class, spelled)| {
+                    self.member_of_a_reached_class(call, candidates, (class, &spelled))
+                },
+            );
         }
         let Some(class) = self.bare_owner(receiver) else {
             return OwnerMember::Elsewhere;
@@ -1204,24 +1205,66 @@ impl Cascade<'_> {
         self.member_of_a_reached_class(call, candidates, (class, written))
     }
 
+    // constraint: C++ reads `o.value.f()` as a member of the class `value` is declared as, `value` being a field of the
+    // class `o` is declared as, so each field of a chain is looked up in the class the one before it reached, and the
+    // first in the class the receiver spells, else, where it spells none, in the caller's class, as a name a member's
+    // body does not declare is; a class whose bare name holds no field of the name is read through the aliases its
+    // spelling names, as a receiver's class is
+    /// The class the last field of `chain` is declared as, by its bare name, with the spelling its declaration writes.
+    pub(crate) fn class_of_fields<'s>(
+        &'s self,
+        call: &Call,
+        (root, links): (&'s str, &'s str),
+    ) -> Option<(Str, Cow<'s, str>)> {
+        let mut links = field_links(links);
+        let first = links.next()?;
+        let mut class = if root.is_empty() {
+            let own = self
+                .graph
+                .file(call.file)
+                .symbols
+                .get(call.caller as usize)?
+                .owner?;
+            self.class_of_field(call, own, first)?
+        } else {
+            let separator = self.conventions.scope_separator?;
+            let bare = unargued(root).rsplit(separator).next()?;
+            let owner = self.graph.strings.get(bare)?;
+            self.class_of_aliased_field(call, (owner, root), first)?
+        };
+        for link in links {
+            class = self.class_of_aliased_field(call, (class.0, &class.1), link)?;
+        }
+        Some(class)
+    }
+
+    fn class_of_aliased_field<'s>(
+        &'s self,
+        call: &Call,
+        (owner, written): (Str, &str),
+        link: (usize, &str),
+    ) -> Option<(Str, Cow<'s, str>)> {
+        self.class_of_field(call, owner, link).or_else(|| {
+            let (aliased, _) = self.through_aliases(call, written)?;
+            self.class_of_field(call, aliased, link)
+        })
+    }
+
     // constraint: C++ finds a name a member's body does not declare in the member's class before any namespace, then in
     // its bases, so a field of the caller's class, else of a class it derives from, that the caller's file reaches is
     // the operand, and the class its declaration names behind as many pointers as the call goes through holds the
     // member called; reached fields that name different classes leave the call to the tiers that read no class, as a
     // name no field answers does
-    fn class_of_own_field<'s>(
+    /// The class the field `name` of the class `own` or of its nearest base that declares it is declared as, behind
+    /// `pointers`.
+    fn class_of_field<'s>(
         &'s self,
         call: &Call,
+        own: Str,
         (pointers, name): (usize, &str),
-    ) -> Option<(Str, &'s str)> {
+    ) -> Option<(Str, Cow<'s, str>)> {
         let strings = &self.graph.strings;
         let name = strings.get(name)?;
-        let own = self
-            .graph
-            .file(call.file)
-            .symbols
-            .get(call.caller as usize)?
-            .owner?;
         let named = self.named(name);
         let own_fields = kept(named, |&at| self.is_field_of(at, |owner| owner == own));
         let fields = if own_fields.is_empty() {
@@ -1249,7 +1292,7 @@ impl Cascade<'_> {
             .scope_separator
             .and_then(|separator| class.rsplit_once(separator))
             .map_or(class, |(_, bare)| bare);
-        Some((strings.get(bare)?, class))
+        Some((strings.get(bare)?, Cow::Borrowed(class)))
     }
 
     fn is_field_of(&self, at: SymbolAt, owned: impl Fn(Str) -> bool) -> bool {
@@ -2100,17 +2143,43 @@ const fn hands_members_on(kind: SymbolKind) -> bool {
     derives(kind) || matches!(kind, SymbolKind::Namespace)
 }
 
-/// The field a receiver spells after the operator that takes the member, `.lock` or `->lock`, before the `[]` of a call
-/// on an element, `->locks[]`, and how many pointers the call goes through: `->` is one, and `[]` one more.
-fn field_spelled(receiver: &str) -> Option<(usize, &str)> {
-    let (pointers, name) = receiver
-        .strip_prefix("->")
-        .map(|name| (1, name))
-        .or_else(|| receiver.strip_prefix('.').map(|name| (0, name)))?;
-    Some(
-        name.strip_suffix("[]")
-            .map_or((pointers, name), |element| (pointers + 1, element)),
-    )
+/// The class a receiver spells before the fields it reads through, `Out` of `Out.value->next`, empty where the first
+/// field is one of the caller's class, `.lock`, and the links of those fields, each a field after the operator that
+/// takes what comes after it, before the `[]` of an element of it; `None` where the receiver spells no field.
+pub(crate) fn fields_spelled(receiver: &str) -> Option<(&str, &str)> {
+    let mut start = receiver.len();
+    loop {
+        let link = &receiver[..start];
+        let link = link.strip_suffix("[]").unwrap_or(link);
+        let name = link.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        if name.len() == link.len() {
+            break;
+        }
+        start = match (name.strip_suffix("->"), name.strip_suffix('.')) {
+            (Some(root), _) | (None, Some(root)) => root.len(),
+            (None, None) => break,
+        };
+    }
+    (start < receiver.len()).then(|| receiver.split_at(start))
+}
+
+/// The fields of the links `fields_spelled` cuts, `.lock->locks[]`, each with how many pointers the operator after it
+/// goes through: `->` is one, and `[]` one more.
+fn field_links(links: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut rest = links;
+    std::iter::from_fn(move || {
+        let (pointers, link) = rest
+            .strip_prefix("->")
+            .map(|link| (1, link))
+            .or_else(|| rest.strip_prefix('.').map(|link| (0, link)))?;
+        let end = link.find(['.', '-', '[']).unwrap_or(link.len());
+        let (name, after) = link.split_at(end);
+        let (pointers, after) = after
+            .strip_prefix("[]")
+            .map_or((pointers, after), |after| (pointers + 1, after));
+        rest = after;
+        Some((pointers, name))
+    })
 }
 
 pub(crate) const fn is_value(kind: SymbolKind) -> bool {
