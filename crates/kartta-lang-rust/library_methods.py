@@ -5,7 +5,7 @@
 
 Run it from anywhere, with the pinned toolchain's rust-src installed (`rustup component add rust-src`), after a change
 to rust-toolchain.toml. CI runs it and fails when the list it writes differs from the committed one. A library directory
-given as the one argument is read in place of the toolchain's. See design-docs/adr/3.40-runtime-method-calls.md.
+given as the one argument is read in place of the toolchain's. See design-docs/adr/3.228-rust-library-method-calls.md.
 """
 
 import re
