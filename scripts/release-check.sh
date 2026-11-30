@@ -50,13 +50,14 @@ fetch() {
   mkdir -p "$dir"
   for artifact in "$@"; do
     if [ -n "${RELEASE_RUN-}" ]; then
-      gh run download "$RELEASE_RUN" --name "$artifact" --dir "$dir"
+      gh run download "$RELEASE_RUN" --name "$artifact" --dir "$scratch/$artifact"
+      mv -f "$scratch/$artifact"/* "$dir"
       continue
     fi
     case $artifact in
       npm-*) ;;
-      SHA256SUMS) gh release download "v$version" --pattern SHA256SUMS --dir "$dir" ;;
-      *) gh release download "v$version" --pattern "kartta-ffi-$version-$artifact.tar.gz" --dir "$dir" ;;
+      SHA256SUMS) gh release download "v$version" --pattern SHA256SUMS --clobber --dir "$dir" ;;
+      *) gh release download "v$version" --pattern "kartta-ffi-$version-$artifact.tar.gz" --clobber --dir "$dir" ;;
     esac
   done
 }
