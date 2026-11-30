@@ -166,8 +166,11 @@
 //! the `if` of a statement it leaves open, `#ifdef A` `if (x)` `#endif` `f();`, one whose code opens with an `else`,
 //! and one that opens right after a `(`. Where the first tree holds an error that spills over three rows or more, the
 //! upper-case macro invocations that open its lines are blanked with the macros between one and a body's brace,
-//! `TEST(Suite, Case) NO_ANALYSIS {`, and the file is parsed again, and an error that opens at a class head reaches the
-//! brace that closes the class; a `#define` body is left as written. Where it reads an `#else` or `#elif` as a
+//! `NO_ANALYSIS` of `CHECK(x) NO_ANALYSIS {`, and the file is parsed again, and an error that opens at a class head
+//! reaches the brace that closes the class; a `#define` body is left as written. A function-like invocation at its
+//! line's first column that heads the body after an item a `;`, `}` or `{` closes stays, `TEST(Suite, Case)` of
+//! `TEST(Suite, Case) NO_ANALYSIS {`, so that it heads a label as written.
+//! Where it reads an `#else` or `#elif` as a
 //! directive inside a block the first branch opened, `#ifdef A` `if (x) {` `#else` `if (y) {` `#endif`, every
 //! conditional of the file whose first branch leaves a brace open, or closes one it did not open, is read with that
 //! branch taken, whatever its condition: its directives and its later branches are blanked. Where it holds the `#else`

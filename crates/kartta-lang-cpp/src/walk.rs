@@ -279,8 +279,9 @@ impl<'s, 't> Replayer<'s, 't> {
                 && self.functions.is_empty()
                 && let Some(body) = node.child_by_field_name("body")
                 && is_macro_head(node, body, self.source)
+                && let Some(call) = node.child_by_field_name("declarator")
             {
-                self.open_macro_body(node, body);
+                self.open_macro_body(call, body);
             }
             return;
         };
@@ -341,10 +342,9 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     fn open_block_after_call(&mut self, block: Node<'_>) {
-        let at_file_or_namespace_scope = self
-            .ancestors
-            .last()
-            .is_some_and(|parent| matches!(parent.kind(), "translation_unit" | "declaration_list"));
+        let at_file_or_namespace_scope = self.ancestors.last().is_some_and(|parent| {
+            matches!(parent.kind(), "translation_unit" | "declaration_list") || parent.is_error()
+        });
         if (at_file_or_namespace_scope || self.in_macro_namespace_body())
             && let Some(head) = macro_call_before(block, self.source)
         {
@@ -3884,6 +3884,52 @@ static int free_helper() { return 2; }
             ]
         );
         assert_eq!(raw.calls[4].receiver.as_deref(), Some("K"));
+    }
+
+    #[test]
+    fn a_file_whose_root_is_an_error_keeps_the_labels_before_its_break() {
+        const SOURCE: &[u8] = b"int helper(void) { return 1; }\n\nTEST_F(fixture, first)\n{\n\
+              \tASSERT_EQ(helper(), 0);\n}\n\nTEST_CASE(\"second\") {\n\thelper();\n}\n\n\
+              TEST(Suite, third) NO_ANALYSIS {\n\thelper();\n}\n\nTEST_F(fixture, broken)\n\
+              {\n\tASSERT_EQ(make(A_PATH, A_KIND), 0);\n\tEXPECT_EQ(probe(A_PATH), EBAD);\n\
+              \tASSERT_EQ(turn_on(\"x\"), 0);\n\
+              \tEXPECT_EQ(check(A_PATH, PREFIX FIRST), 0);\n\
+              \tEXPECT_EQ(check(B_PATH, PREFIX SECOND), 0);\n}\n\nTEST_F(fixture, after)\n\
+              {\n\tchar other[PATH_MAX];\n\n\tASSERT_EQ(make(A_PATH, A_KIND), 0);\n\
+              \tEXPECT_TRUE(denied(FIRST));\n\
+              \tASSERT_EQ(path_of(other, sizeof(other), \"y\"), 0);\n\
+              \tEXPECT_EQ(check(A_PATH, PREFIX FIRST), 0);\n}\n";
+        assert!(
+            parse(&grammar(), SOURCE)
+                .expect("parse")
+                .root_node()
+                .is_error()
+        );
+
+        let raw = extract(SOURCE);
+
+        assert_eq!(
+            spans(&raw)[..4],
+            [
+                ("helper", 1, 1),
+                ("TEST_F(fixture, first)", 3, 6),
+                ("TEST_CASE(\"second\")", 8, 10),
+                ("TEST(Suite, third)", 12, 14)
+            ]
+        );
+        let labelled: Vec<&str> = makers(&raw)
+            .into_iter()
+            .filter(|(_, callee)| *callee == "helper")
+            .map(|(maker, _)| maker)
+            .collect();
+        assert_eq!(
+            labelled,
+            [
+                "TEST_F(fixture, first)",
+                "TEST_CASE(\"second\")",
+                "TEST(Suite, third)"
+            ]
+        );
     }
 
     #[test]

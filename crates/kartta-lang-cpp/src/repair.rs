@@ -1002,9 +1002,9 @@ pub(crate) fn after_recovery(tree: &Tree, source: &[u8]) -> Option<Vec<u8>> {
         } else if spills
             .iter()
             .any(|(start, end)| row >= *start && row <= *end)
-            && let Some(len) = macro_invocation_len(line)
+            && let Some(blank) = macro_invocation_blank(source, offset)
         {
-            Some(0..len)
+            Some(blank)
         } else if let Some(body) = bodies.iter().find(|body| body.braced.contains(&offset)) {
             annotation_macro(&source[offset..]).filter(|annotation| {
                 offset >= body.parsed_end || !reads_as_written(tree, offset + annotation.start)
@@ -1788,6 +1788,69 @@ fn macros_before_a_body_len(text: &[u8]) -> usize {
     }
 }
 
+/// The bytes to blank of a macro call that ends at `end` on `line`, which starts at `at` in `source`, as
+/// [`macro_invocation_blank`] takes them, or `None` where a `;` closes the call.
+fn call_blank(source: &[u8], at: usize, line: &[u8], end: usize) -> Option<Range<usize>> {
+    let text = &source[at..];
+    let next = line[end..].iter().find(|byte| !byte.is_ascii_whitespace());
+    if next == Some(&b';') {
+        return None;
+    }
+    let body = end + macros_before_a_body_len(&line[end..]);
+    let heads_a_body = !line[0].is_ascii_whitespace()
+        && opens_a_body(&text[body..])
+        && ends_a_whole_item(&source[..at]);
+    let start = if heads_a_body { end } else { 0 };
+    (start < body).then_some(start..body)
+}
+
+/// Whether the code `before` a line, past blank, comment and directive lines, ends an item with a `;`, a `}` or a
+/// `{`, or there is none: a macro call after a declaration still open, `void f()` `REQUIRES(mu)` `{`, annotates it.
+fn ends_a_whole_item(before: &[u8]) -> bool {
+    let mut end = before.len();
+    loop {
+        let text = before[..end].trim_ascii_end();
+        let mut start = line_start(text, text.len());
+        while start > 0 && text[..start - 1].trim_ascii_end().ends_with(b"\\") {
+            start = line_start(text, start - 1);
+        }
+        let row = text[start..].trim_ascii_start();
+        if text.ends_with(b"*/") {
+            end = text.windows(2).rposition(|pair| pair == b"/*").unwrap_or(0);
+        } else if row.starts_with(b"//") || row.starts_with(b"#") {
+            end = start;
+        } else {
+            let code = &row[..line_comment_start(row)];
+            return matches!(
+                code.trim_ascii_end().last(),
+                None | Some(b';' | b'}' | b'{')
+            );
+        }
+    }
+}
+
+/// Where the `//` comment that `row` ends with starts, past its string and character literals, or its length.
+fn line_comment_start(row: &[u8]) -> usize {
+    let mut at = 0;
+    while at < row.len() && !row[at..].starts_with(b"//") {
+        at += opaque_len(row, at);
+    }
+    at
+}
+
+/// Whether `text`, past whitespace and comments, opens a body with a `{`.
+fn opens_a_body(text: &[u8]) -> bool {
+    let mut at = 0;
+    loop {
+        at += whitespace_len(&text[at..]);
+        let rest = &text[at..];
+        match comment_len(rest).filter(|_| rest.starts_with(b"/")) {
+            Some(len) => at += len,
+            None => return rest.starts_with(b"{"),
+        }
+    }
+}
+
 /// Whether a name is spelled as a macro: three or more upper-case letters, digits and underscores.
 pub(crate) fn is_macro_name(name: &[u8]) -> bool {
     name.len() >= 3
@@ -1796,7 +1859,13 @@ pub(crate) fn is_macro_name(name: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || *byte == b'_')
 }
 
-fn macro_invocation_len(line: &[u8]) -> Option<usize> {
+/// The bytes to blank of the macro invocation that opens the line of `source` that starts at `start`: the whole
+/// invocation with the macros between it and a body's brace, or only those macros where the invocation is a
+/// function-like call at the line's first column, after a whole item, that heads the body, `TEST(Suite, Case)` of
+/// `TEST(Suite, Case) NO_ANALYSIS {`, which the walk reads as a label.
+fn macro_invocation_blank(source: &[u8], start: usize) -> Option<Range<usize>> {
+    let text = &source[start..];
+    let line = &text[..line_len(text)];
     let indent = line.iter().position(|byte| !byte.is_ascii_whitespace())?;
     let head = &line[indent..];
     if head.starts_with(b"#") || head.starts_with(b"//") {
@@ -1813,7 +1882,7 @@ fn macro_invocation_len(line: &[u8]) -> Option<usize> {
         return rest
             .iter()
             .all(u8::is_ascii_whitespace)
-            .then_some(indent + name_len);
+            .then_some(0..indent + name_len);
     }
 
     let mut depth = 0usize;
@@ -1823,10 +1892,7 @@ fn macro_invocation_len(line: &[u8]) -> Option<usize> {
             b')' => {
                 depth -= 1;
                 if depth == 0 {
-                    let end = indent + name_len + at + 1;
-                    let next = line[end..].iter().find(|byte| !byte.is_ascii_whitespace());
-                    return (next != Some(&b';'))
-                        .then(|| end + macros_before_a_body_len(&line[end..]));
+                    return call_blank(source, start, line, indent + name_len + at + 1);
                 }
             }
             _ => {}
@@ -2470,49 +2536,87 @@ void free_fn() {}
 
     #[test]
     fn a_terminated_macro_call_is_an_ordinary_statement() {
-        assert_eq!(macro_invocation_len(b"  CHECK(ready);"), None);
+        assert_eq!(macro_invocation_blank(b"  CHECK(ready);", 0), None);
         assert_eq!(
-            macro_invocation_len(b"  CHECK(ready)"),
-            Some("  CHECK(ready)".len())
+            macro_invocation_blank(b"  CHECK(ready)", 0),
+            Some(0.."  CHECK(ready)".len())
         );
         assert_eq!(
-            macro_invocation_len(b"  CHECK(ready) static void handler()"),
-            Some("  CHECK(ready)".len())
+            macro_invocation_blank(b"  CHECK(ready) static void handler()", 0),
+            Some(0.."  CHECK(ready)".len())
         );
     }
 
     #[test]
     fn only_an_upper_case_name_of_three_or_more_opens_a_macro_invocation() {
-        assert_eq!(macro_invocation_len(b"  check(ready)"), None);
-        assert_eq!(macro_invocation_len(b"  OK(ready)"), None);
-        assert_eq!(macro_invocation_len(b"  // NOTE(me)"), None);
-        assert_eq!(macro_invocation_len(b"#if DEFINED(X)"), None);
-        assert_eq!(macro_invocation_len(b"  FIELDS"), Some("  FIELDS".len()));
-        assert_eq!(macro_invocation_len(b"  FIELDS int x;"), None);
-        assert_eq!(macro_invocation_len(b"  CHECK(open("), None);
+        assert_eq!(macro_invocation_blank(b"  check(ready)", 0), None);
+        assert_eq!(macro_invocation_blank(b"  OK(ready)", 0), None);
+        assert_eq!(macro_invocation_blank(b"  // NOTE(me)", 0), None);
+        assert_eq!(macro_invocation_blank(b"#if DEFINED(X)", 0), None);
+        assert_eq!(
+            macro_invocation_blank(b"  FIELDS", 0),
+            Some(0.."  FIELDS".len())
+        );
+        assert_eq!(macro_invocation_blank(b"  FIELDS int x;", 0), None);
+        assert_eq!(macro_invocation_blank(b"  CHECK(open(", 0), None);
     }
 
     #[test]
-    fn an_invocation_takes_the_macros_between_it_and_a_body() {
+    fn an_invocation_that_heads_a_body_loses_only_the_macros_after_it() {
         assert_eq!(
-            macro_invocation_len(b"TEST(Suite, Case) NO_ANALYSIS {"),
-            Some("TEST(Suite, Case) NO_ANALYSIS".len())
+            macro_invocation_blank(b"TEST(Suite, Case) NO_ANALYSIS {", 0),
+            Some("TEST(Suite, Case)".len().."TEST(Suite, Case) NO_ANALYSIS".len())
         );
         assert_eq!(
-            macro_invocation_len(b"TEST(Suite, Case) LOCKS_EXCLUDED(mu) NO_ANALYSIS { run(); }"),
-            Some("TEST(Suite, Case) LOCKS_EXCLUDED(mu) NO_ANALYSIS".len())
+            macro_invocation_blank(
+                b"TEST(Suite, Case) LOCKS_EXCLUDED(mu) NO_ANALYSIS { run(); }",
+                0
+            ),
+            Some(
+                "TEST(Suite, Case)".len().."TEST(Suite, Case) LOCKS_EXCLUDED(mu) NO_ANALYSIS".len()
+            )
+        );
+        assert_eq!(macro_invocation_blank(b"TEST(Suite, Case) {", 0), None);
+        assert_eq!(
+            macro_invocation_blank(b"TEST_F(Suite, Case) // why\n/* note */\n{", 0),
+            None
         );
         assert_eq!(
-            macro_invocation_len(b"TEST(Suite, Case) {"),
-            Some("TEST(Suite, Case)".len())
+            macro_invocation_blank(b"ATTR(malloc) ALLOC_SIZE(1)", 0),
+            Some(0.."ATTR(malloc)".len())
         );
         assert_eq!(
-            macro_invocation_len(b"ATTR(malloc) ALLOC_SIZE(1)"),
-            Some("ATTR(malloc)".len())
+            macro_invocation_blank(b"CHECK(ready) NO_ANALYSIS void handler() {", 0),
+            Some(0.."CHECK(ready)".len())
         );
         assert_eq!(
-            macro_invocation_len(b"CHECK(ready) NO_ANALYSIS void handler() {"),
-            Some("CHECK(ready)".len())
+            macro_invocation_blank(b"CHECK(ready)\nvoid handler() {", 0),
+            Some(0.."CHECK(ready)".len())
+        );
+        for before in [
+            "}  // namespace\n/* a */\n#if A && \\\n  B\n",
+            "const char *url = \"http://a\"; // b\n",
+            "namespace n {\n",
+        ] {
+            let source = format!("{before}TEST(Suite, Case) {{\n");
+            let head = before.len();
+            assert_eq!(
+                macro_invocation_blank(source.as_bytes(), head),
+                None,
+                "{before}"
+            );
+        }
+        let indented: &[u8] = b"void walk() {\n  FOR_EACH(node) {\n";
+        let head = "void walk() {\n".len();
+        assert_eq!(
+            macro_invocation_blank(indented, head),
+            Some(0.."  FOR_EACH(node)".len())
+        );
+        let annotation: &[u8] = b"void lock(int a)\nREQUIRES(mu)\n{\n";
+        let head = "void lock(int a)\n".len();
+        assert_eq!(
+            macro_invocation_blank(annotation, head),
+            Some(0.."REQUIRES(mu)".len())
         );
     }
 
@@ -2544,7 +2648,14 @@ int g_count;
             .iter()
             .map(|symbol| (symbol.qualified_name.as_str(), symbol.exported))
             .collect();
-        assert_eq!(symbols, [("g_count", false)]);
+        assert_eq!(
+            symbols,
+            [
+                ("TEST(Mutex, DISABLED_Bug)", true),
+                ("TEST(Mutex, Plain)", true),
+                ("g_count", false)
+            ]
+        );
         let calls: Vec<(&str, u32)> = raw
             .calls
             .iter()
