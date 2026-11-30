@@ -139,7 +139,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ !endsWith(matrix.target, '-msvc') && !endsWith(matrix.target, '-musl') }}
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.4"
           cache: false
       - name: test the Go binding against the archive
         if: ${{ !endsWith(matrix.target, '-msvc') && !endsWith(matrix.target, '-musl') }}
