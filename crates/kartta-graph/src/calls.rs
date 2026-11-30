@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::hash::Hash;
+use std::ops::Range;
 
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
@@ -16,7 +17,7 @@ use crate::graph::{
 use crate::implementations::Types;
 use crate::resolution::{Miss, Unbound};
 use crate::resolve::{Call, Cascade, UseMiss};
-use crate::stored::{Entry, Site, SymbolAt};
+use crate::stored::{Entry, Site, SymbolAt, UseAt};
 use crate::strings::Str;
 
 /// How far a walk over calls goes, and which calls it takes.
@@ -89,8 +90,9 @@ pub struct Reached<'g> {
     /// parent, so it runs whichever implementation the value holds, this one or another implementor's. Of several such
     /// methods the caller reaches it through, the one its most confident call binds, then the one its first such call
     /// binds, then the first in path order, as between copies of one interface in two files. A walk over callees lists
-    /// such a method after the callees the expanded symbol's calls bind. `None` for a call that binds the called symbol
-    /// itself.
+    /// such a method after the callees the expanded symbol's calls bind. In either walk, also the field of function
+    /// type a Go call calls where it reaches the function only as a value the caller's package assigns to that field,
+    /// so it runs whichever function the field holds. `None` for a call that binds the reached symbol itself.
     pub through: Option<Definition<'g>>,
 }
 
@@ -658,6 +660,11 @@ pub(crate) struct Calls<'g> {
     ambiguous: HashMap<Str, usize, FixedState>,
     ambiguous_members: HashSet<Str, FixedState>,
     unbound_use_files: HashMap<Str, Vec<u32>, FixedState>,
+    field_callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
+    assigned_names: HashSet<Str, FixedState>,
+    held_fields: HashMap<SymbolAt, Vec<Assigned>, FixedState>,
+    held_names: HashSet<Str, FixedState>,
+    held_values: HashMap<SymbolAt, Vec<Assigned>, FixedState>,
     types: Types<'g>,
 }
 
@@ -811,6 +818,11 @@ impl<'g> Calls<'g> {
             ambiguous: HashMap::default(),
             ambiguous_members: HashSet::default(),
             unbound_use_files: HashMap::default(),
+            field_callers: HashMap::default(),
+            assigned_names: HashSet::default(),
+            held_fields: HashMap::default(),
+            held_names: HashSet::default(),
+            held_values: HashMap::default(),
             types: Types::new(graph),
         }
     }
@@ -947,10 +959,18 @@ impl<'g> Calls<'g> {
     }
 
     /// The callers of `target`: those whose calls bind it, then in path order with them those whose calls bind a
-    /// method a parent of its owner declares and reach it only through that method.
+    /// method a parent of its owner declares and reach it only through that method, and those whose calls bind a field
+    /// that code of their package assigns it to and reach it only through that field.
     pub(crate) fn callers_of(&mut self, target: SymbolAt) -> Cow<'_, [Edge]> {
-        let dispatched = self.dispatched_callers(target);
-        self.with_dispatched(target, dispatched)
+        let indirect = self.indirect_callers(target);
+        self.with_dispatched(target, indirect)
+    }
+
+    fn indirect_callers(&mut self, target: SymbolAt) -> Vec<Edge> {
+        let mut indirect = self.dispatched_callers(target);
+        let through_fields = self.callers_through_fields(target, &indirect);
+        indirect.extend(through_fields);
+        indirect
     }
 
     /// What a change to `target` reaches first: its callers, and for a field, a variable or a constant, its users.
@@ -1009,6 +1029,228 @@ impl<'g> Calls<'g> {
             }
         }
         strongest.into_values().collect()
+    }
+
+    /// The callers that reach the function or method at `target` only through a field the code assigns it to, each
+    /// once, at its most confident call, none that calls `target` itself or that `taken` holds.
+    fn callers_through_fields(&mut self, target: SymbolAt, taken: &[Edge]) -> Vec<Edge> {
+        if !is_function_value(self.graph.sym(target).kind) {
+            return Vec::new();
+        }
+        let fields = self.fields_holding(target).to_vec();
+        if fields.is_empty() {
+            return Vec::new();
+        }
+        let mut skipped: HashSet<SymbolAt, FixedState> = (self.caller_edges(target).iter())
+            .chain(taken)
+            .map(|edge| edge.far)
+            .collect();
+        skipped.insert(target);
+        let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
+        for field in fields {
+            let calls = self.field_callers_of(field.at).to_vec();
+            let reached = calls.into_iter().filter(|edge| {
+                !skipped.contains(&edge.far) && self.in_one_package(edge.far.file, field.file)
+            });
+            for edge in reached {
+                let edge = Edge {
+                    confidence: edge.confidence.min(field.confidence),
+                    through: Some(field.at),
+                    ..edge
+                };
+                keep_stronger(&mut strongest, edge.far, edge);
+            }
+        }
+        strongest.into_values().collect()
+    }
+
+    /// The fields the function or method at `target` is assigned to, each once per file at its most confident
+    /// assignment there: the field the one write of a line binds, where a read on that line, by the same caller, binds
+    /// `target`. The assignments of every definition of the name are read at once, as a walk meets its namesakes.
+    fn fields_holding(&mut self, target: SymbolAt) -> &[Assigned] {
+        let name = self.graph.sym(target).name;
+        if self.assigned_names.insert(name) {
+            for (value, fields) in self.find_fields_holding(name) {
+                self.held_fields.insert(value, fields);
+            }
+        }
+        listed(&self.held_fields, &target)
+    }
+
+    fn find_fields_holding(&self, name: Str) -> HashMap<SymbolAt, Vec<Assigned>, FixedState> {
+        let graph = self.graph;
+        let mut found: HashMap<SymbolAt, Assignments, FixedState> = HashMap::default();
+        for site in graph.uses(name) {
+            if graph.file(site.file).uses[site.index as usize].access() != Access::Read {
+                continue;
+            }
+            let Some((write, _)) = self.assignment(site) else {
+                continue;
+            };
+            let Ok((read, read_confidence)) = self.cascade.resolve_use(site.file, site.index)
+            else {
+                continue;
+            };
+            let value = self.cascade.canonical(read);
+            if !is_function_value(graph.sym(value).kind) {
+                continue;
+            }
+            if let Ok((field, confidence)) = self.cascade.resolve_use(write.file, write.index)
+                && graph.sym(field).kind == SymbolKind::Field
+            {
+                let held = (found.entry(value).or_default())
+                    .entry((self.cascade.canonical(field), site.file))
+                    .or_insert(0);
+                *held = (*held).max(confidence.min(read_confidence));
+            }
+        }
+        (found.into_iter())
+            .map(|(value, fields)| (value, Assigned::listed(fields)))
+            .collect()
+    }
+
+    /// The functions and methods the code assigns to the field at `field`, each once per file at its most confident
+    /// assignment there: those a read binds on a line whose one write binds the field, by the same caller. The
+    /// assignments of every field of the name are read at once, as a walk meets its namesakes.
+    fn values_held(&mut self, field: SymbolAt) -> &[Assigned] {
+        let name = self.graph.sym(field).name;
+        if self.held_names.insert(name) {
+            for (field, values) in self.find_values_held(name) {
+                self.held_values.insert(field, values);
+            }
+        }
+        listed(&self.held_values, &field)
+    }
+
+    fn find_values_held(&self, name: Str) -> HashMap<SymbolAt, Vec<Assigned>, FixedState> {
+        let graph = self.graph;
+        let mut found: HashMap<SymbolAt, Assignments, FixedState> = HashMap::default();
+        for site in graph.uses(name) {
+            if graph.file(site.file).uses[site.index as usize].access() != Access::Write {
+                continue;
+            }
+            let Some((_, line)) = self.assignment(site) else {
+                continue;
+            };
+            let Ok((written, written_confidence)) = self.cascade.resolve_use(site.file, site.index)
+            else {
+                continue;
+            };
+            let field = self.cascade.canonical(written);
+            if graph.sym(field).kind != SymbolKind::Field {
+                continue;
+            }
+            let functions = self.reads_on(site, line).filter_map(|read| {
+                let (value, confidence) = self.cascade.resolve_use(read.file, read.index).ok()?;
+                is_function_value(graph.sym(value).kind).then_some((value, confidence))
+            });
+            for (value, confidence) in functions {
+                let held = (found.entry(field).or_default())
+                    .entry((self.cascade.canonical(value), site.file))
+                    .or_insert(0);
+                *held = (*held).max(confidence.min(written_confidence));
+            }
+        }
+        (found.into_iter())
+            .map(|(field, values)| {
+                let mut values = Assigned::listed(values);
+                values.sort_unstable_by_key(|held| (graph.order_of(held.at), held.file));
+                (field, values)
+            })
+            .collect()
+    }
+
+    // constraint: Go calls a value of function type as it calls a function, and a method value `x.M` is a function
+    // value bound to `x` (`doc/go_spec.html`, Calls and Method values), so a call of a field runs the function that
+    // an assignment stored in the field
+    /// The functions a call that binds no definition reaches as values of the field of function type it calls, those
+    /// the caller's package assigns to it; a call that reaches none is counted unbound.
+    fn through_a_field(&mut self, site: Site, call: &Call, miss: Miss) -> Vec<Edge> {
+        let field = (miss == Miss::NotAdmitted)
+            .then(|| self.cascade.called_field(call))
+            .flatten()
+            .map(|at| self.cascade.canonical(at));
+        let mut held = field.map_or_else(Vec::new, |field| self.values_held(field).to_vec());
+        held.retain(|value| self.in_one_package(call.file, value.file));
+        if held.is_empty() {
+            self.count_unbound(site, call, miss);
+        }
+        (held.into_iter())
+            .map(|value| Edge {
+                through: field,
+                ..Edge::new(
+                    value.at,
+                    value.confidence.min(confidence::RECEIVER),
+                    call.line,
+                )
+            })
+            .collect()
+    }
+
+    fn in_one_package(&self, file: u32, other: u32) -> bool {
+        let (a, b) = (self.graph.file(file), self.graph.file(other));
+        a.dir == b.dir && a.package == b.package
+    }
+
+    /// The calls of the field at `field` as a value of function type, each caller once at its most confident call.
+    fn field_callers_of(&mut self, field: SymbolAt) -> &[Edge] {
+        if !self.field_callers.contains_key(&field) {
+            let edges = self.find_field_callers(field);
+            self.field_callers.insert(field, edges);
+        }
+        listed(&self.field_callers, &field)
+    }
+
+    fn find_field_callers(&self, field: SymbolAt) -> Vec<Edge> {
+        let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
+        let calls = (self.sites_of_name(self.graph.sym(field).name).into_iter())
+            .map(|site| self.cascade.call(site))
+            .filter(|call| {
+                self.cascade.resolve_call(call) == Err(Miss::NotAdmitted)
+                    && (self.cascade.called_field(call)).map(|at| self.cascade.canonical(at))
+                        == Some(field)
+            });
+        for call in calls {
+            let caller = call.caller_at();
+            let edge = Edge::new(caller, confidence::RECEIVER, call.line);
+            keep_stronger(&mut strongest, caller, edge);
+        }
+        strongest.into_values().collect()
+    }
+
+    /// The write among the uses the caller of the use at `site` makes on its line, when they hold one, and the span
+    /// of the file's uses that holds the line.
+    fn assignment(&self, site: UseAt) -> Option<(UseAt, Range<usize>)> {
+        let uses = &self.graph.file(site.file).uses;
+        let at = site.index as usize;
+        let line = uses[at].line;
+        let on_the_line = |index: &usize| uses[*index].line == line;
+        let first = (0..at).rev().take_while(on_the_line).last().unwrap_or(at);
+        let end = at + (at..uses.len()).take_while(on_the_line).count();
+        let mut writes = (first..end).filter(|&index| {
+            uses[index].site_of() == uses[at].site_of() && uses[index].access() == Access::Write
+        });
+        let write = writes.next()?;
+        writes.next().is_none().then_some((
+            UseAt {
+                file: site.file,
+                index: narrow(write),
+            },
+            first..end,
+        ))
+    }
+
+    /// The reads the caller of the use at `site` makes among the uses at `line`.
+    fn reads_on(&self, site: UseAt, line: Range<usize>) -> impl Iterator<Item = UseAt> + '_ {
+        let uses = &self.graph.file(site.file).uses;
+        let caller = uses[site.index as usize].site_of();
+        line.filter(move |&index| {
+            uses[index].site_of() == caller && uses[index].access() == Access::Read
+        })
+        .map(move |index| UseAt {
+            file: site.file,
+            index: narrow(index),
+        })
     }
 
     /// The users of a field, a variable or a constant: the symbols that call it, or whose code reads or writes it, each
@@ -1142,7 +1384,8 @@ impl<'g> Calls<'g> {
             let (callee, confidence) = match self.cascade.resolve_call(&call) {
                 Ok(bound) => bound,
                 Err(miss) => {
-                    self.count_unbound(site, &call, miss);
+                    (self.through_a_field(site, &call, miss).into_iter())
+                        .for_each(|edge| keep_stronger(&mut strongest, edge.far, edge));
                     continue;
                 }
             };
@@ -1390,8 +1633,8 @@ impl<'g> Calls<'g> {
             && let Some(current) = search.queue.pop_front()
         {
             let depth = search.toward[&current].0;
-            let dispatched = self.dispatched_callers(current);
-            let edges = self.with_dispatched(current, dispatched);
+            let indirect = self.indirect_callers(current);
+            let edges = self.with_dispatched(current, indirect);
             end = search.take(&self.cascade, (current, depth + 1), &edges);
         }
         let reach = (end == PathEnd::Exhausted && limits.unbound > 0)
@@ -1562,4 +1805,33 @@ impl PathSearch {
         }
         hops
     }
+}
+
+/// The most confident assignment of each symbol in each file that assigns it.
+type Assignments = HashMap<(SymbolAt, u32), u8, FixedState>;
+
+/// A function assigned to a field, or a field a function is assigned to, with how sure the assignment's two uses are
+/// and the file that assigns it.
+#[derive(Debug, Clone, Copy)]
+struct Assigned {
+    at: SymbolAt,
+    confidence: u8,
+    file: u32,
+}
+
+impl Assigned {
+    fn listed(found: Assignments) -> Vec<Self> {
+        (found.into_iter())
+            .map(|((at, file), confidence)| Self {
+                at,
+                confidence,
+                file,
+            })
+            .collect()
+    }
+}
+
+/// Whether a symbol of `kind` is a function or a method, which a value of function type can hold.
+const fn is_function_value(kind: SymbolKind) -> bool {
+    matches!(kind, SymbolKind::Function | SymbolKind::Method)
 }
