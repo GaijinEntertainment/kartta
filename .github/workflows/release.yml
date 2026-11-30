@@ -134,6 +134,19 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.rustup:/rustup" -v "$HOME/.cargo:/cargo" \
             -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo ${{ matrix.image }} \
             sh -c 'PATH=/cargo/bin:$PATH exec scripts/dist.sh ${{ matrix.target }}'
+      # The Go binding against the archive the row ships, which every publish waits on (ADR 4.80): ci.yml's `go` job
+      # links a debug archive that keeps every name, and its `go-musl` job tests the musl archive on every pull request.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ !endsWith(matrix.target, '-msvc') && !endsWith(matrix.target, '-musl') }}
+        with:
+          go-version: "1.27.3"
+          cache: false
+      - name: test the Go binding against the archive
+        if: ${{ !endsWith(matrix.target, '-msvc') && !endsWith(matrix.target, '-musl') }}
+        working-directory: bindings/go
+        env:
+          CGO_LDFLAGS: -L${{ github.workspace }}/target/${{ matrix.target }}/dist
+        run: go test -race ./...
       # The addon builds where the archive does, under the same profile (ADR 4.49), with the Node of `.nvmrc`.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.addon != ''
