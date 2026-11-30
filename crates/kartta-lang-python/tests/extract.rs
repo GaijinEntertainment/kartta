@@ -855,7 +855,7 @@ fn a_subscripted_base_is_the_parent_its_value_names() {
     assert_eq!(named(&raw, "Box").parents, ["Base", "typing.Generic"]);
     assert_eq!(named(&raw, "Reader").parents, ["Protocol"]);
     assert_eq!(named(&raw, "Grid").parents, Vec::<String>::new());
-    assert_eq!(named(&raw, "Local").parents, ["Plain"]);
+    assert_eq!(named(&raw, "Local").parents, ["Base", "Plain"]);
 }
 
 #[test]
