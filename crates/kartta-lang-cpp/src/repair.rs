@@ -39,6 +39,8 @@ pub(crate) fn for_parse(source: &[u8]) -> Option<Vec<u8>> {
     let mut judged_to = 0;
     let mut macro_run = MacroRun::default();
     let mut modifier_line = ModifierLine::default();
+    let mut named = Vec::new();
+    let mut code = CodeCursor::default();
 
     let mut at = 0;
     while at < source.len() {
@@ -52,6 +54,12 @@ pub(crate) fn for_parse(source: &[u8]) -> Option<Vec<u8>> {
                 at = scan.end;
                 continue;
             }
+        }
+        let word = word_len(&source[at..]);
+        if let Some(keyword) = keyword_named_as_identifier(source, at, word, &mut code)
+            && !named.contains(&keyword)
+        {
+            named.push(keyword);
         }
         let blanked = match source[at] {
             b',' if opens_an_empty_slot(source, at) => Some((at, at + 1)),
@@ -82,15 +90,18 @@ pub(crate) fn for_parse(source: &[u8]) -> Option<Vec<u8>> {
                 repaired.blank(start..end);
                 end
             }
-            None => at + 1,
+            None => at + word.max(1),
         };
     }
 
+    if !named.is_empty() {
+        rename_keywords(&mut repaired, &named);
+    }
     repaired.copy
 }
 
-/// The copy of a source that a repair blanks, made at its first blank, so a source with nothing to repair costs no
-/// allocation.
+/// The copy of a source that a repair blanks or renames, made at its first change, so a source with nothing to repair
+/// costs no allocation.
 struct Repaired<'s> {
     source: &'s [u8],
     copy: Option<Vec<u8>>,
@@ -104,6 +115,11 @@ impl<'s> Repaired<'s> {
     fn blank(&mut self, range: Range<usize>) {
         let source = self.source;
         blank(&mut self.copy.get_or_insert_with(|| source.to_vec())[range]);
+    }
+
+    fn rename(&mut self, word: usize) {
+        let source = self.source;
+        self.copy.get_or_insert_with(|| source.to_vec())[word] = b'_';
     }
 }
 
@@ -299,6 +315,155 @@ fn is_class_key(source: &[u8], at: usize) -> bool {
                     .get(at + key.len())
                     .is_some_and(|next| !is_word_byte(*next))
         })
+}
+
+/// What C++ writes after a keyword among the marks that otherwise follow only a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeywordFollowers {
+    /// None of them: `new = alloc();` names a variable.
+    Nothing,
+    /// A template parameter's `,` and `=`: `template <class, class = void>`.
+    TemplateParameter,
+    /// The `[` of a lambda operand: `co_await [&] { ... }()`.
+    Operand,
+    /// An operand's `[`, and any of them after `=`: `S() = delete;`, `delete[] p;`.
+    Deleted,
+    /// An operand's `[` and a `;`: `throw;`, `co_return;`.
+    Statement,
+    /// A lambda's trailing return type: `[]() mutable -> int`.
+    LambdaSpecifier,
+}
+
+/// The mark after a word that, after a keyword C++ never writes it after, shows the word is a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NameMark {
+    Semicolon,
+    Parenthesis,
+    Bracket,
+    Comma,
+    Assignment,
+    Comparison,
+    Arrow,
+    Member,
+}
+
+// constraint: the grammar reads each word clang reserves in C++ alone as its keyword (`KEYCXX`, `KEYCXX20`, the
+// coroutine words and the operator alternatives of clang's `TokenKinds.def`, which `IdentifierTable.cpp` enables for
+// C++ only), while C names a variable `class` or `new`, and the error recovery of `switch (class)` takes the
+// definitions after it. A mark that C++ never writes after the keyword shows the word is a name, in a C file and in a
+// header of either language; a keyword alone between a call's parentheses or commas shows nothing, as C++ passes one to
+// a macro, `DECLARE(class)`. A word one use shows to be a name is a name at each of its uses in the file, and the first
+// byte of each turns `_` in the parse's copy; the walk reads the name from the original. `this` is left, as it stands
+// wherever a name does, and so are `operator`, whose followers are operators, the character types, which
+// `sizeof(char16_t)` closes, `noexcept`, which `void f() noexcept;` ends, and every word the grammar already reads as
+// a name: `export`, the casts, `typeid`, `wchar_t`, `module`, `import`
+/// The C++ keyword of `len` bytes at `at` where the mark after it shows it to be a name.
+fn keyword_named_as_identifier<'s>(
+    source: &'s [u8],
+    at: usize,
+    len: usize,
+    code: &mut CodeCursor,
+) -> Option<&'s [u8]> {
+    if !source[at].is_ascii_lowercase() || (at > 0 && is_word_byte(source[at - 1])) {
+        return None;
+    }
+    let word = &source[at..at + len];
+    let followers = cpp_only_keyword(word)?;
+    let mark = name_mark(source[at + word.len()..].trim_ascii_start())?;
+    let before = source[..at].trim_ascii_end();
+    let after_a_list = before.ends_with(b"(") || before.ends_with(b",");
+    let cpp_writes_it = match followers {
+        KeywordFollowers::Nothing => false,
+        KeywordFollowers::TemplateParameter => {
+            matches!(mark, NameMark::Comma | NameMark::Assignment)
+                && (before.ends_with(b"<") || before.ends_with(b","))
+        }
+        KeywordFollowers::Operand => mark == NameMark::Bracket,
+        KeywordFollowers::Deleted => mark == NameMark::Bracket || before.ends_with(b"="),
+        KeywordFollowers::Statement => matches!(mark, NameMark::Semicolon | NameMark::Bracket),
+        KeywordFollowers::LambdaSpecifier => mark == NameMark::Arrow,
+    };
+    let an_argument = after_a_list && matches!(mark, NameMark::Parenthesis | NameMark::Comma);
+    let operator_name = before
+        .strip_suffix(b"operator")
+        .is_some_and(|rest| !rest.last().is_some_and(|byte| is_word_byte(*byte)));
+    (!cpp_writes_it && !an_argument && !operator_name && code.is_code(source, at)).then_some(word)
+}
+
+/// The comments, literals and directives judged so far, carried from one keyword to the next, so that a file is read
+/// once however many of its keywords ask whether they stand in code.
+#[derive(Default)]
+struct CodeCursor {
+    judged_to: usize,
+    last_opaque: bool,
+}
+
+impl CodeCursor {
+    /// Whether `at` lies outside a comment, a literal and a directive; `at` grows from one call to the next.
+    fn is_code(&mut self, source: &[u8], at: usize) -> bool {
+        while self.judged_to <= at {
+            let start = self.judged_to;
+            let line_start = start == 0 || source[start - 1] == b'\n';
+            self.judged_to = if line_start && directive_at(source, start).is_some() {
+                directive_end(source, start)
+            } else {
+                start + opaque_len(source, start)
+            };
+            self.last_opaque = self.judged_to - start > 1;
+        }
+        !self.last_opaque
+    }
+}
+
+const fn cpp_only_keyword(word: &[u8]) -> Option<KeywordFollowers> {
+    Some(match word {
+        b"class" | b"typename" => KeywordFollowers::TemplateParameter,
+        b"delete" => KeywordFollowers::Deleted,
+        b"throw" | b"co_return" => KeywordFollowers::Statement,
+        b"mutable" | b"consteval" => KeywordFollowers::LambdaSpecifier,
+        b"and" | b"and_eq" | b"bitand" | b"bitor" | b"co_await" | b"co_yield" | b"compl"
+        | b"not" | b"not_eq" | b"or" | b"or_eq" | b"xor" | b"xor_eq" => KeywordFollowers::Operand,
+        b"catch" | b"concept" | b"constinit" | b"decltype" | b"explicit" | b"friend"
+        | b"namespace" | b"new" | b"private" | b"protected" | b"public" | b"requires"
+        | b"template" | b"try" | b"using" | b"virtual" => KeywordFollowers::Nothing,
+        _ => return None,
+    })
+}
+
+const fn name_mark(after: &[u8]) -> Option<NameMark> {
+    Some(match after {
+        [b';', ..] => NameMark::Semicolon,
+        [b')', ..] => NameMark::Parenthesis,
+        [b'[', next, ..] if *next != b'[' => NameMark::Bracket,
+        [b',', ..] => NameMark::Comma,
+        [b'=' | b'!', b'=', ..] => NameMark::Comparison,
+        [b'=', ..] => NameMark::Assignment,
+        [b'-', b'>', ..] => NameMark::Arrow,
+        [b'.', next, ..] if next.is_ascii_alphabetic() || *next == b'_' => NameMark::Member,
+        _ => return None,
+    })
+}
+
+/// Turns the first byte of each use of the named keywords `_`, where no repair blanked it.
+fn rename_keywords(repaired: &mut Repaired<'_>, named: &[&[u8]]) {
+    let source = repaired.source;
+    let mut at = 0;
+    while at < source.len() {
+        let len = word_len(&source[at..]);
+        if len == 0 {
+            at += 1;
+            continue;
+        }
+        if named.contains(&&source[at..at + len])
+            && repaired
+                .copy
+                .as_ref()
+                .is_none_or(|copy| copy[at] == source[at])
+        {
+            repaired.rename(at);
+        }
+        at += len;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4234,5 +4399,112 @@ void h(int a)
     #[test]
     fn only_a_head_each_branch_names_alike_is_read_with_the_first_branch_taken() {
         assert_eq!(for_parse(HEADS_NO_BRANCH_CAN_STAND_FOR), None);
+    }
+
+    #[test]
+    fn a_cpp_keyword_a_c_file_names_as_a_variable_keeps_the_definitions_after_it() {
+        const SOURCE: &[u8] = b"int check(int ioprio)\n{\n\tint class = ioprio;\n\n\tswitch (class) {\n\tcase 1:\n\
+                                \t\tbreak;\n\t}\n\treturn 0;\n}\n\nSYSCALL_DEFINE1(get3, int, which)\n{\n\
+                                \treturn helper3(which);\n}\n\nint helper3(int which) { return which; }\n\
+                                void swap(struct pol *old)\n{\n\tstruct pol *new, *prev;\n\n\tnew = template[0];\n\
+                                \tif (new == NULL)\n\t\treturn;\n\tnew->mode = old->mode;\n\tput(new);\n}\n\
+                                static const char template[] = { 1, 2 };\n";
+
+        let raw = Cpp::new().extract(SOURCE);
+
+        let symbols: Vec<(&str, u32, u32)> = raw
+            .symbols
+            .iter()
+            .map(|symbol| (symbol.qualified_name.as_str(), symbol.line, symbol.end_line))
+            .collect();
+        assert_eq!(
+            symbols,
+            [
+                ("check", 1, 10),
+                ("SYSCALL_DEFINE1(get3, int, which)", 12, 15),
+                ("helper3", 17, 17),
+                ("swap", 18, 27),
+                ("template", 28, 28),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cpp_keyword_one_use_shows_to_be_a_name_is_a_name_at_each_use() {
+        const SOURCE: &[u8] = b"int f(int a)\n{\n\tint class = a;\n\treturn g(class, new);\n}\n";
+
+        let repaired = for_parse(SOURCE).expect("a keyword named as a variable");
+
+        assert_eq!(changed_offsets(&repaired, SOURCE), [20, 41]);
+        assert_eq!(&repaired[20..25], b"_lass");
+    }
+
+    #[test]
+    fn each_mark_cpp_never_writes_after_the_keyword_shows_a_name() {
+        for source in [
+            "int f(void) { return new; }\n",
+            "void f(int new) {}\n",
+            "char template[4];\n",
+            "struct s *new, *old;\n",
+            "int class = 0;\n",
+            "void f(void) { if (new == 0) {} }\n",
+            "void f(void) { p = new->next; }\n",
+            "void f(void) { x = new.next; }\n",
+        ] {
+            let repaired = for_parse(source.as_bytes());
+
+            assert!(
+                repaired.is_some_and(|copy| copy.contains(&b'_')),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cpp_keyword_named_inside_a_blanked_branch_stays_blank() {
+        const SOURCE: &[u8] =
+            b"#ifdef A\nvoid f(int a)\n#else\nvoid f(int a, int new)\n#endif\n{\n}\nint new = 0;\n";
+
+        let repaired = for_parse(SOURCE).expect("a head each branch writes");
+
+        let text = String::from_utf8_lossy(&repaired);
+        assert!(
+            text.contains("\n                      \n      \n{\n}\nint _ew = 0;\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_cpp_keyword_written_as_cpp_writes_it_is_left_to_the_grammar() {
+        const SOURCE: &[u8] = b"template <class, class = void, typename... Ts> struct S;\n\
+                                template <typename T, typename = int> struct U;\n\
+                                struct V { V() = delete; V(int) =delete; using B::operator new;\n\
+                                using B::operator delete, B::operator new; };\n\
+                                void f(char *p) { delete[] p; new (p) V; throw; co_await [&] { return 0; }(); }\n\
+                                auto g = []() mutable -> int { return 0; };\n\
+                                auto h = [](int a) consteval -> int { return a; };\n\
+                                task<int> k() { co_return; }\n\
+                                bool n(bool a, bool b) { return not a or b and not b; }\n\
+                                class [[nodiscard]] W {};\n#include <new>\n";
+
+        assert_eq!(for_parse(SOURCE), None);
+    }
+
+    #[test]
+    fn a_cpp_keyword_a_comment_or_a_literal_names_shows_nothing() {
+        const SOURCE: &[u8] = b"// a new, empty list\n/* the class; */\nconst char *s = \"try;\";\n\
+                                #error not;\n#define X \\\n  try;\nconst char *r = R\"x(\nusing;\n)x\";\n\
+                                void f() { T *p = new T; try { g(); } catch (...) {} }\nclass C;\nusing B::f;\n";
+
+        assert_eq!(for_parse(SOURCE), None);
+    }
+
+    #[test]
+    fn a_comment_opener_inside_a_literal_hides_no_name() {
+        const SOURCE: &[u8] = b"const char *s = \"/*\";\nint class = 1;\n";
+
+        let repaired = for_parse(SOURCE).expect("a keyword named as a variable");
+
+        assert_eq!(&repaired[26..31], b"_lass");
     }
 }
