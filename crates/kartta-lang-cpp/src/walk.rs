@@ -3578,14 +3578,52 @@ template<> struct Traits<int> { int size; };
                 (4, Some(".vals[]")),
                 (5, Some("->objs[]")),
                 (6, Some("Lock")),
-                (7, Some("")),
+                (7, Some(".other.objs[]")),
                 (8, Some("")),
                 (11, Some("")),
                 (11, Some("")),
             ],
-            "a local's element names its class, and a field of another value and a second index name no field of the \
-             caller's class"
+            "a local's element names its class, a field of another value spells the field it reads through, and a \
+             second index names no field of the caller's class"
         );
+    }
+
+    #[test]
+    fn a_member_call_or_a_use_on_a_field_of_a_value_spells_each_field_it_reads_through() {
+        let raw = extract(
+            b"struct Out { InA value; InA *ptr; };\nstruct Holder {\n  Out out;\n  void own() {\n    \
+              out.value.f();\n    this->out.ptr->f();\n    out.items[0].value.f();\n  }\n};\n\
+              void chains(Out o, Out *p, Tab<Out> items, auto any) {\n  o.value.f();\n  p->ptr->f();\n  \
+              o.value.data = 1;\n  items[0].value.f();\n  any.value.f();\n  unknown.value.f();\n  \
+              f().value.g();\n}\n",
+        );
+
+        let receivers: Vec<(u32, Option<&str>)> = raw
+            .calls
+            .iter()
+            .map(|call| (call.line, call.receiver.as_deref()))
+            .collect();
+        assert_eq!(
+            receivers,
+            [
+                (5, Some(".out.value")),
+                (6, Some(".out->ptr")),
+                (7, Some(".out.items[].value")),
+                (11, Some("Out.value")),
+                (12, Some("Out->ptr")),
+                (14, Some("Out.value")),
+                (15, Some("")),
+                (16, Some("")),
+                (17, Some("")),
+                (17, None),
+            ]
+        );
+        let data = raw
+            .uses
+            .iter()
+            .find(|site| site.name == "data")
+            .map(|site| &site.receiver);
+        assert_eq!(data, Some(&Receiver::Path("Out.value".to_owned())));
     }
 
     #[test]

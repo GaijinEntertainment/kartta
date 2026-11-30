@@ -11,7 +11,7 @@ use crate::confidence;
 use crate::resolve::{
     Bound, Call, Cascade, THROUGH_INCLUDES_MAX_DEFINITIONS, UseMiss, derived, derives,
 };
-use crate::scope::Shape;
+use crate::scope::{Shape, fields_spelled};
 use crate::stored::SymbolAt;
 use crate::strings::Str;
 use crate::twins::{Twin, kept};
@@ -173,6 +173,9 @@ impl<'g> Cascade<'g> {
         (path, on_a_class): (Str, bool),
         name: Str,
     ) -> Option<Result<Bound, UseMiss>> {
+        if let Some(chain) = fields_spelled(self.graph.strings.resolve(path)) {
+            return self.member_of_fields(site, chain, name);
+        }
         let Some(owner) = self.bare_owner(path) else {
             let value = self.namespace_value(site, path, &self.data_named(name));
             return Some(value.ok_or(UseMiss::Elsewhere));
@@ -180,6 +183,31 @@ impl<'g> Cascade<'g> {
         let written = self.spelling(path);
         let named = self.data_named(name);
         let value = self.namespace_value(site, path, &named);
+        self.member_of_owner(site, (owner, written, on_a_class), (name, &named, value))
+    }
+
+    // constraint: a chain of fields reaches the class its last field is declared as, where every field of it is found;
+    // a chain the graph cannot follow, or whose class gives the use no member, is left to the tiers that read no type,
+    // as a use on an operand of no declared class is, since a class whose name a macro spells holds no member the graph
+    // sees
+    fn member_of_fields(
+        &self,
+        site: SymbolAt,
+        chain: (&'g str, &'g str),
+        name: Str,
+    ) -> Option<Result<Bound, UseMiss>> {
+        let (owner, spelled) = self.class_of_fields(&Call::bare(site, name), chain)?;
+        let named = self.data_named(name);
+        self.member_of_owner(site, (owner, Some(&spelled), false), (name, &named, None))
+            .filter(Result::is_ok)
+    }
+
+    fn member_of_owner(
+        &self,
+        site: SymbolAt,
+        (owner, written, on_a_class): (Str, Option<&str>, bool),
+        (name, named, value): (Str, &DataNamed<'_>, Option<Bound>),
+    ) -> Option<Result<Bound, UseMiss>> {
         let declared = named.fields.with_owner(self.graph, owner);
         if let Some(found) = self.reached_owner(site, &declared, written) {
             return Some(self.unless_namespace_value(found, value));
@@ -218,7 +246,7 @@ impl<'g> Cascade<'g> {
         let Some(ty) = self.nearest_to(site, &types, written) else {
             return Some(Err(UseMiss::Elsewhere));
         };
-        self.inherited_by(site, ty.member(), &named)
+        self.inherited_by(site, ty.member(), named)
     }
 
     // constraint: a class member is found by its class's bare name, so a namesake class elsewhere, `other::detail`,

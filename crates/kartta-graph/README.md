@@ -87,8 +87,9 @@ dot import, or of its package directory, and where a language's uses reach its i
 declares it or of a re-export from one. A member a use takes on a value binds a field or a method through the type path
 its language spells, or of the owner a path names in its own file or in one included file, or the definition outside
 every owner of the one included module whose name the path ends, where a qualified name starts with its module. A path
-none of those reach binds nothing but in three cases: an empty path, a Go path the graph cannot follow to a type, and a
-C++ path to a type the graph holds that declares no such member, nor does a base. Those, where the language allows it,
+none of those reach binds nothing but in four cases: an empty path, a Go path the graph cannot follow to a type, a C++
+path to a type the graph holds that declares no such member, nor does a base, and a C++ path of fields whose last class
+the graph cannot reach or gives the use no member. Those, where the language allows it,
 bind only the one field of the name their own file declares outside other bodies; a guess by package, import or family
 binds a namesake too often to be taken. A member of `this` or `self` binds the member of the class around the use, else
 one of a base that every base searched before it was found for. Where includes are transitive and a bare name in a
