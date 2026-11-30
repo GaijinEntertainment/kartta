@@ -190,6 +190,7 @@ lost, and what would reopen it.
 - [3.207 List a method's callers through the parents its owner implements](/design-docs/adr/3.207-callers-through-parents.md)
 - [3.208 List the types that name a parent the graph holds no definition of, one hop](/design-docs/adr/3.208-parents-outside-the-graph.md)
 - [3.209 Reach every declaration of a Go name that a build can compile with the site](/design-docs/adr/3.209-go-package-twins.md)
+- [3.211 Bound a Go type path's read, and bind nothing past the bound](/design-docs/adr/3.211-go-type-path-bounds.md)
 
 ## crates/kartta-lang
 
