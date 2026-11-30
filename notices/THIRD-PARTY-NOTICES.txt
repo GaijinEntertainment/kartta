@@ -11,12 +11,12 @@ aho-corasick 1.1.5                         Unlicense OR MIT  [kartta-ffi, kartta
 arrayvec 0.7.8                             MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 backtrace of the standard library          see its text  [kartta-ffi, kartta-node]
 bitflags 2.13.2                            MIT OR Apache-2.0  [kartta-ffi, kartta-node]
-blake3 1.8.7                               CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception  [kartta-ffi, kartta-node]
+blake3 1.8.8                               CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception  [kartta-ffi, kartta-node]
 bstr 1.14.0                                MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 cfg-if 1.0.4                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 cfg-if 1.0.5                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 compiler-builtins of the standard library  see its text  [kartta-ffi, kartta-node]
-constant_time_eq 0.4.2                     CC0-1.0 OR MIT-0 OR Apache-2.0  [kartta-ffi, kartta-node]
+constant_time_eq 0.6.2                     CC0-1.0 OR MIT-0 OR Apache-2.0  [kartta-ffi, kartta-node]
 core_detect 1.0.0                          MIT/Apache-2.0  [kartta-ffi, kartta-node]
 cpufeatures 0.3.1                          MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 crossbeam-deque 0.8.8                      MIT OR Apache-2.0  [kartta-ffi, kartta-node]
@@ -48,12 +48,12 @@ gix-path 0.14.1                            MIT OR Apache-2.0  [kartta-ffi, kartt
 gix-trace 0.3.1                            MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 gix-utils 0.5.1                            MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 gix-validate 0.13.1                        MIT OR Apache-2.0  [kartta-ffi, kartta-node]
-globset 0.4.21                             Unlicense OR MIT  [kartta-ffi, kartta-node]
+globset 0.4.22                             Unlicense OR MIT  [kartta-ffi, kartta-node]
 grep-matcher 0.1.9                         Unlicense OR MIT  [kartta-ffi, kartta-node]
 grep-regex 0.1.14                          Unlicense OR MIT  [kartta-ffi, kartta-node]
 grep-searcher 0.1.17                       Unlicense OR MIT  [kartta-ffi, kartta-node]
 hashbrown 0.17.1                           MIT OR Apache-2.0  [kartta-ffi, kartta-node]
-hashbrown 0.17.1                           MIT OR Apache-2.0  [kartta-ffi, kartta-node]
+hashbrown 0.17.2                           MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 itoa 1.0.18                                MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 libc 0.2.189                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 libc 0.2.191                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
@@ -63,7 +63,7 @@ memchr 2.8.3                               Unlicense OR MIT  [kartta-ffi, kartta
 memchr 2.8.3                               Unlicense OR MIT  [kartta-ffi, kartta-node]
 memmap2 0.9.12                             MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 miniz_oxide 0.9.1                          MIT OR Zlib OR Apache-2.0  [kartta-ffi, kartta-node]
-napi 3.16.2                                MIT  [kartta-node]
+napi 3.16.3                                MIT  [kartta-node]
 napi-sys 3.4.1                             MIT  [kartta-node]
 nohash-hasher 0.2.0                        Apache-2.0 OR MIT  [kartta-node]
 notify 9.0.0                               CC0-1.0  [kartta-ffi, kartta-node]
@@ -203,7 +203,7 @@ encoding_rs_io 0.1.8 (LICENSE-APACHE)
 fastrand 2.5.0 (LICENSE-APACHE)
 gimli 0.34.0 (LICENSE-APACHE)
 hashbrown 0.17.1 (LICENSE-APACHE)
-hashbrown 0.17.1 (LICENSE-APACHE)
+hashbrown 0.17.2 (LICENSE-APACHE)
 log 0.4.34 (LICENSE-APACHE)
 object 0.39.1 (LICENSE-APACHE)
 rayon 1.12.0 (LICENSE-APACHE)
@@ -713,7 +713,7 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 aho-corasick 1.1.5 (COPYING)
-globset 0.4.21 (COPYING)
+globset 0.4.22 (COPYING)
 memchr 2.8.3 (COPYING)
 memchr 2.8.3 (COPYING)
 same-file 1.0.6 (COPYING)
@@ -728,7 +728,7 @@ You may use this code under the terms of either license.
 ================================================================================
 aho-corasick 1.1.5 (LICENSE-MIT)
 encoding_rs_io 0.1.8 (LICENSE-MIT)
-globset 0.4.21 (LICENSE-MIT)
+globset 0.4.22 (LICENSE-MIT)
 grep-matcher 0.1.9 (LICENSE-MIT)
 grep-regex 0.1.14 (LICENSE-MIT)
 grep-searcher 0.1.17 (LICENSE-MIT)
@@ -761,7 +761,7 @@ THE SOFTWARE.
 
 ================================================================================
 aho-corasick 1.1.5 (UNLICENSE)
-globset 0.4.21 (UNLICENSE)
+globset 0.4.22 (UNLICENSE)
 grep-matcher 0.1.9 (UNLICENSE)
 grep-regex 0.1.14 (UNLICENSE)
 grep-searcher 0.1.17 (UNLICENSE)
@@ -895,7 +895,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-blake3 1.8.7 (LICENSE_A2)
+blake3 1.8.8 (LICENSE_A2)
 ================================================================================
 
                                  Apache License
@@ -1101,7 +1101,7 @@ blake3 1.8.7 (LICENSE_A2)
    limitations under the License.
 
 ================================================================================
-blake3 1.8.7 (LICENSE_A2LLVM)
+blake3 1.8.8 (LICENSE_A2LLVM)
 ================================================================================
 
                                  Apache License
@@ -1324,8 +1324,8 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 
 ================================================================================
-blake3 1.8.7 (LICENSE_CC0)
-constant_time_eq 0.4.2 (LICENSE-CC0)
+blake3 1.8.8 (LICENSE_CC0)
+constant_time_eq 0.6.2 (LICENSE-CC0)
 ================================================================================
 
 Creative Commons Legal Code
@@ -2033,7 +2033,7 @@ have been licensed under extremely permissive terms.
 Copyright notices are retained in src/* files where relevant.
 
 ================================================================================
-constant_time_eq 0.4.2 (LICENSE-APACHE)
+constant_time_eq 0.6.2 (LICENSE-APACHE)
 itoa 1.0.18 (LICENSE-APACHE)
 libc 0.2.189 (LICENSE-APACHE)
 libc 0.2.191 (LICENSE-APACHE)
@@ -2222,7 +2222,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ================================================================================
-constant_time_eq 0.4.2 (LICENSE-MIT0)
+constant_time_eq 0.6.2 (LICENSE-MIT0)
 ================================================================================
 
 Permission is hereby granted, free of charge, to any person obtaining a
@@ -3899,7 +3899,7 @@ THE SOFTWARE.
 
 ================================================================================
 hashbrown 0.17.1 (LICENSE-MIT)
-hashbrown 0.17.1 (LICENSE-MIT)
+hashbrown 0.17.2 (LICENSE-MIT)
 ================================================================================
 
 Copyright (c) 2016 Amanieu d'Antras
@@ -4292,7 +4292,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ================================================================================
-napi 3.16.2 (napi-rs.LICENSE)
+napi 3.16.3 (napi-rs.LICENSE)
 napi-sys 3.4.1 (napi-rs.LICENSE)
 ================================================================================
 

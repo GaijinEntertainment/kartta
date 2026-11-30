@@ -16,6 +16,6 @@ workspace = true
 
 [dependencies]
 foldhash = "0.2.0"
-hashbrown = { version = "0.17.1", default-features = false }
+hashbrown = { version = "0.17.2", default-features = false }
 kartta-lang.workspace = true
 rayon = "1.12.0"
