@@ -20,8 +20,12 @@ paths:
 
 <testing>
 
-- `std::assert_matches` is unstable through Rust 1.99, and its import does not resolve. Write
-  `assert!(matches!(value, Pattern))`. Do not write a `match` that ends in `panic!`.
+- In a test, assert a pattern with `std::assert_matches!(value, Pattern)`, or import the macro as
+  `use std::assert_matches;`. On failure it prints the value, which `assert!(matches!(value, Pattern))` does not. The
+  path `std::assert_matches::assert_matches` does not resolve.
+- Keep `assert_matches!` and `debug_assert_matches!` out of code a consumer builds. Both are stable since Rust 1.96,
+  above the workspace's `rust-version`, and only the `msrv` CI job refuses them there: clippy does not.
+- Do not write a `match` that ends in `panic!` to assert a pattern: `assert_matches!` states the same check in one line.
 
 </testing>
 
