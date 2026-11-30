@@ -160,7 +160,10 @@ fn a_cache_that_cannot_be_opened_costs_only_the_sharing() {
     let outcome = Index::build(root.path(), &options).expect("build the index");
 
     assert!(
-        matches!(outcome.errors.as_slice(), [BuildError::Cache { native_path, .. }] if native_path == not_a_directory.path()),
+        matches!(
+            outcome.errors.as_slice(),
+            [BuildError::Cache { native_path, .. }] if native_path == not_a_directory.path()
+        ),
         "{:?}",
         outcome.errors
     );

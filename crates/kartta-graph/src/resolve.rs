@@ -1283,8 +1283,8 @@ impl<'g> Cascade<'g> {
 
     // constraint: each method of the path is found as the owner tier finds a call's, a path's first call written on no
     // owner as a bare call binds, and its value type gives the next owner, as a type such a call constructs does; a `?`
-    // after a call takes what an `Option`, a `Result` or a `Promise` holds, a value type marked `?` spells only that, and
-    // the two meet or the path reaches no type
+    // after a call takes what an `Option`, a `Result` or a `Promise` holds, a value type marked `?` spells only that,
+    // and the two meet or the path reaches no type
     fn returned_owner(
         &self,
         call: &Call,
@@ -1375,8 +1375,8 @@ impl<'g> Cascade<'g> {
             })
     }
 
-    // constraint: a DSHL script defines every macro it calls, so the macro left of those a call's arguments turn away is
-    // the macro called, and not a guess among overloads the graph does not hold
+    // constraint: a DSHL script defines every macro it calls, so the macro left of those a call's arguments turn away
+    // is the macro called, and not a guess among overloads the graph does not hold
     fn overloads_can_lie_outside(&self, call: &Call) -> bool {
         call.arguments != 0 && self.conventions.include_reach != IncludeReach::Script
     }
@@ -1624,9 +1624,9 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a variable or a constant a body declares, and a function one declares where values carry it out of
-    // the body, is no candidate of a bare call outside that body, yet where values are call targets it shows that a call
-    // of its name may call a value the graph does not follow, so it keeps a callable from being the one of its name
-    // wherever it would count as a candidate; a call apart or a method call calls no value
+    // the body, is no candidate of a bare call outside that body, yet where values are call targets it shows that a
+    // call of its name may call a value the graph does not follow, so it keeps a callable from being the one of its
+    // name wherever it would count as a candidate; a call apart or a method call calls no value
     pub(crate) fn bodies_values<'c>(
         &'c self,
         call: &Call,
@@ -1931,9 +1931,9 @@ impl<'g> Cascade<'g> {
             .then_some(Err(Miss::ExternalImport))
     }
 
-    // constraint: daslang reads `mod::f` through `mod` and what it requires publicly, and a module whose definitions the
-    // graph holds is a symbol, so a qualifier no symbol holds, whoever's `require` reached it, leaves the graph; a member
-    // call's receiver is a value, which no symbol need hold
+    // constraint: daslang reads `mod::f` through `mod` and what it requires publicly, and a module whose definitions
+    // the graph holds is a symbol, so a qualifier no symbol holds, whoever's `require` reached it, leaves the graph; a
+    // member call's receiver is a value, which no symbol need hold
     fn names_no_symbol(&self, call: &Call, qualifier: Str) -> bool {
         self.reads_modules() && !call.calls_a_method && self.named(qualifier).is_empty()
     }

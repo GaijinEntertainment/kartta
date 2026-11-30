@@ -227,8 +227,10 @@ func New() *Dec { return nil }
 
 #[test]
 fn two_held_types_read_alike_whichever_file_comes_first_in_path_order() {
-    let one = "//go:build amd64\n\npackage dec\n\ntype One struct{}\n\nfunc (One) Set() {}\n\nfunc New() *One { return nil }\n";
-    let other = "//go:build !amd64\n\npackage dec\n\ntype Two struct{}\n\nfunc (Two) Set() {}\n\nfunc New() *Two { return nil }\n";
+    let one = "//go:build amd64\n\npackage dec\n\ntype One struct{}\n\nfunc (One) Set() {}\n\n\
+               func New() *One { return nil }\n";
+    let other = "//go:build !amd64\n\npackage dec\n\ntype Two struct{}\n\nfunc (Two) Set() {}\n\n\
+                 func New() *Two { return nil }\n";
     let bound_with = |first: &str, second: &str| {
         let (_tree, engine) = build(&[(first, one), (second, other), ("m.go", READER)]);
         let bound = callees(&engine, "m.go", "run");

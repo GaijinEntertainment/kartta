@@ -192,7 +192,10 @@ fn a_field_with_no_member_above_it_leaves_the_function_it_hands_on_to_the_tiers(
         callees(
             &[(
                 "field.nut",
-                "function shared() {}\nclass Events {\n  shared = shared\n  function run() {\n    this.shared()\n  }\n}\n",
+                concat!(
+                    "function shared() {}\nclass Events {\n  shared = shared\n",
+                    "  function run() {\n    this.shared()\n  }\n}\n",
+                ),
             )],
             "Events.run",
         ),

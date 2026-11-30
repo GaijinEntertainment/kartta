@@ -4,8 +4,8 @@
 //! cargo run --release --example grep -- ~/some/repo 'fn main' [--glob '*.rs'] [--limit 100] [--count]
 //! ```
 //!
-//! Each search runs twice, so the second shows what a warm page cache, and the sizes and binary verdicts the first search
-//! kept, leave of it. Compare against `rg` over the same tree with the in-tree ignore rules only:
+//! Each search runs twice, so the second shows what a warm page cache, and the sizes and binary verdicts the first
+//! search kept, leave of it. Compare against `rg` over the same tree with the in-tree ignore rules only:
 //!
 //! ```text
 //! rg --no-require-git --no-ignore-global --no-ignore-exclude --no-ignore-parent --hidden -g '!.git' --stats 'fn main'

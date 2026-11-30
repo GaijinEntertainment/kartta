@@ -84,9 +84,9 @@
 //! What is modelled is git's **ignore rules**, not git's index. A file git already tracks stays tracked even once a
 //! rule would hide it, and such a file is not indexed here — within one repository, `git check-ignore --no-index` is
 //! the command that agrees with this crate, where `git ls-files` is the one that does not. Run from a superproject, git
-//! reports a submodule's files ignored by the superproject's rules, which this crate resets at the submodule's `.git`. Reading the git index to re-include those files
-//! would mean a real git repository and a large dependency tree for a case that only arises when a rule is added after
-//! a file, so a build reports what the rules say and nothing else.
+//! reports a submodule's files ignored by the superproject's rules, which this crate resets at the submodule's `.git`.
+//! Reading the git index to re-include those files would mean a real git repository and a large dependency tree for a
+//! case that only arises when a rule is added after a file, so a build reports what the rules say and nothing else.
 //!
 //! # Symlinks
 //!
@@ -117,8 +117,9 @@
 //!
 //! [`Index::is_binary`] settles a file two ways, in order. An extension in [`BuildOptions::binary_extensions`] answers
 //! with nothing opened — which carries most of the weight on a real tree, because the default set,
-//! [`BinaryExtensions::builtin`], covers the archives, media, disk images and model weights. Everything else is answered by whether a
-//! NUL appears in the file's first 64 KiB, which is git's and ripgrep's rule and the size ripgrep reads at a time.
+//! [`BinaryExtensions::builtin`], covers the archives, media, disk images and model weights. Everything else is
+//! answered by whether a NUL appears in the file's first 64 KiB, which is git's and ripgrep's rule and the size ripgrep
+//! reads at a time.
 //!
 //! Both halves are deliberately one-sided about what a *name* may claim. The extension set says "binary, do not
 //! open" and never says text, so a file it does not name is read rather than assumed. And because the probe is
@@ -141,8 +142,8 @@
 //! # Keeping an index current
 //!
 //! An index that nobody refreshes is a snapshot and costs nothing more. [`Index::refresh`] walks the tree again and
-//! makes the index what a build would make now; [`Index::refresh_paths`] walks again only the paths a caller names. With
-//! the `watch` feature, a `Watcher` follows the tree through the operating system's change notifications and hands
+//! makes the index what a build would make now; [`Index::refresh_paths`] walks again only the paths a caller names.
+//! With the `watch` feature, a `Watcher` follows the tree through the operating system's change notifications and hands
 //! over the paths to name.
 //!
 //! # What is here so far

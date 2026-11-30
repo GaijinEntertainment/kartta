@@ -845,8 +845,9 @@ impl<'s> Emitter<'s> {
     }
 
     // constraint: a child's call reads the class from another file, so `self` and `parent` become the classes they name
-    // where the property is declared; `self` in a trait is each using class, and an anonymous class is named in its file
-    // alone; `new static` makes the class of the `$this` it runs on, which a read on `$this` calls too, so it stays
+    // where the property is declared; `self` in a trait is each using class, and an anonymous class is named in its
+    // file alone; `new static` makes the class of the `$this` it runs on, which a read on `$this` calls too, so it
+    // stays
     fn name_field_types(&mut self) {
         for &(owner, field) in &self.declared_fields {
             let symbol = &self.raw.symbols[field.0 as usize];
@@ -1495,9 +1496,10 @@ fn branch_end(assignment: Node<'_>) -> usize {
     usize::MAX
 }
 
-// constraint: an assignment's value is the value assigned, whatever its target does with it: each `ZEND_ASSIGN*` handler
-// yields it (`Zend/zend_vm_def.h`), past `__set` and a `set` hook too (`zend_std_write_property`), and a list target
-// yields the right side (`zend_compile_list_assign`); a `string` target turns an object to text, on which no call runs
+// constraint: an assignment's value is the value assigned, whatever its target does with it: each `ZEND_ASSIGN*`
+// handler yields it (`Zend/zend_vm_def.h`), past `__set` and a `set` hook too (`zend_std_write_property`), and a list
+// target yields the right side (`zend_compile_list_assign`); a `string` target turns an object to text, on which no
+// call runs
 fn assigned_value(value: Node<'_>) -> Node<'_> {
     let mut assigned = inside_parentheses(value);
     while assigned.kind() == "assignment_expression"
@@ -1515,7 +1517,8 @@ fn called_value(call: Node<'_>) -> Option<Node<'_>> {
 }
 
 // constraint: `'(' expr ')'` yields the expression itself and compiles to no node of its own
-// (`Zend/zend_language_parser.y`), where the grammar keeps a node that also holds any comment written in the parentheses
+// (`Zend/zend_language_parser.y`), where the grammar keeps a node that also holds any comment written in the
+// parentheses
 fn inside_parentheses(value: Node<'_>) -> Node<'_> {
     let mut inner = value;
     while inner.kind() == "parenthesized_expression"

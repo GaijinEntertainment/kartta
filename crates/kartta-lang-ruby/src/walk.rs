@@ -550,8 +550,8 @@ impl Emitter<'_> {
         Some((owner, class_method))
     }
 
-    // constraint: `self.class` in an instance method is the owner's class, or `.` alone in a module's, whose instance is
-    // of a class that mixes the module in, and in a class written as a path, whose bases no walk over its last name
+    // constraint: `self.class` in an instance method is the owner's class, or `.` alone in a module's, whose instance
+    // is of a class that mixes the module in, and in a class written as a path, whose bases no walk over its last name
     // finds. Elsewhere `self` is a type, whose class is `Class`, or the receiver of the block around it, and any other
     // call names no class
     /// The receiver `receiver`, a call, spells where it is `self.class` of an instance.

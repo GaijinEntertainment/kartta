@@ -162,8 +162,8 @@ fn paths_read_in_any_order_match_the_entries() {
 
 #[test]
 fn paths_sharing_a_prefix_too_long_for_a_byte_read_and_list_whole() {
-    // constraint: every file under `long` shares more than 255 bytes with the entry before it, past the index's one-byte
-    // shared length
+    // constraint: every file under `long` shares more than 255 bytes with the entry before it, past the index's
+    // one-byte shared length
     let long = "l".repeat(250);
     let names: Vec<String> = (0..140)
         .map(|n| format!("{long}/{}{n:03}", "f".repeat(10)))

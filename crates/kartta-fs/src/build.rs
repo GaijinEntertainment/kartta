@@ -80,10 +80,10 @@ pub struct BuildOptions {
     /// process configured it otherwise.
     ///
     /// Set it wherever the reported count is not the count the process may use: a container runtime that misreports
-    /// its CPU quota reports the host's cores, and an index sized by that would oversubscribe the quota it actually has.
-    /// A named count gets the index a pool of exactly that size, kept for its lifetime, so concurrent searches share
-    /// those threads rather than each starting more; [`Index::threads`](crate::Index::threads) reports the count. The
-    /// count bounds the threads that compute: a refresh of named paths on a mount that answers in round trips also
+    /// its CPU quota reports the host's cores, and an index sized by that would oversubscribe the quota it actually
+    /// has. A named count gets the index a pool of exactly that size, kept for its lifetime, so concurrent searches
+    /// share those threads rather than each starting more; [`Index::threads`](crate::Index::threads) reports the count.
+    /// The count bounds the threads that compute: a refresh of named paths on a mount that answers in round trips also
     /// stats them on up to 32 threads of the call's own, which wait for the filesystem, as
     /// [`Index::refresh_paths`](crate::Index::refresh_paths) states.
     ///
@@ -163,14 +163,14 @@ pub struct BuildOptions {
 /// cannot be started, [`BuildError::Stopped`] by [`Index::build_with`](crate::Index::build_with) when its cancel token
 /// stopped it, [`BuildError::Cancelled`] by [`Index::refresh`](crate::Index::refresh) and
 /// [`Index::refresh_paths`](crate::Index::refresh_paths) when theirs stopped them, [`BuildError::ContentIndex`] by both
-/// refreshes when the content index cannot be kept where it was asked to be, [`BuildError::ContentIdsExhausted`] by both
-/// refreshes when the index has no ids left, and
+/// refreshes when the content index cannot be kept where it was asked to be, [`BuildError::ContentIdsExhausted`] by
+/// both refreshes when the index has no ids left, and
 /// [`BuildError::Misspelled`] by [`Index::refresh_paths`](crate::Index::refresh_paths) for a path not spelled as the
 /// index spells one; [`Index::build`](crate::Index::build) takes no token and returns only the first two.
-/// [`BuildError::WatchWithoutStamps`] and [`BuildError::RefreshWithoutStamps`] are a consumer's, for a watched build and
-/// a refresh it was asked to run without stamps.
-/// Everything else is collected into [`BuildOutcome::errors`](crate::BuildOutcome::errors) and costs only what it names,
-/// so one unreadable directory yields a partial index rather than none.
+/// [`BuildError::WatchWithoutStamps`] and [`BuildError::RefreshWithoutStamps`] are a consumer's, for a watched build
+/// and a refresh it was asked to run without stamps.
+/// Everything else is collected into [`BuildOutcome::errors`](crate::BuildOutcome::errors) and costs only what it
+/// names, so one unreadable directory yields a partial index rather than none.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum BuildError {

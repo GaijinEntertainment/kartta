@@ -16,14 +16,14 @@
 //! value still binds the one runtime method whose owner the value's name spells, one on a parameter or a field of
 //! `self` the method of the type it is declared as, never the caller's own, of the caller's own package where two
 //! versions of its crate declare that type, a bare call through a parameter or a local binds nothing, a call through a
-//! type its wasm-bindgen `static_method_of` or `constructor` function, and a call through a type the tree does not declare, `Vec::new()`, binds no member of
-//! another type; a Rust call binds by name only within the crates its crate is built with. A JavaScript bare call of a
-//! name imported from a package binds no namesake of the project, unless the caller's file defines it. A TypeScript or
-//! JavaScript call of a runtime method on a value binds an imported class's member of its name only where its receiver
-//! spells the class, and an imported interface's member on any value. A JavaScript call through a class its file sees
-//! binds no function outside every type, unless its file is minified. A Python call of a builtin binds a function of
-//! its name only where its file imports or defines that name, and a Python call through or of a name that an import of
-//! a module outside the tree binds binds no namesake of the project.
+//! type its wasm-bindgen `static_method_of` or `constructor` function, and a call through a type the tree does not
+//! declare, `Vec::new()`, binds no member of another type; a Rust call binds by name only within the crates its crate
+//! is built with. A JavaScript bare call of a name imported from a package binds no namesake of the project, unless the
+//! caller's file defines it. A TypeScript or JavaScript call of a runtime method on a value binds an imported class's
+//! member of its name only where its receiver spells the class, and an imported interface's member on any value. A
+//! JavaScript call through a class its file sees binds no function outside every type, unless its file is minified. A
+//! Python call of a builtin binds a function of its name only where its file imports or defines that name, and a Python
+//! call through or of a name that an import of a module outside the tree binds binds no namesake of the project.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \

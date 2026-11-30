@@ -13,8 +13,8 @@ use crate::tree::{Slot, Tree};
 
 /// Settings for one walk. Every field defaults to `None` or `false`.
 ///
-/// Start from [`WalkOptions::default`] and set the fields that apply: the type is `#[non_exhaustive]`, so further fields
-/// may be added over time.
+/// Start from [`WalkOptions::default`] and set the fields that apply: the type is `#[non_exhaustive]`, so further
+/// fields may be added over time.
 ///
 /// There is deliberately no cap on entries recorded. Truncating a walk hands back an arbitrary subset — which entries
 /// survive depends on scheduling — that a consumer cannot tell from a complete tree without asking, so a guard against

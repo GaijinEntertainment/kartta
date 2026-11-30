@@ -1233,7 +1233,10 @@ fn a_path_not_spelled_from_the_root_with_slashes_is_refused_by_its_fault_before_
 
         for refused in [refreshed.map(|_| ()), parts.map(|_| ())] {
             assert!(
-                matches!(&refused, Err(BuildError::Misspelled { path: given, fault: found }) if given == path && *found == fault),
+                matches!(
+                    &refused,
+                    Err(BuildError::Misspelled { path: given, fault: found }) if given == path && *found == fault
+                ),
                 "{path:?}: {refused:?}"
             );
         }

@@ -7647,10 +7647,22 @@ fn implementations_of_a_cpp_enum_answer_that_nothing_implements_it() {
     assert_eq!(
         answers,
         [
-            r#"<implementations of="Plain" total="0">the symbol is indexed but nothing implements or extends it</implementations>"#,
-            r#"<implementations of="Scoped" total="0">the symbol is indexed but nothing implements or extends it</implementations>"#,
-            r#"<implementations of="Pair" total="0">the symbol is indexed but nothing implements or extends it</implementations>"#,
-            r#"<implementations of="Unheld" total="0">no symbol matches - find_symbols can pin the exact name</implementations>"#,
+            concat!(
+                r#"<implementations of="Plain" total="0">"#,
+                "the symbol is indexed but nothing implements or extends it</implementations>",
+            ),
+            concat!(
+                r#"<implementations of="Scoped" total="0">"#,
+                "the symbol is indexed but nothing implements or extends it</implementations>",
+            ),
+            concat!(
+                r#"<implementations of="Pair" total="0">"#,
+                "the symbol is indexed but nothing implements or extends it</implementations>",
+            ),
+            concat!(
+                r#"<implementations of="Unheld" total="0">"#,
+                "no symbol matches - find_symbols can pin the exact name</implementations>",
+            ),
         ]
     );
 }
@@ -7662,7 +7674,8 @@ fn a_name_held_only_as_kinds_a_tool_refuses_names_its_kinds_and_definitions() {
             ("go.mod", "module example.com/m\n\ngo 1.22\n"),
             (
                 "g/g.go",
-                "package g\n\ntype Celsius float64\n\ntype Base struct{}\n\ntype Boxed struct{ Base }\n\nfunc shared() {}\n",
+                "package g\n\ntype Celsius float64\n\ntype Base struct{}\n\ntype Boxed struct{ Base }\n\n\
+                 func shared() {}\n",
             ),
             ("f.cpp", "void cfree() {}\nint cvar;\nint shared;\n"),
             ("Cargo.toml", "[package]\nname = \"r\"\n"),
@@ -7712,7 +7725,8 @@ fn a_name_held_only_as_kinds_a_tool_refuses_names_its_kinds_and_definitions() {
             lines(&[
                 r#"<references of="Crimson" total="0">"#,
                 "the name is held only as enum-variant (1) - this tool takes no root of that kind:",
-                r#"<candidate name="Crimson" qn="Colour::Crimson" kind="enum-variant" loc="src/lib.rs:2" lang="rust"/>"#,
+                "<candidate name=\"Crimson\" qn=\"Colour::Crimson\" kind=\"enum-variant\" \
+                 loc=\"src/lib.rs:2\" lang=\"rust\"/>",
                 "</references>",
             ]),
             lines(&[
@@ -7758,9 +7772,10 @@ fn an_impl_of_an_outside_trait_does_not_implement_an_enum_of_its_name() {
 
     assert_eq!(
         answers,
-        [
-            r#"<implementations of="Visit" total="0">the symbol is indexed but nothing implements or extends it</implementations>"#
-        ]
+        [concat!(
+            r#"<implementations of="Visit" total="0">"#,
+            "the symbol is indexed but nothing implements or extends it</implementations>",
+        )]
     );
 }
 
@@ -7794,7 +7809,8 @@ fn implementations_of_a_shared_name_list_the_other_type_and_a_path_prefix_picks_
             ("go.mod", "module example.com/m\n\ngo 1.22\n"),
             (
                 "a/alpha/base.go",
-                "package alpha\n\ntype Base interface{}\n\ntype Wide interface{ Base }\n\ntype Deep interface{ Base }\n",
+                "package alpha\n\ntype Base interface{}\n\ntype Wide interface{ Base }\n\n\
+                 type Deep interface{ Base }\n",
             ),
             (
                 "b/beta/base.go",

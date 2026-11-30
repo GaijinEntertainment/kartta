@@ -435,8 +435,8 @@ impl Judge<'_, '_> {
         dispatched
     }
 
-    // constraint: a Go interface spells its methods inside its own declaration (`doc/go_spec.html`, Interface types), so
-    // a Go method's owner is an interface only where the method's own file declares one of the name
+    // constraint: a Go interface spells its methods inside its own declaration (`doc/go_spec.html`, Interface types),
+    // so a Go method's owner is an interface only where the method's own file declares one of the name
     fn is_interface(&mut self, member: SymbolAt, owner: Str) -> bool {
         let of_a_directory_package = self.graph.conventions.directory_packages;
         if !of_a_directory_package && let Some(&held) = self.interface_owners.get(&owner) {

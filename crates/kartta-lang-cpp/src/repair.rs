@@ -690,10 +690,10 @@ fn closing_conditional(source: &[u8], from: usize) -> Option<Range<usize>> {
 }
 
 // constraint: the grammar reads a conditional's branch as a run of whole statements, so one that opens with the `else`
-// of an `if` above it, or inside the parentheses of a condition, `while(` `#ifndef A` `i < n &&` `#endif` `x[i])`, holds
-// half a statement and fails as a bare `#if` that takes the function around it; a run of such functions fails the file
-// at its top level. Either way the code around the conditional reads whole with its first branch taken. Of two such
-// conditionals in a row, each writing a platform's `else`, the first alone can follow the `if`
+// of an `if` above it, or inside the parentheses of a condition, `while(` `#ifndef A` `i < n &&` `#endif` `x[i])`,
+// holds half a statement and fails as a bare `#if` that takes the function around it; a run of such functions fails the
+// file at its top level. Either way the code around the conditional reads whole with its first branch taken. Of two
+// such conditionals in a row, each writing a platform's `else`, the first alone can follow the `if`
 /// The lines from the first later branch through the `#endif` of the conditional at `line`, whose first branch starts
 /// at `from`, where its code opens with an `else` and no conditional closes right before it, or an opening parenthesis
 /// comes right before it.

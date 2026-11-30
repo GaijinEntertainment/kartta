@@ -121,17 +121,17 @@ impl Watcher {
     /// the directory that holds it, and one directly below the root names nothing, since the index holds no such name
     /// and nothing below it. A name a refresh refuses by its [`PathFault`], one that holds a `\` or a first name that
     /// starts with a drive such as `C:`, both legal outside Windows, is named by the directory that holds it too, and
-    /// one directly below the root makes the batch the whole tree, since the index holds it. A notification for the root itself, such as `FSEvents` raises for a change of its times,
-    /// names nothing either: a change of an entry inside it is reported for that entry. A path outside the tree names
-    /// nothing. The batch is the empty path alone, the whole tree, when changes were dropped before they could be
-    /// handed over: an inotify queue that overflowed, an error notify hands over in place of a notification, an
-    /// `FSEvents` stream that dropped events with no path, at the root, at a directory above it or outside the tree, a
-    /// `ReadDirectoryChangesW` buffer that overflowed, or 65,536 notifications that piled up while the caller was not
-    /// waiting. Events `FSEvents` dropped below the root are named by the directory
-    /// it names for them, which [`Index::refresh_paths`] walks again with everything below it. On Linux the notice of
-    /// a directory moved while inotify dropped changes went with them, so the watcher would go on naming its changes by
-    /// the path it had, and a caller takes the whole tree in through [`Index::refresh_watched`] and follows it with the
-    /// watcher that returns.
+    /// one directly below the root makes the batch the whole tree, since the index holds it. A notification for the
+    /// root itself, such as `FSEvents` raises for a change of its times, names nothing either: a change of an entry
+    /// inside it is reported for that entry. A path outside the tree names nothing. The batch is the empty path alone,
+    /// the whole tree, when changes were dropped before they could be handed over: an inotify queue that overflowed, an
+    /// error notify hands over in place of a notification, an `FSEvents` stream that dropped events with no path, at
+    /// the root, at a directory above it or outside the tree, a `ReadDirectoryChangesW` buffer that overflowed, or
+    /// 65,536 notifications that piled up while the caller was not waiting. Events `FSEvents` dropped below the root
+    /// are named by the directory it names for them, which [`Index::refresh_paths`] walks again with everything below
+    /// it. On Linux the notice of a directory moved while inotify dropped changes went with them, so the watcher would
+    /// go on naming its changes by the path it had, and a caller takes the whole tree in through
+    /// [`Index::refresh_watched`] and follows it with the watcher that returns.
     ///
     /// # Errors
     ///
@@ -364,7 +364,8 @@ pub enum WatchError {
     ///
     /// Each watched directory takes one watch from `fs.inotify.max_user_watches`, shared by every process of the user.
     #[error(
-        "cannot watch {wanted} directories: the inotify watch limit stopped at {watched}; raise fs.inotify.max_user_watches"
+        "cannot watch {wanted} directories: the inotify watch limit stopped at {watched}; \
+         raise fs.inotify.max_user_watches"
     )]
     Limit {
         /// How many directories were watched when the limit ran out.

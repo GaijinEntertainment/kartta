@@ -2056,7 +2056,8 @@ func f(s S) {
             ("G", Some(defined.as_str())),
             ("H", Some(held.as_str())),
         ],
-        "a name reads as what the scope at its site gives, so the site before the declaration names the parameter's type"
+        "a name reads as what the scope at its site gives, so the site before the declaration names the parameter's \
+         type"
     );
 }
 

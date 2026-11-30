@@ -17,9 +17,9 @@ pub enum Case {
 
 /// The regular expressions a content search looks for, compiled once.
 ///
-/// Every pattern compiles when the set is built, so holding a `Patterns` is proof that each one parsed and a search that
-/// takes it cannot fail on a pattern. A line matches when **any** pattern matches it, and a line several patterns match
-/// is reported once.
+/// Every pattern compiles when the set is built, so holding a `Patterns` is proof that each one parsed and a search
+/// that takes it cannot fail on a pattern. A line matches when **any** pattern matches it, and a line several patterns
+/// match is reported once.
 ///
 /// # The dialect
 ///

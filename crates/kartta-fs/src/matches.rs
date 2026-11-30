@@ -8,16 +8,17 @@ use crate::index::Index;
 ///
 /// An agent cannot see what it was not given, so the answer accounts for each file the search could have read. A
 /// **candidate** is a regular file the filter selected and the exclusion kept, and every candidate lands in exactly one
-/// of six places:
+/// of six places, each counted by the method that names it:
 ///
-/// | Count | The file was |
-/// | --- | --- |
-/// | [`searched`](Matches::searched) | read; its matches are in this answer up to the limit, and counted past it when asked |
-/// | [`binary`](Matches::binary) | skipped as binary, by its extension or by a NUL in its first 64 KiB |
-/// | [`oversized`](Matches::oversized) | skipped for being larger than [`GrepOptions::max_file_bytes`](crate::GrepOptions::max_file_bytes) |
-/// | [`ruled_out`](Matches::ruled_out) | skipped unread, because the content index shows it holds no match |
-/// | [`failures`](Matches::failures) | not readable, and listed with the reason |
-/// | [`unsearched`](Matches::unsearched) | not covered, because a match past the limit or a cancellation ended the search first |
+/// - [`searched`](Matches::searched): read; its matches are in this answer up to the limit, and counted past it when
+///   asked
+/// - [`binary`](Matches::binary): skipped as binary, by its extension or by a NUL in its first 64 KiB
+/// - [`oversized`](Matches::oversized): skipped for being larger than
+///   [`GrepOptions::max_file_bytes`](crate::GrepOptions::max_file_bytes)
+/// - [`ruled_out`](Matches::ruled_out): skipped unread, because the content index shows it holds no match
+/// - [`failures`](Matches::failures): not readable, and listed with the reason
+/// - [`unsearched`](Matches::unsearched): not covered, because a match past the limit or a cancellation ended the
+///   search first
 ///
 /// A file that is both binary and too large counts as oversized, unless its extension alone makes it binary: the name
 /// is judged first, then the size, then the content, whatever an earlier read of the file already learned.

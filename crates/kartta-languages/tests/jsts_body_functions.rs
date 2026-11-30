@@ -1,6 +1,6 @@
 //! What a TypeScript or JavaScript bare call reaches of the functions a body or an object literal declares: no name in
-//! scope binds such a function outside its body, so a bare call of an imported or unbound name binds none of them, while
-//! a call through a receiver, of a parameter or of a destructured name, which calls a value, still reaches one.
+//! scope binds such a function outside its body, so a bare call of an imported or unbound name binds none of them,
+//! while a call through a receiver, of a parameter or of a destructured name, which calls a value, still reaches one.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \

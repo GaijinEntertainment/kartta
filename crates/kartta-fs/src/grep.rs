@@ -67,9 +67,9 @@ pub struct GrepOptions<'a> {
     /// The largest file to search. A larger one is skipped unread and counted in [`Matches::oversized`]. `None`
     /// searches every size.
     ///
-    /// Files are streamed, so a file's size costs no memory; a line's does, because the searcher holds a whole line at a
-    /// time. A file holding a line longer than 256 MiB is therefore a [`Matches::failures`] entry whatever this is set
-    /// to, rather than a buffer grown to the file's size.
+    /// Files are streamed, so a file's size costs no memory; a line's does, because the searcher holds a whole line at
+    /// a time. A file holding a line longer than 256 MiB is therefore a [`Matches::failures`] entry whatever this is
+    /// set to, rather than a buffer grown to the file's size.
     pub max_file_bytes: Option<NonZeroU64>,
     /// An outside stop signal, checked before each file. A search it stops reports what it covered, with
     /// [`Matches::cancelled`] set; which files that is depends on which threads checked the signal first, so two
@@ -149,10 +149,10 @@ impl Index {
     /// [`BuildOptions::binary_extensions`](crate::BuildOptions::binary_extensions) skips it unopened, and otherwise a
     /// NUL in its first 64 KiB does.
     ///
-    /// [`Matches`] accounts for every candidate the search did not cover. Once the limit fills, the search reads on only
-    /// until one more match proves the cut, so [`Matches::truncated`] is exact. A limited search that finds no further
-    /// match reads every candidate, as a search without a limit does. [`GrepOptions::count_all`] reads every candidate
-    /// in any case, and counts what lies past the limit.
+    /// [`Matches`] accounts for every candidate the search did not cover. Once the limit fills, the search reads on
+    /// only until one more match proves the cut, so [`Matches::truncated`] is exact. A limited search that finds no
+    /// further match reads every candidate, as a search without a limit does. [`GrepOptions::count_all`] reads every
+    /// candidate in any case, and counts what lies past the limit.
     ///
     /// **This reads the filesystem**: a candidate is opened when it is searched, and what is read is the file as it is
     /// then, not as it was at the walk. The size and the binary verdict each open learns are kept, as [`Index::size`]

@@ -361,11 +361,17 @@ fn a_path_outside_the_tree_fails_a_refresh_that_would_walk_the_whole_tree() {
     let without_stamps = unstamped.refresh_paths(["src/util.cpp", "src/../../out.cpp"], None);
 
     assert!(
-        matches!(&past_the_limit, Err(BuildError::Misspelled { path, fault: PathFault::ParentName }) if path == "../past-the-limit.cpp"),
+        matches!(
+            &past_the_limit,
+            Err(BuildError::Misspelled { path, fault: PathFault::ParentName }) if path == "../past-the-limit.cpp"
+        ),
         "{past_the_limit:?}"
     );
     assert!(
-        matches!(&without_stamps, Err(BuildError::Misspelled { path, fault: PathFault::ParentName }) if path == "src/../../out.cpp"),
+        matches!(
+            &without_stamps,
+            Err(BuildError::Misspelled { path, fault: PathFault::ParentName }) if path == "src/../../out.cpp"
+        ),
         "{without_stamps:?}"
     );
     assert_eq!(
@@ -393,7 +399,10 @@ fn a_path_not_spelled_from_the_root_with_slashes_fails_every_refresh_by_its_faul
             let refreshed = engine.refresh_paths(["main.go", path], None);
 
             assert!(
-                matches!(&refreshed, Err(BuildError::Misspelled { path: given, fault: found }) if given == path && *found == fault),
+                matches!(
+                    &refreshed,
+                    Err(BuildError::Misspelled { path: given, fault: found }) if given == path && *found == fault
+                ),
                 "{path:?}: {refreshed:?}"
             );
         }

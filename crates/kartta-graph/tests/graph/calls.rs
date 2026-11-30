@@ -6742,8 +6742,8 @@ fn callee_names(graph: &Graph, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// A library of `OptionParser#new` and `#freeze`, `Base.make` that `Child` inherits, `String#blank?`, `Gem::Version.new`
-/// and a top-level `Version` without one.
+/// A library of `OptionParser#new` and `#freeze`, `Base.make` that `Child` inherits, `String#blank?`,
+/// `Gem::Version.new` and a top-level `Version` without one.
 fn constant_library() -> Extraction {
     let mut child = class("Child", [5, 6]);
     child.parents = vec!["Base".to_owned()];

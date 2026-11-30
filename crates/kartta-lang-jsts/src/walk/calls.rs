@@ -150,7 +150,8 @@ impl Emitter<'_> {
     }
 
     /// The path of calls a call spells from the owner it is written on: `opened()`, `Kartta::open()`,
-    /// `Kartta::open()::child()`, with `?` after a call an `await` takes. A call on a value of no known type spells none.
+    /// `Kartta::open()::child()`, with `?` after a call an `await` takes. A call on a value of no known type spells
+    /// none.
     pub(super) fn returned_path(&self, value: Node<'_>) -> Option<String> {
         let (mut call, mut awaited) = match value.kind() {
             "await_expression" => (value.named_child(0)?, "?"),

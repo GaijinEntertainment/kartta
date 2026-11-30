@@ -327,8 +327,8 @@ pub struct Symbol {
     /// [`Receivers::InheritedFields`](crate::Receivers::InheritedFields), a field's is the class it holds, written from
     /// the root, or a receiver the language lists for the caller's own type. Where they are
     /// [`Receivers::PastedBodies`](crate::Receivers::PastedBodies), a definition in such a body records its name. Under
-    /// [`ReceiverMembers::InheritedUpToAnyField`](crate::ReceiverMembers::InheritedUpToAnyField), one empty path marks a
-    /// field that a class only declares and holds no value of. Where they are
+    /// [`ReceiverMembers::InheritedUpToAnyField`](crate::ReceiverMembers::InheritedUpToAnyField), one empty path marks
+    /// a field that a class only declares and holds no value of. Where they are
     /// [`BareReceivers::Constants`](crate::BareReceivers::Constants), a constant's is the class it holds, spelled as a
     /// call's receiver names one, after which a call on the constant binds as on that receiver, and one empty path
     /// marks a value of a class the extraction cannot name, a call on which binds only as a guess. A constant with

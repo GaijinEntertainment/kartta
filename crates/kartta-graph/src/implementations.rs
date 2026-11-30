@@ -60,8 +60,8 @@ impl Graph {
     /// A name selects among the kinds [`is_parent`] admits as [`Graph::definitions`]
     /// does: the type whose qualified name it is, else the type of that bare name, and where several share it, the one
     /// the most distinct types name as a direct parent, the first in path order on a tie; else, for a name with a
-    /// separator, the type whose qualified name ends with it, and none where several do; a path prefix and a line narrow
-    /// them as [`Graph::callers`] describes.
+    /// separator, the type whose qualified name ends with it, and none where several do; a path prefix and a line
+    /// narrow them as [`Graph::callers`] describes.
     ///
     /// A parent written in one file names a type the way the language's scopes reach it, a type alias among them: a
     /// parent that reaches an alias names the alias, whose implementors are not the aliased type's. Where a package is
