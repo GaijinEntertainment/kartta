@@ -486,7 +486,7 @@ impl<'a> Emitter<'a> {
             SymbolKind::Class,
             decorated_lines(node),
         );
-        symbol.parents = superclasses(node, self.source, self.in_function());
+        symbol.parents = superclasses(node, self.source);
         Some(self.push_symbol(symbol))
     }
 
@@ -907,15 +907,14 @@ fn enclosing_classes(node: Node<'_>, source: &[u8]) -> Option<String> {
     Some(names.join("."))
 }
 
-// constraint: the graph binds a base that a class inside a function writes to every namesake class of the module
-fn superclasses(node: Node<'_>, source: &[u8], local: bool) -> Vec<String> {
+fn superclasses(node: Node<'_>, source: &[u8]) -> Vec<String> {
     let Some(arguments) = node.child_by_field_name("superclasses") else {
         return Vec::new();
     };
 
     child_nodes(arguments)
         .filter_map(|child| match child.kind() {
-            "subscript" if !local => child.child_by_field_name("value"),
+            "subscript" => child.child_by_field_name("value"),
             _ => Some(child),
         })
         .filter(|base| matches!(base.kind(), IDENTIFIER | "attribute"))
