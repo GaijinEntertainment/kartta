@@ -1,3 +1,5 @@
+use std::iter;
+
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 
@@ -70,7 +72,10 @@ impl Graph {
     /// JavaScript do, the parent is looked up from the scope that encloses the type that names it, inside out, and a
     /// bare one that lookup does not reach names nothing; where a module also imports a name from the module that
     /// exports it, as TypeScript does, the lookup reaches only the types of the naming file and of the files it
-    /// imports, however deep. Where a language nests scopes, as C++ namespaces do, the same lookup runs out to the
+    /// imports, however deep. A type local to a function body, as a Python class defined in a function is, counts
+    /// only for a parent written inside the function around it, and there it, or a function local to that body,
+    /// hides every namesake of an outer scope; where several functions around the parent hold one, the innermost
+    /// decides. Where a language nests scopes, as C++ namespaces do, the same lookup runs out to the
     /// root, and the innermost scope that holds a type of the parent's spelling decides. A parent written from the
     /// root, as every parent is under [`ParentSpelling::FromRoot`](kartta_lang::ParentSpelling::FromRoot), names the
     /// type of exactly that qualified name. Elsewhere, and for a parent those lookups do not reach, it names the type
@@ -505,7 +510,7 @@ impl Types<'_> {
         }
         if conventions.owner_chain_separator.is_some() {
             if let Some(owner) = self.cascade.base_owner(child, as_written, names_as_parent) {
-                return self.owners_reached(child.file, owner, asked);
+                return self.owners_reached(child, owner, asked);
             }
             if !written.contains(QUALIFIER_SEPARATORS) {
                 return Vec::new();
@@ -517,23 +522,65 @@ impl Types<'_> {
         self.named_from_scopes(child, written, asked)
     }
 
-    fn owners_reached(&self, file: u32, owner: Str, asked: Namesakes<'_>) -> Vec<SymbolAt> {
+    // constraint: a definition local to a body is in scope only inside the function around it, where it hides every
+    // namesake of an outer scope, as Python and Rust scope a name a function body binds
+    fn owners_reached(&self, child: SymbolAt, owner: Str, asked: Namesakes<'_>) -> Vec<SymbolAt> {
         let imported = matches!(
             self.cascade.conventions.value_uses,
             ValueUses::Imported | ValueUses::Expanded
         )
-        .then(|| self.cascade.closure(file));
+        .then(|| self.cascade.closure(child.file));
+        let of_owner = |ty: SymbolAt| self.graph.sym(ty).qualified_name == owner;
+        let around_child: Vec<SymbolAt> =
+            iter::successors(self.local_scope(child), |&scope| self.local_scope(scope)).collect();
+        let depth_around_child = |ty: SymbolAt| {
+            self.local_scope(ty)
+                .and_then(|scope| around_child.iter().position(|&around| around == scope))
+        };
+        let innermost = (self.graph.named(asked.name).iter().copied())
+            .filter(|&ty| of_owner(ty))
+            .filter_map(depth_around_child)
+            .min();
         asked
             .types
             .iter()
             .copied()
             .filter(|&ty| {
-                self.graph.sym(ty).qualified_name == owner
+                of_owner(ty)
                     && imported
                         .as_ref()
                         .is_none_or(|reached| reached.binary_search(&ty.file).is_ok())
+                    && match self.cascade.holder(ty) {
+                        None => innermost.is_none(),
+                        Some(_) => {
+                            depth_around_child(ty).is_some_and(|depth| Some(depth) == innermost)
+                        }
+                    }
             })
             .collect()
+    }
+
+    /// The function around a symbol local to a body: the nearest one before it in its file that spans it, else its
+    /// holder; `None` for a symbol no body holds.
+    fn local_scope(&self, local: SymbolAt) -> Option<SymbolAt> {
+        let holder = self.cascade.holder(local)?;
+        let around = (holder.index..local.index)
+            .rev()
+            .map(|index| SymbolAt::new(local.file, index))
+            .find(|&at| {
+                matches!(
+                    self.graph.sym(at).kind,
+                    SymbolKind::Function | SymbolKind::Method
+                ) && self.encloses(at, local)
+            });
+        Some(around.unwrap_or(holder))
+    }
+
+    fn encloses(&self, outer: SymbolAt, inner: SymbolAt) -> bool {
+        let (outer_symbol, inner_symbol) = (self.graph.sym(outer), self.graph.sym(inner));
+        outer.file == inner.file
+            && outer_symbol.line <= inner_symbol.line
+            && inner_symbol.end_line <= outer_symbol.end_line
     }
 
     fn named_from_scopes(
