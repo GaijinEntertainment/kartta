@@ -72,8 +72,11 @@ impl Graph {
     /// directory its import binds. Where a language joins an owner chain, as Ruby, Python, Rust, TypeScript and
     /// JavaScript do, the parent is looked up from the scope that encloses the type that names it, inside out, and a
     /// bare one that lookup does not reach names nothing; where a module also imports a name from the module that
-    /// exports it, as TypeScript does, the lookup reaches only the types of the naming file and of the files it
-    /// imports, however deep. A type local to a function body, as a Python class defined in a function is, counts
+    /// exports it, as TypeScript and Python do, the lookup reaches only the types of the naming file and of the files
+    /// it imports, however deep, and a bare parent, or the first name of a qualified one, that no enclosing scope
+    /// declares names the module-level type of its name that the naming file's imports reach, those it imports itself
+    /// before those they import in turn, and nothing where two types of different qualified names tie. A type local
+    /// to a function body, as a Python class defined in a function is, counts
     /// only for a parent written inside the function around it, and there it, or a function local to that body,
     /// hides every namesake of an outer scope; where several functions around the parent hold one, the innermost
     /// decides. Where a language nests scopes, as C++ namespaces do, the same lookup runs out to the
@@ -222,6 +225,8 @@ pub(crate) struct Types<'g> {
     graph: &'g Graph,
     cascade: Cascade<'g>,
     ancestors: Derived<(SymbolAt, u32), Rc<[SymbolAt]>>,
+    /// The ancestors of a type that only a parent an import's name reads reaches, held only for a type that has some.
+    imported_only: Derived<(SymbolAt, u32), Rc<[SymbolAt]>>,
 }
 
 impl<'g> Types<'g> {
@@ -230,6 +235,7 @@ impl<'g> Types<'g> {
             graph,
             cascade: Cascade::new(graph),
             ancestors: RefCell::default(),
+            imported_only: RefCell::default(),
         }
     }
 
@@ -515,24 +521,38 @@ impl Types<'_> {
     }
 
     fn named_by(&self, child: SymbolAt, parent: &Parent, asked: Namesakes<'_>) -> Vec<SymbolAt> {
+        self.named_by_read(child, parent, asked).0
+    }
+
+    /// What [`Self::named_by`] reads, and whether only the names the file's imports reach name it, as
+    /// [`Cascade::base_read`] says.
+    fn named_by_read(
+        &self,
+        child: SymbolAt,
+        parent: &Parent,
+        asked: Namesakes<'_>,
+    ) -> (Vec<SymbolAt>, bool) {
         let as_written = self.graph.strings.resolve(parent.written);
         let written = as_written.trim_start_matches(QUALIFIER_SEPARATORS);
         let conventions = self.cascade.conventions;
         if conventions.directory_packages {
-            return self.in_packages(child.file, written, asked);
+            return (self.in_packages(child.file, written, asked), false);
         }
         if conventions.owner_chain_separator.is_some() {
-            if let Some(owner) = self.cascade.base_owner(child, as_written, names_as_parent) {
-                return self.owners_reached(child, owner, asked);
+            if let Some((owner, imported)) =
+                self.cascade.base_read(child, as_written, names_as_parent)
+            {
+                return (self.owners_reached(child, owner, asked), imported);
             }
             if !written.contains(QUALIFIER_SEPARATORS) {
-                return Vec::new();
+                return (Vec::new(), false);
             }
         }
         if parent.written_from_root {
-            return self.nearest_of_its_name(child.file, Spelling::FromRoot(written), asked);
+            let named = self.nearest_of_its_name(child.file, Spelling::FromRoot(written), asked);
+            return (named, false);
         }
-        self.named_from_scopes(child, written, asked)
+        (self.named_from_scopes(child, written, asked), false)
     }
 
     fn owners_reached(&self, child: SymbolAt, owner: Str, asked: Namesakes<'_>) -> Vec<SymbolAt> {
@@ -664,14 +684,50 @@ impl Types<'_> {
     /// writes, each type found stands with every part of it, and no part of `ty` is among them.
     pub(crate) fn ancestors(&self, ty: SymbolAt, asserting: u32) -> Rc<[SymbolAt]> {
         derived(&self.ancestors, (ty, asserting), || {
-            self.walk_ancestors(ty, asserting).into()
+            let (walked, read_an_import) = self.walk_ancestors(ty, asserting, false);
+            if read_an_import {
+                self.keep_imported_only(ty, asserting, &walked);
+            }
+            walked.into()
         })
     }
 
-    fn walk_ancestors(&self, ty: SymbolAt, asserting: u32) -> Vec<SymbolAt> {
-        let parents_of = |at: SymbolAt| {
-            (self.named_by_parents(at).into_iter().flatten())
+    /// Keeps those of `walked`, the ancestors of `ty`, that a walk through no parent only an import's name reads
+    /// misses.
+    fn keep_imported_only(&self, ty: SymbolAt, asserting: u32, walked: &[SymbolAt]) {
+        let (scoped, _) = self.walk_ancestors(ty, asserting, true);
+        let only: Rc<[SymbolAt]> = (walked.iter().copied())
+            .filter(|at| !scoped.contains(at))
+            .collect();
+        if !only.is_empty() {
+            self.imported_only
+                .borrow_mut()
+                .insert((ty, asserting), only);
+        }
+    }
+
+    // constraint: a parent only the names a file's imports reach name may be another class than the one the
+    // import binds, so a call reaching a method through it is weaker than one through a parent a scope declares
+    /// The types among [`Self::ancestors`] that `ty` reaches only through a parent no scope around its writer declares,
+    /// which only the names its file's imports reach name, as [`Cascade::base_read`] reads it; `None` where it reaches
+    /// none so.
+    pub(crate) fn imported_only(&self, ty: SymbolAt, asserting: u32) -> Option<Rc<[SymbolAt]>> {
+        self.ancestors(ty, asserting);
+        self.imported_only.borrow().get(&(ty, asserting)).cloned()
+    }
+
+    /// The ancestors `ty` reaches, nearest first, and whether a parent among them is one only an import's name reads;
+    /// with `scoped`, through no such parent.
+    fn walk_ancestors(&self, ty: SymbolAt, asserting: u32, scoped: bool) -> (Vec<SymbolAt>, bool) {
+        let mut read_an_import = false;
+        let mut parents_of = |at: SymbolAt| {
+            let links = self.parent_links(at);
+            read_an_import |= links.iter().any(|&(_, imported)| imported);
+            (links.into_iter())
+                .filter(|&(_, imported)| !(scoped && imported))
+                .flat_map(|(named, _)| named)
                 .flat_map(|parent| self.cascade.parts(parent))
+                .collect::<Vec<SymbolAt>>()
         };
         let mut walked: Vec<SymbolAt> = self.cascade.parts(ty).collect();
         let own = walked.len();
@@ -685,23 +741,30 @@ impl Types<'_> {
             level = level.iter().flat_map(|&at| parents_of(at)).collect();
         }
         walked.drain(..own);
-        walked
+        (walked, read_an_import)
     }
 
     /// The types each parent `child` writes names, in the order it writes them, each read from `child`'s file as a
     /// parent of it: empty for a parent that names no type the graph holds.
     pub(crate) fn named_by_parents(&self, child: SymbolAt) -> Vec<Vec<SymbolAt>> {
+        (self.parent_links(child).into_iter())
+            .map(|(named, _)| named)
+            .collect()
+    }
+
+    /// [`Self::named_by_parents`], each with whether only the names the file's imports reach name it.
+    fn parent_links(&self, child: SymbolAt) -> Vec<(Vec<SymbolAt>, bool)> {
         let parents = self.graph.file(child.file).parents_of(child.index);
         parents
             .iter()
             .map(|parent| {
                 let Some(name) = self.graph.listing_key(parent.written) else {
-                    return Vec::new();
+                    return (Vec::new(), false);
                 };
                 let types: Vec<SymbolAt> = (self.graph.named(name).iter().copied())
                     .filter(|&at| at != child && self.is_type_at(at))
                     .collect();
-                let mut named = self.named_by(
+                let (mut named, imported) = self.named_by_read(
                     child,
                     parent,
                     Namesakes {
@@ -710,7 +773,7 @@ impl Types<'_> {
                     },
                 );
                 named.retain(|&at| at != child);
-                named
+                (named, imported)
             })
             .collect()
     }

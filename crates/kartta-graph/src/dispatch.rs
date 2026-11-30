@@ -5,6 +5,7 @@ use kartta_lang::{
     DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind, TypeArguments,
 };
 
+use crate::confidence;
 use crate::graph::Graph;
 use crate::implementations::Types;
 use crate::resolve::{Call, Cascade};
@@ -266,6 +267,29 @@ pub(crate) fn names_the_member(
                         && (at == class || types.ancestors(at, at.file).contains(&class))
                 })
             }))
+}
+
+/// The confidence of a call bound to `parent` at `bound` that runs `method` in its place: `bound`, or at most
+/// [`confidence::FIRST_PARTY`] where `method`'s class reaches `parent`'s only through a parent an import's name reads,
+/// as [`Types::imported_only`] reads it.
+pub(crate) fn dispatched_confidence(
+    (types, cascade): (&Types<'_>, &Cascade<'_>),
+    (method, parent): (SymbolAt, SymbolAt),
+    bound: u8,
+) -> u8 {
+    let only = cascade
+        .class_of(method)
+        .and_then(|class| types.imported_only(class, method.file));
+    let through_an_import = only.is_some_and(|only| {
+        cascade
+            .class_of(parent)
+            .is_some_and(|class| only.contains(&class))
+    });
+    if through_an_import {
+        bound.min(confidence::FIRST_PARTY)
+    } else {
+        bound
+    }
 }
 
 /// The methods of `method`'s name that a call may bind and still run `method`: those a type its owner implements,
