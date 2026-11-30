@@ -77,7 +77,8 @@ you open the pull request.
 A pull request that touches a path the `pull_request` filter of
 [`.github/workflows/release.yml`](/.github/workflows/release.yml) lists, such as a Cargo manifest, `Cargo.lock` or the
 toolchain pin, also runs the release workflow's builds and publishes as dry runs; a change to crate source alone runs
-none of them ([ADR 4.55](/design-docs/adr/4.55-release-workflow.md)). They report and do not gate.
+none of them ([ADR 4.55](/design-docs/adr/4.55-release-workflow.md)) until the workflow's weekly run on `main`
+([ADR 4.77](/design-docs/adr/4.77-release-schedule.md)). They report and do not gate.
 
 ## Review and landing
 
