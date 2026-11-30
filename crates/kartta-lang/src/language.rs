@@ -265,10 +265,11 @@ pub struct Conventions {
     /// such a value reaches the runtime, not a function of the repository. Empty where a language names none.
     pub runtime_methods: &'static [&'static str],
     /// The methods the language's standard library declares, in ascending order: a method call of one, marked by
-    /// `CallRef::calls_a_method`, on a value whose type the graph does not follow, `found.start()`, binds the one
-    /// callable of its name only as a guess, unless its receiver spells that callable's owner, because the value is as
-    /// often one of the library's or of a crate outside the tree as one of the repository's. Empty where a language
-    /// names none.
+    /// `CallRef::calls_a_method`, on a value whose type the graph does not follow, `found.start()`, binds a callable
+    /// of its name that no scope of the value names only as a guess, the one callable, a nearest one or, in the
+    /// caller's own file, a member of the caller's own owner, unless its receiver spells that callable's owner, because
+    /// the value is as often one of the library's or of a crate outside the tree as one of the repository's. Empty
+    /// where a language names none.
     pub library_methods: &'static [&'static str],
     /// The methods of the standard library's interfaces that a repository's type can declare, in ascending order,
     /// where a type implements an interface without naming it: the library may call such a method on a value of the

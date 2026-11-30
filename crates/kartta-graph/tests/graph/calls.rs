@@ -4266,6 +4266,117 @@ fn a_method_call_of_a_library_method_on_a_value_binds_the_one_method_of_its_name
 }
 
 #[test]
+fn a_method_call_of_a_library_method_on_a_value_binds_a_near_namesake_only_as_a_guess() {
+    let mut conventions = Conventions::default();
+    conventions.library_methods = &["start"];
+    let start = |receiver: &str, files: &[(&str, &str)]| {
+        let mut call = member_call(0, receiver, "start", 2);
+        call.calls_a_method = true;
+        let mut extractions: Vec<Extraction> = (files.iter())
+            .map(|&(path, owner)| {
+                let start = member(owner, "start", SymbolKind::Method, 5);
+                file(path, vec![start], Vec::new())
+            })
+            .collect();
+        extractions.push(file("a/b/x.rs", vec![function("run", 1)], vec![call]));
+        callees(&graph_of(conventions, &extractions), "run")
+    };
+    let same_dir = [("a/b/y.rs", "Watcher"), ("c/z.rs", "Timer")];
+    let parent_dir = [("a/d/y.rs", "Watcher"), ("c/z.rs", "Timer")];
+
+    assert_eq!(
+        start(".range", &same_dir),
+        ["a/b/y.rs:5@15"],
+        "the caller's directory"
+    );
+    assert_eq!(
+        start(".range", &parent_dir),
+        ["a/d/y.rs:5@15"],
+        "a directory beside it"
+    );
+    assert_eq!(
+        start(".watcher", &same_dir),
+        ["a/b/y.rs:5@50"],
+        "a receiver that spells the owner"
+    );
+}
+
+#[test]
+fn a_method_call_on_a_value_binds_a_member_of_its_caller_s_owner_in_its_file_only_as_a_guess() {
+    let mut conventions = Conventions::default();
+    conventions.member_calls = MemberCalls::ModulePaths;
+    conventions.library_methods = &["start"];
+    let graph = |caller: Symbol, receiver: &str, callee: &str| {
+        let mut call = member_call(0, receiver, callee, caller.line + 1);
+        call.calls_a_method = true;
+        let symbols = vec![
+            caller,
+            Symbol::new("Raw", SymbolKind::TypeAlias, 20, 20),
+            member("Watcher", "start", SymbolKind::Method, 30),
+            member("Watcher", "stop", SymbolKind::Method, 40),
+        ];
+        graph_of(conventions, &[file("src/watch.rs", symbols, vec![call])])
+    };
+    let bound = |caller: Symbol, receiver: &str, callee: &str| {
+        let name = caller.qualified_name.clone();
+        let graph = graph(caller, receiver, callee);
+        let walk = graph
+            .callees(name.as_str(), Limits::new(1))
+            .expect("the name selects a symbol");
+        let itself = (walk.self_call).map(|call| format!("itself@{}", call.confidence));
+        reached(&walk).into_iter().chain(itself).collect::<Vec<_>>()
+    };
+    let run = || member("Watcher", "run", SymbolKind::Method, 1);
+    let stop = || member("Watcher", "stop", SymbolKind::Method, 40);
+
+    assert_eq!(bound(run(), ".child", "start"), ["src/watch.rs:30@15"]);
+    assert_eq!(
+        bound(run(), "", "start"),
+        ["src/watch.rs:30@15"],
+        "an expression's value"
+    );
+    assert_eq!(
+        bound(run(), "Raw", "start"),
+        ["src/watch.rs:30@15"],
+        "a type alias"
+    );
+    assert_eq!(
+        bound(stop(), ".inner", "stop"),
+        ["itself@15"],
+        "the caller itself, of a name the library does not declare"
+    );
+    assert_eq!(
+        bound(run(), ".inner", "stop"),
+        ["src/watch.rs:40@80"],
+        "another member of a name the library does not declare"
+    );
+    assert_eq!(
+        bound(function("run", 1), ".child", "start"),
+        ["src/watch.rs:30@80"],
+        "a caller of no owner"
+    );
+    assert_eq!(
+        bound(run(), ".watcher", "start"),
+        ["src/watch.rs:30@80"],
+        "a receiver that spells the owner"
+    );
+
+    let mut members = conventions;
+    members.member_calls = MemberCalls::default();
+    let mut call = member_call(0, ".inner", "stop", 41);
+    call.calls_a_method = true;
+    let graph = graph_of(members, &[file("src/watch.rs", vec![stop()], vec![call])]);
+    let walk = graph
+        .callees("Watcher::stop", Limits::new(1))
+        .expect("the name selects a symbol");
+    assert_eq!(
+        (walk.self_call).map(|call| call.confidence),
+        Some(80),
+        "a language whose call on its own receiver names no owner"
+    );
+}
+
+#[test]
 fn a_member_call_binds_past_a_namesake_of_a_table_it_does_not_reach() {
     let get = |owner: &str, line: u32| member(owner, "get", SymbolKind::Method, line);
     let calling = |untyped_owners, receiver: &str, included: Vec<Symbol>| {
