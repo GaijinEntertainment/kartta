@@ -751,7 +751,11 @@ pub(crate) fn impact(
                 .into_iter()
                 .map(|symbol| (symbol, direct_lists(symbol)))
                 .collect();
-        let shown = records_shown(listed.iter().flat_map(|(_, lists)| lists));
+        let shown = records_shown(
+            (listed.iter().flat_map(|(_, lists)| lists))
+                .map(|list| list.records.iter().map(String::len)),
+            DIRECT_RECORD_BYTES,
+        );
         listed
             .into_iter()
             .map(|(symbol, lists)| segment_symbol(symbol, lists, shown))
@@ -776,10 +780,10 @@ fn widest<'s, 'g>(symbols: &'s [SegmentSymbol<'g>], listed: usize) -> Vec<&'s Se
     kept.into_iter().map(|at| &symbols[at]).collect()
 }
 
-/// How many bytes the records of an `impact_of_edit` answer's direct lists take at most before every list shrinks: a
-/// client moves a tool result past 50,000 characters out of the context, and the rest is left to the symbols, the
-/// include lists and the lines that name the call past a cut list, which grow with the symbols listed rather than with
-/// the records.
+/// How many bytes the records of an `impact_of_edit` answer's direct lists, or of a `find_callees` answer, take at
+/// most before every list shrinks: a client moves a tool result past 50,000 characters out of the context, and the rest
+/// is left to the symbols, the include lists and the lines that name the call past a cut list, which grow with the
+/// symbols listed rather than with the records.
 const DIRECT_RECORD_BYTES: usize = 40_000;
 
 /// One direct list of a symbol an edit overlaps, its callers, users or callees, with each listed record rendered and
@@ -832,22 +836,25 @@ fn direct_lists<'s, 'g>(symbol: &'s SegmentSymbol<'g>) -> Vec<DirectList<'s, 'g>
         .collect()
 }
 
-/// The most records every list keeps, the same number for each, so that the records of `lists` fill at most
-/// [`DIRECT_RECORD_BYTES`]: every record when they fit.
-fn records_shown<'l, 's: 'l, 'g: 's>(lists: impl Iterator<Item = &'l DirectList<'s, 'g>>) -> usize {
+/// The most records every list keeps, the same number for each, so that the records of `lists`, each given by its
+/// bytes, fill at most `budget` bytes: every record when they fit.
+fn records_shown<L: IntoIterator<Item = usize>>(
+    lists: impl IntoIterator<Item = L>,
+    budget: usize,
+) -> usize {
     let mut by_rank: Vec<usize> = Vec::new();
     for list in lists {
-        if by_rank.len() < list.records.len() {
-            by_rank.resize(list.records.len(), 0);
-        }
-        for (rank, record) in list.records.iter().enumerate() {
-            by_rank[rank] += record.len() + 1;
+        for (rank, bytes) in list.into_iter().enumerate() {
+            if by_rank.len() <= rank {
+                by_rank.push(0);
+            }
+            by_rank[rank] += bytes + 1;
         }
     }
     let mut spent = 0_usize;
     for (rank, bytes) in by_rank.iter().enumerate() {
         spent += bytes;
-        if spent > DIRECT_RECORD_BYTES {
+        if spent > budget {
             return rank;
         }
     }
@@ -1230,7 +1237,9 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
 }
 
 /// The `find_callees` answer: one `<match>` per family graph the name selects a symbol in, or the alternatives to a
-/// name none does.
+/// name none does. The callees reached through each method or field give way, the same number for each, so that its
+/// records fill at most [`DIRECT_RECORD_BYTES`]; the callees the calls bind and the unbound calls stay whole and count
+/// first, so where those alone pass the budget, no callee reached through a method or field is listed.
 pub(crate) fn callees(
     ask: &CallersAsk<'_>,
     walks: &[(&str, Walk<'_>)],
@@ -1244,19 +1253,103 @@ pub(crate) fn callees(
     if walks.is_empty() {
         return unresolved(element, ask.languages, ask.asked(), unmatched);
     }
+    let records: Vec<CalleeRecords<'_, '_>> = walks
+        .iter()
+        .map(|(_, walk)| CalleeRecords::of(walk))
+        .collect();
+    let fixed = records.iter().map(CalleeRecords::fixed_bytes).sum();
+    let shown = records_shown(
+        (records.iter().flat_map(|records| &records.through))
+            .map(|(_, bytes)| bytes.iter().copied()),
+        DIRECT_RECORD_BYTES.saturating_sub(fixed),
+    );
     element.children(
         walks
             .iter()
-            .map(|(family, walk)| callee_match(family, walk)),
+            .zip(records)
+            .map(|((family, walk), records)| callee_match(family, walk, records, shown)),
     )
 }
 
+/// The records of a `find_callees` match: a `<ref>` per callee, with its rank among the callees reached through the
+/// same method or field, each such method or field with the bytes of those callees' records, in the order the walk
+/// first reached one, and an `<unresolved>` per call it lists of those that bound nothing, with the line past them.
+struct CalleeRecords<'w, 'g> {
+    refs: Vec<(Option<usize>, String)>,
+    through: Vec<(&'w Definition<'g>, Vec<usize>)>,
+    unbound: Vec<String>,
+}
+
+impl<'w, 'g> CalleeRecords<'w, 'g> {
+    fn of(walk: &'w Walk<'g>) -> Self {
+        let mut through = Vec::new();
+        let mut refs = Vec::with_capacity(walk.reached.len());
+        for reached in &walk.reached {
+            let record = edge("ref", reached)
+                .attr("hops", reached.depth)
+                .optional("at", (reached.depth == 1).then_some(reached.line))
+                .close();
+            let rank =
+                (reached.through.as_ref()).map(|parent| ranked(&mut through, parent, record.len()));
+            refs.push((rank, record));
+        }
+        Self {
+            refs,
+            through,
+            unbound: unbound_records(walk).collect(),
+        }
+    }
+
+    /// The bytes of the records the answer's size never cuts: the callees its calls bind, and the unbound calls.
+    fn fixed_bytes(&self) -> usize {
+        (self.refs.iter().filter(|(rank, _)| rank.is_none()))
+            .map(|(_, record)| record)
+            .chain(&self.unbound)
+            .map(|record| record.len() + 1)
+            .sum()
+    }
+}
+
+/// The rank of a callee whose record takes `bytes` among the callees `through` holds for `parent`, which it joins.
+fn ranked<'w, 'g>(
+    through: &mut Vec<(&'w Definition<'g>, Vec<usize>)>,
+    parent: &'w Definition<'g>,
+    bytes: usize,
+) -> usize {
+    let listed = through.iter().position(|(listed, _)| *listed == parent);
+    let at = listed.unwrap_or_else(|| {
+        through.push((parent, Vec::new()));
+        through.len() - 1
+    });
+    through[at].1.push(bytes);
+    through[at].1.len() - 1
+}
+
 /// One graph's walk: the symbol, how many callees it reached, what the walk left out, and a flat `<ref>` per callee,
-/// nearest first.
-fn callee_match(family: &str, walk: &Walk<'_>) -> String {
+/// nearest first, at most `shown` of those reached through each method or field, with a `<through>` record that counts
+/// each one's callees where that cut them.
+fn callee_match(
+    family: &str,
+    walk: &Walk<'_>,
+    records: CalleeRecords<'_, '_>,
+    shown: usize,
+) -> String {
     let root = &walk.root;
+    let CalleeRecords {
+        refs,
+        through,
+        unbound,
+    } = records;
+    let kept: Vec<String> = (refs.into_iter())
+        .filter(|(rank, _)| rank.is_none_or(|rank| rank < shown))
+        .map(|(_, record)| record)
+        .collect();
+    let cut = through_cut(&through, shown);
+    let listed = (kept.len() < walk.reached.len()).then_some(kept.len());
     let element = match_of(family, root)
         .attr("total", walk.reached.len())
+        .optional("shown", listed)
+        .flag("truncated", listed.is_some())
         .count("turned_away", walk.turned_away)
         .count("unexpanded", walk.unexpanded)
         .count("below_confidence", walk.below_confidence)
@@ -1265,7 +1358,6 @@ fn callee_match(family: &str, walk: &Walk<'_>) -> String {
         .count("passed_over", walk.passed_over);
     let passed_over = candidates(&walk.candidates, "callers", walk.passed_over, family);
     let itself = walk.self_call.map(self_call);
-    let unbound = unbound_records(walk);
     if walk.reached.is_empty() {
         let (none, other) = if itself.is_some() {
             ("no callees but itself", "no other call")
@@ -1300,19 +1392,36 @@ fn callee_match(family: &str, walk: &Walk<'_>) -> String {
                 .collect(),
         );
     }
-    let refs = walk.reached.iter().map(|reached| {
-        edge("ref", reached)
-            .attr("hops", reached.depth)
-            .optional("at", (reached.depth == 1).then_some(reached.line))
-            .close()
-    });
     element.children(
         itself
             .into_iter()
-            .chain(refs)
+            .chain(kept)
+            .chain(cut)
             .chain(unbound)
             .chain(passed_over),
     )
+}
+
+/// A `<through>` record for each method or field whose callees `shown` cut, counting them, and the line that names
+/// the way to the rest.
+fn through_cut(through: &[(&Definition<'_>, Vec<usize>)], shown: usize) -> Vec<String> {
+    let cut: Vec<String> = (through.iter())
+        .filter(|(_, callees)| callees.len() > shown)
+        .map(|(parent, callees)| {
+            named("through", parent)
+                .attr("kind", kind(parent.kind))
+                .attr("loc", span(parent))
+                .attr("total", callees.len())
+                .close()
+        })
+        .collect();
+    let closing = (!cut.is_empty()).then(|| {
+        format!(
+            "the answer's size cut the callees reached through each method or field a through record names to their \
+             first {shown} - find_implementations of the method's type, or find_references of the field, finds the rest"
+        )
+    });
+    cut.into_iter().chain(closing).collect()
 }
 
 /// How many of a walk's unresolved calls its `<unresolved>` records list, where the cap left some out; 0 otherwise.

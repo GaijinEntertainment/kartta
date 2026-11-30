@@ -4277,6 +4277,67 @@ fn find_callees_lists_an_implementation_after_the_callees_the_calls_bind() {
 }
 
 #[test]
+fn find_callees_lists_the_implementations_of_a_wide_interface_method_up_to_the_answer_s_size() {
+    let mut types = String::from("package wide\n");
+    for at in 0..450 {
+        write!(
+            types,
+            "\ntype T{at:03} struct{{}}\n\nfunc (T{at:03}) Run() {{}}\n"
+        )
+        .expect("a string takes the text");
+    }
+    let exits = "\tos.Exit(1)\n".repeat(10);
+    let wide = format!(
+        "package wide\n\nimport \"os\"\n\ntype Wide interface{{ Run() }}\n\nfunc helper() {{}}\n\n\
+         func start(w Wide) {{\n\tw.Run()\n\thelper()\n{exits}}}\n"
+    );
+    let answers = answers_over(
+        &[
+            ("go.mod", "module example.com/wide\n\ngo 1.22\n"),
+            ("wide.go", &wide),
+            ("types.go", &types),
+        ],
+        &[("find_callees", json!({"name": "wide.start"}))],
+    );
+
+    let answer = &answers[0];
+    let names = ref_names(answer);
+    let shown = names.len() - 2;
+    assert_eq!(
+        names[..3],
+        ["wide.Wide.Run", "wide.helper", "wide.T000.Run"],
+        "the callees the calls bind come first, whole: {answer}"
+    );
+    assert!(
+        answer.contains(&format!(
+            r#" total="452" shown="{}" truncated="true" "#,
+            shown + 2
+        )),
+        "{answer}"
+    );
+    assert!(
+        answer.contains(&format!(
+            "\n<through name=\"Run\" qn=\"wide.Wide.Run\" kind=\"method\" loc=\"wide.go:5\" total=\"450\"/>\n\
+             the answer's size cut the callees reached through each method or field a through record names to their \
+             first {shown} - find_implementations of the method's type, or find_references of the field, finds the \
+             rest\n<unresolved "
+        )),
+        "{answer}"
+    );
+    let records = (answer.lines())
+        .filter(|line| line.starts_with("<ref ") || line.starts_with("<unresolved "));
+    let spent: usize = records.map(|line| line.len() + 1).sum();
+    let next = (answer.lines())
+        .rfind(|line| line.contains(r#" through="wide.Wide.Run" "#))
+        .expect("the answer lists a callee through the method")
+        .len();
+    assert!(
+        spent <= 40_000 && spent + next + 1 > 40_000,
+        "the records fill the 40,000 bytes, and one more callee of the method would pass them: {spent}"
+    );
+}
+
+#[test]
 fn find_call_path_counts_in_a_miss_the_methods_from_reaches_through_an_interface() {
     let answers = answers_over_an_interface(&[(
         "find_call_path",
