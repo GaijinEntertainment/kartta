@@ -513,6 +513,57 @@ impl Cascade<'_> {
         }
     }
 
+    /// The innermost function around `child` that holds a definition `named` lists local to it, which a name written in
+    /// `child` reaches first; `None` where no function around `child` holds one.
+    pub(crate) fn innermost_local_scope(
+        &self,
+        child: SymbolAt,
+        named: impl Iterator<Item = SymbolAt>,
+    ) -> Option<SymbolAt> {
+        let around: Vec<SymbolAt> =
+            std::iter::successors(self.local_scope(child), |&scope| self.local_scope(scope))
+                .collect();
+        named
+            .filter_map(|at| {
+                let scope = self.local_scope(at)?;
+                let depth = around.iter().position(|&function| function == scope)?;
+                Some((depth, scope))
+            })
+            .min_by_key(|&(depth, _)| depth)
+            .map(|(_, scope)| scope)
+    }
+
+    // constraint: a definition local to a body is in scope only inside the function around it, where it hides every
+    // namesake of an outer scope, as Python and Rust scope a name a function body binds
+    /// Whether a name written where `innermost` was taken reaches `at`: a definition local to a body from inside that
+    /// function, any other where no function around holds one of the name.
+    pub(crate) fn in_local_scope(&self, innermost: Option<SymbolAt>, at: SymbolAt) -> bool {
+        self.local_scope(at) == innermost
+    }
+
+    /// The function around a symbol local to a body: the nearest one before it in its file that spans it, else its
+    /// holder; `None` for a symbol no body holds.
+    fn local_scope(&self, local: SymbolAt) -> Option<SymbolAt> {
+        let holder = self.holder(local)?;
+        let around = (holder.index..local.index)
+            .rev()
+            .map(|index| SymbolAt::new(local.file, index))
+            .find(|&at| {
+                matches!(
+                    self.graph.sym(at).kind,
+                    SymbolKind::Function | SymbolKind::Method
+                ) && self.encloses(at, local)
+            });
+        Some(around.unwrap_or(holder))
+    }
+
+    fn encloses(&self, outer: SymbolAt, inner: SymbolAt) -> bool {
+        let (outer_symbol, inner_symbol) = (self.graph.sym(outer), self.graph.sym(inner));
+        outer.file == inner.file
+            && outer_symbol.line <= inner_symbol.line
+            && inner_symbol.end_line <= outer_symbol.end_line
+    }
+
     fn base_named(&self, qualified: &str, base_kind: fn(SymbolKind) -> bool) -> Option<Str> {
         let qualified = self.graph.strings.get(qualified)?;
         let at = self.qualified(qualified)?;
