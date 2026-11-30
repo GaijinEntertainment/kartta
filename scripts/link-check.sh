@@ -7,7 +7,9 @@ usage: scripts/link-check.sh <target> <directory>   link and run a C program as 
 
 <directory> holds what a kartta-ffi tarball unpacks to. Runs each command of WIRE.md's Linking table in it, prints the
 archive's size and each link's time where the shell has a time command, and leaves the last program there. Every
-target but the MSVC one links each command again beside a C file that defines a tree-sitter name and a grammar's.
+target but the MSVC one links each command again beside a C file that defines a tree-sitter name and a grammar's. The
+MSVC one links each command beside each name alone and prints whether it links and the map's lines for the name,
+failing on neither.
 USAGE
 }
 
@@ -44,7 +46,19 @@ printf '%s\n' "$links" | while read -r link; do
 done
 
 case $target in
-  *-windows-msvc) ;;
+  *-windows-msvc)
+    for name in ts_parser_new tree_sitter_rust; do
+      printf 'void %s(void) {}\n' "$name" >clash.c
+      printf '%s\n' "$links" | while read -r link; do
+        if $link clash.c -link -MAP; then
+          printf 'links beside %s, which main.map binds as:\n' "$name"
+          grep -F -- "$name" main.map || true
+        else
+          printf 'does not link beside %s\n' "$name"
+        fi
+      done
+    done
+    ;;
   *)
     printf 'void ts_parser_new(void) {}\nvoid tree_sitter_rust(void) {}\n' >clash.c
     printf '%s\n' "$links" | while read -r link; do
