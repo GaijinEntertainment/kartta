@@ -151,7 +151,7 @@ impl<'g> Cascade<'g> {
             (None, _) => {}
         }
         let ty = self
-            .type_seen_from(site.file, owner)
+            .type_seen_from(site.file, owner, |_| true)
             .ok_or(UseMiss::Elsewhere)?;
         if let Some(at) = self.declared_by(ty, name) {
             return Ok((at, confidence::RECEIVER));
@@ -564,7 +564,9 @@ impl<'g> Cascade<'g> {
         searched: &mut HashSet<SymbolAt, FixedState>,
     ) -> Inherited {
         for parent in self.graph.file(ty.file).parents_of(ty.index) {
-            let Some(base) = self.type_seen_from(ty.file, parent.written) else {
+            let innermost = self.parent_scope(ty, parent.written);
+            let in_scope = |at: SymbolAt| self.in_local_scope(innermost, at);
+            let Some(base) = self.type_seen_from(ty.file, parent.written, in_scope) else {
                 return Inherited::Unknown;
             };
             if !searched.insert(base) {
@@ -628,14 +630,19 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a type is seen from a file that declares it, or from the one file of those it includes that does
-    fn type_seen_from(&self, file: u32, written: Str) -> Option<SymbolAt> {
-        if let Some(ty) = self.types_named(file, written).next() {
+    fn type_seen_from(
+        &self,
+        file: u32,
+        written: Str,
+        in_scope: impl Fn(SymbolAt) -> bool,
+    ) -> Option<SymbolAt> {
+        if let Some(ty) = self.types_named(file, written).find(|&ty| in_scope(ty)) {
             return Some(ty);
         }
         let includes = self.includes(file);
         let mut declared = includes
             .iter()
-            .filter_map(|&included| self.types_named(included, written).next());
+            .filter_map(|&included| self.types_named(included, written).find(|&ty| in_scope(ty)));
         match (declared.next(), declared.next()) {
             (Some(ty), None) => Some(ty),
             _ => None,
@@ -643,19 +650,37 @@ impl<'g> Cascade<'g> {
     }
 
     fn types_named(&self, file: u32, written: Str) -> impl Iterator<Item = SymbolAt> + '_ {
+        self.graph
+            .in_file(self.last_named(written), file)
+            .iter()
+            .copied()
+            .filter(move |&ty| derives(self.graph.sym(ty).kind) && self.spells_chain(ty, written))
+    }
+
+    /// The innermost function around `child` that holds a definition local to it whose qualified name ends with the
+    /// chain `written`, a parent `child` writes, spells.
+    pub(crate) fn parent_scope(&self, child: SymbolAt, written: Str) -> Option<SymbolAt> {
+        let named = self
+            .graph
+            .in_file(self.last_named(written), child.file)
+            .iter()
+            .copied();
+        self.innermost_local_scope(child, named.filter(|&at| self.spells_chain(at, written)))
+    }
+
+    fn last_named(&self, written: Str) -> &'g [SymbolAt] {
         let strings = &self.graph.strings;
         let chain = strings.resolve(written);
         let separator = self.conventions.owner_chain_separator.unwrap_or(".");
         let last = chain.rsplit(separator).next().unwrap_or(chain);
-        let named = strings.get(last).map_or(&[][..], |last| self.named(last));
-        self.graph
-            .in_file(named, file)
-            .iter()
-            .copied()
-            .filter(move |&ty| {
-                let symbol = self.graph.sym(ty);
-                derives(symbol.kind)
-                    && self.ends_chain(strings.resolve(symbol.qualified_name), written)
-            })
+        strings.get(last).map_or(&[][..], |last| self.named(last))
+    }
+
+    fn spells_chain(&self, at: SymbolAt, written: Str) -> bool {
+        let qualified = self
+            .graph
+            .strings
+            .resolve(self.graph.sym(at).qualified_name);
+        self.ends_chain(qualified, written)
     }
 }
