@@ -369,11 +369,19 @@ async function cancelOnceEntered(kartta: Kartta, call: Promise<unknown>): Promis
 	return true;
 }
 
+/**
+ * The files a test that stops a refresh adds after its build: enough that the refresh still walks when a stop sent a
+ * turn of the event loop after the call lands, and no more, since writing them is most of what such a test takes.
+ */
+const stoppedGrowth = 1000;
+
 /** Writes `files` new files into `root`, which a refresh of the whole tree then reads. */
 function grow(root: string, files: number): void {
+	step(`growing the tree by ${files} files`);
 	for (let file = 0; file < files; file += 1) {
 		writeFileSync(path.join(root, `new${file}.go`), `package main\n\nfunc new${file}() {}\n`);
 	}
+	step('grew the tree');
 }
 
 test('a refresh of a handle built without stamps rejects with no_stamps', async () => {
@@ -396,7 +404,7 @@ test('a refresh takes in the files added since the build', async () => {
 
 test('an abort right after a refresh call cancels it, entered or not, and leaves the index', async () => {
 	const {kartta, root, built} = await stamped();
-	grow(root, 3000);
+	grow(root, stoppedGrowth);
 	const controller = new AbortController();
 	const reason = new Error('the caller gave up');
 
@@ -416,7 +424,7 @@ test('a signal aborted before the refresh rejects with its reason', async () => 
 
 test('close right after a refresh call cancels it, entered or not, a closed error its cause', async () => {
 	const {kartta, root} = await stamped();
-	grow(root, 3000);
+	grow(root, stoppedGrowth);
 
 	const refreshed = kartta.refresh();
 	kartta.close();
@@ -429,7 +437,7 @@ test('close right after a refresh call cancels it, entered or not, a closed erro
 
 test('close right after a refresh through call cancels it too', async () => {
 	const {kartta, root} = await stamped();
-	grow(root, 3000);
+	grow(root, stoppedGrowth);
 
 	const refreshed = kartta.call('refresh', {id: 7});
 	kartta.close();
@@ -439,7 +447,7 @@ test('close right after a refresh through call cancels it too', async () => {
 
 test('cancel with no id stops the refresh that entered, and leaves the index', async () => {
 	const {kartta, root, built} = await stamped();
-	grow(root, 3000);
+	grow(root, stoppedGrowth);
 	const refreshed = kartta.refresh();
 
 	expect(await cancelOnceEntered(kartta, refreshed)).toBe(true);
