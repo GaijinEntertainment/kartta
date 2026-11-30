@@ -91,7 +91,7 @@ stdarch of the standard library            see its text  [kartta-ffi, kartta-nod
 streaming-iterator 0.1.9                   MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 thiserror 2.0.21                           MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 tinyvec 1.13.3                             Zlib OR Apache-2.0 OR MIT  [kartta-ffi, kartta-node]
-tree-sitter 0.27.1                         MIT  [kartta-ffi, kartta-node]
+tree-sitter 0.27.2                         MIT  [kartta-ffi, kartta-node]
 tree-sitter-bash 0.25.1                    MIT  [kartta-ffi, kartta-node]
 tree-sitter-blk 1.0.1                      MIT  [kartta-ffi, kartta-node]
 tree-sitter-cpp 0.23.4                     MIT  [kartta-ffi, kartta-node]
@@ -5253,7 +5253,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ================================================================================
-tree-sitter 0.27.1 (LICENSE)
+tree-sitter 0.27.2 (LICENSE)
 tree-sitter-language 0.1.9 (LICENSE)
 ================================================================================
 
@@ -5280,7 +5280,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-tree-sitter 0.27.1 (src/unicode/LICENSE)
+tree-sitter 0.27.2 (src/unicode/LICENSE)
 ================================================================================
 
 COPYRIGHT AND PERMISSION NOTICE (ICU 58 and later)
@@ -5699,7 +5699,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-tree-sitter 0.27.1 (src/wasm-stdlib/libc/LICENSE)
+tree-sitter 0.27.2 (src/wasm-stdlib/libc/LICENSE)
 ================================================================================
 
 musl as a whole is licensed under the following standard MIT license:
