@@ -327,9 +327,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: rvben/rumdl@78baf2eacf51b8080050a7c3d14764846911b388 # v0.3.7
+      - uses: rvben/rumdl@77222b8817202baa27de547c45cc8bc4b3dd0518 # v0.3.10
         with:
-          version: "0.3.0"
+          version: "0.3.10"
           report-type: annotations
 
   versions:
@@ -374,7 +374,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
 
