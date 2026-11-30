@@ -4252,6 +4252,77 @@ fn find_callees_reaches_through_a_parent_only_the_methods_the_caller_may_run() {
 }
 
 #[test]
+fn a_call_reaches_through_a_parent_only_the_classes_its_caller_constructs() {
+    let answers = answers_over(
+        &[
+            (
+                "a.php",
+                "<?php\nnamespace App;\nclass Base { public function process() {} }\n\
+                 class Pass extends Base {\n    public function process() {}\n    \
+                 public function relay() { $this->process(); return new Pass(); }\n}\n\
+                 class Sub extends Pass { public function process() {} }\n\
+                 class Leaf extends Pass {}\n\
+                 function fixed() { (new Pass())->process(); }\n\
+                 function viaPass(Pass $p) { $p->process(); }\n\
+                 function leafy(Base $b) { $b->process(); return new Leaf(); }\n",
+            ),
+            (
+                "passes.cpp",
+                "struct Pass {\n    virtual void run() {}\n};\n\
+                 struct Blur : Pass {\n    void run() override {}\n};\n\
+                 struct Fog : Pass {\n    void run() override {}\n};\n\
+                 struct Glow : Pass {\n    void run() override {}\n};\n\
+                 void registerPasses() {\n    Pass* passes[] = {new Blur(), new Fog()};\n    \
+                 for (int i = 0; i < 2; ++i) {\n        passes[i]->run();\n    }\n}\n\
+                 void runOne(Pass* pass) {\n    pass->run();\n}\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "App\\Sub::process"})),
+            ("find_callees", json!({"name": "App\\fixed"})),
+            ("find_callers", json!({"name": "Glow::run"})),
+            ("find_callers", json!({"name": "Blur::run"})),
+            ("find_callees", json!({"name": "registerPasses"})),
+            ("find_callers", json!({"name": "App\\Pass::process"})),
+        ],
+    );
+
+    assert_eq!(
+        ref_names(&answers[0]),
+        [r"App\\Pass::relay", r"App\\viaPass"],
+        "a new Pass runs Pass's process, and a new Leaf Leaf's own, never Sub's, while $this in Pass may be a Sub: {}",
+        answers[0]
+    );
+    assert!(
+        !answers[1].contains(r"App\\Sub::process"),
+        "fixed constructs no Sub: {}",
+        answers[1]
+    );
+    assert!(
+        !answers[2].contains(r#"name="registerPasses""#) && answers[2].contains(r#"name="runOne""#),
+        "registerPasses constructs no Glow, and a pass handed to runOne may be one: {}",
+        answers[2]
+    );
+    assert!(
+        answers[3].contains(r#"name="registerPasses""#),
+        "registerPasses constructs a Blur: {}",
+        answers[3]
+    );
+    assert!(
+        !answers[4].contains("Glow::run")
+            && answers[4].contains("Blur::run")
+            && answers[4].contains("Fog::run"),
+        "registerPasses reaches the passes it constructs: {}",
+        answers[4]
+    );
+    assert!(
+        answers[5].contains(r#"name="leafy""#),
+        "a Leaf runs the process it inherits from Pass: {}",
+        answers[5]
+    );
+}
+
+#[test]
 fn find_callees_lists_an_implementation_after_the_callees_the_calls_bind() {
     let answers = answers_over(
         &[

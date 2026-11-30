@@ -1,3 +1,5 @@
+use std::cell::LazyCell;
+
 use kartta_lang::{Implements, SameMethod, SymbolKind};
 
 use crate::implementations::Types;
@@ -10,7 +12,7 @@ use crate::strings::Str;
 pub(crate) struct Dispatching {
     /// The methods of its name, each once and in path order, that its owner implements or overrides.
     pub(crate) parents: Vec<SymbolAt>,
-    /// Its owner's class and the types above it, where the language reads them.
+    /// The types above its owner's class, then that class, where the language reads them.
     lineage: Option<Vec<SymbolAt>>,
 }
 
@@ -18,25 +20,38 @@ impl Dispatching {
     /// Whether a call from `caller` bound to `parent` may run the method. From a class that `parent`'s type is or is
     /// above, as the parents read for implementors or the member walk reach it, the call runs on that class's own
     /// value, or on its base's own member, so it runs the method only where the method's owner is that class or below
-    /// it; from anywhere else it may run on a value of any implementor.
+    /// it. From anywhere else it may run on a value of any implementor, unless the caller constructs a class that
+    /// `parent`'s type is or is above: then it runs the method only where the method's owner is one of those classes
+    /// or above it. `constructed` lists each class the caller constructs, first, with the types above it.
     pub(crate) fn may_run<'g>(
         &self,
         (types, cascade): (&Types<'g>, &Cascade<'g>),
-        caller: SymbolAt,
-        parent: SymbolAt,
+        (caller, parent): (SymbolAt, SymbolAt),
+        constructed: &LazyCell<Vec<Vec<SymbolAt>>, impl FnOnce() -> Vec<Vec<SymbolAt>>>,
     ) -> bool {
         let Some(lineage) = &self.lineage else {
             return true;
         };
-        let Some(class) = cascade.class_of(caller) else {
+        let base = cascade.class_of(parent);
+        if let Some(class) = cascade.class_of(caller) {
+            if lineage.contains(&class) {
+                return true;
+            }
+            if base.is_some_and(|above| {
+                above == class
+                    || types.ancestors(class, caller.file).contains(&above)
+                    || cascade.is_above(above, class)
+            }) {
+                return false;
+            }
+        }
+        let (Some(base), Some(owner)) = (base, lineage.last()) else {
             return true;
         };
-        lineage.contains(&class)
-            || cascade.class_of(parent).is_none_or(|above| {
-                above != class
-                    && !types.ancestors(class, caller.file).contains(&above)
-                    && !cascade.is_above(above, class)
-            })
+        let mut fixed = (constructed.iter())
+            .filter(|classes| classes.contains(&base))
+            .peekable();
+        fixed.peek().is_none() || fixed.any(|classes| classes.contains(owner))
     }
 }
 

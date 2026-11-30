@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::hash::Hash;
@@ -1020,10 +1021,11 @@ impl<'g> Calls<'g> {
             })
         });
         for edge in reached {
+            let constructed = LazyCell::new(|| self.constructed_by(edge.far));
             if let Some(parent) = edge.through
                 && edge.far != target
                 && !direct.contains(&edge.far)
-                && dispatching.may_run((&self.types, cascade), edge.far, parent)
+                && dispatching.may_run((&self.types, cascade), (edge.far, parent), &constructed)
             {
                 keep_stronger(&mut strongest, edge.far, edge);
             }
@@ -1369,17 +1371,8 @@ impl<'g> Calls<'g> {
     }
 
     pub(crate) fn callees_of(&mut self, body: SymbolAt) -> Vec<Edge> {
-        let file = self.graph.file(body.file);
-        let sites = file
-            .calls_by(body.index)
-            .map(|index| Site::new(body.file, Entry::Call(narrow(index))))
-            .chain(
-                file.local_calls_by(body.index)
-                    .map(|index| Site::new(body.file, Entry::LocalCall(narrow(index)))),
-            );
-
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
-        for site in sites {
+        for site in self.call_sites(body) {
             let call = self.cascade.call(site);
             let (callee, confidence) = match self.cascade.resolve_call(&call) {
                 Ok(bound) => bound,
@@ -1405,6 +1398,50 @@ impl<'g> Calls<'g> {
         let mut edges: Vec<Edge> = strongest.into_values().collect();
         self.sort(&mut edges);
         edges
+    }
+
+    fn call_sites(&self, body: SymbolAt) -> impl Iterator<Item = Site> + 'g {
+        let file = self.graph.file(body.file);
+        file.calls_by(body.index)
+            .map(move |index| Site::new(body.file, Entry::Call(narrow(index))))
+            .chain(
+                file.local_calls_by(body.index)
+                    .map(move |index| Site::new(body.file, Entry::LocalCall(narrow(index)))),
+            )
+    }
+
+    /// The classes and structs `body`'s calls bind, as [`Calls::constructed`] reads them from its call pairs.
+    fn constructed_by(&self, body: SymbolAt) -> Vec<Vec<SymbolAt>> {
+        let mut callees: Vec<SymbolAt> = Vec::new();
+        for site in self.call_sites(body) {
+            let call = self.cascade.call(site);
+            let Ok(bound) = self.cascade.resolve_call(&call) else {
+                continue;
+            };
+            callees.push(self.cascade.canonical(bound.0));
+            callees.extend(self.cascade.twins(&call, bound));
+        }
+        self.constructed(callees)
+    }
+
+    /// The classes and structs among `callees`, each once, each first in a list of it and the types above it, as
+    /// [`Types::ancestors`] reads them.
+    fn constructed(&self, mut classes: Vec<SymbolAt>) -> Vec<Vec<SymbolAt>> {
+        classes.retain(|&at| {
+            matches!(
+                self.graph.sym(at).kind,
+                SymbolKind::Class | SymbolKind::Struct
+            )
+        });
+        classes.sort_unstable();
+        classes.dedup();
+        (classes.into_iter())
+            .map(|class| {
+                let mut lineage = self.types.ancestors(class, class.file);
+                lineage.insert(0, class);
+                lineage
+            })
+            .collect()
     }
 
     fn count_unbound(&mut self, site: Site, call: &Call, miss: Miss) {
@@ -1460,15 +1497,22 @@ impl<'g> Calls<'g> {
     /// callees is, each once, at the most confident such call, `body` itself not among them, in path order. A walk
     /// takes a method `direct` also holds as the callee its own call binds, since it takes that edge first.
     fn dispatched_callees(&mut self, body: SymbolAt, direct: &[Edge]) -> Vec<Edge> {
+        let is_a_method = |edge: &&Edge| self.graph.sym(edge.far).kind == SymbolKind::Method;
+        for edge in direct.iter().filter(is_a_method) {
+            self.find_implementations(edge.far);
+        }
+        let constructed =
+            LazyCell::new(|| self.constructed(direct.iter().map(|edge| edge.far).collect()));
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
-        for edge in direct {
+        for edge in direct.iter().filter(is_a_method) {
             let parent = edge.far;
-            if self.graph.sym(parent).kind != SymbolKind::Method {
-                continue;
-            }
-            self.find_implementations(parent);
             let runs = (self.implementations[&parent].iter()).filter(|(method, dispatching)| {
-                *method != body && dispatching.may_run((&self.types, &self.cascade), body, parent)
+                *method != body
+                    && dispatching.may_run(
+                        (&self.types, &self.cascade),
+                        (body, parent),
+                        &constructed,
+                    )
             });
             for &(method, _) in runs {
                 let through = Some(parent);
