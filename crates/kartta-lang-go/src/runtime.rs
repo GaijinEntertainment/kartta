@@ -1,7 +1,7 @@
 /// The methods of Go 1.27.3's standard library interfaces that another package's type can declare, in ascending byte
-/// order: those of `error` and of every interface a package outside `internal` and `vendor` holds, exported or not, in a
-/// declaration, a signature or a type assertion, as `errors.Unwrap`'s `interface{ Unwrap() error }`. An interface with
-/// an unexported method is left out, since no other package's type declares that method.
+/// order: those of `error` and of every interface a package outside `internal` and `vendor` holds, exported or not, in
+/// a declaration, a signature or a type assertion, as `errors.Unwrap`'s `interface{ Unwrap() error }`. An interface
+/// with an unexported method is left out, since no other package's type declares that method.
 pub(crate) const INTERFACE_METHODS: &[&str] = &[
     "Accept",
     "Add",

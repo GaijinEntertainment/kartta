@@ -30,10 +30,10 @@
 //! owner and body, a field of the enclosing class first: a `from` import or a destructured `require` names the module
 //! a name comes from, which the graph does not keep, so a name another module exports binds nothing.
 //!
-//! A `this.f()` starts at the class around the caller, and a call on a name of a class at that class. A member the class
-//! does not hold binds where the nearest class above it holds one, since a class copies its base's members and then
-//! applies its own body over them. `this` in a function value inside a member reads as the member's class, though the
-//! language takes it from whatever calls the value, which the walk does not see.
+//! A `this.f()` starts at the class around the caller, and a call on a name of a class at that class. A member the
+//! class does not hold binds where the nearest class above it holds one, since a class copies its base's members and
+//! then applies its own body over them. `this` in a function value inside a member reads as the member's class, though
+//! the language takes it from whatever calls the value, which the walk does not see.
 //!
 //! A receiver that starts `this?.` records as `this.`, so `this?.slot.f()` is `this.slot.f()`. A `this.slot.f()`
 //! records the name a slot's value is built from as its receiver, when every write the body of the caller's owner

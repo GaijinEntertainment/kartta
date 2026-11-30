@@ -1,5 +1,6 @@
 //! What a PHP member call binds of the caller's own class: `$this`, `self` and `static` bind its member at the caller's
-//! owner tier, and a variable the walk reads no class of binds none. A constant is no call's target through any of them.
+//! owner tier, and a variable the walk reads no class of binds none. A constant is no call's target through any of
+//! them.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \

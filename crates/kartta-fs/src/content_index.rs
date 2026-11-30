@@ -24,15 +24,16 @@ const BUCKET_BYTES: usize = 12;
 /// Where a build keeps the content index it makes.
 ///
 /// A content index records, for every trigram — every run of three bytes, ASCII letters folded to lowercase — which
-/// files hold it. See [`BuildOptions::content_index`](crate::BuildOptions::content_index) for what a build pays for one.
+/// files hold it. See [`BuildOptions::content_index`](crate::BuildOptions::content_index) for what a build pays for
+/// one.
 ///
 /// The two file-backed kinds keep the index in a scratch file under `dir`, which must already exist. A scratch file is
-/// private to the process and leaves nothing behind however the process ends. On Linux it is created with no name, where
-/// the filesystem under `dir` allows that; elsewhere on unix it is removed from `dir` the moment it is created, which
-/// leaves that one moment for a process of the same user to open it; on Windows it is opened with no sharing and deleted
-/// on close. While it builds the index, a build also spills what it has collected so far to a scratch file there rather
-/// than holding it in memory, so `dir` needs room for about twice the index while the build runs and once the index is
-/// done.
+/// private to the process and leaves nothing behind however the process ends. On Linux it is created with no name,
+/// where the filesystem under `dir` allows that; elsewhere on unix it is removed from `dir` the moment it is created,
+/// which leaves that one moment for a process of the same user to open it; on Windows it is opened with no sharing and
+/// deleted on close. While it builds the index, a build also spills what it has collected so far to a scratch file
+/// there rather than holding it in memory, so `dir` needs room for about twice the index while the build runs and once
+/// the index is done.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ContentIndexStorage {
@@ -92,8 +93,8 @@ impl ContentIndexStats {
     ///
     /// A build makes one segment. A refresh that carries text files over unread keeps their segments and indexes the
     /// files it reads in one more, so a trigram held both by files carried and by files read counts once in each. Past
-    /// eight segments a refresh merges the ones after the first, which leaves two; once more than a quarter of the files
-    /// they hold lists for are gone it merges them all, and each trigram counts once again.
+    /// eight segments a refresh merges the ones after the first, which leaves two; once more than a quarter of the
+    /// files they hold lists for are gone it merges them all, and each trigram counts once again.
     #[must_use]
     pub const fn trigrams(&self) -> usize {
         self.trigrams
@@ -407,8 +408,8 @@ impl ContentIndex {
         ids
     }
 
-    // constraint: a bucket's entries end where the next bucket's begin, so one read of two adjacent table entries bounds
-    // them
+    // constraint: a bucket's entries end where the next bucket's begin, so one read of two adjacent table entries
+    // bounds them
     fn bucket(&self, bucket: usize) -> Lookup<Bucket> {
         let at = self.buckets_start + bucket * BUCKET_BYTES;
         let entries = self

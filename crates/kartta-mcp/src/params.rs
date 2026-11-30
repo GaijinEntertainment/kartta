@@ -50,8 +50,8 @@ const CALLABLE: &str = "The function or method: a qualified name from a find_sym
 
 /// A tool's arguments, read as `P`. A wrong argument fails the call with a tool error that names the parameter by its
 /// path inside the arguments, such as `regions[0].start_line`, then says what the parameter takes.
-// constraint: rmcp's `#[tool]` macro takes a tool's input schema from the argument whose type is named `Parameters`, and
-// its router answers an extraction error as a tool error only when the message opens with "failed to deserialize
+// constraint: rmcp's `#[tool]` macro takes a tool's input schema from the argument whose type is named `Parameters`,
+// and its router answers an extraction error as a tool error only when the message opens with "failed to deserialize
 // parameters:", else as a protocol error
 #[derive(Debug)]
 pub(crate) struct Parameters<P>(pub(crate) P);

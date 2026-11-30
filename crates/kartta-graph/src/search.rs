@@ -445,8 +445,8 @@ pub(crate) struct WordSet {
     count: u32,
 }
 
-// constraint: a definition's words are counted as `file_word_matches` counts them, its qualified name's then its name's,
-// so the mean the length of every definition is weighed against is taken over the same lengths; a file with no
+// constraint: a definition's words are counted as `file_word_matches` counts them, its qualified name's then its
+// name's, so the mean the length of every definition is weighed against is taken over the same lengths; a file with no
 // definition holds no word, since no hit can come from it; a run of letters and digits splits into the same words
 // wherever it stands, so each run a file spells is split and hashed once, and an owner its members repeat costs a
 // lookup per member

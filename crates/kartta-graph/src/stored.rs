@@ -208,8 +208,8 @@ pub(crate) struct StoredCall {
 }
 
 impl StoredCall {
-    // constraint: a call holds its count of arguments above its line, so it stays 16 bytes in every language, and a call
-    // past the last line this leaves reads as that line
+    // constraint: a call holds its count of arguments above its line, so it stays 16 bytes in every language, and a
+    // call past the last line this leaves reads as that line
     const LAST_LINE: u32 = (1 << 24) - 1;
     const ARGUMENTS_SHIFT: u32 = Self::LAST_LINE.count_ones();
     const FROM_ROOT: u32 = 1 << 31;

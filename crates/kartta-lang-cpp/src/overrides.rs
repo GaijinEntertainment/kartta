@@ -312,11 +312,13 @@ mod tests {
             ),
             ("void release()", "virtual void release(void) = 0"),
             (
-                "virtual NvParameterized::ErrorType getParameterHandle(const char* long_name, NvParameterized::Handle& handle) const",
+                "virtual NvParameterized::ErrorType getParameterHandle(const char* long_name, \
+                 NvParameterized::Handle& handle) const",
                 "virtual ErrorType getParameterHandle(const char *longName, Handle  &handle) const = 0",
             ),
             (
-                "void ApexEmitterAssetParameters_0p4::getVarPtr(const Handle& handle, void*& ptr, size_t& offset) const",
+                "void ApexEmitterAssetParameters_0p4::getVarPtr(const Handle& handle, void*& ptr, \
+                 size_t& offset) const",
                 "virtual void getVarPtr(const Handle &, void *&ptr, size_t &offset) const",
             ),
             (

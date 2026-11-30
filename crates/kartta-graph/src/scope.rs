@@ -805,8 +805,8 @@ impl Cascade<'_> {
         }
     }
 
-    // constraint: a type of that name the caller's file neither holds nor includes is a namesake, as a minified bundle's
-    // `class $` is of jQuery's `$`, and in generated code a name says nothing of what it holds
+    // constraint: a type of that name the caller's file neither holds nor includes is a namesake, as a minified
+    // bundle's `class $` is of jQuery's `$`, and in generated code a name says nothing of what it holds
     fn receiver_names_a_type(&self, call: &Call) -> bool {
         let strings = &self.graph.strings;
         let written = call
@@ -1892,8 +1892,8 @@ impl Cascade<'_> {
         self.conventions.receiver_members == ReceiverMembers::InheritedUpToAnyField
     }
 
-    /// The field of the name that `ty` itself holds, where the convention has a field stop the walk, and the field holds
-    /// a value: one recorded with a value type only declares the name.
+    /// The field of the name that `ty` itself holds, where the convention has a field stop the walk, and the field
+    /// holds a value: one recorded with a value type only declares the name.
     fn field_held_by(&self, ty: SymbolAt, candidates: &Candidates<'_>) -> Option<SymbolAt> {
         if !matches!(
             self.conventions.receiver_members,
@@ -2018,8 +2018,8 @@ impl Cascade<'_> {
         } else {
             self.shape(call, &nearby, reach)
         };
-        // constraint: code outside the graph can define a name the graph holds, and a definition a call's arguments turn
-        // away shows the name has overloads, so the nearest definition that fits is a guess
+        // constraint: code outside the graph can define a name the graph holds, and a definition a call's arguments
+        // turn away shows the name has overloads, so the nearest definition that fits is a guess
         let guess = |at| {
             if self.passes_too_few_as_near(call, candidates.named, confidence) {
                 None

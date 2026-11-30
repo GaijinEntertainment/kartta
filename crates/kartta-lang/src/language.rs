@@ -35,8 +35,8 @@ pub trait Language: Send + Sync + fmt::Debug {
     fn claims(&self, path: &str) -> bool;
 
     /// Why the language leaves out of its graph the file at `path`, a file of its kind that it does not
-    /// [claim](Language::claims), as a clause an answer can quote: Go's `no Go build reads a file whose name starts with
-    /// _ or .`. `None`, the default, for every other file.
+    /// [claim](Language::claims), as a clause an answer can quote: Go's
+    /// `no Go build reads a file whose name starts with _ or .`. `None`, the default, for every other file.
     fn declines(&self, path: &str) -> Option<&str> {
         let _ = path;
         None
@@ -176,8 +176,8 @@ pub trait Repository: Sync {
 /// extractions. The default states those of the languages that change none.
 ///
 /// The struct is `#[non_exhaustive]` so that a field the graph comes to need breaks no language crate, one kartta does
-/// not ship included: outside `kartta-lang` no struct literal or `..` update builds it. A language cannot tell at compile
-/// time that a field it should set was added; the field keeps its default until the language states it.
+/// not ship included: outside `kartta-lang` no struct literal or `..` update builds it. A language cannot tell at
+/// compile time that a field it should set was added; the field keeps its default until the language states it.
 ///
 /// Each enum among its fields is `#[non_exhaustive]` for the same reason, so that a rule a language comes to need is a
 /// new variant in a minor release. A language that states a new variant needs a graph of that release: an older one
@@ -432,12 +432,13 @@ pub enum ReceiverMembers {
     /// own method, then its traits', then its parent's, and an interface's declaration only where no body above the
     /// class holds the member.
     Inherited,
-    /// [`ReceiverMembers::Inherited`], where a field of the name that the walk meets ahead of the member hides it and the
-    /// call binds nothing, as a class's values and methods share one table: Quirrel's `_members`. A field with no member
-    /// above it leaves the call to the name tiers, since a Quirrel class hands on a function of its file as `f = f`.
+    /// [`ReceiverMembers::Inherited`], where a field of the name that the walk meets ahead of the member hides it and
+    /// the call binds nothing, as a class's values and methods share one table: Quirrel's `_members`. A field with no
+    /// member above it leaves the call to the name tiers, since a Quirrel class hands on a function of its file as
+    /// `f = f`.
     InheritedUpToFields,
-    /// [`ReceiverMembers::InheritedUpToFields`], where a field answers with no member above it too, as a call on a field
-    /// runs what the field holds, and standing in for Python's C3 order. A field with
+    /// [`ReceiverMembers::InheritedUpToFields`], where a field answers with no member above it too, as a call on a
+    /// field runs what the field holds, and standing in for Python's C3 order. A field with
     /// [`value_types`](crate::Symbol::value_types) only declares the name, so the walk goes past it.
     InheritedUpToAnyField,
 }

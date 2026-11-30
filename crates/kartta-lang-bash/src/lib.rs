@@ -14,8 +14,8 @@
 //!
 //! Every command is a call of its name, attributed to the function around it — a subshell, a loop, a `case` arm or a
 //! command substitution opens no scope of its own. A command outside every function is a call from file scope, before
-//! the script's first definition too. `alias` with definitions, `source` and `.` are no calls. A command binds a function or an alias of its name and never a variable, which no command name
-//! reaches.
+//! the script's first definition too. `alias` with definitions, `source` and `.` are no calls. A command binds a
+//! function or an alias of its name and never a variable, which no command name reaches.
 //!
 //! A function the shell runs later, named as one word, is a use of it: the handler of `trap cleanup EXIT`, of
 //! `trap 'cleanup' INT` or of `trap "cleanup" HUP`, and the completer of `complete -F _tool tool`. A quoted handler

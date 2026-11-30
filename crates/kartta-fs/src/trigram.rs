@@ -29,8 +29,8 @@ pub(crate) const fn pack(first: u8, second: u8, third: u8) -> Trigram {
     ((first as Trigram) << 16) | ((second as Trigram) << 8) | third as Trigram
 }
 
-// constraint: Unicode's simple case folding joins exactly these two non-ASCII code points to an ASCII letter, so folding
-// them here lets a case-insensitive `k` or `s` narrow by the same trigrams whichever spelling a file holds
+// constraint: Unicode's simple case folding joins exactly these two non-ASCII code points to an ASCII letter, so
+// folding them here lets a case-insensitive `k` or `s` narrow by the same trigrams whichever spelling a file holds
 pub(crate) const fn fold(rest: &[u8]) -> (u8, usize) {
     match rest {
         [0xE2, 0x84, 0xAA, ..] => (b'k', KELVIN_SIGN.len()),

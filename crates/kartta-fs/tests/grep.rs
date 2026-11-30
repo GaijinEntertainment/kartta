@@ -827,7 +827,10 @@ fn a_text_file_that_will_not_read_is_reported_and_left_out_of_the_index() {
     let outcome = build(dir.path(), None);
 
     assert!(
-        matches!(outcome.errors.as_slice(), [BuildError::Read { native_path, .. }] if native_path.ends_with("locked.rs")),
+        matches!(
+            outcome.errors.as_slice(),
+            [BuildError::Read { native_path, .. }] if native_path.ends_with("locked.rs")
+        ),
         "{:?}",
         outcome.errors
     );

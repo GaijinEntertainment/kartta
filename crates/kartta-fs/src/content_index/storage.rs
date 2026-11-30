@@ -50,8 +50,8 @@ impl Blob {
     }
 }
 
-// constraint: the index is written by position, never through a writable mapping: a mapping keeps every page it wrote in
-// the process's resident set, and a full filesystem kills the process with SIGBUS where a write returns an error
+// constraint: the index is written by position, never through a writable mapping: a mapping keeps every page it wrote
+// in the process's resident set, and a full filesystem kills the process with SIGBUS where a write returns an error
 pub(super) enum Writing {
     Memory(Box<[u8]>),
     Scratch {

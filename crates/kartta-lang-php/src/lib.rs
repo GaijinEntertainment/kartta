@@ -22,11 +22,11 @@
 //! A call records its receiver: the variable of a member call, `$this` or `$svc`, the scope of a static call, `Logger`,
 //! `self` or `parent`, and the empty receiver where that is an expression, `$this->pool()->get()`. A call on a variable
 //! that still holds what a `new` assigned it records the class: the anonymous class's name, `$job->handle()` the
-//! receiver `{testRun·job}`, the name PHP compiles a written class to, from the root, `\App\Job`, or `self`, `static` or
-//! `parent`. A call on a property of `$this` records the class the property's declared type names, or else the one
+//! receiver `{testRun·job}`, the name PHP compiles a written class to, from the root, `\App\Job`, or `self`, `static`
+//! or `parent`. A call on a property of `$this` records the class the property's declared type names, or else the one
 //! class the writes in its class's body give it, `\App\Pool` for `$this->pool->get()`; a property a class with parents
-//! says nothing of records `->pool`, and a property with a class holds it from the root as its value type, for the graph
-//! to read up the parents. A qualified scope is the name
+//! says nothing of records `->pool`, and a property with a class holds it from the root as its value type, for the
+//! graph to read up the parents. A qualified scope is the name
 //! PHP compiles it to, from the root: `Sub\Logger::log()` in the namespace `App` is the receiver `\App\Sub\Logger`. A
 //! qualified function call,
 //! `\App\run()`, and a construction, `new \App\User()`, call the last segment of the name. A construction of the alias
@@ -52,8 +52,8 @@
 //! nothing. A `use` includes the file that the PSR-4 autoload of the repository's `composer.json` files maps its name
 //! to, or else, for a `use function` or a `use const`, the file it maps the name's namespace to; a `use` that maps to
 //! no file of the repository is an import as written. A call on the alias of a `use` has the class's name from the
-//! root as its receiver, `\App\Model` for `Eloquent::boot()` after `use App\Model as Eloquent;`, which reads the type of
-//! exactly that qualified name, and no type of the graph where the class lies outside the tree.
+//! root as its receiver, `\App\Model` for `Eloquent::boot()` after `use App\Model as Eloquent;`, which reads the type
+//! of exactly that qualified name, and no type of the graph where the class lies outside the tree.
 //!
 //! A file whose name ends in `Test.php`, or under a `test` or `tests` directory in any case, is test code. A file
 //! named `*.generated.php` or `*_pb.php`, or whose leading comments carry `@generated` or `DO NOT EDIT`, is generated

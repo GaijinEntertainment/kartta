@@ -1324,9 +1324,9 @@ const fn unresolved_shown(walk: &Walk<'_>) -> usize {
     }
 }
 
-/// The `<unresolved>` record of each call the walk listed of those that bound nothing: the callee and the receiver as the
-/// call writes them, its line, the caller's place where the caller is not the root, and why it bound nothing; then the
-/// line that names the way to the rest, where the cap cut them.
+/// The `<unresolved>` record of each call the walk listed of those that bound nothing: the callee and the receiver as
+/// the call writes them, its line, the caller's place where the caller is not the root, and why it bound nothing; then
+/// the line that names the way to the rest, where the cap cut them.
 fn unbound_records<'a>(walk: &'a Walk<'_>) -> impl Iterator<Item = String> + 'a {
     let cut = (unresolved_shown(walk) > 0).then(|| {
         fixed_cut(

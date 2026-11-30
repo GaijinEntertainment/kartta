@@ -1222,8 +1222,8 @@ fn two_copies() -> (tempfile::TempDir, Kartta) {
         fs::write(
             tree.path().join(dir).join("util.go"),
             format!(
-                "package util\n\ntype Base interface{{}}\n\n{embedder}func Parse() {{}}\n\nfunc {caller}() {{ Parse() }}\n\n\
-                 func Helper() {{}}\n\nfunc Start() {{ Helper() }}\n{kicker}"
+                "package util\n\ntype Base interface{{}}\n\n{embedder}func Parse() {{}}\n\n\
+                 func {caller}() {{ Parse() }}\n\nfunc Helper() {{}}\n\nfunc Start() {{ Helper() }}\n{kicker}"
             ),
         )
         .expect("util.go");
@@ -1441,8 +1441,8 @@ fn rust_crate() -> (tempfile::TempDir, Kartta) {
     fs::write(
         tree.path().join("src/lib.rs"),
         "pub mod render {\n    pub trait Paint {\n        fn paint(&self);\n    }\n}\n\npub struct Index;\n\n\
-         impl Index {\n    pub fn refresh(&self) {}\n\n    pub fn rebuild(&self) {\n        self.refresh();\n    }\n}\n\n\
-         impl render::Paint for Index {\n    fn paint(&self) {}\n}\n",
+         impl Index {\n    pub fn refresh(&self) {}\n\n    pub fn rebuild(&self) {\n        self.refresh();\n    }\n\
+         }\n\nimpl render::Paint for Index {\n    fn paint(&self) {}\n}\n",
     )
     .expect("lib.rs");
     let kartta = open(tree.path());

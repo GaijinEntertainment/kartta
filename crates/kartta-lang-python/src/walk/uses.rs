@@ -104,8 +104,8 @@ impl<'a> Emitter<'a> {
     }
 
     // constraint: a scope that binds the name holds it, a value of no known type or a member of the class whose body
-    // that scope is, unless a `global` declaration there gives it to the module; a scope that does not bind it leaves it
-    // to the scope around, and a class body's names reach no function inside it
+    // that scope is, unless a `global` declaration there gives it to the module; a scope that does not bind it leaves
+    // it to the scope around, and a class body's names reach no function inside it
     pub(super) fn settle_uses(
         &mut self,
         bindings: &[(&[u8], Binding)],

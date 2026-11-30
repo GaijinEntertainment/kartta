@@ -36,8 +36,8 @@ pub struct Stats {
 impl Graph {
     /// Counts the files, definitions, call sites, uses and includes the graph holds.
     ///
-    /// This reads every file and definition the graph holds, so its cost grows with them. A call or a use made outside every definition is not a site: the graph
-    /// keeps only the name it spells, and no count here holds it.
+    /// This reads every file and definition the graph holds, so its cost grows with them. A call or a use made outside
+    /// every definition is not a site: the graph keeps only the name it spells, and no count here holds it.
     #[must_use]
     pub fn stats(&self) -> Stats {
         let mut stats = Stats::default();

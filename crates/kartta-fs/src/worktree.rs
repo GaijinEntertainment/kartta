@@ -1,5 +1,5 @@
-//! What git itself states about the repository a checkout belongs to: the gitfile a linked worktree's `.git` is, and the
-//! `commondir` its git directory holds (`gitrepository-layout(5)`).
+//! What git itself states about the repository a checkout belongs to: the gitfile a linked worktree's `.git` is, and
+//! the `commondir` its git directory holds (`gitrepository-layout(5)`).
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -339,21 +339,21 @@ impl Engine {
     /// Walks the tree again as [`kartta_fs::Index::refresh`] does and brings every family's graph up to it, in place,
     /// so each answers as a build of the tree would now, stopping the walk when `cancel` is cancelled.
     ///
-    /// A refresh needs [`BuildOptions::stamps`] at the build: for each file its graphs hold, the engine kept the questions its family's [resolver](Language::resolver) asked
-    /// of the tree while it resolved that file: a file read again is extracted again, through the content cache when
-    /// it holds the new bytes, a file gone or no longer read as text leaves its graph, and a file whose questions the
-    /// refresh answers differently, such as an include that now finds a file or a Go package that gained one, is read
-    /// again and resolved again. With stamps the engine keeps each family's resolver, and builds it again only for a
-    /// refresh that reaches what it asked of the tree as it was built, such as a `.sqconfig` it read that a write
-    /// reached since, which it tells by a stat of each file it read inside the walked parts. A family that kept no
-    /// resolver, because no file of it was there at the build, builds one when a refresh hands it a file to resolve.
-    /// When the configuration a kept resolver read changed and the resolver built again does not
-    /// [resolve as](kartta_lang::Resolver::resolves_as) the kept one, every file of its family is read and resolved
-    /// again. [`EngineRefresh`] counts each. A kept resolver holds what its language derived from the configuration,
-    /// 1.3 MiB for every family together on a tree of 2.9 million entries. With stamps the engine also keeps the tables
-    /// a refresh's resolvers built to find files, by name and by a path in another case, eight bytes for each regular
-    /// file of each table a resolver asked for, and the next refresh moves them with the entries it kept rather than
-    /// building them again from every entry.
+    /// A refresh needs [`BuildOptions::stamps`] at the build: for each file its graphs hold, the engine kept the
+    /// questions its family's [resolver](Language::resolver) asked of the tree while it resolved that file: a file read
+    /// again is extracted again, through the content cache when it holds the new bytes, a file gone or no longer read
+    /// as text leaves its graph, and a file whose questions the refresh answers differently, such as an include that
+    /// now finds a file or a Go package that gained one, is read again and resolved again. With stamps the engine keeps
+    /// each family's resolver, and builds it again only for a refresh that reaches what it asked of the tree as it was
+    /// built, such as a `.sqconfig` it read that a write reached since, which it tells by a stat of each file it read
+    /// inside the walked parts. A family that kept no resolver, because no file of it was there at the build, builds
+    /// one when a refresh hands it a file to resolve. When the configuration a kept resolver read changed and the
+    /// resolver built again does not [resolve as](kartta_lang::Resolver::resolves_as) the kept one, every file of its
+    /// family is read and resolved again. [`EngineRefresh`] counts each. A kept resolver holds what its language
+    /// derived from the configuration, 1.3 MiB for every family together on a tree of 2.9 million entries. With stamps
+    /// the engine also keeps the tables a refresh's resolvers built to find files, by name and by a path in another
+    /// case, eight bytes for each regular file of each table a resolver asked for, and the next refresh moves them with
+    /// the entries it kept rather than building them again from every entry.
     ///
     /// The engine attributes a question to the file whose resolution asked it on the asking thread, so a
     /// [`Resolver`](kartta_lang::Resolver) that asks from another thread, or answers one file from what it asked for
@@ -390,10 +390,10 @@ impl Engine {
     ///
     /// The paths are what changed, as a [`kartta_fs::Watcher`] or a version control tool names them, and a change no
     /// path names is not seen. The named files are read and extracted on the index's threads, as a whole refresh's
-    /// are, except that a call with one file among its parts reads it on the calling thread. The parts' stats, and then,
-    /// while ignore rules apply, the rules of the directories above them, are each asked in turn on the calling thread
-    /// until one answers as slowly as a network mount does, and the rest side by side on threads of the call's own, so
-    /// a call whose paths come to more parts than [`Engine::refresh_paths_limit`] is [`Engine::refresh`], and
+    /// are, except that a call with one file among its parts reads it on the calling thread. The parts' stats, and
+    /// then, while ignore rules apply, the rules of the directories above them, are each asked in turn on the calling
+    /// thread until one answers as slowly as a network mount does, and the rest side by side on threads of the call's
+    /// own, so a call whose paths come to more parts than [`Engine::refresh_paths_limit`] is [`Engine::refresh`], and
     /// [`EngineRefresh::widened`] says so. The
     /// parts are those [`kartta_fs::Index::parts_of`] answers: the paths inside a directory the index does not hold,
     /// such as an ignored `target/`, are one part, and a path the index skips is none. A call named more paths than the
@@ -604,9 +604,10 @@ impl Engine {
 
     /// What a change to the lines of `regions` reaches, across the families whose languages claim their files: each
     /// family's graph analyzes the regions of its files as [`Graph::analyze_change`] does, under `query`, and
-    /// [`Change::merge`] ranks the answers together and cuts them at its limits. A region whose path the index does not hold or holds as a
-    /// symlink, a directory or a special file, or whose held file no language claims, counts as unheld, and the answer
-    /// says which of these it is and, for a file a language declines, the language and its reason.
+    /// [`Change::merge`] ranks the answers together and cuts them at its limits. A region whose path the index does not
+    /// hold or holds as a symlink, a directory or a special file, or whose held file no language claims, counts as
+    /// unheld, and the answer says which of these it is and, for a file a language declines, the language and its
+    /// reason.
     #[must_use]
     pub fn analyze_change(
         &self,
