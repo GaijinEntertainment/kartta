@@ -9,6 +9,7 @@ pub(crate) type Aliases = Vec<(String, Vec<String>)>;
 pub(crate) struct ScopedAliases {
     pub(crate) dir: String,
     pub(crate) aliases: Aliases,
+    pub(crate) base_urls: Vec<String>,
 }
 
 // constraint: Node's `exports` and `imports` and TypeScript's `paths` all take an exact key before a pattern, and of

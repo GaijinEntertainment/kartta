@@ -45,6 +45,7 @@ pub(crate) fn compile(repository: &dyn Repository) -> Compiled {
         imports.push(ScopedAliases {
             dir: dir.to_owned(),
             aliases,
+            base_urls: Vec::new(),
         });
         packages.extend(package(&value, dir));
         vue_cli_aliases.extend(vue_cli_alias(&value, dir));
@@ -71,6 +72,7 @@ fn vue_cli_alias(value: &Value, dir: &str) -> Option<ScopedAliases> {
     uses_vue_cli.then(|| ScopedAliases {
         dir: dir.to_owned(),
         aliases: vec![("@/*".to_owned(), join(dir, "src/*").into_iter().collect())],
+        base_urls: Vec::new(),
     })
 }
 

@@ -1,5 +1,5 @@
 use kartta_lang::Repository;
-use kartta_lang::path::{dir, join, shared_segments};
+use kartta_lang::path::{child, dir, join, shared_segments};
 
 use crate::config::ScopedAliases;
 use crate::package_json::{self, PkgExports};
@@ -90,7 +90,15 @@ impl Modules<'_> {
         let governing = configs
             .iter()
             .find(|config| governs(&config.dir, importer))?;
-        self.probe_patterns(&governing.aliases, specifier)
+        if let Some(target) = self.probe_patterns(&governing.aliases, specifier) {
+            return Some(target);
+        }
+        // constraint: TypeScript applies `baseUrl` to no rooted specifier, which it reads as relative
+        if specifier.starts_with('/') {
+            return None;
+        }
+        (governing.base_urls.iter())
+            .find_map(|base_url| self.probe(&without_empty_components(child(base_url, specifier))))
     }
 
     // constraint: a bare name takes the package's `exports`, then its `module`, then its `main`, then its directory, so
@@ -144,7 +152,9 @@ impl Modules<'_> {
     ) -> Option<String> {
         patterns.iter().find_map(|(pattern, targets)| {
             let captured = match_pattern(pattern, specifier)?;
-            (targets.iter()).find_map(|target| self.probe(&target.replacen('*', captured, 1)))
+            (targets.iter()).find_map(|target| {
+                self.probe(&without_empty_components(target.replacen('*', captured, 1)))
+            })
         })
     }
 
@@ -168,6 +178,19 @@ impl Modules<'_> {
                 base_path => Some(format!("{base_path}{suffix}")),
             })
             .find(|candidate| self.repository.contains(candidate))
+    }
+}
+
+// constraint: TypeScript normalizes a `baseUrl` candidate and a substituted `paths`, `exports` or `imports` target, so
+// an empty component names nothing; a `.` or `..` one it applies under `paths` and refuses under a package map
+fn without_empty_components(path: String) -> String {
+    if path.split('/').any(str::is_empty) {
+        path.split('/')
+            .filter(|component| !component.is_empty())
+            .collect::<Vec<_>>()
+            .join("/")
+    } else {
+        path
     }
 }
 

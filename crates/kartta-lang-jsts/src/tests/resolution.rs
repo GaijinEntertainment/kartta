@@ -329,6 +329,69 @@ fn a_root_relative_specifier_does_not_take_the_base_url() {
 }
 
 #[test]
+fn a_root_relative_specifier_takes_a_wildcard_paths_pattern() {
+    let files = MemoryRepository::new([
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "paths": { "*": ["src/*"] } } }"#,
+        ),
+        ("src/scripts/m.ts", ""),
+        ("src/app.ts", ""),
+    ]);
+
+    let extraction = resolved(
+        "src/app.ts",
+        "import { served } from \"/scripts/m\";\nimport { bare } from \"scripts/m\";\n",
+        &files,
+    );
+
+    assert_eq!(
+        includes(&extraction),
+        ["src/scripts/m.ts", "src/scripts/m.ts"]
+    );
+}
+
+#[test]
+fn a_package_import_drops_the_empty_component_of_its_capture() {
+    let files = MemoryRepository::new([
+        (
+            "app/package.json",
+            r##"{ "name": "app", "imports": { "#app/*": "./src/*" } }"##,
+        ),
+        ("app/src/ui/modal.ts", ""),
+        ("app/src/main.ts", ""),
+    ]);
+
+    let extraction = resolved(
+        "app/src/main.ts",
+        "import { Modal } from \"#app//ui/modal.js\";\n",
+        &files,
+    );
+
+    assert_eq!(includes(&extraction), ["app/src/ui/modal.ts"]);
+}
+
+#[test]
+fn a_base_url_candidate_drops_its_empty_components() {
+    let files = MemoryRepository::new([
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "baseUrl": "src" } }"#,
+        ),
+        ("src/helpers/fetch.ts", ""),
+        ("src/app.ts", ""),
+    ]);
+
+    let extraction = resolved(
+        "src/app.ts",
+        "import fetch from \"helpers//fetch\";\n",
+        &files,
+    );
+
+    assert_eq!(includes(&extraction), ["src/helpers/fetch.ts"]);
+}
+
+#[test]
 fn a_jsconfig_governs_as_a_tsconfig_and_yields_to_one_beside_it() {
     let served = r#"{ "compilerOptions": { "paths": { "/*": ["./*"] } } }"#;
     let files = MemoryRepository::new([
