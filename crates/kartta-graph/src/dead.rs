@@ -421,7 +421,7 @@ impl Judge<'_, '_> {
             return held;
         }
         let dispatched = self
-            .types_named(owner)
+            .types_named(owner, None)
             .filter(|ty| !directory_packages || self.in_one_package(ty.file, method.file))
             .any(|ty| {
                 let parents = self.graph.file(ty.file).parents_of(ty.index);
@@ -442,12 +442,12 @@ impl Judge<'_, '_> {
         if !of_a_directory_package && let Some(&held) = self.interface_owners.get(&owner) {
             return held;
         }
-        let interface = self.types_named(owner).any(|ty| {
-            (!of_a_directory_package || ty.file == member.file)
-                && matches!(
-                    self.graph.sym(ty).kind,
-                    SymbolKind::Interface | SymbolKind::Trait
-                )
+        let in_file = of_a_directory_package.then_some(member.file);
+        let interface = self.types_named(owner, in_file).any(|ty| {
+            matches!(
+                self.graph.sym(ty).kind,
+                SymbolKind::Interface | SymbolKind::Trait
+            )
         });
         if !of_a_directory_package {
             self.interface_owners.insert(owner, interface);
@@ -483,10 +483,15 @@ impl Judge<'_, '_> {
         methods
     }
 
-    fn types_named(&self, owner: Str) -> impl Iterator<Item = SymbolAt> + '_ {
+    fn types_named(&self, owner: Str, file: Option<u32>) -> impl Iterator<Item = SymbolAt> + '_ {
         let key = self.graph.listing_key(owner);
         key.into_iter()
-            .flat_map(|key| self.graph.named(key).iter().copied())
+            .flat_map(move |key| {
+                let named = self.graph.named(key);
+                file.map_or(named, |file| self.graph.in_file(named, file))
+                    .iter()
+                    .copied()
+            })
             .filter(move |&ty| {
                 let symbol = self.graph.sym(ty);
                 symbol.kind.is_type() && (symbol.qualified_name == owner || symbol.name == owner)
