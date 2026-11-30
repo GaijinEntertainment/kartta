@@ -21,8 +21,13 @@ struct Local<'s> {
     name: &'s str,
     end: usize,
     holds: Holds<'s>,
+    elements: Elements<'s>,
     shadows: Option<usize>,
 }
+
+/// The class an element of a declared name holds, by how many pointers down from the name it lies: one for `.` on the
+/// element, two for `->`.
+type Elements<'s> = [Option<&'s str>; 2];
 
 /// What a declared name holds, as far as its declaration spells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,12 +41,13 @@ enum Holds<'s> {
 }
 
 impl<'s> Locals<'s> {
-    fn declare(&mut self, name: &'s str, end: usize, holds: Holds<'s>) {
+    fn declare(&mut self, name: &'s str, end: usize, (holds, elements): (Holds<'s>, Elements<'s>)) {
         let shadows = self.latest.insert(name, self.declared.len());
         self.declared.push(Local {
             name,
             end,
             holds,
+            elements,
             shadows,
         });
     }
@@ -63,6 +69,11 @@ impl<'s> Locals<'s> {
         self.latest
             .get(name)
             .map(|&index| self.declared[index].holds)
+    }
+
+    fn element(&self, name: &str, arrow: bool) -> Option<&'s str> {
+        let index = *self.latest.get(name)?;
+        self.declared[index].elements[usize::from(arrow)]
     }
 }
 
@@ -182,16 +193,25 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     fn declare(&mut self, declaration: Node<'_>, end: usize) {
-        let owner = declaration
-            .child_by_field_name("type")
-            .and_then(|written| self.owner_spelled(written));
+        let written = declaration.child_by_field_name("type");
+        let owner = written.and_then(|written| self.owner_spelled(written));
+        let reached = owner
+            .and(written)
+            .and_then(|written| self.pointee_named(written));
         let mut cursor = declaration.walk();
         for declarator in declaration.children_by_field_name("declarator", &mut cursor) {
-            self.declare_names(declarator, owner, end);
+            self.declare_names(declarator, (owner, reached), end);
         }
     }
 
-    fn declare_names(&mut self, declarator: Node<'_>, owner: Option<&'s str>, end: usize) {
+    /// Declares the names `declarator` declares, of the class `owner` a declaration's type spells and the class
+    /// `reached` its first template argument names, as many pointers down as `pointee_named` tells.
+    fn declare_names(
+        &mut self,
+        declarator: Node<'_>,
+        (owner, reached): (Option<&'s str>, Option<(&'s str, usize)>),
+        end: usize,
+    ) {
         let (mut declarator, mut owner) = (declarator, owner);
         loop {
             if let Some((name, pointer)) = data_declarator(declarator, self.source) {
@@ -200,7 +220,8 @@ impl<'s, 't> Replayer<'s, 't> {
                     (Some(owner), Some(_)) => Holds::Pointer(owner),
                     (None, _) => Holds::Unknown,
                 };
-                return self.declare_name(name, end, holds);
+                let elements = elements_of(owner, declarator, reached);
+                return self.declare_name(name, end, (holds, elements));
             }
             let inner = match declarator.kind() {
                 "structured_binding_declarator" => {
@@ -223,9 +244,9 @@ impl<'s, 't> Replayer<'s, 't> {
         }
     }
 
-    fn declare_name(&mut self, name: Node<'_>, end: usize, holds: Holds<'s>) {
+    fn declare_name(&mut self, name: Node<'_>, end: usize, held: (Holds<'s>, Elements<'s>)) {
         if let Some(name) = self.borrowed(name) {
-            self.locals.declare(name, end, holds);
+            self.locals.declare(name, end, held);
         }
     }
 
@@ -236,7 +257,7 @@ impl<'s, 't> Replayer<'s, 't> {
             .named_children(&mut cursor)
             .filter_map(|name| borrowed(source, name));
         for name in names {
-            self.locals.declare(name, end, Holds::Unknown);
+            self.locals.declare(name, end, (Holds::Unknown, [None; 2]));
         }
     }
 
@@ -249,7 +270,8 @@ impl<'s, 't> Replayer<'s, 't> {
         if let (Some(lambda), Some(name)) = (lambda, capture.child_by_field_name("left"))
             && let Some(name) = self.borrowed(name)
         {
-            self.locals.declare(name, lambda.end_byte(), Holds::Unknown);
+            self.locals
+                .declare(name, lambda.end_byte(), (Holds::Unknown, [None; 2]));
         }
     }
 
@@ -409,10 +431,10 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     /// The receiver of a member call on a named operand: the class a local or a parameter is declared as, as
-    /// `declared_owner` reads it, and in a member the name of what the body does not declare, `lock` or `this->lock`,
-    /// after the operator, `.lock` or `->lock`, which may be a field of the caller's class or of a base, or a
-    /// namespace's value, for the graph to tell apart, before a `[]` for an element of it, `locks[i]` as `.locks[]`;
-    /// else empty.
+    /// `declared_owner` reads it, or the class an element of it holds, as `element_owner` reads it, and in a member
+    /// the name of what the body does not declare, `lock` or `this->lock`, after the operator, `.lock` or `->lock`,
+    /// which may be a field of the caller's class or of a base, or a namespace's value, for the graph to tell apart,
+    /// before a `[]` for an element of it, `locks[i]` as `.locks[]`; else empty.
     pub(super) fn called_owner(&self, call: Node<'_>) -> String {
         let Some(function) = call
             .child_by_field_name("function")
@@ -445,7 +467,7 @@ impl<'s, 't> Replayer<'s, 't> {
                     name
                 }
                 _ if element.is_empty() => return self.declared_owner(operand, arrow).to_owned(),
-                _ => return String::new(),
+                _ => return self.element_owner(operand, arrow).to_owned(),
             },
             "field_expression" if in_member => match self.field_of_this(operand) {
                 Some(name) => name,
@@ -479,6 +501,13 @@ impl<'s, 't> Replayer<'s, 't> {
             (Some(Holds::Value(owner)), false) | (Some(Holds::Pointer(owner)), true) => owner,
             _ => "",
         }
+    }
+
+    /// The class an element of a local or a parameter holds for `.` or `->`, else empty.
+    fn element_owner(&self, indexed: Node<'_>, arrow: bool) -> &'s str {
+        self.borrowed(indexed)
+            .and_then(|name| self.locals.element(name, arrow))
+            .unwrap_or_default()
     }
 
     fn record_initialized_field(&mut self, node: Node<'_>) {
@@ -615,6 +644,48 @@ fn scoped_initializer(written: Node<'_>) -> Option<Node<'_>> {
         written = written.child_by_field_name("name")?;
     }
     (written.kind() == "field_identifier").then_some(written)
+}
+
+/// How many pointers a declarator puts between its name and a value of its type: each `*` and each array dimension
+/// count one, a reference none, and a function makes it `None`, as a field's declarator counts them.
+fn pointers_declared(mut declarator: Node<'_>) -> Option<usize> {
+    let mut pointers = 0;
+    loop {
+        declarator = match declarator.kind() {
+            "identifier" => return Some(pointers),
+            "pointer_declarator" | "array_declarator" => {
+                pointers += 1;
+                declarator.child_by_field_name("declarator")?
+            }
+            "init_declarator" => declarator.child_by_field_name("declarator")?,
+            "reference_declarator" | "parenthesized_declarator" => declarator.named_child(0)?,
+            _ => return None,
+        };
+    }
+}
+
+/// The class an element holds one pointer down, `.` on it, and two, `->` on it, of a name `declarator` declares
+/// to hold `owner` behind its pointers and, where its type is a class template, `reached` behind as many more as
+/// `pointee_named` tells.
+fn elements_of<'s>(
+    owner: Option<&'s str>,
+    declarator: Node<'_>,
+    reached: Option<(&'s str, usize)>,
+) -> Elements<'s> {
+    let mut elements = [None; 2];
+    let Some((owner, pointers)) = owner.zip(pointers_declared(declarator)) else {
+        return elements;
+    };
+    let reached = reached.map(|(class, taken)| (class, pointers + taken));
+    for (class, pointers) in std::iter::once((owner, pointers)).chain(reached) {
+        if let Some(element) = pointers
+            .checked_sub(1)
+            .and_then(|index| elements.get_mut(index))
+        {
+            *element = Some(class);
+        }
+    }
+    elements
 }
 
 fn borrowed<'s>(source: &'s [u8], node: Node<'_>) -> Option<&'s str> {

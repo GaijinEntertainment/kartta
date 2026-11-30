@@ -3400,13 +3400,56 @@ template<> struct Traits<int> { int size; };
                 (3, Some("->objs[]")),
                 (4, Some(".vals[]")),
                 (5, Some("->objs[]")),
-                (6, Some("")),
+                (6, Some("Lock")),
                 (7, Some("")),
                 (8, Some("")),
                 (11, Some("")),
                 (11, Some("")),
             ],
-            "a local's element, a field of another value and a second index name no field of the caller's class"
+            "a local's element names its class, and a field of another value and a second index name no field of the \
+             caller's class"
+        );
+    }
+
+    #[test]
+    fn a_member_call_on_an_element_of_a_local_names_the_class_the_element_holds() {
+        let raw = extract(
+            b"template <class T>\n\
+              void f(int i, Lock *p, Lock a[4], Lock **pp, Tab<Lock> t, Tab<Lock *> tp, Tab<Lock> *pt,\n\
+              Lock held, Tab<Ptr<Lock>> smart, Tab<T> param, Tab<int> ints, Lock (*calls[2])()) {\n\
+              p[i].go(); a[i].go(); pp[i]->go(); t[i].go(); tp[i]->go(); pt[i].go();\n\
+              t[i]->go(); tp[i].go(); held[i].go(); smart[i]->go(); param[i].go(); ints[i].go(); p[i]->go();\n\
+              Lock *arr[2]; arr[i]->go(); auto x = make(); x[i].go(); calls[i]->go(); }\n",
+        );
+
+        let calls: Vec<(u32, Option<&str>)> = raw
+            .calls
+            .iter()
+            .filter(|call| call.callee == "go")
+            .map(|call| (call.line, call.receiver.as_deref()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (4, Some("Lock")),
+                (4, Some("Lock")),
+                (4, Some("Lock")),
+                (4, Some("Lock")),
+                (4, Some("Lock")),
+                (4, Some("Tab<Lock>")),
+                (5, Some("")),
+                (5, Some("")),
+                (5, Some("")),
+                (5, Some("")),
+                (5, Some("")),
+                (5, Some("")),
+                (5, Some("")),
+                (6, Some("Lock")),
+                (6, Some("")),
+                (6, Some("")),
+            ],
+            "an element holds the class one pointer down for `.` and two for `->`, a template's first argument behind \
+             the pointers its argument writes"
         );
     }
 
