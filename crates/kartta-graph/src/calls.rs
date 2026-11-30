@@ -383,6 +383,7 @@ pub(crate) struct Edge {
     pub(crate) confidence: u8,
     pub(crate) line: u32,
     pub(crate) through: Option<SymbolAt>,
+    pub(crate) names_the_member: bool,
 }
 
 impl Edge {
@@ -392,6 +393,7 @@ impl Edge {
             confidence,
             line,
             through: None,
+            names_the_member: false,
         }
     }
 
@@ -417,9 +419,11 @@ pub(crate) struct LeftOut {
 
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
     let held = strongest.entry(key).or_insert(edge);
+    let names_the_member = held.names_the_member && edge.names_the_member;
     if (edge.confidence, Reverse(edge.line)) > (held.confidence, Reverse(held.line)) {
         *held = edge;
     }
+    held.names_the_member = names_the_member;
 }
 
 impl Graph {
@@ -460,7 +464,7 @@ impl Graph {
     /// The callees of the symbol `name` selects, transitively within `limits`, or `None` when it selects none; a name
     /// selects as [`Graph::callers`] describes. A call that binds a method goes on to the methods that reach it through
     /// that method, as [`Graph::callers`] reads them from the other end, each marked with it in
-    /// [`Reached::through`].
+    /// [`Reached::through`], unless the call names the member that runs, as `parent::f()` and `Base::f()` do.
     #[must_use]
     pub fn callees<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
         let selector = name.into();
@@ -1015,10 +1019,12 @@ impl<'g> Calls<'g> {
             .collect();
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
         let reached = (dispatching.parents.iter()).flat_map(|&parent| {
-            (listed(callers, &parent).iter()).map(move |&edge| Edge {
-                through: Some(parent),
-                ..edge
-            })
+            (listed(callers, &parent).iter())
+                .filter(|edge| !edge.names_the_member)
+                .map(move |&edge| Edge {
+                    through: Some(parent),
+                    ..edge
+                })
         });
         for edge in reached {
             let constructed = LazyCell::new(|| self.constructed_by(edge.far));
@@ -1354,7 +1360,14 @@ impl<'g> Calls<'g> {
             if self.graph.sym(callable).name != name {
                 continue;
             }
-            let edge = Edge::new(call.caller_at(), confidence, call.line);
+            let edge = Edge {
+                names_the_member: dispatch::names_the_member(
+                    (&self.types, &self.cascade),
+                    &call,
+                    callable,
+                ),
+                ..Edge::new(call.caller_at(), confidence, call.line)
+            };
             for twin in self.cascade.twins(&call, (callee, confidence)) {
                 keep_stronger(&mut strongest, (twin, call.caller_at()), edge);
             }
@@ -1386,14 +1399,16 @@ impl<'g> Calls<'g> {
             if self.lists_undispatched && self.is_undispatched(callable) {
                 self.count_undispatched(&call, callable);
             }
+            let names_the_member =
+                dispatch::names_the_member((&self.types, &self.cascade), &call, callable);
+            let edge = |far| Edge {
+                names_the_member,
+                ..Edge::new(far, confidence, call.line)
+            };
             for twin in self.cascade.twins(&call, (callee, confidence)) {
-                keep_stronger(&mut strongest, twin, Edge::new(twin, confidence, call.line));
+                keep_stronger(&mut strongest, twin, edge(twin));
             }
-            keep_stronger(
-                &mut strongest,
-                callable,
-                Edge::new(callable, confidence, call.line),
-            );
+            keep_stronger(&mut strongest, callable, edge(callable));
         }
         let mut edges: Vec<Edge> = strongest.into_values().collect();
         self.sort(&mut edges);
@@ -1497,7 +1512,9 @@ impl<'g> Calls<'g> {
     /// callees is, each once, at the most confident such call, `body` itself not among them, in path order. A walk
     /// takes a method `direct` also holds as the callee its own call binds, since it takes that edge first.
     fn dispatched_callees(&mut self, body: SymbolAt, direct: &[Edge]) -> Vec<Edge> {
-        let is_a_method = |edge: &&Edge| self.graph.sym(edge.far).kind == SymbolKind::Method;
+        let is_a_method = |edge: &&Edge| {
+            self.graph.sym(edge.far).kind == SymbolKind::Method && !edge.names_the_member
+        };
         for edge in direct.iter().filter(is_a_method) {
             self.find_implementations(edge.far);
         }

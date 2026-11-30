@@ -4412,6 +4412,155 @@ fn a_call_reaches_through_a_parent_only_the_classes_its_caller_constructs() {
 }
 
 #[test]
+fn a_call_that_names_the_class_whose_member_runs_reaches_no_override() {
+    let answers = answers_over(
+        &[
+            (
+                "map.php",
+                "<?php\nnamespace App;\nclass BaseMap {\n    public function goBack() {}\n    \
+                 public static function make() {}\n}\n\
+                 class DetailMap extends BaseMap {\n    public function goBack() {}\n    \
+                 public static function make() {}\n    public function doQuit() { parent::goBack(); }\n    \
+                 public function doSelf() { self::goBack(); }\n    public function doLate() { static::goBack(); }\n}\n\
+                 class LeafMap extends DetailMap {\n    public function goBack() {}\n}\n\
+                 function build() { BaseMap::make(); }\n",
+            ),
+            (
+                "a.py",
+                "class Base:\n    def boot(self):\n        pass\n\n    def start(self):\n        self.boot()\n\n\n\
+                 class Mid(Base):\n    def boot(self):\n        pass\n\n    def go(self):\n        Base.boot(self)\n",
+            ),
+            (
+                "passes.cpp",
+                "struct Base {\n    virtual void f() {}\n    void start() { f(); }\n};\n\
+                 struct Mid : Base {\n    void f() override {}\n    void g() { Base::f(); }\n};\n",
+            ),
+            (
+                "a.nut",
+                "class Widget {\n  function draw() {}\n  function start() { this.draw() }\n}\n\
+                 class Hud(Widget) {\n  function draw() {}\n  function show() { base.draw() }\n}\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "App\\DetailMap::goBack"})),
+            ("find_callers", json!({"name": "App\\LeafMap::goBack"})),
+            ("find_callers", json!({"name": "App\\DetailMap::make"})),
+            ("find_callees", json!({"name": "App\\DetailMap::doQuit"})),
+            ("find_callers", json!({"name": "a.Mid.boot"})),
+            ("find_callers", json!({"name": "Mid::f"})),
+            ("find_callees", json!({"name": "Mid::g"})),
+            ("find_callers", json!({"name": "Hud.draw"})),
+            ("find_callees", json!({"name": "Hud.show"})),
+        ],
+    );
+
+    assert_eq!(
+        ref_names(&answers[0]),
+        [r"App\\DetailMap::doSelf", r"App\\DetailMap::doLate"],
+        "parent::goBack() runs BaseMap's goBack, never DetailMap's: {}",
+        answers[0]
+    );
+    assert_eq!(
+        ref_names(&answers[1]),
+        [r"App\\DetailMap::doSelf", r"App\\DetailMap::doLate"],
+        "self, which PHP also writes for a value of the class's type, and static::goBack() reach LeafMap's goBack: {}",
+        answers[1]
+    );
+    assert!(
+        ref_names(&answers[2]).is_empty(),
+        "BaseMap::make() runs BaseMap's make: {}",
+        answers[2]
+    );
+    assert_eq!(
+        ref_names(&answers[3]),
+        [r"App\\BaseMap::goBack"],
+        "find_callees reads the same pairs from the caller's end: {}",
+        answers[3]
+    );
+    assert_eq!(
+        [4, 5, 6, 7, 8].map(|at| ref_names(&answers[at])),
+        [
+            vec!["a.Base.start"],
+            vec!["Base::start"],
+            vec!["Base::f"],
+            vec!["Widget.start"],
+            vec!["Widget.draw"]
+        ],
+        "Python's Base.boot(self), C++'s Base::f() and Quirrel's base.f() run the base's method, read from either end, \
+         and a call on the value in the base's own method runs the value's: {answers:?}"
+    );
+}
+
+#[test]
+fn a_call_on_an_interface_or_on_a_value_still_reaches_overrides() {
+    let answers = answers_over(
+        &[
+            (
+                "queue.php",
+                "<?php\nnamespace App\\Contracts;\ninterface Queue { public function push(); }\n",
+            ),
+            (
+                "sync.php",
+                "<?php\nnamespace App;\nclass SyncQueue implements Contracts\\Queue { public function push() {} }\n",
+            ),
+            (
+                "facade.php",
+                "<?php\nnamespace App\\Facades;\nclass Queue { public static function __callStatic($m, $a) {} }\n",
+            ),
+            (
+                "work.php",
+                "<?php\nnamespace App\\Cloud;\n\
+                 class Queue implements \\App\\Contracts\\Queue { public function push() {} }\n",
+            ),
+            (
+                "job.php",
+                "<?php\nnamespace App\\Jobs;\nuse App\\Facades\\Queue;\nfunction dispatch() { Queue::push(); }\n",
+            ),
+            (
+                "container.php",
+                "<?php\nnamespace App;\nclass Container {\n    public function ids() {}\n    \
+                 private static function make(self $c) { $c->ids(); }\n}\n\
+                 class Compiled extends Container {\n    public function ids() {}\n}\n",
+            ),
+            (
+                "loop.py",
+                "class Dispatcher:\n    def readable(self):\n        pass\n\n\ndef poll(obj):\n    obj.readable()\n",
+            ),
+            (
+                "chat.py",
+                "import loop\n\n\nclass Chat(loop.Dispatcher):\n    def readable(self):\n        pass\n\n\n\
+                 class obj:\n    pass\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "App\\SyncQueue::push"})),
+            ("find_callers", json!({"name": "App\\Compiled::ids"})),
+            ("find_callers", json!({"name": "chat.Chat.readable"})),
+        ],
+    );
+
+    assert_eq!(
+        ref_names(&answers[0]),
+        [r"App\\Jobs\\dispatch"],
+        "a facade's Queue::push() binds the interface it forwards to, whose push holds no body, though a class of \
+         that name implements it: {}",
+        answers[0]
+    );
+    assert_eq!(
+        ref_names(&answers[1]),
+        [r"App\\Container::make"],
+        "a value typed self is any class below Container, as self::ids() is spelled alike: {}",
+        answers[1]
+    );
+    assert_eq!(
+        ref_names(&answers[2]),
+        ["loop.poll"],
+        "a value that a class's name spells is no call on that class: {}",
+        answers[2]
+    );
+}
+
+#[test]
 fn find_callees_lists_an_implementation_after_the_callees_the_calls_bind() {
     let answers = answers_over(
         &[

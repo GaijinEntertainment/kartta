@@ -103,8 +103,8 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, Language, OwnMembers, RawExtraction, ReceiverMembers, Repository,
-    Resolver, ValueUses,
+    Conventions, DocComments, Language, NamedMemberCalls, OwnMembers, RawExtraction,
+    ReceiverMembers, Repository, Resolver, ValueUses,
 };
 
 use crate::resolve::Modules;
@@ -136,6 +136,7 @@ const CONVENTIONS: Conventions = {
     conventions.own_type_receivers = Some(&["cls", "other", "self"]);
     conventions.receiver_members = ReceiverMembers::InheritedUpToAnyField;
     conventions.constructor = Some("__init__");
+    conventions.named_member_calls = NamedMemberCalls::OnClasses;
     conventions.includers = Some(
         "the files whose import or from ... import names this file's module, a from-import also naming each submodule \
          it imports",
