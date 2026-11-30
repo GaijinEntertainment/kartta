@@ -425,9 +425,10 @@ export type Reached = {
 	/** The line of the call. */
 	line: number;
 	/**
-	 * In a walk over callers, the method the call binds where it reaches the called method only through it: a method of
-	 * the same name that an interface, a trait or a base class of the called method's owner declares, so the call runs
-	 * whichever implementation the value holds. Absent for a call that binds the called symbol itself.
+	 * The method the call binds where it reaches the called method only through it, in a walk over callers or over
+	 * callees: a method of the same name that an interface, a trait or a base class of the called method's owner
+	 * declares, so the call runs whichever implementation the value holds. Absent for a call that binds the called
+	 * symbol itself.
 	 */
 	through?: Definition;
 };

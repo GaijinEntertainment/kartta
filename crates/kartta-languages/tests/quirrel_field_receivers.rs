@@ -10,7 +10,8 @@ use std::fs;
 
 use kartta::{BuildOptions, Engine, Limits};
 
-/// The qualified name and the confidence of each callee of `caller`, in a tree of `files`, `caller` in the first.
+/// The qualified name and the confidence of each callee a call of `caller` binds, in a tree of `files`, `caller` in the
+/// first.
 fn callees(files: &[(&str, &str)], caller: &str) -> Vec<(String, u8)> {
     let tree = tempfile::tempdir().expect("a temporary directory");
     for (path, source) in files {
@@ -29,6 +30,7 @@ fn callees(files: &[(&str, &str)], caller: &str) -> Vec<(String, u8)> {
         .expect("the name is defined")
         .reached
         .iter()
+        .filter(|reached| reached.through.is_none())
         .map(|reached| (reached.symbol.qualified_name.to_owned(), reached.confidence))
         .collect()
 }

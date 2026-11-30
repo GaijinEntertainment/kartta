@@ -4091,6 +4091,206 @@ fn find_callers_lists_no_call_through_an_interface_the_owner_does_not_implement(
 }
 
 #[test]
+fn find_callees_goes_on_from_an_interface_method_into_the_methods_that_implement_it() {
+    let answers = answers_over_an_interface(&[
+        ("find_callees", json!({"name": "App\\Holder::start"})),
+        ("find_callees", json!({"name": "runs.start"})),
+        ("find_callees", json!({"name": "runs.stop"})),
+        (
+            "find_callees",
+            json!({"name": "start", "languages": ["jsts"]}),
+        ),
+    ]);
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="App\\Holder::start" total="1">"#,
+                concat!(
+                    r#"<match lang="php" of="start" qn="App\\Holder::start" loc="src/A.php:17" total="3" "#,
+                    r#"unexpanded="3">"#,
+                ),
+                r#"<ref name="boot" qn="App\\Runs::boot" loc="src/A.php:4" role="consumer" hops="1" at="17"/>"#,
+                concat!(
+                    r#"<ref name="boot" qn="App\\Kernel::boot" loc="src/A.php:7" role="consumer" "#,
+                    r#"through="App\\Runs::boot" hops="1" at="17"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="boot" qn="App\\Other::boot" loc="src/A.php:10" role="consumer" "#,
+                    r#"through="App\\Runs::boot" hops="1" at="17"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="runs.start" total="1">"#,
+                concat!(
+                    r#"<match lang="go" of="start" qn="runs.start" loc="go/runs.go:14" total="2" "#,
+                    r#"unexpanded="2">"#,
+                ),
+                r#"<ref name="Boot" qn="runs.Runs.Boot" loc="go/runs.go:3" role="consumer" hops="1" at="14"/>"#,
+                concat!(
+                    r#"<ref name="Boot" qn="runs.Kernel.Boot" loc="go/runs.go:7" role="consumer" "#,
+                    r#"through="runs.Runs.Boot" hops="1" at="14"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="runs.stop" total="1">"#,
+                concat!(
+                    r#"<match lang="go" of="stop" qn="runs.stop" loc="go/runs.go:16" total="1" "#,
+                    r#"unexpanded="1">"#,
+                ),
+                r#"<ref name="Boot" qn="runs.Wide.Boot" loc="go/runs.go:10" role="consumer" hops="1" at="16"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="start" languages="jsts" total="1">"#,
+                r#"<match lang="jsts" of="start" loc="ts/runs.ts:3" total="2" unexpanded="2">"#,
+                r#"<ref name="boot" qn="Runs.boot" loc="ts/runs.ts:1" role="consumer" hops="1" at="3"/>"#,
+                concat!(
+                    r#"<ref name="boot" qn="Kernel.boot" loc="ts/runs.ts:2" role="consumer" through="Runs.boot" "#,
+                    r#"hops="1" at="3"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+/// The answers to `calls` over a PHP class whose `boot` a child and a sibling override, called on `$this` from the
+/// class, from a cousin and from the child, and called by a holder on a value of the class and on one of the sibling.
+fn answers_over_a_class_hierarchy(calls: &[(&str, Value)]) -> Vec<String> {
+    answers_over(
+        &[
+            (
+                "composer.json",
+                r#"{"autoload": {"psr-4": {"App\\": "src/"}}}"#,
+            ),
+            (
+                "src/B.php",
+                "<?php\nnamespace App;\nclass Base {\n    public function __construct() {}\n    \
+                 public function boot() {}\n    public function run() { $this->boot(); }\n}\n\
+                 class Child extends Base {\n    public function __construct() { parent::__construct(); }\n    \
+                 public function boot() { parent::boot(); }\n}\n\
+                 class Sibling extends Base {\n    public function boot() {}\n}\n\
+                 class Cousin extends Base {\n    public function go() { $this->boot(); }\n}\n\
+                 class Holder {\n    public function start(Base $base, Sibling $sibling) {\n        \
+                 $base->boot();\n        $sibling->boot();\n    }\n}\n",
+            ),
+        ],
+        calls,
+    )
+}
+
+/// The qualified name of each `<ref/>` record of `answer`, in its order.
+fn ref_names(answer: &str) -> Vec<String> {
+    (answer.lines())
+        .filter_map(|line| {
+            line.strip_prefix("<ref ")?
+                .split(r#"qn=""#)
+                .nth(1)?
+                .split('"')
+                .next()
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn find_callees_reaches_through_a_parent_only_the_methods_the_caller_may_run() {
+    let answers = answers_over_a_class_hierarchy(&[
+        ("find_callees", json!({"name": "App\\Base::run"})),
+        ("find_callees", json!({"name": "App\\Cousin::go"})),
+        ("find_callees", json!({"name": "App\\Child::boot"})),
+        ("find_callees", json!({"name": "App\\Child::__construct"})),
+        ("find_callees", json!({"name": "App\\Holder::start"})),
+    ]);
+
+    assert_eq!(
+        ref_names(&answers[0]),
+        [
+            r"App\\Base::boot",
+            r"App\\Child::boot",
+            r"App\\Sibling::boot"
+        ],
+        "$this in Base may be any class below it: {}",
+        answers[0]
+    );
+    assert_eq!(
+        ref_names(&answers[1]),
+        [r"App\\Base::boot"],
+        "$this in Cousin is a Cousin, never a Child or a Sibling: {}",
+        answers[1]
+    );
+    assert!(
+        ref_names(&answers[2]) == [r"App\\Base::boot"] && !answers[2].contains("<self_call"),
+        "Child's boot reaches neither itself nor another branch through Base's: {}",
+        answers[2]
+    );
+    assert_eq!(
+        ref_names(&answers[3]),
+        [r"App\\Base::__construct"],
+        "a construction names its class: {}",
+        answers[3]
+    );
+    assert!(
+        ref_names(&answers[4])
+            == [
+                r"App\\Base::boot",
+                r"App\\Sibling::boot",
+                r"App\\Child::boot"
+            ]
+            && answers[4].matches("through=").count() == 1,
+        "a method the body also calls itself is listed once, as the callee its call binds: {}",
+        answers[4]
+    );
+}
+
+#[test]
+fn find_callees_lists_an_implementation_after_the_callees_the_calls_bind() {
+    let answers = answers_over(
+        &[
+            ("go.mod", "module example.com/runs\n\ngo 1.22\n"),
+            (
+                "a.go",
+                "package runs\n\ntype Kernel struct{}\n\nfunc (Kernel) Boot() {}\n",
+            ),
+            (
+                "z.go",
+                "package runs\n\ntype Runs interface{ Boot() }\n\nfunc start(r Runs) { r.Boot() }\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "runs.start"}))],
+    );
+
+    assert_eq!(
+        ref_names(&answers[0]),
+        ["runs.Runs.Boot", "runs.Kernel.Boot"],
+        "Kernel's file sorts first, and its Boot still follows the interface's: {}",
+        answers[0]
+    );
+}
+
+#[test]
+fn find_call_path_counts_in_a_miss_the_methods_from_reaches_through_an_interface() {
+    let answers = answers_over_an_interface(&[(
+        "find_call_path",
+        json!({"from": "App\\Holder::start", "to": "App\\Plain::boot"}),
+    )]);
+
+    assert!(
+        answers[0].contains(r#"callees="3""#) && answers[0].contains(r#"found="false""#),
+        "start reaches the interface's method and both its implementations: {}",
+        answers[0]
+    );
+}
+
+#[test]
 fn find_callers_reads_a_go_interface_as_implemented_only_by_a_type_with_its_every_method() {
     let answers =
         answers_over_an_interface(&[("find_callers", json!({"name": "runs.Kernel.Boot"}))]);

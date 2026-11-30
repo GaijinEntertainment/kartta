@@ -12,8 +12,8 @@ use std::fs;
 
 use kartta::{BuildOptions, Engine, Limits};
 
-/// The callees of the child's `doQuit`, which calls through the base receiver, and of its `doStay`, which calls on its
-/// own receiver.
+/// The callees the calls of the child's `doQuit` bind, through the base receiver, and those of its `doStay`, on its own
+/// receiver.
 fn callees(language: &str, files: &[(&str, &str)], path: &str) -> [Vec<String>; 2] {
     reached(language, files, path).map(|reached| {
         reached
@@ -46,6 +46,7 @@ fn reached(language: &str, files: &[(&str, &str)], path: &str) -> [Vec<(String, 
             .expect("the name is defined")
             .reached
             .iter()
+            .filter(|reached| reached.through.is_none())
             .map(|reached| {
                 let symbol = &reached.symbol;
                 (symbol.file.to_owned(), symbol.qualified_name.to_owned())

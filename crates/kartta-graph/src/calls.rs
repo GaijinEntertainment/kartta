@@ -8,7 +8,7 @@ use hashbrown::{HashMap, HashSet};
 use kartta_lang::{Access, DataUses, SymbolKind};
 
 use crate::confidence;
-use crate::dispatch;
+use crate::dispatch::{self, Dispatching};
 use crate::graph::{
     Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Selector, distinct, is_data_kind,
     is_referent, keep_first, listed, narrow,
@@ -84,12 +84,13 @@ pub struct Reached<'g> {
     /// The one-based line of the call, in the caller's file. Where a caller calls a callee from several lines, the
     /// first line among the calls the most confident tier bound.
     pub line: u32,
-    /// In a walk over callers, the method the call binds where it reaches the called method only through it: a method
-    /// of the same name that a parent of the called method's owner declares, an interface, a trait or a base class.
-    /// The call is made on that parent, so it runs whichever implementation the value holds, this one or another
-    /// implementor's. Of several such methods the caller reaches it through, the one its most confident call binds,
-    /// then the one its first such call binds, then the first in path order, as between copies of one interface in two
-    /// files. `None` for a call that binds the called symbol itself, and in a walk over callees.
+    /// The method the call binds where it reaches the called method only through it: a method of the same name that a
+    /// parent of the called method's owner declares, an interface, a trait or a base class. The call is made on that
+    /// parent, so it runs whichever implementation the value holds, this one or another implementor's. Of several such
+    /// methods the caller reaches it through, the one its most confident call binds, then the one its first such call
+    /// binds, then the first in path order, as between copies of one interface in two files. A walk over callees lists
+    /// such a method after the callees the expanded symbol's calls bind. `None` for a call that binds the called symbol
+    /// itself.
     pub through: Option<Definition<'g>>,
 }
 
@@ -454,7 +455,9 @@ impl Graph {
     }
 
     /// The callees of the symbol `name` selects, transitively within `limits`, or `None` when it selects none; a name
-    /// selects as [`Graph::callers`] describes.
+    /// selects as [`Graph::callers`] describes. A call that binds a method goes on to the methods that reach it through
+    /// that method, as [`Graph::callers`] reads them from the other end, each marked with it in
+    /// [`Reached::through`].
     #[must_use]
     pub fn callees<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
         let selector = name.into();
@@ -646,6 +649,7 @@ pub(crate) struct Calls<'g> {
     unbound: Vec<Unbound<'g>>,
     lists_undispatched: bool,
     undispatched: Vec<Undispatched<'g>>,
+    implementations: HashMap<SymbolAt, Vec<(SymbolAt, Dispatching)>, FixedState>,
     callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     called_names: HashSet<Str, FixedState>,
     uncertain: HashMap<Str, Uncertain, FixedState>,
@@ -798,6 +802,7 @@ impl<'g> Calls<'g> {
             unbound: Vec::new(),
             lists_undispatched: false,
             undispatched: Vec::new(),
+            implementations: HashMap::default(),
             callers: HashMap::default(),
             called_names: HashSet::default(),
             uncertain: HashMap::default(),
@@ -1201,7 +1206,51 @@ impl<'g> Calls<'g> {
     }
 
     fn walked_callees(&mut self, body: SymbolAt) -> Cow<'_, [Edge]> {
-        Cow::Owned(self.callees_of(body))
+        let mut edges = self.callees_of(body);
+        let dispatched = self.dispatched_callees(body, &edges);
+        edges.extend(dispatched);
+        Cow::Owned(edges)
+    }
+
+    // constraint: the callers walk reads the same relation from the other end, in dispatched_callers
+    /// The methods `body` reaches only through a method a parent of their owner declares that one of its `direct`
+    /// callees is, each once, at the most confident such call, `body` itself not among them, in path order. A walk
+    /// takes a method `direct` also holds as the callee its own call binds, since it takes that edge first.
+    fn dispatched_callees(&mut self, body: SymbolAt, direct: &[Edge]) -> Vec<Edge> {
+        let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
+        for edge in direct {
+            let parent = edge.far;
+            if self.graph.sym(parent).kind != SymbolKind::Method {
+                continue;
+            }
+            self.find_implementations(parent);
+            let runs = (self.implementations[&parent].iter()).filter(|(method, dispatching)| {
+                *method != body && dispatching.may_run((&self.types, &self.cascade), body, parent)
+            });
+            for &(method, _) in runs {
+                let through = Some(parent);
+                keep_stronger(
+                    &mut strongest,
+                    method,
+                    Edge {
+                        far: method,
+                        through,
+                        ..*edge
+                    },
+                );
+            }
+        }
+        let mut edges: Vec<Edge> = strongest.into_values().collect();
+        self.sort(&mut edges);
+        edges
+    }
+
+    /// Keeps the methods a call bound to `parent` may run in its place, as [`dispatch::implementations`] finds them.
+    fn find_implementations(&mut self, parent: SymbolAt) {
+        let (types, cascade) = (&self.types, &self.cascade);
+        (self.implementations)
+            .entry(parent)
+            .or_insert_with(|| dispatch::implementations(types, cascade, parent));
     }
 
     fn site_count(&mut self, target: SymbolAt) -> usize {

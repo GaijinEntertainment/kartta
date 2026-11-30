@@ -1065,11 +1065,11 @@ impl Server {
                        to, and hops=0 when from and to are one symbol. A match without a chain carries found=false and \
                        a note: no chain within hops, or the node cap stopped the search, and neither shows that the \
                        code holds none; at_hops_bound= counts the callers a longer chain could pass through. A miss \
-                       the cap did not stop counts in callees= the symbols from reaches within hops, and lists the \
-                       first 50 calls among them the graph could not follow as <unresolved/> records, each with a \
-                       miss= as find_callees writes it or a through= naming an interface method no method of the \
-                       graph implements. Only the picked pair is searched: passed_over_from= and passed_over_to= \
-                       count the other symbols each name selects."
+                       the cap did not stop counts in callees= the symbols from reaches within hops, as find_callees \
+                       walks them, and lists the first 50 calls among them the graph could not follow as \
+                       <unresolved/> records, each with a miss= as find_callees writes it or a through= naming an \
+                       interface method no method of the graph implements. Only the picked pair is searched: \
+                       passed_over_from= and passed_over_to= count the other symbols each name selects."
     )]
     async fn find_call_path(
         &self,
@@ -1393,8 +1393,9 @@ impl Server {
                        50 follow as <unresolved/> records, each with the callee as written and a miss=: \
                        external_import, a package outside the tree; not_exported; undefined, a builtin or code outside \
                        the graph; not_admitted, a definition the call cannot bind; ambiguous; or past_bound. A call \
-                       through a function value, an interface or a virtual method binds only where the graph can name \
-                       its target, so a callee missing here can still run."
+                       bound to an interface, trait or base-class method goes on to the methods of its name that \
+                       implement it, each with a through= naming that method. A call through a function value binds \
+                       only where the graph can name its target, so a callee missing here can still run."
     )]
     async fn find_callees(
         &self,
