@@ -151,14 +151,15 @@ The engine in a Rust program, with every language kartta ships:
 cargo add kartta kartta-languages
 ```
 
-The C library, for any other language, is one `kartta-ffi-0.1.0-<target>.tar.gz` per target on the GitHub release,
-holding the static library, `kartta.h` and the wire's description ([`kartta-ffi`](crates/kartta-ffi/README.md)).
+The C library, for any other language, is one `kartta-ffi-<version>-<target>.tar.gz` per target on the GitHub
+release, holding the static library, `kartta.h` and the wire's description
+([`kartta-ffi`](crates/kartta-ffi/README.md)).
 
 The Go module, which links the static library `libkartta_ffi.a` from the GitHub release of the same version, named in
 `CGO_LDFLAGS` ([the package documentation](bindings/go/doc.go)):
 
 ```sh
-go get dev.gaijin.team/go/kartta@v0.1.0
+go get dev.gaijin.team/go/kartta
 ```
 
 The npm package, for Node 24 or later, which installs the addon of its host's target
@@ -170,7 +171,7 @@ npm install @gaijin/kartta
 
 ## Support
 
-0.1.0 is to ship every channel for the same targets, and no artifact for a target outside them
+A release ships every channel for the same targets, and no artifact for a target outside them
 ([ADR 4.46](design-docs/adr/4.46-release-scope.md)):
 
 - macOS on arm64.
@@ -180,7 +181,7 @@ npm install @gaijin/kartta
 
 ## Status
 
-0.1.0 is the first release: one cut of every artifact at one version. Nothing freezes at it, so a later release
+A release is one cut of every artifact at one version. No surface is frozen, so a later release
 may change the MCP server's tools, the C ABI and every crate's API. Each release's notes are on its GitHub release.
 
 ## Documentation
