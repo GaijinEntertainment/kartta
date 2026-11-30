@@ -83,8 +83,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, BlockComment, Conventions, DocComments, Language, OwnMembers, ParentSpelling,
-    RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SymbolKind, TypeUses,
+    BareReceivers, BlockComment, Conventions, DocComments, Language, NamedMemberCalls, OwnMembers,
+    ParentSpelling, RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SymbolKind,
+    TypeUses,
 };
 
 use crate::resolve::Autoload;
@@ -121,6 +122,7 @@ const CONVENTIONS: Conventions = {
     conventions.unrecorded_data = &[SymbolKind::Field, SymbolKind::Constant];
     conventions.bare_receivers = BareReceivers::Classes(&["parent", "self", "static"]);
     conventions.base_receivers = &["parent"];
+    conventions.named_member_calls = NamedMemberCalls::OnClasses;
     conventions.constructor = Some(walk::CONSTRUCTOR);
     conventions.parent_spelling = ParentSpelling::FromRoot;
     conventions.receiver_members = ReceiverMembers::Inherited;

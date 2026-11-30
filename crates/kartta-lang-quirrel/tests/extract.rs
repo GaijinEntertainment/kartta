@@ -6,9 +6,9 @@
 )]
 
 use kartta_lang::{
-    Access, Conventions, Exports, FILE_SCOPE, IncludedRuntimeMembers, Language, OwnMembers,
-    RawExtraction, Receiver, ReceiverMembers, Symbol, SymbolId, SymbolKind, UnlistedReceivers,
-    UntypedOwners,
+    Access, Conventions, Exports, FILE_SCOPE, IncludedRuntimeMembers, Language, NamedMemberCalls,
+    OwnMembers, RawExtraction, Receiver, ReceiverMembers, Symbol, SymbolId, SymbolKind,
+    UnlistedReceivers, UntypedOwners,
 };
 use kartta_lang_quirrel::Quirrel;
 
@@ -126,6 +126,7 @@ fn a_bare_call_in_a_member_reaches_the_class_first() {
     expected.included_runtime_members = IncludedRuntimeMembers::SpelledOrOwn;
     expected.untyped_owners = UntypedOwners::Tables;
     expected.base_receivers = &["base"];
+    expected.named_member_calls = NamedMemberCalls::OnClasses;
     expected.receiver_members = ReceiverMembers::InheritedUpToFields;
     expected.own_type_receivers = Some(&["this"]);
     expected.unlisted_receivers = UnlistedReceivers::OwnMemberFieldsAsGuess;

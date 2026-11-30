@@ -91,8 +91,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BlockComment, Conventions, DocComments, Exports, IncludedRuntimeMembers, Language, OwnMembers,
-    RawExtraction, ReceiverMembers, Repository, Resolver, UnlistedReceivers, UntypedOwners,
+    BlockComment, Conventions, DocComments, Exports, IncludedRuntimeMembers, Language,
+    NamedMemberCalls, OwnMembers, RawExtraction, ReceiverMembers, Repository, Resolver,
+    UnlistedReceivers, UntypedOwners,
 };
 
 use crate::resolve::QuirrelResolver;
@@ -125,6 +126,7 @@ const CONVENTIONS: Conventions = {
     conventions.included_runtime_members = IncludedRuntimeMembers::SpelledOrOwn;
     conventions.untyped_owners = UntypedOwners::Tables;
     conventions.base_receivers = &["base"];
+    conventions.named_member_calls = NamedMemberCalls::OnClasses;
     conventions.receiver_members = ReceiverMembers::InheritedUpToFields;
     conventions.own_type_receivers = Some(&["this"]);
     conventions.unlisted_receivers = UnlistedReceivers::OwnMemberFieldsAsGuess;

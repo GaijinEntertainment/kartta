@@ -1398,8 +1398,9 @@ impl Server {
                        external_import, a package outside the tree; not_exported; undefined, a builtin or code outside \
                        the graph; not_admitted, a definition the call cannot bind; ambiguous; or past_bound. A call \
                        bound to an interface, trait or base-class method goes on to the methods of its name that \
-                       implement it, each with a through= naming that method. A call through a function value binds \
-                       only where the graph can name its target, so a callee missing here can still run."
+                       implement it, each with a through= naming that method, unless the call names the member that \
+                       runs, as parent::f() and Base::f() do. A call through a function value binds only where the \
+                       graph can name its target, so a callee missing here can still run."
     )]
     async fn find_callees(
         &self,

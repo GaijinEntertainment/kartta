@@ -1,9 +1,9 @@
 use std::cell::LazyCell;
 
-use kartta_lang::{Implements, SameMethod, SymbolKind};
+use kartta_lang::{Implements, NamedMemberCalls, SameMethod, SymbolKind};
 
 use crate::implementations::Types;
-use crate::resolve::Cascade;
+use crate::resolve::{Call, Cascade};
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
 
@@ -53,6 +53,48 @@ impl Dispatching {
             .peekable();
         fixed.peek().is_none() || fixed.any(|classes| classes.contains(owner))
     }
+}
+
+/// Whether `call`, bound to `method`, names the member that runs, as [`NamedMemberCalls`] reads its spelling, so that
+/// no method standing for `method` runs in its place. A class the receiver names is the class of `method` or one below
+/// it, as the parents read for implementors reach it: a receiver that only spells some class's name is a value. An
+/// interface's method holds no body to run, so a call bound to one names nothing: a PHP facade's static call binds the
+/// interface the facade forwards to.
+pub(crate) fn names_the_member(
+    (types, cascade): (&Types<'_>, &Cascade<'_>),
+    call: &Call,
+    method: SymbolAt,
+) -> bool {
+    let graph = cascade.graph;
+    let conventions = &cascade.conventions;
+    let strings = &graph.strings;
+    let through_a_base = (call.receiver).is_some_and(|receiver| {
+        conventions
+            .base_receivers
+            .contains(&strings.resolve(receiver))
+    });
+    let qualified = matches!(conventions.named_member_calls, NamedMemberCalls::Qualified)
+        && (conventions.scope_separator)
+            .is_some_and(|separator| strings.resolve(call.callee).contains(separator));
+    let on_a_class = (call.receiver)
+        .filter(|_| matches!(conventions.named_member_calls, NamedMemberCalls::OnClasses));
+    if !(through_a_base || qualified || on_a_class.is_some())
+        || graph.sym(method).kind != SymbolKind::Method
+    {
+        return false;
+    }
+    let Some(class) = cascade.class_of(method) else {
+        return through_a_base || qualified;
+    };
+    graph.sym(class).kind != SymbolKind::Interface
+        && (through_a_base
+            || qualified
+            || on_a_class.is_some_and(|receiver| {
+                cascade.named(receiver).iter().any(|&at| {
+                    matches!(graph.sym(at).kind, SymbolKind::Class | SymbolKind::Struct)
+                        && (at == class || types.ancestors(at, at.file).contains(&class))
+                })
+            }))
 }
 
 /// The methods of `method`'s name that a call may bind and still run `method`: those a type its owner implements,

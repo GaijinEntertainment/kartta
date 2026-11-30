@@ -219,8 +219,8 @@ mod walk;
 use kartta_lang::tree::parse;
 use kartta_lang::{
     CallsOnValues, Conventions, DocComments, Implements, IncludeReach, InheritedMembers, Language,
-    OwnMembers, RawExtraction, Repository, Resolver, SameMethod, TypeUses, UntypedMembers,
-    ValueUses,
+    NamedMemberCalls, OwnMembers, RawExtraction, Repository, Resolver, SameMethod, TypeUses,
+    UntypedMembers, ValueUses,
 };
 
 const EXTENSIONS: [&str; 10] = [
@@ -258,6 +258,7 @@ const CONVENTIONS: Conventions = {
     conventions.untyped_members = UntypedMembers::IncludedField;
     conventions.type_uses = TypeUses::Nowhere;
     conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
+    conventions.named_member_calls = NamedMemberCalls::Qualified;
     conventions.includers =
         Some("the files whose #include names this file, and none through a #include of a macro");
     conventions
