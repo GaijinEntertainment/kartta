@@ -24,8 +24,8 @@ use self::declarator::{
     split_return_type, unterminated,
 };
 use self::name::{
-    call_target, class_symbol, head_scope, include_spec, is_simple_identifier, specializes,
-    template_parameters, type_base_name,
+    call_target, class_symbol, head_scope, include_spec, is_simple_identifier, sanitize_name,
+    specializes, template_parameters, type_base_name,
 };
 use self::sites::{Locals, body_start};
 use crate::repair::is_macro_name;
@@ -168,6 +168,7 @@ impl<'s, 't> Replayer<'s, 't> {
                     self.push_data(node);
                 }
             }
+            "compound_statement" => self.open_block_after_call(node),
             "class_specifier" | "struct_specifier" | "union_specifier" => self.open_class(node),
             "enum_specifier" if node.child_by_field_name("body").is_some() => {
                 self.define_enum(node);
@@ -274,6 +275,13 @@ impl<'s, 't> Replayer<'s, 't> {
 
     fn define_function(&mut self, node: Node<'_>, misread_body: Option<Node<'_>>) {
         let Some(mut symbol) = self.callable_symbol(node) else {
+            if misread_body.is_none()
+                && self.functions.is_empty()
+                && let Some(body) = node.child_by_field_name("body")
+                && is_macro_head(node, body, self.source)
+            {
+                self.open_macro_body(node, body);
+            }
             return;
         };
         let (end, body) = match misread_body {
@@ -301,6 +309,35 @@ impl<'s, 't> Replayer<'s, 't> {
         }
         self.record_callable(id, key, CallableRole::Definition);
         self.functions.push(FunctionScope { end, id, body });
+    }
+
+    /// Opens `body`, which `head`, a function-like macro's call, heads, `TEST(Suite, Case) {`, as a label named by that
+    /// call: no call binds it, and it runs with none, as a test harness or a table the macro fills calls it.
+    fn open_macro_body(&mut self, head: Node<'_>, body: Node<'_>) {
+        let Some(written) = signature(head, self.source) else {
+            return;
+        };
+        let mut symbol = exported_symbol(sanitize_name(&written), SymbolKind::Function, head);
+        self.attribute_to_class(&mut symbol);
+        symbol.end_line = line(body.end_position().row);
+        symbol.signature = Some(written);
+        symbol.flags = self.base_flags().with_label(true).with_entry(true);
+        let id = self.push_symbol(symbol);
+        self.functions.push(FunctionScope {
+            end: body.end_byte(),
+            id,
+            body: body.start_byte(),
+        });
+    }
+
+    fn open_block_after_call(&mut self, block: Node<'_>) {
+        let at_file_or_namespace_scope = self
+            .ancestors
+            .last()
+            .is_some_and(|parent| matches!(parent.kind(), "translation_unit" | "declaration_list"));
+        if at_file_or_namespace_scope && let Some(head) = macro_call_before(block, self.source) {
+            self.open_macro_body(head, block);
+        }
     }
 
     fn declare_pure_virtual(&mut self, node: Node<'_>) {
@@ -800,6 +837,89 @@ fn misread_definition_body<'t>(declaration: Node<'t>, source: &[u8]) -> Option<N
     (names_a_function && opens_initializers && next.kind() == "compound_statement").then_some(next)
 }
 
+/// Whether the definition `node` is a function-like macro's call and the body after it, `TEST(Suite, Case) {}`: a name
+/// spelled as a macro with nothing before it, arguments that close nothing, and nothing but comments before the
+/// `body`, after a whole item.
+fn is_macro_head(node: Node<'_>, body: Node<'_>, source: &[u8]) -> bool {
+    let Some(declarator) = node
+        .child_by_field_name("declarator")
+        .filter(|declarator| declarator.kind() == "function_declarator")
+    else {
+        return false;
+    };
+    let spelled_as_a_macro = declarator
+        .child_by_field_name("declarator")
+        .is_some_and(|name| {
+            name.kind() == "identifier" && is_macro_name(&source[name.byte_range()])
+        });
+    let mut next = declarator.next_sibling();
+    while let Some(comment) = next.filter(|node| node.kind() == "comment") {
+        next = comment.next_sibling();
+    }
+    declarator.start_byte() == node.start_byte()
+        && spelled_as_a_macro
+        && closes_nothing(declarator)
+        && next == Some(body)
+        && follows_a_whole_item(node, source)
+}
+
+/// Whether `head` holds no `;` or `{` of its own, a literal's aside, which end a macro's call that the parser joins
+/// to the declarations after it.
+fn closes_nothing(head: Node<'_>) -> bool {
+    let mut cursor = head.walk();
+    loop {
+        let node = cursor.node();
+        if matches!(node.kind(), ";" | "{") && !node.is_missing() {
+            return false;
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return true;
+            }
+        }
+    }
+}
+
+/// Whether `head` stands after a whole item: a macro's call after a declaration or a statement that no `;` or `}`
+/// closes, `void f() REQUIRES(mu)` `{`, annotates that declaration, whose body the parser reads apart.
+fn follows_a_whole_item(head: Node<'_>, source: &[u8]) -> bool {
+    let mut previous = head.prev_sibling();
+    while let Some(extra) = previous.filter(Node::is_extra) {
+        previous = extra.prev_sibling();
+    }
+    previous.is_none_or(|item| {
+        !matches!(
+            item.kind(),
+            "declaration"
+                | "field_declaration"
+                | "template_declaration"
+                | "function_definition"
+                | "expression_statement"
+        ) || matches!(source[..item.end_byte()].last(), Some(b';' | b'}'))
+    })
+}
+
+/// The call of a function-like macro the parser closes as a statement of its own right before `block`, where an
+/// argument it cannot read as a parameter, `TEST_CASE("x") {`, keeps it from heading a definition.
+fn macro_call_before<'t>(block: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    let head = block.prev_sibling()?;
+    let calls_a_macro = head
+        .named_child(0)
+        .filter(|call| call.kind() == "call_expression")
+        .and_then(|call| call.child_by_field_name("function"))
+        .is_some_and(|name| {
+            name.kind() == "identifier" && is_macro_name(&source[name.byte_range()])
+        });
+    (head.kind() == "expression_statement"
+        && calls_a_macro
+        && closes_nothing(head)
+        && follows_a_whole_item(head, source))
+    .then_some(head)
+}
+
 fn exported_symbol(name: String, kind: SymbolKind, node: Node<'_>) -> Symbol {
     let mut symbol = Symbol::new(
         name,
@@ -988,6 +1108,7 @@ int defined_and_declared(int x) { return x; }
                 "Factory::make",
                 "helper",
                 "Color",
+                "TEST(MySuite, DoesThing)",
             ]
         );
         assert_eq!(symbol(&raw, "Base").kind, SymbolKind::Class);
@@ -3651,7 +3772,7 @@ static int free_helper() { return 2; }
 
     #[test]
     fn a_call_before_the_first_symbol_is_a_call_from_file_scope() {
-        let raw = extract(b"TEST(Suite, Case) { helper(); }\nvoid run() { go(); }\n");
+        let raw = extract(b"helper();\nvoid run() { go(); }\n");
         let file_scope: Vec<&str> = (raw.calls.iter())
             .filter(|call| call.site_of == FILE_SCOPE)
             .map(|call| call.callee.as_str())
@@ -3659,6 +3780,151 @@ static int free_helper() { return 2; }
 
         assert_eq!(callees(&raw), ["helper", "go"]);
         assert_eq!(file_scope, ["helper"]);
+    }
+
+    fn makers(raw: &RawExtraction) -> Vec<(&str, &str)> {
+        (raw.calls.iter())
+            .map(|call| {
+                let maker = raw.symbols.get(call.site_of.0 as usize);
+                (
+                    maker.map_or("", |maker| maker.qualified_name.as_str()),
+                    call.callee.as_str(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_body_a_macro_call_heads_is_a_label_that_makes_its_calls() {
+        let raw = extract(
+            b"SYSCALL_DEFINE1(read, int, fd)\n{\n\treturn ksys_read(fd);\n}\n\
+              TEST_CASE(\"x\") // a comment\n{\n\thelper();\n}\n\
+              namespace n {\nTEST(Suite, Case) /* a comment */ { other(); }\n}\n\
+              class K {\n  CALLBACK(K, run) { this->go(); }\n};\n",
+        );
+
+        assert_eq!(
+            spans(&raw),
+            [
+                ("SYSCALL_DEFINE1(read, int, fd)", 1, 4),
+                ("TEST_CASE(\"x\")", 5, 8),
+                ("n::TEST(Suite, Case)", 10, 10),
+                ("K", 12, 14),
+                ("K::CALLBACK(K, run)", 13, 13)
+            ]
+        );
+        let mut labels = raw.symbols.iter().filter(|symbol| symbol.name != "K");
+        assert!(labels.all(|label| label.flags.is_label() && label.flags.is_entry()));
+        assert_eq!(symbol(&raw, "TEST(Suite, Case)").kind, SymbolKind::Function);
+        assert_eq!(symbol(&raw, "CALLBACK(K, run)").kind, SymbolKind::Method);
+        assert_eq!(
+            makers(&raw),
+            [
+                ("SYSCALL_DEFINE1(read, int, fd)", "ksys_read"),
+                ("", "TEST_CASE"),
+                ("TEST_CASE(\"x\")", "helper"),
+                ("n::TEST(Suite, Case)", "other"),
+                ("K::CALLBACK(K, run)", "go")
+            ]
+        );
+        assert_eq!(raw.calls[4].receiver.as_deref(), Some("K"));
+    }
+
+    #[test]
+    fn a_label_s_body_reads_values_and_declares_locals_as_a_function_s_does() {
+        let raw =
+            extract(b"int limit;\nTEST(Suite, Case) {\n  Widget w = make(limit);\n  w.run();\n}\n");
+
+        assert_eq!(names(&raw), ["limit", "TEST(Suite, Case)"]);
+        let reads: Vec<(&str, &str, u32)> = (raw.uses.iter())
+            .map(|read| {
+                (
+                    raw.symbols[read.site_of.0 as usize].name.as_str(),
+                    read.name.as_str(),
+                    read.line,
+                )
+            })
+            .collect();
+        assert_eq!(reads, [("TEST(Suite, Case)", "limit", 3)]);
+        assert_eq!(raw.calls[1].receiver.as_deref(), Some("Widget"));
+    }
+
+    #[test]
+    fn a_macro_call_inside_a_body_heads_no_label() {
+        let raw = extract(
+            b"void f() {\n  list_for_each(x) { g(); }\n  FOR_EACH(y, z) { h(); }\n  EACH(\"x\") { k(); }\n}\n",
+        );
+
+        assert_eq!(names(&raw), ["f"]);
+        assert_eq!(
+            makers(&raw),
+            [("f", "g"), ("f", "h"), ("f", "EACH"), ("f", "k")]
+        );
+    }
+
+    #[test]
+    fn a_call_the_parser_cannot_read_as_parameters_still_heads_a_label() {
+        let raw = extract(
+            b"SYSCALL_DEFINE2(32_truncate, const char __user *, path, unsigned long, a2)\n{\n\tgo();\n}\n",
+        );
+
+        assert_eq!(
+            makers(&raw),
+            [
+                ("", "SYSCALL_DEFINE2"),
+                (
+                    "SYSCALL_DEFINE2(32_truncate, const char __user *, path, unsigned long, a2)",
+                    "go"
+                )
+            ]
+        );
+    }
+
+    #[test]
+    fn a_delimiter_in_a_literal_argument_still_heads_a_label() {
+        let raw = extract(b"TEST_CASE(\"a; b {c}\")\n{\n\tgo();\n}\nCASE(';')\n{\n\tgo();\n}\n");
+
+        assert_eq!(names(&raw), ["TEST_CASE(\"a; b {c}\")", "CASE(';')"]);
+    }
+
+    #[test]
+    fn a_macro_call_first_in_a_conditional_heads_a_label() {
+        let raw = extract(
+            b"#ifdef HAS_X\nTEST(Suite, Case)\n{\n\tgo();\n}\n#endif\n\
+              #if HAS_Y\nTEST(Suite, Other)\n{\n}\n#endif\n",
+        );
+
+        assert_eq!(names(&raw), ["TEST(Suite, Case)", "TEST(Suite, Other)"]);
+    }
+
+    #[test]
+    fn a_call_that_is_no_macro_s_heads_no_label() {
+        for source in [
+            &b"main() { go(); }\n"[..],
+            b"static DEFINE_PER_CPU(int, cpu_state) = { 0 };\n",
+            b"static inline void __noreturn BUG(void)\n{\n\tunreachable();\n}\n",
+            b"MODULE_PARAM(major, int, 0);\nstatic void later(void)\n{\n\tgo();\n}\n",
+            b"ACQUIRE(lock) : buf(make())\n{\n\tgo();\n}\n",
+            b"static int seed(int x)\n\tMUST_HOLD(m)\n{\n\tgo();\n}\n",
+            b"static void create(struct sched *s)\n\
+              \tLOCK_FUNCTION(s->start)\n\tLOCK_FUNCTION(s->done)\n{\n\tgo();\n}\n",
+            b"static int seed(int x)\n\tMUST_HOLD(\"m\")\n{\n\tgo();\n}\n",
+            b"static int run(int (*cb)(struct device *), struct device *dev)\n\
+              \t__releases(&dev->lock) __acquires(&dev->lock)\n{\n\tgo();\n}\n",
+            b"int a;\nTEST_CASE(\"x\");\n{\n\tgo();\n}\n",
+            b"int a;\ngo_on(\"x\")\n{\n\tgo();\n}\n",
+            b"ALIGNED_STRUCT(16) Vec4\n{\n\tfloat f[4];\n};\n",
+            b"TRACK(*) void track_es(const Event &, int x)\n{\n\tgo();\n}\n",
+            b"DECL_ALIGN16(static float, lanes[4]) = {\n\t1.f, 2.f,\n};\n",
+        ] {
+            let raw = extract(source);
+
+            assert!(
+                raw.symbols.iter().all(|symbol| !symbol.flags.is_label()),
+                "{:?}",
+                spans(&raw)
+            );
+        }
     }
 
     #[test]

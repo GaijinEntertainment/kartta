@@ -17,8 +17,11 @@ namespace's value's, for the graph to bind through the class of a field it finds
 the empty receiver, because a value's name names no type. A bare call of a name a local, a parameter or a capture of
 the body declares calls through the value it holds, a function pointer or a callable, and is not recorded. Callables
 carry an identity of scope, parameter types and member qualifiers wherever the walk can establish one without guessing,
-so a declaration and its definition meet in the graph and two overloads stay apart. Function-like macros, a test
-harness's `TEST(...)` blocks and trailing annotation macros included, are never mistaken for definitions; a
+so a declaration and its definition meet in the graph and two overloads stay apart. Function-like macros, trailing
+annotation macros included, are never mistaken for definitions of their names: a body a macro's call heads outside
+every function, a test harness's `TEST(Suite, Case) {` or `SYSCALL_DEFINE3(read, ...) {`, is a label named by the call
+as written, which makes the calls and the reads of its body at their lines, which no call binds and which runs as an
+entry point; a
 declaration's signature keeps the macros after its parameters, and a definition keeps the body the parser reads apart
 from it after such a macro. A class specialization keeps its head as its signature, `template <> struct Box<bool>`,
 which tells it from its primary template. A field of a class type, or a reference or pointer to one, keeps that class,
