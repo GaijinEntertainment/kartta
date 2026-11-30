@@ -1,6 +1,9 @@
+use std::hash::BuildHasher;
+
 use foldhash::fast::FixedState;
 use hashbrown::HashMap;
 use kartta_lang::{CallableRole, DataUses, Exports, SymbolKind, TypeUses};
+use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 
 use crate::calls::Calls;
 use crate::confidence;
@@ -99,7 +102,9 @@ impl Graph {
     /// where the language records no use, or a caller outside the repository reaches it unseen.
     ///
     /// Every call and use that spells the name of a judged definition is resolved, so a query over a whole graph costs
-    /// what resolving the graph's calls and uses costs, and `limit` bounds the answer, not the work.
+    /// what resolving the graph's calls and uses costs, and `limit` bounds the answer, not the work. The names are
+    /// judged in parallel on the rayon pool the query is called on, each thread resolving the calls and uses of its own
+    /// share of them.
     #[must_use]
     pub fn dead_code(
         &self,
@@ -107,23 +112,6 @@ impl Graph {
         path_prefix: Option<&str>,
         limit: usize,
     ) -> DeadCode<'_> {
-        let mut judge = Judge {
-            graph: self,
-            calls: Calls::new(self),
-            types: Types::new(self),
-            kinds,
-            answer: DeadCode {
-                found: Vec::new(),
-                total: 0,
-                live: 0,
-                exported: (self.conventions.exports == Exports::Recorded).then_some(0),
-                excluded: Excluded::default(),
-            },
-            alternatives: HashMap::default(),
-            interface_owners: HashMap::default(),
-            interface_methods: None,
-            dispatching: HashMap::default(),
-        };
         let mut slots: Vec<u32> = self
             .file_slots()
             .filter(|&slot| {
@@ -135,12 +123,63 @@ impl Graph {
             })
             .collect();
         slots.sort_unstable_by_key(|&slot| self.path_rank(slot));
-        for slot in slots {
-            for index in 0..narrow(self.file(slot).symbols.len()) {
-                judge.judge(SymbolAt { file: slot, index }, limit);
-            }
+        let threads = u64::try_from(rayon::current_num_threads()).unwrap_or(1);
+        let state = FixedState::default();
+        let shares: Vec<Share<'_>> = (0..threads)
+            .into_par_iter()
+            .map(|share| {
+                let mut judge = Judge::new(self, kinds);
+                let symbols = slots.iter().flat_map(|&file| {
+                    (0..narrow(self.file(file).symbols.len()))
+                        .map(move |index| SymbolAt { file, index })
+                });
+                for at in symbols.filter(|&at| state.hash_one(self.sym(at).name) % threads == share)
+                {
+                    judge.judge(at, limit);
+                }
+                judge.share
+            })
+            .collect();
+        self.merge(shares, limit)
+    }
+
+    // constraint: each share of the names lists its dead in path order, so the first `limit` of them all, in path
+    // order and the order each file lists them, are the first `limit` of the shares' lists merged
+    fn merge<'g>(&'g self, shares: Vec<Share<'g>>, limit: usize) -> DeadCode<'g> {
+        let mut found = Vec::new();
+        let mut answer = DeadCode {
+            found: Vec::new(),
+            total: 0,
+            live: 0,
+            exported: (self.conventions.exports == Exports::Recorded).then_some(0),
+            excluded: Excluded::default(),
+        };
+        for share in shares {
+            found.extend(share.found);
+            answer.total += share.total;
+            answer.live += share.live;
+            answer.exported = answer.exported.map(|held| held + share.exported);
+            answer.excluded.add(share.excluded);
         }
-        judge.answer
+        found.sort_unstable_by_key(|&(at, _)| (self.path_rank(at.file), at.index));
+        answer.found = (found.into_iter().take(limit))
+            .map(|(_, dead)| dead)
+            .collect();
+        answer
+    }
+}
+
+impl Excluded {
+    const fn add(&mut self, other: Self) {
+        self.kind += other.kind;
+        self.test += other.test;
+        self.generated += other.generated;
+        self.entry += other.entry;
+        self.vendored += other.vendored;
+        self.unobservable += other.unobservable;
+        self.uncertain += other.uncertain;
+        self.dispatched += other.dispatched;
+        self.reflected += other.reflected;
     }
 }
 
@@ -149,11 +188,22 @@ struct Judge<'g, 'k> {
     calls: Calls<'g>,
     types: Types<'g>,
     kinds: &'k [SymbolKind],
-    answer: DeadCode<'g>,
+    share: Share<'g>,
     alternatives: HashMap<Str, Alternatives, FixedState>,
     interface_owners: HashMap<Str, bool, FixedState>,
     interface_methods: Option<HashMap<Str, usize, FixedState>>,
     dispatching: HashMap<(Str, Str), bool, FixedState>,
+}
+
+// constraint: what one thread's share of the names counts, with its dead definitions where each was found, so the
+// shares merge into one answer in path order
+#[derive(Default)]
+struct Share<'g> {
+    found: Vec<(SymbolAt, Dead<'g>)>,
+    total: usize,
+    live: usize,
+    exported: usize,
+    excluded: Excluded,
 }
 
 // constraint: the definitions of one name that a call or a use reaches, under how far the tier that bound it holds
@@ -200,7 +250,21 @@ fn is_own(graph: &Graph, at: SymbolAt, far: SymbolAt) -> bool {
                 .is_some_and(|owner| owner == symbol.name || owner == symbol.qualified_name))
 }
 
-impl Judge<'_, '_> {
+impl<'g, 'k> Judge<'g, 'k> {
+    fn new(graph: &'g Graph, kinds: &'k [SymbolKind]) -> Self {
+        Self {
+            graph,
+            calls: Calls::new(graph),
+            types: Types::new(graph),
+            kinds,
+            share: Share::default(),
+            alternatives: HashMap::default(),
+            interface_owners: HashMap::default(),
+            interface_methods: None,
+            dispatching: HashMap::default(),
+        }
+    }
+
     fn judge(&mut self, at: SymbolAt, limit: usize) {
         if self.calls.cascade.canonical(at) != at {
             return;
@@ -208,7 +272,7 @@ impl Judge<'_, '_> {
         let symbol = *self.graph.sym(at);
         let flags = self.graph.flags(at);
         let observable = self.is_observable(at);
-        let excluded = &mut self.answer.excluded;
+        let excluded = &mut self.share.excluded;
         let reason = if !self.kinds.is_empty() && !self.kinds.contains(&symbol.kind) {
             Some(&mut excluded.kind)
         } else if flags.is_test() {
@@ -229,30 +293,29 @@ impl Judge<'_, '_> {
             return;
         }
         if self.is_reached(at) {
-            self.answer.live += 1;
+            self.share.live += 1;
             return;
         }
         if flags.is_reflected() {
-            self.answer.excluded.reflected += 1;
+            self.share.excluded.reflected += 1;
             return;
         }
         if self.calls.is_called_uncertainly(at) || self.calls.is_used_uncertainly(at) {
-            self.answer.excluded.uncertain += 1;
+            self.share.excluded.uncertain += 1;
             return;
         }
         if symbol.kind == SymbolKind::Method && self.may_be_dispatched(at) {
-            self.answer.excluded.dispatched += 1;
+            self.share.excluded.dispatched += 1;
             return;
         }
-        self.answer.total += 1;
-        if let Some(exported) = &mut self.answer.exported {
-            *exported += usize::from(symbol.exported());
-        }
-        if self.answer.found.len() < limit {
-            self.answer.found.push(Dead {
+        self.share.total += 1;
+        self.share.exported += usize::from(symbol.exported());
+        if self.share.found.len() < limit {
+            let dead = Dead {
                 definition: self.graph.definition_at(at),
                 spelled: self.graph.is_spelled(symbol.name),
-            });
+            };
+            self.share.found.push((at, dead));
         }
     }
 

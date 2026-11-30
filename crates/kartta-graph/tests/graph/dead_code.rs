@@ -120,6 +120,36 @@ fn the_dead_a_language_exports_are_counted_past_the_limit_and_not_where_it_recor
 }
 
 #[test]
+fn names_judged_on_several_threads_list_their_dead_in_path_order_up_to_the_limit() {
+    let functions = |names: [&str; 4]| {
+        (1..)
+            .zip(names)
+            .map(|(line, name)| function(name, line))
+            .collect()
+    };
+    let graph = graph(&[
+        file("src/c.c", functions(["c1", "c2", "c3", "c4"]), Vec::new()),
+        file("src/a.c", functions(["a1", "a2", "a3", "a4"]), Vec::new()),
+        file(
+            "src/b.c",
+            functions(["b1", "b2", "b3", "b4"]),
+            vec![call(0, "a2", 1)],
+        ),
+    ]);
+    let on_threads = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build();
+        pool.expect("a pool of a few threads starts")
+            .install(|| graph.dead_code(&[], None, 6))
+    };
+
+    let (one, several) = (on_threads(1), on_threads(4));
+
+    assert_eq!(names(&several), ["a1", "a3", "a4", "b1", "b2", "b3"]);
+    assert_eq!((several.total, several.live), (11, 1));
+    assert_eq!(several, one);
+}
+
+#[test]
 fn recursion_alone_keeps_nothing_alive() {
     let graph = graph(&[file(
         "src/walk.c",
