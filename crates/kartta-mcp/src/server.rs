@@ -930,7 +930,8 @@ impl Server {
     #[tool(
         annotations(read_only_hint = true),
         description = "List the types that implement or extend a named interface, base class or trait, transitively, \
-                       nearest first, depth= marking one reached through others, at most 500 listed. Use it when a \
+                       nearest first, depth= marking one reached through others, at most 500 listed, fewer where \
+                       their records would pass 40,000 bytes. Use it when a \
                        contract changes and you need everything bound to it, or to find the real targets of a \
                        dynamically dispatched call. A Go type that implements an interface by its methods alone is \
                        listed by=\"method_set\". The answer says what it cannot list: a type that holds a Go method \

@@ -6,6 +6,7 @@ use kartta::{
     Source, SymbolKind,
 };
 
+use super::calls::{DIRECT_RECORD_BYTES, records_shown};
 use super::{
     Asked, CallersAsk, Graphless, LIMIT_CUT, Unmatched, candidate, candidates_cut,
     empty_languages_note, fixed_cut, flat, kind, lines, named, noted, one_edit, push_cut_end, role,
@@ -271,13 +272,28 @@ pub(crate) fn implementations(
     let count: usize = found.iter().map(|(_, found)| found.found.len()).sum();
     let total: usize = found.iter().map(|(_, found)| found.total).sum();
     let passed_over: usize = found.iter().map(|(_, found)| found.passed_over).sum();
+    let lists = found.iter().map(|(family, found)| {
+        found.found.iter().map(move |implementor| {
+            let symbol = &implementor.symbol;
+            named("type", symbol)
+                .attr("lang", *family)
+                .attr("loc", span(symbol))
+                .optional(
+                    "depth",
+                    (implementor.depth > 1).then_some(implementor.depth),
+                )
+                .optional("by", implementor.by_method_set.then_some("method_set"))
+                .close()
+        })
+    });
+    let (listed, types) = sized_types(lists, total);
     let element = Element::new("implementations")
         .attr("of", ask.selector.name)
         .optional("read_as", ask.read_as)
         .optional("languages", languages)
         .attr("total", total)
-        .optional("shown", (total > count).then_some(count))
-        .flag("truncated", total > count)
+        .optional("shown", (total > listed).then_some(listed))
+        .flag("truncated", total > listed)
         .count("passed_over", passed_over);
     if found.is_empty() {
         return unresolved(element, languages, ask.asked(), unmatched);
@@ -323,22 +339,36 @@ pub(crate) fn implementations(
         return noted(element, &text, selection);
     }
     let note = unnamed.map(|(_, unnamed)| Element::new("note").inline(&unnamed));
-    let types = found.iter().flat_map(|(family, found)| {
-        found.found.iter().map(move |implementor| {
-            let symbol = &implementor.symbol;
-            named("type", symbol)
-                .attr("lang", *family)
-                .attr("loc", span(symbol))
-                .optional(
-                    "depth",
-                    (implementor.depth > 1).then_some(implementor.depth),
-                )
-                .optional("by", implementor.by_method_set.then_some("method_set"))
-                .close()
-        })
-    });
-    let cut = (total > count).then(|| fixed_cut("this list", None));
-    element.children(note.into_iter().chain(selection).chain(types).chain(cut))
+    element.children(note.into_iter().chain(selection).chain(types))
+}
+
+/// The `<type/>` records of `lists`, one list per graph, each cut to its first records, the same number for each, so
+/// that they fill at most [`DIRECT_RECORD_BYTES`], then the line that ends a list cut short of `total`, by the answer's
+/// size or by the fixed cap; and how many records they list.
+fn sized_types(
+    lists: impl Iterator<Item = impl Iterator<Item = String>>,
+    total: usize,
+) -> (usize, Vec<String>) {
+    let lists: Vec<Vec<String>> = lists.map(Iterator::collect).collect();
+    let shown = records_shown(
+        (lists.iter()).map(|list| list.iter().map(String::len)),
+        DIRECT_RECORD_BYTES,
+    );
+    let sized = lists.iter().any(|list| list.len() > shown);
+    let mut types: Vec<String> = (lists.into_iter())
+        .flat_map(|list| list.into_iter().take(shown))
+        .collect();
+    let listed = types.len();
+    if sized {
+        types.push(
+            "the answer's size cut this list - no parameter or call lists the rest, and find_implementations of a \
+             listed type lists the types that implement it"
+                .to_owned(),
+        );
+    } else if total > listed {
+        types.push(fixed_cut("this list", None));
+    }
+    (listed, types)
 }
 
 /// The types the answer cannot list, where a root's language lets a type implement it without naming it, and whether a
@@ -388,15 +418,23 @@ pub(crate) fn implementations_outside(
     ask: &CallersAsk<'_>,
     found: &[(&str, OutsideImplementations<'_>)],
 ) -> String {
-    let count: usize = found.iter().map(|(_, found)| found.found.len()).sum();
     let total: usize = found.iter().map(|(_, found)| found.total).sum();
     let namesakes: usize = found.iter().map(|(_, found)| found.namesakes).sum();
+    let lists = found.iter().map(|(family, found)| {
+        found.found.iter().map(move |symbol| {
+            named("type", symbol)
+                .attr("lang", *family)
+                .attr("loc", span(symbol))
+                .close()
+        })
+    });
+    let (listed, types) = sized_types(lists, total);
     let element = Element::new("implementations")
         .attr("of", ask.selector.name)
         .optional("languages", ask.languages)
         .attr("total", total)
-        .optional("shown", (total > count).then_some(count))
-        .flag("truncated", total > count)
+        .optional("shown", (total > listed).then_some(listed))
+        .flag("truncated", total > listed)
         .flag("outside_graph", true)
         .count("namesakes", namesakes);
     let mut note = "no indexed type answers to this name - these types name it as a parent, and find_implementations \
@@ -409,16 +447,7 @@ pub(crate) fn implementations_outside(
              follow, as a C++ namespace alias",
         );
     }
-    let types = found.iter().flat_map(|(family, found)| {
-        found.found.iter().map(move |symbol| {
-            named("type", symbol)
-                .attr("lang", *family)
-                .attr("loc", span(symbol))
-                .close()
-        })
-    });
-    let cut = (total > count).then(|| fixed_cut("this list", None));
-    element.children(std::iter::once(note).chain(types).chain(cut))
+    element.children(std::iter::once(note).chain(types))
 }
 
 /// What a `find_importers` call asked: the file, and how many of its importers the answer lists.
