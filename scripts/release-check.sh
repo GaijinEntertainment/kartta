@@ -147,6 +147,24 @@ GO
   printf 'the Go binding answered %s\n' "$answered"
 }
 
+# The registry answered 404 for a package's tarball for minutes after its version's metadata answered 200 (#1355), and
+# `npm install` fails on that 404, so the registry check first waits for each package's tarball: 60 waits of 10 s
+# for all seven together, since a lag runs from the publish, not from the check's first request.
+await_tarballs() {
+  registry=$(npm config get registry)
+  head='fetch(process.argv[1], {method: "HEAD"}).then((r) => console.log(r.status), (e) => console.log(e.message))'
+  waits=60
+  for package in kartta $(cd "$root/bindings/node/npm" && printf 'kartta-%s ' *); do
+    url=${registry%/}/@gaijin/$package/-/$package-$1.tgz
+    until status=$(node -e "$head" "$url") && [ "$status" = 200 ]; do
+      [ "$waits" -gt 0 ] || fail "the registry answered '$status' for $url after 60 waits of 10 s"
+      printf 'the registry answered %s for %s: waiting\n' "$status" "$url"
+      waits=$((waits - 1))
+      sleep 10
+    done
+  done
+}
+
 check_npm() {
   version=$1
   packs=
@@ -160,6 +178,7 @@ check_npm() {
   if [ -n "$packs" ]; then
     npm install --no-audit --no-fund "$packs"/*.tgz
   else
+    await_tarballs "$version"
     npm install --no-audit --no-fund "@gaijin/kartta@$version"
   fi
   cat >version.mjs <<'JS'
