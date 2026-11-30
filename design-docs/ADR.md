@@ -29,6 +29,7 @@ lost, and what would reopen it.
 - [4.54 Serve the Go module from `bindings/go` under Gaijin's module prefix](/design-docs/adr/4.54-go-module-home.md)
 - [4.60 Link the Go binding on Windows against the `windows-gnu` archive](/design-docs/adr/4.60-go-windows-link.md)
 - [4.63 Name the Go module's floor in its `go` directive, and run CI at it](/design-docs/adr/4.63-go-floor.md)
+- [4.78 Refuse at open a library of another ABI, major or minor version](/design-docs/adr/4.78-library-version-check.md)
 
 ## bindings/node
 
@@ -75,6 +76,7 @@ lost, and what would reopen it.
 - [4.57 State what each wire method takes and what its answer left out](/design-docs/adr/4.57-wire-params-answers.md)
 - [4.58 Keep only the C ABI global in every released static library but the MSVC one, and test each target's link command](/design-docs/adr/4.58-archive-symbols.md)
 - [4.69 Name the graph that answers a wire file query, or why none does](/design-docs/adr/4.69-wire-file-query-graph.md)
+- [4.76 Run each C ABI call on a thread of its own, with a stack of 8 MiB](/design-docs/adr/4.76-c-abi-call-stack.md)
 
 ## crates/kartta-fs
 
