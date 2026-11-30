@@ -1039,8 +1039,11 @@ impl Server {
                        file is known and the place is not. Each <symbol/> carries its kind, lines= span, sig, owner, \
                        and in= the qn of the listed definition holding it. Read the one span you need instead of the \
                        whole file or a guessed window. A file no code graph holds and a file with no recorded \
-                       definition both answer total=\"0\", told apart by the note. For the callers and reach of a \
-                       range, use impact_of_edit."
+                       definition both answer total=\"0\", told apart by the note. The limit goes to the \
+                       definitions outside the labels, the bodies a macro call or a test registration heads, before \
+                       the labels, and what it keeps stays in source order; a cut outline counts the labels with the \
+                       definitions they hold in labels=, and the listed ones in labels_shown=. For the callers and \
+                       reach of a range, use impact_of_edit."
     )]
     async fn file_outline(
         &self,

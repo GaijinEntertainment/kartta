@@ -86,6 +86,70 @@ fn an_outline_lists_100_definitions_by_default() {
 }
 
 #[test]
+fn the_labels_of_a_file_leave_the_default_limit_to_its_other_definitions() {
+    let mut source = String::from("int helper();\n");
+    for case in 1..=100 {
+        writeln!(source, "TEST(S, c{case}) {{\n  helper();\n}}").expect("a string takes the text");
+    }
+    source.push_str("int helper() { return 0; }\n");
+    let answer = outline("t.cc", &source);
+
+    assert!(
+        answer.starts_with(concat!(
+            r#"<outline of="t.cc" total="101" shown="100" truncated="true" labels="100" "#,
+            r#"labels_shown="99">"#,
+        )),
+        "{answer}"
+    );
+    assert!(
+        answer
+            .contains(r#"<symbol name="helper" kind="function" lines="302" sig="int helper()"/>"#),
+        "{answer}"
+    );
+    assert!(answer.contains(r#"name="TEST(S, c99)""#), "{answer}");
+    assert!(!answer.contains(r#"name="TEST(S, c100)""#), "{answer}");
+}
+
+#[test]
+fn a_definition_a_label_holds_waits_for_the_limit_with_the_labels() {
+    let tree = tree(&[(
+        "t.cc",
+        "TEST(S, a) {\n  struct Local {};\n}\nint f() { return 0; }\nint g() { return 0; }\nint h() { return 0; }\n\
+         TEST(S, b) {}\n",
+    )]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+    let waits = client.answer("file_outline", &json!({"file": "t.cc", "limit": 4}));
+    let listed = client.answer("file_outline", &json!({"file": "t.cc", "limit": 5}));
+
+    assert_eq!(
+        waits,
+        lines(&[
+            r#"<outline of="t.cc" total="6" shown="4" truncated="true" labels="3" labels_shown="1">"#,
+            r#"<symbol name="TEST(S, a)" kind="function" lines="1-3" sig="TEST(S, a)"/>"#,
+            r#"<symbol name="f" kind="function" lines="4" sig="int f()"/>"#,
+            r#"<symbol name="g" kind="function" lines="5" sig="int g()"/>"#,
+            r#"<symbol name="h" kind="function" lines="6" sig="int h()"/>"#,
+            "the limit cut this list - a higher limit lists the rest",
+            "</outline>",
+        ])
+    );
+    assert_eq!(
+        listed,
+        lines(&[
+            r#"<outline of="t.cc" total="6" shown="5" truncated="true" labels="3" labels_shown="2">"#,
+            r#"<symbol name="TEST(S, a)" kind="function" lines="1-3" sig="TEST(S, a)"/>"#,
+            r#"<symbol name="Local" in="TEST(S, a)" kind="struct" lines="2"/>"#,
+            r#"<symbol name="f" kind="function" lines="4" sig="int f()"/>"#,
+            r#"<symbol name="g" kind="function" lines="5" sig="int g()"/>"#,
+            r#"<symbol name="h" kind="function" lines="6" sig="int h()"/>"#,
+            "the limit cut this list - a higher limit lists the rest",
+            "</outline>",
+        ])
+    );
+}
+
+#[test]
 fn an_outline_lists_its_first_definitions_up_to_the_limit_and_counts_every_one() {
     let tree = tree(&[(
         "kartta.ts",
