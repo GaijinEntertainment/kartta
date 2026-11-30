@@ -438,6 +438,28 @@ impl Graph {
         &named[start..start + len]
     }
 
+    /// The symbols of `named` in the files of the package in `dir`, in path order. A package lists its files in path
+    /// order, so they lie between the ranks of its first file and its last, among those of the files that sort between.
+    pub(crate) fn in_package<'a>(
+        &'a self,
+        named: &'a [SymbolAt],
+        dir: Str,
+    ) -> impl Iterator<Item = SymbolAt> + 'a {
+        let files = self.package_files(dir);
+        let span = files
+            .first()
+            .zip(files.last())
+            .map_or(&[][..], |(&first, &last)| {
+                let (first, last) = (self.path_rank(first), self.path_rank(last));
+                let start = named.partition_point(|at| self.path_rank(at.file) < first);
+                let len = named[start..].partition_point(|at| self.path_rank(at.file) <= last);
+                &named[start..start + len]
+            });
+        span.iter()
+            .copied()
+            .filter(move |at| self.file(at.file).dir == dir)
+    }
+
     /// Whether the file at `slot` is the source of `header`: nothing includes it, and it shares the header's directory
     /// and stem.
     fn is_source_of(&self, slot: u32, header: Str) -> bool {
