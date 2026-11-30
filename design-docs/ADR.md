@@ -318,6 +318,7 @@ lost, and what would reopen it.
 - [4.75 List the calls a walk over callees could not follow, each with why](/design-docs/adr/4.75-mcp-unbound-callees.md)
 - [4.81 Name in each MCP answer what its filters selected](/design-docs/adr/4.81-mcp-filter-selection.md)
 - [4.82 Bound a find_callees answer by the size of its records](/design-docs/adr/4.82-mcp-callee-answer-size.md)
+- [4.83 Give an outline's limit to a file's definitions before its labels](/design-docs/adr/4.83-mcp-outline-labels.md)
 
 ## crates/kartta-node
 
