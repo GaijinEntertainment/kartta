@@ -498,12 +498,15 @@ test.skipIf(process.platform !== 'linux')('close ends the watch thread', {timeou
 const derive = promisify(pbkdf2);
 
 /**
- * Holds every thread of libuv's pool for a while, each with a key derivation, so a query called meanwhile waits for one
- * in the pool's queue; settles once the threads are free.
+ * Holds every thread of libuv's pool with a key derivation each, so a query called meanwhile waits for one in the pool's
+ * queue until well after a stop sent right after the call, and no longer, since the hold is most of what such a test
+ * takes; settles once the threads are free.
  */
 async function poolHeld(): Promise<void> {
+	step('holding the pool');
 	const threads = Number(process.env.UV_THREADPOOL_SIZE ?? '4');
-	await Promise.all(Array.from({length: threads}, async () => derive('kartta', 'salt', 1_000_000, 64, 'sha512')));
+	await Promise.all(Array.from({length: threads}, async () => derive('kartta', 'salt', 100_000, 64, 'sha512')));
+	step('freed the pool');
 }
 
 test('close cancels a grep queued for a pool thread, which then answers at once', async () => {
