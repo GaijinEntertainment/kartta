@@ -669,8 +669,10 @@ A symbol a name also selects that the answer passed over.
 - `line` (integer, always): The line of the call.
 - `through` ([`Definition`](#definition), optional): The method the call binds where it reaches the called method only
   through it, in a walk over callers or over callees: a method of the same name that an interface, a trait or a base
-  class of the called method's owner declares, so the call runs whichever implementation the value holds. Absent for a
-  call that binds the called symbol itself.
+  class of the called method's owner declares, so the call runs whichever implementation the value holds. In either
+  walk, it is also the field of function type a Go call calls where it reaches the function only as a value the
+  caller's package assigns to that field, so the call runs whichever function the field holds. Absent for a call that
+  binds the reached symbol itself.
 
 ### CallersView
 

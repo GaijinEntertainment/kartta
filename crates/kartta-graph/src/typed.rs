@@ -2,7 +2,7 @@ use std::iter::successors;
 
 use kartta_lang::{Receivers, SymbolKind};
 
-use crate::resolve::{Cascade, derived};
+use crate::resolve::{Call, Cascade, derived};
 use crate::stored::{StoredSymbol, SymbolAt, VALUE_TYPE_SEPARATOR};
 use crate::strings::Str;
 
@@ -141,6 +141,20 @@ impl<'g> Cascade<'g> {
             | Value::Container { .. }
             | Value::Declarations(_)
             | Value::Unknown => Typed::Unknown,
+        }
+    }
+
+    /// The field a member call names on a value of a type the receiver's path reaches, which the call calls as a value
+    /// of function type; `None` for a call that names no field.
+    pub(crate) fn called_field(&self, call: &Call) -> Option<SymbolAt> {
+        let receiver = call.receiver.filter(|_| self.reads_type_paths())?;
+        if self.graph.strings.resolve(receiver).is_empty() {
+            return None;
+        }
+        let field = |symbol: &StoredSymbol| symbol.kind == SymbolKind::Field;
+        match self.typed_member((call.caller_at(), receiver), call.callee, field) {
+            Typed::Member(at) => Some(at),
+            _ => None,
         }
     }
 

@@ -4377,6 +4377,116 @@ fn find_callers_reads_a_go_interface_only_from_a_package_near_the_types() {
 }
 
 #[test]
+fn find_callers_and_find_callees_bind_a_go_call_on_a_field_to_the_method_assigned_to_it() {
+    let answers = answers_over(
+        &[
+            ("go.mod", "module m\n\ngo 1.22\n"),
+            (
+                "fx/fx.go",
+                "package fx\n\ntype Scheduler struct {\n\tSchedulePod func(n int) int\n}\n\n\
+                 func (s *Scheduler) schedulePod(n int) int { return n }\n\n\
+                 func (s *Scheduler) applyDefaults() {\n\ts.SchedulePod = s.schedulePod\n}\n\n\
+                 func (s *Scheduler) cycle() int {\n\treturn s.SchedulePod(1)\n}\n\n\
+                 func (s *Scheduler) direct() int {\n\treturn s.schedulePod(1)\n}\n",
+            ),
+        ],
+        &[
+            (
+                "find_callers",
+                json!({"name": "Scheduler.schedulePod", "hops": 1}),
+            ),
+            ("find_callees", json!({"name": "Scheduler.cycle"})),
+            (
+                "find_call_path",
+                json!({"from": "Scheduler.cycle", "to": "Scheduler.schedulePod"}),
+            ),
+        ],
+    );
+
+    assert!(
+        answers[0].contains(r#"name="cycle""#)
+            && answers[0].contains(r#"through="fx.Scheduler.SchedulePod""#)
+            && answers[0].contains(r#"name="direct""#),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains(r#"name="schedulePod""#)
+            && answers[1].contains(r#"through="fx.Scheduler.SchedulePod""#)
+            && !answers[1].contains("unresolved="),
+        "{}",
+        answers[1]
+    );
+    assert!(answers[2].contains(r#"hops="1""#), "{}", answers[2]);
+}
+
+#[test]
+fn find_callees_reads_a_go_field_s_values_from_lines_of_one_write_in_its_package() {
+    let answers = answers_over(
+        &[
+            ("go.mod", "module m\n\ngo 1.22\n"),
+            (
+                "fx/fx.go",
+                "package fx\n\ntype S struct {\n\tRun  func()\n\tStop func()\n\tHalt func()\n}\n\n\
+                 func (s *S) run() {}\n\nfunc stop() {}\n\nfunc halt() {}\n\nfunc stop2() {}\n\n\
+                 func (s *S) wire() {\n\ts.Run = s.run\n\ts.Stop = s.Run\n}\n\n\
+                 func New() *S {\n\treturn &S{\n\t\tRun: stop,\n\t}\n}\n\n\
+                 func Pair() *S {\n\treturn &S{Stop: halt, Run: nil}\n}\n\n\
+                 func (s *S) a() { s.Halt = halt }; func (s *S) b() { s.Run = nil }; func c() { _ = stop2 }\n\n\
+                 func (s *S) cycle() {\n\ts.Run()\n\ts.Stop()\n\ts.Halt()\n}\n",
+            ),
+            (
+                "other/other.go",
+                "package other\n\nimport \"m/fx\"\n\nfunc elsewhere() {}\n\n\
+                 func Wire(s *fx.S) {\n\ts.Run = elsewhere\n}\n\nfunc Start(s *fx.S) {\n\ts.Run()\n}\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "S.cycle"})),
+            ("find_callees", json!({"name": "other.Start"})),
+            ("find_callers", json!({"name": "other.elsewhere"})),
+        ],
+    );
+
+    assert!(
+        answers[0].contains(r#"name="run""#) && answers[0].contains(r#"name="stop""#),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[0].contains(r#"name="halt""#)
+            && answers[0].contains(r#"through="fx.S.Halt""#)
+            && !answers[0].contains(r#"through="fx.S.Stop""#),
+        "the literal that writes Stop writes Run too, so it pairs neither with halt, and the line that writes Halt \
+         writes Run in another function: {}",
+        answers[0]
+    );
+    assert!(
+        !answers[0].contains(r#"name="Run""#)
+            && !answers[0].contains(r#"name="stop2""#)
+            && answers[0].contains(r#"unresolved="1""#),
+        "a field that copies another holds no function the graph names, and another function's read on the line of \
+         a write pairs with none: {}",
+        answers[0]
+    );
+    assert!(
+        !answers[0].contains(r#"name="elsewhere""#),
+        "another package assigns elsewhere: {}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains(r#"name="elsewhere""#) && !answers[1].contains(r#"name="stop""#),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[2].contains(r#"name="Start""#) && !answers[2].contains(r#"name="cycle""#),
+        "{}",
+        answers[2]
+    );
+}
+
+#[test]
 fn find_callers_lists_a_caller_that_also_calls_the_method_itself_once_as_a_direct_caller() {
     let answers = answers_over(
         &[

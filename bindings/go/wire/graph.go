@@ -147,8 +147,10 @@ type Reached struct {
 	Line int `json:"line"`
 	// Through is the method the call binds where it reaches the called method only through it, in a walk over callers
 	// or over callees: a method of the same name that an interface, a trait or a base class of the called method's
-	// owner declares, so the call runs whichever implementation the value holds. Nil for a call that binds the called
-	// symbol itself.
+	// owner declares, so the call runs whichever implementation the value holds. In either walk, it is also the field
+	// of function type a Go call calls where it reaches the function only as a value the caller's package assigns to
+	// that field, so the call runs whichever function the field holds. Nil for a call that binds the reached symbol
+	// itself.
 	Through *Definition `json:"through,omitempty"`
 }
 
