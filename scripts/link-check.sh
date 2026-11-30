@@ -6,8 +6,8 @@ usage() {
 usage: scripts/link-check.sh <target> <directory>   link and run a C program as WIRE.md states for <target>
 
 <directory> holds what a kartta-ffi tarball unpacks to. Runs each command of WIRE.md's Linking table in it, prints the
-archive's size and each link's time, and leaves the last program there. Every target but the MSVC one links each
-command again beside a C file that defines a tree-sitter name and a grammar's.
+archive's size and each link's time where the shell has a time command, and leaves the last program there. Every
+target but the MSVC one links each command again beside a C file that defines a tree-sitter name and a grammar's.
 USAGE
 }
 
@@ -35,7 +35,11 @@ ls -l -- *kartta_ffi.*
 
 printf '%s\n' "$links" | while read -r link; do
   printf '%s\n' "$link"
-  time $link
+  if command -v time >/dev/null; then
+    time $link
+  else
+    $link
+  fi
   "./$program"
 done
 
