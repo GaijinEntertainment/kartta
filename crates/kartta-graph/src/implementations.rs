@@ -1,5 +1,3 @@
-use std::iter;
-
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 
@@ -522,8 +520,6 @@ impl Types<'_> {
         self.named_from_scopes(child, written, asked)
     }
 
-    // constraint: a definition local to a body is in scope only inside the function around it, where it hides every
-    // namesake of an outer scope, as Python and Rust scope a name a function body binds
     fn owners_reached(&self, child: SymbolAt, owner: Str, asked: Namesakes<'_>) -> Vec<SymbolAt> {
         let imported = matches!(
             self.cascade.conventions.value_uses,
@@ -531,16 +527,10 @@ impl Types<'_> {
         )
         .then(|| self.cascade.closure(child.file));
         let of_owner = |ty: SymbolAt| self.graph.sym(ty).qualified_name == owner;
-        let around_child: Vec<SymbolAt> =
-            iter::successors(self.local_scope(child), |&scope| self.local_scope(scope)).collect();
-        let depth_around_child = |ty: SymbolAt| {
-            self.local_scope(ty)
-                .and_then(|scope| around_child.iter().position(|&around| around == scope))
-        };
-        let innermost = (self.graph.named(asked.name).iter().copied())
-            .filter(|&ty| of_owner(ty))
-            .filter_map(depth_around_child)
-            .min();
+        let named = self.graph.named(asked.name).iter().copied();
+        let innermost = self
+            .cascade
+            .innermost_local_scope(child, named.filter(|&ty| of_owner(ty)));
         asked
             .types
             .iter()
@@ -550,37 +540,9 @@ impl Types<'_> {
                     && imported
                         .as_ref()
                         .is_none_or(|reached| reached.binary_search(&ty.file).is_ok())
-                    && match self.cascade.holder(ty) {
-                        None => innermost.is_none(),
-                        Some(_) => {
-                            depth_around_child(ty).is_some_and(|depth| Some(depth) == innermost)
-                        }
-                    }
+                    && self.cascade.in_local_scope(innermost, ty)
             })
             .collect()
-    }
-
-    /// The function around a symbol local to a body: the nearest one before it in its file that spans it, else its
-    /// holder; `None` for a symbol no body holds.
-    fn local_scope(&self, local: SymbolAt) -> Option<SymbolAt> {
-        let holder = self.cascade.holder(local)?;
-        let around = (holder.index..local.index)
-            .rev()
-            .map(|index| SymbolAt::new(local.file, index))
-            .find(|&at| {
-                matches!(
-                    self.graph.sym(at).kind,
-                    SymbolKind::Function | SymbolKind::Method
-                ) && self.encloses(at, local)
-            });
-        Some(around.unwrap_or(holder))
-    }
-
-    fn encloses(&self, outer: SymbolAt, inner: SymbolAt) -> bool {
-        let (outer_symbol, inner_symbol) = (self.graph.sym(outer), self.graph.sym(inner));
-        outer.file == inner.file
-            && outer_symbol.line <= inner_symbol.line
-            && inner_symbol.end_line <= outer_symbol.end_line
     }
 
     fn named_from_scopes(
