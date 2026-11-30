@@ -19,6 +19,7 @@ lost, and what would reopen it.
 - [4.67 Run the whole of CI on `main` every week](/design-docs/adr/4.67-ci-schedule.md)
 - [4.77 Run the release builds on `main` every week](/design-docs/adr/4.77-release-schedule.md)
 - [4.79 Hold each toolchain image a workflow names to the repository's pin](/design-docs/adr/4.79-toolchain-images.md)
+- [4.80 Test the Go binding in the release against each archive it links outside musl](/design-docs/adr/4.80-release-go-suite.md)
 
 ## Cargo.toml
 
