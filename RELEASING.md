@@ -124,7 +124,9 @@ A version without the defect stays as it is: a yank or a deprecation is for the 
 ## The settings a cut relies on
 
 The maintainer sets these when the repository goes public (#144), before the first tag, except the npm publishers,
-which go in within the 2 days before it, and reads them back before each cut.
+which go in within the 2 days before it. Before each cut, read back the settings a `gh api` line below names. The two
+publisher items are read only for a cut that adds a crate or an npm package, which first takes its `0.0.0` and its
+publisher: a publisher a release has used stays in place.
 
 - [ ] Secret scanning and its push protection are on:
       `gh api repos/GaijinEntertainment/kartta --jq .security_and_analysis`.
