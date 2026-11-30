@@ -314,6 +314,7 @@ lost, and what would reopen it.
 - [4.73 Mark the definitions find_unused lists that their language exports](/design-docs/adr/4.73-mcp-unused-exports.md)
 - [4.74 Answer find_symbols with fuzzy hits only when no keyword matches](/design-docs/adr/4.74-mcp-fuzzy-hits.md)
 - [4.75 List the calls a walk over callees could not follow, each with why](/design-docs/adr/4.75-mcp-unbound-callees.md)
+- [4.81 Name in each MCP answer what its filters selected](/design-docs/adr/4.81-mcp-filter-selection.md)
 
 ## crates/kartta-node
 
