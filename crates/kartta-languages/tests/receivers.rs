@@ -45,11 +45,6 @@ fn a_member_call_on_a_value_the_caller_declares_records_the_empty_receiver() {
             "resize",
         ),
         (
-            "cpp",
-            "void run(Buffer** items) { items[0]->close(); }\n",
-            "close",
-        ),
-        (
             "typescript",
             "function run(bufs: Buffer[]) { const buf = bufs[0]; buf.resize(); }\n",
             "resize",
@@ -92,6 +87,11 @@ fn a_cpp_member_call_on_a_value_of_a_declared_class_names_the_class() {
             "void run(io::Buffer* items) { items->close(); }\n",
             "close",
             "io::Buffer",
+        ),
+        (
+            "void run(Buffer** items) { items[0]->close(); }\n",
+            "close",
+            "Buffer",
         ),
     ];
 
