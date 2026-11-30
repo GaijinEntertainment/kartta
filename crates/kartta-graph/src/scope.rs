@@ -4,8 +4,8 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
-    BareReceivers, CallsOnValues, InheritedMembers, MemberCalls, ParentSpelling, ReceiverMembers,
-    SymbolKind, UnlistedReceivers, UntypedOwners, ValueUses,
+    BareReceivers, CallableRole, CallsOnValues, InheritedMembers, MemberCalls, ParentSpelling,
+    ReceiverMembers, SymbolKind, UnlistedReceivers, UntypedOwners, ValueUses,
 };
 
 use crate::candidates::Candidates;
@@ -1019,7 +1019,7 @@ impl Cascade<'_> {
             return self.one_owner_reached_by_name(call, std::iter::once(first).chain(admitted));
         }
 
-        Scoped::One(match &shape {
+        let one = match &shape {
             Shape::Own(reach) if reach.own_type_body.is_some_and(|home| !home.alone_in_file) => {
                 std::iter::once(first)
                     .chain(admitted)
@@ -1031,7 +1031,15 @@ impl Cascade<'_> {
                 .find(|&at| self.is_of_the_kind(call.on_a_class, at))
                 .unwrap_or(first),
             _ => first,
-        })
+        };
+        // constraint: a C++ member call on a value of no class the walk sees, inside a member of its own name, most
+        // often forwards to the namesake on another object, which no scope tier offers before the caller; where the
+        // caller alone answers the name, the call most often recurses over a value of the caller's class
+        if self.guesses_no_member_near(call) && self.forwards_past_the_caller(call, one) {
+            self.passed_over_the_caller.set(true);
+            return Scoped::Nothing;
+        }
+        Scoped::One(one)
     }
 
     // constraint: only a tie between owners drops a table's member, since an importer can bind the table under
@@ -1969,17 +1977,38 @@ impl Cascade<'_> {
             .is_some_and(|chain| chain.ends_with(separator))
     }
 
+    /// Whether `call` is a member call on the empty receiver in a language that guesses no member near its caller.
+    fn guesses_no_member_near(&self, call: &Call) -> bool {
+        self.conventions.calls_on_values == CallsOnValues::NoNearestGuess
+            && call
+                .receiver
+                .is_some_and(|receiver| self.graph.strings.resolve(receiver).is_empty())
+    }
+
+    /// Whether `at` is the caller or a declaration of the caller's qualified name, while a callable of another
+    /// qualified name answers the call's name.
+    fn forwards_past_the_caller(&self, call: &Call, at: SymbolAt) -> bool {
+        let caller = call.caller_at();
+        let own = self.graph.sym(caller).qualified_name;
+        let declares_the_caller = || {
+            self.graph.sym(at).qualified_name == own
+                && (self.graph.file(at.file).callable(at.index))
+                    .is_some_and(|callable| callable.role == CallableRole::Declaration)
+        };
+        (at == caller || declares_the_caller())
+            && self.named(call.callee).iter().any(|&other| {
+                let symbol = self.graph.sym(other);
+                symbol.qualified_name != own && self.is_call_target(symbol)
+            })
+    }
+
     pub(crate) fn resolve_by_proximity(
         &self,
         call: &Call,
         candidates: &Candidates<'_>,
         reach: Option<&Reach>,
     ) -> Option<Bound> {
-        if self.conventions.calls_on_values == CallsOnValues::NoNearestGuess
-            && call
-                .receiver
-                .is_some_and(|receiver| self.graph.strings.resolve(receiver).is_empty())
-        {
+        if self.guesses_no_member_near(call) {
             return None;
         }
         let caller_file = self.graph.file(call.file);
