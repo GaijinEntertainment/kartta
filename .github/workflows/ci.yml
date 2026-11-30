@@ -362,6 +362,20 @@ jobs:
       - run: python notices/generate.py
       - run: git diff --exit-code notices/THIRD-PARTY-NOTICES.txt
 
+  # Rust's library method list against the pinned toolchain. A toolchain bump fails here until
+  # `python3 crates/kartta-lang-rust/library_methods.py` writes the list that goes with it.
+  library-methods:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: rustup component add rust-src
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.10"
+      - run: python crates/kartta-lang-rust/library_methods.py
+      - run: git diff --exit-code crates/kartta-lang-rust/src/runtime.rs
+
   npm-audit:
     runs-on: ubuntu-24.04
     steps:
@@ -394,6 +408,7 @@ jobs:
       - versions
       - deny
       - notices
+      - library-methods
       - npm-audit
     runs-on: ubuntu-24.04
     steps:
