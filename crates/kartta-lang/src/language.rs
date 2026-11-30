@@ -338,6 +338,9 @@ pub struct Conventions {
     /// Which interfaces a type implements and which of their methods its method stands for, so that a call bound to a
     /// parent's method may run the type's method of the name.
     pub implements: Implements,
+    /// The calls that name the member that runs, so that a call bound to a parent's method runs no method that
+    /// [`Conventions::implements`] reads as standing for it.
+    pub named_member_calls: NamedMemberCalls,
     /// Whether [`Symbol::exported`](crate::Symbol::exported) follows what the language exports.
     pub exports: Exports,
 }
@@ -383,6 +386,7 @@ impl Conventions {
         calls_apart: CallsApart::None,
         twins: Twins::First,
         implements: Implements::Declared,
+        named_member_calls: NamedMemberCalls::BaseReceivers,
         exports: Exports::Recorded,
     };
 }
@@ -630,6 +634,24 @@ pub enum Implements {
     /// Every interface whose methods its package gives it, each of the same name and of the type [`SameMethod`] reads
     /// alike, with no declaration that it does, as a Go type implements an interface by its method set.
     MethodSets(SameMethod),
+}
+
+/// The calls that name the member that runs, so that no method overriding the one such a call binds runs in its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum NamedMemberCalls {
+    /// A member call on one of [`Conventions::base_receivers`], as PHP's `parent::f()`, Quirrel's `base.f()` and
+    /// daslang's `super.f()` are, and no other call.
+    #[default]
+    BaseReceivers,
+    /// As [`NamedMemberCalls::BaseReceivers`], and a call whose callee is written qualified at
+    /// [`Conventions::scope_separator`], as C++'s `Base::f()` and `p->Base::f()` are.
+    Qualified,
+    /// As [`NamedMemberCalls::BaseReceivers`], and a member call on a receiver that is the name of the class of the
+    /// method it binds or of a class below it, as PHP's `Base::make()`, Python's `Base.f(self)` and Quirrel's
+    /// `Base.f()` are. A language whose extraction writes a value's type as its receiver as written states no such
+    /// calls.
+    OnClasses,
 }
 
 /// Says from two [signatures](crate::Symbol::signature) whether a method stands for a parent's method of its name.
