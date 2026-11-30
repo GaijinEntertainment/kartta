@@ -1780,9 +1780,8 @@ fn a_cpp_call_on_a_class_that_inherits_the_member_binds_what_a_bare_call_in_its_
     );
     assert_eq!(
         callees(&graph, "draco::shutdown"),
-        ["cloud.h:2@85", "cloud.h:5@85", "cloud.h:51@85"],
-        "a local of the class reaches its bases as `this` does, and through the base's member the members of its name \
-         that the classes below it declare"
+        ["cloud.h:2@85"],
+        "a local of the class reaches its bases as `this` does, and no member of its name in a class beside it"
     );
     assert_eq!(
         callees(&graph, "Near::Close"),

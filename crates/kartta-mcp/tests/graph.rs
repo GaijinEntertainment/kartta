@@ -4561,6 +4561,66 @@ fn a_call_on_an_interface_or_on_a_value_still_reaches_overrides() {
 }
 
 #[test]
+fn a_call_on_a_value_of_a_declared_class_reaches_only_the_overrides_that_class_runs() {
+    let answers = answers_over(
+        &[
+            (
+                "a.php",
+                "<?php\nnamespace App;\nclass A { public function f() {} }\nclass B extends A {}\n\
+                 class C extends A { public function f() {} }\nclass D extends B { public function f() {} }\n\
+                 function useB(B $b) { $b->f(); }\nfunction useA(A $a) { $a->f(); }\n\
+                 function useBoth(B $b, A $a) { $b->f(); $a->f(); }\n\
+                 function twice(B $b, B $c) { $b->f(); $c->f(); }\n",
+            ),
+            (
+                "a.cpp",
+                "namespace n {\nclass A {\npublic:\n  virtual int f() { return 1; }\n};\nclass B : public A {};\n\
+                 class C : public A {\npublic:\n  int f() override { return 2; }\n};\n\
+                 class D : public B {\npublic:\n  int f() override { return 3; }\n};\n\
+                 int useB(B *b) { return b->f(); }\nint useA(A *a) { return a->f(); }\n}\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "App\\useB"})),
+            (
+                "find_callers",
+                json!({"name": "App\\C::f", "path_prefix": "a.php"}),
+            ),
+            (
+                "find_callers",
+                json!({"name": "App\\D::f", "path_prefix": "a.php"}),
+            ),
+            ("find_callees", json!({"name": "n::useB"})),
+            (
+                "find_callers",
+                json!({"name": "C::f", "path_prefix": "a.cpp"}),
+            ),
+            (
+                "find_callers",
+                json!({"name": "D::f", "path_prefix": "a.cpp"}),
+            ),
+        ],
+    );
+
+    assert_eq!(
+        [0, 3].map(|at| ref_names(&answers[at])),
+        [vec![r"App\\A::f", r"App\\D::f"], vec!["A::f", "D::f"]],
+        "a value of B is a B or of a class below it, so its call runs no override in C: {answers:?}"
+    );
+    assert_eq!(
+        [1, 2, 4, 5].map(|at| ref_names(&answers[at])),
+        [
+            vec![r"App\\useA", r"App\\useBoth"],
+            vec![r"App\\useB", r"App\\useA", r"App\\useBoth", r"App\\twice"],
+            vec!["n::useA"],
+            vec!["n::useB", "n::useA"]
+        ],
+        "find_callers reads the same pairs from the override's end, and a value of A may be any of them, beside a \
+         value of B too, and two values of B are both of B: {answers:?}"
+    );
+}
+
+#[test]
 fn find_callees_lists_an_implementation_after_the_callees_the_calls_bind() {
     let answers = answers_over(
         &[
