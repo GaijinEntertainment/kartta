@@ -27,6 +27,8 @@ on:
       - scripts/link-check.sh
       - scripts/npm-publish.sh
       - scripts/publish-crates.sh
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
