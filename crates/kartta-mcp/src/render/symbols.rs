@@ -470,9 +470,10 @@ pub(crate) fn importers(
     )
 }
 
-/// The `file_outline` answer: a `<symbol/>` per definition of the file in source order, the first `listed` of them,
-/// `in` naming the definition that holds one without an owner. `graphless` says why a file no graph answers for has
-/// none.
+/// The `file_outline` answer: a `<symbol/>` per definition of the file in source order, `listed` of them at most,
+/// `in` naming the definition that holds one without an owner. The definitions outside every label take the limit
+/// first, and the labels with the definitions they hold share what it leaves, in source order. `graphless` says why a
+/// file no graph answers for has none.
 pub(crate) fn outline(
     file: &str,
     graphless: Graphless<'_>,
@@ -487,24 +488,49 @@ pub(crate) fn outline(
              failed, or it declares none; index_stats reports whether the language has files without symbols",
         ),
         Some(definitions) => {
-            let mut open = Vec::new();
+            let mut labels = Vec::new();
+            let in_label: Vec<bool> = (definitions.iter())
+                .map(|definition| labelled(&mut labels, definition))
+                .collect();
+            let in_labels = in_label.iter().filter(|&&held| held).count();
+            let outside = definitions.len() - in_labels;
+            let mut room = [listed, listed.saturating_sub(outside)];
             let cut = definitions.len() > listed;
-            let records = definitions.iter().take(listed).map(|definition| {
-                named("symbol", definition)
+            let mut open = Vec::new();
+            let records = definitions.iter().zip(&in_label).filter_map(|(definition, &held)| {
+                let holder = holder(&mut open, definition);
+                let room = &mut room[usize::from(held)];
+                *room = room.checked_sub(1)?;
+                Some(named("symbol", definition)
                     .optional("owner", definition.owner)
-                    .optional("in", holder(&mut open, definition))
+                    .optional("in", holder)
                     .attr("kind", kind(definition.kind))
                     .attr("lines", lines(definition))
                     .optional("sig", definition.signature.map(flat))
-                    .close()
+                    .close())
             });
+            let labels_cut = cut && in_labels != 0;
             element
                 .attr("total", definitions.len())
                 .optional("shown", cut.then_some(listed))
                 .flag("truncated", cut)
+                .optional("labels", labels_cut.then_some(in_labels))
+                .optional("labels_shown", labels_cut.then(|| listed.saturating_sub(outside)))
                 .children(records.chain(cut.then(|| LIMIT_CUT.to_owned())))
         }
     }
+}
+
+/// Whether `definition` is a label or a definition a label holds: `labels` holds the labels of earlier definitions of
+/// one outline, and drops those that end before its line.
+fn labelled<'o, 'g>(labels: &mut Vec<&'o Definition<'g>>, definition: &'o Definition<'g>) -> bool {
+    labels.retain(|label| label.end_line >= definition.line);
+    let label = definition.flags.is_label();
+    let held = label || labels.iter().any(|outer| holds(outer, definition));
+    if label {
+        labels.push(definition);
+    }
+    held
 }
 
 /// The qualified name of the innermost definition of `open` that holds `definition`, when it has no owner; `open` then
