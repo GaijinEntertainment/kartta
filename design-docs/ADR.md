@@ -192,6 +192,7 @@ lost, and what would reopen it.
 - [3.208 List the types that name a parent the graph holds no definition of, one hop](/design-docs/adr/3.208-parents-outside-the-graph.md)
 - [3.209 Reach every declaration of a Go name that a build can compile with the site](/design-docs/adr/3.209-go-package-twins.md)
 - [3.211 Bound a Go type path's read, and bind nothing past the bound](/design-docs/adr/3.211-go-type-path-bounds.md)
+- [3.214 Look an owner-chain parent up from the scope around its type](/design-docs/adr/3.214-owner-chain-parents.md)
 
 ## crates/kartta-lang
 
