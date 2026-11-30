@@ -20,8 +20,8 @@ workspace = true
 
 [dependencies]
 kartta-ffi.workspace = true
-napi = { version = "3.16.2", default-features = false, features = ["napi4"] }
-napi-derive = "3.7.1"
+napi = { version = "3.16.3", default-features = false, features = ["napi4"] }
+napi-derive = "3.7.2"
 
 [build-dependencies]
-napi-build = "2.6.0"
+napi-build = "2.7.0"

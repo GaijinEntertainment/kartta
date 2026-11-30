@@ -22,7 +22,7 @@ bstr = "1.14.0"
 gix-glob = "0.29.1"
 gix-ignore = "0.24.1"
 # default-features = false drops `log`, which globset uses only to trace glob compilation.
-globset = { version = "0.4.21", default-features = false }
+globset = { version = "0.4.22", default-features = false }
 grep-matcher = "0.1.9"
 grep-regex = "0.1.14"
 grep-searcher = "0.1.17"
