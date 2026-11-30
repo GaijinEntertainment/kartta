@@ -974,11 +974,12 @@ impl<'g> Calls<'g> {
     /// The callers that reach `target` only through a method a parent of its owner declares, each once, at its most
     /// confident call of the most confident such method, a caller whose call binds `target` itself not among them.
     fn dispatched_callers(&mut self, target: SymbolAt) -> Vec<Edge> {
-        self.resolve_callers(self.graph.sym(target).name);
+        let name = self.graph.sym(target).name;
+        self.resolve_callers(name);
         let (callers, cascade) = (&self.callers, &self.cascade);
-        let dispatching = dispatch::parent_methods(&self.types, cascade, target, |at| {
-            callers.contains_key(&cascade.canonical(at))
-        });
+        let called = (self.graph.named(name).iter().copied())
+            .filter(|&at| callers.contains_key(&cascade.canonical(at)));
+        let dispatching = dispatch::parent_methods(&self.types, cascade, target, called);
         if dispatching.parents.is_empty() {
             return Vec::new();
         }
