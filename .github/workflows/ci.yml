@@ -338,6 +338,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/version.sh --check
 
+  # Every image of a toolchain the repository pins, wherever a file under `.github` names it, against that pin: its tag,
+  # and the version its digest's configuration states, so an edit of the tag alone fails too.
+  # constraint: no Dependabot ecosystem reads an image that a workflow names, so a toolchain bump moves none (ADR 4.79)
+  toolchain-images:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - shell: bash
+        run: |
+          declare -A pin=([rust]="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+            [node]="$(cat bindings/node/.nvmrc)")
+          names=$(IFS='|'; echo "${!pin[*]}")
+          failed=0
+          while read -r ref; do
+            name=${ref%%:*}
+            tag=${ref#*:}
+            tag=${tag%%@*}
+            held=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}' |
+              jq -r --arg key "${name^^}_VERSION=" \
+              '[.. | .Env? // empty | .[] | select(startswith($key)) | ltrimstr($key)] | unique | join(" ")')
+            if [[ ($tag != "${pin[$name]}" && $tag != "${pin[$name]}"-*) || $held != "${pin[$name]}" ]]; then
+              echo "$ref: the tag names $tag and the image holds ${held:-no version}, where the pin is ${pin[$name]}"
+              failed=1
+            fi
+          done < <(grep -rohE "\b($names):[0-9][^\"' ]*" .github | sort -u)
+          if (( failed )); then
+            echo "move each image above to the pinned version, its tag and its digest together" >&2
+            exit 1
+          fi
+
   # Advisories, licences and sources, against the resolved graph rather than the manifests. The other jobs prove the
   # code we wrote is sound; this one is about the code we did not write, which is most of what ships.
   deny:
@@ -406,6 +436,7 @@ jobs:
       - node-musl
       - markdown
       - versions
+      - toolchain-images
       - deny
       - notices
       - library-methods
