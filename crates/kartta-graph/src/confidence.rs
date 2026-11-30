@@ -128,4 +128,9 @@ pub const PARENT_DIR: u8 = 30;
 /// includes offer the caller itself, or a declaration of it, passes over it there where a callable of another name
 /// answers the call, and binds here whatever a tier past it finds: `get_impl()->tick()` in `Wrapper::tick` binds
 /// `Impl::tick` as a guess.
+///
+/// A call that reaches a method in place of the one it binds, through a parent of the method's class, reaches it here
+/// at most where the class reaches that parent only through a base no scope around its writer declares, which only the
+/// names the writer's file imports name: `self.readable()` in `a.Dispatcher.run` reaches `Chat.readable` as a guess
+/// under `from a import Dispatcher` and `class Chat(Dispatcher)`.
 pub const FIRST_PARTY: u8 = 15;

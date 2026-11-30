@@ -82,7 +82,8 @@ pub struct Reached<'g> {
     /// How many calls away from the start it is.
     pub depth: u32,
     /// How sure the resolution of the call is, 15 to 95: the [`confidence`](crate::confidence) of the tier of the
-    /// cascade that bound it.
+    /// cascade that bound it, at most [`FIRST_PARTY`](crate::confidence::FIRST_PARTY) for a call that reaches the
+    /// symbol [`through`](Self::through) a parent its owner reaches only through a base its file's imports name.
     pub confidence: u8,
     /// The one-based line of the call, in the caller's file. Where a caller calls a callee from several lines, the
     /// first line among the calls the most confident tier bound.
@@ -1050,6 +1051,14 @@ impl<'g> Calls<'g> {
                     &constructed,
                 )
             {
+                let edge = Edge {
+                    confidence: dispatch::dispatched_confidence(
+                        (&self.types, cascade),
+                        (target, parent),
+                        edge.confidence,
+                    ),
+                    ..edge
+                };
                 keep_stronger(&mut strongest, edge.far, edge);
             }
         }
@@ -1572,13 +1581,18 @@ impl<'g> Calls<'g> {
                     )
             });
             for &(method, _) in runs {
-                let through = Some(parent);
+                let confidence = dispatch::dispatched_confidence(
+                    (&self.types, &self.cascade),
+                    (method, parent),
+                    edge.confidence,
+                );
                 keep_stronger(
                     &mut strongest,
                     method,
                     Edge {
                         far: method,
-                        through,
+                        through: Some(parent),
+                        confidence,
                         ..*edge
                     },
                 );

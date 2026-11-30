@@ -519,8 +519,20 @@ impl Cascade<'_> {
         written: &str,
         base_kind: fn(SymbolKind) -> bool,
     ) -> Option<Str> {
+        self.base_read(child, written, base_kind)
+            .map(|(owner, _)| owner)
+    }
+
+    /// What [`Self::base_owner`] reads, and whether only the names the file's imports reach name it, no scope around
+    /// `child` declaring it.
+    pub(crate) fn base_read(
+        &self,
+        child: SymbolAt,
+        written: &str,
+        base_kind: fn(SymbolKind) -> bool,
+    ) -> Option<(Str, bool)> {
         let Some(separator) = self.conventions.owner_chain_separator else {
-            return self.graph.strings.get(last_segment(written));
+            return (self.graph.strings.get(last_segment(written))).map(|owner| (owner, false));
         };
         let enclosing = self.graph.enclosing_scope(child, separator);
         let (mut scope, name) = written
@@ -529,10 +541,12 @@ impl Cascade<'_> {
 
         loop {
             let Some(at) = scope else {
-                return self.base_named(name, base_kind);
+                return (self.base_named(name, base_kind).map(|owner| (owner, false))).or_else(
+                    || (self.imported_base(child.file, name, base_kind)).map(|owner| (owner, true)),
+                );
             };
             if let Some(owner) = self.base_named(&format!("{at}{separator}{name}"), base_kind) {
-                return Some(owner);
+                return Some((owner, false));
             }
             scope = at.rsplit_once(separator).map(|(outer, _)| outer);
         }
@@ -587,6 +601,58 @@ impl Cascade<'_> {
         outer.file == inner.file
             && outer_symbol.line <= inner_symbol.line
             && inner_symbol.end_line <= outer_symbol.end_line
+    }
+
+    // constraint: a from-import binds the name it takes to the imported module's attribute of that name, so a base no
+    // scope around its class declares starts with the module-level type of that name the file's imports reach, those
+    // it imports itself before those they import in turn; of two such types at one depth neither is known to be the
+    // one bound, and a name an import binds outside the repository names none
+    /// What `written` names where its first name is a type the imports of `file` reach, under a language whose modules
+    /// import the names they use.
+    fn imported_base(
+        &self,
+        file: u32,
+        written: &str,
+        base_kind: fn(SymbolKind) -> bool,
+    ) -> Option<Str> {
+        let separator = self.conventions.owner_chain_separator?;
+        if self.conventions.value_uses != ValueUses::Imported {
+            return None;
+        }
+        let (head, rest) = written.split_once(separator).unzip();
+        let head = self.graph.strings.get(head.unwrap_or(written))?;
+        if self.binding(file, head) == Some(None) {
+            return None;
+        }
+        let (includes, closure) = (self.includes(file), self.closure(file));
+        let nested = |at: SymbolAt| {
+            (self.graph.enclosing_scope(at, separator))
+                .and_then(|scope| self.graph.strings.get(scope))
+                .is_some_and(|scope| self.qualified(scope).is_some())
+        };
+        let depth = |at: SymbolAt| {
+            if nested(at) || self.holder(at).is_some() {
+                None
+            } else if at.file == file || includes.contains(&at.file) {
+                Some(0)
+            } else {
+                closure.binary_search(&at.file).is_ok().then_some(1)
+            }
+        };
+        let named = self.named(head).iter().copied();
+        let nearest = named.clone().filter_map(depth).min()?;
+        let mut owners = named
+            .filter(|&at| depth(at) == Some(nearest))
+            .map(|at| self.graph.sym(at).qualified_name);
+        let owner = owners.next()?;
+        if !owners.all(|other| other == owner) {
+            return None;
+        }
+        let owner = self.graph.strings.resolve(owner);
+        let Some(rest) = rest else {
+            return self.base_named(owner, base_kind);
+        };
+        self.base_named(&format!("{owner}{separator}{rest}"), base_kind)
     }
 
     fn base_named(&self, qualified: &str, base_kind: fn(SymbolKind) -> bool) -> Option<Str> {
