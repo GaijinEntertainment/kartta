@@ -195,6 +195,7 @@ lost, and what would reopen it.
 - [3.214 Look an owner-chain parent up from the scope around its type](/design-docs/adr/3.214-owner-chain-parents.md)
 - [3.215 Bind a Go call on a field of function type to the functions its package assigns to it](/design-docs/adr/3.215-go-field-function-calls.md)
 - [3.219 Bind a C++ call of a definition to the one other definition a file including it holds](/design-docs/adr/3.219-cpp-configured-alternatives.md)
+- [3.221 Reach through a parent only the overrides of the classes a caller constructs](/design-docs/adr/3.221-constructed-class-dispatch.md)
 
 ## crates/kartta-lang
 
