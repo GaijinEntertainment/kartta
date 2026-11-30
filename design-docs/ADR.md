@@ -197,6 +197,7 @@ lost, and what would reopen it.
 - [3.219 Bind a C++ call of a definition to the one other definition a file including it holds](/design-docs/adr/3.219-cpp-configured-alternatives.md)
 - [3.221 Reach through a parent only the overrides of the classes a caller constructs](/design-docs/adr/3.221-constructed-class-dispatch.md)
 - [3.223 Reach no override from a call that names the member that runs](/design-docs/adr/3.223-calls-naming-their-member.md)
+- [3.227 Reach through a parent only the overrides a call's receiver class can run](/design-docs/adr/3.227-receiver-class-dispatch.md)
 - [3.228 Bind a Rust library method's call on an untyped value only as a guess](/design-docs/adr/3.228-rust-library-method-calls.md)
 
 ## crates/kartta-lang
