@@ -276,6 +276,7 @@ lost, and what would reopen it.
 - [3.203 Read a PHP property a class's own body leaves open up its parents at resolve time](/design-docs/adr/3.203-php-inherited-properties.md)
 - [3.204 Read a PHP value in parentheses as the value inside, and a call on a `new` as a call on its class](/design-docs/adr/3.204-php-parenthesized-values.md)
 - [3.206 Keep the depth a file picks off the call stack](/design-docs/adr/3.206-file-depth-on-the-stack.md)
+- [3.213 Resolve a TypeScript or JavaScript specifier through the nearest config's `paths` and `baseUrl`](/design-docs/adr/3.213-jsts-configured-paths.md)
 
 ## crates/kartta-languages
 
