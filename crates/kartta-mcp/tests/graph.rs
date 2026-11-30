@@ -502,6 +502,56 @@ fn find_implementations_lists_at_most_500_across_every_graph() {
 }
 
 #[test]
+fn find_implementations_lists_the_implementors_of_a_wide_interface_up_to_the_answer_s_size() {
+    let mut wide = String::from("package wide\n\ntype Wide interface{ Run() }\n");
+    for at in 0..450 {
+        let _ = write!(
+            wide,
+            "\ntype AnImplementationOfTheWideInterface{at:03} struct{{}}\n\n\
+             func (AnImplementationOfTheWideInterface{at:03}) Run() {{}}\n"
+        );
+    }
+    let tree = tree(&[
+        ("go.mod", "module example.com/wide\n\ngo 1.22\n"),
+        ("wide.go", &wide),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answer = client.answer("find_implementations", &json!({"name": "wide.Wide"}));
+
+    let records: Vec<&str> = (answer.lines())
+        .filter(|line| line.starts_with("<type "))
+        .collect();
+    let shown = records.len();
+    assert_eq!(
+        answer.lines().next(),
+        Some(
+            format!(
+                r#"<implementations of="wide.Wide" total="450" shown="{shown}" truncated="true">"#
+            )
+            .as_str()
+        )
+    );
+    assert!(
+        records[0].starts_with(r#"<type name="AnImplementationOfTheWideInterface000" "#),
+        "the nearest implementors come first, in path order: {answer}"
+    );
+    let spent: usize = records.iter().map(|line| line.len() + 1).sum();
+    assert!(
+        spent <= 40_000 && spent + records[shown - 1].len() + 1 > 40_000,
+        "the records fill the 40,000 bytes, and one more implementor would pass them: {spent}"
+    );
+    assert!(
+        answer.ends_with(
+            "/>\nthe answer's size cut this list - no parameter or call lists the rest, and \
+             find_implementations of a listed type lists the types that implement it\n</implementations>"
+        ),
+        "{answer}"
+    );
+}
+
+#[test]
 fn each_symbol_tool_names_find_symbols_for_the_candidates_past_its_5() {
     let packages: Vec<(String, String)> = (0..7)
         .map(|at| {
@@ -696,6 +746,45 @@ fn find_implementations_of_a_parent_outside_the_graph_says_no_call_lists_the_typ
     assert!(
         answer.ends_with(
             "/>\na fixed cap cut this list - no parameter or call lists the rest\n</implementations>"
+        ),
+        "{answer}"
+    );
+}
+
+#[test]
+fn find_implementations_of_a_parent_outside_the_graph_lists_its_types_up_to_the_answer_s_size() {
+    let mut python = String::from("from lib import External\n");
+    for at in 0..450 {
+        let _ = writeln!(
+            python,
+            "class AnImplementationOfTheExternalParent{at:03}(External):\n    pass"
+        );
+    }
+    let tree = tree(&[("app.py", &python)]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answer = client.answer("find_implementations", &json!({"name": "External"}));
+
+    let records: Vec<&str> = (answer.lines())
+        .filter(|line| line.starts_with("<type "))
+        .collect();
+    let shown = records.len();
+    assert!(
+        answer.starts_with(&format!(
+            r#"<implementations of="External" total="450" shown="{shown}" truncated="true" outside_graph="true">"#
+        )),
+        "{answer}"
+    );
+    let spent: usize = records.iter().map(|line| line.len() + 1).sum();
+    assert!(
+        spent <= 40_000 && spent + records[shown - 1].len() + 1 > 40_000,
+        "the records fill the 40,000 bytes, and one more type would pass them: {spent}"
+    );
+    assert!(
+        answer.ends_with(
+            "/>\nthe answer's size cut this list - no parameter or call lists the rest, and \
+             find_implementations of a listed type lists the types that implement it\n</implementations>"
         ),
         "{answer}"
     );
