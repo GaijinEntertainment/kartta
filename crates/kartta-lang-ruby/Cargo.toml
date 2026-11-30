@@ -16,7 +16,7 @@ workspace = true
 
 [dependencies]
 kartta-lang = { workspace = true, features = ["tree-sitter"] }
-tree-sitter = "0.27.1"
+tree-sitter = "0.27.2"
 tree-sitter-ruby = "0.23.1"
 
 [build-dependencies]
