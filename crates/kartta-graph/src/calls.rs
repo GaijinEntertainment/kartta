@@ -384,6 +384,7 @@ pub(crate) struct Edge {
     pub(crate) line: u32,
     pub(crate) through: Option<SymbolAt>,
     pub(crate) names_the_member: bool,
+    pub(crate) declared: Option<SymbolAt>,
 }
 
 impl Edge {
@@ -394,6 +395,7 @@ impl Edge {
             line,
             through: None,
             names_the_member: false,
+            declared: None,
         }
     }
 
@@ -420,10 +422,12 @@ pub(crate) struct LeftOut {
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
     let held = strongest.entry(key).or_insert(edge);
     let names_the_member = held.names_the_member && edge.names_the_member;
+    let declared = held.declared.filter(|&class| edge.declared == Some(class));
     if (edge.confidence, Reverse(edge.line)) > (held.confidence, Reverse(held.line)) {
         *held = edge;
     }
     held.names_the_member = names_the_member;
+    held.declared = declared;
 }
 
 impl Graph {
@@ -464,7 +468,8 @@ impl Graph {
     /// The callees of the symbol `name` selects, transitively within `limits`, or `None` when it selects none; a name
     /// selects as [`Graph::callers`] describes. A call that binds a method goes on to the methods that reach it through
     /// that method, as [`Graph::callers`] reads them from the other end, each marked with it in
-    /// [`Reached::through`], unless the call names the member that runs, as `parent::f()` and `Base::f()` do.
+    /// [`Reached::through`], unless the call names the member that runs, as `parent::f()` and `Base::f()` do. A call
+    /// whose receiver names a class below the method's goes on only to the methods of that class and the classes below.
     #[must_use]
     pub fn callees<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
         let selector = name.into();
@@ -1031,7 +1036,11 @@ impl<'g> Calls<'g> {
             if let Some(parent) = edge.through
                 && edge.far != target
                 && !direct.contains(&edge.far)
-                && dispatching.may_run((&self.types, cascade), (edge.far, parent), &constructed)
+                && dispatching.may_run(
+                    (&self.types, cascade),
+                    (edge.far, parent, edge.declared),
+                    &constructed,
+                )
             {
                 keep_stronger(&mut strongest, edge.far, edge);
             }
@@ -1360,12 +1369,13 @@ impl<'g> Calls<'g> {
             if self.graph.sym(callable).name != name {
                 continue;
             }
+            let reads = (&self.types, &self.cascade);
+            let names_the_member = dispatch::names_the_member(reads, &call, callable);
             let edge = Edge {
-                names_the_member: dispatch::names_the_member(
-                    (&self.types, &self.cascade),
-                    &call,
-                    callable,
-                ),
+                names_the_member,
+                declared: (!names_the_member)
+                    .then(|| dispatch::declared_class(reads, &call, callable))
+                    .flatten(),
                 ..Edge::new(call.caller_at(), confidence, call.line)
             };
             for twin in self.cascade.twins(&call, (callee, confidence)) {
@@ -1399,10 +1409,14 @@ impl<'g> Calls<'g> {
             if self.lists_undispatched && self.is_undispatched(callable) {
                 self.count_undispatched(&call, callable);
             }
-            let names_the_member =
-                dispatch::names_the_member((&self.types, &self.cascade), &call, callable);
+            let reads = (&self.types, &self.cascade);
+            let names_the_member = dispatch::names_the_member(reads, &call, callable);
+            let declared = (!names_the_member)
+                .then(|| dispatch::declared_class(reads, &call, callable))
+                .flatten();
             let edge = |far| Edge {
                 names_the_member,
+                declared,
                 ..Edge::new(far, confidence, call.line)
             };
             for twin in self.cascade.twins(&call, (callee, confidence)) {
@@ -1527,7 +1541,7 @@ impl<'g> Calls<'g> {
                 *method != body
                     && dispatching.may_run(
                         (&self.types, &self.cascade),
-                        (body, parent),
+                        (body, parent, edge.declared),
                         &constructed,
                     )
             });

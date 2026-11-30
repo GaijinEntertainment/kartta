@@ -22,16 +22,21 @@ impl Dispatching {
     /// value, or on its base's own member, so it runs the method only where the method's owner is that class or below
     /// it. From anywhere else it may run on a value of any implementor, unless the caller constructs a class that
     /// `parent`'s type is or is above: then it runs the method only where the method's owner is one of those classes
-    /// or above it. `constructed` lists each class the caller constructs, first, with the types above it.
+    /// or above it. `constructed` lists each class the caller constructs, first, with the types above it. Before all
+    /// of these, a call on a value of `declared`, a class below `parent`'s type as [`declared_class`] reads it, runs
+    /// the method only where the method's owner is that class or below it.
     pub(crate) fn may_run<'g>(
         &self,
         (types, cascade): (&Types<'g>, &Cascade<'g>),
-        (caller, parent): (SymbolAt, SymbolAt),
+        (caller, parent, declared): (SymbolAt, SymbolAt, Option<SymbolAt>),
         constructed: &LazyCell<Vec<Vec<SymbolAt>>, impl FnOnce() -> Vec<Vec<SymbolAt>>>,
     ) -> bool {
         let Some(lineage) = &self.lineage else {
             return true;
         };
+        if declared.is_some_and(|declared| !lineage.contains(&declared)) {
+            return false;
+        }
         let base = cascade.class_of(parent);
         if let Some(class) = cascade.class_of(caller) {
             if lineage.contains(&class) {
@@ -53,6 +58,36 @@ impl Dispatching {
             .peekable();
         fixed.peek().is_none() || fixed.any(|classes| classes.contains(owner))
     }
+}
+
+/// The class or struct `call`'s receiver names, as the resolver reads it, where it sits below the class of `method`,
+/// the method the call binds, as the parents read for implementors or the member walk reach it: a value of a class is
+/// one of that class or of a class below it. None for a receiver of the method's own class, an interface or a type the
+/// graph does not hold, and for a call that spells no receiver.
+pub(crate) fn declared_class(
+    (types, cascade): (&Types<'_>, &Cascade<'_>),
+    call: &Call,
+    method: SymbolAt,
+) -> Option<SymbolAt> {
+    let graph = cascade.graph;
+    if graph.sym(method).kind != SymbolKind::Method
+        || matches!(cascade.conventions.implements, Implements::MethodSets(_))
+    {
+        return None;
+    }
+    let receiver = cascade.named_receiver(call)?;
+    let class = (cascade.class_from_the_root(call, receiver))
+        .or_else(|| cascade.receiver_class(call, receiver))
+        .filter(|&class| {
+            matches!(
+                graph.sym(class).kind,
+                SymbolKind::Class | SymbolKind::Struct
+            )
+        })?;
+    let base = cascade.class_of(method)?;
+    (class != base
+        && (types.ancestors(class, class.file).contains(&base) || cascade.is_above(base, class)))
+    .then_some(class)
 }
 
 /// Whether `call`, bound to `method`, names the member that runs, as [`NamedMemberCalls`] reads its spelling, so that

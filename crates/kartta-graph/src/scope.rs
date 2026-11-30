@@ -1625,7 +1625,7 @@ impl Cascade<'_> {
 
     /// The class a receiver names: the caller's own for a receiver the language writes for a value of that type, else
     /// the class of the receiver's name nearest the call.
-    fn receiver_class(&self, call: &Call, receiver: Str) -> Option<SymbolAt> {
+    pub(crate) fn receiver_class(&self, call: &Call, receiver: Str) -> Option<SymbolAt> {
         let written = self.graph.strings.resolve(receiver);
         if (self.conventions.own_type_receivers).is_some_and(|own| own.contains(&written)) {
             return self.class_of(call.caller_at());
