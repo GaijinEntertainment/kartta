@@ -18,6 +18,7 @@ lost, and what would reopen it.
 - [4.66 Verify a published release from its registries on every target](/design-docs/adr/4.66-release-verification.md)
 - [4.67 Run the whole of CI on `main` every week](/design-docs/adr/4.67-ci-schedule.md)
 - [4.77 Run the release builds on `main` every week](/design-docs/adr/4.77-release-schedule.md)
+- [4.79 Hold each toolchain image a workflow names to the repository's pin](/design-docs/adr/4.79-toolchain-images.md)
 
 ## Cargo.toml
 
