@@ -829,8 +829,40 @@ impl<'g> Cascade<'g> {
         match self.conventions.twins {
             Twins::Every => self.twins_in_reach(call, bound),
             Twins::Package(built_apart) => self.package_twins(built_apart, call.file, bound),
+            _ if self.conventions.include_reach == IncludeReach::Transitive => {
+                Vec::from_iter(self.definition_past_a_conditional(call, bound.0))
+            }
             _ => Vec::new(),
         }
+    }
+
+    // constraint: where includes paste text in place, a translation unit holds one definition of a callable, so a
+    // definition of `bound`'s callable in a file that reaches `bound`'s file is compiled only where a conditional
+    // leaves `bound` out, as a header's stub under one configuration beside the source file that defines the function;
+    // of several such definitions none is meant, each a platform's own most often, and test code is built apart
+    fn definition_past_a_conditional(&self, call: &Call, bound: SymbolAt) -> Option<SymbolAt> {
+        let symbol = self.graph.sym(bound);
+        let key = match self.graph.file(bound.file).callable(bound.index) {
+            Some(callable) if callable.role == CallableRole::Definition => Some(callable.key),
+            Some(_) => return None,
+            None if symbol.exported() => return None,
+            None => None,
+        };
+        let in_test = self.graph.flags(call.caller_at()).is_test();
+        let mut defined = self.named(symbol.name).iter().copied().filter(|&at| {
+            let other = self.graph.sym(at);
+            at.file != bound.file
+                && (in_test || !other.flags.is_test())
+                && other.qualified_name == symbol.qualified_name
+                && other.kind == symbol.kind
+                && (self.graph.file(at.file).callable(at.index)).is_some_and(|callable| {
+                    callable.role == CallableRole::Definition
+                        && key.is_none_or(|key| key == callable.key)
+                })
+                && self.reaches(at.file, bound.file)
+        });
+        let first = defined.next()?;
+        defined.next().is_none().then_some(first)
     }
 
     /// The definitions beside `bound` that a use in `file` reaches too, as a call does where a package holds them; a
