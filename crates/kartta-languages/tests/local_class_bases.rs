@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Selector};
+use kartta::{BuildOptions, Engine, Limits, Selector, SiteQuery};
 use tempfile::TempDir;
 
 fn build(language: &str, path: &str, source: &str) -> (TempDir, Engine) {
@@ -217,4 +217,119 @@ fn a_python_base_its_function_declares_no_class_of_names_the_module_s_class() {
         implementors(&engine, "m.py", "A", 1),
         [("m.Top".to_owned(), 5), ("m.D".to_owned(), 30)]
     );
+}
+
+/// The line of each site that reads the symbol `name` selects on `line` of `path`.
+fn reads(engine: &Engine, path: &str, name: &str, line: u32) -> Vec<u32> {
+    let (_, graph) = engine.graph_of(path).expect("the language claims the file");
+    let selector = Selector::new(name, Some(path)).with_line(Some(line));
+    let references = graph
+        .references(selector, SiteQuery::new(usize::MAX))
+        .expect("the name selects a symbol");
+    references.sites.iter().map(|site| site.line).collect()
+}
+
+const OTHER_FUNCTION: &str = "\
+def g():
+    class Base:
+        y = 2
+
+    return Base
+";
+
+const OWN_FUNCTION: &str = "\
+def f():
+    class Base:
+        y = 1
+
+    class Sub(Base):
+        def m(self):
+            return self.y
+
+    return Sub
+";
+
+#[test]
+fn a_python_member_of_self_in_a_local_class_binds_the_base_its_function_declares() {
+    let other_first = format!("{OTHER_FUNCTION}\n\n{OWN_FUNCTION}");
+    let own_first = format!("{OWN_FUNCTION}\n\n{OTHER_FUNCTION}");
+    for (source, own_y, other_y, read) in [(&own_first, 3, 14, 7), (&other_first, 10, 3, 14)] {
+        let (_tree, engine) = build("python", "m.py", source);
+
+        assert_eq!(reads(&engine, "m.py", "y", own_y), [read]);
+        assert_eq!(reads(&engine, "m.py", "y", other_y), Vec::<u32>::new());
+    }
+}
+
+const NESTED_BASES: &str = "\
+def g():
+    class Outer:
+        class Base:
+            y = 2
+
+    return Outer
+
+
+def f():
+    class Outer:
+        class Base:
+            y = 1
+
+    class Sub(Outer.Base):
+        def m(self):
+            return self.y
+
+    return Sub
+";
+
+#[test]
+fn a_python_member_of_self_reaches_through_a_qualified_base_of_its_function_s_class() {
+    let (_tree, engine) = build("python", "m.py", NESTED_BASES);
+
+    assert_eq!(reads(&engine, "m.py", "y", 12), [16]);
+    assert_eq!(reads(&engine, "m.py", "y", 4), Vec::<u32>::new());
+}
+
+/// The line of each callee of the function `name` selects on `line` of `path`.
+fn callees(engine: &Engine, path: &str, name: &str, line: u32) -> Vec<u32> {
+    let (_, graph) = engine.graph_of(path).expect("the language claims the file");
+    let selector = Selector::new(name, Some(path)).with_line(Some(line));
+    let callees = graph
+        .callees(selector, Limits::new(1))
+        .expect("the name selects a function");
+    (callees.reached.iter())
+        .map(|reached| reached.symbol.line)
+        .collect()
+}
+
+const OVERRIDES: &str = "\
+class Tests:
+    def test_inherits(self):
+        class Base:
+            def m(self):
+                pass
+
+        class Derived(Base):
+            pass
+
+        Derived.m()
+
+    def test_overrides(self):
+        class Base:
+            def m(self):
+                pass
+
+        class Derived(Base):
+            def m(self):
+                return 42
+
+        Derived.m()
+";
+
+#[test]
+fn a_python_call_on_a_local_class_walks_to_the_base_its_function_declares() {
+    let (_tree, engine) = build("python", "m.py", OVERRIDES);
+
+    assert_eq!(callees(&engine, "m.py", "test_inherits", 2), [4]);
+    assert_eq!(callees(&engine, "m.py", "test_overrides", 12), [18]);
 }

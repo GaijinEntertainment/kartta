@@ -2034,7 +2034,10 @@ impl Cascade<'_> {
         child: SymbolAt,
         admitted: fn(SymbolKind) -> bool,
     ) -> Vec<SymbolAt> {
-        let admits = |ty: SymbolAt| ty != child && admitted(self.graph.sym(ty).kind);
+        let innermost = self.parent_scope(child, base.written);
+        let admits = |ty: SymbolAt| {
+            ty != child && admitted(self.graph.sym(ty).kind) && self.in_local_scope(innermost, ty)
+        };
         if base.written_from_root {
             let mut located = self.located_base_types(base, child);
             located.retain(|&ty| admits(ty));
