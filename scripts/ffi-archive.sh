@@ -40,7 +40,7 @@ exports=$(nm -g "$archive" 2>/dev/null | awk '$2 == "T" && $3 ~ /^_?kartta_/ { p
 case $target in
   *-apple-darwin)
     # shellcheck disable=SC2046,SC2086 # one flag per export
-    cc -r -nostdlib $(printf ' -Wl,-u,%s' $exports) -Wl,-exported_symbol,'_kartta_*' "$archive" -o "$object"
+    cc -r -nostdlib -Wl,-S $(printf ' -Wl,-u,%s' $exports) -Wl,-exported_symbol,'_kartta_*' "$archive" -o "$object"
     ;;
   *-windows-gnu)
     # constraint: a partial link merges the import sections of every DLL into one, which binds a function to another
@@ -56,7 +56,7 @@ case $target in
     ld -r $(printf ' -u %s' $exports) "$built/rest.a" -o "$object"
     # constraint: a partial link keeps the sections a final link drops: the grammars' exports, which name local
     # symbols now, and LLVM's bitcode, which an image would map outside itself
-    objcopy --wildcard --keep-global-symbol 'kartta_*' -R .drectve -R .llvmbc -R .llvmcmd "$object"
+    objcopy --strip-debug --wildcard --keep-global-symbol 'kartta_*' -R .drectve -R .llvmbc -R .llvmcmd "$object"
     cp "$archive" "$built/imports.a"
     ar d "$built/imports.a" "@$built/others"
     ar rs "$built/imports.a" "$object"
@@ -67,7 +67,7 @@ case $target in
   *)
     # shellcheck disable=SC2046,SC2086 # one flag per export
     ld -r $(printf ' -u %s' $exports) "$archive" -o "$object"
-    objcopy --wildcard --keep-global-symbol 'kartta_*' "$object"
+    objcopy --strip-debug --wildcard --keep-global-symbol 'kartta_*' "$object"
     ;;
 esac
 
