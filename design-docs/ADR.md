@@ -317,6 +317,7 @@ lost, and what would reopen it.
 - [4.74 Answer find_symbols with fuzzy hits only when no keyword matches](/design-docs/adr/4.74-mcp-fuzzy-hits.md)
 - [4.75 List the calls a walk over callees could not follow, each with why](/design-docs/adr/4.75-mcp-unbound-callees.md)
 - [4.81 Name in each MCP answer what its filters selected](/design-docs/adr/4.81-mcp-filter-selection.md)
+- [4.82 Bound a find_callees answer by the size of its records](/design-docs/adr/4.82-mcp-callee-answer-size.md)
 
 ## crates/kartta-node
 
