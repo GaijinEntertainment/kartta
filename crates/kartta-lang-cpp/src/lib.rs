@@ -63,21 +63,26 @@
 //! its head, `template <> struct Box<bool> : Bits`, which tells it from its primary template under their one qualified
 //! name; no other class keeps one.
 //!
-//! A function-like macro is not a symbol: a definition without a return type outside a class, such as a test
-//! harness's `TEST(Suite, Case) {}`, is dropped, as is one inside a class that is not a constructor, a destructor or an
-//! operator, and a trailing annotation macro, `void load() LOCKS(mtx) {}`, never names the symbol it annotates. A macro
-//! before the return type, `JPH_INLINE float Tan(float x)`, keeps the function it annotates, pointer return types
-//! included, `IMGUI_API ImGuiTabItem* FindTab()`, as does an upper-case return type before a calling convention,
-//! `BOOL WINAPI DllMain()`. A macro between the return type and the name, `XMMATRIX XM_CALLCONV XMMatrixRotationZ()`,
-//! and a return type written with a scope after a macro, `INLINE std::string to_string()`, both read by the parser as
-//! a scope of the name, name no owner. The scope a definition writes after them, `LRESULT CALLBACK
-//! Window::wndProc()`, names its owner. A name a space or a line break sets apart from its parameters after a macro
-//! and a return type, `GLM_FUNC_QUALIFIER typename genType::row_type row (`, which the parser evicts into an error,
-//! still names the function, and a conversion operator after a macro, `ML_INLINE double4::operator int4() const`, is
-//! `operator int4` of `double4`. A macro before a namespace-scope variable's type on its line, `DAS_API uint32_t
-//! flags;` or `extern KRNLIMP Map *map;`, keeps the variable. Its signature starts past a macro that opens the
-//! declaration, `uint32_t flags`, and keeps one after a specifier, `extern KRNLIMP Map *map`. A declaration that
-//! holds a parse error past that yields no field and no data symbol.
+//! A function-like macro names no function: a trailing annotation macro, `void load() LOCKS(mtx) {}`, never names the
+//! symbol it annotates, and a body a macro's call heads outside every function, a test harness's `TEST(Suite, Case) {}`
+//! or `TEST_CASE("x") {}`, is a label named by the call as written, a method inside a class, that makes the calls and
+//! the reads of its body: no call binds it, and it is an entry point, since what runs it spells another name. A call
+//! heads the body where its name is spelled as a macro and opens its item, its arguments hold no `;` or `{` outside
+//! their literals, only comments part it from the body, and the item before it, where a declaration or a statement,
+//! ends in a `;` or a `}`, as a declaration still open is what such a macro annotates. Any other definition without a
+//! return type outside a class is dropped, as is one inside a class that is not a constructor, a destructor or an
+//! operator. A macro before the return type, `JPH_INLINE float Tan(float x)`, keeps the function it annotates, pointer
+//! return types included, `IMGUI_API ImGuiTabItem* FindTab()`, as does an upper-case return type before a calling
+//! convention, `BOOL WINAPI DllMain()`. A macro between the return type and the name, `XMMATRIX XM_CALLCONV
+//! XMMatrixRotationZ()`, and a return type written with a scope after a macro, `INLINE std::string to_string()`, both
+//! read by the parser as a scope of the name, name no owner. The scope a definition writes after them, `LRESULT
+//! CALLBACK Window::wndProc()`, names its owner. A name a space or a line break sets apart from its parameters after a
+//! macro and a return type, `GLM_FUNC_QUALIFIER typename genType::row_type row (`, which the parser evicts into an
+//! error, still names the function, and a conversion operator after a macro, `ML_INLINE double4::operator int4()
+//! const`, is `operator int4` of `double4`. A macro before a namespace-scope variable's type on its line, `DAS_API
+//! uint32_t flags;` or `extern KRNLIMP Map *map;`, keeps the variable. Its signature starts past a macro that opens the
+//! declaration, `uint32_t flags`, and keeps one after a specifier, `extern KRNLIMP Map *map`. A declaration that holds
+//! a parse error past that yields no field and no data symbol.
 //!
 //! # Calls
 //!
