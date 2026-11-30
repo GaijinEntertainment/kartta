@@ -66,7 +66,11 @@ member call binds a member of the caller's own owner only on one of them. Where 
 apart from its instances' methods of one name, as Ruby's `Formula.build` and `Formula#build`, a member call or use on
 the class binds the class's own method of an owner first, and one on any other receiver the instances' method first.
 Where a language's includes are transitive, as C++'s are, a call of a name at most 32 definitions share that no included
-file defines binds the one file the includes reach in turn that defines it, a member call only a member. Where scopes
+file defines binds the one file the includes reach in turn that defines it, a member call only a member. There a call
+that binds a definition binds too the one other definition of that callable, or of a `static` one's name, outside test
+code, whose file includes the first definition's file, directly or through others: a translation unit holds one
+definition of a callable, so the two are a conditional's alternatives, as a header's stub of one configuration and the
+source file that defines the function; where several files hold one, the call binds none of them. Where scopes
 nest, as C++'s do, a member call on an operand of a declared class binds the member of the class of that name nearest
 the caller's file, and of namesakes equally near, the one the class's spelling names from the caller's scope outward: of
 a template and its specializations, which share one qualified name, the explicit specialization that takes the template
