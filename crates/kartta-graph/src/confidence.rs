@@ -96,4 +96,9 @@ pub const PARENT_DIR: u8 = 30;
 /// language marks one by [`kartta_lang::Conventions::setter_suffix`], and so does a member of the caller's owner on a
 /// field of a listed receiver, where the language's [`kartta_lang::Conventions::unlisted_receivers`] say so. A file
 /// whose top level names a member, which keeps no receiver for the name, lists among the member's references here.
+///
+/// Under [`kartta_lang::CallsOnValues::NoNearestGuess`], a member call on the empty receiver whose caller's own file or
+/// includes offer the caller itself, or a declaration of it, passes over it there where a callable of another name
+/// answers the call, and binds here whatever a tier past it finds: `get_impl()->tick()` in `Wrapper::tick` binds
+/// `Impl::tick` as a guess.
 pub const FIRST_PARTY: u8 = 15;

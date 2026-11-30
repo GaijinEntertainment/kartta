@@ -3608,6 +3608,70 @@ fn a_member_call_on_a_value_binds_no_nearby_member_where_the_language_guesses_no
 }
 
 #[test]
+fn a_cpp_member_call_on_a_value_passes_over_its_caller_while_another_callable_answers_the_name() {
+    let declared = |symbol, key: &str, role| Callable::new(SymbolId(symbol), key.to_owned(), role);
+    let held = file(
+        "impl.h",
+        vec![
+            class_in("", "Impl", 1, 3),
+            member("Impl", "tick", SymbolKind::Method, 2),
+        ],
+        Vec::new(),
+    );
+    let mut header = file(
+        "relay.h",
+        vec![
+            class_in("", "Wrapper", 1, 4),
+            member("Wrapper", "tick", SymbolKind::Method, 2),
+            member("Wrapper", "run", SymbolKind::Method, 3),
+        ],
+        Vec::new(),
+    );
+    header.callables = vec![
+        declared(1, "Wrapper::tick()", CallableRole::Declaration),
+        declared(2, "Wrapper::run()", CallableRole::Declaration),
+    ];
+    let mut source = including(
+        "relay.cpp",
+        &["relay.h", "impl.h"],
+        vec![
+            member_call(0, "", "tick", 3),
+            call(0, "tick", 4),
+            member_call(1, "", "run", 7),
+        ],
+    );
+    source.symbols = vec![
+        member("Wrapper", "tick", SymbolKind::Method, 2),
+        member("Wrapper", "run", SymbolKind::Method, 6),
+    ];
+    source.callables = vec![
+        declared(0, "Wrapper::tick()", CallableRole::Definition),
+        declared(1, "Wrapper::run()", CallableRole::Definition),
+    ];
+
+    let graph = graph_of(cpp(), &[held, header, source]);
+    let walk = |name| {
+        graph
+            .callees(name, Limits::new(1))
+            .expect("the name selects a symbol")
+    };
+
+    let tick = walk("Wrapper::tick");
+    assert_eq!(
+        (reached(&tick), self_call(&tick)),
+        (vec!["impl.h:2@15".to_owned()], Some((4, 80))),
+        "`get_impl()->tick()` passes over the caller and its declaration and binds `Impl::tick` as a guess, while the \
+         bare `tick()` still binds the caller"
+    );
+    let run = walk("Wrapper::run");
+    assert_eq!(
+        (reached(&run), self_call(&run)),
+        (Vec::new(), Some((7, 80))),
+        "no other callable answers `run`, so the call on a value binds its caller as before"
+    );
+}
+
+#[test]
 fn a_member_call_binds_a_free_function_its_file_defines_or_the_one_of_its_name() {
     let same_file = graph(&[
         file(

@@ -576,7 +576,9 @@ pub enum CallsOnValues {
     NearestGuessed,
     /// None near the caller, where such a value's type is most often declared far from it, as a C++ operand's
     /// container, smart pointer or library type is, so the nearest namesake is most often not what the value holds.
-    /// The one callable of the name still binds.
+    /// The one callable of the name still binds. The caller's own file and includes do not bind the caller itself
+    /// where a callable of another qualified name answers the call, as a member forwarding to its namesake on another
+    /// object writes it, and what binds past them binds as a guess.
     NoNearestGuess,
 }
 

@@ -153,6 +153,9 @@ pub(crate) struct Cascade<'g> {
     pub(crate) owner_ancestors: Derived<Str, Option<Rc<Ancestors>>>,
     pub(crate) receiver_types: Derived<(SymbolAt, Str), Value<'g>>,
     pub(crate) evaluations: Cell<u16>,
+    // constraint: `scoped` sets it where a scope tier passes over the call's caller, and `resolve_by_name` reads it,
+    // keeping the value of a resolution it runs inside of
+    pub(crate) passed_over_the_caller: Cell<bool>,
     empty_receiver: Option<Str>,
     // constraint: a written definition is likelier a call's callee than a namesake a macro invocation writes, so a call
     // the cascade binds to a made one or leaves ambiguous among a name's made ones runs again on a twin that holds the
@@ -186,6 +189,7 @@ impl<'g> Cascade<'g> {
             owner_ancestors: RefCell::default(),
             receiver_types: RefCell::default(),
             evaluations: Cell::new(0),
+            passed_over_the_caller: Cell::new(false),
             empty_receiver: graph.strings.get(""),
             written_only,
             written: OnceCell::new(),
@@ -1469,6 +1473,16 @@ impl<'g> Cascade<'g> {
     }
 
     fn resolve_by_name(&self, call: &Call) -> Result<Bound, Miss> {
+        let outer = self.passed_over_the_caller.replace(false);
+        let bound = self.resolve_by_scope_or_name(call);
+        if self.passed_over_the_caller.replace(outer) {
+            bound.map(|(at, _)| (at, confidence::FIRST_PARTY))
+        } else {
+            bound
+        }
+    }
+
+    fn resolve_by_scope_or_name(&self, call: &Call) -> Result<Bound, Miss> {
         let candidates = self.candidates(call);
         let on_a_value;
         let call = match self.member_of_a_reached_owner(call, &candidates) {
