@@ -1,6 +1,17 @@
 import {execFileSync} from 'node:child_process';
-import {pbkdf2} from 'node:crypto';
-import {mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {once} from 'node:events';
+import {
+	closeSync,
+	mkdtempSync,
+	openSync,
+	read,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+	writeSync,
+} from 'node:fs';
+import {createServer, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setImmediate} from 'node:timers/promises';
@@ -495,55 +506,113 @@ test.skipIf(process.platform !== 'linux')('close ends the watch thread', {timeou
 	await expect.poll(watchThreads, {timeout: 20_000}).toBe(0);
 });
 
-const derive = promisify(pbkdf2);
+const readFrom = promisify(read);
+
+/** The named pipes this process made, which tells each one apart on Windows. */
+let pipes = 0;
 
 /**
- * Holds every thread of libuv's pool with a key derivation each, so a query called meanwhile waits for one in the pool's
- * queue until well after a stop sent right after the call, and no longer, since the hold is most of what such a test
- * takes; settles once the threads are free.
+ * A pipe this process reads from libuv's pool and writes to from the JS thread, closed once the test finishes: the
+ * descriptor a read takes, and the write that wakes the reads waiting on it. Windows has no FIFO, so there it is a named
+ * pipe this process serves.
  */
-async function poolHeld(): Promise<void> {
+async function pipe(): Promise<{fd: number; write: (bytes: Uint8Array) => void}> {
+	if (process.platform === 'win32') {
+		pipes += 1;
+		const name = `\\\\.\\pipe\\kartta-node-${process.pid}-${pipes}`;
+		const server = createServer();
+		const accepted = new Promise<Socket>((resolve) => {
+			server.once('connection', resolve);
+		});
+		server.listen(name);
+		await once(server, 'listening');
+		const fd = openSync(name, 'r');
+		const socket = await accepted;
+		onTestFinished(() => {
+			closeSync(fd);
+			socket.destroy();
+			server.close();
+		});
+		return {
+			fd,
+			write: (bytes) => {
+				socket.write(bytes);
+			},
+		};
+	}
+	const fifo = path.join(tree(0), 'pool');
+	execFileSync('mkfifo', [fifo]);
+	// constraint: an open of a FIFO for reading alone waits for a writer, where Linux and macOS open one for both at once
+	const fd = openSync(fifo, 'r+');
+	onTestFinished(() => {
+		closeSync(fd);
+	});
+	return {
+		fd,
+		write: (bytes) => {
+			writeSync(fd, bytes);
+		},
+	};
+}
+
+/**
+ * Holds every thread of libuv's pool in a read of a pipe nothing writes to, and answers the release that frees them,
+ * which also runs once the test finishes. The pool runs its work first in, first out, so a query called before the
+ * release waits in its queue behind the reads, however long the JS thread takes to stop it.
+ */
+async function poolHeld(): Promise<() => Promise<void>> {
+	const {fd, write} = await pipe();
 	step('holding the pool');
 	const threads = Number(process.env.UV_THREADPOOL_SIZE ?? '4');
-	await Promise.all(Array.from({length: threads}, async () => derive('kartta', 'salt', 100_000, 64, 'sha512')));
-	step('freed the pool');
+	const reads = Array.from({length: threads}, async () => readFrom(fd, new Uint8Array(1), 0, 1, null));
+	let freed: Promise<void> | undefined;
+	const release = async (): Promise<void> => {
+		freed ??= (async () => {
+			write(new Uint8Array(threads));
+			await Promise.all(reads);
+			step('freed the pool');
+		})();
+		return freed;
+	};
+	onTestFinished(release);
+	return release;
 }
 
 test('close cancels a grep queued for a pool thread, which then answers at once', async () => {
 	const kartta = open(200);
 	await kartta.build();
-	const held = poolHeld();
+	const release = await poolHeld();
 
 	const grepped = kartta.grep({patterns: ['f0\\(']});
 	kartta.close();
+	await release();
 
 	expect(await grepped).toMatchObject({cancelled: true, files: [], candidates: 200, searched: 0, unsearched: 200});
-	await held;
 });
 
 test('close cancels a grep through call queued for a pool thread too', async () => {
 	const kartta = open(200);
 	await kartta.build();
-	const held = poolHeld();
+	const release = await poolHeld();
 
 	const grepped = kartta.call('grep', {patterns: ['f0\\('], id: 7});
 	kartta.close();
+	await release();
 
 	expect(await grepped).toMatchObject({cancelled: true, files: [], candidates: 200, searched: 0, unsearched: 200});
-	await held;
 });
 
 test('an abort stops a grep queued for a pool thread, and the next grep answers whole', async () => {
 	const kartta = open(200);
 	await kartta.build();
-	const held = poolHeld();
+	const release = await poolHeld();
 	const controller = new AbortController();
 
 	const grepped = kartta.grep({patterns: ['f0\\(']}, {signal: controller.signal});
 	controller.abort();
+	await release();
 
 	expect(await grepped).toMatchObject({cancelled: true, files: [], candidates: 200, searched: 0, unsearched: 200});
-	await held;
 	expect(await kartta.grep({patterns: ['f0\\(']})).toMatchObject({cancelled: false, searched: 200, unsearched: 0});
 });
 
