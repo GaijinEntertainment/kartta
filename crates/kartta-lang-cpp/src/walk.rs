@@ -323,6 +323,16 @@ impl<'s, 't> Replayer<'s, 't> {
         symbol.signature = Some(written);
         symbol.flags = self.base_flags().with_label(true).with_entry(true);
         let id = self.push_symbol(symbol);
+        if holds_only_macro_bodies(body, self.source) {
+            let label = &self.raw.symbols[id.0 as usize];
+            self.namespace_paths.push(label.qualified_name.clone());
+            self.namespaces.push(NamespaceScope {
+                end: body.end_byte(),
+                path: Some(self.namespace_paths.len() - 1),
+                name: Some(label.name.clone()),
+            });
+            return;
+        }
         self.functions.push(FunctionScope {
             end: body.end_byte(),
             id,
@@ -335,9 +345,22 @@ impl<'s, 't> Replayer<'s, 't> {
             .ancestors
             .last()
             .is_some_and(|parent| matches!(parent.kind(), "translation_unit" | "declaration_list"));
-        if at_file_or_namespace_scope && let Some(head) = macro_call_before(block, self.source) {
+        if (at_file_or_namespace_scope || self.in_macro_namespace_body())
+            && let Some(head) = macro_call_before(block, self.source)
+        {
             self.open_macro_body(head, block);
         }
+    }
+
+    /// Whether the node at hand stands in the body of the innermost namespace, one a macro's call heads, or in a
+    /// preprocessor branch of that body.
+    fn in_macro_namespace_body(&self) -> bool {
+        let body =
+            (self.ancestors.iter().rev()).find(|ancestor| !ancestor.kind().starts_with("preproc_"));
+        body.is_some_and(|body| {
+            body.kind() == "compound_statement"
+                && (self.namespaces.last()).is_some_and(|scope| scope.end == body.end_byte())
+        })
     }
 
     fn declare_pure_virtual(&mut self, node: Node<'_>) {
@@ -469,7 +492,7 @@ impl<'s, 't> Replayer<'s, 't> {
     fn push_data(&mut self, node: Node<'_>) {
         if node.child_by_field_name("type").is_none()
             || node.has_error()
-            || !at_namespace_scope(node)
+            || !(at_namespace_scope(node) || self.in_macro_namespace_body())
         {
             return;
         }
@@ -900,6 +923,39 @@ fn follows_a_whole_item(head: Node<'_>, source: &[u8]) -> bool {
                 | "expression_statement"
         ) || matches!(source[..item.end_byte()].last(), Some(b';' | b'}'))
     })
+}
+
+/// Whether `body`, which a macro's call heads, holds another such body and no statement, as a namespace's does,
+/// `TEST_SUITE("s") { TEST_CASE("a") {} }`, where a function's body holds statements.
+fn holds_only_macro_bodies(body: Node<'_>, source: &[u8]) -> bool {
+    let mut heads = false;
+    let mut items: Vec<Node<'_>> = child_nodes(body).collect();
+    while let Some(item) = items.pop() {
+        let kind = item.kind();
+        let heads_a_body = || {
+            let next = item
+                .next_sibling()
+                .filter(|next| next.kind() == "compound_statement");
+            next.and_then(|block| macro_call_before(block, source))
+                .is_some()
+        };
+        if kind.starts_with("preproc_if") || kind.starts_with("preproc_el") {
+            items.extend(child_nodes(item));
+        } else if kind == "compound_statement" && macro_call_before(item, source).is_some()
+            || kind == "function_definition"
+                && item.child_by_field_name("type").is_none()
+                && item
+                    .child_by_field_name("body")
+                    .is_some_and(|block| is_macro_head(item, block, source))
+        {
+            heads = true;
+        } else if (kind.ends_with("_statement") || kind == "for_range_loop")
+            && !(kind == "expression_statement" && heads_a_body())
+        {
+            return false;
+        }
+    }
+    heads
 }
 
 /// The call of a function-like macro the parser closes as a statement of its own right before `block`, where an
@@ -3895,6 +3951,74 @@ static int free_helper() { return 2; }
         );
 
         assert_eq!(names(&raw), ["TEST(Suite, Case)", "TEST(Suite, Other)"]);
+    }
+
+    #[test]
+    fn a_label_s_body_that_holds_only_macro_bodies_is_a_namespace_of_them() {
+        let raw = extract(
+            b"namespace n {\nTEST_SUITE(\"s\")\n{\nint shared;\nstatic void util() { go(); }\n\
+              TEST_CASE(\"a\")\n{\n\thelper();\n}\n#if HAS_X\nTEST(Suite, Case) { util(); }\n\
+              TEST_CASE(\"b\")\n{\n\tother();\n}\n#endif\n}\n}\n",
+        );
+
+        assert_eq!(
+            spans(&raw),
+            [
+                ("n::TEST_SUITE(\"s\")", 2, 17),
+                ("n::TEST_SUITE(\"s\")::shared", 4, 4),
+                ("n::TEST_SUITE(\"s\")::util", 5, 5),
+                ("n::TEST_SUITE(\"s\")::TEST_CASE(\"a\")", 6, 9),
+                ("n::TEST_SUITE(\"s\")::TEST(Suite, Case)", 11, 11),
+                ("n::TEST_SUITE(\"s\")::TEST_CASE(\"b\")", 12, 15)
+            ]
+        );
+        assert!(symbol(&raw, "TEST_SUITE(\"s\")").flags.is_label());
+        assert_eq!(
+            qualified_names(&extract(b"SUITE(Name)\n{\nTEST(Case) { go(); }\n}\n")),
+            ["SUITE(Name)", "SUITE(Name)::TEST(Case)"]
+        );
+        assert_eq!(
+            makers(&raw),
+            [
+                ("", "TEST_SUITE"),
+                ("n::TEST_SUITE(\"s\")::util", "go"),
+                ("", "TEST_CASE"),
+                ("n::TEST_SUITE(\"s\")::TEST_CASE(\"a\")", "helper"),
+                ("n::TEST_SUITE(\"s\")::TEST(Suite, Case)", "util"),
+                ("", "TEST_CASE"),
+                ("n::TEST_SUITE(\"s\")::TEST_CASE(\"b\")", "other")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_label_s_body_that_holds_a_statement_keeps_the_calls_of_its_blocks() {
+        let raw = extract(
+            b"TEST_F(f, a)\n{\n\tgo();\n\tASSERT_EQ(0, r) { log(); }\n}\n\
+              TEST_CASE(\"b\")\n{\n\tSECTION(\"c\") { run(); }\n\t{ step(); }\n}\n\
+              TEST_CASE(\"d\")\n{\n#ifdef HAS_X\n\tprepare();\n#endif\n\tSECTION(\"e\") { run(); }\n}\n",
+        );
+
+        assert_eq!(
+            names(&raw),
+            ["TEST_F(f, a)", "TEST_CASE(\"b\")", "TEST_CASE(\"d\")"]
+        );
+        assert_eq!(
+            makers(&raw),
+            [
+                ("TEST_F(f, a)", "go"),
+                ("TEST_F(f, a)", "ASSERT_EQ"),
+                ("TEST_F(f, a)", "log"),
+                ("", "TEST_CASE"),
+                ("TEST_CASE(\"b\")", "SECTION"),
+                ("TEST_CASE(\"b\")", "run"),
+                ("TEST_CASE(\"b\")", "step"),
+                ("", "TEST_CASE"),
+                ("TEST_CASE(\"d\")", "prepare"),
+                ("TEST_CASE(\"d\")", "SECTION"),
+                ("TEST_CASE(\"d\")", "run")
+            ]
+        );
     }
 
     #[test]

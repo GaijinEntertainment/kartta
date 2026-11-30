@@ -66,7 +66,9 @@
 //! A function-like macro names no function: a trailing annotation macro, `void load() LOCKS(mtx) {}`, never names the
 //! symbol it annotates, and a body a macro's call heads outside every function, a test harness's `TEST(Suite, Case) {}`
 //! or `TEST_CASE("x") {}`, is a label named by the call as written, a method inside a class, that makes the calls and
-//! the reads of its body: no call binds it, and it is an entry point, since what runs it spells another name. A call
+//! the reads of its body: no call binds it, and it is an entry point, since what runs it spells another name. Where
+//! that body holds another such body and no statement, `TEST_SUITE("s") {}`, the label also names a namespace that owns
+//! what the body holds, and makes no call of its own, as a namespace's body holds declarations alone. A call
 //! heads the body where its name is spelled as a macro and opens its item, its arguments hold no `;` or `{` outside
 //! their literals, only comments part it from the body, and the item before it, where a declaration or a statement,
 //! ends in a `;` or a `}`, as a declaration still open is what such a macro annotates. Any other definition without a
