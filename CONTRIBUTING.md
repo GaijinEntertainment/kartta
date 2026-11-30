@@ -71,7 +71,8 @@ you open the pull request.
   `vp run typecheck`, `vp run build` and `vp test`, with the `vp` of `node_modules/.bin`
   ([`.claude/rules/node.md`](/.claude/rules/node.md)).
 - **A dependency or toolchain bump**: `python3 notices/generate.py`, and commit the `notices/THIRD-PARTY-NOTICES.txt` it
-  writes.
+  writes. A Rust or Node bump also moves each `rust:` or `node:` image a workflow names, its tag and its digest
+  together, which the `toolchain-images` job of `ci.yml` checks ([ADR 4.79](/design-docs/adr/4.79-toolchain-images.md)).
 - **A version change**: `scripts/version.sh --check`.
 
 A pull request that touches a path the `pull_request` filter of
