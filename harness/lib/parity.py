@@ -1,0 +1,1174 @@
+#!/usr/bin/env -S python3 -I
+"""Parity harness for kartta clean-up work: drives kartta-mcp over stdio, so it survives renames of the Rust API.
+
+answers  run a fixed query plan derived from the tree's own answers and write one JSON line per call
+compare  diff two answers files, by tool, tracing queries one side could not ask to the answer they came from
+perf     alternate two binaries building one tree, the first side flipping each round: build seconds, peak footprint, resident memory after the build
+rev      build a revision's release kartta-mcp in a detached worktree and print the binary's path
+call     index a tree and print the answers to a few calls, optionally repeated, to chase a difference by hand
+tools    list each MCP tool of a binary with its parameters, as `call` takes them
+diffcall ask one call of two binaries on one tree and list the record lines only one answer holds, by tag and kind
+
+Each server's own tools/list decides how it is spoken to (Dialect): one that lists index_root (kartta #170 on) gets
+index_repo sent as index_root and the indexed root on every other call, one that lists index_repo gets index_root sent
+as index_repo and a root equal to the indexed one dropped. A plan, a call and an answers file therefore read the same
+against a binary on either side of that change.
+
+Run it through the harness router, `harness parity <command> ...`. Everything it writes lives under the configured
+cache directory or at the paths it is given.
+"""
+
+import argparse
+import collections
+import difflib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import harnesscfg
+
+CACHE = harnesscfg.cache()
+REPO = harnesscfg.kartta()
+
+# Bumped whenever the plan asks something new, so compare warns when it lines up two different plans.
+PLAN_VERSION = 7
+
+# Paths no tree holds: absolute, with a drive, with a backslash, one that climbs out of the root, and a well-formed
+# relative one.
+FOREIGN_PATHS = ["/etc/hosts", "C:/kartta-parity", "kartta-parity\\probe.rs", "../kartta-parity",
+                 "kartta-parity/missing.rs"]
+
+# The extensions each language family claims, as crates/kartta-lang-*/src/lib.rs claim them on main. Only used to
+# pick each family's files through glob_files; a family missing here is reported and skipped, not guessed.
+EXTENSIONS = {
+    "bash": ["sh", "bash"],
+    "blk": ["blk"],
+    "cpp": ["cpp", "cc", "cxx", "h", "hpp", "hxx", "hh", "c", "inl", "inc", "m", "mm"],
+    "daslang": ["das"],
+    "dshl": ["dshl"],
+    "go": ["go"],
+    "jsts": ["ts", "mts", "cts", "tsx", "js", "jsx", "mjs", "cjs"],
+    "jvm": ["java"],
+    "lua": ["lua"],
+    "php": ["php", "phtml"],
+    "puppet": ["pp"],
+    "python": ["py", "pyi"],
+    "quirrel": ["nut"],
+    "ruby": ["rb"],
+    "rust": ["rs"],
+}
+
+CALLABLE = {"function", "method", "macro"}
+TYPES = {"class", "struct", "interface", "trait", "defined-type", "enum", "type-alias"}
+# The kinds find_implementations resolves; an enum or an alias only ever answers "did you mean".
+CONTRACTS = {"class", "struct", "interface", "trait"}
+DATA = {"field", "variable", "constant", "enum-variant"}
+
+IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+ATTR = re.compile(r'([a-z_]+)="((?:[^"\\]|\\.)*)"')
+ESCAPE = re.compile(r"\\(u\{[0-9a-fA-F]+\}|.)")
+SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+# --- the server -------------------------------------------------------------------------------------------------------
+
+
+def server_env(cache_dir=None, threads=None, grep_index=None):
+    """The caller's environment less every KARTTA_ variable, with the watch off, the content cache and the grep index
+    off unless given (a server told nothing defaults both on), and, when given, a content cache, a thread count and a
+    grep content index, a file or mmap one kept under the harness's own directory."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
+    env["KARTTA_CACHE_DIR"] = ""
+    env["KARTTA_GREP_INDEX"] = ""
+    env["KARTTA_WATCH"] = "off"
+    if cache_dir is not None:
+        env["KARTTA_CACHE_DIR"] = str(cache_dir)
+    if threads is not None:
+        env["KARTTA_THREADS"] = str(threads)
+    if grep_index is not None:
+        env["KARTTA_GREP_INDEX"] = grep_index
+        env["KARTTA_GREP_INDEX_DIR"] = str(CACHE / "grep-index")
+        (CACHE / "grep-index").mkdir(parents=True, exist_ok=True)
+    return env
+
+
+class Dialect:
+    """How one server names its index tool and its root, read from the server's own tools/list.
+
+    A server from kartta #170 on lists index_root, and every tool of it but index_stats takes a required root; an
+    index_stats without one lists every root held. A server before it lists index_repo, holds one index and takes no
+    root but index_repo's. adapt() turns a call written for either into the call this server takes, so the plan, a
+    script and the keys of an answers file stay in one vocabulary whatever the binary."""
+
+    def __init__(self, schemas):
+        self.schemas = schemas
+        self.rooted = "index_root" in schemas
+        self.index_tool = "index_root" if self.rooted else "index_repo"
+        self.root = None
+
+    @classmethod
+    def listed(cls, result):
+        """The dialect of a server from its tools/list result."""
+        return cls({tool["name"]: tool.get("inputSchema") or {} for tool in (result or {}).get("tools", [])})
+
+    def adapt(self, tool, arguments):
+        """The tool and arguments to send: the index call under this server's name, whose root becomes the one the
+        other calls name; on a rooted server that root added to a call that takes one and names none, on a server
+        without roots a root equal to it dropped. A root other than the indexed one is sent as written, so the server
+        answers what it does with it."""
+        if tool in ("index_repo", "index_root"):
+            self.root = arguments.get("root", self.root)
+            return self.index_tool, arguments
+        takes = self.schemas.get(tool, {}).get("properties") or {}
+        if self.rooted:
+            if self.root is not None and "root" not in arguments and "root" in takes:
+                return tool, {"root": self.root, **arguments}
+        elif "root" in arguments and "root" not in takes and arguments["root"] == self.root:
+            return tool, {name: value for name, value in arguments.items() if name != "root"}
+        return tool, arguments
+
+    def params(self, tool, arguments):
+        """The tools/call params of one call as adapt() turns it, for a script that speaks JSON-RPC itself."""
+        tool, arguments = self.adapt(tool, arguments)
+        return {"name": tool, "arguments": arguments}
+
+
+class Server:
+    """One kartta-mcp process spoken to over stdio; stderr goes to an anonymous file so a chatty server never blocks.
+
+    It reads tools/list once after initialize, and call() sends each call through that Dialect."""
+
+    def __init__(self, command, env):
+        self.stderr = tempfile.TemporaryFile()
+        self.proc = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, env=env
+        )
+        self.next_id = 1
+        self.request("initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "kartta-parity", "version": str(PLAN_VERSION)},
+        })
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        listed, error = self.request("tools/list", {})
+        if error is not None:
+            raise RuntimeError(f"tools/list failed: {json.dumps(error)}\n" + self.stderr_text()[-4000:])
+        self.dialect = Dialect.listed(listed)
+
+    def send(self, message):
+        self.proc.stdin.write((json.dumps(message) + "\n").encode())
+        self.proc.stdin.flush()
+
+    def stderr_text(self):
+        self.stderr.seek(0)
+        return self.stderr.read().decode(errors="replace")
+
+    def request(self, method, params):
+        """The result of one request, or None and the JSON-RPC error."""
+        ident = self.next_id
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError("server closed stdout:\n" + self.stderr_text()[-4000:])
+            message = json.loads(line)
+            if message.get("id") == ident:
+                if "error" in message:
+                    return None, message["error"]
+                return message["result"], None
+
+    def call(self, tool, arguments):
+        """The answer text of one tool call and whether it is an error."""
+        tool, arguments = self.dialect.adapt(tool, arguments)
+        result, error = self.request("tools/call", {"name": tool, "arguments": arguments})
+        if error is not None:
+            return "JSON-RPC error: " + json.dumps(error, sort_keys=True), True
+        text = "\n".join(part.get("text", "") for part in result.get("content", []))
+        return text, bool(result.get("isError"))
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=600)
+        return self.stderr_text()
+
+
+def wait_built(ask, answer, failed, pause=1.0):
+    """The index call's answer once the index is held, and whether it failed. A build past the index tool's 30 s wait
+    answers status="building" (unit-1033 on), so this asks index_stats every `pause` seconds until no root it lists
+    says so; a build that ended status="failed" is a failure. `ask(tool, arguments)` returns (text, failed), as
+    Server.call does."""
+    while not failed and 'status="building"' in answer:
+        time.sleep(pause)
+        answer, failed = ask("index_stats", {})
+    return answer, failed or 'status="failed"' in answer
+
+
+def time_figures(stderr):
+    """The instructions retired and the user seconds /usr/bin/time -l reported in a server's stderr."""
+    retired = re.search(r"(\d+)\s+instructions retired", stderr)
+    user = re.search(r"([\d.]+)\s+user", stderr)
+    return int(retired.group(1)) if retired else float("nan"), float(user.group(1)) if user else float("nan")
+
+
+# --- reading answers --------------------------------------------------------------------------------------------------
+
+
+def unescape(value):
+    """An attribute value as the server wrote it, Rust's Debug escaping undone."""
+
+    def one(match):
+        code = match.group(1)
+        if code.startswith("u{"):
+            return chr(int(code[2:-1], 16))
+        return SIMPLE_ESCAPES.get(code, code)
+
+    return ESCAPE.sub(one, value)
+
+
+def records(text, tag):
+    """The attributes of every `<tag .../>` or `<tag ...>` line of an answer."""
+    opening = "<" + tag + " "
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(opening):
+            yield {key: unescape(value) for key, value in ATTR.findall(stripped)}
+
+
+def rank(*parts):
+    """A stable pseudo-random rank: the sample it orders moves by one when one candidate comes or goes."""
+    return int(hashlib.sha1("\0".join(parts).encode()).hexdigest()[:15], 16)
+
+
+def key_of(tool, args):
+    return tool + " " + json.dumps(args, sort_keys=True, ensure_ascii=False)
+
+
+# --- answers ----------------------------------------------------------------------------------------------------------
+
+
+class Plan:
+    """Asks each distinct call once, in plan order, and writes one JSON line per call."""
+
+    def __init__(self, server, out):
+        self.server = server
+        self.out = out
+        self.answers = {}
+        self.seq = 0
+        self.per_tool = collections.defaultdict(lambda: [0, 0.0])
+
+    def ask(self, tool, args, parents=(), unkeyed=None):
+        """`unkeyed` arguments reach the server and stay out of the key, so a binary that takes them and one that does
+        not ask the same call."""
+        key = key_of(tool, args)
+        if key in self.answers:
+            return key, self.answers[key]
+        started = time.monotonic()
+        text, error = self.server.call(tool, {**args, **(unkeyed or {})})
+        elapsed = time.monotonic() - started
+        self.seq += 1
+        record = {
+            "seq": self.seq, "key": key, "tool": tool, "args": args, "parents": sorted(set(parents)),
+            "error": error, "ms": round(elapsed * 1000, 1), "text": text,
+        }
+        self.out.write(json.dumps(record, ensure_ascii=False) + "\n")
+        self.answers[key] = text
+        self.per_tool[tool][0] += 1
+        self.per_tool[tool][1] += elapsed
+        return key, text
+
+
+def glob_paths(text, extensions):
+    suffixes = tuple("." + extension for extension in extensions)
+    return [line for line in text.splitlines() if line.lower().endswith(suffixes) and not line.startswith(("(", '"'))]
+
+
+def outline_symbols(family, path, key, text):
+    found = []
+    for attrs in records(text, "symbol"):
+        kind = attrs.get("kind", "")
+        start, _, end = attrs.get("lines", "0-0").partition("-")
+        name = attrs.get("name", "")
+        if not name:
+            continue
+        found.append({
+            "family": family, "file": path, "name": name, "query": attrs.get("qn", name), "kind": kind,
+            "start": int(start), "end": int(end or start), "parent": key,
+        })
+    return found
+
+
+def sample(candidates, kinds, count):
+    """The `count` lowest-ranked candidates of `kinds`, one per query name."""
+    chosen, seen = [], set()
+    ordered = sorted(
+        (symbol for symbol in candidates if symbol["kind"] in kinds),
+        key=lambda symbol: rank(symbol["file"], symbol["query"], symbol["kind"], str(symbol["start"])),
+    )
+    for symbol in ordered:
+        if len(chosen) >= count:
+            break
+        if symbol["query"] in seen:
+            continue
+        seen.add(symbol["query"])
+        chosen.append(symbol)
+    return chosen
+
+
+def parent_dir(path):
+    return path.rpartition("/")[0]
+
+
+def synthetic_diff(symbols):
+    """A unified diff touching one line in the middle of each symbol, files and hunks in order: every other hunk
+    rewrites its line, the rest only delete it, which covers the lines either side."""
+    by_file = collections.defaultdict(set)
+    for symbol in symbols:
+        by_file[symbol["file"]].add(symbol["start"] + (symbol["end"] - symbol["start"]) // 2)
+    parts, hunks = [], 0
+    for path in sorted(by_file):
+        parts += [f"diff --git a/{path} b/{path}", f"--- a/{path}", f"+++ b/{path}"]
+        for line in sorted(by_file[path]):
+            if hunks % 2 == 0:
+                parts += [f"@@ -{line},1 +{line},1 @@", "-kartta-parity old line", "+kartta-parity new line"]
+            else:
+                parts += [f"@@ -{line},1 +{line - 1},0 @@", "-kartta-parity deleted line"]
+            hunks += 1
+    return "\n".join(parts) + "\n"
+
+
+def farthest_caller(text):
+    """The name of the farthest caller an answer of find_callers lists, the last one among equals."""
+    best, best_hops = None, 0
+    for attrs in records(text, "ref"):
+        hops = int(attrs.get("hops", "0") or 0)
+        if hops >= best_hops and attrs.get("name"):
+            best, best_hops = attrs.get("qn", attrs["name"]), hops
+    return best
+
+
+def ask_symbols(plan, family, callables, types, data):
+    """The symbol tools, over one family's sampled symbols."""
+    languages = [family]
+    for symbol in callables + types + data:
+        plan.ask("find_symbols", {"query": symbol["name"]}, [symbol["parent"]])
+        if rank("symbols", symbol["query"]) % 2 == 0:
+            plan.ask("find_symbols", {"query": symbol["query"], "languages": languages, "limit": 5}, [symbol["parent"]])
+    for symbol in callables:
+        name, parents = symbol["query"], [symbol["parent"]]
+        callers_key, callers = plan.ask("find_callers", {"name": name, "languages": languages}, parents)
+        variant = [
+            {"name": name, "languages": languages, "hops": 1, "min_confidence": "certain"},
+            {"name": name, "languages": languages, "role": "consumer", "min_confidence": "likely"},
+            {"name": name, "hops": 2},
+            {"name": symbol["name"], "languages": languages, "role": "test"},
+        ][rank("callers", name) % 4]
+        plan.ask("find_callers", variant, parents)
+        plan.ask("find_callees", {"name": name, "languages": languages}, parents)
+        variant = [
+            {"name": name, "languages": languages, "hops": 2},
+            {"name": name, "languages": languages, "min_confidence": "certain"},
+            {"name": symbol["name"]},
+        ][rank("callees", name) % 3]
+        plan.ask("find_callees", variant, parents)
+        plan.ask("find_references", {"name": name, "languages": languages}, parents)
+        if rank("references", name) % 3 == 0:
+            plan.ask("find_references", {"name": name, "languages": languages, "min_confidence": "likely"}, parents)
+        if rank("implementations", name) % 4 == 0:
+            plan.ask("find_implementations", {"name": name, "languages": languages}, parents)
+        plan.ask("impact_of_edit", {"file": symbol["file"], "start_line": symbol["start"], "end_line": symbol["end"]},
+                 parents)
+        if rank("edit", name) % 3 == 1:
+            plan.ask("impact_of_edit", {"file": symbol["file"], "start_line": symbol["start"],
+                                        "end_line": symbol["start"]}, parents)
+        start = farthest_caller(callers)
+        if start is not None and start != name:
+            plan.ask("find_call_path", {"from": start, "to": name, "languages": languages}, [callers_key])
+    for first, second in zip(callables[0::2], callables[1::2]):
+        args = {"from": first["query"], "to": second["query"], "languages": languages}
+        if rank(first["query"]) % 3 == 0:
+            args["min_confidence"] = "likely"
+        plan.ask("find_call_path", args, [first["parent"], second["parent"]])
+    for symbol in types:
+        name, parents = symbol["query"], [symbol["parent"]]
+        if symbol["kind"] in CONTRACTS:
+            plan.ask("find_implementations", {"name": name}, parents)
+            if rank("implementations", name) % 2 == 0:
+                plan.ask("find_implementations", {"name": symbol["name"], "languages": languages}, parents)
+        plan.ask("find_references", {"name": name, "languages": languages}, parents)
+        plan.ask("find_references", {"name": name, "languages": languages, "access": "read"}, parents)
+        plan.ask("find_references", {"name": name, "languages": languages, "access": "type"}, parents)
+    for symbol in data:
+        name, parents = symbol["query"], [symbol["parent"]]
+        plan.ask("find_references", {"name": name, "languages": languages}, parents)
+        plan.ask("find_references", {"name": name, "languages": languages, "access": "read"}, parents)
+        plan.ask("find_references", {"name": name, "languages": languages, "access": "write"}, parents)
+        plan.ask("find_callers", {"name": name, "languages": languages, "hops": 1}, parents)
+    mixed = [symbol for triple in zip(callables, types + data + callables, data + types + callables)
+             for symbol in triple]
+    mixed = list({symbol["query"]: symbol for symbol in mixed}.values())
+    for at in range(0, len(mixed), 10):
+        batch = mixed[at:at + 10]
+        args = {"names": [symbol["query"] for symbol in batch], "from": batch[0]["file"]}
+        if at // 10 % 3 == 2:
+            args = {"names": [symbol["name"] for symbol in batch], "languages": languages, "limit": 5}
+        plan.ask("read_definitions", args, [symbol["parent"] for symbol in batch])
+    for at in range(0, len(callables), 5):
+        group = callables[at:at + 5]
+        parents = [symbol["parent"] for symbol in group]
+        plan.ask("impact_of_change", {"diff": synthetic_diff(group)}, parents)
+        regions = [{"file": symbol["file"], "start_line": symbol["start"], "end_line": symbol["end"]}
+                   for symbol in group]
+        plan.ask("impact_of_change", {"regions": regions, "limit": 5}, parents)
+
+
+def ask_files(plan, family, files, glob_key, outlined, callables, count):
+    """The file tools, over one family's files and the directories of its sampled symbols."""
+    extensions = ["*." + extension for extension in EXTENSIONS[family]]
+    for path in sorted(outlined, key=lambda path: rank("importers", path))[:count]:
+        plan.ask("find_importers", {"file": path}, [glob_key])
+    directories = sorted({parent_dir(symbol["file"]) for symbol in callables} - {""}, key=lambda d: rank("dir", d))
+    by_dir = {}
+    for symbol in callables:
+        by_dir.setdefault(parent_dir(symbol["file"]), symbol["parent"])
+    plan.ask("find_unused", {"languages": [family], "limit": 30}, [glob_key])
+    for directory in directories[:2]:
+        plan.ask("find_unused", {"languages": [family], "path_prefix": directory + "/"}, [by_dir[directory]])
+    if callables:
+        symbol = callables[0]
+        plan.ask("find_unused", {"path_prefix": symbol["file"], "limit": 5}, [symbol["parent"]])
+    for path in sorted(files, key=lambda path: rank("find", path))[:max(2, count // 2)]:
+        stem = path.rpartition("/")[2].partition(".")[0] or path.rpartition("/")[2]
+        plan.ask("find_files", {"pattern": stem, "max_results": 20}, [glob_key])
+        if rank("find", "pattern", path) % 2 == 0 and parent_dir(path):
+            pattern = parent_dir(path).rpartition("/")[2] + " " + stem
+            plan.ask("find_files", {"pattern": pattern, "includes": extensions, "max_results": 10}, [glob_key])
+        else:
+            plan.ask("find_files", {"pattern": stem[:4], "excludes": ["**/test*/**"], "max_results": 30}, [glob_key])
+    words = [symbol for symbol in callables if IDENTIFIER.match(symbol["name"])]
+    for index, symbol in enumerate(words[:max(2, count // 2)]):
+        pattern, parents = r"\b" + symbol["name"] + r"\b", [symbol["parent"]]
+        directory = parent_dir(symbol["file"])
+        includes = [directory + "/**"] if directory else extensions
+        plan.ask("grep", {"patterns": [pattern], "includes": includes, "context_lines": 1}, parents)
+        if index < 2:
+            plan.ask("grep", {"patterns": [pattern], "max_results": 20}, parents)
+            plan.ask("grep", {"patterns": [pattern], "includes": includes, "context_lines": 50}, parents)
+    if len(words) >= 2:
+        plan.ask("grep", {"patterns": [words[0]["name"], words[1]["name"]], "case_insensitive": True,
+                          "includes": extensions, "max_results": 50}, [words[0]["parent"], words[1]["parent"]])
+    for index, directory in enumerate(directories[:3]):
+        args = [{"path": directory}, {"path": directory, "max_depth": 2, "excludes": [], "skip_dotfiles": True},
+                {"path": directory, "max_entries": 20}][index]
+        plan.ask("list_dir", args, [by_dir[directory]])
+
+
+def ask_foreign_paths(plan, parent):
+    """Each path-taking tool on each of FOREIGN_PATHS, so `compare` shows a refusal that starts or stops firing. The
+    plan asks these last, since a `refresh` that a binary accepts could move every answer after it."""
+    for path in FOREIGN_PATHS:
+        plan.ask("file_outline", {"file": path}, [parent])
+        plan.ask("find_importers", {"file": path}, [parent])
+        plan.ask("impact_of_edit", {"file": path, "start_line": 1, "end_line": 1}, [parent])
+        plan.ask("impact_of_change", {"regions": [{"file": path}]}, [parent])
+        plan.ask("list_dir", {"path": path}, [parent])
+        plan.ask("find_unused", {"path_prefix": path}, [parent])
+        plan.ask("read_definitions", {"names": ["main"], "from": path}, [parent])
+        for tool in ("find_callers", "find_callees", "find_references", "find_implementations"):
+            plan.ask(tool, {"name": "main", "path_prefix": path}, [parent])
+        plan.ask("find_call_path", {"from": "main", "to": "main", "from_path_prefix": path}, [parent])
+        plan.ask("refresh", {"paths": [path]}, [parent])
+
+
+def ask_below(plan, root, below, parent):
+    """`--below`: an index of a directory below the tree's top, last, so the plan's own answers come first. It shows a
+    change to how a root below its repository's top is read (its repository, its ignore files), which the plan, built
+    at the top, never asks. A server with roots holds both and answers each call from the root named last; one
+    without replaces its index."""
+    sub = str(Path(root, below).resolve())
+    if not sub.startswith(root + "/") or not Path(sub).is_dir():
+        raise SystemExit(f"--below {below}: not a directory below {root}")
+    key, text = plan.ask("index_repo", {"root": sub}, [parent])
+    log(f"index_repo of {below}: {text.splitlines()[0][:200] if text else ''}")
+    # Each call names the root, so its key differs from the plan's own call at the top, which the plan asked already;
+    # the dialect drops it again for a server without roots.
+    plan.ask("index_stats", {"root": sub}, [key])
+    plan.ask("index_stats", {"root": sub, "coverage": True}, [key])
+    plan.ask("glob_files", {"root": sub, "globs": ["**"], "max_results": 50}, [key])
+    plan.ask("list_dir", {"root": sub, "path": ".", "max_depth": 2, "max_entries": 200}, [key])
+
+
+def answers(args):
+    root = str(Path(args.tree).resolve())
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    server = Server([args.binary], server_env(args.cache_dir, args.threads, args.grep_index))
+    with out_path.open("w", encoding="utf-8") as out:
+        meta = {"binary": args.binary, "tree": root, "stride": args.stride, "sample": args.sample,
+                "threads": args.threads, "grep_index": args.grep_index, "cache_dir": args.cache_dir,
+                "plan": PLAN_VERSION, "index_tool": server.dialect.index_tool, "below": args.below,
+                "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        out.write(json.dumps({"meta": meta}) + "\n")
+        plan = Plan(server, out)
+        # A build past index_repo's 30 s wait answers status="building" (unit-1033 on): wait for the index, then ask the
+        # repeat, which answers the held index on both sides.
+        waited, failed = wait_built(server.call, *server.call("index_repo", {"root": root}))
+        if failed:
+            # Every later call would answer the same refusal on both sides, which compare reads as IDENTICAL.
+            server.close()
+            raise SystemExit(f"{server.dialect.index_tool} of {root} failed, so no plan runs: {waited[:500]}")
+        index_key, index = plan.ask("index_repo", {"root": root})
+        build = time.monotonic() - started
+        log(f"index_repo {build:.1f}s: {index.splitlines()[0][:200]}")
+        plan.ask("index_stats", {}, [index_key])
+        coverage_key, coverage = plan.ask("index_stats", {"coverage": True}, [index_key])
+        families = sorted(attrs["name"] for attrs in records(coverage, "language"))
+        # The sample is drawn from whole outlines: a binary whose file_outline takes a limit gets one past any file,
+        # so a capped binary samples the symbols an uncapped one does.
+        whole = ({"limit": 1_000_000} if "limit" in tool_schemas(server).get("file_outline", {}).get("properties", {})
+                 else None)
+        unknown = [family for family in families if family not in EXTENSIONS]
+        if unknown:
+            log(f"no extensions known for {unknown}: those families are skipped - add them to EXTENSIONS")
+        plan.ask("glob_files", {"globs": ["**"], "max_results": 50}, [index_key])
+        plan.ask("glob_files", {"globs": ["**/*.md", "**/*.txt"], "excludes": ["**/doc*/**"], "max_results": 100},
+                 [index_key])
+        plan.ask("list_dir", {}, [index_key])
+        plan.ask("list_dir", {"path": ".", "max_depth": 2, "max_entries": 200}, [index_key])
+        firsts = []
+        for family in families:
+            if family in unknown:
+                continue
+            phase = time.monotonic()
+            globs = ["*." + extension for extension in EXTENSIONS[family]]
+            # The sample is drawn from the whole family: `max_results` 0 lists every match on a binary with a default
+            # cap and on one without.
+            glob_key, listing = plan.ask("glob_files", {"globs": globs}, [coverage_key], {"max_results": 0})
+            files = glob_paths(listing, EXTENSIONS[family])
+            candidates, outlined = [], files[::args.stride]
+            for path in outlined:
+                key, text = plan.ask("file_outline", {"file": path}, [glob_key], whole)
+                candidates += outline_symbols(family, path, key, text)
+            if outlined:
+                plan.ask("file_outline", {"file": "./" + outlined[0]}, [glob_key])
+            callables = sample(candidates, CALLABLE, args.sample)
+            types = sample(candidates, TYPES, max(1, args.sample // 2))
+            data = sample(candidates, DATA, max(1, args.sample // 2))
+            ask_symbols(plan, family, callables, types, data)
+            ask_files(plan, family, files, glob_key, outlined, callables, max(2, args.sample // 2))
+            firsts += callables[:1]
+            log(f"{family}: {len(files)} files, {len(outlined)} outlined, {len(candidates)} symbols, sampled "
+                f"{len(callables)} callables {len(types)} types {len(data)} data, {time.monotonic() - phase:.1f}s")
+        if len(firsts) >= 2:
+            plan.ask("impact_of_change", {"diff": synthetic_diff(firsts)}, [symbol["parent"] for symbol in firsts])
+        ask_foreign_paths(plan, index_key)
+        if args.below:
+            ask_below(plan, root, args.below, index_key)
+        summary = {tool: {"calls": calls, "secs": round(secs, 2)}
+                   for tool, (calls, secs) in sorted(plan.per_tool.items())}
+        total = time.monotonic() - started
+        out.write(json.dumps({"summary": {"calls": plan.seq, "secs": round(total, 1), "tools": summary}}) + "\n")
+    server.close()
+    log(f"{plan.seq} calls in {total:.1f}s (build {build:.1f}s) -> {out_path}")
+    for tool, (calls, secs) in sorted(plan.per_tool.items()):
+        log(f"  {tool:22} {calls:6} calls {secs:8.2f}s")
+
+
+# --- compare ----------------------------------------------------------------------------------------------------------
+
+
+def load(path):
+    meta, calls = {}, {}
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            record = json.loads(line)
+            if "meta" in record:
+                meta = record["meta"]
+            elif "key" in record:
+                calls[record["key"]] = record
+    return meta, calls
+
+
+LANG_ATTR = re.compile(r'\blang="([^"]+)"')
+
+
+def masker(names, patterns, drops=()):
+    """The answer text with every line one of `drops` matches deleted, the attributes `names` removed and each of
+    `patterns` replaced by `<masked>`, so a difference a change is meant to make compares equal, an attribute or a
+    line (an added record or note) only one side carries included."""
+    attributes = [re.compile(rf'\s*\b{re.escape(name)}="(?:[^"\\]|\\.)*"') for name in names]
+    texts = [re.compile(pattern) for pattern in patterns]
+    lines = [re.compile(pattern) for pattern in drops]
+
+    def masked(text):
+        if lines:
+            text = "\n".join(line for line in text.split("\n") if not any(drop.search(line) for drop in lines))
+        for attribute in attributes:
+            text = attribute.sub("", text)
+        for pattern in texts:
+            text = pattern.sub("<masked>", text)
+        return text
+
+    return masked
+
+
+COUNT_ATTRIBUTES = ["total", "passed_over", "passed_over_from", "passed_over_to", "symbols", "calls", "uses", "live",
+                    "entry", "uncertain", "count", "callers"]
+
+
+def graph_masks(language):
+    """The patterns that leave only what is not a graph record of `language`: its coverage line, footprints, and one
+    pattern over each run of record lines, because `--mask-text` replaces each match by `<masked>` and a pattern per
+    line would still differ by the lines' count. The name of `lang=` as a language family prints it."""
+    tags = "ref|candidate|symbol|seed|seeds|file|self_call|note|callers|callees|step|hop|excluded|hotspot|hotspots"
+    no_records = "no call chain|no callees|no recorded site"
+    return [f'<coverage lang="{language}"[^>]*/>', ' footprint="[^\n]*', "<unused [^\n]*",
+            rf'(?:(?:<(?:/?(?:{tags})\b|/match\b|match lang="{language}")[^\n]*|(?:{no_records})[^\n]*)\n?)+']
+
+
+def compare(args):
+    meta_a, a = load(args.a)
+    meta_b, b = load(args.b)
+    for field in ("plan", "stride", "sample", "tree", "grep_index", "below"):
+        if meta_a.get(field) != meta_b.get(field):
+            print(f"warning: the runs differ in {field}: {meta_a.get(field)!r} vs {meta_b.get(field)!r}")
+    # A run before the field was recorded spoke index_repo. The keys stay in the plan's words either way, so the two
+    # line up, and an answer that names the index tool differs as it should.
+    tools_a, tools_b = (meta.get("index_tool", "index_repo") for meta in (meta_a, meta_b))
+    if tools_a != tools_b:
+        print(f"note: a's server speaks {tools_a}, b's {tools_b}: calls line up by the plan's words")
+    keys = list(a) + [key for key in b if key not in a]
+    differ = {key for key in keys if key in a and key in b
+              and (a[key]["text"] != b[key]["text"] or a[key]["error"] != b[key]["error"])}
+    names = [name for group in args.mask for name in group.split(",") if name]
+    names += COUNT_ATTRIBUTES if args.mask_counts else []
+    args.mask_text += [pattern for language in args.mask_graph for pattern in graph_masks(language)]
+    masked = masker(names, args.mask_text, args.drop_lines)
+    floored = {key for key in differ if args.mask_floor and a[key]["args"].get("min_confidence", "any") != "any"}
+    unexplained = {key for key in differ - floored
+                   if masked(a[key]["text"]) != masked(b[key]["text"]) or a[key]["error"] != b[key]["error"]}
+    masking = bool(names or args.mask_text or args.mask_floor or args.drop_lines)
+
+    def origin(key, seen=()):
+        """The nearest answer both sides hold that differs, among the answers a one-sided query came from."""
+        record = a.get(key) or b.get(key)
+        for parent in record["parents"]:
+            if parent in differ:
+                return parent
+            if parent in seen:
+                continue
+            if (parent in a) != (parent in b):
+                found = origin(parent, seen + (key,))
+                if found is not None:
+                    return found
+        return None
+
+    table = collections.OrderedDict()
+    traced, untraced = collections.Counter(), []
+    for key in keys:
+        record = a.get(key) or b.get(key)
+        row = table.setdefault(record["tool"], collections.Counter())
+        row["calls"] += 1
+        if key in differ:
+            row["differ"] += 1
+            row["unexplained"] += key in unexplained
+        elif key not in b:
+            row["only_a"] += 1
+        elif key not in a:
+            row["only_b"] += 1
+        if (key in a) != (key in b):
+            source = origin(key)
+            if source is None:
+                untraced.append(key)
+            else:
+                traced[(a[source]["tool"])] += 1
+    print(f"calls: a={len(a)} b={len(b)} differ={len(differ)} one-sided={sum(traced.values()) + len(untraced)}")
+    if masking:
+        dropped = f", lines dropped {args.drop_lines}" if args.drop_lines else ""
+        print(f"masked: attributes {names or '-'}, patterns {args.mask_text or '-'}{dropped}; "
+              f"{len(unexplained)} still differ once masked")
+        if args.mask_floor:
+            print(f"left out: {len(floored)} differing calls that set a confidence floor; read them with diffcall")
+    extra = f" {'masked':>6}" if masking else ""
+    print(f"{'tool':22} {'calls':>6} {'differ':>6} {'only-a':>6} {'only-b':>6}{extra}")
+    for tool in sorted(table):
+        row = table[tool]
+        extra = f" {row['unexplained']:6}" if masking else ""
+        print(f"{tool:22} {row['calls']:6} {row['differ']:6} {row['only_a']:6} {row['only_b']:6}{extra}")
+    if args.by_language:
+        languages = collections.Counter()
+        for key in differ:
+            found = set(LANG_ATTR.findall(a[key]["text"])) | set(LANG_ATTR.findall(b[key]["text"]))
+            for language in found or {"-"}:
+                languages[(a[key]["tool"], language)] += 1
+        print("differing answers by tool and the languages their records name (- when none does):")
+        for (tool, language), count in sorted(languages.items(), key=lambda item: (item[0][0], -item[1])):
+            print(f"  {tool:22} {language:10} {count:6}")
+    if traced:
+        print("one-sided queries, by the tool whose differing answer they came from (already counted there):")
+        for tool, count in traced.most_common():
+            print(f"  {tool:22} {count:6}")
+    if untraced:
+        print(f"UNTRACED one-sided queries: {len(untraced)} - a change of the symbol list shifts the plan's sample; "
+              "with no such change the plan is not deterministic, fix it:")
+        for key in untraced[:args.show]:
+            print(f"  {'a' if key in a else 'b'} only: {key[:300]}")
+    shown = collections.Counter()
+    for key in keys:
+        if key not in unexplained:
+            continue
+        tool = a[key]["tool"]
+        shown[tool] += 1
+        if shown[tool] > args.show:
+            continue
+        print(f"\n=== {tool} #{shown[tool]}: {json.dumps(a[key]['args'], ensure_ascii=False)[:600]}")
+        diff = list(difflib.unified_diff(
+            (("ERROR " if a[key]["error"] else "") + a[key]["text"]).splitlines(),
+            (("ERROR " if b[key]["error"] else "") + b[key]["text"]).splitlines(),
+            fromfile=args.a, tofile=args.b, n=args.context, lineterm=""))
+        for line in diff[:args.lines]:
+            print(line[:args.width])
+        if len(diff) > args.lines:
+            print(f"... {len(diff) - args.lines} more diff lines")
+    if masking:
+        clean = not unexplained and not untraced
+        print("\nIDENTICAL once masked" if clean else "\nDIFFERENT once masked")
+        return 0 if clean else 1
+    clean = not differ and not traced and not untraced
+    print("\nIDENTICAL" if clean else "\nDIFFERENT")
+    return 0 if clean else 1
+
+
+# --- perf -------------------------------------------------------------------------------------------------------------
+
+
+def child_of(pid):
+    for _ in range(100):
+        found = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
+        if found:
+            return int(found[0])
+        time.sleep(0.05)
+    raise RuntimeError(f"no child process under {pid}")
+
+
+def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None):
+    server = Server(["/usr/bin/time", "-l", binary], server_env(cache_dir, threads, grep_index))
+    pid = child_of(server.proc.pid)
+    started = time.monotonic()
+    # A build past index_repo's 30 s wait answers status="building": time the build to the ready index instead.
+    text, error = wait_built(server.call, *server.call("index_repo", {"root": root}), pause=0.1)
+    secs = time.monotonic() - started
+    if error:
+        raise RuntimeError(text)
+    if settle:
+        time.sleep(settle)
+    rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip())
+    err = server.close()
+    peak = re.search(r"(\d+)\s+peak memory footprint", err)
+    maxrss = re.search(r"(\d+)\s+maximum resident set size", err)
+    retired = re.search(r"(\d+)\s+instructions retired", err)
+    return {
+        "instr_g": int(retired.group(1)) / 1e9 if retired else float("nan"),
+        "secs": secs, "peak_mib": int(peak.group(1)) / 2**20 if peak else float("nan"),
+        "rss_mib": rss / 1024, "maxrss_mib": int(maxrss.group(1)) / 2**20 if maxrss else float("nan"),
+        "index": text.splitlines()[0][:160],
+    }
+
+
+def uptime():
+    return subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip()
+
+
+def perf(args):
+    root = str(Path(args.tree).resolve())
+    sides = {"a": args.binary_a, "b": args.binary_b}
+    caches = {side: None for side in sides}
+    print(f"uptime before: {uptime()}", flush=True)
+    # constraint: one directory per run, so two runs at once do not wipe each other's caches
+    run_cache = CACHE / "perf-cache" / str(os.getpid())
+    if args.warm:
+        for side, binary in sides.items():
+            caches[side] = run_cache / side
+            caches[side].mkdir(parents=True)
+            run = one_build(binary, root, caches[side], args.settle, args.grep_index, args.threads)
+            print(f"{side} fill (not counted) secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f}", flush=True)
+    results = {side: [] for side in sides}
+    for round_ in range(args.rounds):
+        order = list(sides.items())
+        for side, binary in order[::-1] if round_ % 2 else order:
+            run = one_build(binary, root, caches[side], args.settle, args.grep_index, args.threads)
+            results[side].append(run)
+            print(f"{side} round {round_ + 1} secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f} "
+                  f"rss_after_build_mib={run['rss_mib']:.0f} maxrss_mib={run['maxrss_mib']:.0f}", flush=True)
+    shutil.rmtree(run_cache, ignore_errors=True)
+    print(f"uptime after: {uptime()}")
+    print(f"tree {root}, {'warm' if args.warm else 'cold'} content cache, {args.rounds} rounds, "
+          f"content index {args.grep_index or 'none'}, threads {args.threads or 'every core'}")
+    print(f"index: {results['a'][0]['index'] if results['a'] else ''}")
+    medians = {}
+    for side, binary in sides.items():
+        print(f"{side}: {binary}")
+        for field in ("instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib"):
+            values = [run[field] for run in results[side]]
+            medians[(side, field)] = statistics.median(values)
+            print(f"  {field:11} min {min(values):9.2f}  max {max(values):9.2f}  median {medians[(side, field)]:9.2f}")
+    for field in ("instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib"):
+        base = medians[("a", field)]
+        change = (medians[("b", field)] - base) / base * 100 if base else float("nan")
+        a, b = ([run[field] for run in results[side]] for side in ("a", "b"))
+        spread = "ranges overlap" if min(a) <= max(b) and min(b) <= max(a) else "ranges apart"
+        print(f"b vs a median {field:11} a {base:9.2f}  b {medians[('b', field)]:9.2f}  {change:+6.1f}%  "
+              f"(a {min(a):.2f}-{max(a):.2f}, b {min(b):.2f}-{max(b):.2f}: {spread})")
+
+
+# --- rev --------------------------------------------------------------------------------------------------------------
+
+
+TARGET_KEEP_SECONDS = 48 * 3600
+
+
+def prune_targets(now):
+    """Remove the revision binaries no `rev` asked for in 48 hours; a build takes about 17 s to redo."""
+    for target in (CACHE / "targets").iterdir() if (CACHE / "targets").exists() else []:
+        if target.name == "shared":
+            continue
+        if target.is_dir() and now - target.stat().st_mtime >= TARGET_KEEP_SECONDS:
+            shutil.rmtree(target, ignore_errors=True)
+            log(f"pruned target {target.name}")
+
+
+# What a kartta-mcp build reads, so an uncommitted doc edit in a checkout keys no new binary (as dumpcache.py keys one).
+BUILT_FROM = ["--", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]
+
+
+def checkout_key(checkout):
+    """A checkout's key as it stands: its HEAD, plus a digest of its uncommitted and untracked changes to what the build
+    reads, as edges/tools/dumpcache.py takes it, so an unchanged state reuses its binary and an edit builds anew."""
+    head = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    changes = subprocess.run(["git", "-C", str(checkout), "diff", "HEAD", "--binary", *BUILT_FROM], capture_output=True,
+                             check=True).stdout
+    untracked = subprocess.run(["git", "-C", str(checkout), "ls-files", "--others", "--exclude-standard", "-z",
+                                *BUILT_FROM], capture_output=True, text=True, check=True).stdout.split("\0")
+    for name in sorted(filter(None, untracked)):
+        changes += name.encode() + (checkout / name).read_bytes()
+    return f"{head[:12]}-{hashlib.sha256(changes).hexdigest()[:8]}" if changes else head[:12]
+
+
+def rev(args):
+    repo = Path(args.repo)
+    given, checkout = Path(args.rev).expanduser(), None
+    if given.is_dir():
+        checkout = Path(subprocess.run(["git", "-C", str(given), "rev-parse", "--show-toplevel"], capture_output=True,
+                                       text=True, check=True).stdout.strip())
+        sha = checkout_key(checkout)
+    else:
+        sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--short=12", args.rev + "^{commit}"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+    prune_targets(time.time())
+    package, example = "kartta-mcp", None
+    if args.example:
+        package, _, example = args.example.partition(":")
+        if not package or not example:
+            raise SystemExit(f"--example takes CRATE:NAME, as kartta-fs:probe, not {args.example!r}")
+    built_name = f"examples/{example}" if example else "kartta-mcp"
+    target = CACHE / "targets" / sha
+    binary = target / "release" / built_name
+    if binary.exists() and not args.force:
+        os.utime(target)
+        print(binary)
+        return 0
+    # constraint: every revision builds into one shared target under a lock, so the dependencies compile once and a
+    # revision keeps only its 33 MB binary, where a target of its own took 575 MB
+    shared = CACHE / "targets" / "shared"
+    shared.mkdir(parents=True, exist_ok=True)
+    with (CACHE / "targets" / ".build.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if binary.exists() and not args.force:
+            print(binary)
+            return 0
+        worktree = checkout or Path("/tmp") / f"kartta-parity-{sha}"
+        if checkout is None:
+            # a run killed mid-build leaves its worktree, whose files nothing vouches for
+            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)], check=False,
+                           capture_output=True)
+            shutil.rmtree(worktree, ignore_errors=True)
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(worktree), sha],
+                           check=True, stdout=sys.stderr)
+        try:
+            env = dict(os.environ, CARGO_TARGET_DIR=str(shared))
+            if args.jobs:
+                env["CARGO_BUILD_JOBS"] = str(args.jobs)
+            subprocess.run(["cargo", "build", "--release", "--locked", "-p", package]
+                           + (["--example", example] if example else []),
+                           cwd=worktree, env=env, check=True, stdout=sys.stderr)
+        finally:
+            if checkout is None:
+                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)], check=False)
+        if checkout is not None and checkout_key(checkout) != sha:
+            raise SystemExit(f"{checkout} changed while it built for key {sha}, so the binary holds either state; hold "
+                             "edits until the build ends, then run again")
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        partial = binary.with_name(binary.name + ".partial")
+        shutil.copy2(shared / "release" / built_name, partial)
+        partial.replace(binary)
+    print(binary)
+    return 0
+
+
+# --- call -------------------------------------------------------------------------------------------------------------
+
+
+def tool_schemas(server):
+    """Each tool's name mapped to its input schema, as the server listed them after initialize."""
+    return server.dialect.schemas
+
+
+def check_calls(calls, schemas):
+    """Stop before any index is built when a call names a tool or an argument the server does not take. Give it the
+    calls as the Dialect sends them."""
+    for tool, arguments in calls:
+        if tool not in schemas:
+            raise SystemExit(f"no tool {tool!r}; the tools are: {', '.join(sorted(schemas))}")
+        known = schemas[tool].get("properties") or {}
+        unknown = sorted(set(arguments) - set(known))
+        if unknown:
+            raise SystemExit(f"{tool} takes no {', '.join(unknown)}; it takes: {', '.join(sorted(known))}")
+
+
+def tools(args):
+    server = Server([args.binary], server_env())
+    schemas = tool_schemas(server)
+    log(f"{args.binary}: {server.dialect.index_tool}"
+        + (", every tool but index_stats takes a required root" if server.dialect.rooted else ", one index, no root"))
+    server.close()
+    for name in sorted(schemas):
+        if args.names and name not in args.names:
+            continue
+        schema = schemas[name]
+        required = set(schema.get("required") or [])
+        print(name)
+        for parameter, spec in sorted((schema.get("properties") or {}).items()):
+            kind = spec.get("type") or [option.get("type", "?") for option in spec.get("anyOf", [])]
+            kind = "|".join(map(str, kind)) if isinstance(kind, list) else kind
+            enum = f" one of {spec['enum']}" if "enum" in spec else ""
+            mark = " (required)" if parameter in required else ""
+            text = " ".join((spec.get("description") or "").split())[:150]
+            print(f"  {parameter}: {kind or 'any'}{enum}{mark} — {text}")
+
+
+def call(args):
+    root = str(Path(args.tree).resolve())
+    if len(args.calls) % 2:
+        raise SystemExit("calls come in pairs: <tool> '<json arguments>'")
+    if args.cost and args.repeat < 2:
+        raise SystemExit("--cost takes --repeat 2 or more: it subtracts a session that asks each call once")
+    calls = [(args.calls[at], json.loads(args.calls[at + 1])) for at in range(0, len(args.calls), 2)]
+    seen, took = collections.defaultdict(list), collections.defaultdict(list)
+
+    def session(repeat, keep):
+        """One server: index the tree, wait out its build, ask every call `repeat` times, keep the answers and their
+        ms when `keep`; returns the server's stderr, which holds /usr/bin/time's report under --cost."""
+        command = (["/usr/bin/time", "-l"] if args.cost else []) + [args.binary]
+        server = Server(command, server_env(threads=args.threads))
+        server.dialect.root = root
+        check_calls([server.dialect.adapt(tool, arguments) for tool, arguments in calls], tool_schemas(server))
+        text, failed = wait_built(server.call, *server.call("index_repo", {"root": root}))
+        if failed:
+            server.close()
+            raise SystemExit(f"the index failed: {text.splitlines()[0][:300] if text else ''}")
+        log(f"server pid {child_of(server.proc.pid) if args.cost else server.proc.pid}: index held, asking")
+        for _ in range(repeat):
+            for tool, arguments in calls:
+                started = time.monotonic()
+                text, error = server.call(tool, arguments)
+                if keep:
+                    took[key_of(tool, arguments)].append((time.monotonic() - started) * 1000)
+                    seen[key_of(tool, arguments)].append(("ERROR " if error else "") + text)
+        return server.close()
+
+    reports = [session(args.repeat, True) for _ in range(args.restarts)]
+    for key, texts in seen.items():
+        distinct = list(dict.fromkeys(texts))
+        ms = took[key]
+        timing = f"{ms[0]:.1f} ms" if len(ms) == 1 else \
+            f"ms min {min(ms):.1f} median {statistics.median(ms):.1f} max {max(ms):.1f}"
+        print(f"=== {key[:300]}: {len(texts)} answers, {len(distinct)} distinct, {timing}")
+        if args.quiet:
+            continue
+        print(distinct[0])
+        for other in distinct[1:]:
+            print("--- differs:")
+            print("\n".join(difflib.unified_diff(distinct[0].splitlines(), other.splitlines(), n=1, lineterm="")))
+    if args.cost:
+        once_instr, once_user = time_figures(session(1, False))
+        for number, report in enumerate(reports, 1):
+            instr, user = time_figures(report)
+            print(f"cost per pass of the calls, server {number}: "
+                  f"{(instr - once_instr) / (args.repeat - 1) / 1e9:.4f} G instructions, "
+                  f"{(user - once_user) / (args.repeat - 1):.3f} s user (R={args.repeat} minus R=1, over "
+                  f"{args.repeat - 1})")
+
+
+RECORD_LINE = re.compile(r"^<(\w+) [^\n]*/>$", re.M)
+KIND_ATTR = re.compile(r'\bkind="([^"]+)"')
+
+
+def diffcall(args):
+    """One call asked of two binaries on one tree: the record lines only one answer holds, by tag and kind."""
+    root = str(Path(args.tree).resolve())
+    arguments = json.loads(args.arguments)
+    answers, errors = [], []
+    for binary in (args.binary_a, args.binary_b):
+        server = Server([binary], server_env(threads=args.threads))
+        server.dialect.root = root
+        check_calls([server.dialect.adapt(args.tool, arguments)], tool_schemas(server))
+        _, failed = wait_built(server.call, *server.call("index_repo", {"root": root}))
+        text, error = server.call(args.tool, arguments)
+        server.close()
+        answers.append(("ERROR " if error else "") + text)
+        errors.append(error or failed)
+    records = [collections.Counter(match.group(0) for match in RECORD_LINE.finditer(text)) for text in answers]
+    heads = [next(iter(text.splitlines()), "") for text in answers]
+    print(f"a: {heads[0][:300]}\nb: {heads[1][:300]}")
+    if args.text:
+        for line in difflib.unified_diff(answers[0].splitlines(), answers[1].splitlines(), "a", "b", lineterm="", n=0):
+            print(line[:args.width])
+    for label, only in (("only a", records[0] - records[1]), ("only b", records[1] - records[0])):
+        groups = collections.defaultdict(list)
+        for line, count in only.items():
+            kind = KIND_ATTR.search(line)
+            groups[(RECORD_LINE.match(line).group(1), kind.group(1) if kind else "-")].extend([line] * count)
+        print(f"{label}: {sum(only.values())} records")
+        for (tag, kind), lines in sorted(groups.items(), key=lambda item: -len(item[1])):
+            print(f"  {tag} kind={kind}: {len(lines)}")
+            for line in sorted(lines)[:args.show]:
+                print(f"    {line[:args.width]}")
+    if any(errors):
+        print(f"ERROR: {' and '.join(side for side, error in zip('ab', errors) if error)} answered an error, so the "
+              "records above compare nothing (exit 2)")
+        return 2
+    return 0 if answers[0] == answers[1] else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="parity.py", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("answers", help="run the query plan against one binary and tree")
+    command.add_argument("binary")
+    command.add_argument("tree")
+    command.add_argument("out")
+    command.add_argument("--stride", type=int, default=20, help="outline every Kth file of each language (default 20)")
+    command.add_argument("--sample", type=int, default=120,
+                         help="callables sampled per language; types and data get half each (default 120)")
+    command.add_argument("--threads", type=int,
+                         help="KARTTA_THREADS for the server (default: unset, every core); a run on another count "
+                              "tests that answers do not depend on the thread count")
+    command.add_argument("--grep-index", choices=["memory", "file", "mmap"],
+                         help="KARTTA_GREP_INDEX for the server (default: none); compare only against a run with the "
+                              "same storage, since grep answers then carry ruled_out=")
+    command.add_argument("--cache-dir", help="KARTTA_CACHE_DIR for the server (default: none); a run on a warm "
+                                             "cache must answer as a cold one does")
+    command.add_argument("--below", metavar="REL",
+                         help="after the plan, index the tree's directory REL as a root of its own and ask its stats, "
+                              "a glob and a listing: how a root below its repository's top is read (default: none)")
+    command = commands.add_parser("compare", help="diff two answers files")
+    command.add_argument("a")
+    command.add_argument("b")
+    command.add_argument("--show", type=int, default=3, help="differences printed per tool (default 3)")
+    command.add_argument("--lines", type=int, default=80, help="diff lines printed per difference (default 80)")
+    command.add_argument("--context", type=int, default=2, help="context lines in each diff (default 2)")
+    command.add_argument("--width", type=int, default=400, help="characters printed per diff line (default 400)")
+    command.add_argument("--mask", action="append", default=[], metavar="ATTR[,ATTR...]",
+                         help="remove these attributes before comparing, as ambiguous,count, so one only the tip "
+                              "carries compares equal too; the table's "
+                              "masked column and the diffs then hold only the answers that still differ")
+    command.add_argument("--mask-text", action="append", default=[], metavar="REGEX",
+                         help="replace this pattern, as a note a change rewords, before comparing; repeatable")
+    command.add_argument("--mask-counts", action="store_true",
+                         help="mask the attributes that every added or removed symbol moves, for an extraction change")
+    command.add_argument("--mask-graph", action="append", default=[], metavar="LANG",
+                         help="mask the graph records, the coverage line and the footprints of this `lang=`, for an "
+                              "edge change, which adds and removes records; repeatable")
+    command.add_argument("--mask-floor", action="store_true",
+                         help="leave the differing calls that set a min_confidence floor out of the masked check and "
+                              "count them: a change that only moves confidence changes what a floor drops")
+    command.add_argument("--by-language", action="store_true",
+                         help="count the differing answers per tool by the lang= their records name")
+    command.add_argument("--drop-lines", action="append", default=[], metavar="REGEX",
+                         help="delete every answer line this pattern matches on both sides before comparing, so a "
+                              "record, note or cut line a change adds or drops compares equal; repeatable")
+    command = commands.add_parser("perf", help="alternate two binaries building one tree")
+    command.add_argument("binary_a")
+    command.add_argument("binary_b")
+    command.add_argument("tree")
+    command.add_argument("rounds", type=int)
+    command.add_argument("--warm", action="store_true",
+                         help="a KARTTA_CACHE_DIR per side, filled by a first run that is not counted")
+    command.add_argument("--settle", type=float, default=1.0,
+                         help="seconds to wait after the build before reading resident memory (default 1)")
+    command.add_argument("--grep-index", choices=["memory"],
+                         help="build a content index in memory too (default: none); file and mmap storage would share "
+                              "one directory between the sides")
+    command.add_argument("--threads", type=int,
+                         help="KARTTA_THREADS for both sides (default: unset, every core)")
+    command = commands.add_parser("rev", help="build a revision's release kartta-mcp and print its path")
+    command.add_argument("rev", help="a commit, or the path of a checkout to build as it stands, keyed by its HEAD and "
+                                     "a digest of its uncommitted changes (targets/<head12>-<digest8>/)")
+    command.add_argument("--repo", default=str(REPO))
+    command.add_argument("--force", action="store_true", help="rebuild even when the binary exists")
+    command.add_argument("--example", metavar="CRATE:NAME",
+                         help="build that crate's example instead of kartta-mcp, as kartta-fs:probe for the walk and "
+                              "the index, which perf's whole engine build hides; kept at "
+                              "targets/<sha>/release/examples/<NAME>")
+    command.add_argument("--jobs", type=int,
+                         help="cargo build jobs, to keep the build inside a thread budget (default: CARGO_BUILD_JOBS, "
+                              "else every core)")
+    command = commands.add_parser("call", help="index a tree and print the answers to <tool> '<json>' pairs")
+    command.add_argument("binary")
+    command.add_argument("tree")
+    command.add_argument("calls", nargs="+")
+    command.add_argument("--repeat", type=int, default=1, help="ask each call this many times per server")
+    command.add_argument("--restarts", type=int, default=1, help="start and index this many servers")
+    command.add_argument("--quiet", action="store_true", help="print only the count of distinct answers")
+    command.add_argument("--threads", type=int, help="KARTTA_THREADS for the server (default: unset, every core)")
+    command.add_argument("--cost", action="store_true",
+                         help="run each server under /usr/bin/time -l and one more that asks each call once, and "
+                              "print the instructions and user seconds of one pass of the calls: (R minus R=1) / "
+                              "(R - 1); takes --repeat 2 or more")
+    command = commands.add_parser("tools", help="list each MCP tool of a binary with its parameters")
+    command.add_argument("binary")
+    command.add_argument("names", nargs="*", help="only these tools (default: every tool)")
+    command = commands.add_parser("diffcall", help="ask one call of two binaries and list the records only one holds")
+    command.add_argument("binary_a")
+    command.add_argument("binary_b")
+    command.add_argument("tree")
+    command.add_argument("tool")
+    command.add_argument("arguments", help="the call's JSON arguments")
+    command.add_argument("--show", type=int, default=10, help="record lines printed per tag and kind (default 10)")
+    command.add_argument("--width", type=int, default=300, help="characters printed per record line (default 300)")
+    command.add_argument("--text", action="store_true",
+                         help="also print a diff of the whole answers, for a note or a text that moved")
+    command.add_argument("--threads", type=int, help="KARTTA_THREADS for the servers (default: unset, every core)")
+    args = parser.parse_args()
+    handler = {"answers": answers, "compare": compare, "perf": perf, "rev": rev, "call": call,
+               "tools": tools, "diffcall": diffcall}[args.command]
+    sys.exit(handler(args) or 0)
+
+
+if __name__ == "__main__":
+    main()

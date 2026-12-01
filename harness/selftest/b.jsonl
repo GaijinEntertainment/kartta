@@ -1,0 +1,5 @@
+{"meta": {"plan": 2, "stride": 20, "sample": 120, "tree": "/t"}}
+{"seq": 1, "key": "index_repo {\"root\": \"/t\"}", "tool": "index_repo", "args": {"root": "/t"}, "parents": [], "error": false, "ms": 1, "text": "<index/>"}
+{"seq": 2, "key": "file_outline {\"file\": \"a.go\"}", "tool": "file_outline", "args": {"file": "a.go"}, "parents": ["index_repo {\"root\": \"/t\"}"], "error": false, "ms": 1, "text": "<outline of=\"a.go\" symbols=\"1\">\n<symbol name=\"New\" kind=\"function\" lines=\"1-2\"/>\n</outline>"}
+{"seq": 3, "key": "find_callers {\"name\": \"New\"}", "tool": "find_callers", "args": {"name": "New"}, "parents": ["file_outline {\"file\": \"a.go\"}"], "error": false, "ms": 1, "text": "<callers of=\"New\"/>"}
+{"seq": 4, "key": "grep {\"patterns\": [\"x\"]}", "tool": "grep", "args": {"patterns": ["x"]}, "parents": ["index_repo {\"root\": \"/t\"}"], "error": false, "ms": 1, "text": "<grep/>"}
