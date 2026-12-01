@@ -1,0 +1,22 @@
+[package]
+name = "kartta-series-@NAME@"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "kartta-series-@NAME@"
+path = "@SRC@/main.rs"
+
+[dependencies]
+kartta = { path = "@TREE@/crates/kartta" }
+kartta-fs = { path = "@TREE@/crates/kartta-fs" }
+kartta-languages = { path = "@TREE@/crates/kartta-languages" }
+libc = "0.2.191"
+rayon = "1.12.0"
+tree-sitter = "0.27.1"
+
+[profile.release]
+debug = 1
+
+[workspace]

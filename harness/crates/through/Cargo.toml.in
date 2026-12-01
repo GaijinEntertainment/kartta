@@ -1,0 +1,18 @@
+[package]
+name = "kx-through-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "probe"
+path = "main.rs"
+
+[dependencies]
+kartta = { path = "@TREE@/crates/kartta" }
+kartta-languages = { path = "@TREE@/crates/kartta-languages" }
+
+[profile.release]
+debug = 1
+
+[workspace]
