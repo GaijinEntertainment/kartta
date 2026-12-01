@@ -210,6 +210,8 @@
 //! - A category's or an extension's methods, `@interface Widget (Extras)`, declare members of the class, and an
 //!   `@implementation`'s methods define them, as an out-of-line definition defines a C++ member: a method the class's
 //!   interface declares in the same file folds into its definition.
+//! - An `#import` includes the file it names as an `#include` does, resolved as the section above says, and a
+//!   module's `@import` names no file of the repository.
 //! - A forward `@class` or `@protocol`, an `@import`, a `@synthesize` and a `@dynamic` yield nothing, and neither do a
 //!   message send, a block literal, a `@selector`, an `@encode`, an `@available` and a collection literal, which read
 //!   as a value.

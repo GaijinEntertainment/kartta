@@ -53,6 +53,35 @@ fn a_function_an_objective_cpp_file_defines_is_found_and_bound_from_cpp() {
 }
 
 #[test]
+fn an_import_includes_the_header_it_names_and_binds_what_the_header_declares() {
+    let (_tree, engine) = build(&[
+        ("widget.h", "int widgetCount(void);\n"),
+        (
+            "widget.m",
+            "#import \"widget.h\"\n\nint twice(void) { return widgetCount() * 2; }\n",
+        ),
+    ]);
+    let (_, graph) = engine
+        .graph_of("widget.h")
+        .expect("a language claims the file");
+
+    let includers: Vec<&str> = (graph.dependents("widget.h", 1, 0))
+        .expect("the graph holds the file")
+        .found
+        .iter()
+        .map(|dependent| dependent.file)
+        .collect();
+    assert_eq!(includers, ["widget.m"]);
+    let callers: Vec<&str> = (graph.callers("widgetCount", Limits::new(1)))
+        .expect("the name is declared")
+        .reached
+        .iter()
+        .map(|reached| reached.symbol.qualified_name)
+        .collect();
+    assert_eq!(callers, ["twice"]);
+}
+
+#[test]
 fn an_objective_c_class_outlines_with_its_methods() {
     let (_tree, engine) = build(&[(
         "widget.m",

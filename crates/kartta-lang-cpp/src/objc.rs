@@ -164,6 +164,7 @@ impl<'s> Copy<'s> {
             }
             "@end" if matches!(self.members, Members::Class) => self.replace(node, "};"),
             "in" if !node.is_named() => self.replace(node, ":"),
+            "#import" => self.replace(node, "#include"),
             keyword if !node.is_named() && keyword.starts_with('@') => {
                 self.replace(node, at_keyword(keyword));
             }
@@ -896,6 +897,25 @@ int objcTwice(int x) { return x * 2; }
             ]
         );
         assert_eq!(symbol(&raw, "Device::present", 7).end_line, 14);
+    }
+
+    #[test]
+    fn an_import_records_the_file_it_names_as_an_include_does() {
+        let raw = extract(
+            b"#import <Foundation/Foundation.h>\n#import \"Widget.h\"\n@import UIKit;\n#include \"c.h\"\n",
+        );
+
+        let includes: Vec<(&str, u32, u32)> = (raw.directives.iter())
+            .map(|directive| (directive.spec.as_str(), directive.form, directive.line))
+            .collect();
+        assert_eq!(
+            includes,
+            [
+                ("Foundation/Foundation.h", crate::BRACKET_INCLUDE, 1),
+                ("Widget.h", crate::QUOTED_INCLUDE, 2),
+                ("c.h", crate::QUOTED_INCLUDE, 4)
+            ]
+        );
     }
 
     #[test]
