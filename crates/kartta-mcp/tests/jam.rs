@@ -68,3 +68,23 @@ fn a_rule_is_found_by_its_name_and_outlined_with_its_file() {
         ]
     );
 }
+
+#[test]
+fn the_jamfile_that_includes_a_rules_file_is_its_importer() {
+    let answers = answers(&[("find_importers", json!({"file": "rules.jam"}))]);
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<importers of="rules.jam" total="1">"#,
+            concat!(
+                "<note>the jam graph counts the Jam files whose include statement names this file first in its list, ",
+                "by a literal path beside the including file or from the root, or by the literal tail after the ",
+                "expansions it starts with, as in $(TOP)/rules.jam, from the root or as the one file whose path ends ",
+                "in it</note>",
+            ),
+            r#"<file path="Jamfile"/>"#,
+            "</importers>",
+        ])]
+    );
+}

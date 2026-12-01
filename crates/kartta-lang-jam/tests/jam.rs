@@ -1,6 +1,6 @@
 //! What a Jam build file extracts to.
 
-use kartta_lang::{Language, RawExtraction, SymbolKind};
+use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, SymbolKind};
 use kartta_lang_jam::Jam;
 
 fn extract(source: &str) -> RawExtraction {
@@ -133,5 +133,77 @@ fn deeply_nested_brackets_and_blocks_read_without_recursion() {
             ("x", SymbolKind::Variable, 1, 1),
             ("Last", SymbolKind::Function, 3, 3)
         ]
+    );
+}
+
+fn includes(files: &[&str], source: &str, path: &str) -> Vec<String> {
+    let files = MemoryRepository::of_paths(files);
+    let jam = Jam::new();
+    let extraction: Extraction =
+        jam.resolver(&files)
+            .resolve(jam.extract(source.as_bytes()), path, &files);
+    extraction
+        .includes
+        .into_iter()
+        .map(|include| include.target)
+        .collect()
+}
+
+#[test]
+fn an_include_after_expansions_names_its_tail_from_the_root_or_the_one_file_ending_in_it() {
+    let files = [
+        "prog/_build/defaults.jam",
+        "libs/shared/setup.jam",
+        "a/common.jam",
+        "b/common.jam",
+    ];
+
+    assert_eq!(
+        includes(
+            &files,
+            concat!(
+                "include $(Root)/prog/_build/defaults.jam ;\n",
+                "include $(Root)/$(Sdk)/shared/setup.jam ;\n",
+                "include $(Root)/common.jam ;\n",
+                "include $(Root)/prog/$(Platform)/defaults.jam ;\n",
+                "include $(Root)/missing.jam other.jam ;\n",
+                "include prefix$(Sdk)/common.jam ;\n",
+                "include $(Sdk)x/defaults.jam ;\n",
+                "include $(Root)/$(Sdk:D=$(Sub))/prog/_build/defaults.jam ;\n",
+            ),
+            "game/jamfile",
+        ),
+        [
+            "prog/_build/defaults.jam",
+            "libs/shared/setup.jam",
+            "prog/_build/defaults.jam"
+        ],
+        "two files end in common.jam, and an expansion past or beside a literal part names nothing"
+    );
+}
+
+#[test]
+fn a_literal_include_names_the_file_beside_the_includer_or_else_one_from_the_root() {
+    let files = ["game/local.jam", "local.jam", "top.jam"];
+
+    assert_eq!(
+        includes(
+            &files,
+            "include local.jam ;\ninclude top.jam ;\ninclude \"../top.jam\" ;\ninclude ./top.jam ;\n",
+            "game/jamfile"
+        ),
+        ["game/local.jam", "top.jam", "top.jam", "top.jam"]
+    );
+}
+
+#[test]
+fn an_include_in_a_rule_or_a_branch_and_only_the_first_file_of_its_list_is_read() {
+    assert_eq!(
+        includes(
+            &["a.jam", "b.jam", "c.jam"],
+            "rule Load { include $(TOP)/a.jam ; }\nif $(x) { include $(TOP)/b.jam $(TOP)/c.jam ; }\n",
+            "jamfile"
+        ),
+        ["a.jam", "b.jam"]
     );
 }

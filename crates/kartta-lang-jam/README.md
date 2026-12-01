@@ -12,6 +12,13 @@ assigns outside every rule's body, with `=`, `+=`, `?=` or `default =`, is a var
 assignment in the file. An assignment inside a rule's body, of a name the file declared `local`, on targets or of a
 computed name is none. Jam has no namespaces, so the qualified name of a symbol is its name.
 
+## Resolution
+
+An `include` names the first file of its list. A path that starts with expansions, as `$(TOP)/rules.jam` does, names
+its literal tail from the root of the repository, or else the only file whose path ends in it at a segment; a literal
+path names a file beside the including one, or else one from the root. An expansion after the literal part names
+nothing.
+
 ## Fingerprint
 
 The fingerprint covers the crate's version and source, which holds the reader, so a cache keeps the extractions of each

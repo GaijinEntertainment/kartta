@@ -13,6 +13,14 @@
 //! whose name is computed (`$(x) = v`) is no symbol. Jam has no namespaces, so a symbol's qualified name is its name,
 //! and every symbol is exported.
 //!
+//! # Resolution
+//!
+//! An `include` names the first file of its list, and only that one. A path that starts with expansions, as
+//! `$(TOP)/rules.jam` does, names its literal tail from the root of the repository, or else the only file whose path
+//! ends in it at a path segment; a literal path names a file beside the including one, or else one from the root. An
+//! expansion after the literal part, `$(TOP)/$(Platform)/rules.jam`, names nothing, and so does a path that names no
+//! file of the repository.
+//!
 //! # Fingerprint
 //!
 //! [`Jam::fingerprint`] identifies this crate's name and version and a digest of its source, which holds the reader.
@@ -44,7 +52,11 @@ mod walk;
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
     conventions.values_are_call_targets = false;
-    conventions.includers = Some("no file, since the extraction reads no include statement yet");
+    conventions.includers = Some(
+        "the Jam files whose include statement names this file first in its list, by a literal path beside the \
+         including file or from the root, or by the literal tail after the expansions it starts with, as in \
+         $(TOP)/rules.jam, from the root or as the one file whose path ends in it",
+    );
     conventions
 };
 

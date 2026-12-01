@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 
-use kartta_lang::{RawExtraction, Symbol, SymbolId, SymbolKind};
+use kartta_lang::{RawDirective, RawExtraction, Symbol, SymbolId, SymbolKind};
 
 use crate::lex::{Lexer, Mode, Word};
+
+const INCLUDE_FORM: u32 = 0;
 
 // constraint: the modifiers `jam_src/jamgram.yy:283-297` lets an `actions` statement carry before its name
 const ACTION_FLAGS: [&[u8]; 6] = [
@@ -81,7 +83,8 @@ impl Reader<'_> {
             Some(b"local") => self.local(),
             Some(b"for") => self.for_loop(),
             Some(b"if" | b"while") => self.condition(),
-            Some(b"include" | b"switch" | b"return" | b"break" | b"continue") => self.list(),
+            Some(b"include") => self.include(word),
+            Some(b"switch" | b"return" | b"break" | b"continue") => self.list(),
             Some(b"case") => self.case(),
             Some(b"on") => self.argument(),
             Some(b"[") => {
@@ -191,6 +194,19 @@ impl Reader<'_> {
                 .join(" ")
         });
         symbol
+    }
+
+    // constraint: `include` reads the first file its list names and no other (jam_src/compile.c:320-342)
+    fn include(&mut self, keyword: Word) {
+        if let Some(first) = self
+            .lexer
+            .peek()
+            .filter(|word| word.keyword(self.source, Mode::List).is_none())
+        {
+            let spec = first.text(self.source).into_owned();
+            (self.raw.directives).push(RawDirective::new(INCLUDE_FORM, spec, keyword.line));
+        }
+        self.list();
     }
 
     // constraint: `local list ;` and `local list = list ;` (jam_src/jamgram.yy:105-108) set no global, and neither
