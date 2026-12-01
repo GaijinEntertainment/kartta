@@ -976,6 +976,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kartta-lang-proto"
+version = "0.3.0"
+dependencies = [
+ "kartta-lang",
+]
+
+[[package]]
 name = "kartta-lang-puppet"
 version = "0.3.0"
 dependencies = [
@@ -1038,6 +1045,7 @@ dependencies = [
  "kartta-lang-jvm",
  "kartta-lang-lua",
  "kartta-lang-php",
+ "kartta-lang-proto",
  "kartta-lang-puppet",
  "kartta-lang-python",
  "kartta-lang-quirrel",

@@ -28,6 +28,7 @@ kartta-lang-jsts.workspace = true
 kartta-lang-jvm.workspace = true
 kartta-lang-lua.workspace = true
 kartta-lang-php.workspace = true
+kartta-lang-proto.workspace = true
 kartta-lang-puppet.workspace = true
 kartta-lang-python.workspace = true
 kartta-lang-quirrel.workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "kartta-lang-proto"
+description = "Protocol Buffers extraction for the kartta code graph: messages, enums, services and RPCs"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["code-graph", "protobuf", "proto", "static-analysis", "symbols"]
+categories = ["development-tools", "parser-implementations"]
+
+[lints]
+workspace = true
+
+[dependencies]
+kartta-lang.workspace = true
+
+[build-dependencies]
+kartta-lang.workspace = true

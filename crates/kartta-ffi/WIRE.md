@@ -124,6 +124,7 @@ its family, and a family names one graph.
 - `lua` (family `lua`)
 - `objc` (family `cpp`)
 - `php` (family `php`)
+- `proto` (family `proto`)
 - `puppet` (family `puppet`)
 - `python` (family `python`)
 - `quirrel` (family `quirrel`)
