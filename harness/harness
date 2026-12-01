@@ -65,6 +65,16 @@ GROUPS = {
         "locals": ("localcount.sh", [], BASE, "body-local symbols by language and kind"),
         "structshape": ("structshape.py", [], (), "body-local Rust structs by shape"),
     }),
+    "refresh": ("refreshed answers against a fresh build", {
+        "build": ("crates/series/build.sh", [], BASE, "build the series bin for one side"),
+        "run": ("crates/series/run.sh", [], BASE, "run the refresh series on a configured tree"),
+        "compare": ("series_compare.py", [], (), "pair two series logs' checks"),
+        "differs": ("series_differs.py", [], (), "read a series log's DIFFERS blocks"),
+        "through": ("crates/through/build.sh", [], (), "build the one-refresh fixture check against a checkout"),
+        "calls": ("refresh_calls.py", [], (), "per-language refresh and resolver ms from a follow log's CALL lines"),
+        "gomod": ("gomod_commits.py", [], (), "a history's go.mod changes, by the directive they change"),
+        "jsts": ("jsts_commits.py", [], (), "commits touching JS/TS configuration that change a key the resolver reads"),
+    }),
 }
 
 
