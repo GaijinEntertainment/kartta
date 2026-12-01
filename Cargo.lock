@@ -885,6 +885,7 @@ name = "kartta-lang-cpp"
 version = "0.3.0"
 dependencies = [
  "kartta-lang",
+ "memchr",
  "tree-sitter",
  "tree-sitter-cpp",
  "tree-sitter-objc",

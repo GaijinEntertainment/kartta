@@ -138,6 +138,34 @@ fn an_import_includes_the_header_it_names_and_binds_what_the_header_declares() {
 }
 
 #[test]
+fn a_header_that_declares_a_class_outlines_with_its_properties_and_methods() {
+    let (_tree, engine) = build(&[
+        (
+            "widget.h",
+            "#import <Foundation/Foundation.h>\n\n@interface Widget : NSObject\n\
+             @property (nonatomic) int title;\n- (void)drawIn:(int)rect;\n@end\n",
+        ),
+        (
+            "widget.m",
+            "#import \"widget.h\"\n\n@implementation Widget\n- (void)drawIn:(int)rect {}\n@end\n",
+        ),
+    ]);
+    let (family, graph) = engine
+        .graph_of("widget.h")
+        .expect("a language claims the file");
+
+    assert_eq!(family, "cpp");
+    let outline: Vec<(&str, u32)> = (graph.outline("widget.h").expect("the graph holds the file"))
+        .iter()
+        .map(|definition| (definition.qualified_name, definition.line))
+        .collect();
+    assert_eq!(
+        outline,
+        [("Widget", 3), ("Widget::title", 4), ("Widget::drawIn:", 5)]
+    );
+}
+
+#[test]
 fn an_objective_c_class_outlines_with_its_methods() {
     let (_tree, engine) = build(&[(
         "widget.m",

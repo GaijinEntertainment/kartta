@@ -227,8 +227,10 @@
 //!
 //! An `.m` file whose text opens with a `%`, a MATLAB or Octave script and never Objective-C, yields nothing.
 //!
-//! The `.h` files that declare Objective-C classes stay [`Cpp`]'s, since a path does not tell them from C and C++
-//! headers, and the C++ grammar fails on those declarations.
+//! A file [`Cpp`] claims that opens an `@interface` or an `@protocol` at the start of a line, an Objective-C header
+//! with a `.h` path, is read as an `.m` or an `.mm` file is, since its path does not tell it from a C or a C++
+//! header and the C++ grammar fails on those declarations. Outside Objective-C, `@` is no token of C or C++, so only a
+//! comment or a literal of such a file can start a line with either word.
 //!
 //! # Fingerprint
 //!
@@ -328,7 +330,11 @@ impl Language for Cpp {
     }
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
-        extract(source)
+        if objc::declares_a_class(source) {
+            objc::extract(source)
+        } else {
+            extract(source)
+        }
     }
 
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
