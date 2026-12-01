@@ -17,6 +17,19 @@
 //! anonymous class's member, makes no symbol. A file whose leading comments carry `@generated` or `DO NOT EDIT` is
 //! generated code.
 //!
+//! # Resolution
+//!
+//! An import of a type, `import fx.model.User;`, includes the file that declares the type: the one its package and
+//! name place under the importing file's source root, the directory its own path and package leave, `src/main/java`
+//! for `src/main/java/fx/app/App.java` in `fx.app`; else the one file whose path ends in the type's package directories
+//! and name, the nearest the importing file of several; else, where the importing file's own directories do not follow
+//! its package, the file of the type's name nearest it. A nested type's file is its top-level type's. A static import,
+//! `import static fx.util.Strings.join;` or `import static fx.util.Strings.*;`, includes the file of the type it names,
+//! and an import of a package, `import fx.service.*;`, the Java files of the package's directory under the source
+//! root. An import that reaches no file of the repository is an import as written. A file under a `test` or
+//! `androidTest` directory, or whose class name starts with `Test` or ends in `Test`, `Tests` or `TestCase`, is test
+//! code.
+//!
 //! # Fingerprint
 //!
 //! [`Java::fingerprint`] identifies this crate's name and version, a digest of its source, and the grammar: its
@@ -47,7 +60,10 @@ mod walk;
 
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
-    conventions.includers = Some("no file, since the extraction reads no import yet");
+    conventions.includers = Some(
+        "the files whose import names a type this file declares, or a static member of one, and those whose \
+         import of a package names the package of this file's directory",
+    );
     conventions
 };
 

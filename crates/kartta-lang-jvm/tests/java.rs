@@ -1,12 +1,12 @@
 //! What a Java file extracts to: its symbols, their names, owners, kinds and exports, and where the doc comment of a
-//! definition starts.
+//! definition starts; and the files its imports include, and what its path says it is.
 #![expect(
     clippy::panic,
     reason = "clippy's allow-panic-in-tests covers #[test] functions and #[cfg(test)] modules, and the lookup \
               helpers of an integration test crate are neither; a failed lookup is the assertion"
 )]
 
-use kartta_lang::{Language, RawExtraction, Symbol, SymbolKind};
+use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
 use kartta_lang_jvm::Java;
 
 const SAMPLE: &str = r#"package fx.app;
@@ -236,4 +236,166 @@ fn java_claims_its_files_in_any_case_and_names_its_family() {
     assert!(!java.claims("src/A.jav"));
     assert_eq!((java.name(), java.family()), ("java", "jvm"));
     assert!(java.fingerprint().starts_with(b"kartta-lang-jvm "));
+}
+
+fn resolve(source: &str, path: &str, files: &[&str]) -> Extraction {
+    let java = Java::new();
+    let repository = MemoryRepository::new::<&str, &str>([]).with_paths(files);
+    let resolver = java.resolver(&repository);
+    resolver.resolve(java.extract(source.as_bytes()), path, &repository)
+}
+
+fn includes(extraction: &Extraction) -> Vec<&str> {
+    extraction
+        .includes
+        .iter()
+        .map(|include| include.target.as_str())
+        .collect()
+}
+
+fn imports(extraction: &Extraction) -> Vec<&str> {
+    extraction
+        .imports
+        .iter()
+        .map(|import| import.module.as_str())
+        .collect()
+}
+
+const IMPORTS: &str = "package fx.app;
+import fx.model.User;
+import fx.model.Outer.Inner;
+import static fx.util.Strings.join;
+import static fx.util.Strings.*;
+import fx.service.*;
+import java.util.List;
+class App {}
+";
+
+const TREE: &[&str] = &[
+    "core/src/main/java/fx/app/App.java",
+    "core/src/main/java/fx/model/User.java",
+    "core/src/main/java/fx/model/Outer.java",
+    "core/src/main/java/fx/util/Strings.java",
+    "core/src/main/java/fx/service/Mail.java",
+    "core/src/main/java/fx/service/Sms.java",
+    "core/src/main/java/fx/service/notes.txt",
+    "other/src/main/java/fx/model/User.java",
+];
+
+#[test]
+fn an_import_of_a_type_includes_the_file_its_package_and_name_place_under_the_source_root() {
+    let extraction = resolve(IMPORTS, TREE[0], TREE);
+
+    assert_eq!(
+        includes(&extraction),
+        [
+            "core/src/main/java/fx/model/User.java",
+            "core/src/main/java/fx/model/Outer.java",
+            "core/src/main/java/fx/util/Strings.java",
+            "core/src/main/java/fx/util/Strings.java",
+            "core/src/main/java/fx/service/Mail.java",
+            "core/src/main/java/fx/service/Sms.java",
+        ]
+    );
+    assert_eq!(imports(&extraction), ["java.util.List"]);
+}
+
+#[test]
+fn a_type_outside_the_source_root_is_the_copy_nearest_the_importing_file() {
+    let tree = [
+        "app/src/fx/app/App.java",
+        "lib/a/fx/model/User.java",
+        "app/b/fx/model/User.java",
+    ];
+    let tied = [
+        "app/src/fx/app/App.java",
+        "lib/a/fx/model/User.java",
+        "lib/b/fx/model/User.java",
+    ];
+
+    assert_eq!(
+        includes(&resolve(
+            "package fx.app;\nimport fx.model.User;\n",
+            tree[0],
+            &tree
+        )),
+        ["app/b/fx/model/User.java"]
+    );
+    assert_eq!(
+        includes(&resolve(
+            "package fx.app;\nimport fx.model.User;\n",
+            tied[0],
+            &tied
+        )),
+        [""; 0]
+    );
+}
+
+#[test]
+fn a_package_may_name_a_segment_in_upper_case() {
+    let tree = [
+        "src/fx/Game/Game.java",
+        "src/fx/Game/Common.java",
+        "src/fx/Vr/Vr.java",
+    ];
+    let extraction = resolve("package fx.Vr;\nimport fx.Game.Common;\n", tree[2], &tree);
+
+    assert_eq!(includes(&extraction), ["src/fx/Game/Common.java"]);
+}
+
+#[test]
+fn a_file_whose_directories_leave_its_package_takes_the_nearest_file_of_the_type_s_name() {
+    let tree = [
+        "bundle/src/Main.java",
+        "bundle/src/Billing.java",
+        "lib/play/Store.java",
+        "lib/stub/Store.java",
+        "lib/List.java",
+    ];
+    let source = "package fx.app;\nimport fx.billing.Billing;\nimport fx.store.Store;\nimport java.util.List;\n";
+    let placed = resolve(
+        source,
+        "src/fx/app/Main.java",
+        &["src/fx/app/Main.java", "src/fx/List.java"],
+    );
+
+    let extraction = resolve(source, tree[0], &tree);
+
+    assert_eq!(
+        includes(&extraction),
+        ["bundle/src/Billing.java", "lib/List.java"]
+    );
+    assert_eq!(imports(&extraction), ["fx.store.Store"]);
+    assert_eq!(
+        imports(&placed),
+        ["fx.billing.Billing", "fx.store.Store", "java.util.List"]
+    );
+}
+
+#[test]
+fn a_file_of_a_test_source_set_or_a_test_class_s_name_is_test_code() {
+    let is_test = |path| {
+        resolve("class A {}", path, &[path]).symbols[0]
+            .flags
+            .is_test()
+    };
+
+    for path in [
+        "core/src/test/java/fx/A.java",
+        "app/src/androidTest/java/fx/A.java",
+        "src/fx/ATest.java",
+        "src/fx/ATests.java",
+        "src/fx/ATestCase.java",
+        "src/fx/TestA.java",
+        "src/fx/ATest.JAVA",
+    ] {
+        assert!(is_test(path), "{path}");
+    }
+    for path in [
+        "core/src/main/java/fx/A.java",
+        "src/fx/Contest.java",
+        "src/testing/A.java",
+    ] {
+        assert!(!is_test(path), "{path}");
+    }
 }

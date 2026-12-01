@@ -1,6 +1,6 @@
 [package]
 name = "kartta-lang-jvm"
-description = "Java extraction for the kartta code graph: types, methods and fields of Java source"
+description = "Java extraction for the kartta code graph: types, methods, fields and imports of Java source"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
