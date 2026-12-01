@@ -1,6 +1,6 @@
 use std::cell::LazyCell;
 
-use kartta_lang::{Implements, NamedMemberCalls, SameMethod, SymbolKind};
+use kartta_lang::{DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind};
 
 use crate::implementations::Types;
 use crate::resolve::{Call, Cascade};
@@ -25,7 +25,8 @@ impl Dispatching {
     /// `parent`'s type is or is above: then it runs the method only where the method's owner is one of those classes
     /// or above it. `constructed` lists each class the caller constructs, first, with the types above it. Before all
     /// of these, a call on a value of `declared`, a class below `parent`'s type as [`declared_class`] reads it, runs
-    /// the method only where the method's owner is that class or below it.
+    /// the method only where the method's owner is that class or below it, or, for an interface, where a class below
+    /// the owner is, as [`inherited_below`] reads it.
     pub(crate) fn may_run<'g>(
         &self,
         (types, cascade): (&Types<'g>, &Cascade<'g>),
@@ -35,7 +36,12 @@ impl Dispatching {
         let Some(lineage) = &self.lineage else {
             return true;
         };
-        if declared.is_some_and(|declared| !lineage.contains(&declared)) {
+        if declared.is_some_and(|declared| {
+            !lineage.contains(&declared)
+                && !lineage.last().is_some_and(|&owner| {
+                    inherited_below((types, cascade), (owner, parent), declared)
+                })
+        }) {
             return false;
         }
         let base = cascade.class_of(parent);
@@ -63,9 +69,9 @@ impl Dispatching {
 
 /// The class or struct `call`'s receiver names, as the resolver reads it, where it sits below the class of `method`,
 /// the method the call binds, as the parents read for implementors or the member walk reach it: a value of a class is
-/// one of that class or of a class below it. None for a receiver of the method's own class, an interface or a type the
-/// graph does not hold, and for a call that spells no receiver. A C++ receiver that reads fields names the class its
-/// last field is declared as.
+/// one of that class or of a class below it. Under [`DeclaredTypes::Nominal`] an interface counts as a class does.
+/// None for a receiver of the method's own class, another interface or a type the graph does not hold, and for a call
+/// that spells no receiver. A C++ receiver that reads fields names the class its last field is declared as.
 pub(crate) fn declared_class(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     call: &Call,
@@ -85,16 +91,56 @@ pub(crate) fn declared_class(
     }
     let class = (cascade.class_from_the_root(call, receiver))
         .or_else(|| cascade.receiver_class(call, receiver))
-        .filter(|&class| {
-            matches!(
-                graph.sym(class).kind,
-                SymbolKind::Class | SymbolKind::Struct
-            )
+        .filter(|&class| match graph.sym(class).kind {
+            SymbolKind::Class | SymbolKind::Struct => true,
+            SymbolKind::Interface => cascade.conventions.declared_types == DeclaredTypes::Nominal,
+            _ => false,
         })?;
     let base = cascade.class_of(method)?;
     (class != base
         && (types.ancestors(class, class.file).contains(&base) || cascade.is_above(base, class)))
     .then_some(class)
+}
+
+// constraint: a class inherits the methods of its superclass it does not override and may implement an interface of
+// its own, JLS 8.4.8 and 8.1.5, so an instance of an interface may run a method its class inherits from a class that
+// does not implement it, and a method of the name that takes another count of arguments overloads it, JLS 8.4.9
+/// Whether a class below `owner`, the class of a method a call bound to `method` may run, is or sits below
+/// `interface` and inherits that method, overriding it neither itself nor in a class between with a method of its name
+/// and its count of arguments, so that a value of the interface may be an instance of a class that runs `owner`'s
+/// method. False where `interface` is no interface: a value of a class
+/// is one of a class below it, which inherits the method only from a class at or above it.
+fn inherited_below(
+    (types, cascade): (&Types<'_>, &Cascade<'_>),
+    (owner, method): (SymbolAt, SymbolAt),
+    interface: SymbolAt,
+) -> bool {
+    let graph = cascade.graph;
+    if graph.sym(interface).kind != SymbolKind::Interface {
+        return false;
+    }
+    let method = graph.sym(method);
+    let overrides = |ty: SymbolAt| {
+        (graph.named(method.name).iter()).any(|&at| {
+            cascade.class_of(at) == Some(ty)
+                && graph.sym(at).most_arguments == method.most_arguments
+        })
+    };
+    let mut walked = vec![owner];
+    let mut pending = vec![owner];
+    while let Some(ty) = pending.pop() {
+        for below in types.implementors_of(ty) {
+            if walked.contains(&below) || overrides(below) {
+                continue;
+            }
+            if below == interface || types.ancestors(below, below.file).contains(&interface) {
+                return true;
+            }
+            walked.push(below);
+            pending.push(below);
+        }
+    }
+    false
 }
 
 /// Whether `call`, bound to `method`, names the member that runs, as [`NamedMemberCalls`] reads its spelling, so that

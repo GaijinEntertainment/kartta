@@ -641,3 +641,116 @@ fn a_call_on_a_constant_a_base_class_declares_in_another_file_binds_through_its_
         ])]
     );
 }
+
+#[test]
+fn a_call_on_a_value_of_a_sub_interface_reaches_only_the_classes_that_implement_it_or_inherit_into_one()
+ {
+    let answers = answers(
+        &[
+            ("p/I.java", "package p;\npublic interface I { void m(); }\n"),
+            ("p/J.java", "package p;\npublic interface J extends I {}\n"),
+            (
+                "p/X.java",
+                "package p;\npublic class X implements J { public void m() {} }\n",
+            ),
+            (
+                "p/Y.java",
+                "package p;\npublic class Y implements I { public void m() {} }\n",
+            ),
+            (
+                "p/Base.java",
+                "package p;\npublic class Base implements I { public void m() {} }\n",
+            ),
+            (
+                "p/Sub.java",
+                "package p;\npublic class Sub extends Base implements J {}\n",
+            ),
+            (
+                "p/Base2.java",
+                "package p;\npublic class Base2 implements I { public void m() {} }\n",
+            ),
+            (
+                "p/Over.java",
+                "package p;\npublic class Over extends Base2 implements J { public void m() {} }\n",
+            ),
+            (
+                "p/A.java",
+                concat!(
+                    "package p;\n",
+                    "public class A {\n",
+                    "    void f(J j) { j.m(); }\n",
+                    "    void g(I i) { i.m(); }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "p.A.f"})),
+            ("find_callers", json!({"name": "p.Y.m"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="p.A.f" total="1">"#,
+                r#"<match lang="jvm" of="f" qn="p.A.f" loc="p/A.java:3" total="4" unexpanded="4">"#,
+                r#"<ref name="m" qn="p.I.m" loc="p/I.java:2" role="consumer" hops="1" at="3"/>"#,
+                concat!(
+                    r#"<ref name="m" qn="p.Base.m" loc="p/Base.java:2" role="consumer" through="p.I.m" hops="1" "#,
+                    r#"at="3"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="m" qn="p.Over.m" loc="p/Over.java:2" role="consumer" through="p.I.m" hops="1" "#,
+                    r#"at="3"/>"#,
+                ),
+                r#"<ref name="m" qn="p.X.m" loc="p/X.java:2" role="consumer" through="p.I.m" hops="1" at="3"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callers of="p.Y.m" total="1">"#,
+                r#"<match lang="jvm" of="m" qn="p.Y.m" loc="p/Y.java:2" total="1" consumers="1">"#,
+                r#"<ref name="g" qn="p.A.g" loc="p/A.java:4" role="consumer" through="p.I.m" hops="1" at="4"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_a_value_of_a_sub_interface_reaches_a_method_a_class_inherits_beside_an_overload_of_its_name()
+ {
+    let answers = answers(
+        &[
+            ("p/I.java", "package p;\npublic interface I { void m(); }\n"),
+            ("p/J.java", "package p;\npublic interface J extends I {}\n"),
+            (
+                "p/Base.java",
+                "package p;\npublic class Base implements I { public void m() {} }\n",
+            ),
+            (
+                "p/Sub.java",
+                "package p;\npublic class Sub extends Base implements J { static void m(int n) {} }\n",
+            ),
+            (
+                "p/A.java",
+                "package p;\npublic class A { void f(J j) { j.m(); } }\n",
+            ),
+        ],
+        &[("find_callers", json!({"name": "p.Base.m"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callers of="p.Base.m" total="1">"#,
+            r#"<match lang="jvm" of="m" qn="p.Base.m" loc="p/Base.java:2" total="1" consumers="1">"#,
+            r#"<ref name="f" qn="p.A.f" loc="p/A.java:2" role="consumer" through="p.I.m" hops="1" at="2"/>"#,
+            "</match>",
+            "</callers>",
+        ])]
+    );
+}

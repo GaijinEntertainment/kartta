@@ -343,6 +343,9 @@ pub struct Conventions {
     pub named_member_calls: NamedMemberCalls,
     /// Whether [`Symbol::exported`](crate::Symbol::exported) follows what the language exports.
     pub exports: Exports,
+    /// Which classes a value of the type a call's receiver names may be an instance of, so that a call bound to a
+    /// parent's method runs no method of the others.
+    pub declared_types: DeclaredTypes,
 }
 
 impl Conventions {
@@ -388,6 +391,7 @@ impl Conventions {
         implements: Implements::Declared,
         named_member_calls: NamedMemberCalls::BaseReceivers,
         exports: Exports::Recorded,
+        declared_types: DeclaredTypes::Classes,
     };
 }
 
@@ -652,6 +656,20 @@ pub enum NamedMemberCalls {
     /// `Base.f()` are. A language whose extraction writes a value's type as its receiver as written states no such
     /// calls.
     OnClasses,
+}
+
+/// Which classes a value of the type a call's receiver names may be an instance of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum DeclaredTypes {
+    /// A value of a class or a struct is an instance of that class or of a class below it, and a value of an interface
+    /// may be one of any class, as a TypeScript interface admits every class that has its members.
+    #[default]
+    Classes,
+    /// As [`DeclaredTypes::Classes`], and a value of an interface is an instance of a class that its parents, read as
+    /// [`Implements::Declared`] reads them, make that interface or a type below it, as Java and Kotlin relate types
+    /// only by the supertypes each declaration names.
+    Nominal,
 }
 
 /// Says from two [signatures](crate::Symbol::signature) whether a method stands for a parent's method of its name.

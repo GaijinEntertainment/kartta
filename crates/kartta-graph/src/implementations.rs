@@ -344,7 +344,7 @@ impl Types<'_> {
         })
     }
 
-    fn implementors_of(&self, ty: SymbolAt) -> Vec<SymbolAt> {
+    pub(crate) fn implementors_of(&self, ty: SymbolAt) -> Vec<SymbolAt> {
         let mut implementors = Vec::new();
         let asked = Namesakes {
             name: self.graph.sym(ty).name,
