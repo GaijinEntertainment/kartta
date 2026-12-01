@@ -1,0 +1,239 @@
+//! What a Java file extracts to: its symbols, their names, owners, kinds and exports, and where the doc comment of a
+//! definition starts.
+#![expect(
+    clippy::panic,
+    reason = "clippy's allow-panic-in-tests covers #[test] functions and #[cfg(test)] modules, and the lookup \
+              helpers of an integration test crate are neither; a failed lookup is the assertion"
+)]
+
+use kartta_lang::{Language, RawExtraction, Symbol, SymbolKind};
+use kartta_lang_jvm::Java;
+
+const SAMPLE: &str = r#"package fx.app;
+
+import java.util.List;
+
+/** A greeter. */
+public class Greeter extends Base implements Speaker, Comparable<Greeter> {
+    private final List<String> names = List.of(), more;
+    protected static int count;
+    int packaged;
+
+    public Greeter(String first) {}
+
+    public void greet(String who, Object... rest) {}
+
+    private static int helper(int a, int b) { return a + b; }
+
+    void quiet() {}
+
+    static class Inner {
+        public void run() {}
+    }
+
+    void local() {
+        class Local { void hidden() {} }
+        Runnable r = new Runnable() { public void run() {} };
+    }
+}
+
+interface Speaker {
+    String NAME = "speaker";
+    void speak();
+    private void secret() {}
+}
+
+enum Color {
+    RED, GREEN { void shade() {} };
+    public Color next() { return RED; }
+}
+
+record Point(int x, int y) {
+    Point {}
+}
+
+@interface Marker {
+    String value() default "";
+}
+"#;
+
+fn extract(source: &str) -> RawExtraction {
+    Java::new().extract(source.as_bytes())
+}
+
+fn symbol<'r>(symbols: &'r [Symbol], qualified: &str) -> &'r Symbol {
+    symbols
+        .iter()
+        .find(|symbol| symbol.qualified_name == qualified)
+        .unwrap_or_else(|| panic!("no symbol {qualified}"))
+}
+
+#[test]
+fn every_member_of_a_type_is_qualified_by_the_package_and_the_types_around_it() {
+    let raw = extract(SAMPLE);
+    let names: Vec<(&str, SymbolKind, Option<&str>)> = raw
+        .symbols
+        .iter()
+        .map(|symbol| {
+            (
+                symbol.qualified_name.as_str(),
+                symbol.kind,
+                symbol.owner.as_deref(),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        names,
+        [
+            ("fx.app.Greeter", SymbolKind::Class, None),
+            ("fx.app.Greeter.names", SymbolKind::Field, Some("Greeter")),
+            ("fx.app.Greeter.more", SymbolKind::Field, Some("Greeter")),
+            ("fx.app.Greeter.count", SymbolKind::Field, Some("Greeter")),
+            (
+                "fx.app.Greeter.packaged",
+                SymbolKind::Field,
+                Some("Greeter")
+            ),
+            (
+                "fx.app.Greeter.Greeter",
+                SymbolKind::Method,
+                Some("Greeter")
+            ),
+            ("fx.app.Greeter.greet", SymbolKind::Method, Some("Greeter")),
+            ("fx.app.Greeter.helper", SymbolKind::Method, Some("Greeter")),
+            ("fx.app.Greeter.quiet", SymbolKind::Method, Some("Greeter")),
+            ("fx.app.Greeter.Inner", SymbolKind::Class, Some("Greeter")),
+            (
+                "fx.app.Greeter.Inner.run",
+                SymbolKind::Method,
+                Some("Inner")
+            ),
+            ("fx.app.Greeter.local", SymbolKind::Method, Some("Greeter")),
+            ("fx.app.Speaker", SymbolKind::Interface, None),
+            ("fx.app.Speaker.NAME", SymbolKind::Field, Some("Speaker")),
+            ("fx.app.Speaker.speak", SymbolKind::Method, Some("Speaker")),
+            ("fx.app.Speaker.secret", SymbolKind::Method, Some("Speaker")),
+            ("fx.app.Color", SymbolKind::Enum, None),
+            ("fx.app.Color.RED", SymbolKind::EnumVariant, Some("Color")),
+            ("fx.app.Color.GREEN", SymbolKind::EnumVariant, Some("Color")),
+            ("fx.app.Color.next", SymbolKind::Method, Some("Color")),
+            ("fx.app.Point", SymbolKind::Class, None),
+            ("fx.app.Point.x", SymbolKind::Field, Some("Point")),
+            ("fx.app.Point.y", SymbolKind::Field, Some("Point")),
+            ("fx.app.Point.Point", SymbolKind::Method, Some("Point")),
+            ("fx.app.Marker", SymbolKind::Interface, None),
+            ("fx.app.Marker.value", SymbolKind::Method, Some("Marker")),
+        ]
+    );
+    assert_eq!(raw.package.as_deref(), Some("fx.app"));
+}
+
+#[test]
+fn a_member_is_exported_where_code_outside_its_package_can_name_it() {
+    let raw = extract(SAMPLE);
+    let exported: Vec<&str> = raw
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.exported)
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+
+    assert_eq!(
+        exported,
+        [
+            "fx.app.Greeter",
+            "fx.app.Greeter.count",
+            "fx.app.Greeter.Greeter",
+            "fx.app.Greeter.greet",
+            "fx.app.Greeter.Inner.run",
+            "fx.app.Speaker.NAME",
+            "fx.app.Speaker.speak",
+            "fx.app.Color.RED",
+            "fx.app.Color.GREEN",
+            "fx.app.Color.next",
+            "fx.app.Marker.value",
+        ]
+    );
+}
+
+#[test]
+fn a_method_counts_the_arguments_its_parameters_take() {
+    let raw = extract(SAMPLE);
+    let counts = |qualified| {
+        let symbol = symbol(&raw.symbols, qualified);
+        (symbol.fewest_arguments, symbol.most_arguments)
+    };
+
+    assert_eq!(counts("fx.app.Greeter.helper"), (2, 2));
+    assert_eq!(counts("fx.app.Greeter.greet"), (1, u8::MAX));
+    assert_eq!(counts("fx.app.Greeter.quiet"), (0, 0));
+}
+
+#[test]
+fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
+    let raw = extract(SAMPLE);
+    let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();
+
+    assert_eq!(
+        signature("fx.app.Greeter"),
+        Some("public class Greeter extends Base implements Speaker, Comparable<Greeter>")
+    );
+    assert_eq!(
+        signature("fx.app.Greeter.more"),
+        Some("private final List<String> more")
+    );
+    assert_eq!(
+        signature("fx.app.Greeter.greet"),
+        Some("public void greet(String who, Object... rest)")
+    );
+    assert_eq!(signature("fx.app.Point.x"), Some("int x"));
+}
+
+#[test]
+fn a_symbol_spans_its_declaration_from_its_doc_comment_s_next_line() {
+    let raw = extract(SAMPLE);
+    let greeter = symbol(&raw.symbols, "fx.app.Greeter");
+
+    assert_eq!((greeter.line, greeter.end_line), (6, 27));
+    let lines: Vec<&[u8]> = SAMPLE.lines().map(str::as_bytes).collect();
+    assert_eq!(
+        Java::new().doc_comments().first_line(&lines, greeter.line),
+        5
+    );
+}
+
+#[test]
+fn a_file_without_a_package_qualifies_by_its_types_alone() {
+    let raw = extract("class A { void f() {} }");
+    let names: Vec<&str> = raw
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+
+    assert_eq!(names, ["A", "A.f"]);
+    assert_eq!(raw.package, None);
+}
+
+#[test]
+fn a_generated_banner_marks_every_symbol_generated() {
+    let generated = extract(
+        "// Generated by the protocol buffer compiler.  DO NOT EDIT!\npackage p;\nclass A {}\n",
+    );
+    let written = extract("package p;\n// DO NOT EDIT\nclass A {}\n");
+
+    assert!(generated.symbols[0].flags.is_generated());
+    assert!(!written.symbols[0].flags.is_generated());
+}
+
+#[test]
+fn java_claims_its_files_in_any_case_and_names_its_family() {
+    let java = Java::new();
+
+    assert!(java.claims("src/A.java"));
+    assert!(java.claims("SRC/A.JAVA"));
+    assert!(!java.claims("src/A.jav"));
+    assert_eq!((java.name(), java.family()), ("java", "jvm"));
+    assert!(java.fingerprint().starts_with(b"kartta-lang-jvm "));
+}

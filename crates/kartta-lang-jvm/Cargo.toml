@@ -1,0 +1,23 @@
+[package]
+name = "kartta-lang-jvm"
+description = "Java extraction for the kartta code graph: types, methods and fields of Java source"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["code-graph", "java", "tree-sitter", "static-analysis", "symbols"]
+categories = ["development-tools", "parser-implementations"]
+
+[lints]
+workspace = true
+
+[dependencies]
+kartta-lang = { workspace = true, features = ["tree-sitter"] }
+tree-sitter = "0.27.2"
+tree-sitter-java = "0.23.5"
+
+[build-dependencies]
+kartta-lang.workspace = true
