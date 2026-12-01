@@ -117,6 +117,7 @@ its family, and a family names one graph.
 - `go` (family `go`)
 - `javascript` (family `jsts`)
 - `lua` (family `lua`)
+- `objc` (family `cpp`)
 - `php` (family `php`)
 - `puppet` (family `puppet`)
 - `python` (family `python`)

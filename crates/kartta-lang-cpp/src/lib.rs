@@ -2,8 +2,8 @@
 //!
 //! [`Cpp`] implements [`kartta_lang::Language`] over the tree-sitter C++ grammar, which reads C as well. It claims a
 //! file by its extension, in any letter case: `cpp`, `cc`, `cxx`, `h`, `hpp`, `hxx`, `hh`, `c`, `inl` and `inc`.
-//! Objective-C (`m`), Objective-C++ (`mm`) and CUDA (`cu`, `cuh`) are not claimed, because the grammar fails on most
-//! such files.
+//! CUDA (`cu`, `cuh`) is not claimed, because the grammar fails on most such files. [`ObjC`] claims Objective-C
+//! (`m`) and Objective-C++ (`mm`) files into the same graph, as the section below says.
 //!
 //! # Symbols
 //!
@@ -197,6 +197,28 @@
 //! the grammar's enumerators, and would parse into twenty times the file's bytes. Its definitions, and the calls and
 //! uses of its lexer and its language function, are read as written.
 //!
+//! # Objective-C
+//!
+//! [`ObjC`] reads an `.m` or an `.mm` file as the C and C++ above, after writing what C++ has no syntax for as C++
+//! that keeps every line where the file writes it: the Objective-C grammar finds those constructs, and the C++ grammar
+//! reads the rest, the C++ of an `.mm` file included, which the Objective-C grammar does not read.
+//!
+//! - A class's `@interface` and a `@protocol` are a class, a protocol of kind interface, whose parents are the
+//!   superclass and the protocols it adopts. Its instance variables and its properties are its fields, and its methods
+//!   its members, each named by its selector, `initWithFrame:style:`, and qualified by its class,
+//!   `Widget::initWithFrame:style:`, with its head as the file writes it as its signature.
+//! - A category's or an extension's methods, `@interface Widget (Extras)`, declare members of the class, and an
+//!   `@implementation`'s methods define them, as an out-of-line definition defines a C++ member: a method the class's
+//!   interface declares in the same file folds into its definition.
+//! - A forward `@class` or `@protocol`, an `@import`, a `@synthesize` and a `@dynamic` yield nothing, and neither do a
+//!   message send, a block literal, a `@selector`, an `@encode`, an `@available` and a collection literal, which read
+//!   as a value.
+//!
+//! An `.m` file whose text opens with a `%`, a MATLAB or Octave script and never Objective-C, yields nothing.
+//!
+//! The `.h` files that declare Objective-C classes stay [`Cpp`]'s, since a path does not tell them from C and C++
+//! headers, and the C++ grammar fails on those declarations.
+//!
 //! # Fingerprint
 //!
 //! The fingerprint covers the crate's name and version, a digest of its own sources, and the grammar's version, its
@@ -218,6 +240,7 @@
 //! assert_eq!(keys, ["gfx::area(int,int)"]);
 //! ```
 
+mod objc;
 mod overrides;
 mod repair;
 mod resolve;
@@ -233,6 +256,7 @@ use kartta_lang::{
 const EXTENSIONS: [&str; 10] = [
     "cpp", "cc", "cxx", "h", "hpp", "hxx", "hh", "c", "inl", "inc",
 ];
+const OBJC_EXTENSIONS: [&str; 2] = ["m", "mm"];
 const BRACKET_INCLUDE: u32 = 0;
 const QUOTED_INCLUDE: u32 = 1;
 
@@ -298,6 +322,57 @@ impl Language for Cpp {
 
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
         Box::new(resolve::CppResolver)
+    }
+}
+
+/// Objective-C and Objective-C++, as a language of the `cpp` family, whose files resolve against C and C++ files in
+/// one graph.
+///
+/// It claims `.m` and `.mm` files, in any letter case, and resolves and binds as [`Cpp`] does. Each thread that
+/// extracts keeps one parser of each grammar it reads with.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct ObjC;
+
+impl ObjC {
+    /// The language.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Language for ObjC {
+    fn name(&self) -> &'static str {
+        "objc"
+    }
+
+    fn family(&self) -> &'static str {
+        "cpp"
+    }
+
+    fn claims(&self, path: &str) -> bool {
+        kartta_lang::path::has_extension(path, &OBJC_EXTENSIONS)
+    }
+
+    fn fingerprint(&self) -> &[u8] {
+        kartta_lang::tree_sitter_fingerprint!(objc::grammar(), tree_sitter_objc::NODE_TYPES)
+    }
+
+    fn conventions(&self) -> Conventions {
+        CONVENTIONS
+    }
+
+    fn doc_comments(&self) -> DocComments {
+        Cpp.doc_comments()
+    }
+
+    fn extract(&self, source: &[u8]) -> RawExtraction {
+        objc::extract(source)
+    }
+
+    fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {
+        Cpp.resolver(repository)
     }
 }
 
@@ -396,6 +471,20 @@ mod tests {
 
         assert_eq!(cpp.name(), "cpp");
         assert_eq!(cpp.family(), "cpp");
+    }
+
+    #[test]
+    fn objective_c_joins_the_cpp_family_and_claims_its_files_by_extension_in_any_case() {
+        let objc = ObjC::new();
+
+        assert_eq!((objc.name(), objc.family()), ("objc", "cpp"));
+        for path in ["a.m", "a.mm", "src/A.M", "src/b.MM"] {
+            assert!(objc.claims(path), "{path}");
+        }
+        for path in ["a.h", "a.cpp", "a.mjs", "a.m.orig", "mm"] {
+            assert!(!objc.claims(path), "{path}");
+        }
+        assert_eq!(objc.conventions(), Cpp::new().conventions());
     }
 
     #[test]

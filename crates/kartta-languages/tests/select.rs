@@ -28,6 +28,7 @@ fn the_set_holds_every_language_under_its_listed_name_in_the_listed_order() {
             "lua",
             "puppet",
             "dshl",
+            "objc",
         ]
     );
 }
@@ -56,6 +57,7 @@ fn each_file_of_the_set_goes_to_the_one_language_that_lists_its_extension() {
         ("lua", &["lua"]),
         ("puppet", &["pp"]),
         ("dshl", &["dshl"]),
+        ("objc", &["m", "mm"]),
     ];
     let languages = all();
 
@@ -111,7 +113,7 @@ fn an_unknown_name_fails_the_selection_and_the_error_lists_the_known_names() {
     assert_eq!(
         error.to_string(),
         "unknown languages \"golang\", \"Go\"; the known languages are go, cpp, typescript, tsx, javascript, \
-         daslang, quirrel, blk, rust, python, bash, php, ruby, lua, puppet, dshl"
+         daslang, quirrel, blk, rust, python, bash, php, ruby, lua, puppet, dshl, objc"
     );
 }
 

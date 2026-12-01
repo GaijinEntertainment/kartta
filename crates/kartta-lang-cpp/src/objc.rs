@@ -1,0 +1,934 @@
+//! Objective-C and Objective-C++, read through the C and C++ walk.
+//!
+//! The Objective-C grammar reads C and Objective-C but no C++, and the C++ grammar no Objective-C, so neither tree
+//! alone serves an `.mm` file, which writes both. The Objective-C tree locates what C++ cannot read, and a copy of the
+//! file that keeps every line where it stands writes each such construct as C++ the walk reads: a class interface and
+//! a protocol as a class, a method as a member function named by its selector, an implementation's methods as
+//! out-of-line definitions. The C and C++ walk then reads the copy as it reads any other file, and the selectors and
+//! the signatures as the file writes them are put back.
+
+use std::collections::{HashMap, HashSet};
+
+use kartta_lang::tree::{child_nodes, line, named_child_nodes, parse, text, uncommented};
+use kartta_lang::{RawExtraction, SymbolKind};
+use tree_sitter::{Node, TreeCursor};
+
+/// The tree-sitter Objective-C grammar.
+pub(crate) fn grammar() -> tree_sitter::Language {
+    tree_sitter_objc::LANGUAGE.into()
+}
+
+// constraint: MATLAB writes its scripts and functions in `.m` files too, opening with a `%` comment or a `function`
+// line, which no Objective-C file opens with, and their tree would read as misread C
+pub(crate) fn extract(source: &[u8]) -> RawExtraction {
+    let opening = source.trim_ascii_start();
+    if opening.first() == Some(&b'%')
+        || (opening.strip_prefix(b"function"))
+            .is_some_and(|rest| rest.first().is_some_and(u8::is_ascii_whitespace))
+    {
+        return RawExtraction::default();
+    }
+    let Some(tree) = parse(&grammar(), source) else {
+        return RawExtraction::default();
+    };
+    let mut copy = Copy::new(source);
+    copy.walk(tree.root_node());
+    copy.copy_to(source.len());
+    drop(tree);
+
+    let mut raw = crate::extract(&copy.out);
+    copy.restore(&mut raw);
+    raw
+}
+
+/// Where a member the walk meets is declared, which decides how the copy writes it.
+enum Members {
+    /// Outside every class: a member there is a misreading, and the copy blanks it.
+    None,
+    /// A class interface or a protocol, which the copy writes as a class body.
+    Class,
+    /// A category, an extension or the implementation of the class, whose methods the copy writes out of line.
+    OutOfLine(String),
+}
+
+/// What the copy wrote for a definition, to put back what the file writes.
+struct Head {
+    line: u32,
+    name: String,
+    signature: Option<String>,
+    kind: Option<SymbolKind>,
+}
+
+struct Copy<'s> {
+    source: &'s [u8],
+    out: Vec<u8>,
+    at: usize,
+    members: Members,
+    selectors: HashMap<String, String>,
+    encodings: HashMap<String, String>,
+    written: Option<HashSet<String>>,
+    heads: Vec<Head>,
+}
+
+impl<'s> Copy<'s> {
+    fn new(source: &'s [u8]) -> Self {
+        Self {
+            source,
+            out: Vec::with_capacity(source.len() + source.len() / 8),
+            at: 0,
+            members: Members::None,
+            selectors: HashMap::new(),
+            encodings: HashMap::new(),
+            written: None,
+            heads: Vec::new(),
+        }
+    }
+
+    /// Copies the source up to `end` as it is.
+    fn copy_to(&mut self, end: usize) {
+        if end > self.at {
+            self.out.extend_from_slice(&self.source[self.at..end]);
+            self.at = end;
+        }
+    }
+
+    /// Drops the source up to `end`, keeping its line breaks so every later line stays where it stands.
+    #[expect(
+        clippy::naive_bytecount,
+        reason = "only the Objective-C constructs of an .m or an .mm file are dropped, too few to take a dependency for"
+    )]
+    fn skip_to(&mut self, end: usize) {
+        if end > self.at {
+            let breaks = self.source[self.at..end]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count();
+            self.out.extend(std::iter::repeat_n(b'\n', breaks));
+            self.at = end;
+        }
+    }
+
+    fn emit(&mut self, text: &str) {
+        self.out.extend_from_slice(text.as_bytes());
+    }
+
+    /// Writes `text` in place of `node`.
+    fn replace(&mut self, node: Node<'_>, text: &str) {
+        self.copy_to(node.start_byte());
+        self.emit(text);
+        self.skip_to(node.end_byte());
+    }
+
+    fn walk(&mut self, root: Node<'_>) {
+        let mut cursor = root.walk();
+        loop {
+            if self.enter(cursor.node()) && cursor.goto_first_child() {
+                continue;
+            }
+            if !next_in_preorder(&mut cursor) {
+                return;
+            }
+        }
+    }
+
+    /// Writes `node` into the copy where C++ cannot read it as written, and answers whether its children are still
+    /// to be walked.
+    fn enter(&mut self, node: Node<'_>) -> bool {
+        match node.kind() {
+            "class_interface" | "protocol_declaration" => self.interface(node),
+            "class_implementation" => self.implementation(node),
+            "method_declaration" | "method_definition" => self.method(node),
+            "property_declaration" => self.property(node),
+            "instance_variables" => self.instance_variables(node),
+            "class_declaration"
+            | "protocol_forward_declaration"
+            | "module_import"
+            | "compatibility_alias_declaration"
+            | "property_implementation"
+            | "visibility_specification" => self.replace(node, ""),
+            "message_expression"
+            | "selector_expression"
+            | "encode_expression"
+            | "available_expression"
+            | "block_literal"
+            | "array_literal"
+            | "dictionary_literal" => self.replace(node, "0"),
+            "block_pointer_declarator" | "abstract_block_pointer_declarator" => {
+                if let Some(caret) = node.child(0).filter(|caret| caret.kind() == "^") {
+                    self.replace(caret, "*");
+                }
+                return true;
+            }
+            "type_qualifier" if !is_cpp_qualifier(&self.source[node.byte_range()]) => {
+                self.replace(node, "");
+            }
+            "@end" if matches!(self.members, Members::Class) => self.replace(node, "};"),
+            "in" if !node.is_named() => self.replace(node, ":"),
+            keyword if !node.is_named() && keyword.starts_with('@') => {
+                self.replace(node, at_keyword(keyword));
+            }
+            _ => return true,
+        }
+        false
+    }
+
+    /// A class interface, a category, an extension or a protocol: a class's interface and a protocol become a class,
+    /// whose parents are its superclass and the protocols it adopts, and a category's or an extension's declarations
+    /// declare members of the class out of line.
+    fn interface(&mut self, node: Node<'_>) {
+        let Some(name) = class_name(node, self.source) else {
+            self.replace(node, "");
+            return;
+        };
+        let body = head_end(node);
+        let extends = node.child_by_field_name("category").is_some()
+            || child_nodes(node).any(|child| child.kind() == "(");
+        let outer = if extends {
+            self.replace_range(node.start_byte(), body, "");
+            std::mem::replace(&mut self.members, Members::OutOfLine(name))
+        } else {
+            let mut parents: Vec<String> = node
+                .child_by_field_name("superclass")
+                .map(|superclass| text(superclass, self.source))
+                .into_iter()
+                .collect();
+            parents.extend(adopted(node, self.source));
+            let head = if parents.is_empty() {
+                format!("class {name} {{public:")
+            } else {
+                format!(
+                    "class {name} : public {} {{public:",
+                    parents.join(", public ")
+                )
+            };
+            self.replace_range(node.start_byte(), body, &head);
+            if node.kind() == "protocol_declaration" {
+                self.heads.push(Head {
+                    line: line(node.start_position().row),
+                    name,
+                    signature: None,
+                    kind: Some(SymbolKind::Interface),
+                });
+            }
+            std::mem::replace(&mut self.members, Members::Class)
+        };
+        self.walk_from(node, body);
+        self.members = outer;
+    }
+
+    /// A class's implementation, whose methods define members of the class out of line.
+    fn implementation(&mut self, node: Node<'_>) {
+        let Some(name) = class_name(node, self.source) else {
+            self.replace(node, "");
+            return;
+        };
+        let body = head_end(node);
+        self.replace_range(node.start_byte(), body, "");
+        let outer = std::mem::replace(&mut self.members, Members::OutOfLine(name));
+        self.walk_from(node, body);
+        self.members = outer;
+    }
+
+    /// Walks the children of `node` that start at `from` or after it.
+    fn walk_from(&mut self, node: Node<'_>, from: usize) {
+        for child in child_nodes(node).filter(|child| child.start_byte() >= from) {
+            self.walk(child);
+        }
+    }
+
+    fn replace_range(&mut self, start: usize, end: usize, text: &str) {
+        self.copy_to(start);
+        self.emit(text);
+        self.skip_to(end);
+    }
+
+    /// A method's head, written as a member function's: in a class body as declared, in a category as declared out of
+    /// line, and in an implementation as defined out of line, before the body it keeps.
+    fn method(&mut self, node: Node<'_>) {
+        let owner = match &self.members {
+            Members::None => {
+                self.replace(node, "");
+                return;
+            }
+            Members::Class => None,
+            Members::OutOfLine(owner) => Some(owner.clone()),
+        };
+        let method = Method::of(node, self.source);
+        let body = child_nodes(node).find(|child| child.kind() == "compound_statement");
+        let end = body.map_or_else(|| node.end_byte(), |body| body.start_byte());
+        let encoded = self.encode(&method.selector);
+
+        let mut head = String::new();
+        if owner.is_none() && method.of_class {
+            head.push_str("static ");
+        }
+        head.push_str(&method.returns);
+        head.push(' ');
+        if let Some(owner) = &owner {
+            head.push_str(owner);
+            head.push_str("::");
+        }
+        head.push_str(&encoded);
+        head.push('(');
+        head.push_str(&method.parameters.join(", "));
+        head.push_str(if body.is_some() { ") " } else { ");" });
+        self.replace_range(node.start_byte(), end, &head);
+
+        let signature = uncommented(node, node.start_byte()..end, self.source);
+        let signature = signature.trim_end().trim_end_matches(';').trim_end();
+        self.heads.push(Head {
+            line: line(node.start_position().row),
+            name: method.selector,
+            signature: (!signature.is_empty()).then(|| signature.to_owned()),
+            kind: None,
+        });
+        if let Some(body) = body {
+            self.walk(body);
+        }
+    }
+
+    /// A property, a field of its class: its attributes are dropped, and in a category or an extension, which declares
+    /// no field of its own, the whole of it.
+    fn property(&mut self, node: Node<'_>) {
+        let declaration = child_nodes(node).find(|child| child.kind() == "struct_declaration");
+        match (&self.members, declaration) {
+            (Members::Class, Some(declaration)) => {
+                self.replace_range(node.start_byte(), declaration.start_byte(), "");
+                self.walk(declaration);
+            }
+            _ => self.replace(node, ""),
+        }
+    }
+
+    /// The instance variables of a class, fields of its body; an implementation's, outside every class body the copy
+    /// writes, are dropped.
+    fn instance_variables(&mut self, node: Node<'_>) {
+        if !matches!(self.members, Members::Class) {
+            self.replace(node, "");
+            return;
+        }
+        for child in child_nodes(node) {
+            if matches!(child.kind(), "{" | "}") {
+                self.replace(child, "");
+            } else {
+                self.walk(child);
+            }
+        }
+    }
+
+    /// The name C++ reads for `selector`: each colon written as `_0_`, which keeps the name one the walk keys, and as
+    /// many `_0_` more as set it apart from a keyword of C++, from another selector's name and from every name the
+    /// file writes, so that only the names the copy wrote are read back as selectors.
+    fn encode(&mut self, selector: &str) -> String {
+        if !selector.contains(':') && !is_cpp_keyword(selector) {
+            return selector.to_owned();
+        }
+        if let Some(encoded) = self.encodings.get(selector) {
+            return encoded.clone();
+        }
+        let written = (self.written).get_or_insert_with(|| encoded_spellings(self.source));
+        let mut encoded = selector.replace(':', ENCODED_COLON);
+        while is_cpp_keyword(&encoded)
+            || self.selectors.contains_key(&encoded)
+            || written.contains(&encoded)
+        {
+            encoded.push_str(ENCODED_COLON);
+        }
+        self.selectors.insert(encoded.clone(), selector.to_owned());
+        self.encodings.insert(selector.to_owned(), encoded.clone());
+        encoded
+    }
+
+    /// Puts back the selectors, the signatures and the kinds the file writes into what the walk read from the copy.
+    fn restore(&self, raw: &mut RawExtraction) {
+        if !self.selectors.is_empty() {
+            self.decode_names(raw);
+        }
+        let heads: HashMap<(u32, &str), &Head> = (self.heads.iter())
+            .map(|head| ((head.line, head.name.as_str()), head))
+            .collect();
+        for symbol in &mut raw.symbols {
+            let Some(head) = heads.get(&(symbol.line, symbol.name.as_str())) else {
+                continue;
+            };
+            if head.signature.is_some() {
+                symbol.signature.clone_from(&head.signature);
+            }
+            symbol.kind = head.kind.unwrap_or(symbol.kind);
+        }
+    }
+
+    fn decode_names(&self, raw: &mut RawExtraction) {
+        for symbol in &mut raw.symbols {
+            self.decode(&mut symbol.name);
+            self.decode(&mut symbol.qualified_name);
+            symbol
+                .signature
+                .iter_mut()
+                .for_each(|signature| self.decode(signature));
+        }
+        for callable in &mut raw.callables {
+            self.decode(&mut callable.key);
+        }
+        for call in &mut raw.calls {
+            self.decode(&mut call.callee);
+        }
+        for used in &mut raw.uses {
+            self.decode(&mut used.name);
+        }
+    }
+
+    /// Writes back each name in `text` that the copy encoded a selector as.
+    fn decode(&self, text: &mut String) {
+        if !text.contains(ENCODED_COLON) {
+            return;
+        }
+        let mut decoded = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find(is_name_byte) {
+            decoded.push_str(&rest[..start]);
+            rest = &rest[start..];
+            let end = rest
+                .find(|ch: char| !is_name_byte(ch))
+                .unwrap_or(rest.len());
+            let name = &rest[..end];
+            decoded.push_str(self.selectors.get(name).map_or(name, String::as_str));
+            rest = &rest[end..];
+        }
+        decoded.push_str(rest);
+        *text = decoded;
+    }
+}
+
+/// Moves `cursor` past the subtree it stands on to the next node in preorder, and answers whether it found one.
+fn next_in_preorder(cursor: &mut TreeCursor<'_>) -> bool {
+    while !cursor.goto_next_sibling() {
+        if !cursor.goto_parent() {
+            return false;
+        }
+    }
+    true
+}
+
+/// The names `source` writes that hold an encoded colon, which no selector may be encoded as.
+fn encoded_spellings(source: &[u8]) -> HashSet<String> {
+    let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    let mut spellings = HashSet::new();
+    let mut at = 0;
+    while let Some(found) = source[at..]
+        .windows(ENCODED_COLON.len())
+        .position(|window| window == ENCODED_COLON.as_bytes())
+    {
+        let hit = at + found;
+        let start = source[..hit]
+            .iter()
+            .rposition(|byte| !is_name(byte))
+            .map_or(0, |before| before + 1);
+        let end = source[hit..]
+            .iter()
+            .position(|byte| !is_name(byte))
+            .map_or(source.len(), |after| hit + after);
+        spellings.insert(String::from_utf8_lossy(&source[start..end]).into_owned());
+        at = end;
+    }
+    spellings
+}
+
+/// What a method's head declares.
+struct Method {
+    selector: String,
+    returns: String,
+    parameters: Vec<String>,
+    of_class: bool,
+}
+
+impl Method {
+    fn of(node: Node<'_>, source: &[u8]) -> Self {
+        let mut method = Self {
+            selector: String::new(),
+            returns: "id".to_owned(),
+            parameters: Vec::new(),
+            of_class: false,
+        };
+        let mut first: Option<Node<'_>> = None;
+        let mut keyword: Option<Node<'_>> = None;
+        for child in child_nodes(node) {
+            match child.kind() {
+                "+" => method.of_class = true,
+                "method_type" if first.is_none() => method.returns = type_text(child, source),
+                "identifier" => {
+                    first.get_or_insert(child);
+                    keyword = Some(child);
+                }
+                "method_parameter" => {
+                    let keyword = keyword.take().map(|keyword| text(keyword, source));
+                    method
+                        .selector
+                        .push_str(keyword.as_deref().unwrap_or_default());
+                    method.selector.push(':');
+                    method.parameters.push(parameter(child, source));
+                }
+                "..." => method.parameters.push("...".to_owned()),
+                _ => {}
+            }
+        }
+        if method.parameters.is_empty()
+            && let Some(first) = first
+        {
+            method.selector = text(first, source);
+        }
+        method
+    }
+}
+
+/// A method's parameter as C++ declares one: its type, `id` where it writes none, and its name.
+fn parameter(node: Node<'_>, source: &[u8]) -> String {
+    let written = child_nodes(node)
+        .find(|child| child.kind() == "method_type")
+        .map_or_else(|| "id".to_owned(), |type_| type_text(type_, source));
+    let name = child_nodes(node)
+        .rfind(|child| child.kind() == "identifier")
+        .map(|name| text(name, source))
+        .unwrap_or_default();
+    format!("{written} {name}")
+}
+
+/// The type a method's `(type)` writes, on one line, without the parentheses, the qualifiers C++ has no word for,
+/// and with a block's `^` read as a pointer.
+fn type_text(node: Node<'_>, source: &[u8]) -> String {
+    let mut named = named_child_nodes(node);
+    let Some(first) = named.next() else {
+        return "id".to_owned();
+    };
+    let last = named.last().unwrap_or(first);
+    let written = String::from_utf8_lossy(&source[first.start_byte()..last.end_byte()]);
+    let mut kept = String::with_capacity(written.len());
+    let mut rest = written.as_ref();
+    while !rest.is_empty() {
+        let end = rest
+            .find(|ch: char| is_name_byte(ch) != rest.starts_with(is_name_byte))
+            .unwrap_or(rest.len());
+        let piece = &rest[..end];
+        if !OBJC_QUALIFIERS.contains(&piece) {
+            kept.extend(piece.chars().map(|ch| match ch {
+                '^' => '*',
+                '\n' | '\r' => ' ',
+                other => other,
+            }));
+        }
+        rest = &rest[end..];
+    }
+    let kept = kept.trim();
+    if kept.is_empty() {
+        "id".to_owned()
+    } else {
+        kept.to_owned()
+    }
+}
+
+/// The name of a class, a category's or a protocol: the first identifier the head writes.
+fn class_name(node: Node<'_>, source: &[u8]) -> Option<String> {
+    child_nodes(node)
+        .find(|child| child.kind() == "identifier")
+        .map(|name| text(name, source))
+}
+
+/// The protocols a class or a protocol adopts, `<Drawable, Sized>`.
+fn adopted(node: Node<'_>, source: &[u8]) -> Vec<String> {
+    child_nodes(node)
+        .filter(|list| {
+            matches!(
+                list.kind(),
+                "protocol_reference_list" | "parameterized_arguments"
+            )
+        })
+        .flat_map(named_child_nodes)
+        .map(|name| text(name, source))
+        .filter(|written| {
+            written
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+        .collect()
+}
+
+/// Where the head of a class's interface, implementation or protocol ends: past its name, its superclass, its
+/// category and the protocols it adopts.
+fn head_end(node: Node<'_>) -> usize {
+    child_nodes(node)
+        .take_while(|child| {
+            matches!(
+                child.kind(),
+                "@interface"
+                    | "@implementation"
+                    | "@protocol"
+                    | "identifier"
+                    | ":"
+                    | "("
+                    | ")"
+                    | "protocol_reference_list"
+                    | "parameterized_arguments"
+            )
+        })
+        .last()
+        .map_or_else(|| node.start_byte(), |last| last.end_byte())
+}
+
+/// What C++ writes for an Objective-C keyword outside a declaration: the exception statements' own words, a
+/// `@synchronized` block as the `if` that keeps its operand a read, and nothing for the rest.
+fn at_keyword(keyword: &str) -> &'static str {
+    match keyword {
+        "@try" => "try",
+        "@catch" => "catch",
+        "@finally" => "catch (...)",
+        "@throw" => "throw",
+        "@synchronized" => "if",
+        _ => "",
+    }
+}
+
+const fn is_cpp_qualifier(written: &[u8]) -> bool {
+    matches!(
+        written,
+        b"const"
+            | b"volatile"
+            | b"restrict"
+            | b"__restrict"
+            | b"__restrict__"
+            | b"_Atomic"
+            | b"constexpr"
+    )
+}
+
+/// The words Objective-C qualifies a type with, which C++ would read as a type of their own.
+const OBJC_QUALIFIERS: [&str; 24] = [
+    "nullable",
+    "nonnull",
+    "null_unspecified",
+    "null_resettable",
+    "_Nullable",
+    "_Nonnull",
+    "_Null_unspecified",
+    "__nullable",
+    "__nonnull",
+    "__kindof",
+    "__weak",
+    "__strong",
+    "__autoreleasing",
+    "__unsafe_unretained",
+    "__block",
+    "__bridge",
+    "__bridge_transfer",
+    "__bridge_retained",
+    "oneway",
+    "in",
+    "out",
+    "inout",
+    "bycopy",
+    "byref",
+];
+
+fn is_cpp_keyword(name: &str) -> bool {
+    CPP_KEYWORDS.binary_search(&name).is_ok()
+}
+
+/// The keywords of C++, sorted, which no name the walk reads can spell.
+const CPP_KEYWORDS: [&str; 92] = [
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char16_t",
+    "char32_t",
+    "char8_t",
+    "class",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "compl",
+    "concept",
+    "const",
+    "const_cast",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "continue",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "requires",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+];
+
+const fn is_name_byte(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+/// What the copy writes for a selector's colon.
+const ENCODED_COLON: &str = "_0_";
+
+#[cfg(test)]
+mod tests {
+    use kartta_lang::Symbol;
+
+    use super::*;
+
+    fn symbol<'r>(raw: &'r RawExtraction, qualified_name: &str, line: u32) -> &'r Symbol {
+        raw.symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == qualified_name && symbol.line == line)
+            .unwrap_or_else(|| panic!("no {qualified_name} at {line} in {:#?}", raw.symbols))
+    }
+
+    fn outline(raw: &RawExtraction) -> Vec<(String, u32, SymbolKind)> {
+        let mut outline: Vec<(String, u32, SymbolKind)> = (raw.symbols.iter())
+            .map(|symbol| (symbol.qualified_name.clone(), symbol.line, symbol.kind))
+            .collect();
+        outline.sort_by_key(|entry| entry.1);
+        outline
+    }
+
+    const WIDGET: &[u8] = b"#import <Foundation/Foundation.h>
+
+@protocol Drawable <NSObject>
+- (void)draw;
+@optional
++ (int)count;
+@end
+
+@interface Widget : NSObject <Drawable> {
+  int _x;
+}
+@property (nonatomic, nullable) NSString *title;
+- (instancetype)initWithFrame:(CGRect)frame
+                        style:(int)style;
++ (Widget *)make;
+@end
+
+@interface Widget (Extras)
+- (void)extra;
+@end
+
+@implementation Widget
+@synthesize title = _title;
+- (instancetype)initWithFrame:(CGRect)frame
+                        style:(int)style {
+  return self;
+}
+- (void)draw {}
++ (Widget *)make { return 0; }
+- (void)hidden:(int)a :(int)b {}
+@end
+";
+
+    #[test]
+    fn a_class_its_protocol_and_its_category_keep_their_methods_named_by_selector() {
+        let raw = extract(WIDGET);
+
+        assert_eq!(
+            outline(&raw),
+            [
+                ("Drawable".to_owned(), 3, SymbolKind::Interface),
+                ("Drawable::draw".to_owned(), 4, SymbolKind::Method),
+                ("Drawable::count".to_owned(), 6, SymbolKind::Method),
+                ("Widget".to_owned(), 9, SymbolKind::Class),
+                ("Widget::_x".to_owned(), 10, SymbolKind::Field),
+                ("Widget::title".to_owned(), 12, SymbolKind::Field),
+                ("Widget::extra".to_owned(), 19, SymbolKind::Method),
+                (
+                    "Widget::initWithFrame:style:".to_owned(),
+                    24,
+                    SymbolKind::Method
+                ),
+                ("Widget::draw".to_owned(), 28, SymbolKind::Method),
+                ("Widget::make".to_owned(), 29, SymbolKind::Method),
+                ("Widget::hidden::".to_owned(), 30, SymbolKind::Method),
+            ]
+        );
+        assert_eq!(symbol(&raw, "Widget", 9).parents, ["NSObject", "Drawable"]);
+        assert_eq!(symbol(&raw, "Drawable", 3).parents, ["NSObject"]);
+    }
+
+    #[test]
+    fn a_method_keeps_its_head_as_the_file_writes_it_and_folds_the_declaration_its_class_makes() {
+        let raw = extract(WIDGET);
+
+        let init = symbol(&raw, "Widget::initWithFrame:style:", 24);
+        assert_eq!(init.name, "initWithFrame:style:");
+        assert_eq!(init.owner.as_deref(), Some("Widget"));
+        assert_eq!(
+            init.signature.as_deref(),
+            Some(
+                "- (instancetype)initWithFrame:(CGRect)frame\n                        style:(int)style"
+            )
+        );
+        assert_eq!(
+            symbol(&raw, "Widget::make", 29).signature.as_deref(),
+            Some("+ (Widget *)make")
+        );
+        let folded: Vec<u32> = raw
+            .folded_declarations
+            .iter()
+            .map(|folded| folded.line)
+            .collect();
+        assert_eq!(folded, [13, 15]);
+        let keys: Vec<&str> = raw
+            .callables
+            .iter()
+            .map(|callable| callable.key.as_str())
+            .collect();
+        assert!(
+            keys.contains(&"Widget::initWithFrame:style:(CGRect,int)"),
+            "{keys:?}"
+        );
+    }
+
+    #[test]
+    fn a_selector_spelled_as_a_keyword_of_cpp_keeps_its_name() {
+        let raw = extract(b"@interface Box : NSObject\n+ (id)new;\n- (id)class;\n- (void)delete:(id)item;\n@end\n");
+
+        assert_eq!(
+            outline(&raw),
+            [
+                ("Box".to_owned(), 1, SymbolKind::Class),
+                ("Box::new".to_owned(), 2, SymbolKind::Method),
+                ("Box::class".to_owned(), 3, SymbolKind::Method),
+                ("Box::delete:".to_owned(), 4, SymbolKind::Method),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cpp_of_an_objective_cpp_file_reads_as_cpp() {
+        let raw = extract(
+            b"namespace gfx {
+class Device {
+public:
+  void present();
+};
+}
+void gfx::Device::present() {
+  for (id item in items()) {
+    flush(item);
+  }
+  @autoreleasepool {
+    [layer display];
+  }
+}
+int objcTwice(int x) { return x * 2; }
+",
+        );
+
+        assert_eq!(
+            outline(&raw),
+            [
+                ("gfx::Device".to_owned(), 2, SymbolKind::Class),
+                ("Device::present".to_owned(), 7, SymbolKind::Method),
+                ("objcTwice".to_owned(), 15, SymbolKind::Function),
+            ]
+        );
+        assert_eq!(symbol(&raw, "Device::present", 7).end_line, 14);
+    }
+
+    #[test]
+    fn a_name_the_file_writes_keeps_its_spelling_beside_a_selector_encoded_like_it() {
+        let raw = extract(
+            b"@interface Box : NSObject\n- (void)foo:(int)a;\n- (void)foo_0_bar:(int)a;\n\
+              - (void)foo:(int)a bar_0_:(int)b;\n@end\nint foo_0_(int a) { return a; }\n",
+        );
+
+        assert_eq!(
+            outline(&raw),
+            [
+                ("Box".to_owned(), 1, SymbolKind::Class),
+                ("Box::foo:".to_owned(), 2, SymbolKind::Method),
+                ("Box::foo_0_bar:".to_owned(), 3, SymbolKind::Method),
+                ("Box::foo:bar_0_:".to_owned(), 4, SymbolKind::Method),
+                ("foo_0_".to_owned(), 6, SymbolKind::Function),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_matlab_script_yields_nothing() {
+        let raw =
+            extract(b"% out = diagnose(a)\nfunction out = diagnose(a)\n  printf('%d', a);\nend\n");
+        let bare = extract(b"\nfunction out = diagnose(a)\n  printf('%d', a);\nend\n");
+
+        assert_eq!(raw, RawExtraction::default());
+        assert_eq!(bare, RawExtraction::default());
+    }
+
+    #[test]
+    fn the_keywords_of_cpp_are_sorted_for_their_search() {
+        assert!(CPP_KEYWORDS.is_sorted());
+    }
+}

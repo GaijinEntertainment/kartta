@@ -1,0 +1,74 @@
+//! What an Objective-C or an Objective-C++ file gives the `cpp` family's graph: its definitions, which a C or C++ call
+//! binds across the family.
+#![expect(
+    clippy::expect_used,
+    reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
+              test crate are neither; a failed build is the assertion"
+)]
+
+use std::fs;
+
+use kartta::{BuildOptions, Engine, Limits};
+use tempfile::TempDir;
+
+fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    for (path, source) in files {
+        fs::write(tree.path().join(path), source).expect("the file is written");
+    }
+    let outcome = Engine::build(
+        tree.path(),
+        &BuildOptions::default(),
+        kartta_languages::all(),
+        None,
+    )
+    .expect("the tree builds");
+    assert!(outcome.errors.is_empty());
+    (tree, outcome.engine)
+}
+
+#[test]
+fn a_function_an_objective_cpp_file_defines_is_found_and_bound_from_cpp() {
+    let (_tree, engine) = build(&[
+        ("m.mm", "int objcTwice(int x) { return x * 2; }\n"),
+        (
+            "u.cpp",
+            "int objcTwice(int x);\n\nint cppUser(int x) { return objcTwice(x); }\n",
+        ),
+    ]);
+    let (family, graph) = engine.graph_of("m.mm").expect("a language claims the file");
+
+    assert_eq!(family, "cpp");
+    let places: Vec<String> = (graph.definitions("objcTwice", None, 10).found.iter())
+        .map(|found| format!("{}:{}", found.definition.file, found.definition.line))
+        .collect();
+    assert!(places.contains(&"m.mm:1".to_owned()), "{places:?}");
+    let callers: Vec<&str> = (graph.callers("objcTwice", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| reached.symbol.qualified_name)
+        .collect();
+    assert_eq!(callers, ["cppUser"]);
+}
+
+#[test]
+fn an_objective_c_class_outlines_with_its_methods() {
+    let (_tree, engine) = build(&[(
+        "widget.m",
+        "@interface Widget : NSObject\n- (void)drawIn:(int)rect;\n@end\n\n\
+         @implementation Widget\n- (void)drawIn:(int)rect {}\n+ (Widget *)make { return 0; }\n@end\n",
+    )]);
+    let (_, graph) = engine
+        .graph_of("widget.m")
+        .expect("a language claims the file");
+
+    let outline: Vec<(&str, u32)> = (graph.outline("widget.m").expect("the graph holds the file"))
+        .iter()
+        .map(|definition| (definition.qualified_name, definition.line))
+        .collect();
+    assert_eq!(
+        outline,
+        [("Widget", 1), ("Widget::drawIn:", 6), ("Widget::make", 7)]
+    );
+}

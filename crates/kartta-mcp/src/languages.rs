@@ -156,7 +156,7 @@ mod tests {
             error.starts_with("unknown language \"nut\"; valid: go, cpp,"),
             "{error}"
         );
-        assert!(error.ends_with(", dshl, jsts"), "{error}");
+        assert!(error.ends_with(", dshl, objc, jsts"), "{error}");
     }
 
     #[test]
