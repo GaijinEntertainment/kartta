@@ -117,6 +117,7 @@ its family, and a family names one graph.
 - `go` (family `go`)
 - `java` (family `jvm`)
 - `javascript` (family `jsts`)
+- `kotlin` (family `jvm`)
 - `lua` (family `lua`)
 - `objc` (family `cpp`)
 - `php` (family `php`)

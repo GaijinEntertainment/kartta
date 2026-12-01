@@ -1,0 +1,443 @@
+use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, text, uncommented};
+use kartta_lang::{RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind};
+use tree_sitter::{Node, Tree};
+
+use crate::walk::BANNER;
+use crate::walk::names::Names;
+
+pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
+    let mut walk = Walk {
+        source,
+        flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
+        types: Vec::new(),
+        names: Names::default(),
+        parents: Vec::new(),
+        raw: RawExtraction::default(),
+    };
+    preorder(tree.root_node(), |node| walk.visit(node));
+    walk.finish()
+}
+
+/// A class, an interface or an object whose body is open at the node the walk visits.
+struct OpenType {
+    start: usize,
+    end: usize,
+    qualified: String,
+    name: String,
+}
+
+struct Walk<'s> {
+    source: &'s [u8],
+    flags: SymbolFlags,
+    types: Vec<OpenType>,
+    names: Names,
+    /// The types each type declaration extends or implements, as written, which the walk names once it has seen the
+    /// whole file.
+    parents: Vec<(SymbolId, Vec<String>)>,
+    raw: RawExtraction,
+}
+
+impl Walk<'_> {
+    fn visit(&mut self, node: Node<'_>) -> bool {
+        let start = node.start_byte();
+        while self.types.last().is_some_and(|open| open.end <= start) {
+            self.types.pop();
+        }
+
+        match node.kind() {
+            "package_header" => {
+                self.raw.package = named_child_nodes(node)
+                    .find(|part| matches!(part.kind(), "identifier" | "qualified_identifier"))
+                    .map(|name| dotted(name, self.source));
+                false
+            }
+            "import" | "type_alias" => {
+                if node.kind() == "type_alias" {
+                    self.type_alias(node);
+                }
+                false
+            }
+            "class_declaration" | "object_declaration" => {
+                self.type_declaration(node);
+                true
+            }
+            "function_declaration" | "secondary_constructor" => {
+                self.function(node);
+                true
+            }
+            "property_declaration" => {
+                self.property(node);
+                true
+            }
+            "enum_entry" => {
+                self.enum_entry(node);
+                true
+            }
+            _ => true,
+        }
+    }
+
+    fn finish(mut self) -> RawExtraction {
+        let package = self.raw.package.as_deref();
+        for (SymbolId(at), written) in std::mem::take(&mut self.parents) {
+            let child = &self.raw.symbols[at as usize].qualified_name;
+            let parents = written
+                .iter()
+                .map(|written| self.names.parent(written, package, child))
+                .collect();
+            self.raw.symbols[at as usize].parents = parents;
+        }
+        self.raw
+    }
+
+    // constraint: a companion object's members are reached through the name of the class that declares it, Kotlin
+    // specification declarations.md:69, so they are members of that class
+    /// The type whose body declares `node` as a member, or `None` for a declaration inside a body of code, an object
+    /// expression or an enum entry's body, which makes no symbol.
+    fn owner_of(&self, node: Node<'_>) -> Option<&OpenType> {
+        let mut body = node.parent()?;
+        // constraint: the grammar parses a body that holds its member on the line of its brace, `{ fun f() {} }`, as an
+        // error around a well formed member
+        if body.kind() == "ERROR" {
+            body = body.parent()?;
+        }
+        if !matches!(body.kind(), "class_body" | "enum_class_body") {
+            return None;
+        }
+        let mut declaration = body.parent()?;
+        if declaration.kind() == "companion_object" {
+            declaration = declaration.parent()?.parent()?;
+        }
+        self.types
+            .last()
+            .filter(|open| open.start == declaration.start_byte())
+    }
+
+    /// The name `name` qualified by the file's package.
+    fn in_package(&self, name: &str) -> String {
+        self.raw
+            .package
+            .as_deref()
+            .map_or_else(|| name.to_owned(), |package| format!("{package}.{name}"))
+    }
+
+    fn type_declaration(&mut self, node: Node<'_>) {
+        if !is_top_level(node) && self.owner_of(node).is_none() {
+            return;
+        }
+        let Some(name) = node
+            .child_by_field_name("name")
+            .map(|name| identifier(name, self.source))
+        else {
+            return;
+        };
+        let (qualified, owner) = self.types.last().map_or_else(
+            || (self.in_package(&name), None),
+            |outer| {
+                (
+                    format!("{}.{name}", outer.qualified),
+                    Some(outer.name.clone()),
+                )
+            },
+        );
+        let mut symbol = self.symbol(node, &name, type_kind(node));
+        symbol.qualified_name.clone_from(&qualified);
+        symbol.owner = owner;
+        symbol.exported = exported(node);
+        symbol.signature = signature_before(node, body_of(node), self.source);
+        let id = self.raw.push_symbol(symbol);
+        self.names.declare_type(&name, &qualified);
+        let parents: Vec<String> = child_nodes(node)
+            .filter(|part| part.kind() == "delegation_specifiers")
+            .flat_map(named_child_nodes)
+            .filter_map(|specifier| type_written(specifier, self.source))
+            .collect();
+        if !parents.is_empty() {
+            self.parents.push((id, parents));
+        }
+        self.types.push(OpenType {
+            start: node.start_byte(),
+            end: node.end_byte(),
+            qualified,
+            name,
+        });
+        self.class_parameters(node);
+    }
+
+    // constraint: a parameter of a primary constructor written with `val` or `var` declares a property of the class,
+    // Kotlin specification declarations.md:158
+    fn class_parameters(&mut self, node: Node<'_>) {
+        let Some(open) = self.types.last() else {
+            return;
+        };
+        let (qualifier, owner) = (open.qualified.clone(), open.name.clone());
+        let parameters = child_nodes(node)
+            .filter(|part| part.kind() == "primary_constructor")
+            .flat_map(named_child_nodes)
+            .filter(|part| part.kind() == "class_parameters")
+            .flat_map(named_child_nodes)
+            .filter(|part| {
+                part.kind() == "class_parameter"
+                    && child_nodes(*part).any(|token| matches!(token.kind(), "val" | "var"))
+            });
+        for parameter in parameters {
+            let Some(name) = named_child_nodes(parameter)
+                .find(|part| part.kind() == "identifier")
+                .map(|name| identifier(name, self.source))
+            else {
+                continue;
+            };
+            let mut symbol = self.symbol(parameter, &name, SymbolKind::Field);
+            symbol.qualified_name = format!("{qualifier}.{name}");
+            symbol.owner = Some(owner.clone());
+            symbol.exported = exported(parameter);
+            symbol.signature = signature_before(parameter, None, self.source);
+            self.raw.push_symbol(symbol);
+        }
+    }
+
+    // constraint: a secondary constructor creates an instance of its class, Kotlin specification declarations.md:179,
+    // so it is a method named as the class, as a Java constructor is
+    fn function(&mut self, node: Node<'_>) {
+        let constructor = node.kind() == "secondary_constructor";
+        let owner = self
+            .owner_of(node)
+            .map(|owner| (owner.qualified.clone(), owner.name.clone()));
+        let name = if constructor {
+            owner.as_ref().map(|(_, name)| name.clone())
+        } else {
+            node.child_by_field_name("name")
+                .map(|name| identifier(name, self.source))
+        };
+        let Some(name) = name else {
+            return;
+        };
+        let (kind, qualified) = match &owner {
+            Some((qualifier, _)) => (SymbolKind::Method, format!("{qualifier}.{name}")),
+            None if is_top_level(node) => (SymbolKind::Function, self.in_package(&name)),
+            None => return,
+        };
+        let mut symbol = self.symbol(node, &name, kind);
+        symbol.qualified_name = qualified;
+        symbol.owner = owner.map(|(_, owner)| owner);
+        symbol.exported = exported(node);
+        symbol.signature = signature_before(node, body_of(node), self.source);
+        (symbol.fewest_arguments, symbol.most_arguments) = child_nodes(node)
+            .find(|part| part.kind() == "function_value_parameters")
+            .map_or((0, 0), parameter_counts);
+        self.raw.push_symbol(symbol);
+    }
+
+    fn property(&mut self, node: Node<'_>) {
+        let Some(declaration) =
+            child_nodes(node).find(|part| part.kind() == "variable_declaration")
+        else {
+            return;
+        };
+        let Some(name) = named_child_nodes(declaration)
+            .find(|part| part.kind() == "identifier")
+            .map(|name| identifier(name, self.source))
+        else {
+            return;
+        };
+        let owner = self
+            .owner_of(node)
+            .map(|owner| (owner.qualified.clone(), owner.name.clone()));
+        let (kind, qualified) = match &owner {
+            Some((qualifier, _)) => (SymbolKind::Field, format!("{qualifier}.{name}")),
+            None if is_top_level(node) && has_modifier(node, "const") => {
+                (SymbolKind::Constant, self.in_package(&name))
+            }
+            None if is_top_level(node) => (SymbolKind::Variable, self.in_package(&name)),
+            None => return,
+        };
+        let mut symbol = self.symbol(node, &name, kind);
+        symbol.qualified_name = qualified;
+        symbol.owner = owner.map(|(_, owner)| owner);
+        symbol.exported = exported(node);
+        symbol.signature = signature_through(node, declaration, self.source);
+        self.raw.push_symbol(symbol);
+    }
+
+    fn enum_entry(&mut self, node: Node<'_>) {
+        let Some(owner) = self.owner_of(node) else {
+            return;
+        };
+        let Some(name) = named_child_nodes(node)
+            .find(|part| part.kind() == "identifier")
+            .map(|name| identifier(name, self.source))
+        else {
+            return;
+        };
+        let qualified = format!("{}.{name}", owner.qualified);
+        let owner = owner.name.clone();
+        let mut symbol = self.symbol(node, &name, SymbolKind::EnumVariant);
+        symbol.qualified_name = qualified;
+        symbol.owner = Some(owner);
+        symbol.exported = true;
+        self.raw.push_symbol(symbol);
+    }
+
+    fn type_alias(&mut self, node: Node<'_>) {
+        if !is_top_level(node) {
+            return;
+        }
+        let Some(name) = node
+            .child_by_field_name("type")
+            .map(|name| identifier(name, self.source))
+        else {
+            return;
+        };
+        let mut symbol = self.symbol(node, &name, SymbolKind::TypeAlias);
+        symbol.qualified_name = self.in_package(&name);
+        symbol.exported = exported(node);
+        symbol.signature = signature_before(node, None, self.source);
+        self.raw.push_symbol(symbol);
+    }
+
+    fn symbol(&self, node: Node<'_>, name: &str, kind: SymbolKind) -> Symbol {
+        let mut symbol = Symbol::new(
+            name,
+            kind,
+            line(node.start_position().row),
+            line(node.end_position().row),
+        );
+        symbol.flags = self.flags;
+        symbol
+    }
+}
+
+fn is_top_level(node: Node<'_>) -> bool {
+    node.parent()
+        .is_some_and(|parent| parent.kind() == "source_file")
+}
+
+fn type_kind(node: Node<'_>) -> SymbolKind {
+    if node.kind() == "object_declaration" {
+        SymbolKind::Class
+    } else if child_nodes(node).any(|part| part.kind() == "interface")
+        || has_modifier(node, "annotation")
+    {
+        SymbolKind::Interface
+    } else if has_modifier(node, "enum") {
+        SymbolKind::Enum
+    } else {
+        SymbolKind::Class
+    }
+}
+
+/// The body of a class, an object or a function, which its signature stops before.
+fn body_of(node: Node<'_>) -> Option<Node<'_>> {
+    child_nodes(node).find(|part| {
+        matches!(
+            part.kind(),
+            "class_body" | "enum_class_body" | "function_body" | "block"
+        )
+    })
+}
+
+// constraint: a declaration is public by default, and one marked `private` or `internal` is visible only in its scope,
+// file or module, Kotlin specification declarations.md:1923, 1928 and 1954
+fn exported(node: Node<'_>) -> bool {
+    !has_modifier(node, "private") && !has_modifier(node, "internal")
+}
+
+/// Whether the modifiers of the declaration `node` hold the keyword `keyword`.
+fn has_modifier(node: Node<'_>, keyword: &str) -> bool {
+    child_nodes(node)
+        .find(|part| part.kind() == "modifiers")
+        .is_some_and(|modifiers| {
+            named_child_nodes(modifiers)
+                .any(|modifier| child_nodes(modifier).any(|token| token.kind() == keyword))
+        })
+}
+
+/// The declaration's text before `body`, or the whole of it without one, its comments dropped.
+fn signature_before(node: Node<'_>, body: Option<Node<'_>>, source: &[u8]) -> Option<String> {
+    let end = body.map_or_else(|| node.end_byte(), |body| body.start_byte());
+    let text = uncommented(node, node.start_byte()..end, source);
+    let text = text.trim_end();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The declaration's text through `last`, its comments dropped: a property's up to its type.
+fn signature_through(node: Node<'_>, last: Node<'_>, source: &[u8]) -> Option<String> {
+    let text = uncommented(node, node.start_byte()..last.end_byte(), source);
+    let text = text.trim_end();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+// constraint: a parameter with a default value may be left out of a call, and a `vararg` parameter takes any number of
+// arguments, Kotlin specification declarations.md:993 and 1096
+/// The fewest and the most arguments a call passes the parameters `parameters` declare.
+fn parameter_counts(parameters: Node<'_>) -> (u8, u8) {
+    let (mut required, mut all, mut variable, mut vararg) = (0_u8, 0_u8, false, false);
+    for part in child_nodes(parameters) {
+        match part.kind() {
+            "parameter_modifiers" => {
+                vararg = child_nodes(part)
+                    .flat_map(child_nodes)
+                    .any(|token| token.kind() == "vararg");
+            }
+            "parameter" if vararg => {
+                variable = true;
+                vararg = false;
+            }
+            "parameter" => {
+                required = required.saturating_add(1);
+                all = all.saturating_add(1);
+            }
+            "=" => required = required.saturating_sub(1),
+            _ => {}
+        }
+    }
+    (required, if variable { u8::MAX } else { all })
+}
+
+/// The type `node` writes, without its type arguments and its `?`, `fx.model.User` for `fx.model.User<T>?`, or `None`
+/// for a function type; a supertype specifier's type, whether or not it calls a constructor.
+pub(super) fn type_written(node: Node<'_>, source: &[u8]) -> Option<String> {
+    match node.kind() {
+        "user_type" => {
+            let parts: Vec<String> = named_child_nodes(node)
+                .filter(|part| part.kind() == "identifier")
+                .map(|part| identifier(part, source))
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("."))
+        }
+        "nullable_type"
+        | "non_nullable_type"
+        | "parenthesized_type"
+        | "delegation_specifier"
+        | "constructor_invocation"
+        | "explicit_delegation" => named_child_nodes(node)
+            .next()
+            .and_then(|inner| type_written(inner, source)),
+        _ => None,
+    }
+}
+
+// constraint: a name written between backticks is the name the backticks hold, Kotlin specification syntax.md
+/// The identifier `node` names, without the backticks that may quote it.
+pub(super) fn identifier(node: Node<'_>, source: &[u8]) -> String {
+    let written = text(node, source);
+    if let Some(inner) = written
+        .strip_prefix('`')
+        .and_then(|inner| inner.strip_suffix('`'))
+    {
+        return inner.to_owned();
+    }
+    written
+}
+
+/// The dotted name a package header or an import writes, its identifiers joined by `.`.
+pub(super) fn dotted(node: Node<'_>, source: &[u8]) -> String {
+    if node.kind() == "identifier" {
+        return identifier(node, source);
+    }
+    named_child_nodes(node)
+        .filter(|part| part.kind() == "identifier")
+        .map(|part| identifier(part, source))
+        .collect::<Vec<_>>()
+        .join(".")
+}

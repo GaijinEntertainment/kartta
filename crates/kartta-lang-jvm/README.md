@@ -1,11 +1,13 @@
 # kartta-lang-jvm
 
-Java for the kartta code graph: the classes, interfaces, enums, records, annotation interfaces, methods and fields of
-Java source, and the calls and uses between them.
+Java and Kotlin for the kartta code graph: the classes, interfaces, objects, enums, records, annotation interfaces,
+functions, methods, properties and fields of their source, and the calls and uses between Java's.
 
-`Java` implements the `kartta_lang::Language` contract over the `tree-sitter-java` grammar. It claims every file whose
-extension is `java`, in any case. Its family is `jvm`, the languages that compile to one namespace of classes on the
-Java virtual machine, so a language that joins it resolves against Java's files in one graph.
+`Java` implements the `kartta_lang::Language` contract over the `tree-sitter-java` grammar, and claims every file whose
+extension is `java`, in any case. `Kotlin` implements it over the `tree-sitter-kotlin-ng` grammar, and claims every
+file whose extension is `kt` or `kts`. Their family is `jvm`, the languages that compile to one namespace of classes on
+the Java virtual machine, so their files resolve against each other in one graph. Java is the family's first language,
+whose resolver and conventions serve Kotlin's files too.
 
 ## What a file extracts to
 
@@ -16,6 +18,13 @@ whose owner is the type's bare name, `A`. A constructor is a method named as its
 `public` or `protected`, or declared in an interface and not `private`; a top-level type when it is `public`. A
 declaration inside a body of code, a local class or an anonymous class's member, makes no symbol. A file whose leading
 comments carry `@generated` or `DO NOT EDIT` is generated code.
+
+A Kotlin file's class, interface, object, enum class, annotation class, function, secondary constructor, property,
+property a primary constructor declares with `val` or `var`, enum entry and type alias are symbols, qualified as a
+Java file's are, and a top-level function or property by its package alone, `fx.kotlinTwice`. A companion object's
+members are its class's, as code reaches them through the class's name. An object is a class symbol, an enum class an
+enum and an annotation class an interface; a top-level `const val` is a constant and another top-level property a
+variable. A Kotlin declaration is exported unless it is `private` or `internal`.
 
 ## Resolution
 

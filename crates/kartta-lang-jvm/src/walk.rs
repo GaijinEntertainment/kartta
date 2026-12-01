@@ -12,7 +12,7 @@ use tree_sitter::{Node, Tree};
 use crate::walk::names::Names;
 
 mod body;
-mod names;
+pub(crate) mod names;
 
 /// `import a.b.C;`, its specifier the type's name.
 pub(crate) const TYPE_IMPORT: u32 = 0;
@@ -23,7 +23,7 @@ pub(crate) const STATIC_IMPORT: u32 = 2;
 /// `import static a.b.C.*;`, its specifier the type's name.
 pub(crate) const STATIC_MEMBERS_IMPORT: u32 = 3;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"])
+pub(crate) const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"])
     .with_lines(&["//"])
     .with_block("/*", "*/");
 

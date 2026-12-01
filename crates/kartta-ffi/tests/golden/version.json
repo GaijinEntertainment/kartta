@@ -20,7 +20,8 @@
         "puppet",
         "dshl",
         "objc",
-        "java"
+        "java",
+        "kotlin"
       ],
       "methods": [
         "analyze_change",
