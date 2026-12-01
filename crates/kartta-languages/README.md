@@ -3,7 +3,7 @@
 Every language the kartta code graph ships, as one set to build an engine with, or a selection of them by name.
 
 kartta's engine names no language of its own: `Engine::build` takes the languages to build with, each a value
-implementing `kartta_lang::Language`, and kartta's own twenty-one live in sixteen language crates, `kartta-lang-jsts`
+implementing `kartta_lang::Language`, and kartta's own twenty-two live in seventeen language crates, `kartta-lang-jsts`
 holding three and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives every one of them,
 and `select(names)` gives the ones a list names, for a consumer that takes the list from its own caller, so neither has
 to name those crates.
@@ -31,14 +31,16 @@ to name those crates.
 | `kotlin`     | `kartta-lang-jvm`     | `.kt`, `.kts`                                                            |
 | `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`, `.glsl`                                               |
 | `csharp`     | `kartta-lang-csharp`  | `.cs`                                                                    |
+| `jam`        | `kartta-lang-jam`     | `jamfile`, `.jam`                                                        |
 
 `NAMES` lists the names in this order, which is the order `all()` gives the languages in.
 
 ## Order
 
-Each language claims its files by extension, in any case, and no two claim the same file. The engine hands a file to
-the first language that claims it, so the order decides only the order the engine lists the graphs and counts of the
-languages in, and that a consumer's own language put after them gets only the files none of them claims.
+Each language claims its files by extension, and Jam its `jamfile`s by name too, in any case, and no two claim the same
+file. The engine hands a file to the first language that claims it, so the order decides only the order the engine lists
+the graphs and counts of the languages in, and that a consumer's own language put after them gets only the files none of
+them claims.
 
 ## Selection
 
