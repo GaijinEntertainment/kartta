@@ -1,0 +1,151 @@
+#!/bin/zsh
+# Shows that a test pins a behavior: applies a change that disables the behavior in a clean scratch worktree, runs the
+# tests, restores the tree, and reports whether the tests failed, which is the wanted outcome, with the failing tests'
+# panic lines; a run that fails with no failing test (a change that does not build, or a cargo argument it refuses, such
+# as a second `--locked`) reports BROKEN and counts as unpinned. A change is a `git diff` patch, or a substitution file
+# (`*.sub`, see substitute.py), which still applies after an edit moves its lines. Changes joined by `+`
+# (`a.sub+b.sub`) apply together as one mutation, for a control that needs both at once. The target directory holds the
+# last mutation's artifacts, and cargo takes them as fresh in another worktree of the same sources, so never build your
+# unit's worktree into it. A change that only a suite outside the cargo arguments pins reads as PASSED, so name the
+# suites that hold the tests. The run passes `--no-fail-fast`, so it lists every suite that pins a change. The exit
+# status is the check: through a pipe, read `unpinned=` in the last line instead. A command after `--` that starts with
+# `go` runs as given in `bindings/go` in place of `cargo test`, for a mutation of the Go binding: `-- go test -race
+# -run Test_X ./...`, with `CGO_LDFLAGS` naming a built `libkartta_ffi.a` in the environment. One that starts with `vp`
+# runs in `bindings/node`, for the Node binding (`-- vp test run <file>`; the worktree needs its node_modules and built
+# addon), and vitest's `FAIL` and `×` lines name the failing tests. One that starts with `sh`, `bash` or `zsh` runs as
+# given in the worktree, for a script, and any non-zero exit reads as pinned.
+# MUTATE_TIMEOUT=<seconds> bounds each test run: a run past it is killed with its whole process group and reads HUNG, a
+# test the change deadlocks (one that waits on a handle the mutated code never releases). A hang is not counted as
+# pinned, since CI shows it only as its own timeout: read the hanging test. The last line is `== done unpinned=N
+# hung=M`, and the exit status is N + M. --rev <commit> first checks the scratch worktree out at that commit,
+# detached, so a rerun after a fold tests the folded commit; without it the run tests the worktree's HEAD as it stands.
+set -u
+usage="usage: harness proof mutate [--rev <commit>] <scratch-worktree> <target-dir> <patch|substitution>...
+       -- <cargo test args | go test ... | vp test ... | sh <script> ...>"
+[[ ${1:-} == (-h|--help) ]] && { print -- "$usage"; exit 0; }
+rev=
+if [[ ${1:-} == --rev ]]; then
+  rev=${2:-}
+  shift $(( $# < 2 ? $# : 2 ))
+fi
+(( $# >= 4 )) || { print -u2 -- "$usage"; exit 64; }
+wt=$1 target=$2
+shift 2
+patches=()
+while (( $# > 0 )) && [[ $1 != -- ]]; do
+  parts=("${(@s:+:)1}")
+  parts=("${(@)parts:A}")
+  patches+=("${(j:+:)parts}")
+  shift
+done
+[[ ${1:-} == -- ]] || { print -u2 -- "$usage"; exit 64; }
+shift
+if [[ -n $(git -C "$wt" status --porcelain) ]]; then
+  print -u2 -- "$wt has changes; pass a clean scratch worktree"
+  exit 2
+fi
+if [[ -n $rev ]]; then
+  if branch=$(git -C "$wt" symbolic-ref -q --short HEAD); then
+    print -u2 -- "$wt is on branch $branch; --rev would detach it. Pass a worktree made with git worktree add --detach."
+    exit 64
+  fi
+  git -C "$wt" checkout -q --detach "$rev" || { print -u2 -- "no such commit in $wt: $rev"; exit 2; }
+fi
+for patch in "${patches[@]}"; do
+  for part in ${(s:+:)patch}; do
+    [[ -r $part ]] || { print -u2 -- "no such change: $part"; exit 64; }
+  done
+done
+substitute=("${HARNESS:?run through harness/harness}" proof substitute)
+# Each substitution is checked before anything builds, so a stale one costs no build.
+for patch in "${patches[@]}"; do
+  for part in ${(s:+:)patch}; do
+    [[ $part == *.sub ]] || continue
+    $substitute --check "$wt" "$part" || { print -u2 -- "STALE before any build: $part"; exit 2; }
+  done
+done
+# Takes back one mutation whole: the worktree was clean before it, so its HEAD is the state to return to.
+undo() {
+  git -C "$wt" checkout -q -- . && git -C "$wt" clean -fdq || { print -u2 -- "cannot restore $wt"; exit 2; }
+}
+# Runs a command in its own process group, kills the group past $1 seconds and exits 124 then, else as the command.
+readonly KILLER='my $t = shift; my $p = fork // die "fork: $!"; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+$SIG{ALRM} = sub { kill "TERM", -$p; sleep 2; kill "KILL", -$p; exit 124 }; alarm $t; waitpid($p, 0);
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8)'
+# Runs the tests `--` names under MUTATE_TIMEOUT: the Go command in bindings/go, the vp command in bindings/node, a
+# shell script in the worktree, or cargo test in the worktree.
+run_tests() {
+  local limit=()
+  (( ${MUTATE_TIMEOUT:-0} > 0 )) && limit=(perl -e "$KILLER" "$MUTATE_TIMEOUT")
+  case ${1:-} in
+    go) (cd "$wt/bindings/go" && "${limit[@]}" "$@" 2>&1) ;;
+    vp) (cd "$wt/bindings/node" && "${limit[@]}" "$@" 2>&1) ;;
+    sh | bash | zsh) (cd "$wt" && "${limit[@]}" "$@" 2>&1) ;;
+    *) (cd "$wt" && "${limit[@]}" cargo test --locked -q --no-fail-fast "$@" 2>&1) ;;
+  esac
+}
+# The lines that name a failing test, in cargo's, Go's and vitest's output (vitest's may carry colour codes).
+failing=(-e '^---- ' -e 'panicked at' -e '^--- FAIL' -e '^(\x1b\[[0-9;]*m)*\s*(FAIL\s|×)')
+export CARGO_TARGET_DIR=$target
+print -- "== testing $(git -C "$wt" log -1 --format='%h %s')"
+out=$(run_tests "$@")
+rc=$?
+if (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
+  print -- "the unchanged tree's tests outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s, so no mutation can be read against it"
+  exit 2
+elif (( rc != 0 )); then
+  print -- "the unchanged tree fails these tests, so no mutation can show that it pins anything:"
+  if print -r -- "$out" | rg -q "${failing[@]}"; then
+    print -r -- "$out" | rg -m 5 "${failing[@]}" | sed 's/^/   /'
+  else
+    print -- "   no test failed: cargo refused an argument (mutate.sh passes --locked and --no-fail-fast itself) or the" \
+      "tree does not build:"
+    print -r -- "$out" | rg -m 3 -e '^error' -e '^\s*Caused by' | sed 's/^/   /'
+  fi
+  exit 2
+fi
+fail=0
+hung=0
+done_changes=0
+for patch in "${patches[@]}"; do
+  parts=("${(@s:+:)patch}")
+  parts=("${(@)parts:t}")
+  print -u2 -- "== change $(( done_changes += 1 )) of ${#patches}: ${(j:+:)parts}"
+  stale=
+  for part in ${(s:+:)patch}; do
+    if [[ $part == *.sub ]]; then
+      $substitute "$wt" "$part" >/dev/null || { stale=$part; break; }
+    else
+      git -C "$wt" apply "$part" || { print -u2 -- "patch does not apply: $part"; undo; exit 2; }
+    fi
+  done
+  if [[ -n $stale ]]; then
+    undo
+    print -- "STALE $stale (its lines occur nowhere or more than once, so it proves nothing)"
+    (( fail += 1 ))
+    continue
+  fi
+  out=$(run_tests "$@")
+  rc=$?
+  if (( rc == 0 )); then
+    print -- "PASSED $patch (the tests do not pin it)"
+    (( fail += 1 ))
+  elif (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
+    print -- "HUNG $patch (the run outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s and was killed: a test hangs under it)"
+    print -r -- "$out" | rg -m 5 -e '^test .* has been running' -e '^running' | sed 's/^/   /'
+    (( hung += 1 ))
+  elif [[ $1 == (sh|bash|zsh) ]]; then
+    print -- "FAILED $patch (pinned: the script exited $rc)"
+    [[ -n $out ]] && print -r -- "$out" | tail -3 | sed 's/^/   /'
+  elif print -r -- "$out" | rg -q "${failing[@]}"; then
+    print -- "FAILED $patch (pinned)"
+    print -r -- "$out" | rg -m 5 "${failing[@]}" | sed 's/^/   /'
+  else
+    print -- "BROKEN $patch (the run fails with no failing test, so it proves nothing)"
+    print -r -- "$out" | rg -m 3 '^error' | sed 's/^/   /'
+    (( fail += 1 ))
+  fi
+  undo
+done
+print -- "== done unpinned=$fail hung=$hung"
+exit $(( fail + hung ))
