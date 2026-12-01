@@ -1,0 +1,70 @@
+# Dump comparisons
+
+`harness edges`, `harness symbols` and `harness unused`: what moved between two dumps, and the samples a precision
+figure is judged on.
+
+## Edges, sites and implementors
+
+- `edges delta <base.tsv> <head.tsv> [--sample N --show added|removed|moved --tier T --root TREE --brief --by-target N
+  --unbound --caller-path RE --caller-skip RE --callee-path RE --target RE --seed S]` keys a pair by its caller's and
+  its callee's file, name and definition line (a `sites` row adds its line and access), and counts the pairs
+  added, removed and moved (a pair whose confidence changed). With `--root` each sampled pair prints its source line
+  and what the line binds on the other side. With no `--show` it prints counts alone; `--brief` holds its figures in
+  `tail -6 | head -4`. `--unbound` keeps the removed pairs whose line binds nothing now,
+  `--caller-skip '(\.min\.|/lib/|\.bundle|vendor|node_modules|dist/)'` drops bundled callers.
+- `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
+  --from-tier T --target RE --source RE --owners N --exclude-path RE]` draws one random sample over the pairs several
+  trees move, tagged by tree (the tree directory's name), after printing each tree's pool and the union's. Draw each
+  side's sample this way, not per tree: it weighs each tree by what it moves. `--from -` reads `dump many`'s lines on
+  stdin. `--sample 0` prints counts alone, and ends in a blank line, so select `^all` rather than `tail -1`.
+- `edges between <edges.tsv> [--caller-path RE --callee-path RE]`: the pairs one dump holds between two parts of a
+  tree, with the caller files, a count per confidence and the most-bound callees.
+- `edges selfpairs <edges.tsv> [<root>] [--sample N --tier T --seed S]`: the self pairs per confidence, those on an
+  operand other than `this`, and a seeded sample with each call line.
+- Keyed for a change that moves symbols: `edges rehomed` splits a delta by what moved at each site (`rehomed`,
+  `relinked`, `rebound`, `only-added`, `only-removed`): a fold moves pairs from a declaration to its definition,
+  which `delta` reads as added and removed, so sample `only-added` on its own. `edges edgenorm` keys on the caller,
+  the site line and the callee, since a change that moves where a symbol starts reads in `delta` as all its calls
+  removed and added. `edges bare` strips owners, for a change that gives a caller or callee an owner. `edges interact`
+  takes two bases' deltas after a rebase and lists what the unit moves on one and not the other.
+- `edges lost <base> <head> [min-tier]`: removed pairs whose callee's name no longer appears in head, the calls a change
+  leaves unbound. `edges addedshape` tallies what added pairs reach by shape, which finds self-binding pairs a 30-pair
+  sample misses. `edges acrosstrees` lists the directory pairs an added pair crosses, for a bind across vendored
+  copies. `edges onlyin <has.tsv> <lacks.tsv> <out.tsv>`: rows of one dump absent from another. `edges passed` and
+  `edges declsite` print a sampled pair's target line and the nearest line that writes the callee's name. `edges
+  readpool` reads a pooled pair on a minified line. `edges unbound <base> <tip> <root>` diffs two `unbound` lists.
+
+## Extractions
+
+- `symbols extracts <base> <head> [--field F --sample N | --list]`: changed extractions per language and field.
+  `--list` prints every file whose field changed, the only way to list them all.
+- `symbols symdiff <extract-bin-base> <extract-bin-head> <root> <base.tsv> <head.tsv>`: symbols added, removed and
+  renamed in the changed files; `--list removed | harness symbols orphans <extract-bin-head> <root>` keeps the removed
+  ones the head no longer holds in their file. The bins are `dump one --bin extract --print-bin` per side.
+- `symbols symfield` lists symbols whose one field moved in place, `symbols sigdiff` the moved signatures,
+  `symbols usediff` the raw use records per side, `symbols collisions` the names held as both a Bash variable and a
+  command, `symbols locals <extract-bin> <tree> <glob>...` the body-local symbols by language and kind, and `symbols
+  structshape` local Rust structs by shape.
+
+## find_unused
+
+- `unused list <kartta-mcp> <tree> <language,...> <out.tsv>` writes one row per listed definition; `unused draw <kind>
+  <out.txt> <list.tsv>=<tree>...` draws a pooled sample with each row's source line and the word matches of its name.
+  A delta says nothing of `find_unused`: a change that moves sites runs `unused list` on both sides and `comm`.
+
+## Traps
+
+- `delta` keys a pair on the qualified name, so a rename of `qualified_name` reads as pairs removed and added, and on
+  file, name and line, so two namesakes on one line read as one: on `implementors` dumps, compare `wc -l` too.
+- `delta --show added` lines hold a second `@` in their `was:` field, so a tally by `@ \S+` counts the old binding too.
+- `pooled --sample` draws by pair, so one target can hold most of a pool: draw a second sample with `--target` and a
+  negative lookahead. A sample from an old base holds only if the per-tier counts match on the new one.
+- `pooled --show moved` reads `moved=0` for a change of access, since a `sites` row keys on it: draw from `--show
+  added`. `pooled` piped to `head` dies on a broken pipe and leaves no `--out` file.
+- A read that moves between misses shows in no `edges` or `sites` dump: compare two `unbound` runs with `comm -3`.
+  A file-scope call has no caller symbol, so it shows in no dump: ask its name with `parity diffcall ... find_callers`.
+- `symfield --field signature` reads `moved=0`, since it takes a field's first `Debug` line: use `sigdiff`.
+  `usediff`, `symfield` and `symdiff` parse the `Debug` text, so they break when a record changes shape, and
+  `extracts` hashes `Debug` text, field names included: a field rename moves every file with that field.
+- A sampled pair is judged against the source: an added pair is right when the source holds the relation, a removed one
+  when it does not (root `CLAUDE.md` `<answers>`). Save each classified sample under `<cache>/scratch/<branch>/`.

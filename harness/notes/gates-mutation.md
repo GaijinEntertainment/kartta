@@ -1,0 +1,57 @@
+# Gates and mutation
+
+`harness gates` and `harness proof`: per-commit gates, and proof that a test pins a behaviour.
+
+## Gates
+
+- `gates rust <scratch-worktree> <target-dir> <jobs> <commit>...` checks out each commit in a detached worktree of your
+  own (it refuses one on a branch, which it would detach) and runs fmt, the 120-column check, the notices check where
+  `notices/generate.py` exists, clippy, doc and the workspace tests with every feature, as CI runs them, in one warm
+  target. It prints `tests passed=N failed=N suites=N` per commit, `FAIL <gate> <commit>` per failure, then
+  `== done fail=<0|1>`, and exits with that value. Give it a target only scratch worktrees build into.
+- `gates lint <repo> <sha>...`: a non-Rust change's gates per commit, in seconds: `actionlint`, `shellcheck
+  scripts/*.sh`, `rumdl check .`, `gates links` on the Markdown the commit changes, and `scripts/version.sh --check`.
+- `gates go <repo> <target-dir> <threads> <sha>...`: builds `libkartta_ffi.a`, then `go vet`, `go test -race` and
+  `govulncheck` at the version the commit's CI pins (fetched, so it needs the network); exits with the failed count.
+- `gates node <repo> <target-dir> <sha>...`: the Node binding's gates per commit: one line per step with its exit
+  status, then `== done failed=N`, and exit 1 when any step failed.
+- `gates ci-step <workflow.yml> <job> <step-name-regex> <checkout>` runs one `run` step of a workflow under the runner's
+  shell flags and the step's `env`, in the step's working directory; a step without its own `shell` or
+  `working-directory` takes the job's `defaults.run`, then the workflow's. It serves a new CI check on the base and the
+  tip, and refuses a step with `${{ }}`.
+- `gates links [--urls] <checkout> <file.md>...` prints each link that resolves to nothing.
+- `gates flake <checkout> <target-dir> <runs> [cargo test args]` prints one block per run with the load, each
+  failing test and the run's exit status, then `== finished failed_runs=N`, and exits 1 when a run failed; `gates fresh
+  <scratch-worktree> <target-dir> <commit>` runs `cargo update` and builds and tests as the `fresh-resolve` CI job does,
+  and exits 1 when `cargo update`, the build or the tests fail.
+
+## Mutation
+
+- `proof mutate [--rev <commit>] <scratch-worktree> <target-dir> <change>... -- <cargo test args>` applies each change
+  that disables a behaviour in a clean scratch worktree, runs the tests, restores the tree, and prints `FAILED <change>
+  (pinned)` with the failing tests, `PASSED <change> (the tests do not pin it)`, `BROKEN <change>` for a run that
+  fails with no failing test, or `HUNG` past `MUTATE_TIMEOUT` seconds. The last line is `== done unpinned=N hung=M`.
+  It runs the tests on the unchanged tree first and stops if they fail. `-- vp test run <file>` runs in
+  `bindings/node`, `-- go test ...` in `bindings/go`, `-- sh <script>` a script whose exit is the check.
+- A change is a `git diff` patch or a substitution file `*.sub` (`harness proof substitute --help`): a path, the lines
+  to find and the lines that replace them, which applies wherever the lines moved and refuses lines that occur nowhere
+  or more than once. Join changes with `+` to apply them as one mutation.
+- `proof tests-on-base <base> <tip> <crate> [<test-filter>]` takes the tip's tests of one crate onto the base's code in
+  a scratch worktree and lists each target's failing tests; `NO TESTS RAN` and exit 1 when the filter matched no test
+  name (it matches test names, not file names). `KARTTA_REPO` names a checkout other than the configured one.
+- `proof layouts <empty-dir>` builds ten git repository layouts (worktrees, a submodule, a gitfile, a bare container,
+  a root below the top) and prints what git answers at each.
+
+## Traps
+
+- Gate a series before its reviews: a commit whose test calls a helper a later commit changes fails only per commit.
+- A `.sub`'s `find` block matches whole lines, exactly once: a block ending in part of a line, or copied before
+  `cargo fmt` rewrapped its lines, reads `STALE` and counts as unpinned. Write blocks from the committed text.
+- `proof mutate` prints PASSED on a mutation no input reaches: read a survivor before calling it a gap. A mutant that
+  aborts the test binary (a stack overflow) reads BROKEN.
+- `proof mutate` tests the commit its scratch worktree stands on, so after a fold it tests the old hash; the
+  `== testing <sha>` line shows which. It passes `--locked -q --no-fail-fast` itself.
+- The target directory keeps the last mutation's artifacts, and cargo takes them as fresh in another worktree of the
+  same sources: give `mutate` and `gates` a target only their scratch worktrees build into.
+- A timing test proves nothing on a balanced repeat: restore the slow path against each timing test before trusting it.
+- `mutate`, `gates` and `dump many` piped to `rg` hold their lines to the end: pass `rg --line-buffered`.

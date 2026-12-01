@@ -1,0 +1,60 @@
+# MCP audits
+
+`harness audit`: what one server does with a scripted session, and the measures the query plan does not take.
+
+## Scripted sessions
+
+- `audit client <binary> <script.json> [--root R] [--env K=V ...] [--cwd D] [--max-bytes N] [--as-written]` drives one
+  server through a script of `["tool", name, args]`, `["raw", method, params]`, `["sleep", s]`, `["write", path, text]`
+  and `["rm", path]`, and prints each tool call as sent, `isError`, the byte size and the answer, and each `raw` reply
+  whole, with `--- step N <tool> <args> (<seconds>s)`. In a script, `{fx}` stands for `audit/fx` and `{kartta}` for the
+  configured checkout; a script with `write` or `rm` steps runs on its own copy of `audit/fx`, removed when it ends, so
+  two such sessions never edit one fixture. An index step that answers `status="building"` is followed by `index_stats`
+  until the index is held. Tool steps go through the same dialect as `parity`; `--as-written` sends them as the script
+  holds them. `--root` starts a build the first step does not wait for: put `index_repo` first and leave `--root` out.
+- The sessions in `audit/`: `s01`-`s07` the tool list, first calls, wrong calls, the index lifecycle, paths and a hot
+  symbol on the checkout; `s09`/`s10` follow and watch on `fx` with file edits; `s11`-`s13` and `s15`-`s18` assorted
+  shapes, slot states, null and zero arguments; `s20`/`s21` index macOS's `/System/Volumes/Data` with `"languages": []`
+  to time the file index's per-call cost without a graph; `filtered-build.json` a one-language build of `fx`. Run a
+  session on both binaries and diff their outputs.
+- The fixtures: `fx/` (Rust, Go, TS/JS, a build output and a vendored file), `fx-kinds/` (a directory, a file no
+  language claims and three symlinks), `fx-graphless/` (one file per shape the go command treats apart),
+  `fx-cap300/` (301 functions, past `impact_of_change`'s 300-entry cap). `audit special <dir>` makes a Go module that
+  holds fifos, which git keeps none of. A large tree holds no socket, fifo or device node, so a parity run reads
+  IDENTICAL by construction for a change to how such entries answer: prove it on a fixture.
+
+## Measures
+
+- `audit schema <binary>`, `audit toolsize <bin-a> <bin-b>` (per tool each side's entry bytes and description
+  characters, the measure a client cuts by), `audit initsize <binary>...` (the raw `initialize` line and its
+  instructions). `toolsize` measures compact JSON and `schema` Python's spaced `json.dumps`: compare a figure only
+  with one of the same form.
+- `audit sizes <binary> <tree> <script.json> [--save DIR]` prints answer sizes of a script's calls without the answers;
+  `--save` writes each answer whole, and a private tree's answers stay local. `audit/impact-probes/kartta-files.json`
+  asks whole-file `impact_of_edit` of this repository's most-called files.
+- `audit defaults <binary> <tree> <threads> [--cache DIR] [--index memory|file|mmap] [--index-dir DIR] [--grep P ...]`:
+  one build under `/usr/bin/time -l` with build seconds, RSS, each grep's ms and the cache size, and with `--index-dir`
+  the bytes the index directory holds and keeps open. A second run on the same `--cache` measures the warm restart,
+  which `parity perf` reports neither of.
+- `audit candidates <binary> <tree> <script.json> label:VAR=V,limit=N ...` runs one server per candidate switched by an
+  environment variable, and prints each answer's characters and per candidate the answers under 50,000 characters.
+- `audit ctxsizes` (grep bytes per `context_lines`), `audit cutlines` (what each fixed cap adds), `audit limitcut`
+  (every list a `limit` cut ends with `LIMIT_CUT`), `audit grepmask` (grep answers that differ once `ruled_out` and
+  `unsearched` are stripped), `audit cancel` and `audit handshake`.
+- `audit agent <kartta-mcp> <questions.json> <out-dir> [--root R] [--threads N] [--parallel N]` asks each question
+  through `claude -p` with the server as its only tool, and grades the first tool, the arguments and the answer.
+  `audit/questions.json` holds 38 questions about this repository at 23ced88b; point `--root` at a checkout of that
+  commit to grade answers as written. It needs the `claude` CLI and its credentials.
+
+## Traps
+
+- A server told nothing keeps a content cache under the user's cache directory: the harness sets `KARTTA_CACHE_DIR`
+  and `KARTTA_GREP_INDEX` empty, so a cold run stays cold. Pass `--env` or `--warm` to ask for one.
+- `client` sets `KARTTA_THREADS=2` unless `--env` overrides it; `sizes` fixes 2. Two sessions differ by about 40 ms
+  on the same call: compare medians within one session.
+- `/usr/bin/time -l` over `audit client` measures the client's footprint, not the server's; only the max RSS covers
+  the server.
+- `client` stops a call at its first refused argument, so a schema-wide check reads `tools/list` instead.
+- `parity diffcall` compares records alone: a note an answer gains reads as `only b: 0 records`; check it by `call`.
+- A test that holds an `Arc` of the served index while it rebuilds hangs, because the release waits for the last
+  holder: hold a `Weak`.

@@ -1,0 +1,76 @@
+# MCP answers
+
+`harness parity` and the `harness answers` readers: whether a change moves an answer the MCP server gives, and what a
+difference consists of.
+
+## The flow
+
+- `parity rev <commit|checkout> [--jobs N] [--example CRATE:NAME]` builds the release `kartta-mcp` of a revision once
+  and prints its path; `--example kartta-fs:probe` builds that crate's example instead, for a change to the walk or
+  the index (`notes/timing.md`). A checkout path builds the checkout as it stands, uncommitted edits included.
+- `parity answers <binary> <tree> <out.jsonl> [--stride K] [--sample N] [--threads T] [--below REL]` runs the plan
+  (`README.md`, "The query plan"). It waits for a ready index before it records `index_repo`, and an index call that
+  answers an error stops it with exit 1 and the server's message, so a tree that does not exist cannot read IDENTICAL.
+  `--below REL` ends the plan by indexing `<tree>/REL` as a root of its own, for a change to how a root below its
+  repository's top is read.
+- `parity compare <a.jsonl> <b.jsonl>` prints `calls: a= b= differ= one-sided=`, a per-tool table and the first
+  `--show` differences per tool; the last line is `IDENTICAL` or `DIFFERENT`, exit 0 or 1. It warns when the sides
+  differ in plan version, stride, sample, tree or grep index, and compares them all the same.
+- `parity pair [--threads N] [--stride N] [--sample N] <base> <tip> <out-dir> <tree>...` runs `rev`, `answers` and
+  `compare` per tree. Each tree's whole report goes to `<out-dir>/<tree>-compare.txt`; the output keeps it up to the
+  first diff and ends with one summary line per tree. Exit 1 when any tree differs or a run failed. Two trees whose
+  last path components match are refused before any build, since their files would share names. Its `--stride` and
+  `--sample` hold for every tree: run it once per tree to give each its own.
+- `parity call <binary> <tree> <tool> '<json>' [--repeat N] [--cost]` asks calls by hand, logs the server's PID, and
+  reports the distinct answers and their ms; `--cost` adds one pass's instructions and user seconds. An index that fails
+  stops it.
+  `parity diffcall <bin-a> <bin-b> <tree> <tool> '<json>' [--text]` lists the record lines only one answer holds;
+  exit 2 when either answer is an error.
+- `parity raw <bin-a> <bin-b>` compares the raw `initialize` and `tools/list` replies byte for byte, for a bump of the
+  MCP SDK that moves no answer, and prints each side's `tools/list` bytes against the `LIST_BYTES` budget of the
+  configured checkout's `crates/kartta-mcp/tests/stdio.rs` (`KARTTA_REPO` names another checkout).
+- `parity building <binary> <tree> [threads]` times one build to the ready index, and exits 1 when the index fails.
+
+## Reading a difference
+
+- Every differing call traces to the change; count them per tool. `compare --mask ATTR,...` drops the attributes a
+  change is meant to move, `--mask-text REGEX` the notes it rewords, `--drop-lines REGEX` a record or note it adds,
+  `--mask-counts` what every added or removed symbol moves (an extraction change), `--mask-graph LANG` an edge change
+  of one language, `--mask-floor` the calls whose `min_confidence` floor drops a demoted edge, and `--by-language`
+  splits differing answers by the `lang=` of their records.
+- A one-sided call is one only one run asked, because its inputs came from an answer that differed; `compare` counts it
+  under that answer. A one-sided call with no differing ancestor is `UNTRACED`: a change to the symbol list shifted the
+  plan's sample, or, with no such change, the plan is not deterministic.
+- IDENTICAL says nothing of a site the plan never asks: where a dump shows a delta, show a moved site with `diffcall`.
+  The plan asks `find_implementations` of classes, structs, interfaces and traits, and of one sampled callable name in
+  four, so an enum or an alias needs a hand `call`.
+- Removed symbols shift `find_symbols` ranks through the BM25 corpus figures, and a rename moves its fuzzy `total`:
+  `--mask total` covers the count, a rank move is read by hand.
+- `--mask-text` replaces each match with `<masked>`, so a suffix only the tip adds still differs, and `(?m)( X)?$`
+  masks twice on the tip. Eat the newline instead: `--mask-text '( \[\.\.\. omitted \d+ bytes\])?\n'`.
+- `answers classify` sorts differing calls per tool into counts only, added `through=` lines, other added lines, lost
+  item lines, an error state that changed while the text did not (`error`), and calls only one run holds
+  (`one-sided`). `answers capcheck` checks every difference of a capped tool is a cut of the base's answer that keeps
+  the cut line, and `answers importercut` the same for `find_importers`.
+  `answers cutcount` checks `cut_lines` counts. `answers notemask <base> <tip> <tool> <phrase> [<replaced>]` counts
+  answers that differ only by a note a change adds.
+  `answers attrmove <base> <tip> --rule [SCOPE:]ATTR=REGEX->TEMPLATE...` checks every moved attribute against the rules
+  a change states (`+ATTR=T`, `-ATTR` and `<OLD>NEW` for an attribute added, dropped or an element renamed) and prints
+  the values that moved another way; about 3 s per 60 MB pair. `answers sizes` prints bytes per tool, against another
+  file with `--against`. `answers madehits` lists `find_symbols` answers that hold a `{...}` class.
+
+## Traps
+
+- `rev` keys a binary by commit, so an ADR-only commit builds again: `git diff --stat` shows when an earlier target
+  serves. A variant read from an environment variable needs its own `KARTTA_CACHE_DIR`.
+- `answers` and `call` remove every `KARTTA_*` variable, so cap threads with `--threads`, not the environment.
+- `parity perf` reads 0% on a change whose cost lands at the first graph resolve, since `index_repo` resolves no call:
+  the `resolution` bin shows it (`notes/timing.md`).
+- Each server is spoken to as its own `tools/list` says (`index_repo`, or `index_root` with a `root` on every call),
+  so a base and a tip on either side of that interface change still compare; `compare` prints a `note:` when the two
+  sides spoke different tools.
+- The plan asks a `grep` of each sampled callable's name scoped to its directory, plus, for the first two, an unscoped
+  one and a scoped one at `context_lines` 50, and each family's `glob_files` with `max_results` 0 kept out of the key. A
+  change to what the plan asks bumps `PLAN_VERSION` in `lib/parity.py`.
+- The selftest answers files (`selftest/a.jsonl`, `b.jsonl`) exercise `compare`'s tracing of one-sided calls:
+  `harness parity compare harness/selftest/a.jsonl harness/selftest/b.jsonl`.
