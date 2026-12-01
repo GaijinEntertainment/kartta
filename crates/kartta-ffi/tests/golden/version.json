@@ -25,7 +25,8 @@
         "hlsl",
         "csharp",
         "jam",
-        "vue"
+        "vue",
+        "proto"
       ],
       "methods": [
         "analyze_change",

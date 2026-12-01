@@ -128,9 +128,9 @@ pub(crate) struct IndexRootParams {
     pub(crate) root: String,
     /// Languages to build code graphs for, by lowercase name, not extension: go, cpp, typescript, tsx, javascript,
     /// daslang, quirrel, blk, rust, python, bash, php, ruby, lua, puppet, dshl, objc, java, kotlin, hlsl, csharp, jam,
-    /// vue, jsts for typescript, tsx, javascript and vue, which build one graph, and jvm for java and kotlin, which
-    /// build another. Omitted builds every language. A language left out keeps its files for the file tools. Use it
-    /// only to query one or two languages, e.g. ["go"].
+    /// vue, proto, jsts for typescript, tsx, javascript and vue, which build one graph, and jvm for java and kotlin,
+    /// which build another. Omitted builds every language. A language left out keeps its files for the file tools. Use
+    /// it only to query one or two languages, e.g. ["go"].
     #[serde(default)]
     pub(crate) languages: Option<Vec<String>>,
     /// Also index the files .gitignore hides (build output, vendored code, node_modules); default false, which applies

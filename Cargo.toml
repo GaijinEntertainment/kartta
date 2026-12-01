@@ -20,6 +20,7 @@ members = [
     "crates/kartta-lang-jvm",
     "crates/kartta-lang-lua",
     "crates/kartta-lang-php",
+    "crates/kartta-lang-proto",
     "crates/kartta-lang-puppet",
     "crates/kartta-lang-python",
     "crates/kartta-lang-quirrel",
@@ -59,6 +60,7 @@ kartta-lang-jsts = { version = "0.3.0", path = "crates/kartta-lang-jsts" }
 kartta-lang-jvm = { version = "0.3.0", path = "crates/kartta-lang-jvm" }
 kartta-lang-lua = { version = "0.3.0", path = "crates/kartta-lang-lua" }
 kartta-lang-php = { version = "0.3.0", path = "crates/kartta-lang-php" }
+kartta-lang-proto = { version = "0.3.0", path = "crates/kartta-lang-proto" }
 kartta-lang-puppet = { version = "0.3.0", path = "crates/kartta-lang-puppet" }
 kartta-lang-python = { version = "0.3.0", path = "crates/kartta-lang-python" }
 kartta-lang-quirrel = { version = "0.3.0", path = "crates/kartta-lang-quirrel" }

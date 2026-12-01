@@ -157,7 +157,7 @@ mod tests {
             "{error}"
         );
         assert!(
-            error.ends_with(", dshl, objc, java, kotlin, hlsl, csharp, jam, vue, jsts, jvm"),
+            error.ends_with(", dshl, objc, java, kotlin, hlsl, csharp, jam, vue, proto, jsts, jvm"),
             "{error}"
         );
     }
