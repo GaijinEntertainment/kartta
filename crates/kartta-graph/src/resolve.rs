@@ -841,16 +841,50 @@ impl<'g> Cascade<'g> {
         {
             return bound;
         }
-        resolved.and_then(|(at, confidence)| {
-            if !self.graph.sym(at).flags.is_made() {
-                self.built_with(call.file, (at, confidence))
-                    .ok_or(Miss::NotAdmitted)
-            } else if confidence < confidence::SAME_DIR {
-                Err(Miss::Ambiguous)
-            } else {
-                Ok((at, confidence.min(confidence::MADE)))
-            }
-        })
+        resolved
+            .and_then(|(at, confidence)| {
+                if !self.graph.sym(at).flags.is_made() {
+                    self.built_with(call.file, (at, confidence))
+                        .ok_or(Miss::NotAdmitted)
+                } else if confidence < confidence::SAME_DIR {
+                    Err(Miss::Ambiguous)
+                } else {
+                    Ok((at, confidence.min(confidence::MADE)))
+                }
+            })
+            .map(|bound| self.below_a_tied_overload(call, bound))
+    }
+
+    // constraint: overloads of a name in one file differ in their parameters' types, which pick the one a call runs and
+    // which a call does not record, so the first that takes the call's count is no likelier than another that does; a
+    // count of none passes no argument, so it picks the overload that requires none
+    fn below_a_tied_overload(&self, call: &Call, (at, confidence): Bound) -> Bound {
+        if !matches!(self.conventions.twins, Twins::Overloads) {
+            return (at, confidence);
+        }
+        let symbol = self.graph.sym(at);
+        let mut taking = (self
+            .graph
+            .in_file(self.named(symbol.name), at.file)
+            .iter()
+            .copied())
+        .filter(|&other| {
+            other != at
+                && self.graph.sym(other).qualified_name == symbol.qualified_name
+                && self.is_candidate(call, other)
+                && Self::arguments_taken(call, self.graph.sym(other)).0 <= call.arguments
+        });
+        let Some(first) = taking.next() else {
+            return (at, confidence);
+        };
+        let tied = confidence.min(confidence::INCLUDE);
+        if Self::arguments_taken(call, symbol).0 <= call.arguments {
+            (at, tied)
+        } else if taking.next().is_none() {
+            (first, confidence)
+        } else {
+            (first, tied)
+        }
     }
 
     /// The definitions beside `bound` that `call` reaches too, as the language's [`Twins`] say.
