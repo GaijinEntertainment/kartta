@@ -1,7 +1,7 @@
 //! Every language kartta ships, as one set to build an engine with, or a selection of them by name.
 //!
 //! kartta's engine names no language of its own: `kartta::Engine::build` takes the languages to build with, each a
-//! value implementing [`Language`], and kartta's own twenty live in fifteen language crates, `kartta-lang-jsts`
+//! value implementing [`Language`], and kartta's own twenty-one live in sixteen language crates, `kartta-lang-jsts`
 //! holding three and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. [`all`] gives every one
 //! of them in the order the engine should be handed them, and [`select`] gives the ones a list names, for a consumer
 //! that takes the list from its own caller, so neither has to name those crates.
@@ -30,6 +30,7 @@
 //! | `java`       | `kartta-lang-jvm`     | `.java`                                                                  |
 //! | `kotlin`     | `kartta-lang-jvm`     | `.kt`, `.kts`                                                            |
 //! | `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`                                                        |
+//! | `csharp`     | `kartta-lang-csharp`  | `.cs`                                                                    |
 //!
 //! Each claims its files by extension, in any case, and no two claim the same file. The engine hands a file to the
 //! first language that claims it, so the order decides only the order the engine lists the graphs and counts of the
@@ -63,6 +64,7 @@ use kartta_lang::Language;
 use kartta_lang_bash::Bash;
 use kartta_lang_blk::Blk;
 use kartta_lang_cpp::{Cpp, ObjC};
+use kartta_lang_csharp::CSharp;
 use kartta_lang_daslang::Daslang;
 use kartta_lang_dshl::{Dshl, Hlsl};
 use kartta_lang_go::Go;
@@ -78,7 +80,7 @@ use kartta_lang_rust::Rust;
 
 type Make = fn() -> Box<dyn Language>;
 
-const LANGUAGES: [(&str, Make); 20] = [
+const LANGUAGES: [(&str, Make); 21] = [
     ("go", || Box::new(Go::new())),
     ("cpp", || Box::new(Cpp::new())),
     ("typescript", || Box::new(TypeScript::new())),
@@ -99,6 +101,7 @@ const LANGUAGES: [(&str, Make); 20] = [
     ("java", || Box::new(Java::new())),
     ("kotlin", || Box::new(Kotlin::new())),
     ("hlsl", || Box::new(Hlsl::new())),
+    ("csharp", || Box::new(CSharp::new())),
 ];
 
 /// The name of every language kartta ships, in the order [`all`] gives them: the names [`select`] takes.

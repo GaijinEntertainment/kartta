@@ -94,6 +94,7 @@ tinyvec 1.13.3                             Zlib OR Apache-2.0 OR MIT  [kartta-ff
 tree-sitter 0.27.2                         MIT  [kartta-ffi, kartta-node]
 tree-sitter-bash 0.25.1                    MIT  [kartta-ffi, kartta-node]
 tree-sitter-blk 1.0.1                      MIT  [kartta-ffi, kartta-node]
+tree-sitter-c-sharp 0.24.0                 MIT  [kartta-ffi, kartta-node]
 tree-sitter-cpp 0.23.4                     MIT  [kartta-ffi, kartta-node]
 tree-sitter-daslang 0.6.0                  BSD-3-Clause  [kartta-ffi, kartta-node]
 tree-sitter-dshl 1.0.0                     MIT  [kartta-ffi, kartta-node]
@@ -5936,6 +5937,32 @@ tree-sitter-quirrel 4.43.3 (LICENSE)
 The MIT License (MIT)
 
 Copyright (c) 2026 Gaijin Entertainment
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+tree-sitter-c-sharp 0.24.0 (LICENSE)
+================================================================================
+
+The MIT License (MIT)
+
+Copyright (c) 2014-2023 Max Brunsfeld, Damien Guard, Amaan Qureshi, and contributors.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

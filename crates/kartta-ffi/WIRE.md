@@ -112,6 +112,7 @@ its family, and a family names one graph.
 - `bash` (family `bash`)
 - `blk` (family `blk`)
 - `cpp` (family `cpp`)
+- `csharp` (family `csharp`)
 - `daslang` (family `daslang`)
 - `dshl` (family `dshl`)
 - `go` (family `go`)

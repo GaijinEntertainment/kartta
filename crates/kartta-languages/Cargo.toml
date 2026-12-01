@@ -19,6 +19,7 @@ kartta-lang.workspace = true
 kartta-lang-bash.workspace = true
 kartta-lang-blk.workspace = true
 kartta-lang-cpp.workspace = true
+kartta-lang-csharp.workspace = true
 kartta-lang-daslang.workspace = true
 kartta-lang-dshl.workspace = true
 kartta-lang-go.workspace = true

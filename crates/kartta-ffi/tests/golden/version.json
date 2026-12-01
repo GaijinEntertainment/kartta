@@ -22,7 +22,8 @@
         "objc",
         "java",
         "kotlin",
-        "hlsl"
+        "hlsl",
+        "csharp"
       ],
       "methods": [
         "analyze_change",
