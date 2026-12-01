@@ -3,9 +3,9 @@
 Every language the kartta code graph ships, as one set to build an engine with, or a selection of them by name.
 
 kartta's engine names no language of its own: `Engine::build` takes the languages to build with, each a value
-implementing `kartta_lang::Language`, and kartta's own sixteen live in fourteen language crates, `kartta-lang-jsts`
-holding three. `all()` gives every one of them, and `select(names)` gives the ones a list names, for a consumer that
-takes the list from its own caller, so neither has to name those crates.
+implementing `kartta_lang::Language`, and kartta's own seventeen live in fourteen language crates, `kartta-lang-jsts`
+holding three and `kartta-lang-cpp` two. `all()` gives every one of them, and `select(names)` gives the ones a list
+names, for a consumer that takes the list from its own caller, so neither has to name those crates.
 
 | Name         | Crate                 | Files                                                                    |
 |--------------|-----------------------|--------------------------------------------------------------------------|
@@ -25,6 +25,7 @@ takes the list from its own caller, so neither has to name those crates.
 | `lua`        | `kartta-lang-lua`     | `.lua`                                                                   |
 | `puppet`     | `kartta-lang-puppet`  | `.pp`                                                                    |
 | `dshl`       | `kartta-lang-dshl`    | `.dshl`                                                                  |
+| `objc`       | `kartta-lang-cpp`     | `.m`, `.mm`                                                              |
 
 `NAMES` lists the names in this order, which is the order `all()` gives the languages in.
 
