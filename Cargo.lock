@@ -929,6 +929,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kartta-lang-jam"
+version = "0.3.0"
+dependencies = [
+ "kartta-lang",
+]
+
+[[package]]
 name = "kartta-lang-jsts"
 version = "0.3.0"
 dependencies = [
@@ -1026,6 +1033,7 @@ dependencies = [
  "kartta-lang-daslang",
  "kartta-lang-dshl",
  "kartta-lang-go",
+ "kartta-lang-jam",
  "kartta-lang-jsts",
  "kartta-lang-jvm",
  "kartta-lang-lua",

@@ -23,6 +23,7 @@ kartta-lang-csharp.workspace = true
 kartta-lang-daslang.workspace = true
 kartta-lang-dshl.workspace = true
 kartta-lang-go.workspace = true
+kartta-lang-jam.workspace = true
 kartta-lang-jsts.workspace = true
 kartta-lang-jvm.workspace = true
 kartta-lang-lua.workspace = true

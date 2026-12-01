@@ -1,0 +1,21 @@
+[package]
+name = "kartta-lang-jam"
+description = "Jam extraction for the kartta code graph: the rules, actions and variables of Jam build files"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["code-graph", "jam", "jamfile", "build", "static-analysis"]
+categories = ["development-tools", "parser-implementations"]
+
+[lints]
+workspace = true
+
+[dependencies]
+kartta-lang.workspace = true
+
+[build-dependencies]
+kartta-lang.workspace = true
