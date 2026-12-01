@@ -1,0 +1,630 @@
+use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
+use kartta_lang::{Access, CallRef, Receiver, UseRef};
+use tree_sitter::Node;
+
+use super::{Walk, identifier, starts_upper, type_written};
+use crate::walk::deferred::{Spelled, names_a_constant};
+
+impl Walk<'_> {
+    /// Records what `node`, inside a symbol's declaration, calls, uses or declares as a local; whether the walk goes on
+    /// into its children.
+    pub(super) fn body(&mut self, node: Node<'_>) -> bool {
+        match node.kind() {
+            "call_expression" => {
+                if let Some(callee) = node.named_child(0) {
+                    self.call(callee, argument_count(node));
+                }
+            }
+            "binary_expression" => {
+                if let Some((callee, argument)) = generic_call(node) {
+                    self.call(callee, 1);
+                    self.type_named(argument, Access::Type);
+                }
+            }
+            "infix_expression" => self.infix_call(node),
+            "constructor_delegation_call" => self.delegation_call(node),
+            "parameter" => self.parameter(node),
+            "lambda_literal" => self.lambda(node),
+            "for_statement" | "catch_block" => self.header_locals(node),
+            "navigation_expression" => self.navigation(node),
+            "identifier" => {
+                self.name_read(node);
+                return false;
+            }
+            "user_type" if names_a_type(node) => self.type_named(node, Access::Type),
+            _ => {}
+        }
+        true
+    }
+
+    // constraint: a call of a name in upper case is a class's constructor, and Kotlin writes no `new`, Kotlin
+    // specification expressions.md
+    fn call(&mut self, callee: Node<'_>, arguments: u8) {
+        let at = line(callee.start_position().row);
+        match callee.kind() {
+            "identifier" => {
+                let name = identifier(callee, self.source);
+                if self.locals.contains_key(&name) {
+                    return;
+                }
+                let spelled = match self.names.static_owner(&name) {
+                    Some("") => return,
+                    owner => owner.map(|owner| Spelled::Type(owner.to_owned())),
+                };
+                let mut call = CallRef::new(self.site(), name, None, at);
+                call.calls_a_method = !starts_upper(&call.callee);
+                call.arguments = arguments;
+                self.push_call(call, spelled);
+            }
+            "navigation_expression" => {
+                let (Some(object), Some(member)) = (callee.named_child(0), last_identifier(callee))
+                else {
+                    return;
+                };
+                let name = identifier(member, self.source);
+                let mut call = CallRef::new(self.site(), name, None, at);
+                call.arguments = arguments;
+                // constraint: a qualified name of the class a call constructs names it from its package, as a
+                // receiver does, so the class from the root is its receiver
+                if starts_upper(&call.callee)
+                    && let Some(chain) = self.type_chain(callee)
+                {
+                    self.defer(self.raw.calls.len(), false, Spelled::Type(chain));
+                    self.raw.calls.push(call);
+                    return;
+                }
+                call.calls_a_method = true;
+                let spelled = self.spelled(object);
+                self.push_call(call, Some(spelled));
+            }
+            _ => {}
+        }
+    }
+
+    // constraint: an infix call `a to b` calls the function `to` on `a` with `b`, Kotlin specification
+    // expressions.md
+    fn infix_call(&mut self, node: Node<'_>) {
+        let (Some(object), Some(function)) = (node.named_child(0), node.named_child(1)) else {
+            return;
+        };
+        if function.kind() != "identifier" {
+            return;
+        }
+        let mut call = CallRef::new(
+            self.site(),
+            identifier(function, self.source),
+            None,
+            line(function.start_position().row),
+        );
+        call.calls_a_method = true;
+        call.arguments = 1;
+        let spelled = self.spelled(object);
+        self.push_call(call, Some(spelled));
+    }
+
+    // constraint: `this(...)` runs another constructor of the caller's class and `super(...)` one of the class it
+    // extends, Kotlin specification declarations.md:181-183
+    fn delegation_call(&mut self, node: Node<'_>) {
+        let Some(open) = self.types.last() else {
+            return;
+        };
+        let (callee, receiver) = if child_nodes(node).any(|part| part.kind() == "super") {
+            match &open.base {
+                Some(base) => (base.clone(), "super"),
+                None => return,
+            }
+        } else {
+            (open.name.clone(), "this")
+        };
+        let mut call = CallRef::new(
+            self.site(),
+            callee,
+            Some(receiver.to_owned()),
+            line(node.start_position().row),
+        );
+        call.arguments = argument_count(node);
+        self.raw.calls.push(call);
+    }
+
+    /// What `object`, the expression a call or a member access is written on, spells of its type.
+    fn spelled(&self, object: Node<'_>) -> Spelled {
+        match object.kind() {
+            "this_expression" if object.named_child_count() == 0 => Spelled::This,
+            "super_expression" if object.named_child_count() == 0 => Spelled::Super,
+            "identifier" => self.identifier_spelled(&identifier(object, self.source)),
+            "navigation_expression" => self.access_spelled(object),
+            "call_expression" => object
+                .named_child(0)
+                .and_then(|callee| self.constructed(callee))
+                .map_or(Spelled::Value, Spelled::Type),
+            "parenthesized_expression" => named_child_nodes(object)
+                .next()
+                .filter(|inner| inner.kind() == "as_expression")
+                .and_then(|cast| named_child_nodes(cast).nth(1))
+                .and_then(|ty| type_written(ty, self.source))
+                .map_or(Spelled::Value, Spelled::Type),
+            "unary_expression" if child_nodes(object).any(|part| part.kind() == "!!") => {
+                named_child_nodes(object)
+                    .next()
+                    .map_or(Spelled::Value, |inner| self.spelled(inner))
+            }
+            _ => Spelled::Value,
+        }
+    }
+
+    /// The class a call whose callee is `callee` constructs, as written: a name in upper case no local declares, or a
+    /// qualified one.
+    fn constructed(&self, callee: Node<'_>) -> Option<String> {
+        match callee.kind() {
+            "identifier" => {
+                let name = identifier(callee, self.source);
+                (starts_upper(&name) && !self.locals.contains_key(&name)).then_some(name)
+            }
+            "navigation_expression" => self.type_chain(callee),
+            _ => None,
+        }
+    }
+
+    // constraint: a simple name a call or a member access is written on names a local or a parameter in scope, else
+    // a property, else a type or an object, Kotlin specification scoping.md; a name in upper case that no local
+    // declares is a property where a type around it declares one, else taken for a type by the naming convention
+    fn identifier_spelled(&self, name: &str) -> Spelled {
+        match self.locals.get(name) {
+            Some(Some(ty)) => Spelled::Type(ty.clone()),
+            Some(None) => Spelled::Value,
+            None if starts_upper(name) => Spelled::Named(name.to_owned()),
+            None => Spelled::Field(name.to_owned()),
+        }
+    }
+
+    fn access_spelled(&self, access: Node<'_>) -> Spelled {
+        let (Some(object), Some(member)) = (access.named_child(0), last_identifier(access)) else {
+            return Spelled::Value;
+        };
+        let name = identifier(member, self.source);
+        match object.kind() {
+            "this_expression" if object.named_child_count() == 0 => Spelled::Field(name),
+            "super_expression" if object.named_child_count() == 0 => Spelled::SuperField(name),
+            _ => self.type_chain(access).map_or_else(
+                || match self.type_chain(object) {
+                    Some(owner) if names_a_constant(&name) => Spelled::Constant(owner, name),
+                    _ => Spelled::Value,
+                },
+                Spelled::Type,
+            ),
+        }
+    }
+
+    /// The dotted name `node` writes where it names a type, `fx.model.User` or `Outer.Inner`: identifiers alone, the
+    /// first no local and its last starting in upper case.
+    fn type_chain(&self, node: Node<'_>) -> Option<String> {
+        let written = std::str::from_utf8(&self.source[node.byte_range()]).ok()?;
+        let first = written.split('.').next()?;
+        let last = written.rsplit('.').next()?;
+        let identifiers = written
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_'));
+        (identifiers
+            && !self.locals.contains_key(first)
+            && starts_upper(last)
+            && !names_a_constant_of_a_type(written))
+        .then(|| written.to_owned())
+    }
+
+    fn navigation(&mut self, node: Node<'_>) {
+        let Some(parent) = node.parent() else {
+            return;
+        };
+        if parent.kind() == "call_expression" && parent.named_child(0) == Some(node)
+            || spells_a_generic_call(node, parent)
+        {
+            return;
+        }
+        if self.names_a_package(node) {
+            return;
+        }
+        let (Some(object), Some(member)) = (node.named_child(0), last_identifier(node)) else {
+            return;
+        };
+        let qualifies = matches!(parent.kind(), "navigation_expression" | "call_expression")
+            && parent.named_child(0) == Some(node);
+        if qualifies && self.type_chain(node).is_some() {
+            self.type_named(node, Access::Read);
+            return;
+        }
+        let name = identifier(member, self.source);
+        let access = access_of(node);
+        let at = line(member.start_position().row);
+        match object.kind() {
+            "this_expression" if object.named_child_count() == 0 => {
+                self.push_use(
+                    UseRef::new(self.site(), name, Receiver::Own, at),
+                    access,
+                    None,
+                );
+            }
+            "super_expression" if object.named_child_count() == 0 => {
+                let base = self.types.last().and_then(|open| open.base.clone());
+                let site = UseRef::new(self.site(), name, Receiver::Path(String::new()), at);
+                self.push_use(
+                    site,
+                    access,
+                    Some(base.map_or(Spelled::Value, Spelled::Type)),
+                );
+            }
+            _ => {
+                let spelled = self.spelled(object);
+                let site = UseRef::new(self.site(), name, Receiver::Path(String::new()), at);
+                self.push_use(site, access, Some(spelled));
+            }
+        }
+    }
+
+    /// Whether `node`, an identifier or a member access of identifiers alone, is the package part of a qualified name,
+    /// as `java.util` is in `java.util.List.of()`.
+    fn names_a_package(&self, node: Node<'_>) -> bool {
+        let mut at = node;
+        if at.kind() == "identifier" && self.locals.contains_key(&identifier(at, self.source)) {
+            return false;
+        }
+        while let Some(parent) = at.parent()
+            && parent.kind() == "navigation_expression"
+            && parent.named_child(0) == Some(at)
+        {
+            match last_identifier(parent) {
+                Some(member) if starts_upper(&identifier(member, self.source)) => {
+                    return self.type_chain(parent).is_some();
+                }
+                Some(_) => at = parent,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    fn name_read(&mut self, node: Node<'_>) {
+        let Some(parent) = node.parent() else {
+            return;
+        };
+        if declares(node, parent) {
+            return;
+        }
+        let name = identifier(node, self.source);
+        if self.locals.contains_key(&name) || self.names_a_package(node) {
+            return;
+        }
+        let object =
+            parent.kind() == "navigation_expression" && parent.named_child(0) == Some(node);
+        if object && starts_upper(&name) {
+            self.type_named(node, Access::Read);
+            return;
+        }
+        let site = UseRef::new(
+            self.site(),
+            name,
+            Receiver::Bare,
+            line(node.start_position().row),
+        );
+        self.push_use(site, access_of(node), None);
+    }
+
+    fn type_named(&mut self, node: Node<'_>, access: Access) {
+        let written = match node.kind() {
+            "user_type" => type_written(node, self.source),
+            _ => Some(text(node, self.source)),
+        };
+        let Some(written) = written else {
+            return;
+        };
+        let name = written
+            .rsplit('.')
+            .next()
+            .unwrap_or(&written)
+            .trim()
+            .to_owned();
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return;
+        }
+        // constraint: a type written from its package names exactly that type, which its simple name reaches only
+        // where the file's package holds it or a single-type import names it
+        if let Some((qualifier, _)) = written.rsplit_once('.')
+            && !starts_upper(qualifier)
+            && self.raw.package.as_deref() != Some(qualifier)
+            && self.names.imported(&name) != Some(written.as_str())
+        {
+            return;
+        }
+        let site = UseRef::new(
+            self.site(),
+            name,
+            Receiver::Bare,
+            line(node.start_position().row),
+        );
+        self.push_use(site, access, None);
+    }
+
+    /// Binds the local a property declared in a body of code declares, with the type it is declared as or the class
+    /// its initializer constructs.
+    pub(super) fn local_property(&mut self, node: Node<'_>) {
+        if let Some(declaration) =
+            child_nodes(node).find(|part| part.kind() == "variable_declaration")
+        {
+            let ty = self.declared_type(node, declaration);
+            if let Some(name) =
+                named_child_nodes(declaration).find(|part| part.kind() == "identifier")
+            {
+                self.bind_local(node, identifier(name, self.source), ty);
+            }
+        }
+        for declaration in
+            child_nodes(node).filter(|part| part.kind() == "multi_variable_declaration")
+        {
+            self.untyped_locals(node, declaration);
+        }
+    }
+
+    /// The type the property `node` declares in `declaration`, else the class its initializer constructs.
+    pub(super) fn declared_type(&self, node: Node<'_>, declaration: Node<'_>) -> Option<String> {
+        named_child_nodes(declaration)
+            .find_map(|part| type_written(part, self.source))
+            .or_else(|| {
+                child_nodes(node)
+                    .skip_while(|part| part.kind() != "=")
+                    .find(Node::is_named)
+                    .filter(|value| value.kind() == "call_expression")
+                    .and_then(|value| value.named_child(0))
+                    .and_then(|callee| self.constructed(callee))
+            })
+    }
+
+    fn parameter(&mut self, node: Node<'_>) {
+        let Some(name) = named_child_nodes(node).find(|part| part.kind() == "identifier") else {
+            return;
+        };
+        let ty = named_child_nodes(node).find_map(|part| type_written(part, self.source));
+        self.bind_local(node, identifier(name, self.source), ty);
+    }
+
+    // constraint: a lambda with no parameter list of its own takes its one parameter as `it`, Kotlin specification
+    // expressions.md
+    fn lambda(&mut self, node: Node<'_>) {
+        let Some(parameters) =
+            named_child_nodes(node).find(|part| part.kind() == "lambda_parameters")
+        else {
+            self.bind_local(node, "it".to_owned(), None);
+            return;
+        };
+        for parameter in named_child_nodes(parameters) {
+            self.declared_locals(node, parameter);
+        }
+    }
+
+    /// Binds the variables a `for` loop or a `catch` block declares in its header.
+    fn header_locals(&mut self, node: Node<'_>) {
+        for part in named_child_nodes(node) {
+            if part.kind() == "identifier" && node.kind() == "catch_block" {
+                let ty = named_child_nodes(node).find_map(|inner| type_written(inner, self.source));
+                self.bind_local(node, identifier(part, self.source), ty);
+                return;
+            }
+            self.declared_locals(node, part);
+        }
+    }
+
+    /// Binds the variable `declaration` declares with its type, or the variables it destructures to, in the scope of
+    /// `node`.
+    fn declared_locals(&mut self, node: Node<'_>, declaration: Node<'_>) {
+        match declaration.kind() {
+            "variable_declaration" => {
+                let ty =
+                    named_child_nodes(declaration).find_map(|part| type_written(part, self.source));
+                if let Some(name) =
+                    named_child_nodes(declaration).find(|part| part.kind() == "identifier")
+                {
+                    self.bind_local(node, identifier(name, self.source), ty);
+                }
+            }
+            "multi_variable_declaration" => self.untyped_locals(node, declaration),
+            _ => {}
+        }
+    }
+
+    fn untyped_locals(&mut self, node: Node<'_>, declaration: Node<'_>) {
+        let source = self.source;
+        for name in named_child_nodes(declaration)
+            .filter(|part| part.kind() == "variable_declaration")
+            .filter_map(|part| named_child_nodes(part).find(|inner| inner.kind() == "identifier"))
+        {
+            self.bind_local(node, identifier(name, source), None);
+        }
+    }
+
+    // constraint: a local's scope is the rest of the block that declares it, a parameter's its function, lambda or
+    // catch block, and a loop variable's its loop, Kotlin specification scoping.md
+    /// Binds the local `name` that `node` declares, to the end of its scope.
+    pub(super) fn bind_local(&mut self, node: Node<'_>, name: String, ty: Option<String>) {
+        let mut scope = Some(node);
+        while let Some(at) = scope
+            && !matches!(
+                at.kind(),
+                "block"
+                    | "lambda_literal"
+                    | "catch_block"
+                    | "for_statement"
+                    | "function_declaration"
+                    | "secondary_constructor"
+                    | "anonymous_function"
+                    | "getter"
+                    | "setter"
+                    | "when_entry"
+            )
+        {
+            scope = at.parent();
+        }
+        let end = scope.map_or(usize::MAX, |scope| scope.end_byte());
+        let outer = self.locals.insert(name.clone(), ty);
+        self.scopes.push((end, name, outer));
+    }
+
+    // constraint: the graph counts the object of a call with a receiver among its arguments, and a function's
+    // parameters without it
+    fn push_call(&mut self, mut call: CallRef, spelled: Option<Spelled>) {
+        if spelled.is_some() {
+            call.arguments = call.arguments.saturating_add(1);
+        }
+        match spelled {
+            None => {}
+            Some(Spelled::This) => call.receiver = Some("this".to_owned()),
+            Some(Spelled::Super) => call.receiver = Some("super".to_owned()),
+            Some(spelled) => {
+                call.receiver = Some(String::new());
+                self.defer(self.raw.calls.len(), false, spelled);
+            }
+        }
+        self.raw.calls.push(call);
+    }
+
+    fn push_use(&mut self, mut site: UseRef, access: Access, spelled: Option<Spelled>) {
+        site.access = access;
+        if let Some(spelled) = spelled {
+            self.defer(self.raw.uses.len(), true, spelled);
+        }
+        self.raw.uses.push(site);
+    }
+
+    /// Leaves the call or the use at `at` for the walk to name its receiver once it has seen the whole file, with the
+    /// types around its site where a property of theirs spells it.
+    pub(super) fn defer(&mut self, at: usize, is_use: bool, spelled: Spelled) {
+        let owners = match spelled {
+            Spelled::Field(_) | Spelled::SuperField(_) | Spelled::Named(_) => self.owners(),
+            _ => Vec::new(),
+        };
+        self.pending.push((at, is_use, owners, spelled));
+    }
+}
+
+/// The identifier a member access names last, `save` in `user?.save`.
+fn last_identifier(node: Node<'_>) -> Option<Node<'_>> {
+    named_child_nodes(node)
+        .last()
+        .filter(|member| member.kind() == "identifier")
+}
+
+/// Whether the type `node` writes names a type the extraction records as a use: not the part of a qualified type
+/// another type node holds.
+fn names_a_type(node: Node<'_>) -> bool {
+    node.parent()
+        .is_some_and(|parent| parent.kind() != "user_type")
+}
+
+/// Whether the last name of `written` is a constant of the type the name before it names, `Config.DEFAULT`.
+fn names_a_constant_of_a_type(written: &str) -> bool {
+    let mut names = written.rsplit('.');
+    names.next().is_some_and(names_a_constant) && names.next().is_some_and(starts_upper)
+}
+
+/// How many arguments the call `node` passes: its value arguments and a trailing lambda.
+fn argument_count(node: Node<'_>) -> u8 {
+    let count = named_child_nodes(node)
+        .map(|part| match part.kind() {
+            "value_arguments" => named_child_nodes(part)
+                .filter(|argument| argument.kind() == "value_argument")
+                .count(),
+            "annotated_lambda" => 1,
+            _ => 0,
+        })
+        .sum::<usize>();
+    u8::try_from(count).unwrap_or(u8::MAX)
+}
+
+/// How the expression `node` touches what it names: written by an assignment, read and written by a compound one or
+/// an increment, else read.
+fn access_of(node: Node<'_>) -> Access {
+    let Some(parent) = node.parent() else {
+        return Access::Read;
+    };
+    match parent.kind() {
+        "assignment" if parent.child_by_field_name("left") == Some(node) => match parent
+            .child_by_field_name("operator")
+            .map(|operator| operator.kind())
+        {
+            Some("=") => Access::Write,
+            _ => Access::Update,
+        },
+        "unary_expression"
+            if child_nodes(parent).any(|part| matches!(part.kind(), "++" | "--")) =>
+        {
+            Access::Update
+        }
+        _ => Access::Read,
+    }
+}
+
+/// Whether the identifier `node` is a name its parent declares, a label, a member name, a named argument's name or
+/// the callee of a call, rather than an expression that reads a value.
+// constraint: the grammar reads a call that passes one type argument and one value argument or a lambda,
+// `f<T>(x)`, as the comparisons `(f < T) > (x)`, while the compiler takes a `<` after a callee that closes into a
+// type argument list as one, KotlinExpressionParsing.java:400-421 and KotlinParsing.java:2485-2520
+/// The callee and the type argument of the call `node` spells, where the grammar reads it as two comparisons.
+fn generic_call(node: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
+    let compares = |node: Node<'_>, by: &str| {
+        node.child_by_field_name("operator")
+            .is_some_and(|operator| operator.kind() == by)
+    };
+    let opened = node.child_by_field_name("left")?;
+    let argument = node.child_by_field_name("right")?;
+    let callee = opened.child_by_field_name("left")?;
+    let type_argument = opened.child_by_field_name("right")?;
+    let spelled = |part: Node<'_>| matches!(part.kind(), "identifier" | "navigation_expression");
+    (compares(node, ">")
+        && compares(opened, "<")
+        && matches!(
+            argument.kind(),
+            "parenthesized_expression" | "lambda_literal"
+        )
+        && spelled(callee)
+        && spelled(type_argument))
+    .then_some((callee, type_argument))
+}
+
+/// Whether `node`, a part of the comparison `parent`, is the callee or the type argument of a call the grammar reads
+/// as two comparisons.
+fn spells_a_generic_call(node: Node<'_>, parent: Node<'_>) -> bool {
+    parent
+        .parent()
+        .and_then(generic_call)
+        .is_some_and(|(callee, type_argument)| callee == node || type_argument == node)
+}
+
+fn declares(node: Node<'_>, parent: Node<'_>) -> bool {
+    if parent.child_by_field_name("name") == Some(node) {
+        return true;
+    }
+    match parent.kind() {
+        "navigation_expression" => parent.named_child(0) != Some(node),
+        "call_expression" => parent.named_child(0) == Some(node),
+        "infix_expression" => parent.named_child(1) == Some(node),
+        "binary_expression" => spells_a_generic_call(node, parent),
+        "value_argument" => node.next_sibling().is_some_and(|next| next.kind() == "="),
+        "variable_declaration"
+        | "parameter"
+        | "class_parameter"
+        | "enum_entry"
+        | "type_alias"
+        | "user_type"
+        | "label"
+        | "import"
+        | "package_header"
+        | "qualified_identifier"
+        | "callable_reference"
+        | "type_parameter"
+        | "type_constraint"
+        | "this_expression"
+        | "super_expression"
+        | "catch_block"
+        | "setter"
+        | "labeled_expression"
+        | "lambda_parameters" => true,
+        _ => false,
+    }
+}

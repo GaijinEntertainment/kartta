@@ -1,5 +1,5 @@
 //! Java and Kotlin for the kartta code graph: the classes, interfaces, objects, enums, records, annotation interfaces,
-//! functions, methods, properties and fields of their source, and the calls and uses between Java's.
+//! functions, methods, properties and fields of their source, and the calls and uses between them.
 //!
 //! [`Java`] implements [`Language`] over the `tree-sitter-java` grammar, and claims every file whose extension is
 //! `java`, in any case. [`Kotlin`] implements it over the `tree-sitter-kotlin-ng` grammar, and claims every file
@@ -65,6 +65,13 @@
 //! type named in a declaration, a cast, an `instanceof`, a class literal or an annotation, are uses. A use binds by its
 //! simple name, so a type written from its package, `okhttp3.Call`, is one only where the file's package holds it or a
 //! single-type import names it.
+//!
+//! A Kotlin call reads as a Java one, with what Kotlin writes in place of Java's forms: a call of a name in upper
+//! case, `User()`, constructs the class of that name, as Kotlin writes no `new`; a supertype written with arguments,
+//! `: Base(name)`, calls a constructor of the base class; and an infix call, `owner to user`, calls its function on
+//! its left side. A call that passes one type argument, `check<User>(owner)`, is a call though the grammar reads it as
+//! two comparisons. A call of a local function, and a read of a local, a parameter or a lambda's `it`, record nothing;
+//! a property read or written and a type named are uses, as a Java field and type are.
 //!
 //! # Fingerprint
 //!

@@ -6,7 +6,9 @@
               helpers of an integration test crate are neither; a failed lookup is the assertion"
 )]
 
-use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
+use kartta_lang::{
+    Access, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol, SymbolKind,
+};
 use kartta_lang_jvm::{Java, Kotlin};
 
 const SAMPLE: &str = r#"package fx.app
@@ -277,6 +279,133 @@ fn kotlin_claims_its_sources_and_scripts_in_any_case_and_joins_java_s_family() {
     assert!(!kotlin.claims("src/A.ktm"));
     assert_eq!((kotlin.name(), kotlin.family()), ("kotlin", "jvm"));
     assert!(kotlin.fingerprint().starts_with(b"kartta-lang-jvm "));
+}
+
+const CALLS: &str = r#"package fx.app
+
+import fx.model.User
+import fx.util.Strings
+import fx.util.Strings.join
+
+class App(private val owner: User) : Base(1) {
+    var count = 0
+
+    constructor(name: String) : this(User())
+
+    fun run(user: User) {
+        user.save()
+        owner.save()
+        Strings.trim("a")
+        join("a", "b")
+        helper()
+        this.count = 1
+        count += 1
+        val made = User()
+        made.save()
+        val pair = owner to user
+        listOf(1).forEach { println(it) }
+        fun local() {}
+        local()
+    }
+}
+
+fun helper() {}
+"#;
+
+#[test]
+fn a_receiver_names_its_type_from_the_root_and_an_upper_case_call_constructs_its_class() {
+    let raw = extract(CALLS);
+    let calls: Vec<(&str, Option<&str>, u32, u8)> = raw
+        .calls
+        .iter()
+        .map(|call| {
+            (
+                call.callee.as_str(),
+                call.receiver.as_deref(),
+                call.line,
+                call.arguments,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Base", Some("super"), 7, 1),
+            ("App", Some("this"), 10, 1),
+            ("User", None, 10, 0),
+            ("save", Some(".fx.model.User"), 13, 1),
+            ("save", Some(".fx.model.User"), 14, 1),
+            ("trim", Some(".fx.util.Strings"), 15, 2),
+            ("join", Some(".fx.util.Strings"), 16, 3),
+            ("helper", None, 17, 0),
+            ("User", None, 20, 0),
+            ("save", Some(".fx.model.User"), 21, 1),
+            ("to", Some(".fx.model.User"), 22, 2),
+            ("forEach", Some(""), 23, 2),
+            ("listOf", None, 23, 1),
+            ("println", None, 23, 1),
+        ]
+    );
+    let constructions: Vec<(&str, u32)> = raw
+        .calls
+        .iter()
+        .filter(|call| !call.calls_a_method)
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        constructions,
+        [("Base", 7), ("App", 10), ("User", 10), ("User", 20)]
+    );
+}
+
+#[test]
+fn properties_and_types_a_body_names_are_uses_and_its_locals_are_not() {
+    let raw = extract(CALLS);
+    let uses: Vec<(&str, &Receiver, Access, u32)> = raw
+        .uses
+        .iter()
+        .filter(|site| site.line >= 12)
+        .map(|site| (site.name.as_str(), &site.receiver, site.access, site.line))
+        .collect();
+
+    assert_eq!(
+        uses,
+        [
+            ("User", &Receiver::Bare, Access::Type, 12),
+            ("owner", &Receiver::Bare, Access::Read, 14),
+            ("Strings", &Receiver::Bare, Access::Read, 15),
+            ("count", &Receiver::Own, Access::Write, 18),
+            ("count", &Receiver::Bare, Access::Update, 19),
+            ("owner", &Receiver::Bare, Access::Read, 22),
+        ]
+    );
+}
+
+#[test]
+fn a_call_with_one_type_argument_the_grammar_reads_as_comparisons_is_a_call() {
+    let raw = extract(concat!(
+        "package fx\n\nfun f(x: Any) {\n",
+        "    check<Int>(x)\n",
+        "    check<Int>(x, x)\n",
+        "    select<Unit> { }\n",
+        "    if (x < 1 && x > (2)) {}\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, u32, u8)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.line, call.arguments))
+        .collect();
+    let types: Vec<(&str, u32)> = raw
+        .uses
+        .iter()
+        .filter(|site| site.access == Access::Type)
+        .map(|site| (site.name.as_str(), site.line))
+        .collect();
+
+    assert_eq!(calls, [("check", 4, 1), ("check", 5, 2), ("select", 6, 1)]);
+    assert_eq!(types, [("Any", 3), ("Int", 4), ("Int", 5), ("Unit", 6)]);
 }
 
 fn resolve(language: &dyn Language, source: &str, path: &str, files: &[&str]) -> Extraction {
