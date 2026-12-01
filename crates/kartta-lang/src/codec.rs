@@ -12,13 +12,15 @@ const COUNTS_ARGUMENTS: u8 = 1 << 5;
 const QUALIFIED_AS_NAME: u8 = 1 << 6;
 const EXPORTED: u8 = 1 << 7;
 
-// constraint: a call's marks byte is the one an optional text writes for its receiver, with the apart and method marks
-// beside it, so a call that carries neither is written as before the marks; a call with no count spends no byte on it
+// constraint: a call's marks byte is the one an optional text writes for its receiver, with the apart, method, value
+// and message marks beside it, so a call that carries none is written as before the marks; a call with no count spends
+// no byte on it
 const CALL_RECEIVER: u8 = 1;
 const BINDS_APART: u8 = 1 << 1;
 const CALLS_A_METHOD: u8 = 1 << 2;
 const CALL_ARGUMENTS: u8 = 1 << 3;
 const CALLS_A_VALUE: u8 = 1 << 4;
+const SENDS_A_MESSAGE: u8 = 1 << 5;
 
 const FORM: u8 = 0b11;
 const BARE: u8 = 0;
@@ -218,6 +220,7 @@ impl Writer<'_> {
         let marks = mark(call.binds_apart, BINDS_APART)
             | mark(call.calls_a_method, CALLS_A_METHOD)
             | mark(call.calls_a_value, CALLS_A_VALUE)
+            | mark(call.sends_a_message, SENDS_A_MESSAGE)
             | mark(call.arguments != 0, CALL_ARGUMENTS);
         match call.receiver.as_deref() {
             Some(receiver) => {
@@ -396,7 +399,13 @@ impl<'a> Reader<'a> {
         let site_of = self.id()?;
         let callee = self.text()?;
         let marks = self.byte()?;
-        if marks & !(BINDS_APART | CALLS_A_METHOD | CALLS_A_VALUE | CALL_ARGUMENTS | CALL_RECEIVER)
+        if marks
+            & !(BINDS_APART
+                | CALLS_A_METHOD
+                | CALLS_A_VALUE
+                | SENDS_A_MESSAGE
+                | CALL_ARGUMENTS
+                | CALL_RECEIVER)
             != 0
         {
             return Err(Malformed);
@@ -420,6 +429,7 @@ impl<'a> Reader<'a> {
             binds_apart: marks & BINDS_APART != 0,
             calls_a_method: marks & CALLS_A_METHOD != 0,
             calls_a_value: marks & CALLS_A_VALUE != 0,
+            sends_a_message: marks & SENDS_A_MESSAGE != 0,
             arguments,
         })
     }
@@ -549,7 +559,7 @@ mod tests {
     fn every_call_mark() -> Vec<CallRef> {
         let call = |(site_of, callee, receiver): (SymbolId, &str, Option<&str>),
                     line,
-                    (apart, method, value, arguments)| CallRef {
+                    (apart, method, value, send, arguments)| CallRef {
             site_of,
             callee: callee.to_owned(),
             receiver: receiver.map(str::to_owned),
@@ -557,16 +567,34 @@ mod tests {
             binds_apart: apart,
             calls_a_method: method,
             calls_a_value: value,
+            sends_a_message: send,
             arguments,
         };
         vec![
-            call((SymbolId(0), "read", Some("")), 4, (false, true, false, 0)),
-            call((FILE_SCOPE, "init", None), 300_000, (false, false, true, 3)),
-            call((SymbolId(0), "ready", None), 6, (true, false, false, 0)),
+            call(
+                (SymbolId(0), "read", Some("")),
+                4,
+                (false, true, false, false, 0),
+            ),
+            call(
+                (FILE_SCOPE, "init", None),
+                300_000,
+                (false, false, true, false, 3),
+            ),
+            call(
+                (SymbolId(0), "ready", None),
+                6,
+                (true, false, false, false, 0),
+            ),
             call(
                 (SymbolId(0), "expand", Some("Parser")),
                 6,
-                (true, false, false, u8::MAX),
+                (true, false, false, false, u8::MAX),
+            ),
+            call(
+                (SymbolId(0), "draw", Some("Widget")),
+                8,
+                (false, true, false, true, 1),
             ),
         ]
     }
@@ -627,6 +655,7 @@ mod tests {
                 binds_apart: false,
                 calls_a_method: false,
                 calls_a_value: false,
+                sends_a_message: false,
                 arguments: 0,
             };
             let (mut written, mut expected) = (Vec::new(), Vec::new());

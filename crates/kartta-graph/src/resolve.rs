@@ -53,6 +53,7 @@ pub(crate) struct Call {
     pub(crate) binds_apart: bool,
     pub(crate) calls_a_method: bool,
     pub(crate) calls_a_value: bool,
+    pub(crate) sends_a_message: bool,
     pub(crate) arguments: u8,
     pub(crate) local: Option<SymbolAt>,
     pub(crate) line: u32,
@@ -72,6 +73,7 @@ impl Call {
             binds_apart: false,
             calls_a_method: false,
             calls_a_value: false,
+            sends_a_message: false,
             arguments: 0,
             local: None,
             line: 0,
@@ -214,6 +216,7 @@ impl<'g> Cascade<'g> {
                     binds_apart: call.binds_apart(),
                     calls_a_method: call.calls_a_method(),
                     calls_a_value: call.calls_a_value(),
+                    sends_a_message: call.sends_a_message(),
                     arguments: call.arguments(),
                     local: None,
                     line: call.line(),
@@ -232,6 +235,7 @@ impl<'g> Cascade<'g> {
                     binds_apart: false,
                     calls_a_method: false,
                     calls_a_value: false,
+                    sends_a_message: false,
                     arguments: 0,
                     local: Some(SymbolAt::new(site.file, call.local)),
                     line: call.line,
@@ -793,6 +797,7 @@ impl<'g> Cascade<'g> {
             } else if matches!(constant, ConstantValue::Untold)
                 || self.writes_on_a_value(call)
                 || self.own_member_on_a_field(call, at)
+                || (confidence == confidence::SAME_FILE && self.sends_to_another_class(call, at))
             {
                 Ok((at, confidence::FIRST_PARTY))
             } else {

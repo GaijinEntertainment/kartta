@@ -198,6 +198,11 @@ impl Extraction {
 /// this module except [`FoldedDeclaration`] is, so it gains fields without breaking a language.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a mark of how the call is written, read on its own by the tiers that care, and a call \
+              carries any set of them"
+)]
 pub struct CallRef {
     /// The symbol whose body makes the call, or [`FILE_SCOPE`](crate::FILE_SCOPE) at file scope.
     pub site_of: SymbolId,
@@ -225,6 +230,11 @@ pub struct CallRef {
     /// [`LocalFunctions::CarriedByValues`](crate::LocalFunctions::CarriedByValues), such a call may reach a function a
     /// body declares, as a call through a receiver may. False for every other call.
     pub calls_a_value: bool,
+    /// Whether the call is a message send on a value, a receiver that is neither the caller's own object nor a class,
+    /// whose method the receiver's class alone answers for when it runs, as Objective-C's `[widget draw]`: where the
+    /// receiver does not spell the caller's own class, a member of that class the call binds by its name alone is a
+    /// guess. False for every other call, a send on `self`, on `super` or on a class among them.
+    pub sends_a_message: bool,
     /// How many arguments the call passes at least, the object of a member call among them, where the language counts
     /// them, or `0`. A call binds no definition that takes fewer ([`Symbol::most_arguments`](crate::Symbol)), and a
     /// count past `0` binds none that requires more ([`Symbol::fewest_arguments`](crate::Symbol)), so such a count
@@ -236,8 +246,9 @@ pub struct CallRef {
 
 impl CallRef {
     /// A call of `callee` from `site_of` on `line`, with [`binds_apart`](Self::binds_apart),
-    /// [`calls_a_method`](Self::calls_a_method) and [`calls_a_value`](Self::calls_a_value) false and
-    /// [`arguments`](Self::arguments) 0. Set the fields that apply.
+    /// [`calls_a_method`](Self::calls_a_method), [`calls_a_value`](Self::calls_a_value) and
+    /// [`sends_a_message`](Self::sends_a_message) false and [`arguments`](Self::arguments) 0. Set the fields that
+    /// apply.
     #[inline]
     #[must_use]
     pub const fn new(
@@ -254,6 +265,7 @@ impl CallRef {
             binds_apart: false,
             calls_a_method: false,
             calls_a_value: false,
+            sends_a_message: false,
             arguments: 0,
         }
     }
@@ -621,6 +633,7 @@ pub struct FoldedDeclaration {
 ///     binds_apart: false,
 ///     calls_a_method: false,
 ///     calls_a_value: false,
+///     sends_a_message: false,
 ///     arguments: 0,
 /// };
 /// ```

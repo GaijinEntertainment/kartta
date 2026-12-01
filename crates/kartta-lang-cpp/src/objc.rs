@@ -64,10 +64,13 @@ struct Copy<'s> {
     out: Vec<u8>,
     at: usize,
     members: Members,
+    within: Option<String>,
+    supers: HashMap<String, String>,
     selectors: HashMap<String, String>,
     encodings: HashMap<String, String>,
     written: Option<HashSet<String>>,
     heads: Vec<Head>,
+    sent: HashMap<String, String>,
 }
 
 impl<'s> Copy<'s> {
@@ -77,10 +80,13 @@ impl<'s> Copy<'s> {
             out: Vec::with_capacity(source.len() + source.len() / 8),
             at: 0,
             members: Members::None,
+            within: None,
+            supers: HashMap::new(),
             selectors: HashMap::new(),
             encodings: HashMap::new(),
             written: None,
             heads: Vec::new(),
+            sent: HashMap::new(),
         }
     }
 
@@ -146,13 +152,22 @@ impl<'s> Copy<'s> {
             | "compatibility_alias_declaration"
             | "property_implementation"
             | "visibility_specification" => self.replace(node, ""),
-            "message_expression"
-            | "selector_expression"
-            | "encode_expression"
-            | "available_expression"
-            | "block_literal"
-            | "array_literal"
-            | "dictionary_literal" => self.replace(node, "0"),
+            "message_expression" if !node.has_error() => self.send(node),
+            "block_literal" => self.block(node),
+            "array_literal" | "dictionary_literal" => self.collection(node),
+            "selector_expression" | "encode_expression" | "available_expression" => {
+                self.replace(node, "0");
+            }
+            "field_expression" if self.within.is_some() && is_self_property(node, self.source) => {
+                self.own_property(node);
+            }
+            "identifier" if self.within.is_some() && &self.source[node.byte_range()] == b"self" => {
+                self.replace(node, "this");
+            }
+            "typeof_specifier" if self.within.is_some() && is_typeof_self(node, self.source) => {
+                let class = self.within.as_ref().map(|class| format!("{class} *"));
+                self.replace(node, class.as_deref().unwrap_or_default());
+            }
             "block_pointer_declarator" | "abstract_block_pointer_declarator" => {
                 if let Some(caret) = node.child(0).filter(|caret| caret.kind() == "^") {
                     self.replace(caret, "*");
@@ -193,6 +208,9 @@ impl<'s> Copy<'s> {
                 .map(|superclass| text(superclass, self.source))
                 .into_iter()
                 .collect();
+            if let Some(superclass) = parents.first() {
+                self.supers.insert(name.clone(), superclass.clone());
+            }
             parents.extend(adopted(node, self.source));
             let head = if parents.is_empty() {
                 format!("class {name} {{public:")
@@ -225,6 +243,10 @@ impl<'s> Copy<'s> {
         };
         let body = head_end(node);
         self.replace_range(node.start_byte(), body, "");
+        if let Some(superclass) = node.child_by_field_name("superclass") {
+            self.supers
+                .insert(name.clone(), text(superclass, self.source));
+        }
         let outer = std::mem::replace(&mut self.members, Members::OutOfLine(name));
         self.walk_from(node, body);
         self.members = outer;
@@ -284,7 +306,146 @@ impl<'s> Copy<'s> {
             kind: None,
         });
         if let Some(body) = body {
+            let outer = std::mem::replace(&mut self.within, owner);
             self.walk(body);
+            self.within = outer;
+        }
+    }
+
+    /// A message send, written as the call of a member named by its selector on its receiver: `this` for `self` in a
+    /// method, the superclass the file names for `super`, through its scope, as a class whose name the receiver
+    /// spells, capitalized as a class's name is, and on any other receiver as on a value.
+    fn send(&mut self, node: Node<'_>) {
+        let Some(receiver) = node.child_by_field_name("receiver") else {
+            self.replace(node, "0");
+            return;
+        };
+        let mut selector = String::new();
+        let mut arguments = Vec::new();
+        for at in 0..node.child_count() {
+            let Some(child) = node.child(at) else {
+                continue;
+            };
+            match (node.field_name_for_child(at), child.kind()) {
+                (Some("method"), _) => selector.push_str(&text(child, self.source)),
+                (_, ":") => selector.push(':'),
+                (Some("receiver"), _) | (_, "comment") => {}
+                _ if child.is_named() => arguments.push(child),
+                _ => {}
+            }
+        }
+        let encoded = self.encode(&selector);
+        self.replace_range(node.start_byte(), receiver.start_byte(), "");
+        let (operator, on_a_value) = self.receiver(receiver);
+        let name = if on_a_value {
+            self.sent(&selector, &encoded)
+        } else {
+            encoded
+        };
+        self.emit(operator);
+        self.emit(&name);
+        self.emit("(");
+        for (at, argument) in arguments.into_iter().enumerate() {
+            self.skip_to(argument.start_byte());
+            if at > 0 {
+                self.emit(", ");
+            }
+            self.walk(argument);
+            self.copy_to(argument.end_byte());
+        }
+        self.emit(")");
+        self.skip_to(node.end_byte());
+    }
+
+    /// Writes a send's receiver, and answers the operator that takes the member after it and whether the receiver is
+    /// a value whose class the file does not spell there: neither `self`, `super` nor a class.
+    fn receiver(&mut self, receiver: Node<'_>) -> (&'static str, bool) {
+        if let Some((written, operator)) = named_class(receiver, self.source, self.within.is_some())
+        {
+            self.replace(receiver, written);
+            return (operator, false);
+        }
+        match receiver.kind() {
+            "identifier" => {
+                let name = text(receiver, self.source);
+                let (written, operator) = match name.as_str() {
+                    "self" if self.within.is_some() => ("this".to_owned(), "->"),
+                    "super" => self
+                        .within
+                        .as_ref()
+                        .and_then(|class| self.supers.get(class))
+                        .map_or_else(|| (name.clone(), "::"), |base| (base.clone(), "::")),
+                    _ if names_a_class(&name) => (name, "::"),
+                    _ => (name, "->"),
+                };
+                let on_a_value = operator == "->" && written != "this";
+                self.replace(receiver, &written);
+                (operator, on_a_value)
+            }
+            "field_expression"
+            | "call_expression"
+            | "message_expression"
+            | "subscript_expression"
+            | "parenthesized_expression" => {
+                self.walk(receiver);
+                self.copy_to(receiver.end_byte());
+                ("->", true)
+            }
+            _ => {
+                self.copy_to(receiver.start_byte());
+                self.emit("(");
+                self.walk(receiver);
+                self.copy_to(receiver.end_byte());
+                self.emit(")");
+                ("->", true)
+            }
+        }
+    }
+
+    /// A block literal, written as a lambda that captures by reference, so the calls and the reads of its body are
+    /// the enclosing function's.
+    fn block(&mut self, node: Node<'_>) {
+        let Some(body) = child_nodes(node).find(|child| child.kind() == "compound_statement")
+        else {
+            self.replace(node, "0");
+            return;
+        };
+        self.copy_to(node.start_byte());
+        self.emit("[&]");
+        match child_nodes(node).find(|child| child.kind() == "parameter_list") {
+            Some(parameters) => {
+                self.skip_to(parameters.start_byte());
+                self.walk(parameters);
+                self.copy_to(parameters.end_byte());
+            }
+            None => self.emit("()"),
+        }
+        self.skip_to(body.start_byte());
+        self.walk(body);
+    }
+
+    /// An array or a dictionary literal, written as a parenthesized list of its elements, keys and values alike.
+    fn collection(&mut self, node: Node<'_>) {
+        if node.named_child_count() == 0 {
+            self.replace(node, "0");
+            return;
+        }
+        for child in child_nodes(node) {
+            match child.kind() {
+                "@" => self.replace(child, ""),
+                "[" | "{" => self.replace(child, "("),
+                "]" | "}" => self.replace(child, ")"),
+                ":" => self.replace(child, ","),
+                "dictionary_pair" => self.collection(child),
+                _ => self.walk(child),
+            }
+        }
+    }
+
+    /// `self.title` in a method, a property of the method's class, written as the member it reads.
+    fn own_property(&mut self, node: Node<'_>) {
+        if let Some(field) = node.child_by_field_name("field") {
+            self.replace_range(node.start_byte(), field.start_byte(), "this->");
         }
     }
 
@@ -340,8 +501,34 @@ impl<'s> Copy<'s> {
         encoded
     }
 
-    /// Puts back the selectors, the signatures and the kinds the file writes into what the walk read from the copy.
+    /// The name the copy writes a send on a value under: `_0_` before the selector's `encoded` name, and as many
+    /// `_0_` more as set it apart from every other name of the copy and of the file, so that a call of that name is
+    /// the send and no C++ call beside it.
+    fn sent(&mut self, selector: &str, encoded: &str) -> String {
+        if let Some(sent) = self.sent.get(selector) {
+            return sent.clone();
+        }
+        let written = (self.written).get_or_insert_with(|| encoded_spellings(self.source));
+        let mut sent = format!("{ENCODED_COLON}{encoded}");
+        while self.selectors.contains_key(&sent) || written.contains(&sent) {
+            sent.push_str(ENCODED_COLON);
+        }
+        self.selectors.insert(sent.clone(), selector.to_owned());
+        self.sent.insert(selector.to_owned(), sent.clone());
+        sent
+    }
+
+    /// Puts back the sends, the selectors, the signatures and the kinds the file writes into what the walk read from
+    /// the copy.
     fn restore(&self, raw: &mut RawExtraction) {
+        if !self.sent.is_empty() {
+            for call in &mut raw.calls {
+                let name = call.callee.rsplit("::").next().unwrap_or_default();
+                call.sends_a_message = (self.selectors.get(name))
+                    .and_then(|selector| self.sent.get(selector))
+                    .is_some_and(|sent| sent == name);
+            }
+        }
         if !self.selectors.is_empty() {
             self.decode_names(raw);
         }
@@ -399,6 +586,67 @@ impl<'s> Copy<'s> {
         decoded.push_str(rest);
         *text = decoded;
     }
+}
+
+/// What a send's receiver that names a class is written as, with the operator after it: the class `[Widget alloc]`
+/// or `[Widget new]` makes an instance of, `Widget::`, whose receiver a class's name spells, and in a method, for
+/// `[self class]`, `self.class`, `[self alloc]` and `[self new]`, the method's own object, `this->`, as `self` is.
+fn named_class<'s>(
+    node: Node<'_>,
+    source: &'s [u8],
+    in_a_method: bool,
+) -> Option<(&'s str, &'static str)> {
+    let (receiver, method) = match node.kind() {
+        "message_expression" if node.named_child_count() == 2 && !node.has_error() => (
+            node.child_by_field_name("receiver")?,
+            node.child_by_field_name("method")?,
+        ),
+        "field_expression" => (
+            node.child_by_field_name("argument")?,
+            node.child_by_field_name("field")?,
+        ),
+        _ => return None,
+    };
+    if receiver.kind() != "identifier" {
+        return None;
+    }
+    let class = std::str::from_utf8(&source[receiver.byte_range()]).ok()?;
+    let method = &source[method.byte_range()];
+    if class == "self" {
+        let own = match node.kind() {
+            "field_expression" => method == b"class",
+            _ => matches!(method, b"class" | b"alloc" | b"new"),
+        };
+        return (in_a_method && own).then_some(("this", "->"));
+    }
+    (node.kind() == "message_expression"
+        && matches!(method, b"alloc" | b"new")
+        && names_a_class(class))
+    .then_some((class, "::"))
+}
+
+/// Whether a send's receiver written as `name` names a class: a capitalized name, after any leading `_` a private
+/// class takes, as `_ASPendingState`, where an instance variable's `_name` is in lower case.
+fn names_a_class(name: &str) -> bool {
+    name.trim_start_matches('_')
+        .starts_with(|ch: char| ch.is_ascii_uppercase())
+}
+
+/// Whether `node` is `typeof(self)` or a spelling of it, `__typeof__(self)`, which types a block's `weakSelf`.
+fn is_typeof_self(node: Node<'_>, source: &[u8]) -> bool {
+    let mut named = named_child_nodes(node);
+    named
+        .next()
+        .is_some_and(|only| only.kind() == "identifier" && &source[only.byte_range()] == b"self")
+        && named.next().is_none()
+}
+
+/// Whether `node` reads a property through `self`, `self.title`.
+fn is_self_property(node: Node<'_>, source: &[u8]) -> bool {
+    let argument = node.child_by_field_name("argument");
+    argument.is_some_and(|argument| {
+        argument.kind() == "identifier" && &source[argument.byte_range()] == b"self"
+    }) && child_nodes(node).any(|child| child.kind() == ".")
 }
 
 /// Moves `cursor` past the subtree it stands on to the next node in preorder, and answers whether it found one.
@@ -738,7 +986,9 @@ const ENCODED_COLON: &str = "_0_";
 
 #[cfg(test)]
 mod tests {
-    use kartta_lang::Symbol;
+    use std::assert_matches;
+
+    use kartta_lang::{Receiver, Symbol};
 
     use super::*;
 
@@ -916,6 +1166,161 @@ int objcTwice(int x) { return x * 2; }
                 ("c.h", crate::QUOTED_INCLUDE, 4)
             ]
         );
+    }
+
+    fn calls(raw: &RawExtraction) -> Vec<(String, Option<&str>, u32)> {
+        (raw.calls.iter())
+            .map(|call| {
+                let caller = raw.symbols.get(call.site_of.0 as usize);
+                (
+                    format!(
+                        "{} -> {}",
+                        caller.map_or("", |caller| caller.qualified_name.as_str()),
+                        call.callee
+                    ),
+                    call.receiver.as_deref(),
+                    call.line,
+                )
+            })
+            .collect()
+    }
+
+    const SENDS: &[u8] = b"@interface Widget : NSObject
+- (void)drawIn:(int)rect;
+@property (nonatomic) int title;
+@end
+
+@implementation Widget
+- (void)drawIn:(int)rect {
+  [self drawIn:rect];
+  [super drawIn:helper(rect)];
+  [Widget make];
+  [[Widget alloc] initWithFrame:rect
+                          style:1];
+  Widget *other = nil;
+  [other drawIn:self.title];
+  dispatch_async(queue, ^{ [self finish]; });
+  NSArray *items = @[@(count()), @{@\"key\": value()}];
+}
+@end
+
+void draw(Widget *widget) {
+  [widget drawIn:3];
+}
+
+@implementation Gadget
+- (void)draw {
+  [super draw];
+}
+@end
+";
+
+    #[test]
+    fn a_message_send_calls_its_selector_on_the_class_its_receiver_names() {
+        let raw = extract(SENDS);
+
+        assert_eq!(
+            calls(&raw),
+            [
+                ("Widget::drawIn: -> drawIn:".to_owned(), Some("Widget"), 8),
+                ("Widget::drawIn: -> NSObject::drawIn:".to_owned(), None, 9),
+                ("Widget::drawIn: -> helper".to_owned(), None, 9),
+                ("Widget::drawIn: -> Widget::make".to_owned(), None, 10),
+                (
+                    "Widget::drawIn: -> Widget::initWithFrame:style:".to_owned(),
+                    None,
+                    11
+                ),
+                ("Widget::drawIn: -> drawIn:".to_owned(), Some("Widget"), 14),
+                ("Widget::drawIn: -> dispatch_async".to_owned(), None, 15),
+                ("Widget::drawIn: -> finish".to_owned(), Some("Widget"), 15),
+                ("Widget::drawIn: -> count".to_owned(), None, 16),
+                ("Widget::drawIn: -> value".to_owned(), None, 16),
+                ("draw -> drawIn:".to_owned(), Some("Widget"), 21),
+                ("Gadget::draw -> super::draw".to_owned(), None, 26),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_send_on_a_value_is_marked_and_one_on_self_super_or_a_class_is_not() {
+        let raw = extract(SENDS);
+
+        let sends: Vec<(&str, bool)> = (raw.calls.iter())
+            .map(|call| (call.callee.as_str(), call.sends_a_message))
+            .collect();
+        assert_eq!(
+            sends,
+            [
+                ("drawIn:", false),
+                ("NSObject::drawIn:", false),
+                ("helper", false),
+                ("Widget::make", false),
+                ("Widget::initWithFrame:style:", false),
+                ("drawIn:", true),
+                ("dispatch_async", false),
+                ("finish", false),
+                ("count", false),
+                ("value", false),
+                ("drawIn:", true),
+                ("super::draw", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_call_of_cpp_beside_a_send_of_its_name_is_no_send() {
+        let raw = extract(
+            b"@implementation Widget\n- (void)draw {\n  [value foo]; foo(); other->foo();\n}\n@end\n",
+        );
+
+        let sends: Vec<(&str, Option<&str>, bool)> = (raw.calls.iter())
+            .map(|call| {
+                (
+                    call.callee.as_str(),
+                    call.receiver.as_deref(),
+                    call.sends_a_message,
+                )
+            })
+            .collect();
+        assert_eq!(
+            sends,
+            [
+                ("foo", Some("->value"), true),
+                ("foo", None, false),
+                ("foo", Some("->other"), false)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_class_self_gives_reads_as_self() {
+        let raw = extract(
+            b"@implementation Widget\n+ (id)make {\n  [[self class] reset];\n  [self.class reset];\n\
+              __weak __typeof__(self) weakSelf = self;\n  [weakSelf reset];\n  [[_Gadget alloc] init];\n\
+              return [[self alloc] init];\n}\n@end\n",
+        );
+
+        assert_eq!(
+            calls(&raw),
+            [
+                ("Widget::make -> reset".to_owned(), Some("Widget"), 3),
+                ("Widget::make -> reset".to_owned(), Some("Widget"), 4),
+                ("Widget::make -> reset".to_owned(), Some("Widget"), 6),
+                ("Widget::make -> _Gadget::init".to_owned(), None, 7),
+                ("Widget::make -> init".to_owned(), Some("Widget"), 8),
+            ]
+        );
+        let sends: Vec<bool> = raw.calls.iter().map(|call| call.sends_a_message).collect();
+        assert_eq!(sends, [false, false, true, false, false]);
+    }
+
+    #[test]
+    fn a_property_read_through_self_is_a_use_of_the_method_s_class() {
+        let raw = extract(SENDS);
+
+        let title = raw.uses.iter().find(|used| used.name == "title");
+        assert_matches!(title, Some(used) if used.receiver == Receiver::Own && used.line == 14);
     }
 
     #[test]

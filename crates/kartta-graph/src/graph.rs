@@ -912,6 +912,9 @@ impl Graph {
                 if call.calls_a_value {
                     stored = stored.calling_a_value();
                 }
+                if call.sends_a_message {
+                    stored = stored.sending_a_message();
+                }
                 stored
             })
             .collect();

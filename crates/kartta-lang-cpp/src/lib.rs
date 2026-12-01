@@ -212,9 +212,18 @@
 //!   interface declares in the same file folds into its definition.
 //! - An `#import` includes the file it names as an `#include` does, resolved as the section above says, and a
 //!   module's `@import` names no file of the repository.
+//! - A message send is a call of its selector: `[self drawIn:r]` in a method calls it on the method's class, `[super
+//!   init]` on the superclass the file's `@interface` or `@implementation` names, and on no class where the file
+//!   names none, `[Widget make]` on the class whose name a capitalized receiver spells, through its scope,
+//!   `Widget::make`, and `[widget drawIn:r]` on the class a local or a parameter is declared a pointer to, as a C++
+//!   member call is. A send to what `[Widget alloc]` or `[Widget new]` makes, `[[Widget alloc] initWithFrame:r]`,
+//!   calls the selector on that class, and any other receiver, another send's result among them, names no class.
+//!   `self` in a method reads as `this` does, and `self.title` uses `title` of the method's class.
+//! - A block literal is a lambda that captures by reference, so its body's calls and reads are the enclosing
+//!   function's, and the elements of an `@[...]` or an `@{...}` literal are read in place.
 //! - A forward `@class` or `@protocol`, an `@import`, a `@synthesize` and a `@dynamic` yield nothing, and neither do a
-//!   message send, a block literal, a `@selector`, an `@encode`, an `@available` and a collection literal, which read
-//!   as a value.
+//!   `@selector`, an `@encode` and an `@available`, which read as a value; a send the Objective-C grammar reads only
+//!   with an error inside is left as written, for the C++ grammar to read what it can.
 //!
 //! An `.m` file whose text opens with a `%`, a MATLAB or Octave script and never Objective-C, yields nothing.
 //!

@@ -1832,6 +1832,20 @@ impl Cascade<'_> {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     }
 
+    /// Whether `call`, a message send, reaches `at`, a member of the caller's own owner, on a receiver that does not
+    /// spell that owner.
+    // constraint: the receiver's class alone answers a send, so where the graph holds no class of the receiver, the
+    // namesake the caller's own class holds is the likeliest of the name and no more: `[name length]` in a class with
+    // a `length` of its own most often asks a string
+    pub(crate) fn sends_to_another_class(&self, call: &Call, at: SymbolAt) -> bool {
+        call.sends_a_message && {
+            let owner = self.owner(at);
+            owner.is_some()
+                && owner == self.owner(call.caller_at())
+                && !self.receiver_spells_owner(call, at)
+        }
+    }
+
     /// What a call through one of [`kartta_lang::Conventions::base_receivers`] binds: the member of the name that the
     /// first base the caller's class declares holds, else the nearest class above that base, and nothing where the
     /// graph holds neither or a field hides the member. `None` for any other receiver, and for a caller in no class the
