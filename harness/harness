@@ -25,6 +25,13 @@ BASE = ("kartta.checkout", "paths.cache")
 
 # group: (summary, {action: (implementation, leading arguments, config keys, summary)})
 GROUPS = {
+    "setup": ("recreate what is not committed: the cache layout, public trees, compiler references, probe builds", {
+        "all": ("setup.py", ["all"], BASE, "every step below, in order"),
+        "cache": ("setup.py", ["cache"], BASE, "the cache directory layout"),
+        "trees": ("setup.py", ["trees"], BASE, "clone each public tree of the configuration at its pinned revision"),
+        "compilers": ("setup.py", ["compilers"], BASE, "clone the compiler and specification references at their pins"),
+        "probes": ("setup.py", ["probes"], BASE, "build every crate and Go probe into the cache"),
+    }),
     "config": ("read and check the configuration", {
         "check": ("harnesscfg.py", ["check"], (), "parse the configuration and list its trees"),
         "get": ("harnesscfg.py", ["get"], (), "print one value by its dotted key"),
