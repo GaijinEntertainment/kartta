@@ -3,7 +3,7 @@
 Every language the kartta code graph ships, as one set to build an engine with, or a selection of them by name.
 
 kartta's engine names no language of its own: `Engine::build` takes the languages to build with, each a value
-implementing `kartta_lang::Language`, and kartta's own seventeen live in fourteen language crates, `kartta-lang-jsts`
+implementing `kartta_lang::Language`, and kartta's own eighteen live in fifteen language crates, `kartta-lang-jsts`
 holding three and `kartta-lang-cpp` two. `all()` gives every one of them, and `select(names)` gives the ones a list
 names, for a consumer that takes the list from its own caller, so neither has to name those crates.
 
@@ -26,6 +26,7 @@ names, for a consumer that takes the list from its own caller, so neither has to
 | `puppet`     | `kartta-lang-puppet`  | `.pp`                                                                    |
 | `dshl`       | `kartta-lang-dshl`    | `.dshl`                                                                  |
 | `objc`       | `kartta-lang-cpp`     | `.m`, `.mm`                                                              |
+| `java`       | `kartta-lang-jvm`     | `.java`                                                                  |
 
 `NAMES` lists the names in this order, which is the order `all()` gives the languages in.
 
@@ -46,7 +47,7 @@ TypeScript, TSX and JavaScript are three languages of one family, `jsts`, and ea
 `typescript` without `tsx` builds the `.ts`, `.mts` and `.cts` files into the family's graph and leaves the `.tsx` files
 out of every graph: the index still holds them, but nothing they define is in a graph, so a call from a `.ts` file into
 a component of one binds to nothing and counts as unresolved. Naming any other part of the family leaves the rest out
-the same way.
+the same way. Java is the one language of the `jvm` family, so its graph is named `jvm`.
 
 Every language is a value without state, so the set and a selection allocate only the vector that holds them. Every
 grammar is compiled into a consumer of this crate whatever it selects; one that wants fewer grammars in its build

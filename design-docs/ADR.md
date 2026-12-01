@@ -168,7 +168,7 @@ lost, and what would reopen it.
 - [3.132 Walk from a field, a variable or a constant to its users](/design-docs/adr/3.132-data-symbol-reach.md)
 - [3.133 Count a blast's files from its callers and its file's includers apart](/design-docs/adr/3.133-blast-file-count.md)
 - [3.166 Break a Quirrel member call's tie by the tables its receiver reaches](/design-docs/adr/3.166-quirrel-member-call-ties.md)
-- [3.167 Bind nothing for a PHP call on a class outside the graph](/design-docs/adr/3.167-php-outside-class-calls.md)
+- [3.167 Bind nothing for a PHP or Java call on a class outside the graph](/design-docs/adr/3.167-php-outside-class-calls.md)
 - [3.168 Bind a call through the base receiver to the base class's member](/design-docs/adr/3.168-base-receiver-calls.md)
 - [3.171 Bind a call through the import, type, qualified name or owner it is written on](/design-docs/adr/3.171-receiver-call-binding.md)
 - [3.172 Bind a bare call through the scope that offers its name, then the nearest callable](/design-docs/adr/3.172-bare-call-binding.md)
@@ -294,6 +294,7 @@ lost, and what would reopen it.
 - [3.224 Keep the call that heads a C++ macro-headed body through a second parse](/design-docs/adr/3.224-cpp-spilled-macro-heads.md)
 - [3.226 Read a C++ keyword that a C file names as a name](/design-docs/adr/3.226-cpp-keywords-named-in-c.md)
 - [3.229 Read Objective-C through a C++ copy of each file](/design-docs/adr/3.229-objc-extraction.md)
+- [3.230 Extract Java as the first language of the jvm family](/design-docs/adr/3.230-java-extraction.md)
 
 ## crates/kartta-languages
 

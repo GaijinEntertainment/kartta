@@ -1,7 +1,7 @@
 # kartta-lang-jvm
 
 Java for the kartta code graph: the classes, interfaces, enums, records, annotation interfaces, methods and fields of
-Java source.
+Java source, and the calls and uses between them.
 
 `Java` implements the `kartta_lang::Language` contract over the `tree-sitter-java` grammar. It claims every file whose
 extension is `java`, in any case. Its family is `jvm`, the languages that compile to one namespace of classes on the
@@ -25,6 +25,25 @@ else, where the importing file's own directories do not follow its package, the 
 static import includes the file of the type it names, and an import of a package the Java files of the package's
 directory. An import that reaches no file of the repository is an import as written. A file under a `test` or
 `androidTest` directory, or whose class name starts with `Test` or ends in `Test`, `Tests` or `TestCase`, is test code.
+
+## Calls and uses
+
+A method invocation is a call of its method's name, a class instance creation, `new User()`, one of the class it
+names, and `super(...)` and `this(...)` one of a constructor of the base class and of the caller's own class. A
+call written on a type, `Strings.join(a)`, on a local, a parameter or a field the file declares with its type,
+`user.save()`, or a bare call of a name a single-static import takes from a type, `join(a)`, binds a member of
+that type or one it inherits, and one written on `this` or `super` a member of the caller's class or of its base.
+A call on a field a base class declares `public` or `protected` in another file binds through the type that field is
+declared as, except through `super` where the caller's class declares a field of that name, which hides the base's
+and leaves the call no class. A call on a type outside the repository binds nothing, and one on any other value, a
+call's result among them, binds only the one method of its name, as a guess where the caller shares that name, and
+none where several classes declare it. A name that single-static imports take from two types records no call, since
+the arguments' types pick the method.
+
+A field read or written by its bare name, through `this` or `super`, or on a value whose type the file names, and a
+type named in a declaration, a cast, an `instanceof`, a class literal or an annotation, are uses. A use binds by its
+simple name, so a type written from its package, `okhttp3.Call`, is one only where the file's package holds it or a
+single-type import names it.
 
 ## Fingerprint
 
