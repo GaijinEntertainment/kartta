@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use kartta_lang::{RawDirective, RawExtraction, Symbol, SymbolId, SymbolKind};
+use kartta_lang::{
+    CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolId, SymbolKind,
+    UseRef,
+};
 
 use crate::lex::{Lexer, Mode, Word};
 
@@ -96,6 +99,70 @@ impl Reader<'_> {
         }
     }
 
+    fn site(&self) -> SymbolId {
+        let rule = |frame: &Frame| {
+            if let Frame::Rule { id, .. } = frame {
+                Some(*id)
+            } else {
+                None
+            }
+        };
+        self.frames
+            .iter()
+            .rev()
+            .find_map(rule)
+            .unwrap_or(FILE_SCOPE)
+    }
+
+    // constraint: a word invokes the rule it spells, and one whose spelling holds an expansion invokes the rules the
+    // expansion names, which the extraction cannot spell (jam_src/Jam.html:370-374)
+    fn call(&mut self, word: Word) {
+        let callee = word.text(self.source);
+        if callee.contains("$(") {
+            let site = self.site();
+            self.expansions(callee.as_bytes(), word.line, site);
+            return;
+        }
+        let call = CallRef::new(self.site(), callee.into_owned(), None, word.line);
+        self.raw.calls.push(call);
+    }
+
+    fn reads(&mut self, word: Word) {
+        let text = word.text(self.source);
+        let site = self.site();
+        self.expansions(text.as_bytes(), word.line, site);
+    }
+
+    // constraint: `$(name)` reads the variable `name` up to a modifier or a subscript, and an expansion inside a
+    // name's spelling, `$(x$(y))`, reads only `y` (jam_src/expand.c:91-157); a rule's argument, `$(1)` to `$(9)`,
+    // `$(<)` and `$(>)`, and a name the scope declared local read no global
+    fn expansions(&mut self, text: &[u8], mut line: u32, site: SymbolId) {
+        let mut rest = text;
+        while let Some(at) = rest.iter().position(|&byte| byte == b'$' || byte == b'\n') {
+            let after = rest.get(at..).unwrap_or_default();
+            rest = after.get(1..).unwrap_or_default();
+            if after.first() == Some(&b'\n') {
+                line += 1;
+                continue;
+            }
+            let Some(spelled) = rest.strip_prefix(b"(") else {
+                continue;
+            };
+            let end = (spelled.iter())
+                .position(|byte| matches!(byte, b':' | b'[' | b')' | b'$' | b'\n'))
+                .unwrap_or(spelled.len());
+            let (name, past) = spelled.split_at(end);
+            if name.is_empty() || past.first() == Some(&b'$') || is_argument(name) {
+                continue;
+            }
+            let name = String::from_utf8_lossy(name);
+            if !self.locals.iter().any(|local| *local == name) {
+                let read = UseRef::new(site, name.into_owned(), Receiver::Bare, line);
+                self.raw.uses.push(read);
+            }
+        }
+    }
+
     fn in_rule(&self) -> bool {
         self.frames
             .iter()
@@ -174,14 +241,15 @@ impl Reader<'_> {
             return;
         };
         self.lexer.next();
-        self.lexer.skip_action_body();
+        let symbol = self.symbol(name, SymbolKind::Function, (keyword, open));
+        let id = self.raw.push_symbol(symbol);
+        let (body, line) = self.lexer.action_body();
+        self.expansions(body, line, id);
         let close = self
             .lexer
             .next()
             .map_or_else(|| self.lexer.line(), |word| word.line);
-        let mut symbol = self.symbol(name, SymbolKind::Function, (keyword, open));
-        symbol.end_line = close;
-        self.raw.push_symbol(symbol);
+        close_symbol(&mut self.raw, id, close);
     }
 
     fn symbol(&self, name: Word, kind: SymbolKind, (head, open): (Word, Word)) -> Symbol {
@@ -275,7 +343,8 @@ impl Reader<'_> {
                     self.bracket();
                     continue;
                 }
-                _ => {}
+                Some(_) => {}
+                None => self.reads(word),
             }
             self.lexer.next();
         }
@@ -304,18 +373,29 @@ impl Reader<'_> {
                 self.assignment(head);
             }
             Some(b"on") => {
+                if let Some(head) = head {
+                    self.reads(head);
+                }
                 self.lexer.next();
                 self.list();
                 self.lexer.next();
                 self.list();
             }
-            _ => self.lists(),
+            _ => {
+                if let Some(head) = head {
+                    self.call(head);
+                }
+                self.lists();
+            }
         }
     }
 
     // constraint: an assignment outside every rule's body sets a global, which the file's first such assignment of a
     // name defines; one in a body runs only with the rule, and a name the file declared `local` stays local
     fn assignment(&mut self, head: Option<Word>) {
+        if let Some(head) = head {
+            self.reads(head);
+        }
         self.list();
         let Some(name) = head.filter(|_| !self.in_rule()) else {
             return;
@@ -360,6 +440,7 @@ impl Reader<'_> {
                 Some(_) => return,
                 None => {
                     self.lexer.next();
+                    self.reads(word);
                 }
             }
         }
@@ -368,7 +449,15 @@ impl Reader<'_> {
     fn argument(&mut self) {
         match self.lexer.next() {
             Some(word) if word.is(self.source, Mode::Normal, b"[") => self.bracket(),
-            _ => {}
+            Some(word) => self.reads(word),
+            None => {}
+        }
+    }
+
+    fn bracket_word(&mut self, head: Head, word: Word) {
+        match head {
+            Head::Name | Head::NameOrReturn => self.call(word),
+            Head::OnTarget | Head::Arguments => self.reads(word),
         }
     }
 
@@ -398,7 +487,10 @@ impl Reader<'_> {
                 }
                 Some(b":") if matches!(head, Head::Arguments) => {}
                 Some(_) => return,
-                None => replace_last(&mut heads, Some(head.past_argument())),
+                None => {
+                    self.bracket_word(head, word);
+                    replace_last(&mut heads, Some(head.past_argument()));
+                }
             }
             self.lexer.next();
             if heads.is_empty() {
@@ -406,6 +498,10 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+const fn is_argument(name: &[u8]) -> bool {
+    matches!(name, [b'1'..=b'9' | b'<' | b'>'])
 }
 
 const fn replace_last(heads: &mut [Head], head: Option<Head>) {

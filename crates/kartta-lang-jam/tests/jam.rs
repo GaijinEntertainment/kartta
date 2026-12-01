@@ -1,6 +1,8 @@
 //! What a Jam build file extracts to.
 
-use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, SymbolKind};
+use kartta_lang::{
+    Extraction, FILE_SCOPE, Language, MemoryRepository, RawExtraction, SymbolId, SymbolKind,
+};
 use kartta_lang_jam::Jam;
 
 fn extract(source: &str) -> RawExtraction {
@@ -205,5 +207,79 @@ fn an_include_in_a_rule_or_a_branch_and_only_the_first_file_of_its_list_is_read(
             "jamfile"
         ),
         ["a.jam", "b.jam"]
+    );
+}
+
+fn calls(raw: &RawExtraction) -> Vec<(SymbolId, &str, u32)> {
+    raw.calls
+        .iter()
+        .map(|call| (call.site_of, call.callee.as_str(), call.line))
+        .collect()
+}
+
+fn reads(raw: &RawExtraction) -> Vec<(SymbolId, &str, u32)> {
+    raw.uses
+        .iter()
+        .map(|read| (read.site_of, read.name.as_str(), read.line))
+        .collect()
+}
+
+#[test]
+fn a_statement_and_a_bracket_invoke_the_rule_they_spell_from_the_rule_around_them() {
+    let raw = extract(concat!(
+        "rule Compile target : sources\n",
+        "{\n",
+        "  local objects = [ Objects $(sources) ] ;\n",
+        "  on $(target) Link $(target) : [ on $(target) Flags ] ;\n",
+        "  $(handler) $(target) ;\n",
+        "  Echo [ [ Pick ] ] ;\n",
+        "}\n",
+        "Compile app : main.cpp ;\n",
+    ));
+
+    assert_eq!(
+        calls(&raw),
+        [
+            (SymbolId(0), "Objects", 3),
+            (SymbolId(0), "Link", 4),
+            (SymbolId(0), "Flags", 4),
+            (SymbolId(0), "Echo", 6),
+            (SymbolId(0), "Pick", 6),
+            (FILE_SCOPE, "Compile", 8),
+        ],
+        "a rule a variable names is no call"
+    );
+}
+
+#[test]
+fn an_expansion_reads_a_global_and_no_argument_local_or_parameter() {
+    let raw = extract(concat!(
+        "Flags = -O2 ;\n",
+        "rule Build target : sources\n",
+        "{\n",
+        "  local out = $(OutDir)/$(target) ;\n",
+        "  for s in $(sources) { Echo $(s) $(Flags:J=,) $(<) $(1) ; }\n",
+        "  Echo $(Lib_$(Platform)) $(out[1]) ;\n",
+        "}\n",
+        "actions Link\n",
+        "{\n",
+        "  $(LINK) -o $(<) $(>)\n",
+        "  $(STRIP) $(<)\n",
+        "}\n",
+        "include $(Root)/rules.jam ;\n",
+        "$(Selected) on app = x ;\n",
+    ));
+
+    assert_eq!(
+        reads(&raw),
+        [
+            (SymbolId(1), "OutDir", 4),
+            (SymbolId(1), "Flags", 5),
+            (SymbolId(1), "Platform", 6),
+            (SymbolId(2), "LINK", 10),
+            (SymbolId(2), "STRIP", 11),
+            (FILE_SCOPE, "Root", 13),
+            (FILE_SCOPE, "Selected", 14),
+        ]
     );
 }

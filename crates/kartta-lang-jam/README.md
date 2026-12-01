@@ -12,6 +12,13 @@ assigns outside every rule's body, with `=`, `+=`, `?=` or `default =`, is a var
 assignment in the file. An assignment inside a rule's body, of a name the file declared `local`, on targets or of a
 computed name is none. Jam has no namespaces, so the qualified name of a symbol is its name.
 
+A statement that starts with a word no assignment follows invokes the rule it spells, and so does the first word inside
+brackets: each is a call from the rule around it, or from file scope. Every `$(name)` in an argument, a condition or an
+action's body reads the global `name`; a rule's arguments, its named parameters, a `local` and a `for` loop's variable
+are no globals. A call binds a rule of its own file, else of the files its includes reach, else the one rule of its
+name; a read binds the variable its file assigns, else that the files it includes assign, else, for a name few files
+assign, that the files those reach assign.
+
 ## Resolution
 
 An `include` names the first file of its list. A path that starts with expansions, as `$(TOP)/rules.jam` does, names
