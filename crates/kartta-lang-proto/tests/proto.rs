@@ -5,7 +5,9 @@
               without cfg(test), so a missing symbol fails the test by a panic"
 )]
 
-use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
+use kartta_lang::{
+    Access, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol, SymbolKind,
+};
 use kartta_lang_proto::Proto;
 
 const SAMPLE: &str = r#"// A sample.
@@ -326,4 +328,71 @@ fn an_import_two_files_end_with_equally_near_names_none() {
 
     assert_eq!(extraction.includes, []);
     assert_eq!(imports, ["common/c.proto"]);
+}
+
+#[test]
+fn a_type_a_definition_names_is_a_use_read_as_protoc_looks_the_name_up() {
+    let raw = extract(SAMPLE);
+    let uses: Vec<String> = raw
+        .uses
+        .iter()
+        .map(|used| {
+            assert_eq!(used.access, Access::Type);
+            let on = match &used.receiver {
+                Receiver::Bare => "-".to_owned(),
+                Receiver::Path(path) => path.clone(),
+                other => format!("{other:?}"),
+            };
+            let site = &raw.symbols[used.site_of.0 as usize].qualified_name;
+            format!("{site} {on} {} {}", used.name, used.line)
+        })
+        .collect();
+
+    assert_eq!(
+        uses,
+        [
+            "fx.v1.Token.at google.protobuf Timestamp 14",
+            "fx.v1.Token.inner Token Inner 15",
+            "fx.v1.Token.by_name Token Inner 16",
+            "fx.v1.Token.Inner.kind Inner Kind 19",
+            "fx.v1.Token.result Token Result 25",
+            "fx.v1.note - Token 39",
+            "fx.v1.Tokens.Get - Token 45",
+            "fx.v1.Tokens.Get - Token 45",
+            "fx.v1.Tokens.Watch - Token 46",
+            "fx.v1.Tokens.Watch - Token 46",
+        ]
+    );
+}
+
+#[test]
+fn a_name_is_read_from_the_innermost_scope_that_holds_its_first_part() {
+    let raw = extract(concat!(
+        "package a.b;\n",
+        "message Bar { message Baz {} }\n",
+        "message Foo {\n",
+        "  message Bar {}\n",
+        "  Bar inner = 1;\n",
+        "  optional .a.b.Bar outer = 2;\n",
+        "  b.Bar from_package = 3;\n",
+        "  c.Far other_package = 4;\n",
+        "  Missing elsewhere = 5;\n",
+        "}\n",
+    ));
+    let uses: Vec<(&str, &Receiver)> = raw
+        .uses
+        .iter()
+        .map(|used| (used.name.as_str(), &used.receiver))
+        .collect();
+
+    assert_eq!(
+        uses,
+        [
+            ("Bar", &Receiver::Path("Foo".to_owned())),
+            ("Bar", &Receiver::Bare),
+            ("Bar", &Receiver::Bare),
+            ("Far", &Receiver::Path("c".to_owned())),
+            ("Missing", &Receiver::Bare),
+        ]
+    );
 }

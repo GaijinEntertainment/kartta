@@ -106,3 +106,95 @@ fn a_file_is_imported_by_the_file_whose_import_ends_with_its_path() {
         ])]
     );
 }
+
+#[test]
+fn a_message_s_uses_are_the_rpc_that_takes_it_and_returns_it() {
+    let answers = answers(
+        &[("p.proto", P_PROTO)],
+        &[("find_references", json!({"name": "ProtoToken"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<references of="ProtoToken" total="1">"#,
+            concat!(
+                r#"<match lang="proto" of="ProtoToken" qn="fx.ProtoToken" loc="p.proto:5" kind="struct" total="1" "#,
+                r#"files="1" types="1">"#,
+            ),
+            r#"<file path="p.proto" total="1">"#,
+            r#"<ref name="Get" qn="fx.ProtoSvc.Get" lines="7" role="entry" site="type" at="7"/>"#,
+            "</file>",
+            "</match>",
+            "</references>",
+        ])]
+    );
+}
+
+const TYPES_PROTO: &str = "syntax = \"proto3\";\npackage fx.types;\n\
+                           message Token {\n  message Part { int32 n = 1; }\n  repeated Part parts = 1;\n}\n\
+                           enum Kind { KIND_UNSET = 0; }\n";
+
+const API_PROTO: &str = "syntax = \"proto3\";\npackage fx.api;\nimport \"fx/types.proto\";\n\
+                         message Request {\n  types.Token token = 1;\n  fx.types.Token.Part part = 2;\n\
+                         fx.types.Kind kind = 3;\n}\n";
+
+#[test]
+fn a_type_of_an_imported_file_is_used_where_another_file_names_it_however_qualified() {
+    let answers = answers(
+        &[
+            ("proto/fx/types.proto", TYPES_PROTO),
+            ("proto/fx/api.proto", API_PROTO),
+        ],
+        &[
+            ("find_references", json!({"name": "fx.types.Token"})),
+            ("find_references", json!({"name": "fx.types.Token.Part"})),
+            ("find_references", json!({"name": "fx.types.Kind"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<references of="fx.types.Token" total="1">"#,
+                concat!(
+                    r#"<match lang="proto" of="Token" qn="fx.types.Token" loc="proto/fx/types.proto:3-6" "#,
+                    r#"kind="struct" total="1" files="1" types="1">"#,
+                ),
+                r#"<file path="proto/fx/api.proto" total="1">"#,
+                r#"<ref name="token" qn="fx.api.Request.token" lines="5" role="consumer" site="type" at="5"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="fx.types.Token.Part" total="1">"#,
+                concat!(
+                    r#"<match lang="proto" of="Part" qn="fx.types.Token.Part" loc="proto/fx/types.proto:4" "#,
+                    r#"kind="struct" total="2" files="2" types="2">"#,
+                ),
+                r#"<file path="proto/fx/api.proto" total="1">"#,
+                r#"<ref name="part" qn="fx.api.Request.part" lines="6" role="consumer" site="type" at="6"/>"#,
+                "</file>",
+                r#"<file path="proto/fx/types.proto" total="1">"#,
+                r#"<ref name="parts" qn="fx.types.Token.parts" lines="5" role="consumer" site="type" at="5"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="fx.types.Kind" total="1">"#,
+                concat!(
+                    r#"<match lang="proto" of="Kind" qn="fx.types.Kind" loc="proto/fx/types.proto:7" kind="enum" "#,
+                    r#"total="1" files="1" types="1">"#,
+                ),
+                r#"<file path="proto/fx/api.proto" total="1">"#,
+                r#"<ref name="kind" qn="fx.api.Request.kind" lines="7" role="consumer" site="type" at="7"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+        ]
+    );
+}
