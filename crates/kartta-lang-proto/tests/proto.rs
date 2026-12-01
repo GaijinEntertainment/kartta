@@ -5,7 +5,7 @@
               without cfg(test), so a missing symbol fails the test by a panic"
 )]
 
-use kartta_lang::{Language, RawExtraction, Symbol, SymbolKind};
+use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
 use kartta_lang_proto::Proto;
 
 const SAMPLE: &str = r#"// A sample.
@@ -265,4 +265,65 @@ fn a_statement_the_reader_cannot_read_is_skipped_and_the_rest_extracted() {
         .collect();
 
     assert_eq!(names, ["A", "A.kept", "S", "S.R"]);
+}
+
+fn resolved(files: &[&str], importing: &str, source: &str) -> Extraction {
+    let repository = MemoryRepository::of_paths(files.iter().copied().chain([importing]));
+    let proto = Proto::new();
+    proto
+        .resolver(&repository)
+        .resolve(proto.extract(source.as_bytes()), importing, &repository)
+}
+
+#[test]
+fn an_import_names_the_file_whose_path_ends_with_it_and_of_several_the_nearest() {
+    let extraction = resolved(
+        &[
+            "api/proto/common/c.proto",
+            "web/proto/common/c.proto",
+            "third_party/fx/b.proto",
+            "fx/b.proto.bak",
+            "xfx/b.proto",
+        ],
+        "api/proto/client/a.proto",
+        concat!(
+            "import \"common/c.proto\";\n",
+            "import public \"fx/\" \"b.proto\";\n",
+            "import \"google/protobuf/empty.proto\";\n",
+        ),
+    );
+    let includes: Vec<&str> = extraction
+        .includes
+        .iter()
+        .map(|include| include.target.as_str())
+        .collect();
+    let imports: Vec<(&str, u32)> = extraction
+        .imports
+        .iter()
+        .map(|import| (import.module.as_str(), import.line))
+        .collect();
+
+    assert_eq!(
+        includes,
+        ["api/proto/common/c.proto", "third_party/fx/b.proto"]
+    );
+    assert_eq!(imports, [("google/protobuf/empty.proto", 3)]);
+}
+
+#[test]
+fn an_import_two_files_end_with_equally_near_names_none() {
+    let extraction = resolved(
+        &["a/common/c.proto", "b/common/c.proto"],
+        "x.proto",
+        "import \"common/c.proto\";\n",
+    );
+
+    let imports: Vec<&str> = extraction
+        .imports
+        .iter()
+        .map(|import| import.module.as_str())
+        .collect();
+
+    assert_eq!(extraction.includes, []);
+    assert_eq!(imports, ["common/c.proto"]);
 }
