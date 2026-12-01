@@ -13,6 +13,19 @@
 //! whose name is computed (`$(x) = v`) is no symbol. Jam has no namespaces, so a symbol's qualified name is its name,
 //! and every symbol is exported.
 //!
+//! A statement that starts with a word no assignment follows, `Main app : main.cpp ;`, invokes the rule it spells,
+//! and so does the first word inside brackets, `[ GLOB $(dir) : *.cpp ]`, past `on target` too: each is a call from
+//! the rule around it, or from file scope. A rule whose name holds an expansion, `$(rule) args ;`, is no call. Every
+//! expansion `$(name)` in an argument, a condition or an action's body reads the global `name`, from the rule or the
+//! actions around it; a rule's arguments, `$(1)` to `$(9)`, `$(<)` and `$(>)`, a rule's named parameters, a name a
+//! block declared `local` and a `for` loop's variable are no globals.
+//!
+//! Jam reads an included file into the input stream and infers no scope from it, so a rule a file defines is
+//! visible to every file read after it: a call binds a rule of its own file, else of the files its includes reach,
+//! else the one rule of its name wherever it is, as [`IncludeReach::Script`] says. A read binds the variable of its
+//! name its own file assigns, else that the files it includes assign, else, for a name few files assign, that the
+//! files those reach assign, as [`ValueUses::Included`] says.
+//!
 //! # Resolution
 //!
 //! An `include` names the first file of its list, and only that one. A path that starts with expansions, as
@@ -41,7 +54,10 @@
 //! ```
 
 use kartta_lang::path::{base, has_extension};
-use kartta_lang::{Conventions, DocComments, Language, RawExtraction, Repository, Resolver};
+use kartta_lang::{
+    Conventions, DocComments, IncludeReach, Language, RawExtraction, Repository, Resolver,
+    ValueUses,
+};
 
 use crate::resolve::Includes;
 
@@ -52,6 +68,8 @@ mod walk;
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
     conventions.values_are_call_targets = false;
+    conventions.include_reach = IncludeReach::Script;
+    conventions.value_uses = ValueUses::Included;
     conventions.includers = Some(
         "the Jam files whose include statement names this file first in its list, by a literal path beside the \
          including file or from the root, or by the literal tail after the expansions it starts with, as in \

@@ -148,23 +148,22 @@ impl<'s> Lexer<'s> {
     }
 
     // constraint: an action's body is the raw text up to the `}` that balances the `{` before it, which stays for the
-    // next word to read (jam_src/scan.c:221-264)
-    pub(crate) fn skip_action_body(&mut self) {
-        if let Some(word) = self.peeked.take() {
-            self.at = word.start;
-            self.line = word.line;
-        }
+    // next word to read (jam_src/scan.c:221-264); it starts right past that `{`, which the caller read with no word
+    // peeked past it
+    pub(crate) fn action_body(&mut self) -> (&'s [u8], u32) {
+        let (start, line) = (self.at, self.line);
         let mut depth = 1_usize;
         while let Some(&byte) = self.source.get(self.at) {
             match byte {
                 b'{' => depth += 1,
-                b'}' if depth == 1 => return,
+                b'}' if depth == 1 => break,
                 b'}' => depth -= 1,
                 b'\n' => self.line += 1,
                 _ => {}
             }
             self.at += 1;
         }
+        (self.source.get(start..self.at).unwrap_or_default(), line)
     }
 
     fn scan(&mut self) -> Option<Word> {
@@ -264,10 +263,11 @@ mod tests {
         let source = b"{\n  echo { $(<) }\n}\nnext";
         let mut lexer = Lexer::new(source);
         lexer.next();
-        lexer.skip_action_body();
+        let (body, line) = lexer.action_body();
         let close = lexer.next().unwrap();
         let next = lexer.next().unwrap();
 
+        assert_eq!((body, line), (&b"\n  echo { $(<) }\n"[..], 1));
         assert!(close.is(source, Mode::Normal, b"}"));
         assert_eq!((close.line, next.line), (3, 4));
     }

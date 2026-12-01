@@ -88,3 +88,101 @@ fn the_jamfile_that_includes_a_rules_file_is_its_importer() {
         ])]
     );
 }
+
+#[test]
+fn the_jamfile_that_invokes_a_rule_is_its_caller() {
+    let answers = answers(&[
+        ("find_callers", json!({"name": "BuildApp"})),
+        ("find_references", json!({"name": "Sources"})),
+    ]);
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="BuildApp" total="1">"#,
+                r#"<match lang="jam" of="BuildApp" loc="rules.jam:1-4" total="0" file_scope="1">"#,
+                r#"<file_scope path="Jamfile" confidence="likely"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<references of="Sources" total="1">"#,
+                r#"<match lang="jam" of="Sources" loc="Jamfile:4" kind="variable" total="0" file_scope="1">"#,
+                r#"<file_scope path="Jamfile"/>"#,
+                "</match>",
+                "</references>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_rule_that_invokes_another_is_its_caller_at_the_invocation() {
+    let tree = tree(&[(
+        "lib.jam",
+        "Prefix = lib ;\nrule Inner { }\nrule Outer\n{\n  Inner $(Prefix) ;\n}\n",
+    )]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+
+    assert_eq!(
+        [
+            client.answer("find_callers", &json!({"name": "Inner"})),
+            client.answer("find_references", &json!({"name": "Prefix"})),
+        ],
+        [
+            lines(&[
+                r#"<callers of="Inner" total="1">"#,
+                r#"<match lang="jam" of="Inner" loc="lib.jam:2" total="1" consumers="1">"#,
+                r#"<ref name="Outer" loc="lib.jam:3-6" role="consumer" hops="1" at="5"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<references of="Prefix" total="1">"#,
+                concat!(
+                    r#"<match lang="jam" of="Prefix" loc="lib.jam:1" kind="variable" total="1" files="1" "#,
+                    r#"reads="1">"#,
+                ),
+                r#"<file path="lib.jam" total="1">"#,
+                r#"<ref name="Outer" lines="3-6" role="consumer" site="read" at="5"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_rule_reads_the_variable_an_included_file_assigns() {
+    let tree = tree(&[
+        ("base.jam", "Opt = -O2 ;\n"),
+        (
+            "jamfile",
+            "include $(TOP)/base.jam ;\nrule Use\n{\n  Echo $(Opt) ;\n}\n",
+        ),
+    ]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+
+    assert_eq!(
+        client.answer("find_references", &json!({"name": "Opt"})),
+        lines(&[
+            r#"<references of="Opt" total="1">"#,
+            concat!(
+                r#"<match lang="jam" of="Opt" loc="base.jam:1" kind="variable" total="1" files="1" "#,
+                r#"reads="1">"#,
+            ),
+            r#"<file path="jamfile" total="1">"#,
+            concat!(
+                r#"<ref name="Use" lines="2-5" role="consumer" site="read" at="4" "#,
+                r#"confidence="likely"/>"#,
+            ),
+            "</file>",
+            "</match>",
+            "</references>",
+        ])
+    );
+}
