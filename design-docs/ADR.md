@@ -300,6 +300,7 @@ lost, and what would reopen it.
 - [3.226 Read a C++ keyword that a C file names as a name](/design-docs/adr/3.226-cpp-keywords-named-in-c.md)
 - [3.229 Read Objective-C through a C++ copy of each file](/design-docs/adr/3.229-objc-extraction.md)
 - [3.230 Extract Java as the first language of the jvm family](/design-docs/adr/3.230-java-extraction.md)
+- [3.232 Extract Protocol Buffers with a reader of its own, its imports bound by path suffix](/design-docs/adr/3.232-proto-extraction.md)
 - [3.233 Extract the script of a Vue single-file component into the jsts family](/design-docs/adr/3.233-vue-script-extraction.md)
 
 ## crates/kartta-languages

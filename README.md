@@ -21,13 +21,15 @@ beside path and content search.
 
 Languages plug in. A language is a crate that implements one trait: it reads a file's bytes and hands the graph the
 definitions, calls and imports it finds there. How it parses them is its own business. The languages kartta ships parse
-with tree-sitter grammars, and a language it does not ship is one more such crate, with any parser and whatever
-semantics its author brings ([`kartta-lang`](crates/kartta-lang/README.md)).
+with tree-sitter grammars, but Jam and Protocol Buffers with readers of their own, and a language it does not ship is
+one more such crate, with any parser and whatever semantics its author brings
+([`kartta-lang`](crates/kartta-lang/README.md)).
 
 kartta answers LLM agents first, through an MCP server, and serves Rust, Go, Node and C programs as a library.
 
 Its languages are Go, C and C++, Objective-C and Objective-C++, TypeScript, TSX, JavaScript, the script of a Vue
-component, Rust, Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, HLSL, Java, Kotlin, C# and Jam.
+component, Rust, Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, HLSL, Java, Kotlin, C#, Jam and
+Protocol Buffers.
 TypeScript, TSX, JavaScript and Vue share one graph, and so do C, C++, Objective-C and Objective-C++, DSHL and HLSL,
 and Java and Kotlin; every other language has its own, and no answer follows a call from one graph into another, such
 as a call through FFI.
@@ -203,8 +205,8 @@ may change the MCP server's tools, the C ABI and every crate's API. Each release
   [Bash](crates/kartta-lang-bash/README.md), [Puppet](crates/kartta-lang-puppet/README.md),
   [daslang](crates/kartta-lang-daslang/README.md), [Quirrel](crates/kartta-lang-quirrel/README.md),
   [BLK](crates/kartta-lang-blk/README.md), [DSHL and HLSL](crates/kartta-lang-dshl/README.md),
-  [Java and Kotlin](crates/kartta-lang-jvm/README.md), [C#](crates/kartta-lang-csharp/README.md) and
-  [Jam](crates/kartta-lang-jam/README.md).
+  [Java and Kotlin](crates/kartta-lang-jvm/README.md), [C#](crates/kartta-lang-csharp/README.md),
+  [Jam](crates/kartta-lang-jam/README.md) and [Protocol Buffers](crates/kartta-lang-proto/README.md).
 - The decisions in force: [design-docs/ADR.md](design-docs/ADR.md).
 - [Contributing](CONTRIBUTING.md), [releasing](RELEASING.md), [security](SECURITY.md), and the
   [MIT licence](LICENSE).
