@@ -1,4 +1,5 @@
-//! What an HLSL file gives the `dshl` family's graph: its definitions and the files that include it.
+//! What an HLSL file gives the `dshl` family's graph: its definitions, the files that include it, and the calls that
+//! bind across an include.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -7,7 +8,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Graph};
+use kartta::{BuildOptions, Engine, Graph, Limits, confidence};
 use tempfile::TempDir;
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -33,6 +34,15 @@ fn graph<'e>(engine: &'e Engine, path: &str) -> &'e Graph {
     let (family, graph) = engine.graph_of(path).expect("a language claims the file");
     assert_eq!(family, "dshl");
     graph
+}
+
+fn callers<'g>(graph: &'g Graph, name: &str) -> Vec<(&'g str, u8)> {
+    (graph.callers(name, Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect()
 }
 
 const COMMON: &str = "float hlslTwice(float x) { return x * 2.0; }\n";
@@ -67,4 +77,48 @@ fn the_file_beside_an_hlsl_includer_answers_it_over_a_nested_namesake() {
         .map(|dependent| dependent.file)
         .collect();
     assert_eq!(includers, ["user.hlsl"]);
+}
+
+#[test]
+fn a_call_binds_the_function_an_included_file_defines() {
+    let (_tree, engine) = build(&[("common.hlsli", COMMON), ("user.hlsl", USER)]);
+
+    assert_eq!(
+        callers(graph(&engine, "user.hlsl"), "hlslTwice"),
+        [("main_ps", confidence::INCLUDE)]
+    );
+}
+
+#[test]
+fn a_read_binds_the_global_an_included_file_declares() {
+    let (_tree, engine) = build(&[
+        ("common.hlsli", "float4 tint;\n"),
+        (
+            "user.hlsl",
+            "#include \"common.hlsli\"\nfloat4 main_ps() : SV_Target { return tint; }\n",
+        ),
+    ]);
+    let readers: Vec<(&str, u32)> = graph(&engine, "user.hlsl")
+        .references("tint", kartta::SiteQuery::new(usize::MAX))
+        .expect("the name is defined")
+        .sites
+        .iter()
+        .filter(|site| !site.call)
+        .map(|site| (site.site_of.qualified_name, site.line))
+        .collect();
+
+    assert_eq!(readers, [("main_ps", 2)]);
+}
+
+#[test]
+fn a_call_of_an_intrinsic_binds_no_namesake_a_file_declares() {
+    let (_tree, engine) = build(&[
+        ("emulation.hlsli", "float saturate(float x) { return x; }\n"),
+        (
+            "user.hlsl",
+            "float4 main_ps(float x : TEXCOORD0) : SV_Target { return float4(saturate(x), 0, 0, 1); }\n",
+        ),
+    ]);
+
+    assert_eq!(callers(graph(&engine, "user.hlsl"), "saturate"), []);
 }

@@ -1,7 +1,7 @@
 //! What an HLSL file extracts to from its bytes alone: the functions, structures, globals and constant buffers it
-//! declares and the files it includes.
+//! declares, the calls it makes, the names it reads and the files it includes.
 
-use kartta_lang::{Language, RawExtraction, SymbolKind};
+use kartta_lang::{FILE_SCOPE, Language, RawExtraction, SymbolKind};
 use kartta_lang_dshl::{Dshl, Hlsl};
 
 fn hlsl(source: &str) -> RawExtraction {
@@ -12,6 +12,30 @@ fn kinds(raw: &RawExtraction) -> Vec<(&str, SymbolKind, u32)> {
     raw.symbols
         .iter()
         .map(|symbol| (symbol.qualified_name.as_str(), symbol.kind, symbol.line))
+        .collect()
+}
+
+fn calls(raw: &RawExtraction) -> Vec<(Option<&str>, &str)> {
+    raw.calls
+        .iter()
+        .map(|call| {
+            let caller = (call.site_of != FILE_SCOPE)
+                .then(|| raw.symbols[call.site_of.0 as usize].name.as_str());
+            (caller, call.callee.as_str())
+        })
+        .collect()
+}
+
+fn uses(raw: &RawExtraction) -> Vec<(&str, &str)> {
+    raw.uses
+        .iter()
+        .filter(|usage| usage.site_of != FILE_SCOPE)
+        .map(|usage| {
+            (
+                raw.symbols[usage.site_of.0 as usize].name.as_str(),
+                usage.name.as_str(),
+            )
+        })
         .collect()
 }
 
@@ -80,6 +104,7 @@ fn a_constant_buffer_is_a_namespace_whose_members_stay_globals() {
         buffer.signature.as_deref(),
         Some("cbuffer PerFrame : register(b0)")
     );
+    assert_eq!(uses(&raw), [("shade", "tint"), ("shade", "time")]);
 }
 
 #[test]
@@ -92,4 +117,32 @@ fn an_include_is_a_directive_of_its_spelling() {
         .collect();
 
     assert_eq!(specs, [("common.hlsli", 1), ("lights/tiled.hlsli", 2)]);
+}
+
+#[test]
+fn a_call_of_a_function_is_recorded_and_a_call_hlsl_defines_is_not() {
+    let raw = hlsl(
+        "float3 tonemap(float3 c) { return c / (1 + c); }\n\
+         float4 main_ps(float2 tc) : SV_Target\n{\n\
+           float3 c = saturate(tonemap(float3(tc, 0)));\n\
+           [unroll] for (int i = 0; i < 2; ++i) c = lerp(c, tonemap(c), 0.5);\n\
+           return float4(mul(c, (float3x3)0), 1);\n}\n",
+    );
+
+    assert_eq!(
+        calls(&raw),
+        [(Some("main_ps"), "tonemap"), (Some("main_ps"), "tonemap")]
+    );
+}
+
+#[test]
+fn a_method_of_an_hlsl_object_is_recorded_only_on_a_value_of_a_type_the_file_names() {
+    let raw = hlsl(
+        "Texture2D<float4> frame_tex;\nSamplerState smp;\n\
+         struct Fetch { float4 Load(int i) { return 0; } };\n\
+         float4 main_ps(float2 tc, Fetch fetch) : SV_Target\n{\n\
+           return frame_tex.SampleLevel(smp, tc, 0) + fetch.Load(0);\n}\n",
+    );
+
+    assert_eq!(calls(&raw), [(Some("main_ps"), "Load")]);
 }
