@@ -3,10 +3,10 @@
 Every language the kartta code graph ships, as one set to build an engine with, or a selection of them by name.
 
 kartta's engine names no language of its own: `Engine::build` takes the languages to build with, each a value
-implementing `kartta_lang::Language`, and kartta's own nineteen live in fifteen language crates, `kartta-lang-jsts`
-holding three and `kartta-lang-cpp` and `kartta-lang-jvm` two each. `all()` gives every one of them, and `select(names)`
-gives the ones a list names, for a consumer that takes the list from its own caller, so neither has to name those
-crates.
+implementing `kartta_lang::Language`, and kartta's own twenty live in fifteen language crates, `kartta-lang-jsts`
+holding three and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives every one of them,
+and `select(names)` gives the ones a list names, for a consumer that takes the list from its own caller, so neither has
+to name those crates.
 
 | Name         | Crate                 | Files                                                                    |
 |--------------|-----------------------|--------------------------------------------------------------------------|
@@ -29,6 +29,7 @@ crates.
 | `objc`       | `kartta-lang-cpp`     | `.m`, `.mm`                                                              |
 | `java`       | `kartta-lang-jvm`     | `.java`                                                                  |
 | `kotlin`     | `kartta-lang-jvm`     | `.kt`, `.kts`                                                            |
+| `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`                                                        |
 
 `NAMES` lists the names in this order, which is the order `all()` gives the languages in.
 
