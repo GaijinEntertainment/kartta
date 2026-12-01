@@ -1,0 +1,37 @@
+# Private trees, the leak check and landing
+
+`harness leak` and `harness land`.
+
+## Private trees
+
+A configured tree with `private = true` is measured like any other and never named outside the machine. Its keys say
+which of its paths are published, if any (`config.example.toml` documents them), and `public_name` gives the name
+public text may use with a count; without one it is "a private tree". `setup` never fetches a private tree.
+
+## The leak check
+
+- `leak check <file>...` prints each line that names a private tree, and `leak check --git <repo> <range>` checks a
+  range's commit messages and the lines its diff adds; exit 1 on any hit. A line is a hit when it holds a word of
+  `leak.words` (case-insensitive whole words), a path or directory a private tree holds outside what it publishes, a
+  source file name longer than eight characters only its closed part holds, or, inside backticks, an identifier of six
+  or more characters with a capital letter that only a private tree declares (a Go top-level `func` or `type`, or a
+  TypeScript `export` declaration). A path that exists in a private tree on disk, outside what it publishes and its
+  third-party code, is a hit at check time.
+- The lexicon is built from the private trees into `leak.lexicon` (`<cache>/leak-lexicon.json`) on first use and again
+  whenever the committed tree of a private tree or a public source, or the configuration it reads, differs from the one
+  it was built with; `leak lexicon` builds it by hand, which an uncommitted change or a tree outside git needs. A name
+  the public sources define (the checkout's `crates` and `bindings`, plus `leak.public_sources`) is public; a test
+  fixture is not, because it can copy a private name. `leak.allow_files`, `allow_paths` and `allow_names` let plain
+  nouns through, and `LEAK_ALLOW` holds words to let through for one run.
+- It reads code outside backticks as prose and cannot see a private fact in plain words: read what it passes.
+
+## Landing
+
+- `land pr <pr> <branch> [<issue>...]` merges a pull request of `kartta.github` by rebase only when the configured
+  checkout is on `main`, `<branch>` is the PR's head, its `ci-ok` check passed, and `leak check` finds nothing in its
+  title, body, commit messages and added lines; a diff that cannot be fetched stops it. After GitHub reports it MERGED,
+  it removes `<worktrees>/<branch>` and the local and remote branch, then fast-forwards the configured checkout, and
+  prints each named issue's state and board status; a remote it cannot read stops it.
+  It moves nothing on the board: a closed issue it prints as `In Progress` is moved by hand.
+- A Dependabot branch's text quotes release notes, so `land pr` lets the words of `leak.allow_dependabot` through for
+  it.

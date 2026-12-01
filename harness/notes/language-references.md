@@ -1,0 +1,35 @@
+# Language references and probes
+
+`harness setup compilers` and `harness probe`.
+
+## Compiler and specification sources
+
+- `compilers/manifest.tsv` lists the references, one or more per language (name, repository, ref, sparse path or `-`),
+  and `compilers/pins.tsv` the commit each was fetched at. `harness setup compilers [name...]` fetches each under
+  `<cache>/compilers/<name>` at its pinned commit, shallow; a row with no pin is cloned at its ref and pinned. They are
+  read and never built. `compilers/git` answers how git lays out a repository, a worktree or a gitfile.
+- A claim about a language cites one of these, read or run: a `path:line` or a section. A source that does not settle
+  the claim is stated as unsettled.
+
+## Probes
+
+`harness probe list` names each probe with how it builds and runs; `harness probe build <name>` copies a crate or Go
+probe to `<cache>/probes/<name>` and builds it there, a crate probe with its paths into `../../../crates` pointed at the
+configured checkout.
+
+- Parse trees: `cpptree`, `phptree` and `gotree` print a file's tree-sitter parse one node per line with its field,
+  kind, span and leaf text. Each pins the grammar version its `kartta-lang-*` crate uses: raise both together.
+- Censuses against a language's own toolchain: `rangecensus` (go/types, run with `GOPROXY=off`), `phpfieldcensus`
+  (PHP on the pinned `php:8.5.12-cli` image: `docker run --rm --cpus N -v <dir>:/p:ro php:8.5.12-cli php /p/<file>`),
+  `rust` (impl census, impl sites and crate manifests) and `python` (an MRO check of a delta's pairs).
+- Scratch-worktree probes, which no dump bin holds: `through` (callers a walk adds through a parent method),
+  `filescope` (file-scope listings), `outside` (`find_implementations` of parents outside the graph) and
+  `refreshprobe`. Each is a source file to place in a scratch worktree of kartta, with a `.sub` that adds the census
+  hook where it needs one, as its line in `probe list` says.
+- Cost probes: `filetimes` (per-file extraction time of a real build, with `onefile` and `langcomments`, where
+  `onefile`'s `walk_ms` is the best of each round's extraction minus the parse timed in that round; its output holds
+  real paths, so keep it out of anything public), `resolveheap` (heap per resolve under a counting allocator),
+  `argbench` (argument read cost) and `wireprobe` (asks through the C ABI wire on a real tree; `at.sh` builds it
+  against another checkout).
+- Kept as examples, which no harness command runs: `release` (packaging, link, musl, glibc-floor and Windows link
+  audits) and `abi` (the C ABI audit).

@@ -1,0 +1,56 @@
+# Timing and memory
+
+`harness time` and `harness parity perf`: whether a change costs time or memory. Run both sides under the same thread
+cap, one heavy run at a time, and report each figure in absolute units with `uptime`.
+
+## The flow
+
+- `parity perf <bin-a> <bin-b> <tree> <rounds> [--warm] [--settle S] [--threads T]` alternates the two servers, the
+  first side flipping each round, each under `/usr/bin/time -l` with the watch off, and times `index_repo` to the ready
+  index from the client. Per side it prints the min, max and median of build seconds, peak footprint, RSS after the
+  build and max RSS; its last five lines hold each field's two medians and b's change, the instructions retired first,
+  so `tail -4` keeps time and memory and `tail -5` adds the instructions. `--warm` gives each side its own content
+  cache, filled by one uncounted run. The `b vs a median` lines say whether the two ranges overlap: a median gap whose
+  ranges overlap is the run's spread, so rerun with more rounds before calling it a cost.
+- `time ab <rounds> <bin-a> <bin-b> [--env K=V] -- <args...>` runs two measuring bins on the same arguments, the sides
+  taking turns going first, and prints wall seconds, instructions retired and peak footprint per run, then the medians
+  (`tail -3`). For a build's cost time `dump one --bin build-time --print-bin` with the languages named; for the walk or
+  the index give it the two probe bins `parity rev --example kartta-fs:probe` builds, one per revision, since a whole
+  engine build of a large tree takes many minutes and gigabytes.
+- `time extract <bin-a> <bin-b> <root> [--rounds N --language L --threads N]`: extraction alone on two
+  `extract-time` bins, per language. `time samplediff` reads two `sample` reports of the same bins for what a gap
+  spends; run it before trying blind candidates against a gap.
+- `time dhat <base.json> <head.json>`: two dhat profiles by bytes live at the peak, per kartta frame; the profiles come
+  from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree>` runs a cold and
+  a warm dhat build per side and diffs each pair.
+- `time roots [--at-once] <kartta-mcp> <threads> <root>...`: one server's memory as it indexes each root in turn, or all
+  at once.
+- `time query <rounds> <threads> <tree> <tag> <side>=<kartta-mcp>...` runs a whole query session per binary under a
+  timing wrapper, after removing the tag's earlier rounds, and prints `time qtally`'s table: the held-index
+  `index_repo` ms, query ms, the slowest tools and the slowest call, for the 500 ms bar. `time cargo` builds a checkout
+  cold under several cargo profiles (a failed step prints `FAILED exit N` and the command exits 1), `time symsize`
+  compares two bins' text per function, `time resolve` alternates two `resolution` bins, the first flipping each round;
+  a run that fails or prints no resolve line reads `FAILED exit N` and the command exits 1.
+- `unused ms <bin-a> <bin-b> <tree> <rounds> <repeats> <threads>`: `find_unused` time on two binaries, once each index
+  is built; an index or a call that fails stops it.
+
+## Traps
+
+- Past a load of about 8, one revision's wall times spread by up to 50%: report the instructions retired beside them,
+  which hold within 0.2%. On wasmtime's one-thread Rust extraction one binary's runs spread by up to 0.9% in
+  instructions, and two builds of the same logic differ by up to 0.15%: a smaller difference is code layout.
+- `parity perf --warm` reads link layout as a footprint gap: a doc-comment-only control build shows the size of that
+  noise. A footprint gap gets a heap comparison before it is called layout.
+- `parity perf` reads 0% on a change whose cost lands at the first graph resolve: `index_repo` resolves no call. The
+  `resolution` bin shows it.
+- The first call of a server session runs slower than the next: time a call with `parity call --repeat 3` and read the
+  later ones.
+- Watch a long run for sleep: a machine can sleep through a run, and a wall time across a sleep means nothing. Killing
+  the server flushes the finished rounds; `parity call` under an alarm leaves its server running, so kill it by PID.
+- On macOS `/tmp`, the cache and every scratch directory sit on the data volume, so a fixture left there is part of the
+  next data-volume run. Delete a fixture in the step that ran it, and compare two data-volume runs on their common
+  paths.
+- A `sample` frame can read the caller where the loop is an inlined helper: `dsymutil` the bin and `atos -i` the
+  address for every inlined frame. In a `sample` report a plain `rg` of a frame also counts the "Total number in
+  stack" section.
+- Never take a time or memory figure inside a Linux container on a macOS host: its filesystem sits in the VM's memory.
