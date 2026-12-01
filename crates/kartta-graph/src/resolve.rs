@@ -6,9 +6,10 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
-    BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, FILE_SCOPE, IncludeReach,
-    IncludedRuntimeMembers, InheritedMembers, LocalFunctions, MemberCalls, NamespaceCalls,
-    OwnMembers, Receivers, SymbolFlags, SymbolKind, Twins, UntypedMembers, ValueUses, path,
+    BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
+    IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions, MemberCalls,
+    NamespaceCalls, OwnMembers, Receivers, SymbolFlags, SymbolKind, Twins, UntypedMembers,
+    ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -47,6 +48,9 @@ pub(crate) struct Call {
     pub(crate) caller: u32,
     pub(crate) callee: Str,
     pub(crate) receiver: Option<Str>,
+    /// The receiver as written, under [`DeclaredTypes::Nominal`] where it ends in the type arguments of its type, which
+    /// `receiver` leaves out.
+    pub(crate) type_arguments: Option<Str>,
     pub(crate) written_from_root: bool,
     pub(crate) names_a_runtime_method: bool,
     pub(crate) on_a_class: bool,
@@ -67,6 +71,7 @@ impl Call {
             caller: site.index,
             callee,
             receiver: None,
+            type_arguments: None,
             written_from_root: false,
             names_a_runtime_method: false,
             on_a_class: false,
@@ -204,11 +209,13 @@ impl<'g> Cascade<'g> {
         match site.entry() {
             Entry::Call(index) => {
                 let call = file.calls[index as usize];
+                let (receiver, type_arguments) = self.without_type_arguments(call.receiver);
                 self.with_returned_receiver(Call {
                     file: site.file,
                     caller: call.caller(),
                     callee: call.callee,
-                    receiver: call.receiver,
+                    receiver,
+                    type_arguments,
                     written_from_root: call.is_written_from_root(),
                     names_a_runtime_method: call.receiver.is_some()
                         && self.is_runtime_method(call.callee),
@@ -229,6 +236,7 @@ impl<'g> Cascade<'g> {
                     caller: call.caller,
                     callee: file.symbols[call.local as usize].name,
                     receiver: None,
+                    type_arguments: None,
                     written_from_root: false,
                     names_a_runtime_method: false,
                     on_a_class: false,
@@ -242,6 +250,22 @@ impl<'g> Cascade<'g> {
                 }
             }
         }
+    }
+
+    // constraint: the graph interns a receiver without the type arguments it ends in beside the receiver as written
+    /// `receiver` without the type arguments it ends in under [`DeclaredTypes::Nominal`], and the receiver as written
+    /// where it ends in some.
+    fn without_type_arguments(&self, receiver: Option<Str>) -> (Option<Str>, Option<Str>) {
+        let (DeclaredTypes::Nominal(_), Some(written)) =
+            (self.conventions.declared_types, receiver)
+        else {
+            return (receiver, None);
+        };
+        let strings = &self.graph.strings;
+        let spelled = strings.resolve(written);
+        spelled.find('<').map_or((receiver, None), |at| {
+            (strings.get(&spelled[..at]), Some(written))
+        })
     }
 
     fn is_runtime_method(&self, callee: Str) -> bool {

@@ -88,7 +88,7 @@ pub use crate::language::{
     BareReceivers, BuiltApart, CallsApart, CallsOnValues, Conventions, DataUses, DeclaredTypes,
     Exports, Implements, IncludeReach, IncludedRuntimeMembers, InheritedMembers, Language,
     LocalFunctions, MemberCalls, NamedMemberCalls, NamespaceCalls, OwnMembers, ParentSpelling,
-    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeUses,
+    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, TypeUses,
     UnlistedReceivers, UntypedMembers, UntypedOwners, ValueUses,
 };
 pub use crate::memory::MemoryRepository;

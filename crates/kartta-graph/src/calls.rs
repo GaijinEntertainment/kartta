@@ -10,7 +10,7 @@ use hashbrown::{HashMap, HashSet};
 use kartta_lang::{Access, DataUses, SymbolKind};
 
 use crate::confidence;
-use crate::dispatch::{self, Dispatching};
+use crate::dispatch::{self, Declared, Dispatching};
 use crate::graph::{
     Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Selector, distinct, is_data_kind,
     is_referent, keep_first, listed, narrow,
@@ -384,7 +384,7 @@ pub(crate) struct Edge {
     pub(crate) line: u32,
     pub(crate) through: Option<SymbolAt>,
     pub(crate) names_the_member: bool,
-    pub(crate) declared: Option<SymbolAt>,
+    pub(crate) declared: Option<Declared>,
 }
 
 impl Edge {
@@ -422,7 +422,12 @@ pub(crate) struct LeftOut {
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
     let held = strongest.entry(key).or_insert(edge);
     let names_the_member = held.names_the_member && edge.names_the_member;
-    let declared = held.declared.filter(|&class| edge.declared == Some(class));
+    let declared = (held.declared.zip(edge.declared))
+        .filter(|(held, edge)| held.class == edge.class)
+        .map(|(held, edge)| Declared {
+            arguments: held.arguments.filter(|_| held.arguments == edge.arguments),
+            ..held
+        });
     if (edge.confidence, Reverse(edge.line)) > (held.confidence, Reverse(held.line)) {
         *held = edge;
     }

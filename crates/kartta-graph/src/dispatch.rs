@@ -1,12 +1,23 @@
 use std::cell::LazyCell;
 
-use kartta_lang::{DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind};
+use kartta_lang::{
+    DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind, TypeArguments,
+};
 
 use crate::implementations::Types;
 use crate::resolve::{Call, Cascade};
 use crate::scope::fields_spelled;
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
+
+/// The type a call's receiver names where it rules classes out of those whose methods the call may run, as
+/// [`declared_class`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Declared {
+    pub(crate) class: SymbolAt,
+    /// The receiver as written, ending in the type arguments it gives `class`, where it gives some.
+    pub(crate) arguments: Option<Str>,
+}
 
 /// The methods a call may bind and still run one method.
 #[derive(Default)]
@@ -26,21 +37,23 @@ impl Dispatching {
     /// or above it. `constructed` lists each class the caller constructs, first, with the types above it. Before all
     /// of these, a call on a value of `declared`, a class below `parent`'s type as [`declared_class`] reads it, runs
     /// the method only where the method's owner is that class or below it, or, for an interface, where a class below
-    /// the owner is, as [`inherited_below`] reads it.
+    /// the owner is, as [`inherited_below`] reads it, and no type from the owner up gives that class other type
+    /// arguments than the receiver does, as the language's [`TypeArguments`] reads them.
     pub(crate) fn may_run<'g>(
         &self,
         (types, cascade): (&Types<'g>, &Cascade<'g>),
-        (caller, parent, declared): (SymbolAt, SymbolAt, Option<SymbolAt>),
+        (caller, parent, declared): (SymbolAt, SymbolAt, Option<Declared>),
         constructed: &LazyCell<Vec<Vec<SymbolAt>>, impl FnOnce() -> Vec<Vec<SymbolAt>>>,
     ) -> bool {
         let Some(lineage) = &self.lineage else {
             return true;
         };
         if declared.is_some_and(|declared| {
-            !lineage.contains(&declared)
+            (!lineage.contains(&declared.class)
                 && !lineage.last().is_some_and(|&owner| {
-                    inherited_below((types, cascade), (owner, parent), declared)
-                })
+                    inherited_below((types, cascade), (owner, parent), declared.class)
+                }))
+                || arguments_rule_out((types, cascade), lineage, declared)
         }) {
             return false;
         }
@@ -69,14 +82,15 @@ impl Dispatching {
 
 /// The class or struct `call`'s receiver names, as the resolver reads it, where it sits below the class of `method`,
 /// the method the call binds, as the parents read for implementors or the member walk reach it: a value of a class is
-/// one of that class or of a class below it. Under [`DeclaredTypes::Nominal`] an interface counts as a class does.
-/// None for a receiver of the method's own class, another interface or a type the graph does not hold, and for a call
-/// that spells no receiver. A C++ receiver that reads fields names the class its last field is declared as.
+/// one of that class or of a class below it. Under [`DeclaredTypes::Nominal`] an interface counts as a class does, and
+/// a receiver that writes type arguments counts at the method's own class too. None for a receiver of the method's own
+/// class that writes none, another interface or a type the graph does not hold, and for a call that spells no
+/// receiver. A C++ receiver that reads fields names the class its last field is declared as.
 pub(crate) fn declared_class(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     call: &Call,
     method: SymbolAt,
-) -> Option<SymbolAt> {
+) -> Option<Declared> {
     let graph = cascade.graph;
     if graph.sym(method).kind != SymbolKind::Method
         || matches!(cascade.conventions.implements, Implements::MethodSets(_))
@@ -93,13 +107,51 @@ pub(crate) fn declared_class(
         .or_else(|| cascade.receiver_class(call, receiver))
         .filter(|&class| match graph.sym(class).kind {
             SymbolKind::Class | SymbolKind::Struct => true,
-            SymbolKind::Interface => cascade.conventions.declared_types == DeclaredTypes::Nominal,
+            SymbolKind::Interface => matches!(
+                cascade.conventions.declared_types,
+                DeclaredTypes::Nominal(_)
+            ),
             _ => false,
         })?;
     let base = cascade.class_of(method)?;
-    (class != base
-        && (types.ancestors(class, class.file).contains(&base) || cascade.is_above(base, class)))
-    .then_some(class)
+    let arguments = call.type_arguments;
+    (if class == base {
+        arguments.is_some()
+    } else {
+        types.ancestors(class, class.file).contains(&base) || cascade.is_above(base, class)
+    })
+    .then_some(Declared { class, arguments })
+}
+
+/// Whether a type of `lineage` names `declared`'s class among its parents with other type arguments than the
+/// receiver writes for it, as the language's [`TypeArguments`] reads the two types' signatures.
+fn arguments_rule_out(
+    (types, cascade): (&Types<'_>, &Cascade<'_>),
+    lineage: &[SymbolAt],
+    declared: Declared,
+) -> bool {
+    let (DeclaredTypes::Nominal(TypeArguments(rule_out)), Some(written)) =
+        (cascade.conventions.declared_types, declared.arguments)
+    else {
+        return false;
+    };
+    let graph = cascade.graph;
+    let signature = |at: SymbolAt| {
+        graph
+            .sym(at)
+            .signature
+            .map(|text| graph.strings.resolve(text))
+    };
+    let written = graph.strings.resolve(written);
+    let (Some(generic), Some(at)) = (signature(declared.class), written.find('<')) else {
+        return false;
+    };
+    (lineage.iter().copied())
+        .filter(|&ty| {
+            (types.named_by_parents(ty).iter().flatten()).any(|&named| named == declared.class)
+        })
+        .filter_map(signature)
+        .any(|writer| rule_out(generic, writer, &written[at..]))
 }
 
 // constraint: a class inherits the methods of its superclass it does not override and may implement an interface of

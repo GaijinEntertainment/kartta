@@ -1,6 +1,7 @@
 use kartta_lang::{RawExtraction, Receiver, SymbolId, SymbolKind};
 
 use super::names::Names;
+use crate::arguments;
 
 /// What the expression a call or a field access is written on spells of its type, before the walk has seen the
 /// whole file.
@@ -125,7 +126,7 @@ pub(crate) fn finish(
         };
         let class = names
             .declared_field(owner, name)
-            .map(|written| names.receiver_in(written, package, owner))
+            .map(|written| names.receiver_in(&written[..arguments::start(written)], package, owner))
             .filter(|class| class.starts_with('.'));
         if let Some(class) = class {
             symbol.value_types = vec![class];
@@ -137,7 +138,7 @@ pub(crate) fn finish(
         if is_use {
             let owner = receiver
                 .as_deref()
-                .and_then(|receiver| receiver.rsplit('.').next());
+                .and_then(|receiver| receiver[..arguments::start(receiver)].rsplit('.').next());
             raw.uses[at].receiver = Receiver::Path(owner.unwrap_or_default().to_owned());
         } else {
             raw.calls[at].receiver = Some(receiver.unwrap_or_default());

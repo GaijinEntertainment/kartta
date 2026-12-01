@@ -6,6 +6,7 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree};
 
+use crate::arguments;
 use crate::walk::deferred::{self, Pending};
 use crate::walk::names::Names;
 use crate::walk::{
@@ -312,7 +313,7 @@ impl Walk<'_> {
                 continue;
             };
             if let Some(written) =
-                named_child_nodes(parameter).find_map(|part| type_written(part, self.source))
+                named_child_nodes(parameter).find_map(|part| declared(part, self.source))
             {
                 self.names.declare_field(&qualifier, &name, &written);
             }
@@ -544,6 +545,13 @@ fn parameter_counts(parameters: Node<'_>) -> (u8, u8) {
         }
     }
     (required, if variable { u8::MAX } else { all })
+}
+
+/// The type `node` writes, as [`type_written`] reads it, followed by the arguments [`arguments::written`] spells where
+/// it writes them.
+pub(super) fn declared(node: Node<'_>, source: &[u8]) -> Option<String> {
+    let written = type_written(node, source)?;
+    Some(written + &arguments::written(node, source).unwrap_or_default())
 }
 
 /// The type `node` writes, without its type arguments and its `?`, `fx.model.User` for `fx.model.User<T>?`, or `None`

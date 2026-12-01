@@ -572,3 +572,45 @@ fn a_kotlin_test_source_set_holds_test_code() {
     assert!(test.symbols[0].flags.is_test());
     assert!(!main.symbols[0].flags.is_test());
 }
+
+const TYPED: &str = r"package fx.app
+
+import fx.model.Box
+
+class Holder<T>(val flag: Box<Boolean>, val own: Box<T>) {
+    fun <U> run(named: Box<Int?>, any: Box<*>, each: Box<U>, wide: Box<out Number>) {
+        val list: Box<MutableList<String>> = make()
+        named.get()
+        any.get()
+        each.get()
+        wide.get()
+        list.get()
+        flag.get()
+        own.get()
+    }
+}
+";
+
+#[test]
+fn a_receiver_keeps_the_type_arguments_its_declaration_names_by_their_java_names() {
+    let raw = extract(TYPED);
+    let receivers: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .filter(|call| call.callee == "get")
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(
+        receivers,
+        [
+            ("get", Some(".fx.model.Box<Integer>")),
+            ("get", Some(".fx.model.Box")),
+            ("get", Some(".fx.model.Box")),
+            ("get", Some(".fx.model.Box")),
+            ("get", Some(".fx.model.Box<List<String>>")),
+            ("get", Some(".fx.model.Box<Boolean>")),
+            ("get", Some(".fx.model.Box")),
+        ]
+    );
+}

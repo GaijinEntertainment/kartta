@@ -5,8 +5,8 @@ use std::sync::{Arc, OnceLock};
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
-    Conventions, Extraction, IncludeReach, ParentSpelling, Receiver, Receivers, Symbol,
-    SymbolFlags, SymbolId, SymbolKind, path,
+    Conventions, DeclaredTypes, Extraction, IncludeReach, ParentSpelling, Receiver, Receivers,
+    Symbol, SymbolFlags, SymbolId, SymbolKind, path,
 };
 
 use crate::order::PathOrder;
@@ -868,6 +868,7 @@ impl Graph {
     fn store_calls(&mut self, extraction: &Extraction) -> Box<[StoredCall]> {
         let return_paths = self.conventions.receivers == Receivers::ReturnPaths;
         let inherited_fields = self.conventions.receivers == Receivers::InheritedFields;
+        let typed = matches!(self.conventions.declared_types, DeclaredTypes::Nominal(_));
         let mut calls: Vec<StoredCall> = extraction
             .calls
             .iter()
@@ -885,6 +886,11 @@ impl Graph {
                 }
                 if inherited_fields && receiver.is_some_and(|receiver| receiver.starts_with("->")) {
                     self.strings.intern("");
+                }
+                if typed
+                    && let Some((head, _)) = receiver.and_then(|receiver| receiver.split_once('<'))
+                {
+                    self.strings.intern(head);
                 }
                 let mut stored = StoredCall::new(
                     call.site_of.0,
