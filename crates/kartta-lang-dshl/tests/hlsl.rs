@@ -44,10 +44,17 @@ fn hlsl_claims_its_files_in_any_case_into_the_dshl_family() {
     let hlsl = Hlsl::new();
 
     assert_eq!((hlsl.name(), hlsl.family()), ("hlsl", "dshl"));
-    for path in ["s.hlsl", "inc/common.hlsli", "S.HLSL", "a/b.HlslI"] {
+    for path in [
+        "s.hlsl",
+        "inc/common.hlsli",
+        "S.HLSL",
+        "a/b.HlslI",
+        "loading/fire.glsl",
+        "A.GLSL",
+    ] {
         assert!(hlsl.claims(path), "{path}");
     }
-    for path in ["s.dshl", "s.glsl", "s.fx", "s.hlsl.bak", "hlsl"] {
+    for path in ["s.dshl", "s.vert", "s.fx", "s.hlsl.bak", "hlsl"] {
         assert!(!hlsl.claims(path), "{path}");
     }
     assert_eq!(hlsl.conventions(), Dshl::new().conventions());

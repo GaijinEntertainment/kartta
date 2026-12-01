@@ -4,8 +4,9 @@ DSHL and HLSL for the kartta code graph: the shaders, blocks, macros and variabl
 functions, structures and globals of the HLSL it holds, the calls between them and the files they include.
 
 `Dshl` implements the `kartta_lang::Language` contract over the `tree-sitter-dshl` grammar. It claims every file whose
-extension is `dshl`, in any case. `Hlsl` claims every `.hlsl` and `.hlsli` file, in any case, into the same graph, the
-family `dshl`, since a DSHL file includes HLSL files and its HLSL calls and reads what they declare.
+extension is `dshl`, in any case. `Hlsl` claims every `.hlsl`, `.hlsli` and `.glsl` file, in any case, into the same
+graph, the family `dshl`, since a DSHL file includes HLSL files and its HLSL calls and reads what they declare. A
+`.glsl` file is read as HLSL: an `hlsl { }` block that includes one compiles its text as the block's own.
 
 ## What a file extracts to
 

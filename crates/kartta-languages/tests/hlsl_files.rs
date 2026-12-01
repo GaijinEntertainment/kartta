@@ -123,6 +123,32 @@ fn a_call_of_an_intrinsic_binds_no_namesake_a_file_declares() {
     assert_eq!(callers(graph(&engine, "user.hlsl"), "saturate"), []);
 }
 
+const PORT: &str = "#define vec3 float3\n#define mix lerp\n";
+
+const GLOW: &str = "vec3 glow(vec3 x) { return mix(x, x * 2.0, 0.5); }\n";
+
+const PORTED: &str = "shader s\n{\n  \
+                        hlsl(ps) {\n    \
+                          #include \"port.hlsl\"\n    \
+                          #include \"a.glsl\"\n    \
+                          float4 main_ps() : SV_Target { return float4(glow(float3(1, 1, 1)), 1); }\n  \
+                        }\n}\n";
+
+#[test]
+fn an_hlsl_block_calls_what_a_glsl_file_it_includes_defines() {
+    let (_tree, engine) = build(&[("port.hlsl", PORT), ("a.glsl", GLOW), ("c.dshl", PORTED)]);
+    let graph = graph(&engine, "a.glsl");
+
+    assert_eq!(callers(graph, "glow"), [("main_ps", confidence::INCLUDE)]);
+    let includers: Vec<&str> = (graph.dependents("a.glsl", 1, 0))
+        .expect("the graph holds the file")
+        .found
+        .iter()
+        .map(|dependent| dependent.file)
+        .collect();
+    assert_eq!(includers, ["c.dshl"]);
+}
+
 const GLOBALS: &str = "float4 tint = (1, 1, 1, 1);\n";
 
 const SHADER: &str = "include \"globals.dshl\"\n\

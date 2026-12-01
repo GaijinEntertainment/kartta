@@ -3,7 +3,8 @@
 //! the calls between them and the files they include.
 //!
 //! [`Dshl`] implements [`Language`] over the `tree-sitter-dshl` grammar. It claims every file whose extension is
-//! `dshl`, in any case. [`Hlsl`] claims every `.hlsl` and `.hlsli` file into the same graph, the family `dshl`.
+//! `dshl`, in any case. [`Hlsl`] claims every `.hlsl`, `.hlsli` and `.glsl` file into the same graph, the family
+//! `dshl`: a `.glsl` file an `hlsl { }` block includes is compiled as the block's HLSL.
 //!
 //! # What a file extracts to
 //!
@@ -170,7 +171,8 @@ impl Language for Dshl {
 /// HLSL, the shading language of Direct3D, as a language of the `dshl` family, whose files resolve against DSHL files
 /// in one graph.
 ///
-/// It claims `.hlsl` and `.hlsli` files, in any letter case, and resolves and binds as [`Dshl`] does.
+/// It claims `.hlsl`, `.hlsli` and `.glsl` files, in any letter case, and resolves and binds as [`Dshl`] does. A
+/// `.glsl` file is read as HLSL because an include pastes its text into the including block, whatever its extension.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct Hlsl;
@@ -193,7 +195,7 @@ impl Language for Hlsl {
     }
 
     fn claims(&self, path: &str) -> bool {
-        has_extension(path, &["hlsl", "hlsli"])
+        has_extension(path, &["hlsl", "hlsli", "glsl"])
     }
 
     fn fingerprint(&self) -> &[u8] {
