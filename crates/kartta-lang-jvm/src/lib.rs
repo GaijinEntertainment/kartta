@@ -97,12 +97,13 @@ use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, InheritedMembers,
     Language, MemberCalls, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers, Receivers,
-    Repository, Resolver, ValueUses,
+    Repository, Resolver, TypeArguments, ValueUses,
 };
 
 pub use crate::kotlin::Kotlin;
 use crate::resolve::Packages;
 
+mod arguments;
 mod kotlin;
 mod resolve;
 mod walk;
@@ -129,7 +130,7 @@ const CONVENTIONS: Conventions = {
     // constraint: a class type is a subtype of another only through the supertype of that class its declarations
     // name, javac `Types.java`:1185-1192 (`asSuper`), and Kotlin subtyping is nominal, Kotlin specification
     // `type-system.md`:107
-    conventions.declared_types = DeclaredTypes::Nominal;
+    conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(arguments::rule_out));
     conventions.includers = Some(
         "the files whose import names a type this file declares, or a static member of one, and those whose \
          import of a package, or of a function or a property at its top level, names the package of this file's \

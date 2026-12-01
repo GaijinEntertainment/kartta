@@ -2,7 +2,7 @@ use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
-use super::{Walk, identifier, starts_upper, type_written};
+use super::{Walk, declared, identifier, starts_upper, type_written};
 use crate::walk::deferred::{Spelled, names_a_constant};
 
 impl Walk<'_> {
@@ -366,7 +366,7 @@ impl Walk<'_> {
     /// The type the property `node` declares in `declaration`, else the class its initializer constructs.
     pub(super) fn declared_type(&self, node: Node<'_>, declaration: Node<'_>) -> Option<String> {
         named_child_nodes(declaration)
-            .find_map(|part| type_written(part, self.source))
+            .find_map(|part| declared(part, self.source))
             .or_else(|| {
                 child_nodes(node)
                     .skip_while(|part| part.kind() != "=")
@@ -381,7 +381,7 @@ impl Walk<'_> {
         let Some(name) = named_child_nodes(node).find(|part| part.kind() == "identifier") else {
             return;
         };
-        let ty = named_child_nodes(node).find_map(|part| type_written(part, self.source));
+        let ty = named_child_nodes(node).find_map(|part| declared(part, self.source));
         self.bind_local(node, identifier(name, self.source), ty);
     }
 
@@ -417,7 +417,7 @@ impl Walk<'_> {
         match declaration.kind() {
             "variable_declaration" => {
                 let ty =
-                    named_child_nodes(declaration).find_map(|part| type_written(part, self.source));
+                    named_child_nodes(declaration).find_map(|part| declared(part, self.source));
                 if let Some(name) =
                     named_child_nodes(declaration).find(|part| part.kind() == "identifier")
                 {

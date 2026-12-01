@@ -320,7 +320,7 @@ impl Walk<'_> {
         let declared = declared.as_deref().unwrap_or_default();
         let written = node
             .child_by_field_name("type")
-            .and_then(|ty| self.type_written(ty));
+            .and_then(|ty| self.declared(ty));
         let mut cursor = node.walk();
         for declarator in node.children_by_field_name("declarator", &mut cursor) {
             let Some(name) = declarator
@@ -412,7 +412,7 @@ impl Walk<'_> {
             };
             if let Some(written) = component
                 .child_by_field_name("type")
-                .and_then(|ty| self.type_written(ty))
+                .and_then(|ty| self.declared(ty))
             {
                 self.names.declare_field(&qualifier, &name, &written);
             }

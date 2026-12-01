@@ -750,3 +750,59 @@ fn a_member_type_of_another_class_does_not_shadow_an_imported_type() {
 
     assert_eq!(calls, [("save", Some(".fx.model.User"))]);
 }
+
+const TYPED: &str = r"package fx.app;
+
+import java.util.Map;
+import fx.model.Box;
+import fx.model.Pair;
+
+public class Holder<T> {
+    private Box<Boolean> flag;
+    private Box<T> own;
+
+    <U> void run(Box<java.lang.String> named, Box<?> any, Box<U> each, Pair<U, String> pair) {
+        Box<Map.Entry<String, Integer>> entry = null;
+        named.get();
+        any.get();
+        each.get();
+        pair.get();
+        entry.get();
+        flag.get();
+        own.get();
+        flag.open = true;
+    }
+}
+";
+
+#[test]
+fn a_receiver_keeps_the_type_arguments_its_declaration_names_alike_in_any_scope() {
+    let raw = extract(TYPED);
+    let receivers: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(
+        receivers,
+        [
+            ("get", Some(".fx.model.Box<String>")),
+            ("get", Some(".fx.model.Box")),
+            ("get", Some(".fx.model.Box")),
+            ("get", Some(".fx.model.Pair<?,String>")),
+            ("get", Some(".fx.model.Box<Entry<String,Integer>>")),
+            ("get", Some(".fx.model.Box<Boolean>")),
+            ("get", Some(".fx.model.Box")),
+        ]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "fx.app.Holder.flag").value_types,
+        [".fx.model.Box"]
+    );
+    let open = raw.uses.iter().find(|site| site.name == "open");
+    assert_eq!(
+        open.map(|site| &site.receiver),
+        Some(&Receiver::Path("Box".to_owned()))
+    );
+}

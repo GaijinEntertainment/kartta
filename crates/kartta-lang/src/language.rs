@@ -668,8 +668,31 @@ pub enum DeclaredTypes {
     Classes,
     /// As [`DeclaredTypes::Classes`], and a value of an interface is an instance of a class that its parents, read as
     /// [`Implements::Declared`] reads them, make that interface or a type below it, as Java and Kotlin relate types
-    /// only by the supertypes each declaration names.
-    Nominal,
+    /// only by the supertypes each declaration names. A receiver may write the arguments of its generic type after the
+    /// type, `.fx.Box<Boolean>`, and a value of it is then no instance of a class that [`TypeArguments`] rules out
+    /// from a type that names the generic type among its parents.
+    Nominal(TypeArguments),
+}
+
+/// Says whether a class can be no instance of a generic type with the arguments a receiver writes for it.
+///
+/// It reads the [signature](crate::Symbol::signature) of the generic type, that of a type at or above the class which
+/// names the generic type among its parents, and the arguments the receiver writes after the generic type.
+#[derive(Debug, Clone, Copy)]
+pub struct TypeArguments(pub fn(&str, &str, &str) -> bool);
+
+impl PartialEq for TypeArguments {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for TypeArguments {}
+
+impl Hash for TypeArguments {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
 }
 
 /// Says from two [signatures](crate::Symbol::signature) whether a method stands for a parent's method of its name.

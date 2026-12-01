@@ -146,3 +146,68 @@ fn a_kotlin_call_binds_a_java_method_and_a_java_call_binds_a_kotlin_method() {
         ]
     );
 }
+
+#[test]
+fn a_call_on_a_generic_type_reaches_no_class_that_gives_it_other_type_arguments() {
+    let answers = answers(
+        &[
+            (
+                "p/Box.java",
+                "package p;\npublic interface Box<T> { T get(); }\n",
+            ),
+            (
+                "p/BoolBox.java",
+                "package p;\npublic class BoolBox implements Box<Boolean> { public Boolean get() { return true; } }\n",
+            ),
+            (
+                "p/StrBox.java",
+                "package p;\npublic class StrBox implements Box<String> { public String get() { return \"\"; } }\n",
+            ),
+            (
+                "p/A.java",
+                concat!(
+                    "package p;\n",
+                    "public class A {\n",
+                    "    void f(Box<Boolean> b) { b.get(); }\n",
+                    "    void h(Box<?> w) { w.get(); }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "k/K.kt",
+                "package p\n\nclass K {\n    fun f(b: Box<Boolean>) { b.get() }\n}\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "p.StrBox.get"})),
+            ("find_callees", json!({"name": "p.K.f"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="p.StrBox.get" total="1">"#,
+                r#"<match lang="jvm" of="get" qn="p.StrBox.get" loc="p/StrBox.java:2" total="1" consumers="1">"#,
+                concat!(
+                    r#"<ref name="h" qn="p.A.h" loc="p/A.java:4" role="consumer" through="p.Box.get" hops="1" "#,
+                    r#"at="4"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callees of="p.K.f" total="1">"#,
+                r#"<match lang="jvm" of="f" qn="p.K.f" loc="k/K.kt:4" total="2" unexpanded="2">"#,
+                r#"<ref name="get" qn="p.Box.get" loc="p/Box.java:2" role="consumer" hops="1" at="4"/>"#,
+                concat!(
+                    r#"<ref name="get" qn="p.BoolBox.get" loc="p/BoolBox.java:2" role="consumer" "#,
+                    r#"through="p.Box.get" hops="1" at="4"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}

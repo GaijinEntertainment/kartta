@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use crate::arguments;
+
 /// The names a Java file gives types and their fields, which its calls and uses are read through once the walk has
 /// seen the whole file.
 #[derive(Default)]
@@ -99,11 +101,18 @@ impl Names {
         }
     }
 
+    /// The type `written` names where it is written in `scope`, as [`type_in`](Self::type_in) reads it, followed by the
+    /// type arguments `written` ends in, as [`arguments::written`] spells them.
+    pub(crate) fn receiver_in(&self, written: &str, package: Option<&str>, scope: &str) -> String {
+        let (written, arguments) = written.split_at(arguments::start(written));
+        self.type_in(written, package, scope) + arguments
+    }
+
     // constraint: a type the file declares is in scope where it is top level or a member of a type around the name,
     // and the innermost such type of a name shadows the others, JLS 6.3, 6.4.1 and 8.5
     /// The type `written` names where it is written in `scope`, the qualified name of a declaration: the nearest type
     /// of its first name the file declares in scope there, else as [`receiver`](Self::receiver) reads it.
-    pub(crate) fn receiver_in(&self, written: &str, package: Option<&str>, scope: &str) -> String {
+    fn type_in(&self, written: &str, package: Option<&str>, scope: &str) -> String {
         let (first, rest) = written
             .split_once('.')
             .map_or((written, ""), |(first, rest)| (first, rest));

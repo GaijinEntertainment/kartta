@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::Walk;
 use super::deferred::{Spelled, names_a_constant};
+use crate::arguments;
 
 impl Walk<'_> {
     /// Records what `node`, inside a symbol's declaration, calls, uses or declares as a local; whether the walk goes on
@@ -319,7 +320,7 @@ impl Walk<'_> {
     fn locals_declared(&mut self, node: Node<'_>) {
         let written = node
             .child_by_field_name("type")
-            .and_then(|ty| self.type_written(ty));
+            .and_then(|ty| self.declared(ty));
         let mut cursor = node.walk();
         for declarator in node.children_by_field_name("declarator", &mut cursor) {
             let Some(name) = declarator
@@ -354,7 +355,7 @@ impl Walk<'_> {
             .child_by_field_name("type")
             .or_else(|| node.child_by_field_name("right"))
             .or_else(|| named_child_nodes(node).find(|part| part.kind() == "catch_type"))
-            .and_then(|ty| self.type_written(ty));
+            .and_then(|ty| self.declared(ty));
         self.bind_local(node, text(name, self.source), ty);
     }
 
@@ -383,7 +384,7 @@ impl Walk<'_> {
     fn pattern_declared(&mut self, node: Node<'_>) {
         let ty = named_child_nodes(node)
             .next()
-            .and_then(|ty| self.type_written(ty))
+            .and_then(|ty| self.declared(ty))
             .filter(|ty| ty != "var");
         if let Some(name) = named_child_nodes(node).rfind(|part| part.kind() == "identifier") {
             self.bind_local(node, text(name, self.source), ty);
@@ -441,6 +442,13 @@ impl Walk<'_> {
             }
             _ => None,
         }
+    }
+
+    /// The type `node` writes, as [`Walk::type_written`] reads it, followed by the arguments [`arguments::written`]
+    /// spells where it writes them.
+    pub(super) fn declared(&self, node: Node<'_>) -> Option<String> {
+        let written = self.type_written(node)?;
+        Some(written + &arguments::written(node, self.source).unwrap_or_default())
     }
 
     // constraint: the graph counts the object of a call with a receiver among its arguments, and a method's
