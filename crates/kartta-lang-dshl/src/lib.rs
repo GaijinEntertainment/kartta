@@ -42,8 +42,11 @@
 //!
 //! What the C++ extraction finds is a symbol, as C++'s rules name it: a function, a structure and its fields, a
 //! global, a `#define`. A `cbuffer` or a `tbuffer` is a namespace symbol of its name whose members stay globals. Every
-//! declaration outside a body is exported, `static` included, since an include pastes its file's text in. No call or
-//! read of an HLSL file is recorded.
+//! declaration outside a body is exported, `static` included, since an include pastes its file's text in. A call
+//! spelled by one of HLSL's own scalar, vector or matrix types, `float4(...)`, or by one of its intrinsic functions,
+//! `saturate(...)`, is not recorded: the compiler defines them, and a namesake a file declares is most often a
+//! stand-in for the compiler's. Neither is a call of an HLSL object's method, `SampleLevel` or `Load`, on a value
+//! whose type the file does not name, as a global's.
 //!
 //! # Resolution
 //!

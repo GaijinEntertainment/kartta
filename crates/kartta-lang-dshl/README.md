@@ -30,7 +30,9 @@ does not is blanked and every byte keeps its offset: a qualifier such as `out` o
 semantic, a `register` or a `packoffset`, an attribute such as `[numthreads(8, 8, 1)]`, and the head and braces of a
 `cbuffer` or a `tbuffer`. A function, a structure and its fields, a global and a `#define` are symbols, as C++ names
 them; a `cbuffer` is a namespace symbol whose members stay globals. Every declaration outside a body is exported, since
-an include pastes its file's text in. No call or read of an HLSL file is recorded.
+an include pastes its file's text in. A call spelled by an HLSL scalar, vector or matrix type, `float4(...)`, or by an
+intrinsic function, `saturate(...)`, is not recorded, nor a call of an HLSL object's method, `SampleLevel` or `Load`, on
+a value whose type the file does not name, as a global's.
 
 ## Resolution
 
