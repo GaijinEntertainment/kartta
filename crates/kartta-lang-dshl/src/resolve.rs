@@ -1,6 +1,11 @@
 use kartta_lang::path::{base, dir, join, shared_segments};
 use kartta_lang::{Extraction, ImportRef, IncludeRef, RawExtraction, Repository, Resolver};
 
+/// The form of a DSHL `include`.
+pub(crate) const INCLUDE: u32 = 0;
+/// The form of an HLSL `#include`, of an HLSL file or of an `hlsl { }` block.
+pub(crate) const HLSL_INCLUDE: u32 = 1;
+
 pub(crate) struct DshlResolver;
 
 impl Resolver for DshlResolver {
@@ -17,10 +22,17 @@ impl Includes<'_> {
     // constraint: the shader compiler looks an include up under the include paths of the build configuration that
     // compiles the file, which the repository does not tie to a file, so a spelling is matched against the paths
     // that end in it, and of several the one nearest the including file wins
-    fn include(&self, spec: &str, path: &str) -> Option<String> {
+    fn include(&self, spec: &str, form: u32, path: &str) -> Option<String> {
         let spec = spec.trim_start_matches("./");
+        let beside = || join(dir(path), spec).filter(|joined| self.repository.contains(joined));
         if spec.split('/').any(|component| component == "..") {
-            return join(dir(path), spec).filter(|joined| self.repository.contains(joined));
+            return beside();
+        }
+        // constraint: the shader compiler looks an HLSL `#include` up beside the including file first, either
+        // delimiter (`prog/tools/ShaderCompiler2/codeBlocks.cpp:746`), and DXC a quoted one
+        // (`Lex/HeaderSearch.cpp:629`)
+        if let Some(found) = (form == HLSL_INCLUDE).then(beside).flatten() {
+            return Some(found);
         }
 
         let mut nearest: Option<(usize, String)> = None;
@@ -49,7 +61,7 @@ impl Includes<'_> {
         let (mut extraction, directives) = raw.into_extraction(path);
 
         for directive in directives {
-            match self.include(&directive.spec, path) {
+            match self.include(&directive.spec, directive.form, path) {
                 Some(target) if target != path => extraction.includes.push(IncludeRef::new(target)),
                 Some(_) => {}
                 None => extraction.imports.push(ImportRef::new(

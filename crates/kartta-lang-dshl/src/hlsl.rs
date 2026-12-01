@@ -2,16 +2,19 @@ use kartta_lang::{Language, RawExtraction, Symbol, SymbolId, SymbolKind};
 use kartta_lang_cpp::Cpp;
 
 use crate::copy::{self, Copy};
+use crate::resolve::HLSL_INCLUDE;
 
-/// The symbols of the HLSL text of `source`, as the C++ extraction reads its copy.
+/// The symbols and the includes of the HLSL text of `source`, as the C++ extraction reads its copy.
 pub(crate) fn extract(source: &[u8]) -> RawExtraction {
     let Copy { text, buffers } = copy::copy(source);
     let mut raw = Cpp::new().extract(&text);
     drop(text);
+    for directive in &mut raw.directives {
+        directive.form = HLSL_INCLUDE;
+    }
     raw.calls.clear();
     raw.local_calls.clear();
     raw.uses.clear();
-    raw.directives.clear();
 
     let mut local = vec![false; raw.symbols.len()];
     for &SymbolId(id) in &raw.local_symbols {

@@ -1,10 +1,11 @@
 //! How a DSHL extraction resolves against the repository: the file each `include` names, by the nearest path that
-//! ends in its spelling, and an import where none does.
+//! ends in its spelling, the file beside the including file first for an HLSL `#include`, and an import where none
+//! does.
 
 use kartta_lang::{Extraction, Language, MemoryRepository};
 use kartta_lang_dshl::Dshl;
 
-const TREE: [&str; 10] = [
+const TREE: [&str; 11] = [
     "game/shaders/shader_global.dshl",
     "game/shaders/water.dshl",
     "tool/shaders/shader_global.dshl",
@@ -12,6 +13,7 @@ const TREE: [&str; 10] = [
     "libs/render/shaders/gbuffer.dshl",
     "libs/render/shaders/decals/decal_inc.dshl",
     "libs/render/shaders/common.hlsl",
+    "libs/render/shaders/decals/common.hlsl",
     "libs/render/shaders/fog.dshl",
     "other/a/shader_global.dshl",
     "shader_global.dshl",
@@ -111,7 +113,7 @@ fn a_spelling_that_climbs_is_relative_to_the_including_file() {
 }
 
 #[test]
-fn an_hlsl_include_resolves_by_the_same_rule() {
+fn an_hlsl_include_takes_the_file_beside_its_includer_first() {
     let extraction = resolve(
         "shader s { hlsl(ps) {\n#include \"common.hlsl\"\n#include <missing.hlsl>\n} }\n",
         "libs/render/shaders/fog.dshl",
@@ -120,6 +122,24 @@ fn an_hlsl_include_resolves_by_the_same_rule() {
     assert_eq!(includes(&extraction), ["libs/render/shaders/common.hlsl"]);
     assert_eq!(imports(&extraction), ["missing.hlsl"]);
     assert_eq!(extraction.imports[0].line, 3);
+}
+
+#[test]
+fn an_hlsl_include_in_angle_brackets_takes_the_file_beside_its_includer_too() {
+    let extraction = resolve(
+        "shader s { hlsl(ps) {\n#include <common.hlsl>\n} }\n",
+        "libs/render/shaders/fog.dshl",
+    );
+
+    assert_eq!(includes(&extraction), ["libs/render/shaders/common.hlsl"]);
+}
+
+#[test]
+fn a_dshl_include_takes_no_file_for_sitting_beside_its_includer() {
+    let extraction = resolve("include \"common.hlsl\"\n", "libs/render/shaders/fog.dshl");
+
+    assert_eq!(includes(&extraction), Vec::<&str>::new());
+    assert_eq!(imports(&extraction), ["common.hlsl"]);
 }
 
 #[test]

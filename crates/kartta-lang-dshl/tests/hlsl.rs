@@ -1,5 +1,5 @@
 //! What an HLSL file extracts to from its bytes alone: the functions, structures, globals and constant buffers it
-//! declares.
+//! declares and the files it includes.
 
 use kartta_lang::{Language, RawExtraction, SymbolKind};
 use kartta_lang_dshl::{Dshl, Hlsl};
@@ -80,4 +80,16 @@ fn a_constant_buffer_is_a_namespace_whose_members_stay_globals() {
         buffer.signature.as_deref(),
         Some("cbuffer PerFrame : register(b0)")
     );
+}
+
+#[test]
+fn an_include_is_a_directive_of_its_spelling() {
+    let raw = hlsl("#include \"common.hlsli\"\n#include <lights/tiled.hlsli>\n");
+    let specs: Vec<(&str, u32)> = raw
+        .directives
+        .iter()
+        .map(|directive| (directive.spec.as_str(), directive.line))
+        .collect();
+
+    assert_eq!(specs, [("common.hlsli", 1), ("lights/tiled.hlsli", 2)]);
 }
