@@ -148,6 +148,10 @@ GROUPS = {
         "special": ("mkspecial.sh", [], (), "a Go module holding fifos, for special-file handling"),
         "agent": ("agentcheck.py", [], ("kartta.checkout",), "an agent check through claude -p over a question file"),
     }),
+    "leak": ("find text that names a private tree", {
+        "check": ("leakcheck.py", [], BASE, "lines of files or of a git range that name a private tree"),
+        "lexicon": ("leakcheck.py", ["--rebuild"], BASE, "rebuild the lexicon from the private trees"),
+    }),
 }
 
 

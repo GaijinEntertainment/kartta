@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""usage: harness leak check <file>... | --git <repo> <range>
+       harness leak lexicon
+
+Prints each line of text that names a private tree: read from the files or, with --git, from the commit messages of
+<range> and the lines its diff adds. A line is a hit when it holds a word of `leak.words`, a path or a directory a
+private tree holds outside what it publishes, a file name only the closed part of a private tree holds, or, inside
+backticks, an identifier of six or more characters with a capital letter that only a private tree declares (a Go
+top-level `func` or `type`, or a TypeScript `export` declaration). Exit 1 on any hit. Run it over every issue, PR text,
+commit message, ADR and test before it leaves the machine.
+
+The private trees are the configuration's trees with `private = true`; each one's keys (`public_prefixes`,
+`third_party`, `closed_dirs`, `closed_vendor`, `subroots`) say which of its paths are published.
+`leak.public_sources` names the public code whose identifiers and file names never count as private, the configured
+checkout's `crates` and `bindings` always among them. The lexicon is built into `leak.lexicon` (default
+`<cache>/leak-lexicon.json`) on first use and again whenever the committed tree of a private tree or a public source,
+or the configuration it reads, differs from the one it was built with; `harness leak lexicon` builds it by hand, which
+an uncommitted change or a tree outside git needs. A name the public sources define is public; a test fixture is not,
+because a fixture can copy a private name. It reads code outside backticks as prose and cannot see a private fact in
+plain words: read what it passes. `LEAK_ALLOW` holds words to let through, space-separated.
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+
+import harnesscfg
+
+SOURCE = ('.go', '.ts', '.tsx', '.js', '.jsx', '.py', '.gohtml', '.templ', '.vue', '.scss', '.proto', '.sql', '.nut', '.das',
+          '.dshl', '.blk', '.cpp', '.h', '.hlsl', '.inl', '.jam', '.cs', '.c', '.hpp', '.php', '.rb')
+DECLARED = ('.go', '.ts', '.tsx')
+GO_DECL = re.compile(rb'^(?:func\s+(?:\([^)]*\)\s*)?|type\s+)([A-Za-z_]\w+)', re.M)
+TS_DECL = re.compile(rb'^export\s+(?:default\s+)?(?:async\s+)?(?:const|function|class|type|interface|enum)\s+([A-Za-z_]\w+)',
+                     re.M)
+PATH = re.compile(r'(?<![\w./-])(/)?(?:\.\.?/)*([A-Za-z_][\w.-]*(?:/[\w.@+-]+)+)')
+FILE = re.compile(r'[\w.@+-]+\.[A-Za-z]{2,6}\b')
+TICK = re.compile(r'`([^`\n]{3,90})`')
+WORD = re.compile(r'[A-Za-z_]\w{5,}')
+
+
+def leak(key, default):
+    return harnesscfg.get(f"leak.{key}", default=default, required=False)
+
+
+def private_trees():
+    return [tree for tree in harnesscfg.trees() if tree["private"]]
+
+
+class Tree:
+    """Which paths of one private tree are published, from its configuration keys."""
+
+    def __init__(self, spec):
+        self.root = str(spec["path"])
+        self.public = spec.get("public_prefixes", [])
+        self.third = set(spec.get("third_party", ["vendor", "node_modules", "third_party"]))
+        self.closed_dir = re.compile(spec["closed_dirs"], re.I) if spec.get("closed_dirs") else None
+        self.closed_vendor = set(spec.get("closed_vendor", []))
+        self.subroots = spec.get("subroots", [""])
+
+    def third_party(self, rel):
+        parts = rel.split('/')
+        if len(parts) == 1:
+            return '.' in self.third
+        return parts[0] in self.third or 'vendor' in parts[:-1] or 'node_modules' in parts[:-1]
+
+    def published(self, rel):
+        if self.closed_dir and self.closed_dir.search(rel):
+            return False
+        if not any(rel == prefix or rel.startswith(prefix + '/') for prefix in self.public):
+            return False
+        return not set(rel.split('/')[:-1]) & self.closed_vendor
+
+    def listed(self):
+        listed = subprocess.run(['git', '-C', self.root, 'ls-files', '--cached', '--others', '--exclude-standard'],
+                                capture_output=True, text=True)
+        if listed.returncode == 0:
+            return [line for line in listed.stdout.split('\n') if line]
+        out = []
+        for root, dirs, files in os.walk(self.root):
+            dirs[:] = [d for d in dirs if d != '.git']
+            rel = os.path.relpath(root, self.root)
+            out += [f if rel == '.' else f'{rel}/{f}' for f in files]
+        return out
+
+    def closed(self, token):
+        """A path written in text that the tree holds and does not publish, under any of its subroots."""
+        for sub in self.subroots:
+            rel = f'{sub}/{token}' if sub else token
+            if os.path.exists(os.path.join(self.root, rel)) and not self.published(rel) and not self.third_party(rel):
+                return True
+        return False
+
+
+def public_words():
+    found = subprocess.run(['rg', '--no-filename', '-o', '-g', '!**/tests/**', '-g', '!*_test.go', '-g', '!*.md',
+                            r'[A-Za-z_][\w.-]{3,}', *map(str, filter(os.path.exists, public_sources()))],
+                           capture_output=True, text=True).stdout.split()
+    return set(found)
+
+
+def public_sources():
+    return [harnesscfg.kartta() / 'crates', harnesscfg.kartta() / 'bindings'] + \
+        [harnesscfg.expand(path) for path in leak('public_sources', [])]
+
+
+def stamps():
+    """What a lexicon is built from: the git tree of each private tree and public source at its HEAD (None outside
+    git) and a digest of the configuration it reads. A lexicon whose stamps differ is built again."""
+    trees = {}
+    for path in [Tree(spec).root for spec in private_trees()] + public_sources():
+        done = subprocess.run(['git', '-C', str(path), 'rev-parse', 'HEAD:./'], capture_output=True, text=True)
+        trees[str(path)] = done.stdout.strip() if done.returncode == 0 else None
+    read = [private_trees(), leak('allow_files', []), leak('allow_names', [])]
+    digest = hashlib.sha256(json.dumps(read, sort_keys=True, default=str).encode()).hexdigest()
+    return {'trees': trees, 'config': digest}
+
+
+def build_lexicon(path):
+    paths, dirs, closed_files, open_files, third_files = set(), set(), set(), set(), set()
+    names, third_names = set(), set()
+    for spec in private_trees():
+        tree = Tree(spec)
+        for rel in tree.listed():
+            base = os.path.basename(rel)
+            third = tree.third_party(rel)
+            if third:
+                third_files.add(base)
+            elif tree.published(rel):
+                open_files.add(base)
+            else:
+                paths.add(rel)
+                parent = os.path.dirname(rel)
+                while parent:
+                    dirs.add(parent)
+                    parent = os.path.dirname(parent)
+                closed_files.add(base)
+            if rel.endswith(DECLARED) and not tree.published(rel):
+                try:
+                    text = open(os.path.join(tree.root, rel), 'rb').read()
+                except OSError:
+                    continue
+                found = {m.group(1).decode() for r in (GO_DECL, TS_DECL) for m in r.finditer(text)}
+                (third_names if third else names).update(found)
+    public = public_words()
+    allow_files, allow_names = set(leak('allow_files', [])), set(leak('allow_names', []))
+    files = {f for f in closed_files - open_files - third_files - allow_files
+             if f.endswith(SOURCE) and len(f) > 8 and f not in public}
+    names = {n for n in names - third_names - public if len(n) >= 6 and n not in allow_names and re.search('[A-Z]', n)}
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, 'w') as out:
+        json.dump({'paths': sorted(paths), 'dirs': sorted(dirs), 'files': sorted(files), 'names': sorted(names),
+                   'stamps': stamps()}, out)
+
+
+def lexicon(rebuild=False):
+    path = str(harnesscfg.expand(leak('lexicon', str(harnesscfg.cache('leak-lexicon.json')))))
+    d = None
+    if not rebuild and os.path.exists(path):
+        with open(path) as handle:
+            d = json.load(handle)
+        if d.get('stamps') != stamps():
+            d = None
+    if d is None:
+        build_lexicon(path)
+        with open(path) as handle:
+            d = json.load(handle)
+    files = set().union(*(set(v) for k, v in d.items() if k not in ('paths', 'dirs', 'names', 'stamps')))
+    return set(d['paths']), set(d['dirs']), files, set(d['names'])
+
+
+def hits(line, lex, words, trees, allow_paths):
+    paths, dirs, files, names = lex
+    found = []
+    if words:
+        m = words.search(line)
+        if m:
+            found.append(m.group(0))
+    for m in PATH.finditer(line):
+        p = re.sub(r':\d.*$', '', m.group(2).rstrip('.,:;)'))
+        # an absolute path names a private one by any of its tails
+        parts = p.split('/')
+        tails = ['/'.join(parts[at:]) for at in range(len(parts) - 1)] if m.group(1) else [p]
+        for p in tails:
+            if p not in allow_paths and (p in paths or (p in dirs and p.count('/') >= 1)
+                                         or any(t.closed(p) for t in trees)):
+                found.append(p)
+                break
+    for m in FILE.finditer(line):
+        if m.group(0) in files:
+            found.append(m.group(0))
+    for t in TICK.findall(line):
+        found += [w for w in WORD.findall(t) if w in names]
+    return found
+
+
+def main():
+    if '--help' in sys.argv[1:] or '-h' in sys.argv[1:]:
+        print(__doc__)
+        sys.exit(0)
+    if sys.argv[1:] == ['--rebuild']:
+        lexicon(rebuild=True)
+        print('lexicon rebuilt')
+        sys.exit(0)
+    if not sys.argv[1:]:
+        print(__doc__)
+        sys.exit(2)
+    if sys.argv[1] == '--git':
+        if len(sys.argv) != 4:
+            sys.exit(__doc__)
+        repo, commits = sys.argv[2:]
+        git = lambda *args: subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, errors='replace',
+                                           check=True).stdout.splitlines()
+        added = [line[1:] for line in git('diff', commits) if line.startswith('+') and not line.startswith('+++')]
+        sources = [(f'{commits} messages', git('log', '--format=%B', commits)), (f'{commits} added', added)]
+    else:
+        sources = [(path, open(path, errors='replace').read().splitlines()) for path in sys.argv[1:]]
+    lex = lexicon()
+    listed = leak('words', [])
+    words = re.compile(r'\b(' + '|'.join(map(re.escape, listed)) + r')\b', re.I) if listed else None
+    trees = [Tree(spec) for spec in private_trees() if os.path.isdir(spec['path'])]
+    allow_paths = set(leak('allow_paths', []))
+    allowed = set(os.environ.get('LEAK_ALLOW', '').lower().split())
+    bad = 0
+    for label, lines in sources:
+        for n, line in enumerate(lines, 1):
+            found = [word for word in hits(line, lex, words, trees, allow_paths) if word.lower() not in allowed]
+            if found:
+                bad += 1
+                print(f'{label}:{n}: {" | ".join(sorted(set(found)))[:150]}')
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()
