@@ -56,10 +56,23 @@ const MODIFIERS: [&[u8]; 29] = [
     b"export",
 ];
 
-/// The copy of `source`.
-pub(crate) fn copy(source: &[u8]) -> Copy {
+/// The copy of `source`, of the spans `blocks` names alone where it names any, every other byte but a newline blanked.
+pub(crate) fn copy(source: &[u8], blocks: Option<&[Range<usize>]>) -> Copy {
+    let text = blocks.map_or_else(
+        || source.to_vec(),
+        |blocks| {
+            let mut text: Vec<u8> = source
+                .iter()
+                .map(|&byte| if byte == b'\n' { b'\n' } else { b' ' })
+                .collect();
+            for block in blocks {
+                text[block.clone()].copy_from_slice(&source[block.clone()]);
+            }
+            text
+        },
+    );
     let mut rewriter = Rewriter {
-        text: source.to_vec(),
+        text,
         at: 0,
         line_start: true,
         prev: Prev::Start,
@@ -152,8 +165,39 @@ impl Rewriter {
         self.line_start = false;
     }
 
+    // constraint: DSHL writes its own directives into an hlsl block, `##if shader == x`, which the C++ grammar refuses;
+    // a conditional is copied as `#if 1` so that its branches stay apart, and DSHL's walk reads its condition, and
+    // any other DSHL directive is blanked; a C directive is left as written, a `#define` body included
     fn directive(&mut self) {
+        let start = self.at;
+        let name = self.past_spaces(start + 2);
+        let dshl = self.byte(start + 1) == b'#' && is_word_start(self.byte(name));
         self.skip_directive();
+        if dshl {
+            self.dshl_directive(start..self.at, name);
+        }
+    }
+
+    fn dshl_directive(&mut self, line: Range<usize>, name: usize) {
+        let name_end = self.past_word(name);
+        match &self.text[name..name_end] {
+            b"if" | b"elif" => {
+                self.blank(name_end..line.end);
+                self.text[line.start] = b' ';
+                if name_end + 1 < line.end {
+                    self.text[name_end + 1] = b'1';
+                }
+            }
+            b"else" | b"endif" => self.text[line.start] = b' ',
+            _ => self.blank(line),
+        }
+    }
+
+    fn past_spaces(&self, mut at: usize) -> usize {
+        while matches!(self.byte(at), b' ' | b'\t') {
+            at += 1;
+        }
+        at
     }
 
     fn skip_directive(&mut self) {
@@ -390,6 +434,14 @@ impl Rewriter {
                     self.semantics(at);
                 }
             }
+            // constraint: DSHL names a resource's register slot after its name in an hlsl block, `buf@uav`
+            // (`prog/tools/ShaderCompiler2/changelog.md:71`), and `@` is no C++ token
+            b'@' if self.prev == Prev::Word && is_word_start(self.byte(self.at)) => {
+                let end = self.past_word(self.at);
+                self.blank(at..end);
+                self.at = end;
+                return;
+            }
             b'[' if self.opens_a_statement() && self.byte(self.at) != b'[' => {
                 if let Some(end) = self
                     .past_annotation(self.at)
@@ -435,7 +487,7 @@ mod tests {
     use super::*;
 
     fn copied(source: &str) -> String {
-        let copy = copy(source.as_bytes());
+        let copy = copy(source.as_bytes(), None);
         assert_eq!(copy.text.len(), source.len(), "the copy keeps every offset");
         String::from_utf8(copy.text).unwrap()
     }
@@ -490,7 +542,7 @@ mod tests {
     #[test]
     fn a_constant_buffer_keeps_its_members_as_globals_and_is_recorded() {
         let source = "cbuffer Frame : register(b0)\n{\n  float4 tint;\n};\nfloat4 after;\n";
-        let copy = copy(source.as_bytes());
+        let copy = copy(source.as_bytes(), None);
 
         assert_eq!(
             String::from_utf8(copy.text).unwrap(),
@@ -503,6 +555,26 @@ mod tests {
                 head: 0..29,
                 end: 48,
             }]
+        );
+    }
+
+    #[test]
+    fn a_block_keeps_its_own_text_and_dshl_s_directives_read_as_c_conditionals() {
+        let source = concat!(
+            "shader s {\n  hlsl {\n##if x == y\n  float a@f1;\n##elif z\n  float b;\n",
+            "##else\n##assert(1)\n##endif\n  }\n}\n",
+        );
+        let start = source.find("hlsl {").unwrap() + 6;
+        let end = source.rfind("  }").unwrap();
+        let block = start..end;
+        let copy = copy(source.as_bytes(), Some(std::slice::from_ref(&block)));
+
+        assert_eq!(
+            String::from_utf8(copy.text).unwrap(),
+            concat!(
+                "          \n        \n #if 1     \n  float a   ;\n #elif 1\n  float b;\n",
+                " #else\n           \n #endif\n   \n \n",
+            )
         );
     }
 

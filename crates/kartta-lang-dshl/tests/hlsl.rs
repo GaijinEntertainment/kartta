@@ -1,5 +1,5 @@
-//! What an HLSL file extracts to from its bytes alone: the functions, structures, globals and constant buffers it
-//! declares, the calls it makes, the names it reads and the files it includes.
+//! What an HLSL file, and the HLSL of a DSHL file's hlsl blocks, extracts to: the functions, structures, globals and
+//! constant buffers it declares, the calls it makes, the names it reads and the files it includes.
 
 use kartta_lang::{FILE_SCOPE, Language, RawExtraction, SymbolKind};
 use kartta_lang_dshl::{Dshl, Hlsl};
@@ -145,4 +145,83 @@ fn a_method_of_an_hlsl_object_is_recorded_only_on_a_value_of_a_type_the_file_nam
     );
 
     assert_eq!(calls(&raw), [(Some("main_ps"), "Load")]);
+}
+
+#[test]
+fn the_hlsl_of_a_dshl_file_s_blocks_extracts_beside_its_dshl() {
+    let raw = Dshl::new().extract(
+        b"float4 tint = (1, 1, 1, 1);\n\
+          shader lit\n{\n\
+            (ps) { tint@f4 = tint; }\n\
+            hlsl(ps) {\n\
+          #include \"common.hlsli\"\n\
+          ##if shader == lit\n\
+              float4 shade(float4 c) { return c * tint; }\n\
+          ##endif\n\
+              float4 main_ps() : SV_Target { return shade(1); }\n\
+            }\n}\n",
+    );
+
+    assert_eq!(
+        kinds(&raw),
+        [
+            ("tint", SymbolKind::Variable, 1),
+            ("lit", SymbolKind::Class, 2),
+            ("lit.tint", SymbolKind::Field, 4),
+            ("shade", SymbolKind::Function, 8),
+            ("main_ps", SymbolKind::Function, 10),
+        ]
+    );
+    assert_eq!(calls(&raw), [(Some("main_ps"), "shade")]);
+    assert_eq!(
+        uses(&raw),
+        [("lit", "tint"), ("lit", "lit"), ("shade", "tint")]
+    );
+    let specs: Vec<&str> = raw
+        .directives
+        .iter()
+        .map(|directive| directive.spec.as_str())
+        .collect();
+    assert_eq!(specs, ["common.hlsli"]);
+}
+
+#[test]
+fn every_hlsl_block_of_a_shader_is_read() {
+    let raw = Dshl::new().extract(
+        b"shader lit\n{\n\
+            hlsl(vs) { float4 main_vs() : SV_Position { return 0; } }\n\
+            hlsl(ps) { float4 main_ps() : SV_Target { return 0; } }\n\
+          }\n",
+    );
+
+    assert_eq!(
+        kinds(&raw),
+        [
+            ("lit", SymbolKind::Class, 1),
+            ("main_vs", SymbolKind::Function, 3),
+            ("main_ps", SymbolKind::Function, 4),
+        ]
+    );
+}
+
+#[test]
+fn the_block_of_a_preshader_binding_declares_no_symbol() {
+    let raw = Dshl::new().extract(
+        b"buffer lights;\n\
+          shader lit\n{\n\
+            (ps) { lights@buf = lights hlsl { StructuredBuffer<float4> lights@buf; }; }\n\
+            hlsl(ps) { float4 first() { return lights[0]; } }\n\
+          }\n",
+    );
+
+    assert_eq!(
+        kinds(&raw),
+        [
+            ("lights", SymbolKind::Variable, 1),
+            ("lit", SymbolKind::Class, 2),
+            ("lit.lights", SymbolKind::Field, 4),
+            ("first", SymbolKind::Function, 5),
+        ]
+    );
+    assert_eq!(uses(&raw), [("lit", "lights"), ("first", "lights")]);
 }

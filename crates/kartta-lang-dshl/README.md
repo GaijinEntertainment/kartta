@@ -21,7 +21,8 @@ A `supports` statement makes each block it names a parent of the shader or block
 with several. A macro invocation is a call of the macro, made by the declaration around it, or from file scope outside
 every declaration. A name that a condition, an `assume`, a `##if`, `##bool` or `##declare` directive, a preshader value
 or an initial value reads is a use; keyword-like values, intrinsics and hardware features are not. The text of an
-`hlsl { }` block is HLSL: no HLSL declaration is a symbol, and only its `#include` lines are read, as includes.
+`hlsl { }` block is HLSL, read as an HLSL file is, and its `#include` lines are includes; the block of a preshader
+binding, which declares the HLSL side of the variable the binding reads, is left out.
 
 ## HLSL
 
