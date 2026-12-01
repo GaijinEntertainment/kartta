@@ -84,7 +84,7 @@ use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, Implements,
     InheritedMembers, Language, MemberCalls, OwnMembers, RawExtraction, ReceiverMembers, Receivers,
-    Repository, Resolver, SameMethod, TypeArguments,
+    Repository, Resolver, SameMethod, Twins, TypeArguments,
 };
 
 use crate::resolve::Namespaces;
@@ -115,6 +115,9 @@ const CONVENTIONS: Conventions = {
     // C# standard `classes.md` 15.2.4 and `interfaces.md` 19.2.4
     conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(writes_no_arguments));
     conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
+    // constraint: overload resolution keeps the applicable candidates and picks the best by the conversions of the
+    // arguments' types, C# standard `expressions.md` 12.6.4
+    conventions.twins = Twins::Overloads;
     conventions.includers = Some(
         "the files whose using directive names the namespace of this file's directory, and those whose static or \
          alias using directive names a type of this file's name",

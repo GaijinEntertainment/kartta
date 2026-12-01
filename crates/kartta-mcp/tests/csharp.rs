@@ -281,3 +281,47 @@ fn a_call_on_a_value_of_a_sub_interface_reaches_only_the_classes_that_implement_
         ]
     );
 }
+
+#[test]
+fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely_and_one_its_count_picks_as_certain()
+ {
+    let answers = answers(
+        &[(
+            "C.cs",
+            concat!(
+                "namespace Fx;\n\npublic class C\n{\n",
+                "    public void F(int x) { }\n",
+                "    public void F(string s) { }\n",
+                "    public void G(int a) { }\n",
+                "    public void G(int a, int b) { }\n",
+                "    public void ByType() { F(\"s\"); }\n",
+                "    public void ByCount() { G(1, 2); }\n",
+                "}\n",
+            ),
+        )],
+        &[
+            ("find_callees", json!({"name": "Fx.C.ByType"})),
+            ("find_callees", json!({"name": "Fx.C.ByCount"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.C.ByType" total="1">"#,
+                r#"<match lang="csharp" of="ByType" qn="Fx.C.ByType" loc="C.cs:9" total="1" unexpanded="1">"#,
+                r#"<ref name="F" qn="Fx.C.F" loc="C.cs:5" role="consumer" confidence="likely" hops="1" at="9"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.C.ByCount" total="1">"#,
+                r#"<match lang="csharp" of="ByCount" qn="Fx.C.ByCount" loc="C.cs:10" total="1" unexpanded="1">"#,
+                r#"<ref name="G" qn="Fx.C.G" loc="C.cs:8" role="consumer" hops="1" at="10"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
