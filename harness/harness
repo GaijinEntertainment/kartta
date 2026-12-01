@@ -155,6 +155,10 @@ GROUPS = {
     "land": ("merge a pull request and clean up after it", {
         "pr": ("land.sh", [], BASE + ("kartta.github", "kartta.worktrees"), "merge on ci-ok and a clean leak check, then clean up"),
     }),
+    "probe": ("example probes: scratch crates and censuses that show how to check a delta", {
+        "list": ("catalogue.py", ["list"], (), "each probe, how it builds and how it runs"),
+        "build": ("catalogue.py", ["build"], BASE, "build one probe crate into the cache"),
+    }),
 }
 
 

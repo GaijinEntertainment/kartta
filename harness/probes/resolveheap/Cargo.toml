@@ -1,0 +1,11 @@
+[package]
+name = "resolveheap"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+kartta = { path = "../../../crates/kartta" }
+kartta-languages = { path = "../../../crates/kartta-languages" }

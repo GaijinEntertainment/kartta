@@ -1,0 +1,40 @@
+path: crates/kartta-lang-php/src/walk.rs
+--- find
+    fn name_field_receivers(&mut self) {
+        for (call, field) in &self.field_calls {
+--- replace
+    fn name_field_receivers(&mut self) {
+        for symbol in &self.raw.symbols {
+            eprintln!(
+                "PROBE-SYM\t{:?}\t{}\t{}\t{}\t{}",
+                symbol.kind,
+                symbol.qualified_name,
+                symbol.exported,
+                symbol.line,
+                symbol.parents.join(",")
+            );
+        }
+        for ((id, name), held) in &self.fields {
+            let (class, how) = match held {
+                FieldClass::Settled(Some(class)) => (class.as_str(), "typed"),
+                FieldClass::Settled(None) => ("-", "none"),
+                FieldClass::Written(class) => (class.as_str(), "written"),
+            };
+            eprintln!(
+                "PROBE-FIELD\t{}\t{}\t{class}\t{how}",
+                self.raw.symbols[id.0 as usize].qualified_name,
+                String::from_utf8_lossy(name),
+            );
+        }
+        for (call, (id, name)) in &self.field_calls {
+            let at = &self.raw.calls[*call];
+            eprintln!(
+                "PROBE-CALL\t{}\t{}\t{}\t{}\t{}",
+                self.raw.symbols[id.0 as usize].qualified_name,
+                String::from_utf8_lossy(name),
+                at.callee,
+                at.line,
+                at.receiver.as_deref().unwrap_or("-"),
+            );
+        }
+        for (call, field) in &self.field_calls {

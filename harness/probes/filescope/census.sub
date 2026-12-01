@@ -1,0 +1,31 @@
+path: crates/kartta-graph/src/calls.rs
+--- find
+type Rank<'g> = fn(&mut Calls<'g>, SymbolAt) -> usize;
+--- replace
+impl Graph {
+    /// Probe: every definition with each file whose top level names it and sees it, as
+    /// `(definition, call target, user file, confidence)`.
+    #[must_use]
+    pub fn file_scope_census(&self) -> Vec<(Definition<'_>, bool, &str, u8)> {
+        let calls = Calls::new(self);
+        let mut rows = Vec::new();
+        for (slot, file) in self.files.iter().enumerate() {
+            let Some(file) = file else { continue };
+            for index in 0..file.symbols.len() {
+                let at = SymbolAt::new(slot as u32, index as u32);
+                let target = calls.cascade.is_call_target(self.sym(at));
+                for (user, confidence) in calls.file_scope_callers(at) {
+                    rows.push((
+                        self.definition_at(at),
+                        target,
+                        self.strings.resolve(self.file(user).path),
+                        confidence,
+                    ));
+                }
+            }
+        }
+        rows
+    }
+}
+
+type Rank<'g> = fn(&mut Calls<'g>, SymbolAt) -> usize;

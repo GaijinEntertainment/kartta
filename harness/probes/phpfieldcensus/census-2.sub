@@ -1,0 +1,32 @@
+path: crates/kartta-lang-php/src/walk.rs
+--- find
+        if let Some(field) = held.and_then(|held| self.own_field(held))
+            && !callee.is_empty()
+        {
+            self.field_calls.push((self.raw.calls.len(), field));
+        }
+--- replace
+        if let Some(access) = held.filter(|held| held.kind() == "scoped_property_access_expression")
+            && self.own_field(access).is_none()
+            && let Some(scope) = access.child_by_field_name("scope")
+        {
+            let spelled = if NAMES.contains(&scope.kind()) {
+                self.class_name(scope)
+            } else {
+                text(scope, self.source)
+            };
+            let open = self.types.last().map_or_else(String::new, |open| {
+                self.raw.symbols[open.id.0 as usize].qualified_name.clone()
+            });
+            eprintln!(
+                "PROBE-SCOPED\t{open}\t{}\t{spelled}\t{}\t{callee}\t{}",
+                scope.kind(),
+                text(access, self.source),
+                call.start_position().row + 1,
+            );
+        }
+        if let Some(field) = held.and_then(|held| self.own_field(held))
+            && !callee.is_empty()
+        {
+            self.field_calls.push((self.raw.calls.len(), field));
+        }
