@@ -27,11 +27,7 @@ impl Resolver for Namespaces {
         };
         // constraint: a type of the file's own namespace is in scope with no using directive, C# standard
         // `basic-concepts.md`:685, and the namespace's other files most often share the file's directory
-        extraction.bindings.push(ImportBinding::new(
-            Some(".".to_owned()),
-            Some(directory.to_owned()),
-            String::new(),
-        ));
+        extraction.bindings.push(dot_import(directory));
 
         let lookup = Lookup {
             path,
@@ -43,9 +39,17 @@ impl Resolver for Namespaces {
         let mut included: Vec<String> = Vec::new();
         for directive in directives {
             let files = match directive.form {
-                NAMESPACE_USING => lookup.namespace_files(&directive.spec),
+                // constraint: a using directive of a namespace puts the namespace's types in the file's scope, C#
+                // standard `namespaces.md` 14.6.3, as a dot import puts a directory's names in it
+                NAMESPACE_USING => {
+                    let dirs = lookup.namespace_dirs(&directive.spec);
+                    extraction
+                        .bindings
+                        .extend(dirs.iter().map(|dir| dot_import(dir)));
+                    lookup.files_of(&dirs)
+                }
                 ALIAS_USING => lookup.type_file(&directive.spec).map_or_else(
-                    || lookup.namespace_files(&directive.spec),
+                    || lookup.files_of(&lookup.namespace_dirs(&directive.spec)),
                     |file| vec![file],
                 ),
                 _ => lookup.type_file(&directive.spec).into_iter().collect(),
@@ -132,10 +136,9 @@ impl Lookup<'_> {
             .any(|file| has_extension(&file, &["cs"]))
     }
 
-    /// The C# files directly in the directories that hold the namespace `namespace`, the importing file aside.
-    fn namespace_files(&self, namespace: &str) -> Vec<String> {
-        self.namespace_dirs(namespace)
-            .iter()
+    /// The C# files directly in the directories `dirs`, the importing file aside.
+    fn files_of(&self, dirs: &[String]) -> Vec<String> {
+        dirs.iter()
             .flat_map(|directory| self.repository.files_in_dir(directory))
             .filter(|file| has_extension(file, &["cs"]) && file != self.path)
             .collect()
@@ -157,6 +160,15 @@ impl Lookup<'_> {
                 .find(|file| self.repository.contains(file))
         })
     }
+}
+
+/// A binding that puts the names the files of `directory` declare in the file's scope, as a dot import does.
+fn dot_import(directory: &str) -> ImportBinding {
+    ImportBinding::new(
+        Some(".".to_owned()),
+        Some(directory.to_owned()),
+        String::new(),
+    )
 }
 
 /// The segments `first` and `others` joined into a relative path, the separator after `first` and before each of

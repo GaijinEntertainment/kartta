@@ -65,3 +65,219 @@ fn a_method_is_found_by_its_namespace_qualified_name_and_outlined_with_its_class
         ]
     );
 }
+
+const SHAPES: &[(&str, &str)] = &[
+    (
+        "src/Fx.Shapes/Fx.Shapes.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\" />\n",
+    ),
+    (
+        "src/Fx.Shapes/IShape.cs",
+        "namespace Fx.Shapes;\n\npublic interface IShape\n{\n    double Area();\n}\n",
+    ),
+    (
+        "src/Fx.Shapes/Circle.cs",
+        "namespace Fx.Shapes;\n\npublic class Circle : IShape\n{\n    public double Area() => 3.0;\n}\n",
+    ),
+    (
+        "src/Fx.Shapes/Square.cs",
+        concat!(
+            "namespace Fx.Shapes;\n",
+            "\n",
+            "public class Square : IShape\n",
+            "{\n",
+            "    public double Area() => 1.0;\n",
+            "    public void Grow() { }\n",
+            "    public bool Fits(Circle c) => c.Area() < Area();\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Shapes/ShapeExtensions.cs",
+        concat!(
+            "namespace Fx.Shapes;\n",
+            "\n",
+            "public static class ShapeExtensions\n",
+            "{\n",
+            "    public static double Twice(this IShape shape) => shape.Area() * 2;\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.App/Report.cs",
+        concat!(
+            "using Fx.Shapes;\n",
+            "\n",
+            "namespace Fx.App;\n",
+            "\n",
+            "public class Report\n",
+            "{\n",
+            "    private Square _last;\n",
+            "\n",
+            "    public double Total(IShape shape, Square square)\n",
+            "    {\n",
+            "        square.Grow();\n",
+            "        _last.Grow();\n",
+            "        return shape.Area() + shape.Twice();\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn a_call_binds_through_the_type_its_receiver_is_declared_as_and_an_interface_call_reaches_its_implementations()
+ {
+    let answers = answers(
+        SHAPES,
+        &[
+            ("find_implementations", json!({"name": "IShape"})),
+            ("find_callers", json!({"name": "Grow"})),
+            ("find_callees", json!({"name": "Total"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<implementations of="IShape" total="2">"#,
+                r#"<type name="Circle" qn="Fx.Shapes.Circle" lang="csharp" loc="src/Fx.Shapes/Circle.cs:3-6"/>"#,
+                r#"<type name="Square" qn="Fx.Shapes.Square" lang="csharp" loc="src/Fx.Shapes/Square.cs:3-8"/>"#,
+                "</implementations>",
+            ]),
+            lines(&[
+                r#"<callers of="Grow" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Grow" qn="Fx.Shapes.Square.Grow" loc="src/Fx.Shapes/Square.cs:6" "#,
+                    r#"total="1" consumers="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="Total" qn="Fx.App.Report.Total" loc="src/Fx.App/Report.cs:9-14" role="consumer" "#,
+                    r#"hops="1" at="11"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callees of="Total" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Total" qn="Fx.App.Report.Total" loc="src/Fx.App/Report.cs:9-14" "#,
+                    r#"total="5" unexpanded="5">"#,
+                ),
+                concat!(
+                    r#"<ref name="Area" qn="Fx.Shapes.IShape.Area" loc="src/Fx.Shapes/IShape.cs:5" role="consumer" "#,
+                    r#"hops="1" at="13"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Twice" qn="Fx.Shapes.ShapeExtensions.Twice" "#,
+                    r#"loc="src/Fx.Shapes/ShapeExtensions.cs:5" "#,
+                    r#"role="consumer" confidence="likely" hops="1" at="13"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Grow" qn="Fx.Shapes.Square.Grow" loc="src/Fx.Shapes/Square.cs:6" role="consumer" "#,
+                    r#"hops="1" at="11"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Area" qn="Fx.Shapes.Circle.Area" loc="src/Fx.Shapes/Circle.cs:5" role="consumer" "#,
+                    r#"through="Fx.Shapes.IShape.Area" hops="1" at="13"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Area" qn="Fx.Shapes.Square.Area" loc="src/Fx.Shapes/Square.cs:5" role="consumer" "#,
+                    r#"through="Fx.Shapes.IShape.Area" hops="1" at="13"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_using_directive_imports_its_namespace_s_files_and_a_field_is_referenced_where_a_body_reads_it()
+{
+    let answers = answers(
+        SHAPES,
+        &[
+            ("find_importers", json!({"file": "src/Fx.Shapes/Square.cs"})),
+            ("find_references", json!({"name": "_last"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<importers of="src/Fx.Shapes/Square.cs" total="1">"#,
+                concat!(
+                    r#"<note>the csharp graph counts the files whose using directive names the namespace of "#,
+                    r#"this file's "#,
+                    r#"directory, and those whose static or alias using directive names a type of this file's "#,
+                    r#"name</note>"#,
+                ),
+                r#"<file path="src/Fx.App/Report.cs"/>"#,
+                "</importers>",
+            ]),
+            lines(&[
+                r#"<references of="_last" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="_last" qn="Fx.App.Report._last" loc="src/Fx.App/Report.cs:7" "#,
+                    r#"kind="field" total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="src/Fx.App/Report.cs" total="1">"#,
+                r#"<ref name="Total" qn="Fx.App.Report.Total" lines="9-14" role="consumer" site="read" at="12"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_a_value_of_a_sub_interface_reaches_only_the_classes_that_implement_it_or_inherit_into_one()
+ {
+    let answers = answers(
+        &[
+            ("P/I.cs", "namespace P;\npublic interface I { void M(); }\n"),
+            ("P/J.cs", "namespace P;\npublic interface J : I {}\n"),
+            (
+                "P/X.cs",
+                "namespace P;\npublic class X : J { public void M() {} }\n",
+            ),
+            (
+                "P/Y.cs",
+                "namespace P;\npublic class Y : I { public void M() {} }\n",
+            ),
+            (
+                "P/A.cs",
+                "namespace P;\npublic class A\n{\n    void F(J j) { j.M(); }\n    void G(I i) { i.M(); }\n}\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "P.A.F"})),
+            ("find_callers", json!({"name": "P.Y.M"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="P.A.F" total="1">"#,
+                r#"<match lang="csharp" of="F" qn="P.A.F" loc="P/A.cs:4" total="2" unexpanded="2">"#,
+                r#"<ref name="M" qn="P.I.M" loc="P/I.cs:2" role="consumer" hops="1" at="4"/>"#,
+                r#"<ref name="M" qn="P.X.M" loc="P/X.cs:2" role="consumer" through="P.I.M" hops="1" at="4"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callers of="P.Y.M" total="1">"#,
+                r#"<match lang="csharp" of="M" qn="P.Y.M" loc="P/Y.cs:2" total="1" consumers="1">"#,
+                r#"<ref name="G" qn="P.A.G" loc="P/A.cs:5" role="consumer" through="P.I.M" hops="1" at="5"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+        ]
+    );
+}

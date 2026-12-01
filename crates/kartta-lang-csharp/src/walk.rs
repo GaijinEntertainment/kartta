@@ -1,6 +1,15 @@
+use std::collections::HashMap;
+
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, text, uncommented};
-use kartta_lang::{Banner, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolKind};
+use kartta_lang::{
+    Banner, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
+};
 use tree_sitter::{Node, Tree};
+
+use crate::walk::names::{Names, Pending};
+
+mod body;
+mod names;
 
 /// `using a.b;`, its specifier the namespace's name.
 pub(crate) const NAMESPACE_USING: u32 = 0;
@@ -19,10 +28,17 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
         namespaces: Vec::new(),
         types: Vec::new(),
+        sites: Vec::new(),
+        names: Names::default(),
+        locals: HashMap::new(),
+        scopes: Vec::new(),
+        pending: Vec::new(),
+        declarators: Vec::new(),
+        parents: Vec::new(),
         raw: RawExtraction::default(),
     };
     preorder(tree.root_node(), |node| walk.visit(node));
-    walk.raw
+    names::finish(walk.raw, &walk.names, walk.parents, walk.pending)
 }
 
 /// A namespace whose declaration is open at the node the walk visits: the byte it ends at and its name from the root.
@@ -31,18 +47,40 @@ type OpenNamespace = (usize, String);
 
 /// A type declaration whose body is open at the node the walk visits.
 struct OpenType {
+    id: SymbolId,
     start: usize,
     end: usize,
     qualified: String,
     name: String,
+    /// The simple name of the class it derives from, the first type its base list names.
+    base: Option<String>,
     members_public: bool,
 }
+
+/// A local whose scope is open: the byte its scope ends at, its name, and what the name was bound to before, which
+/// the walk restores as it leaves the scope.
+type Scope = (usize, String, Option<Option<String>>);
 
 struct Walk<'s> {
     source: &'s [u8],
     flags: SymbolFlags,
     namespaces: Vec<OpenNamespace>,
     types: Vec<OpenType>,
+    /// The symbols whose declaration is open at the node the walk visits, with the byte each ends at.
+    sites: Vec<(usize, SymbolId)>,
+    names: Names,
+    /// The locals and parameters in scope at the node the walk visits, with the type each is declared as where the
+    /// walk can name it.
+    locals: HashMap<String, Option<String>>,
+    /// The locals whose scope is open, innermost last.
+    scopes: Vec<Scope>,
+    pending: Vec<Pending>,
+    /// The fields of the field declaration the walk is in whose declarators it has not reached yet, by the byte each
+    /// declarator starts at.
+    declarators: Vec<(usize, SymbolId)>,
+    /// The types each type declaration derives from, as written, which the walk names once it has seen the whole
+    /// file.
+    parents: Vec<(SymbolId, Vec<String>)>,
     raw: RawExtraction,
 }
 
@@ -54,6 +92,17 @@ impl Walk<'_> {
         }
         while self.namespaces.last().is_some_and(|&(end, _)| end <= start) {
             self.namespaces.pop();
+        }
+        while self.sites.last().is_some_and(|&(end, _)| end <= start) {
+            self.sites.pop();
+        }
+        while self.scopes.last().is_some_and(|&(end, _, _)| end <= start) {
+            if let Some((_, name, outer)) = self.scopes.pop() {
+                match outer {
+                    Some(outer) => self.locals.insert(name, outer),
+                    None => self.locals.remove(&name),
+                };
+            }
         }
 
         match node.kind() {
@@ -95,7 +144,38 @@ impl Walk<'_> {
                 self.enum_member(node);
                 true
             }
-            _ => true,
+            "variable_declarator" => {
+                self.declarator(node);
+                true
+            }
+            _ if self.sites.is_empty() => true,
+            _ => self.body(node),
+        }
+    }
+
+    /// The symbol whose declaration holds the node the walk visits.
+    fn site(&self) -> SymbolId {
+        self.sites.last().map_or(FILE_SCOPE, |&(_, id)| id)
+    }
+
+    /// The symbols of the types around the node the walk visits, innermost first.
+    fn owners(&self) -> Vec<SymbolId> {
+        self.types.iter().rev().map(|open| open.id).collect()
+    }
+
+    fn open_site(&mut self, node: Node<'_>, id: SymbolId) {
+        self.sites.push((node.end_byte(), id));
+        self.locals.clear();
+        self.scopes.clear();
+    }
+
+    /// Opens the site of the field a field declaration's `declarator` declares, so its initializer's calls are the
+    /// field's.
+    fn declarator(&mut self, declarator: Node<'_>) {
+        let start = declarator.start_byte();
+        if let Some(at) = self.declarators.iter().position(|&(at, _)| at == start) {
+            let (_, id) = self.declarators.swap_remove(at);
+            self.sites.push((declarator.end_byte(), id));
         }
     }
 
@@ -131,9 +211,13 @@ impl Walk<'_> {
         let spec = text(target, self.source);
         let mut directive = match alias {
             Some(alias) => {
+                let alias = text(alias, self.source);
+                let mut target = spec.clone();
+                target.retain(|c| !c.is_whitespace());
+                self.names.alias(&alias, &target);
                 let mut directive =
                     RawDirective::new(ALIAS_USING, spec, line(node.start_position().row));
-                directive.names.push(text(alias, self.source));
+                directive.names.push(alias);
                 directive
             }
             None if child_nodes(node).any(|part| part.kind() == "static") => {
@@ -212,16 +296,31 @@ impl Walk<'_> {
         symbol.owner = owner;
         symbol.exported = exported;
         symbol.signature = self.signature(node);
-        self.raw.push_symbol(symbol);
+        let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
 
         if node.kind() == "delegate_declaration" {
             return;
         }
+        let parents: Vec<String> = named_child_nodes(node)
+            .filter(|part| part.kind() == "base_list")
+            .flat_map(named_child_nodes)
+            .filter_map(|ty| self.type_written(ty))
+            .collect();
+        let base = (kind == SymbolKind::Class)
+            .then(|| parents.first())
+            .flatten()
+            .map(|written| last_name(written).to_owned());
+        if !parents.is_empty() {
+            self.parents.push((id, parents));
+        }
         self.types.push(OpenType {
+            id,
             start: node.start_byte(),
             end: node.end_byte(),
             qualified,
             name,
+            base,
             members_public: kind == SymbolKind::Interface,
         });
         if node.kind() == "record_declaration" {
@@ -264,7 +363,8 @@ impl Walk<'_> {
             .map_or((0, 0), |parameters| {
                 parameter_counts(parameters, self.source)
             });
-        self.raw.push_symbol(symbol);
+        let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
     }
 
     fn property(&mut self, node: Node<'_>) {
@@ -277,15 +377,21 @@ impl Walk<'_> {
         else {
             return;
         };
-        let qualified = format!("{}.{name}", owner.qualified);
-        let owner_name = owner.name.clone();
+        let (type_name, owner_name) = (owner.qualified.clone(), owner.name.clone());
         let exported = member_exported(node, owner);
+        if let Some(written) = node
+            .child_by_field_name("type")
+            .and_then(|ty| self.value_type(ty))
+        {
+            self.names.declare_field(&type_name, &name, &written);
+        }
         let mut symbol = self.symbol(node, &name, SymbolKind::Field);
-        symbol.qualified_name = qualified;
+        symbol.qualified_name = format!("{type_name}.{name}");
         symbol.owner = Some(owner_name);
         symbol.exported = exported;
         symbol.signature = self.signature(node);
-        self.raw.push_symbol(symbol);
+        let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
     }
 
     fn fields(&mut self, node: Node<'_>) {
@@ -303,6 +409,9 @@ impl Walk<'_> {
             .child_by_field_name("type")
             .map(|ty| uncommented(node, node.start_byte()..ty.end_byte(), self.source));
         let declared = declared.as_deref().unwrap_or_default();
+        let written = declaration
+            .child_by_field_name("type")
+            .and_then(|ty| self.value_type(ty));
         for declarator in
             named_child_nodes(declaration).filter(|part| part.kind() == "variable_declarator")
         {
@@ -317,7 +426,14 @@ impl Walk<'_> {
             symbol.owner = Some(owner_name.clone());
             symbol.exported = exported;
             symbol.signature = Some(format!("{declared} {name}"));
-            self.raw.push_symbol(symbol);
+            if let Some(written) = &written {
+                self.names.declare_field(&qualifier, &name, written);
+            }
+            let id = self.raw.push_symbol(symbol);
+            if self.declarators.is_empty() {
+                self.open_site(node, id);
+            }
+            self.declarators.push((declarator.start_byte(), id));
         }
     }
 
@@ -337,7 +453,8 @@ impl Walk<'_> {
         symbol.qualified_name = qualified;
         symbol.owner = Some(owner_name);
         symbol.exported = true;
-        self.raw.push_symbol(symbol);
+        let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
     }
 
     // constraint: a record's positional parameters are its public properties, Roslyn
@@ -358,6 +475,12 @@ impl Walk<'_> {
             else {
                 continue;
             };
+            if let Some(written) = parameter
+                .child_by_field_name("type")
+                .and_then(|ty| self.value_type(ty))
+            {
+                self.names.declare_field(&qualifier, &name, &written);
+            }
             let mut symbol = self.symbol(parameter, &name, SymbolKind::Field);
             symbol.qualified_name = format!("{qualifier}.{name}");
             symbol.owner = Some(owner_name.clone());
@@ -413,6 +536,11 @@ fn member_exported(node: Node<'_>, owner: &OpenType) -> bool {
     }
     (has_modifier(node, "public") || has_modifier(node, "protected"))
         && !has_modifier(node, "private")
+}
+
+/// The last name of the type `written`, `User` for `Fx.Models.User`.
+pub(crate) fn last_name(written: &str) -> &str {
+    written.rsplit('.').next().unwrap_or(written)
 }
 
 fn has_modifier(node: Node<'_>, modifier: &str) -> bool {
