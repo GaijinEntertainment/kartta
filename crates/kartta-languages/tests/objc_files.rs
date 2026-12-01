@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Limits};
+use kartta::{BuildOptions, Engine, Limits, confidence};
 use tempfile::TempDir;
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -50,6 +50,62 @@ fn a_function_an_objective_cpp_file_defines_is_found_and_bound_from_cpp() {
         .map(|reached| reached.symbol.qualified_name)
         .collect();
     assert_eq!(callers, ["cppUser"]);
+}
+
+#[test]
+fn a_message_send_binds_the_method_its_selector_names_on_the_receiver_s_class() {
+    let (_tree, engine) = build(&[(
+        "widget.m",
+        "@interface Widget : NSObject\n- (void)drawIn:(int)rect;\n@end\n\
+         @interface Gadget : NSObject\n- (void)drawIn:(int)rect;\n@end\n\n\
+         @implementation Widget\n- (void)drawIn:(int)rect {}\n- (void)redraw { [self drawIn:1]; }\n@end\n\n\
+         void paint(Widget *widget) { [widget drawIn:2]; }\n",
+    )]);
+    let (_, graph) = engine
+        .graph_of("widget.m")
+        .expect("a language claims the file");
+
+    let callers = |name: &str| -> Vec<String> {
+        let mut callers: Vec<String> = (graph.callers(name, Limits::new(1)))
+            .expect("the name is defined")
+            .reached
+            .iter()
+            .map(|reached| reached.symbol.qualified_name.to_owned())
+            .collect();
+        callers.sort();
+        callers
+    };
+    assert_eq!(callers("Widget::drawIn:"), ["Widget::redraw", "paint"]);
+    assert_eq!(callers("Gadget::drawIn:"), Vec::<String>::new());
+}
+
+#[test]
+fn a_send_on_a_class_the_graph_does_not_hold_binds_the_own_class_s_namesake_as_a_guess() {
+    let (_tree, engine) = build(&[(
+        "widget.m",
+        "@interface Widget : NSObject\n- (int)length;\n@end\n\n\
+         @implementation Widget\n- (int)length { return 1; }\n\
+         - (void)measure { NSString *name = nil; [name length]; }\n\
+         - (void)redraw { [self length]; }\n@end\n",
+    )]);
+    let (_, graph) = engine
+        .graph_of("widget.m")
+        .expect("a language claims the file");
+
+    let mut callers: Vec<(&str, u8)> = (graph.callers("Widget::length", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect();
+    callers.sort_unstable();
+    assert_eq!(
+        callers,
+        [
+            ("Widget::measure", confidence::FIRST_PARTY),
+            ("Widget::redraw", confidence::RECEIVER)
+        ]
+    );
 }
 
 #[test]
