@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""The kartta evaluation harness: one entry point for every flow that measures or gates a kartta change.
+
+Run `harness help` for the groups, `harness help <group>` for a group's actions, and
+`harness <group> <action> --help` for one action's usage. An action that needs a configured path or tree reads
+`harness/config.toml`.
+"""
+import ast
+import itertools
+import os
+import runpy
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+LIB = ROOT / "lib"
+SH = ROOT / "sh"
+sys.path.insert(0, str(LIB))
+# The implementations run in this process; bytecode written beside them would land in the repository.
+sys.dont_write_bytecode = True
+
+import harnesscfg  # noqa: E402
+
+# group: (summary, {action: (implementation, leading arguments, config keys, summary)})
+GROUPS = {
+    "config": ("read and check the configuration", {
+        "check": ("harnesscfg.py", ["check"], (), "parse the configuration and list its trees"),
+        "get": ("harnesscfg.py", ["get"], (), "print one value by its dotted key"),
+        "tree": ("harnesscfg.py", ["tree"], (), "print a configured tree's path"),
+    }),
+}
+
+
+def locate(name):
+    if "/" in name:
+        return ROOT / name
+    for base in (LIB, SH, ROOT / "audit"):
+        if (base / name).exists():
+            return base / name
+    raise SystemExit(f"harness: implementation {name} is missing")
+
+
+def help_text(group=None):
+    if group is None:
+        width = max(map(len, GROUPS))
+        lines = ["usage: harness <group> <action> [args...]   (harness help <group> lists its actions)", ""]
+        lines += [f"  {name:<{width}}  {summary}" for name, (summary, _) in GROUPS.items()]
+        return "\n".join(lines)
+    summary, actions = GROUPS[group]
+    width = max(map(len, actions))
+    lines = [f"harness {group}: {summary}", ""]
+    lines += [f"  {name:<{width}}  {entry[3]}" for name, entry in actions.items()]
+    lines += ["", f"harness {group} <action> --help prints the action's own usage"]
+    return "\n".join(lines)
+
+
+def environment(keys):
+    env = dict(os.environ, HARNESS=str(ROOT / "harness"), HARNESS_ROOT=str(ROOT),
+               HARNESS_CONFIG=str(harnesscfg.config_path()))
+    names = {"kartta.checkout": "HARNESS_KARTTA", "paths.cache": "HARNESS_CACHE", "paths.work": "HARNESS_WORK",
+             "kartta.github": "HARNESS_GITHUB", "kartta.worktrees": "HARNESS_WORKTREES"}
+    for key in keys:
+        value = harnesscfg.get(key)
+        env[names[key]] = str(harnesscfg.expand(value)) if key != "kartta.github" else value
+    return env
+
+
+def usage(path):
+    """What `--help` prints: a Python file's docstring, or a script's comment block after its shebang."""
+    text = path.read_text()
+    if path.suffix == ".py":
+        return ast.get_docstring(ast.parse(text))
+    block = itertools.takewhile(lambda line: line.startswith("#"), text.splitlines()[1:])
+    return "\n".join(line[2:] if line.startswith("# ") else line[1:] for line in block)
+
+
+def main(argv):
+    if not argv or argv[0] in ("help", "-h", "--help"):
+        topic = argv[1] if len(argv) > 1 else None
+        if topic is not None and topic not in GROUPS:
+            print(f"harness: no group {topic!r}\n\n{help_text()}", file=sys.stderr)
+            return 2
+        print(help_text(topic))
+        return 0
+    group, rest = argv[0], argv[1:]
+    if group not in GROUPS:
+        print(f"harness: no group {group!r}\n\n{help_text()}", file=sys.stderr)
+        return 2
+    actions = GROUPS[group][1]
+    if not rest or rest[0] in ("help", "-h", "--help"):
+        print(help_text(group))
+        return 0 if rest else 2
+    action, args = rest[0], rest[1:]
+    if action not in actions:
+        print(f"harness {group}: no action {action!r}\n\n{help_text(group)}", file=sys.stderr)
+        return 2
+    name, lead, keys, _ = actions[action]
+    path = locate(name)
+    if args[:1] in (["-h"], ["--help"]) and name != "harnesscfg.py":
+        text = usage(path)
+        if text:
+            print(text)
+            return 0
+        keys = ()
+    env = environment(keys)
+    if name.endswith(".py"):
+        os.environ.update(env)
+        sys.argv = [str(path), *lead, *args]
+        if name == "harnesscfg.py":
+            return harnesscfg.main(sys.argv[1:])
+        sys.path.insert(0, str(path.parent))
+        runpy.run_path(str(path), run_name="__main__")
+        return 0
+    os.execve(str(path), [str(path), *lead, *args], env)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

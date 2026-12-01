@@ -45,6 +45,10 @@ node_modules/
 *.env
 .config.yaml
 
+# The harness configuration of one machine: its paths and private trees (harness/config.example.toml)
+/harness/config.toml
+/harness/**/__pycache__/
+
 # Claude Code local overrides
 .claude/settings.local.json
 .claude/*.local.json
