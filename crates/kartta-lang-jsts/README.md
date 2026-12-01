@@ -1,10 +1,14 @@
 # kartta-lang-jsts
 
-TypeScript, TSX and JavaScript for the kartta code graph.
+TypeScript, TSX, JavaScript and the script of a Vue component for the kartta code graph.
 
-The crate implements `kartta_lang::Language` three times — `TypeScript`, `Tsx` and `JavaScript` — one per tree-sitter
-grammar. The three share one walk and one family, `jsts`, so the `.tsx` components of a frontend and the `.ts` modules
-they import resolve against each other in one graph.
+The crate implements `kartta_lang::Language` for `TypeScript`, `Tsx` and `JavaScript`, one per tree-sitter grammar. The
+three share one walk and one family, `jsts`, so the `.tsx` components of a frontend and the `.ts` modules they import
+resolve against each other in one graph. A fourth, `Vue`, joins the family with the `<script>` and `<script setup>`
+blocks of a `.vue` file, which it parses as one program with the grammar their `lang` names, at their lines in the file.
+Beside a `<script setup>` block the template records, at file scope, the script's names its expressions and component
+tags spell, so a handler only the template calls is in use. A `v-for` alias or a slot's parameter that shadows such a
+name counts as the name.
 
 ## What a file yields
 
