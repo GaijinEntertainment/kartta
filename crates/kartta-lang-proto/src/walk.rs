@@ -4,6 +4,9 @@
 use kartta_lang::{Banner, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind};
 
 use crate::lex::{Kind, Token, tokens};
+use crate::walk::uses::Reference;
+
+mod uses;
 
 /// `import "a/b.proto";`, its specifier the path.
 const IMPORT: u32 = 0;
@@ -22,6 +25,7 @@ pub(crate) fn raw_walk(source: &[u8]) -> RawExtraction {
         flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
         visibility: Visibility::ExportAll,
         raw: RawExtraction::default(),
+        references: Vec::new(),
     };
     let file = Scope {
         qualified: package.clone().unwrap_or_default(),
@@ -32,6 +36,7 @@ pub(crate) fn raw_walk(source: &[u8]) -> RawExtraction {
     while walk.peek().is_some() {
         walk.file_statement(&file);
     }
+    uses::record(&mut walk.raw, walk.references, &file.qualified);
     walk.raw.package = package;
     walk.raw
 }
@@ -155,6 +160,8 @@ struct Walk<'s> {
     flags: SymbolFlags,
     visibility: Visibility,
     raw: RawExtraction,
+    /// The types the file's fields, extends and RPCs name, read once every definition of the file is known.
+    references: Vec<Reference>,
 }
 
 impl<'s> Walk<'s> {
@@ -284,21 +291,29 @@ impl<'s> Walk<'s> {
         }
     }
 
+    // constraint: protoc reads the extended type from the scope of each extension (`descriptor.cc`,
+    // `DescriptorBuilder::CrossLinkField`), so the first extension the block declares names it
     fn extend(&mut self, scope: &Scope) {
         self.at += 1;
-        if self.type_name().is_none() || !self.eat(b'{') {
+        let Some(extended) = self.type_name().filter(|_| self.eat(b'{')) else {
             return self.skip_statement();
-        }
+        };
+        let first = self.raw.symbols.len();
         while let Some(token) = self.peek() {
             if token.kind == Kind::Symbol(b'}') {
                 self.at += 1;
-                return;
+                break;
             }
             if self.starts_a_field() {
                 self.field(scope);
             } else {
                 self.skip_statement();
             }
+        }
+        if let Ok(first) = u32::try_from(first)
+            && self.raw.symbols.len() > first as usize
+        {
+            self.refer(SymbolId(first), extended);
         }
     }
 
@@ -313,14 +328,15 @@ impl<'s> Walk<'s> {
         }
         let typed = if self.word() == Some("map") && self.symbol_at(self.at + 1) == Some(b'<') {
             self.at += 1;
-            self.skip_angles()
+            self.map_value()
         } else {
-            self.type_name().is_some()
+            self.type_name()
         };
-        let Some(name) = typed.then(|| self.ident()).flatten() else {
+        let Some((typed, name)) = typed.and_then(|typed| Some((typed, self.ident()?))) else {
             return self.skip_statement();
         };
         let id = self.define(scope, (name, SymbolKind::Field), start);
+        self.refer(id, typed);
         self.skip_statement();
         self.end(id);
     }
@@ -329,12 +345,14 @@ impl<'s> Walk<'s> {
     // group's lines (`Parser::ParseMessageFieldNoLabel`)
     fn group(&mut self, scope: &Scope, start: usize) {
         self.at += 1;
-        let Some(name) = self.ident() else {
+        let line = self.peek().map(|token| token.line);
+        let Some((name, line)) = self.ident().zip(line) else {
             return self.skip_statement();
         };
         let field = name.to_ascii_lowercase();
         let field = self.define(scope, (&field, SymbolKind::Field), start);
         let message = self.define(scope, (name, SymbolKind::Struct), start);
+        self.refer(field, (name.to_owned(), line));
         while self
             .peek()
             .is_some_and(|token| !matches!(token.kind, Kind::Symbol(b'{' | b';' | b'}')))
@@ -418,6 +436,16 @@ impl<'s> Walk<'s> {
         let id = self.define(service, (name, SymbolKind::Method), start);
         let symbol = &mut self.raw.symbols[id.0 as usize];
         symbol.flags = symbol.flags.with_entry(true);
+        let input = self.rpc_type();
+        let output = if input.is_some() && self.word() == Some("returns") {
+            self.at += 1;
+            self.rpc_type()
+        } else {
+            None
+        };
+        for typed in [input, output].into_iter().flatten() {
+            self.refer(id, typed);
+        }
         self.skip_statement();
         self.end(id);
     }
@@ -479,20 +507,34 @@ impl<'s> Walk<'s> {
         Some((name, line))
     }
 
-    /// Steps past a map's `<key, value>`, the walk at its `<`.
-    fn skip_angles(&mut self) -> bool {
-        while let Some(token) = self.peek() {
-            self.at += 1;
-            match token.kind {
-                Kind::Symbol(b'>') => return true,
-                Kind::Symbol(b'{' | b'}' | b';') => {
-                    self.at -= 1;
-                    return false;
-                }
-                _ => {}
-            }
+    /// The value type of a map's `<key, value>`, the walk at its `<`.
+    fn map_value(&mut self) -> Option<(String, u32)> {
+        if !self.eat(b'<') || self.ident().is_none() || !self.eat(b',') {
+            return None;
         }
-        false
+        self.type_name().filter(|_| self.eat(b'>'))
+    }
+
+    /// An RPC's `(stream T)` or `(T)` (`Parser::ParseServiceMethod`).
+    fn rpc_type(&mut self) -> Option<(String, u32)> {
+        if !self.eat(b'(') {
+            return None;
+        }
+        if self.word() == Some("stream") {
+            self.at += 1;
+        }
+        self.type_name().filter(|_| self.eat(b')'))
+    }
+
+    /// Records that the definition `site` names the type `written` on `line`, unless it is a scalar type.
+    fn refer(&mut self, site: SymbolId, (written, line): (String, u32)) {
+        if !uses::SCALARS.contains(&written.as_str()) {
+            self.references.push(Reference {
+                site,
+                written,
+                line,
+            });
+        }
     }
 
     /// Steps past the statement the walk is in: up to its `;`, or past a block it opens, or up to the `}` that

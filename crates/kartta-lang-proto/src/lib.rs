@@ -26,6 +26,16 @@
 //! and none where that leaves a tie. An import that names no file of the repository, such as Google's well-known
 //! types, is an import as written. An `import public`, `weak` or `option` is an import as any other.
 //!
+//! # Uses
+//!
+//! A type that a field, a map field's value, an `extend` or an RPC's argument or result names is a use of the type, and
+//! a group's field uses the message the group declares. A name the file declares is read as protoc reads it, from the
+//! scope of what names it outward, and the use binds that definition; a name of another file binds the definition of
+//! that name in the files its imports name, a dotted name the one whose scope ends with what the name writes before its
+//! last part, `types.Token` a `Token` of a package `fx.types`. A scalar type, `int32` or `string`, names nothing. An
+//! option and a default value record no use, so no use reaches an extension that an option names, and the language
+//! makes no call.
+//!
 //! # Fingerprint
 //!
 //! [`Proto::fingerprint`] identifies this crate's name and version and a digest of its source. A change to
@@ -47,7 +57,7 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, Language, RawExtraction, Repository, Resolver, SymbolKind,
+    Conventions, DocComments, Language, RawExtraction, Repository, Resolver, SymbolKind, ValueUses,
 };
 
 use crate::resolve::Imports;
@@ -60,6 +70,7 @@ const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
     conventions.includers = Some("the files whose import statement names this file");
     conventions.unrecorded_data = &[SymbolKind::Field];
+    conventions.value_uses = ValueUses::Imported;
     conventions
 };
 

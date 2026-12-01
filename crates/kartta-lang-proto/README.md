@@ -27,6 +27,15 @@ files end so, the one that shares the most leading directories with the importin
 leaves a tie. An import that names no file of the repository, such as Google's well-known types, is an import as
 written. An `import public`, `weak` or `option` is an import as any other.
 
+## Uses
+
+A type that a field, a map field's value, an `extend` or an RPC's argument or result names is a use of the type, and a
+group's field uses the message the group declares. A name the file declares is read as protoc reads it, from the scope
+of what names it outward, and the use binds that definition; a name of another file binds the definition of that name
+in the files its imports name, a dotted name the one whose scope ends with what the name writes before its last part,
+`types.Token` a `Token` of a package `fx.types`. A scalar type, `int32` or `string`, names nothing. An option and a
+default value record no use, so no use reaches an extension that an option names, and the language makes no call.
+
 ## Fingerprint
 
 The fingerprint covers the crate's version and source, so a cache keeps the extractions of each build of this crate
