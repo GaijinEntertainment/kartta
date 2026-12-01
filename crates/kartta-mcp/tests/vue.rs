@@ -1,0 +1,57 @@
+//! The graph tools over the script of a Vue single-file component, their answers pinned in full.
+#![expect(
+    clippy::expect_used,
+    reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and an integration test crate is built \
+              without cfg(test), so the client's helpers fail the test by a failed expectation"
+)]
+
+#[expect(
+    dead_code,
+    reason = "the helpers serve every test crate, and this one calls some of them"
+)]
+mod common;
+
+use serde_json::json;
+
+use common::{Client, tree};
+
+const COMP_VUE: &str = concat!(
+    "<script lang=\"ts\">\n",
+    "export function vueTwice(x: number): number { return x * 2 }\n",
+    "</script>\n\n<template><div /></template>\n",
+);
+const USE_TS: &str = concat!(
+    "import { vueTwice } from './Comp.vue'\n\n",
+    "export function tsUser(x: number): number { return vueTwice(x) }\n",
+);
+
+#[test]
+fn a_function_of_a_component_script_is_found_at_its_line_and_a_typescript_call_of_it_binds() {
+    let tree = tree(&[("Comp.vue", COMP_VUE), ("use.ts", USE_TS)]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+
+    assert_eq!(
+        client.answer("find_symbols", &json!({"query": "vueTwice"})),
+        [
+            r#"<symbols of="vueTwice" total="1">"#,
+            concat!(
+                r#"<hit name="vueTwice" kind="function" lang="jsts" loc="Comp.vue:2" "#,
+                r#"sig="function vueTwice(x: number): number"/>"#,
+            ),
+            "</symbols>",
+        ]
+        .join("\n")
+    );
+    assert_eq!(
+        client.answer("find_callees", &json!({"name": "tsUser"})),
+        [
+            r#"<callees of="tsUser" total="1">"#,
+            r#"<match lang="jsts" of="tsUser" loc="use.ts:3" total="1" unexpanded="1">"#,
+            r#"<ref name="vueTwice" loc="Comp.vue:2" role="consumer" confidence="likely" hops="1" at="3"/>"#,
+            "</match>",
+            "</callees>",
+        ]
+        .join("\n")
+    );
+}

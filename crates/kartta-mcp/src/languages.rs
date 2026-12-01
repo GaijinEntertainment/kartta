@@ -4,7 +4,7 @@ use kartta::Language;
 use kartta_languages::NAMES;
 
 /// The names a `languages` parameter takes: every language kartta ships, and each family key that names several of
-/// them at once, as `jsts` names TypeScript, TSX and JavaScript.
+/// them at once, as `jsts` names TypeScript, TSX, JavaScript and Vue.
 pub(crate) static CATALOG: LazyLock<Catalog> = LazyLock::new(Catalog::new);
 
 #[derive(Debug)]
@@ -129,7 +129,7 @@ mod tests {
 
         assert_eq!(
             catalog.to_build(Some(&names(&["jsts", "go"]))),
-            ["go", "typescript", "tsx", "javascript"]
+            ["go", "typescript", "tsx", "javascript", "vue"]
         );
         assert_eq!(catalog.to_build(None), NAMES);
         assert_eq!(catalog.to_build(Some(&[])), Vec::<&str>::new());
@@ -157,7 +157,7 @@ mod tests {
             "{error}"
         );
         assert!(
-            error.ends_with(", dshl, objc, java, kotlin, hlsl, csharp, jam, jsts, jvm"),
+            error.ends_with(", dshl, objc, java, kotlin, hlsl, csharp, jam, vue, jsts, jvm"),
             "{error}"
         );
     }

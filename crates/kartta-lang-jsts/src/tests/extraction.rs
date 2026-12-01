@@ -61,7 +61,8 @@ fn each_language_names_itself_and_shares_the_jsts_family() {
         [
             ("typescript", "jsts"),
             ("tsx", "jsts"),
-            ("javascript", "jsts")
+            ("javascript", "jsts"),
+            ("vue", "jsts")
         ]
     );
 }
@@ -130,11 +131,16 @@ fn the_runtime_methods_ascend_without_a_repeat_and_name_a_string_s_and_the_dom_s
 
 #[test]
 fn each_language_has_a_fingerprint_of_its_own_that_stays_put() {
-    let [typescript, tsx, javascript] = LANGUAGES.map(Language::fingerprint);
+    let [typescript, tsx, javascript, vue] = LANGUAGES.map(Language::fingerprint);
 
     assert_ne!(typescript, tsx);
     assert_ne!(typescript, javascript);
     assert_ne!(tsx, javascript);
+    assert!(
+        [typescript, tsx, javascript]
+            .iter()
+            .all(|grammar| vue != *grammar)
+    );
     assert_eq!(LANGUAGES[0].fingerprint(), typescript);
 }
 

@@ -1,14 +1,19 @@
 mod extraction;
 mod identity;
 mod resolution;
+mod sfc;
 mod uses;
 
 use kartta_lang::{Extraction, FILE_SCOPE, Language, MemoryRepository, Symbol};
 
-use crate::{JavaScript, Tsx, TypeScript};
+use crate::{JavaScript, Tsx, TypeScript, Vue};
 
-pub(crate) const LANGUAGES: [&dyn Language; 3] =
-    [&TypeScript::new(), &Tsx::new(), &JavaScript::new()];
+pub(crate) const LANGUAGES: [&dyn Language; 4] = [
+    &TypeScript::new(),
+    &Tsx::new(),
+    &JavaScript::new(),
+    &Vue::new(),
+];
 
 pub(crate) fn language_of(path: &str) -> &'static dyn Language {
     (LANGUAGES.into_iter())
