@@ -1,4 +1,4 @@
-use kartta_lang::{Extraction, SymbolKind};
+use kartta_lang::{Extraction, FILE_SCOPE, SymbolKind};
 
 use super::{attributed, extracted, includes, names, resolved};
 
@@ -47,6 +47,83 @@ fn both_blocks_parse_as_one_program_in_the_grammar_their_lang_names() {
     assert_eq!(
         attributed(&extraction),
         [("", "defineProps"), ("", "panelTitle")]
+    );
+}
+
+type Lined<'e> = Vec<(&'e str, u32)>;
+
+fn file_scope(extraction: &Extraction) -> (Lined<'_>, Lined<'_>) {
+    let calls = (extraction.calls.iter())
+        .filter(|call| call.site_of == FILE_SCOPE)
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    let uses = (extraction.uses.iter())
+        .filter(|site| site.site_of == FILE_SCOPE)
+        .map(|site| (site.name.as_str(), site.line))
+        .collect();
+    (calls, uses)
+}
+
+#[test]
+fn the_template_of_a_script_setup_uses_the_names_of_the_script_at_file_scope() {
+    let extraction = extracted(
+        "src/List.vue",
+        concat!(
+            "<script setup lang=\"ts\">\n",
+            "import Row from './Row.vue'\n",
+            "import { label } from './text'\n",
+            "const rows = load()\n",
+            "function pick(row: number) {}\n",
+            "const active = 1\n",
+            "const total = 2\n",
+            "const hidden = 3\n",
+            "</script>\n",
+            "\n",
+            "<template>\n",
+            "  <!-- {{ active() }} -->\n",
+            "  <ul :class=\"{ on: active, hidden: rows }\">\n",
+            "    <Row v-for=\"(row, at) in rows\" :key=\"at\" @click=\"pick(at)\">\n",
+            "      {{ label(row.pick) + 'pick' + `${total} hidden` }}\n",
+            "    </Row>\n",
+            "    <li v-for=\"label in [1]\" />\n",
+            "    <list-item #default=\"{ pick }\" />\n",
+            "    <list-item v-slot=\"{ hidden }\" />\n",
+            "  </ul>\n",
+            "</template>\n",
+        ),
+    );
+
+    assert_eq!(
+        file_scope(&extraction),
+        (
+            vec![("load", 4), ("Row", 14), ("pick", 14), ("label", 15)],
+            vec![("active", 13), ("rows", 13), ("total", 15)]
+        )
+    );
+}
+
+#[test]
+fn a_template_beside_a_plain_script_uses_nothing() {
+    let extraction = extracted(
+        "Plain.vue",
+        "<template><p @click=\"go()\">{{ go }}</p></template>\n<script>\nexport function go() {}\n</script>\n",
+    );
+
+    assert_eq!(file_scope(&extraction), (vec![], vec![]));
+}
+
+#[test]
+fn a_kebab_case_tag_calls_the_component_its_camel_or_pascal_name_binds() {
+    let extraction = extracted(
+        "Page.vue",
+        "<script setup>\nimport ListItem from './ListItem.vue'\nconst myButton = {}\nconst button = 2\n</script>\n\
+         <template>\n  \
+         <list-item /><my-button /><div /><button />\n</template>\n",
+    );
+
+    assert_eq!(
+        file_scope(&extraction),
+        (vec![("ListItem", 7), ("myButton", 7)], vec![])
     );
 }
 

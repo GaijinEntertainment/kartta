@@ -4,7 +4,7 @@ mod exports;
 mod locals;
 mod uses;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use kartta_lang::tree::{preorder, signature, signature_from, text};
@@ -22,6 +22,43 @@ use crate::syntax::{
     function_value, is_function_type, is_member_exported, is_strict, member_name,
     named_child_nodes, parents, trim_quotes, type_name,
 };
+
+/// The names `program`'s top level binds to a value, by a declaration or an import, an exported declaration included.
+pub(crate) fn top_level_names<'s>(program: Node<'_>, source: &'s [u8]) -> HashSet<&'s [u8]> {
+    let mut names = HashSet::new();
+    let mut bound = |name: Node<'_>| {
+        names.insert(&source[name.byte_range()]);
+    };
+    for statement in named_child_nodes(program) {
+        let declaration = if statement.kind() == "export_statement" {
+            statement.child_by_field_name("declaration")
+        } else {
+            Some(statement)
+        };
+        let Some(declaration) = declaration else {
+            continue;
+        };
+        match declaration.kind() {
+            "import_statement" => exports::imported_names(declaration, &mut bound),
+            "lexical_declaration" | "variable_declaration" => {
+                for declarator in named_child_nodes(declaration) {
+                    exports::imported_names(declarator, &mut bound);
+                }
+            }
+            "function_declaration"
+            | "generator_function_declaration"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "enum_declaration" => {
+                if let Some(name) = declaration.child_by_field_name("name") {
+                    bound(name);
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
 
 pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtraction {
     let mut emitter = Emitter::new(source, generated);
