@@ -27,8 +27,10 @@
 //!   names and a render pass a `pass` statement names. Keyword-like values — a sampler state, a render state, a
 //!   channel mask — intrinsics and hardware features name nothing the script declares. The range a comparison tests an
 //!   interval against, `quality == high`, is no use either: the graph binds no use to an enum variant.
-//! - The text of an `hlsl { }` block is HLSL, which the grammar keeps as text: no HLSL declaration becomes a symbol,
-//!   and only its `#include` lines are read, as includes.
+//! - The text of an `hlsl { }` block is HLSL, read as an HLSL file is, below. Its `#include` lines are includes of the
+//!   DSHL file. The block of a preshader binding, `buf@buf = buf hlsl { Buffer<uint> buf@buf; }`, is left out: it
+//!   declares the HLSL side of the variable the binding reads, and its declaration would take the reads of that
+//!   variable.
 //!
 //! # HLSL
 //!
@@ -38,7 +40,8 @@
 //! semantic, a `register` or a `packoffset` after a declarator, a parameter or a function's head; an attribute,
 //! `[numthreads(8, 8, 1)]` or `[unroll]`, that opens a statement or a declaration, and an upper-case macro alone in
 //! its place before a loop, a branch or a block; and the head and the braces of a `cbuffer` or a `tbuffer`, whose
-//! members are globals.
+//! members are globals. In an `hlsl { }` block it also blanks DSHL's register suffix, `buf@uav`, and DSHL's own
+//! directives, but for a `##if` and its branches, which it writes as `#if 1` so that each branch stays apart.
 //!
 //! What the C++ extraction finds is a symbol, as C++'s rules name it: a function, a structure and its fields, a
 //! global, a `#define`. A `cbuffer` or a `tbuffer` is a namespace symbol of its name whose members stay globals. Every
@@ -206,7 +209,7 @@ impl Language for Hlsl {
     }
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
-        hlsl::extract(source)
+        hlsl::extract(source, None)
     }
 
     fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {

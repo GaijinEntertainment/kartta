@@ -19,6 +19,7 @@ struct Walker<'s> {
     source: &'s [u8],
     scopes: Vec<Scope>,
     raw: RawExtraction,
+    hlsl: Vec<Range<usize>>,
 }
 
 pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
@@ -26,6 +27,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         source,
         scopes: Vec::new(),
         raw: RawExtraction::default(),
+        hlsl: Vec::new(),
     };
     let mut cursor = tree.walk();
     loop {
@@ -37,6 +39,10 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         }
     }
 
+    if !walker.hlsl.is_empty() {
+        let hlsl = crate::hlsl::extract(source, Some(&walker.hlsl));
+        crate::hlsl::append(&mut walker.raw, hlsl);
+    }
     walker.raw
 }
 
@@ -97,6 +103,7 @@ impl Walker<'_> {
             "supports_statement" => self.supports(node),
             "macro_call" => self.macro_call(node),
             "include_directive" => self.include(node),
+            "hlsl_body" if !declares_a_binding(node) => self.hlsl.push(node.byte_range()),
             "hlsl_code" => self.hlsl_includes(node),
             "identifier" => self.identifier(node, cursor),
             _ => {}
@@ -301,6 +308,18 @@ fn names_a_use(parent: &str, field: Option<&str>) -> bool {
         "vector_expression" => field == Some("component"),
         _ => false,
     }
+}
+
+// constraint: the hlsl block of a preshader binding, `buf@buf = buf hlsl { Buffer<uint> buf@buf; }`, declares the HLSL
+// side of the DSHL variable the binding reads, so its declaration of the name would take that read, and the HLSL
+// code's reads, from the variable whose value it holds
+fn declares_a_binding(body: Node<'_>) -> bool {
+    body.parent().is_some_and(|block| {
+        block
+            .parent()
+            .and_then(|binding| binding.child_by_field_name("declaration"))
+            == Some(block)
+    })
 }
 
 fn hlsl_include(row: &[u8]) -> Option<String> {

@@ -1,5 +1,5 @@
-//! What an HLSL file gives the `dshl` family's graph: its definitions, the files that include it, and the calls that
-//! bind across an include.
+//! What an HLSL file gives the `dshl` family's graph: its definitions, the files that include it, and the calls and
+//! reads that bind across an include, from another HLSL file and from the hlsl block of a DSHL file.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Graph, Limits, confidence};
+use kartta::{BuildOptions, Engine, Graph, Limits, SiteQuery, confidence};
 use tempfile::TempDir;
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -99,7 +99,7 @@ fn a_read_binds_the_global_an_included_file_declares() {
         ),
     ]);
     let readers: Vec<(&str, u32)> = graph(&engine, "user.hlsl")
-        .references("tint", kartta::SiteQuery::new(usize::MAX))
+        .references("tint", SiteQuery::new(usize::MAX))
         .expect("the name is defined")
         .sites
         .iter()
@@ -121,4 +121,42 @@ fn a_call_of_an_intrinsic_binds_no_namesake_a_file_declares() {
     ]);
 
     assert_eq!(callers(graph(&engine, "user.hlsl"), "saturate"), []);
+}
+
+const GLOBALS: &str = "float4 tint = (1, 1, 1, 1);\n";
+
+const SHADER: &str = "include \"globals.dshl\"\n\
+                      shader lit\n{\n  \
+                        (ps) { tint@f4 = tint; }\n  \
+                        hlsl(ps) {\n#include \"common.hlsli\"\n    \
+                          float4 shade(float4 c) { return c * tint; }\n    \
+                          float4 main_ps(float x : TEXCOORD0) : SV_Target { return shade(hlslTwice(x)); }\n  \
+                        }\n}\n";
+
+#[test]
+fn an_hlsl_block_calls_what_its_includes_define_and_reads_what_dshl_declares() {
+    let (_tree, engine) = build(&[
+        ("common.hlsli", COMMON),
+        ("globals.dshl", GLOBALS),
+        ("lit.dshl", SHADER),
+    ]);
+    let graph = graph(&engine, "lit.dshl");
+
+    assert_eq!(
+        callers(graph, "hlslTwice"),
+        [("main_ps", confidence::INCLUDE)]
+    );
+    assert_eq!(
+        callers(graph, "shade"),
+        [("main_ps", confidence::SAME_FILE)]
+    );
+    let readers: Vec<(&str, u32)> = graph
+        .references("tint", SiteQuery::new(usize::MAX))
+        .expect("the name is defined")
+        .sites
+        .iter()
+        .filter(|site| !site.call)
+        .map(|site| (site.site_of.qualified_name, site.line))
+        .collect();
+    assert_eq!(readers, [("lit", 4), ("shade", 7)]);
 }

@@ -1,12 +1,15 @@
-use kartta_lang::{Language, RawExtraction, Symbol, SymbolId, SymbolKind};
+use std::ops::Range;
+
+use kartta_lang::{FILE_SCOPE, Language, RawExtraction, Symbol, SymbolId, SymbolKind};
 use kartta_lang_cpp::Cpp;
 
 use crate::copy::{self, Copy};
 use crate::resolve::HLSL_INCLUDE;
 
-/// The extraction of the HLSL text of `source`, as the C++ extraction reads its copy.
-pub(crate) fn extract(source: &[u8]) -> RawExtraction {
-    let Copy { text, buffers } = copy::copy(source);
+/// The extraction of the HLSL text of `source`, all of it, or the spans `blocks` names alone, as the C++ extraction
+/// reads its copy.
+pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtraction {
+    let Copy { text, buffers } = copy::copy(source, blocks);
     let mut raw = Cpp::new().extract(&text);
     drop(text);
     for directive in &mut raw.directives {
@@ -152,6 +155,50 @@ fn line_of(source: &[u8], at: usize) -> u32 {
         .split(|&byte| byte == b'\n')
         .count();
     u32::try_from(lines).unwrap_or(u32::MAX)
+}
+
+/// Appends `hlsl`'s records to `raw`, each of its symbol ids moved past `raw`'s symbols; its directives are left
+/// out, since a DSHL file reads the `#include` lines of its hlsl blocks itself.
+pub(crate) fn append(raw: &mut RawExtraction, hlsl: RawExtraction) {
+    let offset = u32::try_from(raw.symbols.len()).unwrap_or(u32::MAX);
+    let shift = |id: SymbolId| {
+        if id == FILE_SCOPE {
+            id
+        } else {
+            SymbolId(id.0.saturating_add(offset))
+        }
+    };
+
+    raw.symbols.extend(hlsl.symbols);
+    raw.callables
+        .extend(hlsl.callables.into_iter().map(|mut callable| {
+            callable.symbol = shift(callable.symbol);
+            callable
+        }));
+    raw.folded_declarations
+        .extend(hlsl.folded_declarations.into_iter().map(|mut folded| {
+            folded.definition = shift(folded.definition);
+            folded
+        }));
+    raw.calls.extend(hlsl.calls.into_iter().map(|mut call| {
+        call.site_of = shift(call.site_of);
+        call
+    }));
+    raw.local_calls
+        .extend(hlsl.local_calls.into_iter().map(|mut call| {
+            call.site_of = shift(call.site_of);
+            call.local = shift(call.local);
+            call
+        }));
+    raw.uses.extend(hlsl.uses.into_iter().map(|mut usage| {
+        usage.site_of = shift(usage.site_of);
+        usage
+    }));
+    raw.local_symbols
+        .extend(hlsl.local_symbols.into_iter().map(shift));
+    raw.entry_candidates
+        .extend(hlsl.entry_candidates.into_iter().map(shift));
+    raw.assertions.extend(hlsl.assertions);
 }
 
 #[cfg(test)]

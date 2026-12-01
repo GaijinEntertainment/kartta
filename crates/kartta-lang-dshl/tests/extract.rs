@@ -110,6 +110,7 @@ fn every_declaration_is_a_symbol_qualified_by_what_declares_it() {
             ("foo_shader", SymbolKind::Class),
             ("foo_shader_alt", SymbolKind::Class),
             ("foo_shader.foo_mode", SymbolKind::Field),
+            ("foo", SymbolKind::Function),
         ]
     );
 }
