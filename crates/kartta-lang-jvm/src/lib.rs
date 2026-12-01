@@ -1,5 +1,5 @@
 //! Java for the kartta code graph: the classes, interfaces, enums, records, annotation interfaces, methods and fields
-//! of Java source.
+//! of Java source, and the calls and uses between them.
 //!
 //! [`Java`] implements [`Language`] over the `tree-sitter-java` grammar. It claims every file whose extension is
 //! `java`, in any case. Its family is `jvm`, the languages that compile to one namespace of classes on the Java
@@ -30,6 +30,25 @@
 //! `androidTest` directory, or whose class name starts with `Test` or ends in `Test`, `Tests` or `TestCase`, is test
 //! code.
 //!
+//! # Calls and uses
+//!
+//! A method invocation is a call of its method's name, a class instance creation, `new User()`, one of the class it
+//! names, and `super(...)` and `this(...)` one of a constructor of the base class and of the caller's own class. A
+//! call written on a type, `Strings.join(a)`, on a local, a parameter or a field the file declares with its type,
+//! `user.save()`, or a bare call of a name a single-static import takes from a type, `join(a)`, binds a member of
+//! that type or one it inherits, and one written on `this` or `super` a member of the caller's class or of its base.
+//! A call on a field a base class declares `public` or `protected` in another file binds through the type that field is
+//! declared as, except through `super` where the caller's class declares a field of that name, which hides the base's
+//! and leaves the call no class. A call on a type outside the repository binds nothing, and one on any other value, a
+//! call's result among them, binds only the one method of its name, as a guess where the caller shares that name, and
+//! none where several classes declare it. A name that single-static imports take from two types records no call, since
+//! the arguments' types pick the method.
+//!
+//! A field read or written by its bare name, through `this` or `super`, or on a value whose type the file names, and a
+//! type named in a declaration, a cast, an `instanceof`, a class literal or an annotation, are uses. A use binds by its
+//! simple name, so a type written from its package, `okhttp3.Call`, is one only where the file's package holds it or a
+//! single-type import names it.
+//!
 //! # Fingerprint
 //!
 //! [`Java::fingerprint`] identifies this crate's name and version, a digest of its source, and the grammar: its
@@ -51,7 +70,11 @@
 //! ```
 
 use kartta_lang::path::has_extension;
-use kartta_lang::{Conventions, DocComments, Language, RawExtraction, Repository, Resolver};
+use kartta_lang::{
+    BareReceivers, CallsOnValues, Conventions, DocComments, InheritedMembers, Language,
+    MemberCalls, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers, Receivers, Repository,
+    Resolver, ValueUses,
+};
 
 use crate::resolve::Packages;
 
@@ -60,6 +83,23 @@ mod walk;
 
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
+    // constraint: a simple method name is looked up in the innermost class around the call, its inherited members
+    // included, JLS 15.12.1
+    conventions.own_members = OwnMembers::First;
+    conventions.inherited_members = InheritedMembers::Found;
+    // constraint: a method invocation names a method, never a field, a local or a type, JLS 6.5.7.1 and 15.12
+    conventions.values_are_call_targets = false;
+    conventions.member_calls = MemberCalls::Members;
+    // constraint: the class of a value the extraction cannot name, a call's result or a library's object, is most
+    // often declared far from the call, so the nearest namesake of its method is most often not the one it runs
+    conventions.calls_on_values = CallsOnValues::NoNearestGuess;
+    conventions.parent_spelling = ParentSpelling::FromRoot;
+    conventions.receivers = Receivers::InheritedFields;
+    conventions.receiver_members = ReceiverMembers::Inherited;
+    conventions.own_type_receivers = Some(&["this"]);
+    conventions.base_receivers = &["super"];
+    conventions.bare_receivers = BareReceivers::Classes(&["super", "this"]);
+    conventions.value_uses = ValueUses::Imported;
     conventions.includers = Some(
         "the files whose import names a type this file declares, or a static member of one, and those whose \
          import of a package names the package of this file's directory",

@@ -1,9 +1,10 @@
 use kartta_lang::path::{base, child, dir, has_component, has_extension, shared_segments, sole};
 use kartta_lang::{
-    Extraction, ImportRef, IncludeRef, RawExtraction, Repository, Resolver, SymbolFlags,
+    Extraction, ImportBinding, ImportRef, IncludeRef, RawExtraction, Repository, Resolver,
+    SymbolFlags,
 };
 
-use crate::walk::{PACKAGE_IMPORT, STATIC_IMPORT};
+use crate::walk::{PACKAGE_IMPORT, STATIC_IMPORT, TYPE_IMPORT};
 
 pub(crate) struct Packages;
 
@@ -16,6 +17,18 @@ impl Resolver for Packages {
             .flatten();
         let (mut extraction, directives) = raw.into_extraction(path);
         extraction.flag_symbols(SymbolFlags::empty().with_test(is_test_file(path)));
+
+        // constraint: a type of the file's own package is in scope with no import, JLS 7.4.1, and the package's other
+        // files most often share the file's directory
+        let directory = match dir(path) {
+            "." => String::new(),
+            directory => directory.to_owned(),
+        };
+        extraction.bindings.push(ImportBinding::new(
+            Some(".".to_owned()),
+            Some(directory),
+            String::new(),
+        ));
 
         let lookup = Lookup {
             path,
@@ -31,6 +44,14 @@ impl Resolver for Packages {
                     .collect(),
                 _ => lookup.type_file(&directive.spec).into_iter().collect(),
             };
+            if directive.form == TYPE_IMPORT {
+                let name = directive.spec.rsplit('.').next().unwrap_or_default();
+                extraction.bindings.push(ImportBinding::new(
+                    None,
+                    files.first().cloned(),
+                    name.to_owned(),
+                ));
+            }
             if files.is_empty() {
                 extraction
                     .imports
