@@ -6,6 +6,8 @@ line-length = 120
 "README.md" = ["MD033"]
 ".claude/**/*.md" = ["MD033", "MD041"]
 "design-docs/adr/3.134-doc-comment-forms.md" = ["MD038"]
+# A fixture whose bytes the harness's MCP audit sessions measure.
+"harness/audit/fx/**" = ["MD033"]
 
 [MD013]
 reflow = true

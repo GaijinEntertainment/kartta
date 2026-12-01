@@ -1,0 +1,18 @@
+[
+  ["tool", "find_symbols", {"query": "Server"}],
+  ["tool", "index_stats", {}],
+  ["tool", "index_repo", {"root": "."}],
+  ["tool", "index_stats", {}],
+  ["tool", "find_symbols", {"query": "Server"}],
+  ["tool", "read_definitions", {"names": ["Server"]}],
+  ["tool", "find_callers", {"name": "with_config"}],
+  ["tool", "find_callers", {"name": "render::index"}],
+  ["tool", "file_outline", {"file": "src/server.rs"}],
+  ["tool", "file_outline", {"file": "crates/kartta-mcp/src/state.rs"}],
+  ["tool", "grep", {"patterns": ["index_at_launch"]}],
+  ["tool", "find_references", {"name": "Slot"}],
+  ["tool", "find_implementations", {"name": "ServerHandler"}],
+  ["tool", "find_call_path", {"from": "main", "to": "build"}],
+  ["tool", "impact_of_edit", {"file": "crates/kartta-mcp/src/state.rs", "start_line": 288, "end_line": 300}],
+  ["tool", "find_unused", {"path_prefix": "crates/kartta-mcp/"}]
+]

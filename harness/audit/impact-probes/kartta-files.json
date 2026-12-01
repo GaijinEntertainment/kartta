@@ -1,0 +1,18 @@
+[
+  ["impact_of_edit", {"file": "crates/kartta-graph/tests/graph/calls.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-graph/tests/graph/main.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-graph/src/graph.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-mcp/tests/common/mod.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-graph/src/resolve.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-lang/src/tree.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-fs/src/index.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-lang/src/symbol.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-graph/src/calls.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-fs/tests/common/mod.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-lang-cpp/src/walk.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-ffi/tests/dispatch.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-graph/tests/graph/members.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-languages/tests/engine.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-graph/src/scope.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-mcp/src/llmxml.rs", "start_line": 1}]
+]

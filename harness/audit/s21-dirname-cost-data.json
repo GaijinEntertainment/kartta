@@ -1,0 +1,13 @@
+[
+  ["tool", "index_repo", {"root": "/System/Volumes/Data", "languages": []}],
+  ["tool", "glob_files", {"globs": ["**/*.zzzq"]}],
+  ["tool", "glob_files", {"globs": ["**/*.zzzq"]}],
+  ["tool", "glob_files", {"globs": ["Library"]}],
+  ["tool", "glob_files", {"globs": ["Library"]}],
+  ["tool", "glob_files", {"globs": ["no_such_name_qqq"]}],
+  ["tool", "glob_files", {"globs": ["no_such_name_qqq"]}],
+  ["tool", "glob_files", {"globs": ["node_modules"]}],
+  ["tool", "glob_files", {"globs": ["node_modules"]}],
+  ["tool", "glob_files", {"globs": ["src", "**/*.zzzq"], "max_results": 5}],
+  ["tool", "glob_files", {"globs": ["src", "**/*.zzzq"], "max_results": 5}]
+]

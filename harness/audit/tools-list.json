@@ -1,0 +1,1002 @@
+[
+ {
+  "name": "file_outline",
+  "description": "List the definitions of one known file in source order - \"where in this file is X?\" when the file is known but the place in it is not. Returns an <outline> envelope with one <symbol/> record per definition: name; qn, the qualified name, omitted when it equals name; owner, the declaring type or namespace; in, on a definition without an owner inside another listed one - a local of a body, a member of an inline type or object literal, an item of a module block - the qn of the innermost one holding it, judged by lines, so one starting on its holder's first or last line, as in minified code, carries it only as a field or method of a callable's signature; a definition with neither starts outside every other listed one or on such a line; kind; lines=\"start-end\" (the definition's full span, nested definitions inside their enclosing one's span); and sig, the declaration, omitted when none was captured. Read the one span you need instead of the whole file or a guessed window. A path no code graph holds and a held file with no recorded definition both report symbols=\"0\", told apart by the note. For callers and reach of a range use impact_of_edit. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "file": {
+     "description": "Repo-relative path with forward slashes, exactly as returned by find_files or find_symbols (e.g.\n\"pkg/service.go\") - not absolute, not a bare filename.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "file"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_call_path",
+  "description": "Find the shortest chain of calls from one symbol to another: from calls a symbol, which calls another, until one calls to. Answers \"does this entry point reach that function, and how?\" in one call, where following the calls by hand takes a read per hop. Searches every indexed language unless narrowed with 'languages'; a pair resolving in several languages yields one match per language. Returns a <call_path> envelope of <match lang=..> records: each the resolved from and to, the chain length in hops and the searched bound in max_hops, and one <ref> per caller in call order - the last one calls to - each carrying loc= at the caller's definition, call= at the line where it calls the next symbol, an explicit role= and a confidence=likely / guess mark on a weakly resolved hop. A match without a chain carries found=false and states that an absent chain in the graph does not show one absent in the code; at_depth_bound= counts the callers at the hops limit a longer chain could pass through, and below_confidence= the callers the floor dropped. With below_confidence=, a match without a chain that the node cap did not stop states only how many callers bind below the confidence floor, which min_confidence \"any\" follows. A search the node cap (20000) stops carries truncated=true. When from and to resolve to one symbol, the match has hops=0 and no ref. passed_over_from= and passed_over_to= count the other symbols each name selects, the most called of them listed as up to 5 <candidate end=\"from\"|\"to\" callers=N/> records - from_path_prefix with one's file and from_line with its line pick a from candidate, to_path_prefix and to_line a to one. With no match, an end whose name selects no symbol lists what it matches instead under <from> or <to>. Requires index_repo first.",
+  "inputSchema": {
+   "$defs": {
+    "ConfidenceFloor": {
+     "description": "The least confidence a call needs to count, named for how the resolver bound it.",
+     "oneOf": [
+      {
+       "const": "any",
+       "description": "Keep every edge, the ones bound by the name alone included.",
+       "type": "string"
+      },
+      {
+       "const": "likely",
+       "description": "Keep the edges bound through the module layout (package, include, unique name, directory) and better.",
+       "type": "string"
+      },
+      {
+       "const": "certain",
+       "description": "Keep only the edges bound through structure: a qualified callee, a receiver, an import, the caller's own file.",
+       "type": "string"
+      }
+     ]
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "from": {
+     "description": "The symbol the chain starts at: the first caller. A qualified name from a find_symbols hit (e.g. \"pkg.Serve\")\npicks the symbol of that name; a name qualified by its owner with its language's separator (\"Service.Greet\" in\nGo, Python or TypeScript, \"Service::greet\" in Rust or C++) picks the callable it names; a bare name picks the\nunique match. A name that selects nothing as written is read with each \".\" as \"::\", or each \"::\" as \".\", and\nfrom_read_as= names that reading. Where several share the name - a bare name, or overloads of one qualified\nname - the most-called candidate is picked, and the answer counts the others in passed_over_from and lists the\nmost called of them as <candidate end=\"from\"/> records; pass a candidate's file as from_path_prefix and its line\nas from_line to pick it.",
+     "type": "string"
+    },
+    "from_line": {
+     "default": null,
+     "description": "1-based line from starts on: from is picked only among the symbols that start on it, which reaches one of\nseveral symbols of the name in one file. Omitted or null picks from every line.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "from_path_prefix": {
+     "default": null,
+     "description": "Repo-relative path prefix with forward slashes: from is picked only among the symbols in files whose path\nstarts with it. Omitted picks from every file.",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "hops": {
+     "default": null,
+     "description": "Longest chain searched, in calls, from 1 through 4294967295: 1 finds only a direct call. Omitted or null uses\nthe default 8.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to search every indexed language - a pair resolving in several\ngraphs yields one match per language. Lowercase language names - the set index_repo / index_stats report;\nanything else is a tool error listing the accepted set. A valid name absent from this repo contributes no\nmatch. An empty list selects no language, so the answer is empty. Null is equivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "min_confidence": {
+     "$ref": "#/$defs/ConfidenceFloor",
+     "description": "Drop call edges the resolver is less sure about than this floor, on every hop. \"any\" (the default) keeps every\nedge including name-only guesses. Null is rejected; omit the argument to use \"any\". \"likely\" keeps edges backed\nby module structure and better; \"certain\" keeps only structurally resolved edges. Weak hops in answers are\nmarked confidence=\"likely\" / \"guess\"."
+    },
+    "to": {
+     "description": "The symbol the chain ends at: the last callee, named, read and picked the same way as from, its reading named\nin to_read_as= and the others that share its name counted in passed_over_to and listed as <candidate end=\"to\"/>\nrecords, which to_path_prefix and to_line pick.",
+     "type": "string"
+    },
+    "to_line": {
+     "default": null,
+     "description": "1-based line to starts on: to is picked only among the symbols that start on it, which reaches one of several\nsymbols of the name in one file. Omitted or null picks from every line.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "to_path_prefix": {
+     "default": null,
+     "description": "Repo-relative path prefix with forward slashes: to is picked only among the symbols in files whose path starts\nwith it. Omitted picks from every file.",
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "from",
+    "to"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_callees",
+  "description": "Trace what a symbol calls: walks the call graph forward from the named function or method, the forward half of find_callers. Answers \"what does X depend on, what runs when it runs?\" without reading its body and every body it calls. Searches every indexed language unless narrowed with 'languages'; a name resolving in several languages yields one match per language. Returns a <callees> envelope of <match lang=..> records: each the resolved symbol with its loc and the callee count within the hops limit (default 1, direct callees only), and flat <ref hops=N> records nearest first carrying the callee's loc, an explicit role= (\"consumer\", or test/entry/generated), confidence=likely / guess on a weakly resolved call, and, on a direct callee, at= for the line of the call. A call of the symbol from its own body - a recursion, or a call of a namesake the graph bound to the symbol itself - is one <self_call at=../> record ahead of the refs, with the same confidence mark; count= leaves it out, and a callee further out that calls itself is listed once, as every callee is. A <match> also counts what the walk left out, each only when it is not zero: unresolved= the calls in the bodies walked that bound no definition the graph holds (a library, a builtin, or a name the resolver could not tell apart - read the body for those), passed_over= the other symbols the name selects (the most called listed as up to 5 <candidate callers=N/> records; path_prefix with one's file and line with its line pick it), unexpanded= the callees whose own callees were not followed, at the hops limit or left when the node cap stopped the walk, below_confidence= the callees the floor dropped, a self-call among them, and turned_away= with truncated=true when the node cap (500) stopped the walk. A match without callees states that no call in its body binds a definition the graph holds, or \"no callees but itself\" beside a <self_call>; with below_confidence=, it states only how many callees bind below the confidence floor, which min_confidence \"any\" lists. A call through a function value, an interface or a virtual method binds only where the graph can name its target, so a callee missing here can still run. An unknown name answers with up to 5 close alternatives (did you mean): those named one edit from it, which one_edit= counts, or else the best search hits. Requires index_repo first.",
+  "inputSchema": {
+   "$defs": {
+    "ConfidenceFloor": {
+     "description": "The least confidence a call needs to count, named for how the resolver bound it.",
+     "oneOf": [
+      {
+       "const": "any",
+       "description": "Keep every edge, the ones bound by the name alone included.",
+       "type": "string"
+      },
+      {
+       "const": "likely",
+       "description": "Keep the edges bound through the module layout (package, include, unique name, directory) and better.",
+       "type": "string"
+      },
+      {
+       "const": "certain",
+       "description": "Keep only the edges bound through structure: a qualified callee, a receiver, an import, the caller's own file.",
+       "type": "string"
+      }
+     ]
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "hops": {
+     "default": null,
+     "description": "Callee-hop limit from 1 through 4294967295: 1 = direct callees only. Omitted or null uses the default 1. Each\nhop multiplies the answer, so raise it only to follow a short chain. unexpanded= on a match counts the callees\nat the limit whose own callees were not followed.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to trace in every indexed language - a name resolving in several\ngraphs yields one match per language; narrow to the language the symbol is defined in when you know it, e.g.\n[\"go\"]. Lowercase language names - the set index_repo / index_stats report; anything else is a tool error\nlisting the accepted set. A valid name absent from this repo contributes no match. An empty list selects no\nlanguage, so the answer is empty. Null is equivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "line": {
+     "default": null,
+     "description": "1-based line the symbol starts on, e.g. a <candidate/>'s loc line: only the symbols that start on it are\npicked from. With path_prefix set to the loc's file, it is how to reach one of several symbols of the name in\none file - C++ overloads, a declaration beside its definition. Omitted or null picks from every line.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "min_confidence": {
+     "$ref": "#/$defs/ConfidenceFloor",
+     "description": "Drop call edges the resolver is less sure about than this floor. \"any\" (the default) keeps every edge\nincluding name-only guesses. Null is rejected; omit the argument to use \"any\". \"likely\" keeps edges backed by\nmodule structure (same package, include, unique name, same directory) and better; \"certain\" keeps only\nstructurally resolved edges (qualified, receiver, import, or same-file matches). Weak edges in answers are\nmarked with the same vocabulary (confidence=\"likely\"/\"guess\" on <ref/> records), and below_confidence= on a\nmatch counts the callees the floor dropped."
+    },
+    "name": {
+     "description": "The symbol whose callees to trace. A qualified name from a find_symbols hit (e.g. \"pkg.New\") picks the symbol\nof that name; a name qualified by its owner with its language's separator (\"Service.Greet\" in Go, Python or\nTypeScript, \"Service::greet\" in Rust or C++) picks the callable it names; a bare name (\"New\") picks the unique\nmatch. A name that selects nothing as written is read with each \".\" as \"::\", or each \"::\" as \".\", and read_as=\nnames that reading. Where several share the name - a bare name, or overloads of one qualified name - the\nmost-called candidate is picked, the answer counts the others in passed_over and lists the most called of them\nas <candidate/> records; check the match's loc, and pass a candidate's file as path_prefix and its line as line\nto pick it.",
+     "type": "string"
+    },
+    "path_prefix": {
+     "default": null,
+     "description": "Repo-relative path prefix with forward slashes: only the symbols in files whose path starts with it are picked\nfrom, e.g. a <candidate/>'s file. Omitted picks from every file.",
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_callers",
+  "description": "Trace who calls a symbol, transitively: walks the call graph in reverse from the named function or method, hop by hop. Answers \"what is affected if I change this function?\" before an edit, rename, or removal. Searches every indexed language unless narrowed with 'languages'; a name resolving in several languages yields one match per language. Returns a <callers> envelope of <match lang=..> records: each the resolved symbol with its loc, the caller count within the hops limit, a reach-band grade, and flat <ref hops=N> records (hops=1 = direct, caller-ward distance from the target) carrying the caller's loc, at= for the line of its call, and an explicit role= (\"consumer\" for a real caller, or test/entry/generated for a reach artifact); 'role' keeps the callers of one role - the root then echoes role= and each <match> counts its callers per role in consumers, tests, entries, and generated; weakly resolved edges are marked confidence=likely (module-structure inference) or confidence=guess (name-only match) - unmarked means certain. A file whose top level, outside every function, calls or uses the name and sees the symbol is a direct caller that no symbol holds: file_scope=N counts them, and after the refs each is a <file_scope path=../> record with the same confidence mark. It has no line, because the graph keeps only the names a top level spells, and the walk does not go past it; 'role' lists none of them. A call of the symbol from its own body - a recursion, or a call of a namesake the graph bound to the symbol itself - is one <self_call at=../> record ahead of the refs, with the same confidence mark, whatever 'role' keeps; count= and the reach band leave it out, and a caller further out that calls itself is listed once, as every caller is. A <match> also counts what the walk left out, each only when it is not zero: passed_over= the other symbols the name selects (the most called listed as up to 5 <candidate callers=N/> records; path_prefix with one's file and line with its line pick it), unexpanded= the callers whose own callers were not followed, at the hops limit or left when the node cap stopped the walk, ambiguous= the calls of the symbol's own name that bound no definition because several definitions of the name may be meant - a call on a value whose type the graph does not follow, or a call split between same-named methods or functions - and any of which may call it, counted for the symbol alone whatever hops and role say, below_confidence= the callers and files the floor dropped, a self-call among them, and turned_away= with truncated=true when the node cap (500) stopped the walk. A match without callers or file_scope records states why, as \"no callers but itself\" or \"no call but its own binds it\" beside a <self_call>. With below_confidence=, it states only how many callers bind below the confidence floor, which min_confidence \"any\" lists. Otherwise, with ambiguous=, it states first that no call binds it while those calls may, which grep finds. For a function, a method, or a macro, it then names an entry point, dead code, or dynamic dispatch. A field's match reads \"a field is read and written, not called; find_references lists its reads and writes\", and an enum variant's \"the graph records no call or other use of this enum-variant; grep searches the text for its name\". For any other kind, it states that no call names it, and that find_references lists its recorded uses. Only the note of a floor that dropped callers names the floor. An unknown name answers with up to 5 close alternatives (did you mean): those named one edit from it, which one_edit= counts, or else the best search hits. Calls through an interface may be missed - check find_implementations of the interface too. Requires index_repo first.",
+  "inputSchema": {
+   "$defs": {
+    "CallerRole": {
+     "description": "A caller role a `find_callers` answer keeps: the `role=` a `<ref/>` carries.",
+     "oneOf": [
+      {
+       "const": "consumer",
+       "description": "Ordinary code: no test, entry point or generated code.",
+       "type": "string"
+      },
+      {
+       "const": "test",
+       "description": "Test code.",
+       "type": "string"
+      },
+      {
+       "const": "entry",
+       "description": "A program entry point.",
+       "type": "string"
+      },
+      {
+       "const": "generated",
+       "description": "Generated code.",
+       "type": "string"
+      }
+     ]
+    },
+    "ConfidenceFloor": {
+     "description": "The least confidence a call needs to count, named for how the resolver bound it.",
+     "oneOf": [
+      {
+       "const": "any",
+       "description": "Keep every edge, the ones bound by the name alone included.",
+       "type": "string"
+      },
+      {
+       "const": "likely",
+       "description": "Keep the edges bound through the module layout (package, include, unique name, directory) and better.",
+       "type": "string"
+      },
+      {
+       "const": "certain",
+       "description": "Keep only the edges bound through structure: a qualified callee, a receiver, an import, the caller's own file.",
+       "type": "string"
+      }
+     ]
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "hops": {
+     "default": null,
+     "description": "Caller-hop limit from 1 through 4294967295: 1 = direct callers only. Omitted or null uses the default 3.\nCallers beyond this limit are not reached or counted; unexpanded= on a match counts the callers at the limit\nwhose own callers were not followed.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to trace in every indexed language - a name resolving in several\ngraphs yields one match per language; narrow to the language the symbol is defined in when you know it, e.g.\n[\"go\"]. Lowercase language names - the set index_repo / index_stats report; anything else is a tool error\nlisting the accepted set. A valid name absent from this repo contributes no match. An empty list selects no\nlanguage, so the answer is empty. Null is equivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "line": {
+     "default": null,
+     "description": "1-based line the symbol starts on, e.g. a <candidate/>'s loc line: only the symbols that start on it are\npicked from. With path_prefix set to the loc's file, it is how to reach one of several symbols of the name in\none file - C++ overloads, a declaration beside its definition. Omitted or null picks from every line.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "min_confidence": {
+     "$ref": "#/$defs/ConfidenceFloor",
+     "description": "Drop call edges the resolver is less sure about than this floor. \"any\" (the default) keeps every edge\nincluding name-only guesses. Null is rejected; omit the argument to use \"any\". \"likely\" keeps edges backed by\nmodule structure (same package, include, unique name, same directory) and better; \"certain\" keeps only\nstructurally resolved edges (qualified, receiver, import, or same-file matches). Weak edges in answers are\nmarked with the same vocabulary (confidence=\"likely\"/\"guess\" on <ref/> records), and below_confidence= on a\nmatch counts the callers the floor dropped."
+    },
+    "name": {
+     "description": "The symbol whose callers to trace. A qualified name from a find_symbols hit (e.g. \"pkg.New\") picks the symbol\nof that name; a name qualified by its owner with its language's separator (\"Service.Greet\" in Go, Python or\nTypeScript, \"Service::greet\" in Rust or C++) picks the callable it names; a bare name (\"New\") picks the unique\nmatch. A name that selects nothing as written is read with each \".\" as \"::\", or each \"::\" as \".\", and read_as=\nnames that reading. Where several share the name - a bare name, or overloads of one qualified name - the\nmost-called candidate is picked, the answer counts the others in passed_over and lists the most called of them\nas <candidate/> records; check the match's loc, and pass a candidate's file as path_prefix and its line as line\nto pick it.",
+     "type": "string"
+    },
+    "path_prefix": {
+     "default": null,
+     "description": "Repo-relative path prefix with forward slashes: only the symbols in files whose path starts with it are picked\nfrom, e.g. a <candidate/>'s file, or \"vendor/\" for the vendored copy of a package. It is how to reach one of\nseveral copies that share a qualified name. Omitted picks from every file.",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "role": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/CallerRole"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Keep only the callers of this role: \"consumer\", \"test\", \"entry\", or \"generated\" - the role= value a <ref/>\ncarries. Each <match> then counts its callers per role (consumers, tests, entries, generated), and count still\ncounts every caller. The walk is the same with or without it, so a caller of another role still leads to the\ncallers beyond it. Omitted or null keeps every caller."
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_files",
+  "description": "Find files by name with a fuzzy match: pattern characters must appear in order but not contiguously, and filename matches rank above directory matches (\"serv\" finds pkg/service.go). Use it to locate a file when you know part of its name or path: a config file, a module, a handler. Covers ALL indexed files (configs, docs, assets), not just source code; optional include/exclude globs narrow the candidates first. To enumerate files by pattern alone - every .ts file, everything under src/ - use glob_files instead. Returns matching repo-relative paths, one per line, best first - exactly the path format the 'file' parameters of other tools expect; a path holding a control character such as a line break, or opening with a quote or a parenthesis, is written quoted with backslash escapes (\\n, \\t, \\\", \\\\), so no path reads as a closing line in parentheses. A list max_results cut ends with a (N of M matching paths, best first) line counting every match. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "excludes": {
+     "default": [],
+     "description": "Glob patterns; a path matching ANY of them is dropped, and a matching directory with everything beneath it,\ne.g. [\"**/vendor\", \"*_test.go\"]. Omit to exclude nothing.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "includes": {
+     "default": [],
+     "description": "Glob patterns; a path matching ANY of them stays in the candidate set, e.g. [\"**/*.go\", \"lib/**\"]. A glob\nwithout \"/\" matches across directories (\"*.go\" matches at any depth). Omit to search every indexed file.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "max_results": {
+     "default": 0,
+     "description": "Maximum number of paths to return; 0 or omitted returns every match. Null is rejected; omit the argument for\nevery match.",
+     "format": "uint",
+     "minimum": 0,
+     "type": "integer"
+    },
+    "pattern": {
+     "description": "Fuzzy pattern matched against repo-relative paths: characters must appear in order but gaps are fine, and\nfilename matches rank above directory matches - \"serv\" finds pkg/service.go, \"cfgyaml\" finds\ninternal/config/config.yaml. Whitespace separates terms that must all match. Your own search term; required\nand non-empty. To list files without a name in mind, use glob_files instead.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "pattern"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_implementations",
+  "description": "List the types that implement or extend a named interface, base class, or trait, transitively. Use it when a contract changes and you need everything bound to it, or to find the real targets behind a dynamically-dispatched call site. Searches every indexed language unless narrowed with 'languages'. Returns an <implementations> envelope, one <type/> record per implementor with its lang and loc (file:line), nearest first; depth=N marks one that implements the type through N-1 others. At most 500 are listed, and total= then counts them all; passed_over= counts the other types the name selects, and then a <root/> names the type answered for and up to 5 <candidate/> records list the most implemented others - path_prefix with one's file and line with its line pick it. A type that implements an interface without naming it, as Go's structural typing allows, is not found. A name several types end with lists them instead; an unknown name answers with up to 5 close alternatives (did you mean): those named one edit from it, which one_edit= counts, or else the best search hits. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to query every indexed language; narrow when you know the\ncontract's language, e.g. [\"go\"]. Lowercase language names - the set index_repo / index_stats report; anything\nelse is a tool error listing the accepted set. A valid name absent from this repo contributes no results. An\nempty list selects no language, so the answer is empty. Null is equivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "line": {
+     "default": null,
+     "description": "1-based line the type starts on, e.g. a <candidate/>'s loc line: only the types that start on it are picked\nfrom. With path_prefix set to the loc's file, it is how to reach one of several types of the name in one file -\na template beside its specialization. Omitted or null picks from every line.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "name": {
+     "description": "The interface / base class / trait / mixed-in module / type alias name, e.g. \"Provider\". Bare or qualified with\nits language's separator (\"io.Reader\" in Go, \"ui::Widget\" in Rust or C++); a name that selects nothing as\nwritten is read with each \".\" as \"::\", or each \"::\" as \".\", and read_as= names that reading. Take the exact name\nfrom a find_symbols hit when unsure. Where several types share the name, the most implemented is picked: the\nanswer names it in <root/>, counts the others in passed_over and lists the most implemented of them as\n<candidate/> records, which path_prefix with a candidate's file and line with its line pick. A type alias\nanswers the types whose parent names the alias, not those whose parent names its target.",
+     "type": "string"
+    },
+    "path_prefix": {
+     "default": null,
+     "description": "Repo-relative path prefix with forward slashes: only the types in files whose path starts with it are picked\nfrom, e.g. a <candidate/>'s file. Omitted picks from every file.",
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_importers",
+  "description": "Find every file that imports or includes a given file, directly or through a chain of imports (followed up to 3 hops) - the downstream files of a shared module, header, or type-definition file. This is whole-file impact: for line-level impact use impact_of_edit, for a single function use find_callers. Returns an <importers> envelope, one <file/> record per downstream file, nearest first; depth=N marks one that reaches the file through N-1 others, and unexpanded= counts the importers at the 3-hop limit whose own importers were not followed. A Go file counts every importer of its package. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "file": {
+     "description": "Repo-relative path with forward slashes, exactly as returned by find_files or find_symbols (e.g.\n\"pkg/service.go\") - not absolute, not a bare filename.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "file"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_references",
+  "description": "List every site where a symbol is used: its calls, its uses as a type, and every read and write of a field, a constant or a variable. Answers \"where is this type, field, constant, or function used?\" and \"who sets Config.Timeout?\" (access=\"write\") in one call, without a text search that also matches strings, comments, and same-named symbols. Searches every indexed language unless narrowed with 'languages'; a name resolving in several languages yields one match per language. Returns a <references> envelope of <match lang=..> records: each the resolved symbol with its loc, kind, and count= of the sites it keeps, calls= types= reads= writes= updates= counting every site whatever access keeps, and files= the files holding them. The sites come grouped in <file path= sites=N> records, the files with the most sites first: one <ref> per enclosing symbol and site kind in line order, carrying the enclosing symbol's name, qn and line=, its explicit role= (\"consumer\", or test/entry/generated), site= (call; type where code names it as a type; read where code reads it, a member taken through a type, EventType.Created, reading the type; write; or update for += and ++), at= the lines where it touches the symbol, and a confidence=likely / guess mark on a weakly resolved site. A caller is one site, at one of its calls; every other use is one site per line and kind. Languages record uses other than calls to different extents, and a match names its language where that language records none of its symbol's uses: no use as a type of a type, as Rust records none, and no read or write of a field, a variable or a constant, as Rust records none of a field; ambiguous= counts the calls of its name that bound no definition because several definitions of the name may be meant, as find_callers counts them, and the uses of a member's name on a value whose type the graph could not follow: any of them may be this symbol, and none is listed. A method's calls through a value of its owner's type resolve only where the graph can name that type, so a missing site does not show an unused symbol. A match lists at most 100 sites one by one, then names 50 more files with their sites= count alone. It carries shown= only when it lists fewer sites than count=, a <file> carries shown= only when it lists part of its sites, and files_shown= appears only when the match names fewer files than files=; below_confidence= counts the sites the floor dropped, whatever access keeps, and passed_over= the other symbols the name selects, the most used of them listed as up to 5 <candidate sites=N/> records - path_prefix with one's file and line with its line pick it. A match with no site states what the graph does not record; with below_confidence=, it states only how many sites bind below the confidence floor, which min_confidence \"any\" lists, without access where one was asked. A name several symbols end with lists them instead; an unknown name answers with up to 5 close alternatives (did you mean): those named one edit from it, which one_edit= counts, or else the best search hits. Requires index_repo first.",
+  "inputSchema": {
+   "$defs": {
+    "AccessFilter": {
+     "description": "Which uses a `find_references` answer keeps.",
+     "oneOf": [
+      {
+       "const": "read",
+       "description": "The uses that read the symbol: reads and updates.",
+       "type": "string"
+      },
+      {
+       "const": "write",
+       "description": "The uses that set the symbol: writes and updates.",
+       "type": "string"
+      }
+     ]
+    },
+    "ConfidenceFloor": {
+     "description": "The least confidence a call needs to count, named for how the resolver bound it.",
+     "oneOf": [
+      {
+       "const": "any",
+       "description": "Keep every edge, the ones bound by the name alone included.",
+       "type": "string"
+      },
+      {
+       "const": "likely",
+       "description": "Keep the edges bound through the module layout (package, include, unique name, directory) and better.",
+       "type": "string"
+      },
+      {
+       "const": "certain",
+       "description": "Keep only the edges bound through structure: a qualified callee, a receiver, an import, the caller's own file.",
+       "type": "string"
+      }
+     ]
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "access": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AccessFilter"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Keep only the uses that read the symbol (\"read\") or that set it (\"write\"), e.g. \"write\" for \"who sets\nConfig.Timeout?\"; an update (+=, ++) is both, and calls are dropped. Omit to keep every site. The counts on the\nmatch still count every site."
+    },
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to search every indexed language - a name resolving in several\ngraphs yields one match per language. Lowercase language names - the set index_repo / index_stats report;\nanything else is a tool error listing the accepted set. A valid name absent from this repo contributes no\nmatch. An empty list selects no language, so the answer is empty. Null is equivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "line": {
+     "default": null,
+     "description": "1-based line the symbol starts on, e.g. a <candidate/>'s loc line: only the symbols that start on it are\npicked from. With path_prefix set to the loc's file, it is how to reach one of several symbols of the name in\none file - C++ overloads, a declaration beside its definition. Omitted or null picks from every line.",
+     "format": "uint32",
+     "maximum": 4294967295,
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "min_confidence": {
+     "$ref": "#/$defs/ConfidenceFloor",
+     "description": "Drop sites the resolver is less sure about than this floor: \"any\" (the default) keeps every site, \"likely\"\nkeeps sites backed by module structure and better, \"certain\" keeps only structurally resolved sites. Null is\nrejected; omit the argument to use \"any\". below_confidence= on a match counts the sites the floor dropped."
+    },
+    "name": {
+     "description": "The symbol whose uses to list. A qualified name from a find_symbols hit (e.g. \"pkg.Config\") picks the symbol of\nthat name; a name qualified by its owner with its language's separator (\"Service.Greet\" in Go, Python or\nTypeScript, \"Service::greet\" in Rust or C++) picks the symbol it names; a bare name picks the unique match. A\nname that selects nothing as written is read with each \".\" as \"::\", or each \"::\" as \".\", and read_as= names\nthat reading. Where several share the name - a bare name, or overloads of one qualified name - the candidate\nwith the most recorded sites is picked, the answer counts the others in passed_over and lists the most used of\nthem as <candidate/> records; pass a candidate's file as path_prefix and its line as line to pick it.",
+     "type": "string"
+    },
+    "path_prefix": {
+     "default": null,
+     "description": "Repo-relative path prefix with forward slashes: only the symbols in files whose path starts with it are picked\nfrom, e.g. a <candidate/>'s file, or \"vendor/\" for the vendored copy of a package. Omitted picks from every\nfile.",
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_symbols",
+  "description": "Find where symbols - functions, methods, types, constants, variables - are defined, by keyword search over the words of symbol names and of their files' paths. The starting point for \"where is X defined?\" and for pinning a symbol's exact name before find_callers / find_implementations. Searches every indexed language unless narrowed with 'languages'. Returns a <symbols> envelope, one ranked <hit/> record per match: name, optional qn (the qualified name, when it says more), optional owner (the declaring type or namespace), kind, lang, loc (file:start-end, the definition's full span, or file:line for one line), and a one-line sig. A hit whose name is the query outranks every other. To read a definition's source, pass its name to read_definitions. When keyword matches underfill the limit, fuzzy name matches top the answer up - those records carry fuzzy=true and are not matches for the query as requested. truncated=true with total= on <symbols> means the limit cut the answer: a higher limit or a narrower query shows more; unmatched= names the query's words no definition holds, and then up to 5 <suggestion/> records before the hits list the definitions named one edit from the whole query - a character swapped with the next, dropped, or replaced or added by an ASCII letter, a digit, _ or a character of the query - which one_edit= counts; ask an unmatched word alone for those of that word. A record carrying a 'role' attribute is a reach artifact rather than ordinary code - one of test, entry or generated, in that precedence; an ordinary record carries none. Symbols in GENERATED or vendored code rank below hand-written ones. An answer with NO hits says so, and names any searched language holding files that yielded no symbols (an unsupported dialect or a failed parse) - read that as missing coverage rather than as the symbol not existing, and call index_stats for the per-language counts. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to search every indexed language; name one or more to narrow when\nyou know where the symbol lives, e.g. [\"go\"] or [\"typescript\", \"tsx\"]. Lowercase language names - the set\nindex_repo / index_stats report; anything else is a tool error listing the accepted set. A valid name absent\nfrom this repo just contributes no hits. An empty list selects no language, so the answer is empty. Null is\nequivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "limit": {
+     "default": null,
+     "description": "Positive maximum hits across all searched languages. Omitted or null uses the default 20. Zero and negatives\nare rejected.",
+     "format": "uint",
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "query": {
+     "description": "Keyword(s) matched against the words of symbol names and of their files' paths, e.g. \"BuildConfig\" or \"parse\nconfig\"; camelCase and snake_case split into words. A bare identifier works best; partial names match.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "find_unused",
+  "description": "Find definitions nothing in the repository calls or uses - candidates for deletion in a clean-up. Judges only what the graph can see used: functions, methods and macros through their calls, and Go types, fields, variables and constants through their uses. Judges every indexed language unless narrowed with 'languages'; path_prefix narrows it to a subtree, and on a large repository an unscoped call takes seconds, so scope it to the code you are cleaning. Returns an <unused> envelope: count= the definitions listed, total= with truncated=true when 'limit' (default 50) cut the list, live= the definitions judged and found used, then an <excluded/> record counting what was not judged, each only when it is not zero - test, generated, entry (main, registered handlers, constructors, operators), vendored, unobservable (locals, and fields, values and types outside Go), uncertain (a call or a use of the name bound nothing certain, so it may reach this one), dispatched (a method an interface, a trait or a parent can route a call to), and reflected (no use reaches it, and reflection reads it by name, as encoding/json does a Go field its struct tag names). Then one <symbol/> record per unused definition in path order: name, qn, kind, lang, loc (file:start-end), and name_used_elsewhere=true when calls or uses spell its name but bind to other definitions. A definition listed is a candidate, not a proof: a call through a function value or a callback, a caller outside the repository (another service, a script, reflection, a runtime calling by name) and dynamic dispatch are unseen - grep its name across the tree and check how it is registered or exported before deleting it. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to judge every indexed language; narrow when you clean up one,\ne.g. [\"go\"]. Lowercase language names - the set index_repo / index_stats report; anything else is a tool error\nlisting the accepted set. A valid name absent from this repo contributes nothing. An empty list selects no\nlanguage, so the answer is empty. Null is equivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "limit": {
+     "default": null,
+     "description": "Positive cap on the definitions listed. Omitted or null = 50. Zero and negatives are rejected. total= counts\nevery unused definition found whatever the cap.",
+     "format": "uint",
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "path_prefix": {
+     "default": null,
+     "description": "Repo-relative path prefix with forward slashes: only definitions in files whose path starts with it are judged\nand counted, e.g. \"pkg/billing/\" (end it with \"/\" to take that directory alone) or one file's path. Omitted\njudges the whole repository, which takes seconds on a large one.",
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "name": "glob_files",
+  "description": "List indexed files matching glob patterns - pure enumeration: every .go file, everything under src/, the tree minus vendored code. Use it when the SET of files is the answer (inventory, scoping a sweep); when you are hunting ONE file by name, use find_files. Returns matching repo-relative paths, one per line, in sorted path order, quoted as find_files quotes them; a list max_results cut ends with a (truncated: ...) line, and an (excludes removed: N) line counts the matches the excludes dropped before the list ended. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "excludes": {
+     "default": [],
+     "description": "Glob patterns; a path matching ANY of them is dropped, and a matching directory with everything beneath it,\ne.g. [\"**/vendor\"]. Omit to exclude nothing.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "globs": {
+     "description": "Glob patterns; a path matching ANY of them is listed, e.g. [\"**/*.go\", \"src/**/*.ts\"]. A glob without \"/\"\nmatches across directories (\"*.go\" matches at any depth). REQUIRED and non-empty - to enumerate the whole tree,\npass [\"**\"]. To hunt ONE file by name, use find_files instead.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "max_results": {
+     "default": 0,
+     "description": "Maximum number of paths to return; 0 or omitted returns every match. Null is rejected; omit the argument for\nevery match. A list the cap cut ends with a line saying so.",
+     "format": "uint",
+     "minimum": 0,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "globs"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "grep",
+  "description": "Search file contents line by line with regular expressions - the evidence tool: pull the exact lines that prove how code behaves, find every textual occurrence of an identifier, string, or pattern. Several patterns search as one pass (a line matching any of them is returned). Covers the indexed files; unscoped searches use the default exclusions documented by 'excludes'. A search scoped with non-empty 'includes' and omitted 'excludes' covers exactly what it includes. Returns a <grep> envelope: one <file path=..> block per matched file with 'NUMBER:text' match lines (and 'NUMBER-text' context when context_lines is set), capped at max_results match lines (default 100) spent in file-path order. A line longer than 1024 bytes is cut around its match and marked [... omitted N bytes]. Binary files and files over 4 MiB are skipped and counted in binary= and oversized=; unreadable files are listed in <failures>, a path: error line each, quoted as find_files quotes a path, and a (+N more) line past 5; truncated=\"true\" means a match past the cap was seen, so more exist; an answer with no truncated, unsearched= or <failures> holds every match in the files it did not skip as binary or oversized, the ruled_out files judged by their content as index_repo read it; unsearched= counts the files the answer does not cover once that match was found or a cancel stopped the search, excluded= the files the excludes dropped, ruled_out= the files the content index, built from their content as index_repo read it, shows hold no match, and symlinks= the links selected, which are never read through. The answer reads each file as it is now, but the set of files is the tree as the index last read it: a file added since is missing from it until a refresh. For symbol definitions use find_symbols, for call sites find_callers - grep finds text, not structure. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "case_insensitive": {
+     "default": null,
+     "description": "Fold case when true. Omitted = false (exact case).",
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "context_lines": {
+     "default": 0,
+     "description": "Lines of context around each match, like grep -C. Omitted = 0 (matches only). Context lines do not count\ntoward max_results. Null is rejected; omit the argument for matches only.",
+     "format": "uint",
+     "minimum": 0,
+     "type": "integer"
+    },
+    "excludes": {
+     "default": null,
+     "description": "Glob patterns; a matching path is dropped, and a matching directory with everything beneath it. OMITTED on an\nUNSCOPED search (no includes) defaults to vendored and generated trees (**/vendor, **/node_modules, **/dist,\n**/__pycache__); when 'includes' is set, omitted means no excludes - the scope is searched exactly as given.\nPass [] to search everything on a broad sweep, or your own list to replace the default. excluded= on the answer\ncounts the files the excludes dropped.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "includes": {
+     "default": [],
+     "description": "Glob patterns; a path matching ANY of them stays in the candidate set. Scope to a subtree with \"dir/**\" or to a\nsingle file with its exact path; \"*.go\" (no slash) matches at any depth. Omit to search every indexed file.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "max_results": {
+     "default": null,
+     "description": "Positive cap on match lines across all files, spent in file-path order. Omitted or null = 100. Zero and\nnegatives are rejected. Once the cap fills, the search reads on until one more match shows the cap cut the\nanswer, which then carries truncated=\"true\"; unsearched= counts the files the answer does not cover from then\non, or once a cancel stopped the search.",
+     "format": "uint",
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "patterns": {
+     "description": "Rust regular expressions, each matched against single lines; a line is returned when ANY pattern matches\n(union) - pass naming variants in one call, e.g. [\"FooBar\", \"foo_bar\"]. No lookarounds or backreferences;\nmatching never crosses lines. Literal braces need escaping: \"interface\\\\{\\\\}\". At least one non-blank pattern\nis required.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "patterns"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "impact_of_change",
+  "description": "Assess what a whole change reaches - a diff of several hunks across files and languages in one call: the symbols it touches, how far a change to each spreads through its callers (and from a field, a variable or a constant through the symbols that read or write it), and where those spreads meet. Use it to review a diff or plan a multi-file edit; for one span of one file with its callees and includes, use impact_of_edit. Pass the change as regions (file plus line range) or as the text of a unified diff, whose + side lines it takes (for a hunk that only deletes, the line on each side of the deletion). Returns a <change> envelope: changed_symbols and changed_files, the footprint (every symbol the changed symbols' callers reach within 3 hops, each once) and footprint_files; a <seeds> list of the changed symbols, widest reach first and test/entry/generated code last, each <seed> with its loc span, direct callers count, reach and reach_band, its direct callers as <ref/> records with at= the line of the call (at most 10, in <callers shown= of=>), or past 30 callers their directories as <dir path callers/> (in <caller_dirs shown= of=>) - a field, a variable or a constant with users= lists those users in <users> and <user_dirs> instead; and, when two or more changed symbols reach one, a <hotspots> list of those symbols, reached_by= how many and hops= how near, changed=true on one the change touches itself. Each list shows at most 'limit' (default 20) with shown= of=. A change that overlaps no symbol answers changed_symbols=0 with a note in place of the lists. Each count of what was left out appears only when it is not zero: unheld_regions= the regions in files no code graph holds, regions_outside_symbols= those overlapping no symbol, truncated_walks= the changed symbols whose walk the 500-symbol cap stopped (truncated=true and turned_away= on the seed), unexpanded= on a seed the callers whose own callers its walk did not follow, at the 3-hop bound or left by the cap, so its reach counts none beyond them, and ambiguous= on a seed the calls of its name that bound no definition because several definitions of the name may be meant, any of which may call it and none of which its callers or its reach count. Callers through dynamic dispatch, function values and code outside the repository are not seen, so a small footprint is not proof the change is safe. Requires index_repo first.",
+  "inputSchema": {
+   "$defs": {
+    "ChangedRegion": {
+     "additionalProperties": false,
+     "properties": {
+      "end_line": {
+       "default": null,
+       "description": "Last changed line, 1-based inclusive. Omitted or null = the end of the file; a value before start_line is a\ntool error.",
+       "format": "uint32",
+       "minimum": 1,
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "file": {
+       "description": "Repo-relative path with forward slashes, exactly as returned by find_files or find_symbols (e.g.\n\"pkg/service.go\") - not absolute, not a bare filename.",
+       "type": "string"
+      },
+      "start_line": {
+       "default": null,
+       "description": "First changed line, 1-based inclusive - e.g. the first line of a diff hunk's + side. Omitted or null = 1.",
+       "format": "uint32",
+       "minimum": 1,
+       "type": [
+        "integer",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "file"
+     ],
+     "type": "object"
+    }
+   },
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "diff": {
+     "default": null,
+     "description": "A unified diff exactly as git diff prints it (git diff -U0 keeps it short), hunk bodies included: each hunk's\nlines on its + side become a region of the file its +++ b/ header names, a hunk that only deletes covers the\nline on each side of the deletion, and a deleted file (+++ /dev/null) is a whole-file region of its --- a/ path.\nThe + side is the tree with the change applied, so index that tree; a deleted file answers only while the index\nstill holds it. A path git writes quoted (a control or non-ASCII character) is not decoded and counts in\nunheld_regions - pass that file as a region. A diff holding no hunk is a tool error, and so is a hunk that does\nnot read, the error naming its line.",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "limit": {
+     "default": null,
+     "description": "Positive cap on the changed symbols listed and, separately, on the hotspots listed. Omitted or null = 20. Zero\nand negatives are rejected. The counts on the answer cover every one of them.",
+     "format": "uint",
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "regions": {
+     "description": "The changed line ranges, one per diff hunk, e.g. [{\"file\": \"pkg/a.go\", \"start_line\": 10, \"end_line\": 24},\n{\"file\": \"pkg/b.go\"}]. A region naming only its file covers the whole file - a file the change adds or\nrewrites. A symbol counts as changed when its definition overlaps a region at all. Pass regions, diff, or both.",
+     "items": {
+      "$ref": "#/$defs/ChangedRegion"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "name": "impact_of_edit",
+  "description": "Assess the blast radius of editing a span of lines - \"what breaks if I touch these lines?\" for a diff hunk under review or an edit you are about to make. Returns an <impact> envelope with one <symbol> record per definition overlapping the range - caller and callee counts with sampled <ref/> lists (each carrying an explicit role=, \"consumer\" for a real caller/callee or test/entry/generated for a reach artifact, at= for the line of the call, and weakly resolved edges marked confidence=likely/guess; a shown=/of= pair on the enclosing <callers>/<callees> discloses the 50-ref sampling cap), ambiguous= for the calls of its name that bound no definition because several definitions of the name may be meant, any of which may call it and none of which callers= or the reach counts, unresolved= for the calls into code the graph does not hold, each of the two only when it is not zero, for a field, a variable or a constant users= and, in place of <callers>, a <users> list of the symbols that read, write or call it where its language records those uses (find_references lists every site), and the reach (how many symbols across how many files transitively depend on it within 3 hops, a field's or a value's users and their callers included, with a reach-band grade; truncated=true when the 500-symbol cap stopped the walk) - plus <includes> and <included-by> file lists. A range covering only file-scope code (imports, comments) reports zero symbols and still lists the file's includes and includers when it has any; zero symbols means nothing is defined there, not that the edit is safe. For one named function use find_callers; for whole-file impact use find_importers. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "end_line": {
+     "default": 0,
+     "description": "Last line of the span, 1-based inclusive. 0 or omitted means through the end of the file; a value before\nstart_line is a tool error. A symbol counts as in-span when its definition overlaps the range at all. Null is\nrejected; omit the argument to include the rest of the file.",
+     "format": "uint32",
+     "minimum": 0,
+     "type": "integer"
+    },
+    "file": {
+     "description": "Repo-relative path with forward slashes, exactly as returned by find_files or find_symbols (e.g.\n\"pkg/service.go\") - not absolute, not a bare filename.",
+     "type": "string"
+    },
+    "start_line": {
+     "description": "First line of the span, 1-based inclusive - e.g. the first changed line of a diff hunk. Must be >= 1.",
+     "format": "uint32",
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "file",
+    "start_line"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "index_repo",
+  "description": "Build the code index for a repository: walk the file tree and parse every recognized source file into a per-language code graph of symbols (functions, types, methods...) with their calls, uses and includes. Run this first - every other tool queries this index and errors until it exists. Takes seconds on large repositories; one repository is indexed per server, and indexing another replaces the previous one (a build of the same root and languages already under way is waited for, not repeated). Returns an <index> envelope, its gitignore= naming the ignore files that applied as index_stats describes, with one <language/> record per built graph (files, symbols, calls, uses and includes, plus 'files_without_symbols' when a language's files did not all yield symbols and 'unheld' when some files it claims are binary or unreadable), and an <errors> block listing what the walk could not read - those language names are the valid values for the 'languages' filter of the symbol tools.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "index_ignored": {
+     "default": false,
+     "description": "Whether to also index the files .gitignore hides - build output, vendored code, node_modules... Defaults to\nfalse, which applies every .gitignore inside the tree, and none in a directory above the root, and is almost\nalways what you want: their size reflects what the machine has built, not what the repository contains.",
+     "type": "boolean"
+    },
+    "languages": {
+     "default": null,
+     "description": "Optional allow-list of languages to build code graphs for. Valid names are the lowercase language names, NOT\nfile extensions (e.g. `quirrel` not `nut`, `cpp` not `h`): go, cpp, typescript, tsx, javascript, daslang,\nquirrel, blk, rust, python, bash, php, ruby, lua, puppet, dshl - plus the family key jsts (typescript + tsx +\njavascript, which build as ONE graph and report as `jsts`). An unrecognized name is an error listing the\naccepted set, and index_stats reports the built graphs after a build. Omitted or null builds every language; an\nempty list builds no code graphs. Files of excluded languages are still indexed for the file tools (find_files,\nglob_files, grep, list_dir) - they just get no code graph. Use only when you know you will query one or two\nlanguages, e.g. [\"go\"].",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "root": {
+     "description": "Absolute filesystem path of the repository root to index, e.g. \"/home/me/projects/app\". Comes from the user or\nthe session context, not from a tool output.",
+     "type": "string"
+    }
+   },
+   "required": [
+    "root"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "index_stats",
+  "description": "Show what the index currently holds: repository root, total files, and per-language file/symbol/call/use/include counts, plus 'files_without_symbols' on any language whose files did not all yield symbols (an unsupported dialect or a failed parse) and 'unheld' on any whose claimed files are binary or unreadable - each absent when it is zero. Use it to recall which languages are present (the valid 'languages' values for the symbol tools), to gauge how much code each language has, to tell a genuinely empty answer from missing coverage, or to check whether a repository is indexed at all. watch=\"following\" means the index takes in by itself each edit the operating system reports; watch=\"off: <reason>\" means answers stay as the index last read the tree until refresh runs. gitignore=\"in-tree\" means the .gitignore files inside the root applied, and no other ignore file did ($GIT_DIR/info/exclude, a global excludes file); gitignore=\"ignored\" means none applied (index_ignored). A root inside a repository whose top is above it reads gitignore=\"in-tree: the root is inside the repository at <top>, whose .gitignore files above the root were not read\": the index can hold files those hide. While a build runs it answers status=\"building\" with the seconds so far. Returns the same <index> envelope index_repo produced. With coverage=true it also resolves every call site and adds one <coverage/> record per language: sites, bound (split into certain / likely / guess, the confidence marks of the call tools), edges (distinct caller-callee pairs), and why the other sites bound no definition, each only when it is not zero - external_import (through an import of a module outside the repository), not_exported, undefined (a builtin or code outside the graph), not_admitted, ambiguous (several candidates, none nearer), past_bound (the graph stopped reading the receiver, at a cycle of declarations or a chain too long to follow, so it cannot judge the call), and through_receiver (of the undefined and not admitted, calls on a value of a type the graph does not define). Use it to tell \"no callers\" from a language whose calls the graph binds poorly. coverage resolves every call in the repository, about half a second on a large one, each time it is asked.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "coverage": {
+     "default": false,
+     "description": "When true, also resolve every call site of each language's graph and add a <coverage/> record per language:\nhow many sites bound a definition and how surely, and why the rest bound none. It resolves every call in the\nrepository, about half a second on a large one, each time it is asked. Omitted or false answers at once\nwithout it.",
+     "type": "boolean"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "name": "list_dir",
+  "description": "List a directory's entries from the index: subdirectories, files with their byte sizes (size=\"unknown\" when the file could not be read - distinct from size=\"0\", an empty file; directories and symlinks carry no size), and symlinks (marked explicitly, with their target). Use it when the SET of entries under one directory is the answer - what a package contains, whether a test or companion file exists beside a module. find_files hunts ONE file by name; glob_files enumerates by pattern across the whole tree. path \".\" (or omitted) lists the repository root; max_depth 1 (the default) shows immediate children only. Descent into vendored and generated trees (vendor, node_modules, dist, build, __pycache__) is suppressed by default - the directory entry itself still appears, and listing it by path shows its contents. Returns a <dir> envelope with one <entry/> record per entry in name-sorted order, a directory immediately preceding its children; a directory the listing did not enter (below max_depth or suppressed) carries unlisted= with the count of entries beneath it. Capped at max_entries (default 1000), truncated=\"true\" when the cap cut it; total= on <dir> counts every entry the index holds under the path when the listing shows fewer, and excluded= the entries skip_dotfiles dropped. An empty directory is a successful empty answer, not an error. The entries are the indexed universe - what the walk saw, not the live filesystem - while a file's size is read from the filesystem when the file is first listed. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "excludes": {
+     "default": null,
+     "description": "Directory NAMES (bare names like \"vendor\" - not paths) whose contents are not descended into; the directory\nentry itself still appears, with unlisted= counting what it holds. OMITTED defaults to vendored and generated\ntrees (vendor, node_modules, dist, build, __pycache__). Pass [] to descend everywhere, or your own list to\nreplace the default. The directory named in 'path' is always listed in full.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "max_depth": {
+     "default": null,
+     "description": "Positive number of directory levels to list. Omitted or null = 1: immediate children only. 2 adds their\nchildren. Zero and negatives are rejected. A directory the listing did not enter carries unlisted= with the\ncount of entries beneath it.",
+     "format": "uint",
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "max_entries": {
+     "default": null,
+     "description": "Positive cap on entries across all levels, spent in listing order. Omitted or null = 1000. Zero and negatives\nare rejected. The answer carries truncated=\"true\" when the cap cut it.",
+     "format": "uint",
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "path": {
+     "default": "",
+     "description": "Repo-relative directory path with forward slashes, e.g. \"src/web\" - the directory part of any path returned by\nfind_files or glob_files. \"\" or \".\" (or omitting it) lists the repository root.",
+     "type": "string"
+    },
+    "skip_dotfiles": {
+     "default": null,
+     "description": "When true, entries whose name starts with \".\" are omitted entirely, and excluded= counts them. Omitted = false\n(dot entries are shown).",
+     "type": [
+      "boolean",
+      "null"
+     ]
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "name": "read_definitions",
+  "description": "Read the source of named definitions - functions, methods, types - several names in one call. Answers \"show me X\" without a search followed by a file read of a guessed range. Searches every indexed language unless narrowed with 'languages'. Returns a <definitions> envelope with one <name of=.. total=..> per requested name, in request order; each holds its <definition> records nearest first, carrying name, optional qn, optional owner, kind, lang, loc (file:start-end, the full span, or file:line for one line), scope, and a role for test, entry, or generated code. scope is same-directory (beside 'from'), vendored, or other; it ranks by location and does not resolve which definition a given call binds to. The body is the file text from the doc block directly above the definition through its last line, each line numbered, at most 500 lines with each line cut at 1024 bytes. loc is the span the index last read and the body is read at call time, so a file edited since answers its new text at the old span, and resized=true marks a file whose size changed since. truncated=true marks a body cut before the span ends, or missing because the file no longer reaches the span; a definition whose file could not be read has no body, carries error= with the reason and its sig when one was captured. total on a <name> counts every definition the name selects; shown=N means the limit cut the list to N. A name nothing defines answers total=0 with up to 5 close alternatives (did you mean): those named one edit from it, which one_edit= counts, or else the best search hits. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "from": {
+     "default": null,
+     "description": "Repository-relative path of the file the names are read for, as returned by find_files. Definitions in its\ndirectory rank first. Omitted, every definition ranks as other or vendored.",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "languages": {
+     "default": null,
+     "description": "Optional language filter (multiselect). Omit to read from every indexed language. Lowercase language names -\nthe set index_repo / index_stats report; anything else is a tool error listing the accepted set. A valid name\nabsent from this repo contributes no definitions. An empty list selects no language, so every name answers no\ndefinition. Null is equivalent to omission.",
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "limit": {
+     "default": null,
+     "description": "Positive maximum definitions per name. Omitted or null uses 3. Zero and negatives are rejected.",
+     "format": "uint",
+     "minimum": 1,
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "names": {
+     "description": "Symbol names to read, 1 to 10, each bare (\"New\") or qualified by its package or owner with its language's\nseparator (\"pkg.New\", \"Service.Greet\" in Go, Python or TypeScript, \"Service::greet\" in Rust or C++). A qualified\nname selects every definition whose qualified name equals it or ends with it at a separator, and every\ndefinition named by its last segment whose own qualified name the name ends with, so \"ns::Service::Greet\" also\nselects \"Service::Greet\". A name that selects nothing as written is read with each \".\" as \"::\", or each \"::\" as\n\".\", and read_as= on its <name> names that reading. An empty list or an empty name is a tool error.",
+     "items": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "maxItems": 10,
+     "minItems": 1,
+     "type": "array"
+    }
+   },
+   "required": [
+    "names"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "name": "refresh",
+  "description": "Bring the index up to date after files changed on disk. While index_stats shows watch=\"following\" the index does this by itself; call refresh when it shows watch off, or after a change made where notifications do not reach, such as a network mount or a container bind mount. Pass the repo-relative 'paths' that changed, with / between names, or omit them to check the whole tree; a path that is absolute, starts with a drive such as C: or holds a backslash is refused, and nothing is refreshed. Returns a <refresh> envelope: walked= the parts walked again (\"tree\" for all), then each only when it is not zero - added and removed files, extracted (files parsed again), resolved_again (other files whose calls or includes bind anew), dropped (files no graph holds now), reconfigured (language families resolved again because their go.mod or tsconfig.json changed what they resolve to, jsts for TypeScript and JavaScript), rebuilt=true, and widened= (the paths named) with parts= (the parts they came to) and limit= when those were more parts than it walks apart, so it walked the tree - the paths inside a directory the index lacks, such as an ignored one, are one part; elapsed_ms; and <errors> for what it could not read. Requires index_repo first.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "additionalProperties": false,
+   "properties": {
+    "paths": {
+     "default": [],
+     "description": "Repo-relative paths with forward slashes of the files or directories that changed, as find_files prints them,\nnever absolute, with a drive such as C: or with a backslash; a directory covers everything below it, and a\ndeleted or renamed file is named by its old path as well as its new one. Omit to check the whole tree.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  }
+ }
+]

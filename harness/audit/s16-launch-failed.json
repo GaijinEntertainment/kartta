@@ -1,0 +1,5 @@
+[
+  ["sleep", 1],
+  ["tool", "index_stats", {}],
+  ["tool", "find_symbols", {"query": "Store"}]
+]

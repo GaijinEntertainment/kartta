@@ -1,0 +1,11 @@
+[
+  ["tool", "index_repo", {"root": "{fx}"}],
+  ["tool", "read_definitions", {"names": ["longLine"]}],
+  ["tool", "grep", {"patterns": ["TAIL"]}],
+  ["tool", "find_unused", {"path_prefix": "go/"}],
+  ["tool", "find_references", {"name": "WriteOnly"}],
+  ["tool", "find_implementations", {"name": "Reader"}],
+  ["tool", "find_implementations", {"name": "io.Reader"}],
+  ["tool", "find_symbols", {"query": ""}],
+  ["tool", "index_stats", {}]
+]

@@ -131,6 +131,23 @@ GROUPS = {
         "gomod": ("gomod_commits.py", [], (), "a history's go.mod changes, by the directive they change"),
         "jsts": ("jsts_commits.py", [], (), "commits touching JS/TS configuration that change a key the resolver reads"),
     }),
+    "audit": ("MCP server audits through scripted sessions", {
+        "client": ("mcpsession.py", [], ("kartta.checkout",), "drive one server through a JSON session script"),
+        "schema": ("schema.py", [], (), "measure tools/list"),
+        "sizes": ("sizes.py", [], (), "answer sizes of a script's calls"),
+        "defaults": ("defaults.py", [], (), "answers at each candidate default"),
+        "grepmask": ("grepmask.py", [], (), "grep answers with their variable parts masked"),
+        "ctxsizes": ("ctxsizes.py", [], (), "grep answer bytes per context_lines value"),
+        "cutlines": ("cutlines.py", [], (), "lines each fixed cap adds"),
+        "limitcut": ("limitcut.py", [], (), "check every limit cut ends with LIMIT_CUT"),
+        "toolsize": ("toolsize.py", [], (), "tools/list entry bytes of two binaries"),
+        "candidates": ("candidates.py", [], (), "one server per candidate switched by an environment variable"),
+        "cancel": ("cancel.py", [], (), "cancellation timing"),
+        "handshake": ("handshake.py", [], (), "protocol version negotiation"),
+        "initsize": ("initsize.py", [], (), "bytes of the initialize answer"),
+        "special": ("mkspecial.sh", [], (), "a Go module holding fifos, for special-file handling"),
+        "agent": ("agentcheck.py", [], ("kartta.checkout",), "an agent check through claude -p over a question file"),
+    }),
 }
 
 

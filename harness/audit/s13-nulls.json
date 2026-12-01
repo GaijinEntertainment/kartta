@@ -1,0 +1,11 @@
+[
+  ["tool", "index_repo", {"root": "{fx}", "index_ignored": null}],
+  ["tool", "index_repo", {"root": "{fx}"}],
+  ["tool", "find_files", {"pattern": "a", "includes": null}],
+  ["tool", "glob_files", {"globs": ["**"], "excludes": null}],
+  ["tool", "grep", {"patterns": ["needle"], "includes": null}],
+  ["tool", "list_dir", {"path": null}],
+  ["tool", "index_stats", {"coverage": null}],
+  ["tool", "refresh", {"paths": null}],
+  ["tool", "impact_of_change", {"regions": null, "diff": "x"}]
+]

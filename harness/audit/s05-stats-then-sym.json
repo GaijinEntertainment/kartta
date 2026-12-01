@@ -1,0 +1,6 @@
+[
+  ["sleep", 1.0],
+  ["tool", "index_stats", {}],
+  ["tool", "find_symbols", {"query": "Store"}],
+  ["tool", "index_repo", {"root": "/does/not/exist"}]
+]

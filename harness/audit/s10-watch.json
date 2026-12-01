@@ -1,0 +1,10 @@
+[
+  ["tool", "index_repo", {"root": "{fx}"}],
+  ["write", "{fx}/pkg/added.rs", "pub fn freshly_added() {}\n"],
+  ["tool", "find_symbols", {"query": "freshly_added"}],
+  ["sleep", 1.0],
+  ["tool", "find_symbols", {"query": "freshly_added"}],
+  ["rm", "{fx}/pkg/added.rs"],
+  ["sleep", 1.0],
+  ["tool", "find_symbols", {"query": "freshly_added"}]
+]

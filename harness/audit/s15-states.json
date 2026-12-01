@@ -1,0 +1,13 @@
+[
+  ["tool", "index_stats", {}],
+  ["tool", "find_symbols", {"query": "Store"}],
+  ["tool", "index_repo", {"root": "{fx}"}],
+  ["tool", "index_repo", {"root": "/does/not/exist"}],
+  ["tool", "index_stats", {}],
+  ["tool", "index_repo", {"root": "{fx}/notes.md"}],
+  ["tool", "index_repo", {"root": "."}],
+  ["tool", "index_repo", {"root": "~/x"}],
+  ["tool", "index_repo", {"root": ""}],
+  ["tool", "index_stats", {}],
+  ["tool", "find_symbols", {"query": "Store"}]
+]

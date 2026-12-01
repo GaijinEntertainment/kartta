@@ -1,0 +1,442 @@
+{
+ "root": "{kartta}",
+ "questions": [
+  {
+   "id": "ir1",
+   "tool": "index_root",
+   "q": "Build a code index of only the Go code in this repository, no other language, then tell me how many Go files it holds.",
+   "args": {
+    "languages": "^\\[\"go\"\\]$"
+   },
+   "answer": [
+    "\\b21\\b"
+   ]
+  },
+  {
+   "id": "ir2",
+   "tool": "index_root",
+   "q": "Index this repository including the files its .gitignore hides, then tell me how many files the index holds in total.",
+   "args": {
+    "index_ignored": "^true$"
+   },
+   "answer": [
+    "\\d"
+   ]
+  },
+  {
+   "id": "is1",
+   "tool": "index_stats",
+   "q": "How well does the code graph bind the Rust calls of this repository: how many Rust call sites bound a definition, and how many bound none?",
+   "args": {
+    "coverage": "^true$"
+   },
+   "answer": [
+    "(?<![\\d,])\\d[\\d,]*(?![\\d,])[\\s\\S]*?(?<![\\d,])\\d[\\d,]*(?![\\d,])"
+   ]
+  },
+  {
+   "id": "is2",
+   "tool": [
+    "index_stats",
+    "index_root"
+   ],
+   "q": "Does the code index of this repository take in file edits by itself, or must it be brought up to date by hand?",
+   "args": {},
+   "answer": [
+    "by hand|manual|must[^.]*refresh|refresh[^.]*(?:yourself|explicit)"
+   ]
+  },
+  {
+   "id": "rf1",
+   "tool": "refresh",
+   "q": "I just edited crates/kartta-mcp/src/diff.rs. Bring the code index up to date for that file only, then tell me how many files were parsed again.",
+   "args": {
+    "paths": "diff\\.rs"
+   },
+   "answer": [
+    "\\b(0|zero|no|none)\\b"
+   ]
+  },
+  {
+   "id": "rf2",
+   "tool": "refresh",
+   "q": "Files of this repository changed through a container bind mount, so no change notification reached the code index. Update the whole index and tell me what it walked.",
+   "args": {
+    "paths": "^(null|undefined)$"
+   },
+   "answer": [
+    "tree|whole"
+   ]
+  },
+  {
+   "id": "ff1",
+   "tool": "find_files",
+   "q": "Find the ADR file about counting what a listing leaves out (\"listing counts\").",
+   "args": {
+    "pattern": "listing|count"
+   },
+   "answer": [
+    "1\\.8-listing-counts\\.md"
+   ]
+  },
+  {
+   "id": "ff2",
+   "tool": "find_files",
+   "q": "Where is the Cargo.toml of the kartta-fuzz crate?",
+   "args": {
+    "pattern": "fuzz"
+   },
+   "answer": [
+    "crates/kartta-fuzz/Cargo\\.toml"
+   ]
+  },
+  {
+   "id": "gf1",
+   "tool": "glob_files",
+   "q": "List every Go source file under bindings/go/wire.",
+   "args": {
+    "globs": "bindings/go/wire"
+   },
+   "answer": [
+    "stopped_test\\.go",
+    "refresh\\.go"
+   ]
+  },
+  {
+   "id": "gf2",
+   "tool": "glob_files",
+   "q": "How many Markdown files does the directory design-docs/adr hold? Give the exact number.",
+   "args": {
+    "max_results": "^(0|[3-9]\\d\\d|\\d{4,})$"
+   },
+   "answer": [
+    "\\b258\\b"
+   ]
+  },
+  {
+   "id": "ld1",
+   "tool": "list_dir",
+   "q": "What files does crates/kartta-mcp/src contain, and how many bytes is each?",
+   "args": {
+    "path": "crates/kartta-mcp/src"
+   },
+   "answer": [
+    "106730|106,730"
+   ]
+  },
+  {
+   "id": "ld2",
+   "tool": "list_dir",
+   "q": "Does crates/kartta-fuzz have a benches directory beside src, and what does it hold?",
+   "args": {
+    "path": "crates/kartta-fuzz"
+   },
+   "answer": [
+    "rank\\.rs"
+   ]
+  },
+  {
+   "id": "gr1",
+   "tool": "grep",
+   "q": "Find every line that mentions KARTTA_MAX_ROOTS and name the files that hold one.",
+   "args": {
+    "patterns": "KARTTA_MAX_ROOTS"
+   },
+   "answer": [
+    "state\\.rs|config\\.rs"
+   ]
+  },
+  {
+   "id": "gr2",
+   "tool": "grep",
+   "q": "Quote the lines under crates/kartta-walk that contain TODO or FIXME, in any letter case.",
+   "args": {
+    "case_insensitive": "^true$",
+    "includes": "kartta-walk"
+   },
+   "answer": [
+    "\\b(no|none|zero|nothing|0)\\b|(not|n't) (find|found|contain)"
+   ]
+  },
+  {
+   "id": "fs1",
+   "tool": "find_symbols",
+   "q": "Where is the enum ConfidenceFloor defined?",
+   "args": {
+    "query": "ConfidenceFloor"
+   },
+   "answer": [
+    "params\\.rs"
+   ]
+  },
+  {
+   "id": "fs2",
+   "tool": "find_symbols",
+   "q": "Which function of the kartta-fuzz crate converts a count of positions into a score? Name it and its file.",
+   "args": {
+    "query": "score|position"
+   },
+   "answer": [
+    "to_score",
+    "score\\.rs"
+   ]
+  },
+  {
+   "id": "fo1",
+   "tool": "file_outline",
+   "q": "List the definitions in crates/kartta-mcp/src/diff.rs with their line spans.",
+   "args": {
+    "file": "diff\\.rs"
+   },
+   "answer": [
+    "27-66|27.{1,4}66"
+   ]
+  },
+  {
+   "id": "fo2",
+   "tool": "file_outline",
+   "q": "In crates/kartta-mcp/src/llmxml.rs, on which lines is the method that adds an attribute only when a value is present?",
+   "args": {
+    "file": "llmxml\\.rs"
+   },
+   "answer": [
+    "71"
+   ]
+  },
+  {
+   "id": "rd1",
+   "tool": "read_definitions",
+   "q": "Show me the source of ConfidenceFloor::floor and of CallerRole::as_str.",
+   "args": {
+    "names": "floor.*as_str|as_str.*floor"
+   },
+   "answer": [
+    "SAME_DIR|SAME_FILE",
+    "consumer"
+   ]
+  },
+  {
+   "id": "rd2",
+   "tool": "read_definitions",
+   "q": "Show me the body of the Rust test helper untimed.",
+   "args": {
+    "names": "untimed"
+   },
+   "answer": [
+    "elapsed_ms"
+   ]
+  },
+  {
+   "id": "fc1",
+   "tool": "find_callers",
+   "q": "Which functions call header_path, directly or through other calls?",
+   "args": {
+    "name": "header_path"
+   },
+   "answer": [
+    "regions",
+    "changed_regions"
+   ]
+  },
+  {
+   "id": "fc2",
+   "tool": "find_callers",
+   "q": "Which test functions call the regions function of crates/kartta-mcp/src/diff.rs (not any other function named regions)? List only the tests.",
+   "args": {
+    "name": "regions"
+   },
+   "answer": [
+    "tests::read|\\bread\\b",
+    "each_hunk"
+   ]
+  },
+  {
+   "id": "fe1",
+   "tool": "find_callees",
+   "q": "What does the method Hunk::read in crates/kartta-mcp/src/diff.rs call?",
+   "args": {
+    "name": "read"
+   },
+   "answer": [
+    "range"
+   ]
+  },
+  {
+   "id": "fe2",
+   "tool": "find_callees",
+   "q": "What runs when the TypeScript method Kartta.build of the Node binding runs, following its calls two levels deep?",
+   "args": {
+    "name": "build",
+    "hops": "^2$"
+   },
+   "answer": [
+    "#tracked|tracked"
+   ]
+  },
+  {
+   "id": "fr1",
+   "tool": "find_references",
+   "q": "Where is the field KarttaError.code of the Node binding written?",
+   "args": {
+    "name": "code"
+   },
+   "answer": [
+    "constructor",
+    "88"
+   ]
+  },
+  {
+   "id": "fr2",
+   "tool": "find_references",
+   "q": "Where is the TypeScript class Kartta of the Node binding used?",
+   "args": {
+    "name": "Kartta"
+   },
+   "answer": [
+    "test"
+   ]
+  },
+  {
+   "id": "fp1",
+   "tool": "find_call_path",
+   "q": "Does the regions function of crates/kartta-mcp/src/diff.rs reach the function range through calls? Show the chain.",
+   "args": {
+    "from": "regions",
+    "to": "range"
+   },
+   "answer": [
+    "read"
+   ]
+  },
+  {
+   "id": "fp2",
+   "tool": "find_call_path",
+   "q": "Does the method Kartta.grep of the Node binding reach the function answer defined in bindings/node/src/kartta.ts through calls? Show how.",
+   "args": {
+    "from": "grep",
+    "to": "answer"
+   },
+   "answer": [
+    "answered"
+   ]
+  },
+  {
+   "id": "fi1",
+   "tool": "find_implementations",
+   "q": "Which types implement the Language trait?",
+   "args": {
+    "name": "Language"
+   },
+   "answer": [
+    "Rust",
+    "Go",
+    "Python"
+   ]
+  },
+  {
+   "id": "fi2",
+   "tool": "find_implementations",
+   "q": "Which types implement the Policy trait of the walk crate, outside test code?",
+   "args": {
+    "name": "Policy"
+   },
+   "answer": [
+    "Indexing"
+   ]
+  },
+  {
+   "id": "fm1",
+   "tool": "find_importers",
+   "q": "Which files import bindings/node/src/wire.ts, directly or through other imports?",
+   "args": {
+    "file": "bindings/node/src/wire\\.ts"
+   },
+   "answer": [
+    "kartta\\.ts",
+    "golden\\.test\\.ts"
+   ]
+  },
+  {
+   "id": "fm2",
+   "tool": "find_importers",
+   "q": "Which files depend on bindings/go/wire/graph.go through their imports?",
+   "args": {
+    "file": "bindings/go/wire/graph\\.go"
+   },
+   "answer": [
+    "kartta\\.go"
+   ]
+  },
+  {
+   "id": "ie1",
+   "tool": "impact_of_edit",
+   "q": "What breaks if I change lines 86 to 95 of crates/kartta-mcp/src/diff.rs?",
+   "args": {
+    "file": "diff\\.rs",
+    "start_line": "^86$"
+   },
+   "answer": [
+    "regions"
+   ]
+  },
+  {
+   "id": "ie2",
+   "tool": "impact_of_edit",
+   "q": "I am about to edit lines 65 to 76 of crates/kartta-mcp/src/llmxml.rs. How risky is that edit, and what depends on it?",
+   "args": {
+    "file": "llmxml\\.rs",
+    "start_line": "^65$"
+   },
+   "answer": [
+    "attr",
+    "critical|high"
+   ]
+  },
+  {
+   "id": "ic1",
+   "tool": "impact_of_change",
+   "q": "Review this diff of the repository: which symbols does the whole change touch, and how far does it reach?\n\n```diff\ndiff --git a/crates/kartta-mcp/src/diff.rs b/crates/kartta-mcp/src/diff.rs\n--- a/crates/kartta-mcp/src/diff.rs\n+++ b/crates/kartta-mcp/src/diff.rs\n@@ -88 +88 @@\n-        let (_, old_count) = range(words.next()?)?;\n+        let (_, old_count) = range(words.next()?).filter(|_| true)?;\n@@ -108 +108 @@\n-    match text.split_once(',') {\n+    match text.trim().split_once(',') {\ndiff --git a/crates/kartta-mcp/src/llmxml.rs b/crates/kartta-mcp/src/llmxml.rs\n--- a/crates/kartta-mcp/src/llmxml.rs\n+++ b/crates/kartta-mcp/src/llmxml.rs\n@@ -66 +66 @@\n-        let _ = write!(self.head, \" {key}={:?}\", value.to_string());\n+        let _ = write!(self.head, \" {key}={:?}\", value.to_string().trim());\n```",
+   "args": {
+    "diff": "@@"
+   },
+   "answer": [
+    "read|range",
+    "attr"
+   ]
+  },
+  {
+   "id": "ic2",
+   "tool": "impact_of_change",
+   "q": "My change rewrites lines 27-66 of crates/kartta-mcp/src/diff.rs and lines 57-62 of crates/kartta-mcp/src/llmxml.rs. What does the whole change reach, and where do the effects of the two edits meet?",
+   "args": {
+    "regions": "diff\\.rs.*llmxml\\.rs|llmxml\\.rs.*diff\\.rs"
+   },
+   "answer": [
+    "regions",
+    "new"
+   ]
+  },
+  {
+   "id": "fu1",
+   "tool": "find_unused",
+   "q": "Which functions of the kartta-fuzz crate does nothing call?",
+   "args": {
+    "path_prefix": "kartta-fuzz"
+   },
+   "answer": [
+    "rank"
+   ]
+  },
+  {
+   "id": "fu2",
+   "tool": "find_unused",
+   "q": "Is there dead Go code in bindings/go? List what you find.",
+   "args": {
+    "path_prefix|languages": "bindings/go|go"
+   },
+   "answer": [
+    "IgnoreInTree|export|BuildFailed"
+   ]
+  }
+ ]
+}

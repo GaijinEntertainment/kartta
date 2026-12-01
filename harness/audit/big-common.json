@@ -1,0 +1,23 @@
+[
+  ["glob_files", {"globs": ["**"]}],
+  ["find_files", {"pattern": "a"}],
+  ["find_files", {"pattern": "main"}],
+  ["list_dir", {"path": ".", "max_depth": 8}],
+  ["grep", {"patterns": ["TODO"]}],
+  ["find_symbols", {"query": "main"}],
+  ["find_symbols", {"query": "new", "limit": 1000}],
+  ["find_unused", {}],
+  ["index_stats", {"coverage": true}],
+  ["read_definitions", {"names": ["new", "main", "init", "get", "run", "close", "start", "update", "create", "read"]}],
+  ["find_callers", {"name": "New"}],
+  ["find_callers", {"name": "Close"}],
+  ["find_callers", {"name": "Error"}],
+  ["find_callers", {"name": "String"}],
+  ["find_callers", {"name": "logerr"}],
+  ["find_callers", {"name": "strlen"}],
+  ["find_callers", {"name": "size"}],
+  ["find_references", {"name": "size"}],
+  ["find_references", {"name": "Error"}],
+  ["find_references", {"name": "logerr"}],
+  ["find_implementations", {"name": "Error"}]
+]
