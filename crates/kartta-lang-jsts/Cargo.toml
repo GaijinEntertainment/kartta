@@ -1,6 +1,6 @@
 [package]
 name = "kartta-lang-jsts"
-description = "TypeScript, TSX and JavaScript extraction for the kartta code graph"
+description = "TypeScript, TSX, JavaScript and Vue script extraction for the kartta code graph"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true

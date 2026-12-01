@@ -3,10 +3,10 @@
 Every language the kartta code graph ships, as one set to build an engine with, or a selection of them by name.
 
 kartta's engine names no language of its own: `Engine::build` takes the languages to build with, each a value
-implementing `kartta_lang::Language`, and kartta's own twenty-two live in seventeen language crates, `kartta-lang-jsts`
-holding three and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives every one of them,
-and `select(names)` gives the ones a list names, for a consumer that takes the list from its own caller, so neither has
-to name those crates.
+implementing `kartta_lang::Language`, and kartta's own twenty-three live in seventeen language crates,
+`kartta-lang-jsts` holding four and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives
+every one of them, and `select(names)` gives the ones a list names, for a consumer that takes the list from its own
+caller, so neither has to name those crates.
 
 | Name         | Crate                 | Files                                                                    |
 |--------------|-----------------------|--------------------------------------------------------------------------|
@@ -32,6 +32,7 @@ to name those crates.
 | `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`, `.glsl`                                               |
 | `csharp`     | `kartta-lang-csharp`  | `.cs`                                                                    |
 | `jam`        | `kartta-lang-jam`     | `jamfile`, `.jam`                                                        |
+| `vue`        | `kartta-lang-jsts`    | `.vue`                                                                   |
 
 `NAMES` lists the names in this order, which is the order `all()` gives the languages in.
 
@@ -49,11 +50,11 @@ however often it is named. A name that is not one of `NAMES` fails the whole sel
 message names every such name and lists `NAMES`. No name selects no language, which builds an engine that indexes
 the tree and holds no graph.
 
-TypeScript, TSX and JavaScript are three languages of one family, `jsts`, and each is selected by its own name. Naming
-`typescript` without `tsx` builds the `.ts`, `.mts` and `.cts` files into the family's graph and leaves the `.tsx` files
-out of every graph: the index still holds them, but nothing they define is in a graph, so a call from a `.ts` file into
-a component of one binds to nothing and counts as unresolved. Naming any other part of the family leaves the rest out
-the same way.
+TypeScript, TSX, JavaScript and Vue are four languages of one family, `jsts`, and each is selected by its own name.
+Naming `typescript` without `tsx` builds the `.ts`, `.mts` and `.cts` files into the family's graph and leaves the
+`.tsx` files out of every graph: the index still holds them, but nothing they define is in a graph, so a call from a
+`.ts` file into a component of one binds to nothing and counts as unresolved. Naming any other part of the family leaves
+the rest out the same way.
 
 Java and Kotlin are the two languages of the family `jvm`, selected each by its own name the same way: naming
 `kotlin` without `java` builds the `.kt` and `.kts` files into the family's graph and leaves the `.java` files out of

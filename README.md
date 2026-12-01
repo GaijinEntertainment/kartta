@@ -26,10 +26,10 @@ semantics its author brings ([`kartta-lang`](crates/kartta-lang/README.md)).
 
 kartta answers LLM agents first, through an MCP server, and serves Rust, Go, Node and C programs as a library.
 
-Its languages are Go, C and C++, Objective-C and Objective-C++, TypeScript, TSX, JavaScript, Rust, Python, PHP, Ruby,
-Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, Java and Kotlin. TypeScript, TSX and JavaScript share one graph, and so
-do C, C++, Objective-C and Objective-C++, and Java and Kotlin; every other language has its own, and no answer follows a
-call from one graph into another, such as a call through FFI.
+Its languages are Go, C and C++, Objective-C and Objective-C++, TypeScript, TSX, JavaScript, the script of a Vue
+component, Rust, Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, Java and Kotlin. TypeScript, TSX,
+JavaScript and Vue share one graph, and so do C, C++, Objective-C and Objective-C++, and Java and Kotlin; every other
+language has its own, and no answer follows a call from one graph into another, such as a call through FFI.
 
 ## Quick start
 
@@ -196,7 +196,7 @@ may change the MCP server's tools, the C ABI and every crate's API. Each release
   [`kartta-graph`](crates/kartta-graph/README.md) and [`kartta-lang`](crates/kartta-lang/README.md).
 - The languages: [`kartta-languages`](crates/kartta-languages/README.md), and one crate each:
   [Go](crates/kartta-lang-go/README.md), [C, C++, Objective-C and Objective-C++](crates/kartta-lang-cpp/README.md),
-  [TypeScript, TSX and JavaScript](crates/kartta-lang-jsts/README.md), [Rust](crates/kartta-lang-rust/README.md),
+  [TypeScript, TSX, JavaScript and Vue](crates/kartta-lang-jsts/README.md), [Rust](crates/kartta-lang-rust/README.md),
   [Python](crates/kartta-lang-python/README.md), [PHP](crates/kartta-lang-php/README.md),
   [Ruby](crates/kartta-lang-ruby/README.md), [Lua](crates/kartta-lang-lua/README.md),
   [Bash](crates/kartta-lang-bash/README.md), [Puppet](crates/kartta-lang-puppet/README.md),
