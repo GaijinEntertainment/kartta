@@ -1,0 +1,303 @@
+//! What a C# file extracts to.
+#![expect(
+    clippy::panic,
+    reason = "clippy's allow-panic-in-tests only covers #[cfg(test)] modules, and an integration test crate is built \
+              without cfg(test), so a missing symbol fails the test by a panic"
+)]
+
+use kartta_lang::{Language, RawExtraction, Symbol, SymbolKind};
+use kartta_lang_csharp::CSharp;
+
+const SAMPLE: &str = r#"using System;
+
+namespace Fx.App
+{
+    /// <summary>Greets.</summary>
+    public partial class Greeter : Base, ISpeaker
+    {
+        private readonly string _first = "", _second;
+        protected static int Count;
+        public string Name { get; set; }
+        public event EventHandler Changed;
+        public const int Max = 3;
+
+        public Greeter(string first) : base(first) { }
+        ~Greeter() { }
+
+        public void Greet(string who, params object[] rest) { }
+        private static int Helper(int a, int b = 2) => a + b;
+        void Quiet() { int Local(int x) => x; }
+        public int this[int i] => i;
+        public static Greeter operator +(Greeter a, Greeter b) => a;
+        void ISpeaker.Speak() { }
+
+        internal class Inner { public void Run() { } }
+    }
+
+    public interface ISpeaker { void Speak(); private void Secret() { } }
+    enum Color { Red, Green = 2 }
+    public record Point(int X, int Y);
+    public record struct Pair(int A, int B);
+    public struct Size { public int W; }
+    public delegate void Handler(object sender);
+    public static class Extensions { public static int Twice(this int x) => x * 2; }
+}
+"#;
+
+fn extract(source: &str) -> RawExtraction {
+    CSharp::new().extract(source.as_bytes())
+}
+
+fn symbol<'r>(symbols: &'r [Symbol], qualified: &str) -> &'r Symbol {
+    symbols
+        .iter()
+        .find(|symbol| symbol.qualified_name == qualified)
+        .unwrap_or_else(|| panic!("no symbol {qualified}"))
+}
+
+#[test]
+fn every_member_of_a_type_is_qualified_by_the_namespace_and_the_types_around_it() {
+    let raw = extract(SAMPLE);
+    let names: Vec<(&str, SymbolKind, Option<&str>)> = raw
+        .symbols
+        .iter()
+        .map(|symbol| {
+            (
+                symbol.qualified_name.as_str(),
+                symbol.kind,
+                symbol.owner.as_deref(),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        names,
+        [
+            ("Fx.App.Greeter", SymbolKind::Class, None),
+            ("Fx.App.Greeter._first", SymbolKind::Field, Some("Greeter")),
+            ("Fx.App.Greeter._second", SymbolKind::Field, Some("Greeter")),
+            ("Fx.App.Greeter.Count", SymbolKind::Field, Some("Greeter")),
+            ("Fx.App.Greeter.Name", SymbolKind::Field, Some("Greeter")),
+            ("Fx.App.Greeter.Changed", SymbolKind::Field, Some("Greeter")),
+            ("Fx.App.Greeter.Max", SymbolKind::Field, Some("Greeter")),
+            (
+                "Fx.App.Greeter.Greeter",
+                SymbolKind::Method,
+                Some("Greeter")
+            ),
+            (
+                "Fx.App.Greeter.~Greeter",
+                SymbolKind::Method,
+                Some("Greeter")
+            ),
+            ("Fx.App.Greeter.Greet", SymbolKind::Method, Some("Greeter")),
+            ("Fx.App.Greeter.Helper", SymbolKind::Method, Some("Greeter")),
+            ("Fx.App.Greeter.Quiet", SymbolKind::Method, Some("Greeter")),
+            ("Fx.App.Greeter.this", SymbolKind::Method, Some("Greeter")),
+            (
+                "Fx.App.Greeter.operator +",
+                SymbolKind::Method,
+                Some("Greeter")
+            ),
+            ("Fx.App.Greeter.Speak", SymbolKind::Method, Some("Greeter")),
+            ("Fx.App.Greeter.Inner", SymbolKind::Class, Some("Greeter")),
+            (
+                "Fx.App.Greeter.Inner.Run",
+                SymbolKind::Method,
+                Some("Inner")
+            ),
+            ("Fx.App.ISpeaker", SymbolKind::Interface, None),
+            (
+                "Fx.App.ISpeaker.Speak",
+                SymbolKind::Method,
+                Some("ISpeaker")
+            ),
+            (
+                "Fx.App.ISpeaker.Secret",
+                SymbolKind::Method,
+                Some("ISpeaker")
+            ),
+            ("Fx.App.Color", SymbolKind::Enum, None),
+            ("Fx.App.Color.Red", SymbolKind::EnumVariant, Some("Color")),
+            ("Fx.App.Color.Green", SymbolKind::EnumVariant, Some("Color")),
+            ("Fx.App.Point", SymbolKind::Class, None),
+            ("Fx.App.Point.X", SymbolKind::Field, Some("Point")),
+            ("Fx.App.Point.Y", SymbolKind::Field, Some("Point")),
+            ("Fx.App.Pair", SymbolKind::Struct, None),
+            ("Fx.App.Pair.A", SymbolKind::Field, Some("Pair")),
+            ("Fx.App.Pair.B", SymbolKind::Field, Some("Pair")),
+            ("Fx.App.Size", SymbolKind::Struct, None),
+            ("Fx.App.Size.W", SymbolKind::Field, Some("Size")),
+            ("Fx.App.Handler", SymbolKind::Class, None),
+            ("Fx.App.Extensions", SymbolKind::Class, None),
+            (
+                "Fx.App.Extensions.Twice",
+                SymbolKind::Method,
+                Some("Extensions")
+            ),
+        ]
+    );
+    assert_eq!(raw.package.as_deref(), Some("Fx.App"));
+}
+
+#[test]
+fn a_member_is_exported_where_code_outside_its_assembly_can_name_it() {
+    let raw = extract(SAMPLE);
+    let exported: Vec<&str> = raw
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.exported)
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+
+    assert_eq!(
+        exported,
+        [
+            "Fx.App.Greeter",
+            "Fx.App.Greeter.Count",
+            "Fx.App.Greeter.Name",
+            "Fx.App.Greeter.Changed",
+            "Fx.App.Greeter.Max",
+            "Fx.App.Greeter.Greeter",
+            "Fx.App.Greeter.Greet",
+            "Fx.App.Greeter.this",
+            "Fx.App.Greeter.operator +",
+            "Fx.App.Greeter.Speak",
+            "Fx.App.Greeter.Inner.Run",
+            "Fx.App.ISpeaker",
+            "Fx.App.ISpeaker.Speak",
+            "Fx.App.Color.Red",
+            "Fx.App.Color.Green",
+            "Fx.App.Point",
+            "Fx.App.Point.X",
+            "Fx.App.Point.Y",
+            "Fx.App.Pair",
+            "Fx.App.Pair.A",
+            "Fx.App.Pair.B",
+            "Fx.App.Size",
+            "Fx.App.Size.W",
+            "Fx.App.Handler",
+            "Fx.App.Extensions",
+            "Fx.App.Extensions.Twice",
+        ]
+    );
+}
+
+#[test]
+fn a_method_counts_the_arguments_its_parameters_take() {
+    let raw = extract(SAMPLE);
+    let counts = |qualified| {
+        let symbol = symbol(&raw.symbols, qualified);
+        (symbol.fewest_arguments, symbol.most_arguments)
+    };
+
+    assert_eq!(counts("Fx.App.Greeter.Helper"), (1, 2));
+    assert_eq!(counts("Fx.App.Greeter.Greet"), (1, u8::MAX));
+    assert_eq!(counts("Fx.App.Greeter.Quiet"), (0, 0));
+    assert_eq!(counts("Fx.App.Extensions.Twice"), (0, 0));
+}
+
+#[test]
+fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
+    let raw = extract(SAMPLE);
+    let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();
+
+    assert_eq!(
+        signature("Fx.App.Greeter"),
+        Some("public partial class Greeter : Base, ISpeaker")
+    );
+    assert_eq!(
+        signature("Fx.App.Greeter._second"),
+        Some("private readonly string _second")
+    );
+    assert_eq!(signature("Fx.App.Greeter.Name"), Some("public string Name"));
+    assert_eq!(
+        signature("Fx.App.Greeter.Helper"),
+        Some("private static int Helper(int a, int b = 2)")
+    );
+    assert_eq!(signature("Fx.App.Point.X"), Some("int X"));
+    assert_eq!(
+        signature("Fx.App.Handler"),
+        Some("public delegate void Handler(object sender)")
+    );
+}
+
+#[test]
+fn a_symbol_spans_its_declaration_from_its_doc_comment_s_next_line() {
+    let raw = extract(SAMPLE);
+    let greeter = symbol(&raw.symbols, "Fx.App.Greeter");
+
+    assert_eq!((greeter.line, greeter.end_line), (6, 25));
+    let lines: Vec<&[u8]> = SAMPLE.lines().map(str::as_bytes).collect();
+    assert_eq!(
+        CSharp::new()
+            .doc_comments()
+            .first_line(&lines, greeter.line),
+        5
+    );
+}
+
+#[test]
+fn a_file_scoped_namespace_qualifies_every_type_after_it() {
+    let raw = extract("namespace Fx.Models;\n\nclass A { void F() {} }\nclass B {}\n");
+    let names: Vec<&str> = raw
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+
+    assert_eq!(names, ["Fx.Models.A", "Fx.Models.A.F", "Fx.Models.B"]);
+    assert_eq!(raw.package.as_deref(), Some("Fx.Models"));
+}
+
+#[test]
+fn nested_namespaces_join_their_names() {
+    let raw = extract("namespace Fx { namespace Models { class A {} } class B {} }\nclass C {}\n");
+    let names: Vec<&str> = raw
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+
+    assert_eq!(names, ["Fx.Models.A", "Fx.B", "C"]);
+    assert_eq!(raw.package.as_deref(), Some("Fx"));
+}
+
+#[test]
+fn each_part_of_a_partial_type_is_a_symbol_of_one_qualified_name() {
+    let csharp = CSharp::new();
+    let first = csharp.extract(b"namespace Fx;\npartial class A { void F() {} }\n");
+    let second = csharp.extract(b"namespace Fx;\npartial class A { void G() {} }\n");
+    let names = |raw: &RawExtraction| -> Vec<String> {
+        raw.symbols
+            .iter()
+            .map(|symbol| symbol.qualified_name.clone())
+            .collect()
+    };
+
+    assert_eq!(names(&first), ["Fx.A", "Fx.A.F"]);
+    assert_eq!(names(&second), ["Fx.A", "Fx.A.G"]);
+}
+
+#[test]
+fn a_generated_banner_marks_every_symbol_generated() {
+    let generated = extract(
+        "// <auto-generated>\n//     Generated by a tool.\n// </auto-generated>\nclass A {}\n",
+    );
+    let written = extract("class A {}\n// <auto-generated>\n");
+
+    assert!(generated.symbols[0].flags.is_generated());
+    assert!(!written.symbols[0].flags.is_generated());
+}
+
+#[test]
+fn csharp_claims_its_files_in_any_case_and_names_its_family() {
+    let csharp = CSharp::new();
+
+    assert!(csharp.claims("src/A.cs"));
+    assert!(csharp.claims("SRC/A.CS"));
+    assert!(!csharp.claims("src/A.csx"));
+    assert!(!csharp.claims("src/A.csproj"));
+    assert_eq!((csharp.name(), csharp.family()), ("csharp", "csharp"));
+    assert!(csharp.fingerprint().starts_with(b"kartta-lang-csharp "));
+}
