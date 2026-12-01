@@ -1,0 +1,4 @@
+#!/bin/zsh
+# A kartta-mcp under /usr/bin/time -l, for parity.py answers, which takes one binary path: UNIT133_BIN names the server
+# and UNIT133_TIME the file that receives the rusage of the whole session.
+exec /usr/bin/time -l -o "$UNIT133_TIME" "$UNIT133_BIN" "$@"
