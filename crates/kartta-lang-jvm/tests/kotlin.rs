@@ -6,8 +6,8 @@
               helpers of an integration test crate are neither; a failed lookup is the assertion"
 )]
 
-use kartta_lang::{Language, RawExtraction, Symbol, SymbolKind};
-use kartta_lang_jvm::Kotlin;
+use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
+use kartta_lang_jvm::{Java, Kotlin};
 
 const SAMPLE: &str = r#"package fx.app
 
@@ -277,4 +277,169 @@ fn kotlin_claims_its_sources_and_scripts_in_any_case_and_joins_java_s_family() {
     assert!(!kotlin.claims("src/A.ktm"));
     assert_eq!((kotlin.name(), kotlin.family()), ("kotlin", "jvm"));
     assert!(kotlin.fingerprint().starts_with(b"kartta-lang-jvm "));
+}
+
+fn resolve(language: &dyn Language, source: &str, path: &str, files: &[&str]) -> Extraction {
+    let repository = MemoryRepository::new::<&str, &str>([]).with_paths(files);
+    let resolver = language.resolver(&repository);
+    resolver.resolve(language.extract(source.as_bytes()), path, &repository)
+}
+
+fn includes(extraction: &Extraction) -> Vec<&str> {
+    extraction
+        .includes
+        .iter()
+        .map(|include| include.target.as_str())
+        .collect()
+}
+
+fn imports(extraction: &Extraction) -> Vec<&str> {
+    extraction
+        .imports
+        .iter()
+        .map(|import| import.module.as_str())
+        .collect()
+}
+
+/// An import binding's alias, target and last segment.
+type Binding<'e> = (Option<&'e str>, Option<&'e str>, &'e str);
+
+const IMPORTS: &str = "package fx.app
+import fx.model.User
+import fx.model.Outer.Inner
+import fx.model.Account as Profile
+import fx.util.Strings.join
+import fx.util.twice
+import fx.service.*
+import kotlinx.coroutines.launch
+class App
+";
+
+const TREE: &[&str] = &[
+    "core/src/main/kotlin/fx/app/App.kt",
+    "core/src/main/kotlin/fx/model/User.kt",
+    "core/src/main/kotlin/fx/model/Outer.kt",
+    "core/src/main/java/fx/model/Account.java",
+    "core/src/main/kotlin/fx/util/Strings.kt",
+    "core/src/main/kotlin/fx/util/Numbers.kt",
+    "core/src/main/kotlin/fx/service/Service.kt",
+    "core/src/main/kotlin/fx/service/Legacy.java",
+    "core/src/main/kotlin/fx/service/README.md",
+];
+
+#[test]
+fn an_import_includes_the_kotlin_or_java_file_that_declares_what_it_names() {
+    let extraction = resolve(
+        &Kotlin::new(),
+        IMPORTS,
+        "core/src/main/kotlin/fx/app/App.kt",
+        TREE,
+    );
+
+    assert_eq!(
+        includes(&extraction),
+        [
+            "core/src/main/kotlin/fx/model/User.kt",
+            "core/src/main/kotlin/fx/model/Outer.kt",
+            "core/src/main/java/fx/model/Account.java",
+            "core/src/main/kotlin/fx/util/Strings.kt",
+            "core/src/main/kotlin/fx/util/Strings.kt",
+            "core/src/main/kotlin/fx/util/Numbers.kt",
+            "core/src/main/kotlin/fx/service/Service.kt",
+            "core/src/main/kotlin/fx/service/Legacy.java",
+        ]
+    );
+    assert_eq!(imports(&extraction), ["kotlinx.coroutines.launch"]);
+}
+
+#[test]
+fn a_renaming_import_binds_the_type_under_its_new_name() {
+    let extraction = resolve(
+        &Kotlin::new(),
+        IMPORTS,
+        "core/src/main/kotlin/fx/app/App.kt",
+        TREE,
+    );
+    let bindings: Vec<Binding<'_>> = extraction
+        .bindings
+        .iter()
+        .map(|binding| {
+            (
+                binding.alias.as_deref(),
+                binding.target_dir.as_deref(),
+                binding.last_segment.as_str(),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        bindings,
+        [
+            (Some("."), Some("core/src/main/kotlin/fx/app"), ""),
+            (None, Some("core/src/main/kotlin/fx/model/User.kt"), "User"),
+            (
+                None,
+                Some("core/src/main/kotlin/fx/model/Outer.kt"),
+                "Inner"
+            ),
+            (
+                Some("Profile"),
+                Some("core/src/main/java/fx/model/Account.java"),
+                "Account"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_import_takes_the_type_under_its_own_source_root_before_one_elsewhere() {
+    let extraction = resolve(
+        &Kotlin::new(),
+        "package fx.app\nimport fx.model.User\nclass App\n",
+        "core/src/main/kotlin/fx/app/App.kt",
+        &[
+            "core/src/main/kotlin/fx/app/App.kt",
+            "other/src/main/java/fx/model/User.java",
+            "core/src/main/kotlin/fx/model/User.kt",
+        ],
+    );
+
+    assert_eq!(
+        includes(&extraction),
+        ["core/src/main/kotlin/fx/model/User.kt"]
+    );
+}
+
+#[test]
+fn a_java_import_includes_the_kotlin_file_of_the_type_it_names() {
+    let extraction = resolve(
+        &Java::new(),
+        "package fx.app;\nimport fx.model.User;\nclass Main {}\n",
+        "core/src/main/java/fx/app/Main.java",
+        TREE,
+    );
+
+    assert_eq!(
+        includes(&extraction),
+        ["core/src/main/kotlin/fx/model/User.kt"]
+    );
+}
+
+#[test]
+fn a_kotlin_test_source_set_holds_test_code() {
+    let test = resolve(
+        &Kotlin::new(),
+        "package fx\nfun check() {}\n",
+        "core/src/test/kotlin/fx/UserTest.kt",
+        &[],
+    );
+    let main = resolve(
+        &Kotlin::new(),
+        "package fx\nfun check() {}\n",
+        "core/src/main/kotlin/fx/User.kt",
+        &[],
+    );
+
+    assert!(test.symbols[0].flags.is_test());
+    assert!(!main.symbols[0].flags.is_test());
 }

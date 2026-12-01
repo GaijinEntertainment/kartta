@@ -34,10 +34,18 @@
 //! and name, the nearest the importing file of several; else, where the importing file's own directories do not follow
 //! its package, the file of the type's name nearest it. A nested type's file is its top-level type's. A static import,
 //! `import static fx.util.Strings.join;` or `import static fx.util.Strings.*;`, includes the file of the type it names,
-//! and an import of a package, `import fx.service.*;`, the Java files of the package's directory under the source
-//! root. An import that reaches no file of the repository is an import as written. A file under a `test` or
+//! and an import of a package, `import fx.service.*;`, the Java and Kotlin files of the package's directory under
+//! the source root. An import that reaches no file of the repository is an import as written. A file under a `test` or
 //! `androidTest` directory, or whose class name starts with `Test` or ends in `Test`, `Tests` or `TestCase`, is test
 //! code.
+//!
+//! A Kotlin import is read by the naming convention: one whose last name starts in upper case, `import fx.model.User`,
+//! names a type and includes its file, a `.kt` file of its name as well as a `.java` one; one whose last name starts in
+//! lower case after a type, `import fx.util.Strings.join`, names an object's member and includes the type's file; and
+//! one whose last name starts in lower case after a package, `import fx.util.twice`, names a top-level function or
+//! property and includes, as `import fx.util.*` does, the Kotlin and Java files of the package's directory under the
+//! source root. A renaming import, `import fx.model.Account as Profile`, binds the type under its new name. A Java
+//! import of a type includes the type's `.kt` file where no `.java` one declares it.
 //!
 //! # Calls and uses
 //!
@@ -113,7 +121,8 @@ const CONVENTIONS: Conventions = {
     conventions.value_uses = ValueUses::Imported;
     conventions.includers = Some(
         "the files whose import names a type this file declares, or a static member of one, and those whose \
-         import of a package names the package of this file's directory",
+         import of a package, or of a function or a property at its top level, names the package of this file's \
+         directory",
     );
     conventions
 };

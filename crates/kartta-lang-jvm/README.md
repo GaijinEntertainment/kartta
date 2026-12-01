@@ -31,9 +31,17 @@ variable. A Kotlin declaration is exported unless it is `private` or `internal`.
 An import of a type includes the file that declares it: the one its package and name place under the importing file's
 source root, else the one file whose path ends in the type's package directories and name, the nearest of several,
 else, where the importing file's own directories do not follow its package, the file of the type's name nearest it. A
-static import includes the file of the type it names, and an import of a package the Java files of the package's
-directory. An import that reaches no file of the repository is an import as written. A file under a `test` or
+static import includes the file of the type it names, and an import of a package the Java and Kotlin files of the
+package's directory. An import that reaches no file of the repository is an import as written. A file under a `test` or
 `androidTest` directory, or whose class name starts with `Test` or ends in `Test`, `Tests` or `TestCase`, is test code.
+
+A Kotlin import is read by the naming convention: one whose last name starts in upper case, `import fx.model.User`,
+names a type and includes its file, a `.kt` file of its name as well as a `.java` one; one whose last name starts in
+lower case after a type, `import fx.util.Strings.join`, names an object's member and includes the type's file; and one
+whose last name starts in lower case after a package, `import fx.util.twice`, names a top-level function or property
+and includes, as `import fx.util.*` does, the Kotlin and Java files of the package's directory under the source root. A
+renaming import, `import fx.model.Account as Profile`, binds the type under its new name. A Java import of a type
+includes the type's `.kt` file where no `.java` one declares it.
 
 ## Calls and uses
 

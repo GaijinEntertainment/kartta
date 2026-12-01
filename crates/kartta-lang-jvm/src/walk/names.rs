@@ -23,6 +23,11 @@ pub(crate) struct Names {
 impl Names {
     pub(crate) fn import(&mut self, qualified: &str) {
         let simple = qualified.rsplit('.').next().unwrap_or(qualified);
+        self.import_as(simple, qualified);
+    }
+
+    /// Binds the simple name `simple` to the type `qualified`, as an import that renames the type binds it.
+    pub(crate) fn import_as(&mut self, simple: &str, qualified: &str) {
         self.imports.insert(simple.to_owned(), qualified.to_owned());
     }
 

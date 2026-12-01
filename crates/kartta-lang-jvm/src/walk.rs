@@ -22,6 +22,9 @@ pub(crate) const PACKAGE_IMPORT: u32 = 1;
 pub(crate) const STATIC_IMPORT: u32 = 2;
 /// `import static a.b.C.*;`, its specifier the type's name.
 pub(crate) const STATIC_MEMBERS_IMPORT: u32 = 3;
+/// Kotlin's `import a.b.f` of a function or a property its package declares at the top level, its specifier the
+/// member's name.
+pub(crate) const PACKAGE_MEMBER_IMPORT: u32 = 4;
 
 pub(crate) const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"])
     .with_lines(&["//"])

@@ -4,7 +4,10 @@ use kartta_lang::{
     SymbolFlags,
 };
 
-use crate::walk::{PACKAGE_IMPORT, STATIC_IMPORT, TYPE_IMPORT};
+use crate::walk::{PACKAGE_IMPORT, PACKAGE_MEMBER_IMPORT, STATIC_IMPORT, TYPE_IMPORT};
+
+/// The extensions of the family's source files, of which a type's file takes the first the repository holds.
+const SOURCES: [&str; 2] = ["java", "kt"];
 
 pub(crate) struct Packages;
 
@@ -38,6 +41,9 @@ impl Resolver for Packages {
         for directive in directives {
             let files = match directive.form {
                 PACKAGE_IMPORT => lookup.package_files(&directive.spec),
+                PACKAGE_MEMBER_IMPORT => (directive.spec.rsplit_once('.'))
+                    .map(|(package, _)| lookup.package_files(package))
+                    .unwrap_or_default(),
                 STATIC_IMPORT => (directive.spec.rsplit_once('.'))
                     .and_then(|(ty, _)| lookup.type_file(ty))
                     .into_iter()
@@ -47,7 +53,7 @@ impl Resolver for Packages {
             if directive.form == TYPE_IMPORT {
                 let name = directive.spec.rsplit('.').next().unwrap_or_default();
                 extraction.bindings.push(ImportBinding::new(
-                    None,
+                    directive.names.first().cloned(),
                     files.first().cloned(),
                     name.to_owned(),
                 ));
@@ -84,28 +90,42 @@ impl Lookup<'_> {
     fn type_file(&self, qualified: &str) -> Option<String> {
         let segments: Vec<&str> = qualified.split('.').collect();
         for end in (1..=segments.len()).rev() {
-            let relative = format!("{}.java", segments[..end].join("/"));
-            if let Some(file) = self.root.map(|root| child(root, &relative))
-                && self.repository.contains(&file)
+            let stem = segments[..end].join("/");
+            let relatives = SOURCES.map(|extension| format!("{stem}.{extension}"));
+            if let Some(root) = self.root
+                && let Some(file) = relatives
+                    .iter()
+                    .map(|relative| child(root, relative))
+                    .find(|file| self.repository.contains(file))
             {
                 return Some(file);
             }
-            let suffix = format!("/{relative}");
-            let placed: Vec<String> = self
-                .repository
-                .files_named(base(&relative))
-                .filter(|file| *file == relative || file.ends_with(&suffix))
+            let placed: Vec<String> = relatives
+                .iter()
+                .flat_map(|relative| self.placed(relative))
                 .collect();
             if !placed.is_empty() {
                 return self.nearest(&placed);
             }
         }
         self.root.is_none().then_some(())?;
-        let name = format!("{}.java", segments.last()?);
-        self.nearest(&self.repository.files_named(&name).collect::<Vec<_>>())
+        let last = segments.last()?;
+        SOURCES.iter().find_map(|extension| {
+            let name = format!("{last}.{extension}");
+            self.nearest(&self.repository.files_named(&name).collect::<Vec<_>>())
+        })
     }
 
-    /// The Java files directly in the package `package`'s directory under the importing file's source root.
+    /// Every file whose path ends in `relative`.
+    fn placed<'s>(&'s self, relative: &'s str) -> impl Iterator<Item = String> + 's {
+        let suffix = format!("/{relative}");
+        self.repository
+            .files_named(base(relative))
+            .filter(move |file| file == relative || file.ends_with(&suffix))
+    }
+
+    /// The Java and Kotlin source files directly in the package `package`'s directory under the importing file's source
+    /// root.
     fn package_files(&self, package: &str) -> Vec<String> {
         let Some(root) = self.root else {
             return Vec::new();
@@ -113,7 +133,7 @@ impl Lookup<'_> {
         let directory = child(root, &package.replace('.', "/"));
         self.repository
             .files_in_dir(&directory)
-            .filter(|file| has_extension(file, &["java"]) && file != self.path)
+            .filter(|file| has_extension(file, &SOURCES) && file != self.path)
             .collect()
     }
 
