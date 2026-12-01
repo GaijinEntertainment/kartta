@@ -2,7 +2,8 @@ use kartta_lang::tree::{line, named_child_nodes, text};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
-use super::{Spelled, Walk};
+use super::Walk;
+use super::deferred::{Spelled, names_a_constant};
 
 impl Walk<'_> {
     /// Records what `node`, inside a symbol's declaration, calls, uses or declares as a local; whether the walk goes on
@@ -509,12 +510,6 @@ fn starts_upper(name: &str) -> bool {
 fn names_a_constant_of_a_type(written: &str) -> bool {
     let mut names = written.rsplit('.');
     names.next().is_some_and(names_a_constant) && names.next().is_some_and(starts_upper)
-}
-
-// constraint: a constant's name is upper case words joined by underscores, and a type's mixes cases, by the naming
-// conventions of JLS 6.1, so a name of two or more characters with no lower case letter is taken for a constant
-pub(super) fn names_a_constant(name: &str) -> bool {
-    name.len() > 1 && name.chars().any(char::is_uppercase) && !name.chars().any(char::is_lowercase)
 }
 
 fn argument_count(node: Node<'_>) -> u8 {
