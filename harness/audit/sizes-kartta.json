@@ -1,0 +1,19 @@
+[
+  ["file_outline", {"file": "crates/kartta-mcp/tests/graph.rs"}],
+  ["impact_of_edit", {"file": "crates/kartta-mcp/tests/graph.rs", "start_line": 1}],
+  ["impact_of_edit", {"file": "crates/kartta-graph/src/graph.rs", "start_line": 1}],
+  ["find_importers", {"file": "crates/kartta-mcp/src/llmxml.rs"}],
+  ["find_callers", {"name": "Element::new"}],
+  ["find_callers", {"name": "Element::new", "hops": 1}],
+  ["find_callers", {"name": "Element::attr"}],
+  ["find_callers", {"name": "Graph::sym"}],
+  ["find_callers", {"name": "Graph::sym", "hops": 1}],
+  ["find_references", {"name": "Element::new"}],
+  ["find_references", {"name": "Element::new", "path_prefix": "crates/kartta-mcp/src/render/"}],
+  ["find_files", {"pattern": "a"}],
+  ["glob_files", {"globs": ["**"]}],
+  ["read_definitions", {"names": ["new"]}],
+  ["find_symbols", {"query": "new", "limit": 1}],
+  ["index_repo", {"root": "{kartta}"}],
+  ["index_repo", {"root": "{kartta}"}]
+]

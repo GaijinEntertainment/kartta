@@ -1,0 +1,22 @@
+[
+  ["tool", "index_repo", {"root": "{fx}", "languages": null, "index_ignored": null}],
+  ["tool", "index_stats", {"coverage": null}],
+  ["tool", "refresh", {"paths": null}],
+  ["tool", "find_files", {"pattern": "a", "includes": null, "excludes": null, "max_results": null}],
+  ["tool", "glob_files", {"globs": ["**"], "excludes": null, "max_results": null}],
+  ["tool", "grep", {"patterns": ["helper"], "includes": null, "excludes": null, "case_insensitive": null, "context_lines": null, "max_results": null}],
+  ["tool", "list_dir", {"path": null, "max_depth": null, "max_entries": null, "excludes": null, "skip_dotfiles": null}],
+  ["tool", "find_symbols", {"query": "helper", "languages": null, "limit": null}],
+  ["tool", "find_callers", {"name": "helper", "path_prefix": null, "line": null, "languages": null, "hops": null, "min_confidence": null, "role": null}],
+  ["tool", "find_callees", {"name": "helper", "path_prefix": null, "line": null, "languages": null, "hops": null, "min_confidence": null}],
+  ["tool", "find_call_path", {"from": "helper", "to": "helper", "from_path_prefix": null, "from_line": null, "to_path_prefix": null, "to_line": null, "languages": null, "hops": null, "min_confidence": null}],
+  ["tool", "find_references", {"name": "helper", "path_prefix": null, "line": null, "languages": null, "min_confidence": null, "access": null}],
+  ["tool", "find_implementations", {"name": "helper", "path_prefix": null, "line": null, "languages": null}],
+  ["tool", "read_definitions", {"names": ["helper"], "from": null, "languages": null, "limit": null}],
+  ["tool", "find_unused", {"languages": null, "path_prefix": null, "limit": null}],
+  ["tool", "impact_of_edit", {"file": "pkg/service.rs", "start_line": 1, "end_line": null}],
+  ["tool", "impact_of_edit", {"file": "pkg/service.rs", "start_line": 1, "end_line": 0}],
+  ["tool", "impact_of_change", {"regions": null, "diff": null, "limit": null}],
+  ["tool", "impact_of_change", {"regions": [{"file": "pkg/service.rs", "start_line": null, "end_line": null}]}],
+  ["tool", "impact_of_change", {"regions": [{"file": "pkg/service.rs", "start_line": 1, "end_line": 0}]}]
+]

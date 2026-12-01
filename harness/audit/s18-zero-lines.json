@@ -1,0 +1,8 @@
+[
+  ["tool", "index_repo", {"root": "{fx}"}],
+  ["tool", "impact_of_edit", {"file": "pkg/service.rs", "start_line": 1, "end_line": 0}],
+  ["tool", "impact_of_edit", {"file": "pkg/service.rs", "start_line": 1}],
+  ["tool", "impact_of_edit", {"file": "pkg/service.rs", "start_line": 1, "end_line": null}],
+  ["tool", "impact_of_change", {"regions": [{"file": "pkg/service.rs", "start_line": 1, "end_line": 0}]}],
+  ["tool", "impact_of_change", {"regions": [{"file": "pkg/service.rs", "start_line": null, "end_line": null}]}]
+]

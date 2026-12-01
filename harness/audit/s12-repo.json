@@ -1,0 +1,12 @@
+[
+  ["tool", "index_repo", {"root": "{kartta}"}],
+  ["tool", "find_importers", {"file": "crates/kartta-mcp/src/llmxml.rs"}],
+  ["tool", "find_importers", {"file": "crates/kartta-mcp/src/render.rs"}],
+  ["tool", "find_importers", {"file": "bindings/node/src/wire.ts"}],
+  ["tool", "find_implementations", {"name": "Display"}],
+  ["tool", "find_implementations", {"name": "Default"}],
+  ["tool", "find_implementations", {"name": "ServerHandler"}],
+  ["tool", "find_implementations", {"name": "std::error::Error"}],
+  ["tool", "find_references", {"name": "flat"}],
+  ["tool", "find_callers", {"name": "flat"}]
+]

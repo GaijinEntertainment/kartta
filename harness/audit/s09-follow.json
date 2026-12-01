@@ -1,0 +1,21 @@
+[
+  ["tool", "index_repo", {"root": "{fx}"}],
+  ["write", "{fx}/pkg/added.rs", "pub fn freshly_added() {}\n"],
+  ["tool", "find_symbols", {"query": "freshly_added"}],
+  ["tool", "find_files", {"pattern": "added.rs"}],
+  ["tool", "refresh", {"paths": ["./pkg/added.rs"]}],
+  ["tool", "find_symbols", {"query": "freshly_added"}],
+  ["tool", "find_files", {"pattern": "added.rs"}],
+  ["tool", "refresh", {"paths": ["pkg/added.rs"]}],
+  ["tool", "find_symbols", {"query": "freshly_added"}],
+  ["tool", "index_stats", {}],
+  ["write", "{fx}/pkg/added.rs", "// shifted one line\n// shifted two\npub fn freshly_added() {}\n"],
+  ["tool", "read_definitions", {"names": ["freshly_added"]}],
+  ["tool", "file_outline", {"file": "pkg/added.rs"}],
+  ["tool", "refresh", {}],
+  ["rm", "{fx}/pkg/added.rs"],
+  ["tool", "read_definitions", {"names": ["freshly_added"]}],
+  ["tool", "grep", {"patterns": ["freshly_added"]}],
+  ["tool", "refresh", {}],
+  ["tool", "find_symbols", {"query": "freshly_added"}]
+]

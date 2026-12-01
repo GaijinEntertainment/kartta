@@ -1,0 +1,17 @@
+[
+  ["tool", "index_repo", {"root": "{fx}", "languages": ["typescript"]}],
+  ["tool", "find_callers", {"name": "helper"}],
+  ["tool", "find_symbols", {"query": "helper"}],
+  ["tool", "read_definitions", {"names": ["helper"]}],
+  ["tool", "find_unused", {}],
+  ["tool", "file_outline", {"file": "pkg/service.rs"}],
+  ["tool", "find_symbols", {"query": "render", "languages": ["rust"]}],
+  ["tool", "index_stats", {}],
+  ["tool", "index_repo", {"root": "{fx}"}],
+  ["tool", "index_stats", {}],
+  ["tool", "find_symbols", {"query": "Button", "languages": ["javascript"]}],
+  ["tool", "find_symbols", {"query": "Button", "languages": ["typescript"]}],
+  ["tool", "find_callers", {"name": "Nope", "languages": ["javascript"]}],
+  ["tool", "find_call_path", {"from": "run", "to": "put"}],
+  ["tool", "find_call_path", {"from": "run", "to": "helper"}]
+]
