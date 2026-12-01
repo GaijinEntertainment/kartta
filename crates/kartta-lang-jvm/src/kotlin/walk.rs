@@ -1,19 +1,30 @@
+use std::collections::HashMap;
+
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, text, uncommented};
-use kartta_lang::{RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind};
+use kartta_lang::{
+    CallRef, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
+};
 use tree_sitter::{Node, Tree};
 
+use crate::walk::deferred::{self, Pending};
 use crate::walk::names::Names;
 use crate::walk::{
     BANNER, PACKAGE_IMPORT, PACKAGE_MEMBER_IMPORT, STATIC_IMPORT, STATIC_MEMBERS_IMPORT,
     TYPE_IMPORT,
 };
 
+mod body;
+
 pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     let mut walk = Walk {
         source,
         flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
         types: Vec::new(),
+        sites: Vec::new(),
         names: Names::default(),
+        locals: HashMap::new(),
+        scopes: Vec::new(),
+        pending: Vec::new(),
         parents: Vec::new(),
         raw: RawExtraction::default(),
     };
@@ -23,17 +34,32 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
 
 /// A class, an interface or an object whose body is open at the node the walk visits.
 struct OpenType {
+    id: SymbolId,
     start: usize,
     end: usize,
     qualified: String,
     name: String,
+    /// The simple name of the class whose constructor its header calls.
+    base: Option<String>,
 }
+
+/// A local whose scope is open: the byte its scope ends at, its name, and what the name was bound to before, which
+/// the walk restores as it leaves the scope.
+type Scope = (usize, String, Option<Option<String>>);
 
 struct Walk<'s> {
     source: &'s [u8],
     flags: SymbolFlags,
     types: Vec<OpenType>,
+    /// The symbols whose declaration is open at the node the walk visits, with the byte each ends at.
+    sites: Vec<(usize, SymbolId)>,
     names: Names,
+    /// The locals and parameters in scope at the node the walk visits, with the type each is declared as where the
+    /// walk can name it.
+    locals: HashMap<String, Option<String>>,
+    /// The locals whose scope is open, innermost last.
+    scopes: Vec<Scope>,
+    pending: Vec<Pending>,
     /// The types each type declaration extends or implements, as written, which the walk names once it has seen the
     /// whole file.
     parents: Vec<(SymbolId, Vec<String>)>,
@@ -45,6 +71,17 @@ impl Walk<'_> {
         let start = node.start_byte();
         while self.types.last().is_some_and(|open| open.end <= start) {
             self.types.pop();
+        }
+        while self.sites.last().is_some_and(|&(end, _)| end <= start) {
+            self.sites.pop();
+        }
+        while self.scopes.last().is_some_and(|&(end, _, _)| end <= start) {
+            if let Some((_, name, outer)) = self.scopes.pop() {
+                match outer {
+                    Some(outer) => self.locals.insert(name, outer),
+                    None => self.locals.remove(&name),
+                };
+            }
         }
 
         match node.kind() {
@@ -78,21 +115,29 @@ impl Walk<'_> {
                 self.enum_entry(node);
                 true
             }
-            _ => true,
+            _ if self.sites.is_empty() => true,
+            _ => self.body(node),
         }
     }
 
-    fn finish(mut self) -> RawExtraction {
-        let package = self.raw.package.as_deref();
-        for (SymbolId(at), written) in std::mem::take(&mut self.parents) {
-            let child = &self.raw.symbols[at as usize].qualified_name;
-            let parents = written
-                .iter()
-                .map(|written| self.names.parent(written, package, child))
-                .collect();
-            self.raw.symbols[at as usize].parents = parents;
-        }
-        self.raw
+    fn finish(self) -> RawExtraction {
+        deferred::finish(self.raw, &self.names, self.parents, self.pending)
+    }
+
+    /// The symbol whose declaration holds the node the walk visits.
+    fn site(&self) -> SymbolId {
+        self.sites.last().map_or(FILE_SCOPE, |&(_, id)| id)
+    }
+
+    /// The symbols of the types around the node the walk visits, innermost first.
+    fn owners(&self) -> Vec<SymbolId> {
+        self.types.iter().rev().map(|open| open.id).collect()
+    }
+
+    fn open_site(&mut self, node: Node<'_>, id: SymbolId) {
+        self.sites.push((node.end_byte(), id));
+        self.locals.clear();
+        self.scopes.clear();
     }
 
     // constraint: an import names a package, a type or an object, or a member of a package or of an object, Kotlin
@@ -191,22 +236,56 @@ impl Walk<'_> {
         symbol.exported = exported(node);
         symbol.signature = signature_before(node, body_of(node), self.source);
         let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
         self.names.declare_type(&name, &qualified);
-        let parents: Vec<String> = child_nodes(node)
+        let mut parents = Vec::new();
+        let mut invocation = None;
+        for specifier in child_nodes(node)
             .filter(|part| part.kind() == "delegation_specifiers")
             .flat_map(named_child_nodes)
-            .filter_map(|specifier| type_written(specifier, self.source))
-            .collect();
+        {
+            parents.extend(type_written(specifier, self.source));
+            invocation = invocation.or_else(|| {
+                named_child_nodes(specifier).find(|part| part.kind() == "constructor_invocation")
+            });
+        }
         if !parents.is_empty() {
             self.parents.push((id, parents));
         }
+        let base = invocation
+            .and_then(|invocation| type_written(invocation, self.source))
+            .map(|written| written.rsplit('.').next().unwrap_or(&written).to_owned());
         self.types.push(OpenType {
+            id,
             start: node.start_byte(),
             end: node.end_byte(),
             qualified,
             name,
+            base: base.clone(),
         });
         self.class_parameters(node);
+        if let (Some(invocation), Some(base)) = (invocation, base) {
+            self.base_constructor_call(invocation, base);
+        }
+    }
+
+    // constraint: a supertype specifier that passes arguments calls the constructor of the class it names, Kotlin
+    // specification declarations.md:177
+    fn base_constructor_call(&mut self, invocation: Node<'_>, base: String) {
+        let mut call = CallRef::new(
+            self.site(),
+            base,
+            Some("super".to_owned()),
+            line(invocation.start_position().row),
+        );
+        call.arguments = named_child_nodes(invocation)
+            .filter(|part| part.kind() == "value_arguments")
+            .flat_map(named_child_nodes)
+            .filter(|argument| argument.kind() == "value_argument")
+            .count()
+            .try_into()
+            .unwrap_or(u8::MAX);
+        self.raw.calls.push(call);
     }
 
     // constraint: a parameter of a primary constructor written with `val` or `var` declares a property of the class,
@@ -232,6 +311,11 @@ impl Walk<'_> {
             else {
                 continue;
             };
+            if let Some(written) =
+                named_child_nodes(parameter).find_map(|part| type_written(part, self.source))
+            {
+                self.names.declare_field(&qualifier, &name, &written);
+            }
             let mut symbol = self.symbol(parameter, &name, SymbolKind::Field);
             symbol.qualified_name = format!("{qualifier}.{name}");
             symbol.owner = Some(owner.clone());
@@ -260,7 +344,14 @@ impl Walk<'_> {
         let (kind, qualified) = match &owner {
             Some((qualifier, _)) => (SymbolKind::Method, format!("{qualifier}.{name}")),
             None if is_top_level(node) => (SymbolKind::Function, self.in_package(&name)),
-            None => return,
+            // constraint: a function a body declares is local to it, Kotlin specification declarations.md, so a call
+            // of its name in that body calls no declaration of the name outside
+            None => {
+                if let Some(parent) = node.parent() {
+                    self.bind_local(parent, name, None);
+                }
+                return;
+            }
         };
         let mut symbol = self.symbol(node, &name, kind);
         symbol.qualified_name = qualified;
@@ -270,10 +361,15 @@ impl Walk<'_> {
         (symbol.fewest_arguments, symbol.most_arguments) = child_nodes(node)
             .find(|part| part.kind() == "function_value_parameters")
             .map_or((0, 0), parameter_counts);
-        self.raw.push_symbol(symbol);
+        let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
     }
 
     fn property(&mut self, node: Node<'_>) {
+        if !is_top_level(node) && self.owner_of(node).is_none() {
+            self.local_property(node);
+            return;
+        }
         let Some(declaration) =
             child_nodes(node).find(|part| part.kind() == "variable_declaration")
         else {
@@ -296,12 +392,18 @@ impl Walk<'_> {
             None if is_top_level(node) => (SymbolKind::Variable, self.in_package(&name)),
             None => return,
         };
+        if let (Some((qualifier, _)), Some(written)) =
+            (&owner, self.declared_type(node, declaration))
+        {
+            self.names.declare_field(qualifier, &name, &written);
+        }
         let mut symbol = self.symbol(node, &name, kind);
         symbol.qualified_name = qualified;
         symbol.owner = owner.map(|(_, owner)| owner);
         symbol.exported = exported(node);
         symbol.signature = signature_through(node, declaration, self.source);
-        self.raw.push_symbol(symbol);
+        let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
     }
 
     fn enum_entry(&mut self, node: Node<'_>) {
@@ -320,7 +422,8 @@ impl Walk<'_> {
         symbol.qualified_name = qualified;
         symbol.owner = Some(owner);
         symbol.exported = true;
-        self.raw.push_symbol(symbol);
+        let id = self.raw.push_symbol(symbol);
+        self.open_site(node, id);
     }
 
     fn type_alias(&mut self, node: Node<'_>) {
