@@ -1,8 +1,17 @@
 use kartta_lang::tree::{
     child_nodes, line, named_child_nodes, preorder, signature, text, uncommented,
 };
-use kartta_lang::{Banner, RawExtraction, Symbol, SymbolFlags, SymbolKind};
+use kartta_lang::{Banner, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolKind};
 use tree_sitter::{Node, Tree};
+
+/// `import a.b.C;`, its specifier the type's name.
+pub(crate) const TYPE_IMPORT: u32 = 0;
+/// `import a.b.*;`, its specifier the package's name.
+pub(crate) const PACKAGE_IMPORT: u32 = 1;
+/// `import static a.b.C.m;`, its specifier the member's name.
+pub(crate) const STATIC_IMPORT: u32 = 2;
+/// `import static a.b.C.*;`, its specifier the type's name.
+pub(crate) const STATIC_MEMBERS_IMPORT: u32 = 3;
 
 const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"])
     .with_lines(&["//"])
@@ -49,7 +58,10 @@ impl Walk<'_> {
                     .map(|name| text(name, self.source));
                 false
             }
-            "import_declaration" => false,
+            "import_declaration" => {
+                self.import(node);
+                false
+            }
             "class_declaration"
             | "interface_declaration"
             | "enum_declaration"
@@ -75,6 +87,29 @@ impl Walk<'_> {
             }
             _ => true,
         }
+    }
+
+    fn import(&mut self, node: Node<'_>) {
+        let Some(name) = named_child_nodes(node)
+            .find(|part| matches!(part.kind(), "identifier" | "scoped_identifier"))
+        else {
+            return;
+        };
+        let parts = || child_nodes(node).map(|part| part.kind());
+        let form = match (
+            parts().any(|kind| kind == "static"),
+            parts().any(|kind| kind == "asterisk"),
+        ) {
+            (false, false) => TYPE_IMPORT,
+            (false, true) => PACKAGE_IMPORT,
+            (true, false) => STATIC_IMPORT,
+            (true, true) => STATIC_MEMBERS_IMPORT,
+        };
+        self.raw.directives.push(RawDirective::new(
+            form,
+            text(name, self.source),
+            line(node.start_position().row),
+        ));
     }
 
     /// The type whose body declares `node` as a member, or `None` for a declaration inside a body of code, an
