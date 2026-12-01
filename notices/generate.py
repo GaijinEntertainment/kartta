@@ -36,6 +36,7 @@ UNPACKAGED = {
     "objc2-core-services": ["objc2.LICENSE"],
     "tree-sitter-cpp": ["tree-sitter-cpp.LICENSE"],
     "tree-sitter-java": ["tree-sitter-java.LICENSE"],
+    "tree-sitter-kotlin-ng": ["tree-sitter-kotlin-ng.LICENSE"],
     "tree-sitter-lua": ["tree-sitter-lua.LICENSE"],
     "tree-sitter-objc": ["tree-sitter-objc.LICENSE"],
     "tree-sitter-puppet": ["tree-sitter-puppet.LICENSE"],

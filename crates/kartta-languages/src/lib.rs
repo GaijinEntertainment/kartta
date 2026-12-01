@@ -1,10 +1,10 @@
 //! Every language kartta ships, as one set to build an engine with, or a selection of them by name.
 //!
 //! kartta's engine names no language of its own: `kartta::Engine::build` takes the languages to build with, each a
-//! value implementing [`Language`], and kartta's own eighteen live in fifteen language crates, `kartta-lang-jsts`
-//! holding three and `kartta-lang-cpp` two. [`all`] gives every one of them in the order the engine should be handed
-//! them, and [`select`] gives the ones a list names, for a consumer that takes the list from its own caller, so neither
-//! has to name those crates.
+//! value implementing [`Language`], and kartta's own nineteen live in fifteen language crates, `kartta-lang-jsts`
+//! holding three and `kartta-lang-cpp` and `kartta-lang-jvm` two each. [`all`] gives every one of them in the order the
+//! engine should be handed them, and [`select`] gives the ones a list names, for a consumer that takes the list from
+//! its own caller, so neither has to name those crates.
 //!
 //! The languages are the ones [`NAMES`] lists, each under the [name](Language::name) it reports:
 //!
@@ -28,6 +28,7 @@
 //! | `dshl`       | `kartta-lang-dshl`    | `.dshl`                                                                  |
 //! | `objc`       | `kartta-lang-cpp`     | `.m`, `.mm`                                                              |
 //! | `java`       | `kartta-lang-jvm`     | `.java`                                                                  |
+//! | `kotlin`     | `kartta-lang-jvm`     | `.kt`, `.kts`                                                            |
 //!
 //! Each claims its files by extension, in any case, and no two claim the same file. The engine hands a file to the
 //! first language that claims it, so the order decides only the order the engine lists the graphs and counts of the
@@ -65,7 +66,7 @@ use kartta_lang_daslang::Daslang;
 use kartta_lang_dshl::Dshl;
 use kartta_lang_go::Go;
 use kartta_lang_jsts::{JavaScript, Tsx, TypeScript};
-use kartta_lang_jvm::Java;
+use kartta_lang_jvm::{Java, Kotlin};
 use kartta_lang_lua::Lua;
 use kartta_lang_php::Php;
 use kartta_lang_puppet::Puppet;
@@ -76,7 +77,7 @@ use kartta_lang_rust::Rust;
 
 type Make = fn() -> Box<dyn Language>;
 
-const LANGUAGES: [(&str, Make); 18] = [
+const LANGUAGES: [(&str, Make); 19] = [
     ("go", || Box::new(Go::new())),
     ("cpp", || Box::new(Cpp::new())),
     ("typescript", || Box::new(TypeScript::new())),
@@ -95,6 +96,7 @@ const LANGUAGES: [(&str, Make); 18] = [
     ("dshl", || Box::new(Dshl::new())),
     ("objc", || Box::new(ObjC::new())),
     ("java", || Box::new(Java::new())),
+    ("kotlin", || Box::new(Kotlin::new())),
 ];
 
 /// The name of every language kartta ships, in the order [`all`] gives them: the names [`select`] takes.
@@ -127,6 +129,10 @@ pub fn all() -> Vec<Box<dyn Language>> {
 /// `.tsx` files out of every graph: the index still holds them, but nothing they define is in a graph, so a call from a
 /// `.ts` file into a component of one binds to nothing and counts as unresolved. Naming any other part of the family
 /// leaves the rest out the same way.
+///
+/// Java and Kotlin are the two languages of the family `jvm`, selected each by its own name the same way: naming
+/// `kotlin` without `java` builds the `.kt` and `.kts` files into the family's graph and leaves the `.java` files
+/// out of every graph, and naming `java` without `kotlin` leaves the Kotlin files out.
 ///
 /// # Errors
 ///
