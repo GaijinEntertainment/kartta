@@ -1,0 +1,188 @@
+# The harness configuration. Copy this file to harness/config.toml (listed in .gitignore), replace the placeholders
+# under [kartta] and [paths], and add a [[trees]] entry for each tree of your own. A harness command that needs a
+# configured value reads that file, and HARNESS_CONFIG names another one. A missing file or key stops a command with a
+# message naming the key. A path may start with ~ or hold $VARIABLES.
+
+[kartta]
+# The checkout of kartta the harness measures: `parity rev`, `dump one` and the leak check's public sources read it.
+checkout = "~/src/kartta"
+# The directory that holds the unit worktrees, one per branch, named after the branch; `land pr` removes the merged
+# branch's worktree from it.
+worktrees = "~/src/kartta-wt"
+# The GitHub repository, owner/name, that `land pr` merges into and reads the CI result and issues of.
+github = "owner/kartta"
+
+[paths]
+# Everything the harness writes and recreates: targets/ (built servers), dumps/, runs/, scratch/, series/, trees/ (the
+# public trees setup clones), compilers/ (the language references), perf-cache/, grep-index/ and the leak lexicon.
+cache = "~/.cache/kartta-harness"
+# The coordinator's working directory outside the repository: the PR texts (pr/<branch>.md) and each unit's harness
+# feedback file (harness/<branch>.md), which harness/feedback.md describes.
+work = "~/kartta-work"
+
+# Each tree the harness measures. Keys, any other of which stops a command so a misspelt key shows:
+#   name       how commands and the brief name the tree
+#   url, rev   where `harness setup trees` clones a public tree from, and the commit it checks out
+#   path       where the tree lives; optional for a public tree, which defaults to <cache>/trees/<name>
+#   languages  kartta language names, as --language takes them (C and C++ are one language, cpp)
+#   private    true for a tree that must not be named outside this machine: setup never clones it, and the leak check
+#              builds its lexicon from it
+#   repo       the git repository of a tree that is a snapshot outside git (refresh run reads its history)
+#   public_name  how public text may name a private tree, with a count (harness/brief.md); without it, "a private tree"
+# A private tree adds the keys the leak check reads to tell its published part from the rest:
+#   public_prefixes  the paths the tree publishes; everything else is closed
+#   third_party      top-level directories that hold third-party code ("." for the files at the top); default
+#                    vendor, node_modules, third_party
+#   closed_dirs      a regular expression of directories closed even under a public prefix
+#   closed_vendor    directory names closed even under a public prefix
+#   subroots         directories a path in text may be written relative to, "" for the tree's top
+#
+# [[trees]]
+# name = "engine"
+# path = "~/src/engine"
+# languages = ["cpp", "python"]
+# private = true
+# public_prefixes = ["docs", "samples"]
+
+# 109 .rs files: the smallest Rust tree, for a quick end-to-end run
+[[trees]]
+name = "tree-sitter"
+url = "https://github.com/tree-sitter/tree-sitter"
+rev = "a799ff2cc53644e0603ddc522eae12f418e136cf"
+languages = ["rust", "cpp"]
+private = false
+
+# 814 .rs files
+[[trees]]
+name = "tokio"
+url = "https://github.com/tokio-rs/tokio"
+rev = "8a2408edcfa2b7f19c00428a9d3a8ea6652a083f"
+languages = ["rust"]
+private = false
+
+# 1,498 .rs files
+[[trees]]
+name = "rust-analyzer"
+url = "https://github.com/rust-lang/rust-analyzer"
+rev = "0c4d74686b21f2b3bd8872b6d3cf36ad2e740d49"
+languages = ["rust"]
+private = false
+
+# 2,128 .rs files
+[[trees]]
+name = "wasmtime"
+url = "https://github.com/bytecodealliance/wasmtime"
+rev = "ffff2e2db24a291f02429f123aba1631fa8eea67"
+languages = ["rust", "bash"]
+private = false
+
+# 3,480 .rb files
+[[trees]]
+name = "rails"
+url = "https://github.com/rails/rails"
+rev = "766523cd366b32d7aebbcc7b32bc356dbcbc4f5c"
+languages = ["ruby"]
+private = false
+
+# 1,791 .rb files
+[[trees]]
+name = "rubocop"
+url = "https://github.com/rubocop/rubocop"
+rev = "339d46b19f8ec2f4b5bd385aa51adbda2ab1b165"
+languages = ["ruby"]
+private = false
+
+# 1,311 .lua files
+[[trees]]
+name = "kong"
+url = "https://github.com/Kong/kong"
+rev = "21032122ab80c973f368f6bc539f53985e7164e8"
+languages = ["lua", "bash"]
+private = false
+
+# 857 .lua files
+[[trees]]
+name = "neovim"
+url = "https://github.com/neovim/neovim"
+rev = "7b87ce822e6fd45a4d9993599c2854afdb0dc4dd"
+languages = ["lua", "cpp"]
+private = false
+
+# 601 .lua files
+[[trees]]
+name = "koreader"
+url = "https://github.com/koreader/koreader"
+rev = "400ba0e65ca4baa8df1f2eaabfe3715c76d9da1f"
+languages = ["lua", "bash"]
+private = false
+
+# 415 .lua files
+[[trees]]
+name = "apisix"
+url = "https://github.com/apache/apisix"
+rev = "cea64fbf40c6244ebbd99b139e6896ee72aea295"
+languages = ["lua", "bash"]
+private = false
+
+# 12,936 .php files
+[[trees]]
+name = "symfony"
+url = "https://github.com/symfony/symfony"
+rev = "946a17ad513be7fe908f849a693ea7ce43123889"
+languages = ["php"]
+private = false
+
+# 3,172 .php files
+[[trees]]
+name = "laravel"
+url = "https://github.com/laravel/framework"
+rev = "6065d21b3eb2777aa7211cc6bdd72af92bb185e0"
+languages = ["php"]
+private = false
+
+# v3.15.2, the Python reference tree
+[[trees]]
+name = "cpython"
+url = "https://github.com/python/cpython"
+rev = "5e58eaad7c58df58dfa8ea549c87996e01dd1077"
+languages = ["python", "cpp"]
+private = false
+
+# a large Go tree
+[[trees]]
+name = "kubernetes"
+url = "https://github.com/kubernetes/kubernetes"
+rev = "ce9710e510979a14cdbe27f70fd695cf5a703db7"
+languages = ["go", "bash"]
+private = false
+
+# a large C tree: a full sites dump takes tens of minutes
+[[trees]]
+name = "linux"
+url = "https://github.com/torvalds/linux"
+rev = "7cd8495c0f16275c4f9abe1cef09a7b5fcd6d046"
+languages = ["cpp", "bash"]
+private = false
+
+# The one configured tree that holds TS/JS class expressions and minified bundles
+[[trees]]
+name = "sillytavern"
+url = "https://github.com/SillyTavern/SillyTavern"
+rev = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
+languages = ["typescript", "tsx", "javascript"]
+private = false
+
+[leak]
+# Words that mark a line on sight, case-insensitive whole words: the private trees' and products' names.
+words = []
+# File names, paths and identifiers a private tree holds that are plain nouns, so a public text may use them.
+allow_files = []
+allow_paths = []
+allow_names = []
+# Leak words a Dependabot PR may hold, since its text quotes a dependency's release notes; land pr lets them through.
+allow_dependabot = []
+# Public code whose identifiers and file names never count as private, beside the checkout's crates and bindings.
+public_sources = ["~/.cache/kartta-harness/compilers/go/src", "~/.cache/kartta-harness/compilers/typescript/src",
+  "~/.cache/kartta-harness/trees/symfony", "~/.cache/kartta-harness/trees/laravel"]
+# Where the lexicon is kept; `harness leak lexicon` builds it again.
+# lexicon = "~/.cache/kartta-harness/leak-lexicon.json"
