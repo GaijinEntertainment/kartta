@@ -55,3 +55,42 @@ fn a_function_of_a_component_script_is_found_at_its_line_and_a_typescript_call_o
         .join("\n")
     );
 }
+
+const COUNTER_VUE: &str = concat!(
+    "<script setup>\n",
+    "import { ref } from 'vue'\n\n",
+    "const count = ref(0)\n\n",
+    "function bump() {\n  count.value++\n}\n\n",
+    "function unusedHelper() {}\n",
+    "</script>\n\n",
+    "<template>\n  <button @click=\"bump\">{{ count }}</button>\n</template>\n",
+);
+
+#[test]
+fn a_function_the_template_alone_uses_is_used_at_file_scope_and_not_listed_unused() {
+    let tree = tree(&[("Counter.vue", COUNTER_VUE)]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+
+    assert_eq!(
+        client.answer("find_unused", &json!({})),
+        [
+            r#"<unused total="1" live="1">"#,
+            r#"<unjudged unobservable="1"/>"#,
+            r#"<symbol name="unusedHelper" kind="function" lang="jsts" loc="Counter.vue:10"/>"#,
+            "</unused>",
+        ]
+        .join("\n")
+    );
+    assert_eq!(
+        client.answer("find_references", &json!({"name": "bump"})),
+        [
+            r#"<references of="bump" total="1">"#,
+            r#"<match lang="jsts" of="bump" loc="Counter.vue:6-8" kind="function" total="0" file_scope="1">"#,
+            r#"<file_scope path="Counter.vue"/>"#,
+            "</match>",
+            "</references>",
+        ]
+        .join("\n")
+    );
+}

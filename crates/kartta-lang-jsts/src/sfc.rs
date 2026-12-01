@@ -9,6 +9,8 @@ use crate::flavor::Flavor;
 use crate::generated::is_generated_source;
 use crate::walk;
 
+mod template;
+
 /// The script of a Vue single-file component: its `<script>` and `<script setup>` blocks, found as `@vue/compiler-sfc`
 /// finds them, parsed as one program in the grammar their `lang` names, at their places in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +32,12 @@ impl Sfc {
     }
 
     pub(crate) fn extract(self, source: &[u8]) -> RawExtraction {
-        let Some((flavor, blocks)) = scripts(source) else {
+        let Some(Component {
+            flavor,
+            blocks,
+            template,
+        }) = component(source)
+        else {
             return RawExtraction::default();
         };
         let mut points = Points {
@@ -53,9 +60,17 @@ impl Sfc {
         let generated = blocks
             .first()
             .is_some_and(|first| is_generated_source(&source[first.clone()]));
-        tree.map_or_else(RawExtraction::default, |tree| {
-            walk::walk(&tree, source, generated)
-        })
+        let Some(tree) = tree else {
+            return RawExtraction::default();
+        };
+        let mut raw = walk::walk(&tree, source, generated);
+        if let Some(template) = template {
+            let names = walk::top_level_names(tree.root_node(), source);
+            if !names.is_empty() {
+                template::record(&mut raw, source, template, &names);
+            }
+        }
+        raw
     }
 
     pub(crate) fn fingerprint(self) -> &'static [u8] {
@@ -71,26 +86,33 @@ impl Sfc {
     }
 }
 
-struct OpenTag<'s> {
-    end: usize,
-    self_closing: bool,
-    lang: Option<&'s [u8]>,
-    setup: bool,
-    src: bool,
+struct Component {
+    flavor: Flavor,
+    blocks: Vec<Range<usize>>,
+    /// The content of the root `<template>` in HTML, where a `<script setup>` block exposes the script's names to it.
+    template: Option<Range<usize>>,
 }
 
+struct OpenTag {
+    end: usize,
+    self_closing: bool,
+}
+
+#[derive(Default)]
 struct Block<'s> {
     content: Range<usize>,
     lang: Option<&'s [u8]>,
+    setup: bool,
     src: bool,
 }
 
 // constraint: `@vue/compiler-sfc` v3.5.46 takes the first `<script>` and the first `<script setup>` among the root
 // elements that hold code or name a `src` (`parse.ts:152-208`), and compiles only a `lang` of `js`, `jsx`, `ts` or
 // `tsx`, the same in both blocks (`compileScript.ts:183-213`, `script/utils.ts:141-144`)
-fn scripts(source: &[u8]) -> Option<(Flavor, Vec<Range<usize>>)> {
+fn component(source: &[u8]) -> Option<Component> {
     let mut script: Option<Block<'_>> = None;
     let mut setup: Option<Block<'_>> = None;
+    let mut template = None;
     let mut at = 0;
     while let Some(open) = find(source, at, b"<") {
         let rest = &source[open + 1..];
@@ -109,32 +131,41 @@ fn scripts(source: &[u8]) -> Option<(Flavor, Vec<Range<usize>>)> {
                 .position(|&byte| ends_tag_name(byte))
                 .unwrap_or(rest.len());
         let tag = &source[open + 1..name_end];
-        let open_tag = open_tag(source, name_end);
+        let mut block = Block::default();
+        let open_tag = open_tag(source, name_end, &mut |name, value| match name {
+            b"lang" => block.lang = value.map(|value| &source[value]),
+            b"setup" => block.setup = true,
+            b"src" => block.src = true,
+            _ => {}
+        });
+        let html = tag == b"template" && block.lang.is_none_or(|lang| lang == b"html");
         let (content_end, next) = if open_tag.self_closing {
             (open_tag.end, open_tag.end)
-        } else if tag == b"template" && open_tag.lang.is_none_or(|lang| lang == b"html") {
+        } else if html {
             template_end(source, open_tag.end)
         } else {
             raw_text_end(source, open_tag.end, tag)
         };
         at = next;
 
-        let content = open_tag.end..content_end;
-        let empty = source[content.clone()].iter().all(u8::is_ascii_whitespace);
-        if tag != b"script" || (empty && !open_tag.src) {
+        block.content = open_tag.end..content_end;
+        if tag == b"template" {
+            if template.is_none() {
+                template = Some(html.then_some(block.content));
+            }
             continue;
         }
-        let slot = if open_tag.setup {
-            &mut setup
-        } else {
-            &mut script
+        let empty = || {
+            source[block.content.clone()]
+                .iter()
+                .all(u8::is_ascii_whitespace)
         };
+        if tag != b"script" || (!block.src && empty()) {
+            continue;
+        }
+        let slot = if block.setup { &mut setup } else { &mut script };
         if slot.is_none() {
-            *slot = Some(Block {
-                content,
-                lang: open_tag.lang,
-                src: open_tag.src,
-            });
+            *slot = Some(block);
         }
     }
     let mut blocks: Vec<Block<'_>> = script
@@ -144,11 +175,13 @@ fn scripts(source: &[u8]) -> Option<(Flavor, Vec<Range<usize>>)> {
         .collect();
     blocks.sort_unstable_by_key(|block| block.content.start);
     let flavor = blocks.iter().find_map(|block| flavor_of(block.lang))?;
-    let ranges: Vec<Range<usize>> = (blocks.into_iter())
-        .filter(|block| flavor_of(block.lang) == Some(flavor))
-        .map(|block| block.content)
-        .collect();
-    Some((flavor, ranges))
+    blocks.retain(|block| flavor_of(block.lang) == Some(flavor));
+    let exposed = blocks.iter().any(|block| block.setup);
+    Some(Component {
+        flavor,
+        blocks: blocks.into_iter().map(|block| block.content).collect(),
+        template: template.flatten().filter(|_| exposed),
+    })
 }
 
 const fn flavor_of(lang: Option<&[u8]>) -> Option<Flavor> {
@@ -165,15 +198,16 @@ const fn ends_tag_name(byte: u8) -> bool {
     byte.is_ascii_whitespace() || byte == b'/' || byte == b'>'
 }
 
-/// The open tag whose name ends at `from`: where its `>` ends it, whether a `/` closes it, and the attributes a script
-/// block reads.
-fn open_tag(source: &[u8], from: usize) -> OpenTag<'_> {
+/// The open tag whose name ends at `from`: where its `>` ends it and whether a `/` closes it. Each attribute goes to
+/// `attribute` with its name and the range of its value, if it has one.
+fn open_tag<'s>(
+    source: &'s [u8],
+    from: usize,
+    attribute: &mut impl FnMut(&'s [u8], Option<Range<usize>>),
+) -> OpenTag {
     let mut tag = OpenTag {
         end: source.len(),
         self_closing: false,
-        lang: None,
-        setup: false,
-        src: false,
     };
     let mut at = from;
     let mut slash = false;
@@ -208,16 +242,10 @@ fn open_tag(source: &[u8], from: usize) -> OpenTag<'_> {
                 after += 1;
             }
             let (range, end) = attribute_value(source, after);
-            value = Some(&source[range]);
+            value = Some(range);
             at = end;
         }
-
-        match name {
-            b"lang" => tag.lang = value,
-            b"setup" => tag.setup = true,
-            b"src" => tag.src = true,
-            _ => {}
-        }
+        attribute(name, value);
     }
     tag
 }
@@ -255,7 +283,7 @@ fn template_end(source: &[u8], from: usize) -> (usize, usize) {
             }
             at = end;
         } else if names(rest, b"template") {
-            let tag = open_tag(source, open + 1 + b"template".len());
+            let tag = open_tag(source, open + 1 + b"template".len(), &mut |_, _| {});
             depth += usize::from(!tag.self_closing);
             at = tag.end;
         } else {

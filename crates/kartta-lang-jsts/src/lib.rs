@@ -6,8 +6,11 @@
 //! `<script setup>` blocks of a `.vue` file, which it parses as one program, at their lines in the file, with the
 //! grammar their `lang` names: TypeScript for `ts`, TSX for `tsx`, and JavaScript for `js`, `jsx` or none. It finds
 //! them as Vue's compiler does: the first block of each kind among the root elements that holds code or names a `src`,
-//! of a `lang` the compiler compiles. A block that names a `src` yields nothing, and neither does the `<template>`, so
-//! a name the template alone uses has no use in the graph.
+//! of a `lang` the compiler compiles. A block that names a `src` yields nothing. Beside a `<script setup>` block, which
+//! exposes the script's top-level names to the template, the root `<template>` in HTML records, at file scope, each of
+//! those names its interpolations and directives spell, a call where a `(` follows it and a use otherwise, and a call
+//! of each component its tags name, `<list-item>` naming `ListItem` too. Its scopes are not read, so a `v-for` alias
+//! or a slot's parameter that shadows a top-level name counts as that name.
 //!
 //! # What a file yields
 //!
