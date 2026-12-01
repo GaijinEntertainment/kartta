@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use kartta_graph::confidence::{FIRST_PARTY, PARENT_DIR, SAME_DIR, SAME_FILE};
+use kartta_graph::confidence::{FIRST_PARTY, INCLUDE, PARENT_DIR, SAME_DIR, SAME_FILE};
 use kartta_graph::{Graph, Limits};
-use kartta_lang::{CallRef, CallsApart, Conventions, Extraction, Symbol, SymbolKind};
+use kartta_lang::{CallRef, CallsApart, Conventions, Extraction, Symbol, SymbolKind, Twins};
 
 use crate::{call, file, function, graph, graph_of, member_call};
 
@@ -44,6 +44,58 @@ fn callees(graph: &Graph, name: &str) -> Vec<String> {
         .iter()
         .map(|reached| format!("{}:{}", reached.symbol.file, reached.symbol.line))
         .collect()
+}
+
+#[test]
+fn overloads_a_call_s_count_leaves_tied_bind_below_certain_and_one_it_picks_binds_where_the_language_says()
+ {
+    let mut extraction = file(
+        "C.cs",
+        vec![
+            taking(requiring(method("C", "f", 1), 1), 1),
+            taking(requiring(method("C", "f", 3), 1), 1),
+            taking(requiring(method("C", "g", 5), 1), 1),
+            taking(requiring(method("C", "g", 7), 2), 2),
+            method("C", "none", 9),
+            taking(requiring(method("C", "none", 11), 1), 1),
+            method("C", "by_type", 13),
+            method("C", "by_count", 15),
+            method("C", "by_none", 17),
+            taking(requiring(method("C", "pick", 19), 1), 1),
+            method("C", "pick", 21),
+            method("C", "by_pick", 23),
+            requiring(taking(method("C", "several", 25), 1), 1),
+            taking(method("C", "several", 27), 1),
+            taking(method("C", "several", 29), 1),
+            method("C", "by_several", 31),
+            requiring(taking(method("D", "g", 33), 2), 2),
+        ],
+    );
+    extraction.calls = vec![
+        passing(call(6, "f", 13), 1),
+        passing(call(7, "g", 15), 2),
+        passing(call(8, "none", 17), 0),
+        passing(call(11, "pick", 23), 0),
+        passing(call(15, "several", 31), 0),
+    ];
+    let mut overloads = Conventions::default();
+    overloads.twins = Twins::Overloads;
+
+    let overloaded = graph_of(overloads, std::slice::from_ref(&extraction));
+    let first = graph_of(Conventions::default(), &[extraction]);
+
+    assert_eq!(callees(&overloaded, "C.by_type"), ["C.cs:1"]);
+    assert_eq!(confidences(&overloaded, "C.by_type"), [INCLUDE]);
+    assert_eq!(callees(&overloaded, "C.by_count"), ["C.cs:7"]);
+    assert_eq!(confidences(&overloaded, "C.by_count"), [SAME_FILE]);
+    assert_eq!(callees(&overloaded, "C.by_none"), ["C.cs:9"]);
+    assert_eq!(confidences(&overloaded, "C.by_none"), [SAME_FILE]);
+    assert_eq!(callees(&overloaded, "C.by_pick"), ["C.cs:21"]);
+    assert_eq!(confidences(&overloaded, "C.by_pick"), [SAME_FILE]);
+    assert_eq!(callees(&first, "C.by_pick"), ["C.cs:19"]);
+    assert_eq!(callees(&overloaded, "C.by_several"), ["C.cs:27"]);
+    assert_eq!(confidences(&overloaded, "C.by_several"), [INCLUDE]);
+    assert_eq!(confidences(&first, "C.by_type"), [SAME_FILE]);
 }
 
 fn unresolved(graph: &Graph, name: &str) -> usize {

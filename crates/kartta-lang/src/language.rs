@@ -611,6 +611,11 @@ pub enum Twins {
     /// The first of them, as an overload or a namesake copy is one definition among others.
     #[default]
     First,
+    /// The first of them that takes the call's count of arguments, at the tier of a call bound through an include at
+    /// most where another of them in its file takes it too: such overloads differ in their parameters' types, which
+    /// pick the one a call runs, as C# and Java pick one, and a call records no argument's type. A language that sets
+    /// it counts the arguments of every call, so a count of `0` passes none.
+    Overloads,
     /// Every one of them, as each branch of a Rust `cfg` defines a name the others define too and some build compiles
     /// each: those in the bound one's file, and, where the caller's file reaches it through a file it includes, those
     /// in every file it includes; of members, the exported ones, and in one file those of a type it defines twice.
