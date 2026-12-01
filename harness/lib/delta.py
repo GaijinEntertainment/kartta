@@ -1,0 +1,191 @@
+#!/usr/bin/env -S python3 -I
+"""Compare two dumps of `edges` or `sites`: pairs added, removed, and moved between confidences; sample each kind.
+
+usage: harness edges delta <base.tsv> <head.tsv> [--sample N] [--show added|removed|moved] [--tier T] [--root TREE] [--brief]
+                [--by-target N] [--by-caller N] [--caller-path REGEX] [--caller-skip REGEX] [--callee-path REGEX]
+                [--target REGEX]
+                [--unbound] [--seed S]
+
+A `sites` row carries the use's access in a ninth column, and is keyed by its line and access as well, so each site
+compares on its own. A sampled removed pair lists what its line binds in head, an added one what its line bound in
+base, under any caller of that file, so a pair whose caller was renamed shows its new caller. --root prints each
+sampled pair's source line from the tree; an `includes` pair, which records no line, prints the first line of the
+including file that names the included file's name, with its number. --sample N with N past the pool prints all of it.
+--unbound narrows the removed pool, for --by-target and --sample, to the pairs whose line binds nothing in head.
+"""
+
+import argparse
+import random
+import re
+from collections import Counter
+
+
+def load(path):
+    edges = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 8:
+                key = tuple(parts[:6])
+            elif len(parts) == 9:
+                key = (*parts[:6], parts[7], parts[8])
+            else:
+                continue
+            edges[key] = (int(parts[6]), int(parts[7]))
+    return edges
+
+
+def fmt(key, confidence, line):
+    caller_file, caller, _, callee_file, callee, callee_line = key[:6]
+    access = f" {key[7]}" if len(key) == 8 else ""
+    return f"{confidence:>3} {caller_file}:{line} {caller} ->{access} {callee} @ {callee_file}:{callee_line}"
+
+
+def by_site(edges):
+    """Each call line's pairs, by the caller's file and the line, so a pair whose caller was renamed still shows."""
+    sites = {}
+    for key, (confidence, line) in edges.items():
+        sites.setdefault((key[0], line), []).append(fmt(key, confidence, line))
+    return sites
+
+
+def targets(there):
+    """What a site binds on the other side, five at most: a minified bundle's one line binds thousands."""
+    if not there:
+        return "nothing at that line"
+    return " | ".join(there[:5]) + (f" | ({len(there) - 5} more)" if len(there) > 5 else "")
+
+
+def source_line(root, path, line):
+    try:
+        with open(f"{root}/{path}", encoding="utf-8", errors="replace") as handle:
+            for number, text in enumerate(handle, 1):
+                if number == line:
+                    return text.strip()[:160]
+    except OSError:
+        pass
+    return "?"
+
+
+INCLUDE_WORD = re.compile(r"\b(include|require|import|use)")
+
+
+def pair_line(root, key, line):
+    """The source line a sampled pair names. An `includes` pair records no line (the engine keeps none), so it is the
+    first line of the including file that names the included file's name, a line with an include word first, as
+    `<number>: <text>`."""
+    if key[1] != "includes":
+        return source_line(root, key[0], line)
+    name, named = key[3].rsplit("/", 1)[-1], None
+    try:
+        with open(f"{root}/{key[0]}", encoding="utf-8", errors="replace") as handle:
+            for number, text in enumerate(handle, 1):
+                if name in text:
+                    found = f"{number}: {text.strip()[:160]}"
+                    if INCLUDE_WORD.search(text):
+                        return found
+                    named = named or found
+    except OSError:
+        pass
+    return named or "?"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("base")
+    parser.add_argument("head")
+    parser.add_argument("--sample", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=203)
+    parser.add_argument("--show", default="added", choices=["added", "removed", "moved"])
+    parser.add_argument("--tier", type=int)
+    parser.add_argument("--root", help="the dumped tree, to print each sampled pair's source line")
+    parser.add_argument("--brief", action="store_true", help="print each sampled pair alone, not the other side's")
+    parser.add_argument("--by-target", type=int, metavar="N", default=0,
+                        help="tally the --show pool by target file and by target, the N largest of each")
+    parser.add_argument("--by-caller", type=int, metavar="N", default=0,
+                        help="tally the --show pool by caller file and by caller, the N largest of each")
+    parser.add_argument("--caller-path", metavar="REGEX", help="keep only the pairs whose caller's file matches")
+    parser.add_argument("--caller-skip", metavar="REGEX", help="drop the pairs whose caller's file matches")
+    parser.add_argument("--callee-path", metavar="REGEX", help="keep only the pairs whose target's file matches")
+    parser.add_argument("--target", metavar="REGEX", help="keep only the pairs whose target's qualified name matches")
+    parser.add_argument("--unbound", action="store_true",
+                        help="with --show removed, keep only the pairs whose line binds nothing in head")
+    args = parser.parse_args()
+
+    base, head = load(args.base), load(args.head)
+    unfiltered = head
+    for flag, column in ((args.caller_path, 0), (args.callee_path, 3), (args.target, 4)):
+        if flag:
+            pattern = re.compile(flag)
+            base = {key: value for key, value in base.items() if pattern.search(key[column])}
+            head = {key: value for key, value in head.items() if pattern.search(key[column])}
+    if args.caller_skip:
+        pattern = re.compile(args.caller_skip)
+        base = {key: value for key, value in base.items() if not pattern.search(key[0])}
+        head = {key: value for key, value in head.items() if not pattern.search(key[0])}
+    added = [key for key in head if key not in base]
+    removed = [key for key in base if key not in head]
+    moved = [key for key in head if key in base and head[key][0] != base[key][0]]
+    print(f"base={len(base)} head={len(head)} added={len(added)} removed={len(removed)} moved={len(moved)}")
+    print("added by tier", sorted(Counter(head[key][0] for key in added).items(), reverse=True))
+    print("removed by tier", sorted(Counter(base[key][0] for key in removed).items(), reverse=True))
+    print(
+        "moved",
+        sorted(Counter((base[key][0], head[key][0]) for key in moved).items(), key=lambda item: -item[1])[:12],
+    )
+    # a removed pair whose caller gained a pair at the same line is a rebinding, not a loss
+    head_sites = {(key[0], key[1], key[2], head[key][1]) for key in added}
+    rebound = sum(1 for key in removed if (key[0], key[1], key[2], base[key][1]) in head_sites)
+    print(f"removed pairs whose line now binds another target: {rebound}")
+    # a removed pair whose line binds the same target under another caller name is the same call, renamed
+    head_targets = {(key[0], head[key][1], *key[3:]) for key in added}
+    renamed = sum(1 for key in removed if (key[0], base[key][1], *key[3:]) in head_targets)
+    print(f"removed pairs whose line binds the same target under another caller: {renamed}")
+
+    if args.unbound:
+        if args.show != "removed":
+            parser.error("--unbound narrows the removed pairs; pass --show removed")
+        bound = {(key[0], line) for key, (_, line) in unfiltered.items()}
+        removed = [key for key in removed if (key[0], base[key][1]) not in bound]
+        print(f"removed pairs whose line binds nothing in head: {len(removed)}")
+
+    if args.by_target or args.by_caller:
+        pool = {"added": added, "removed": removed, "moved": moved}[args.show]
+        if args.tier is not None:
+            source = base if args.show == "removed" else head
+            pool = [key for key in pool if source[key][0] == args.tier]
+        tallies = (
+            (args.by_caller, "caller file", lambda key: key[0]),
+            (args.by_caller, "caller", lambda key: f"{key[1]} @ {key[0]}"),
+            (args.by_target, "target file", lambda key: key[3]),
+            (args.by_target, "target", lambda key: f"{key[4]} @ {key[3]}"),
+        )
+        for largest, label, part in tallies:
+            if largest:
+                print(f"{args.show} by {label}:")
+                for name, count in Counter(part(key) for key in pool).most_common(largest):
+                    print(f"  {count:>6} {name}")
+
+    if args.sample:
+        pool = {"added": added, "removed": removed, "moved": moved}[args.show]
+        source = base if args.show == "removed" else head
+        if args.tier is not None:
+            pool = [key for key in pool if source[key][0] == args.tier]
+        other = {"added": by_site(base), "removed": by_site(head)}.get(args.show)
+        picked = random.Random(args.seed).sample(sorted(pool), min(args.sample, len(pool)))
+        for key in picked:
+            confidence, line = source[key]
+            extra = ""
+            if args.show == "moved":
+                extra = f"  (was {base[key][0]})"
+            elif not args.brief:
+                there = other.get((key[0], line), [])
+                label = "now" if args.show == "removed" else "was"
+                extra = f"  {label}: {targets(there)}"
+            print(fmt(key, confidence, line) + extra)
+            if args.root:
+                print(f"      | {pair_line(args.root, key, line)}")
+
+
+if __name__ == "__main__":
+    main()

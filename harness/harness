@@ -21,12 +21,49 @@ sys.dont_write_bytecode = True
 
 import harnesscfg  # noqa: E402
 
+BASE = ("kartta.checkout", "paths.cache")
+
 # group: (summary, {action: (implementation, leading arguments, config keys, summary)})
 GROUPS = {
     "config": ("read and check the configuration", {
         "check": ("harnesscfg.py", ["check"], (), "parse the configuration and list its trees"),
         "get": ("harnesscfg.py", ["get"], (), "print one value by its dotted key"),
         "tree": ("harnesscfg.py", ["tree"], (), "print a configured tree's path"),
+    }),
+    "dump": ("graph and extraction dumps per revision and tree, and the measuring bins", {
+        "one": ("dumpcache.py", [], BASE, "a cached dump of one revision or checkout on one tree; --print-bin builds a bin"),
+        "many": ("dumps.sh", [], BASE, "one dump per side and tree"),
+        "recount": ("recount.sh", [], BASE, "dumps of two sides fed to edges delta, per tree"),
+        "families": ("families.py", [], BASE, "every language family SAME or DIFF between two revisions"),
+    }),
+    "edges": ("compare two edges, sites or implementors dumps and sample what moved", {
+        "delta": ("delta.py", [], (), "pairs added, removed and moved, sampled with source lines"),
+        "pooled": ("pooled.py", [], (), "one seeded sample pooled over several trees"),
+        "between": ("between.py", [], (), "the pairs of one dump between two parts of a tree"),
+        "selfpairs": ("selfpairs.py", [], (), "self pairs per confidence, sampled"),
+        "rehomed": ("rehomed.py", [], (), "a delta split by what moved at each call site"),
+        "edgenorm": ("edgenorm.py", [], (), "a delta keyed on caller, site line and callee"),
+        "bare": ("bare.py", [], (), "a delta with owners stripped"),
+        "readpool": ("readpool.py", [], (), "read sampled pairs on minified lines"),
+        "interact": ("interact.py", [], (), "what a unit moves on one base and not on another"),
+        "lost": ("lost.py", [], (), "removed pairs a change leaves unbound"),
+        "addedshape": ("addedshape.py", [], (), "what added pairs reach, by shape"),
+        "acrosstrees": ("acrosstrees.py", [], (), "directory pairs an added pair crosses"),
+        "onlyin": ("onlyin.py", [], (), "rows of one dump absent from another"),
+        "passed": ("passed.py", [], (), "per sampled pair, the target's line and the lines that write its name"),
+        "declsite": ("declsite.py", [], (), "the nearest line above a site that writes the callee's name"),
+        "unbound": ("unbounddiff.py", [], (), "diff two unbound-call lists against the source"),
+    }),
+    "symbols": ("compare extractions: symbols, fields, uses", {
+        "extracts": ("extracts.py", [], (), "changed extractions per language and field"),
+        "usediff": ("usediff.py", [], (), "raw use records per side"),
+        "symfield": ("symfield.py", [], (), "symbols whose one field moved in place"),
+        "sigdiff": ("sigdiff.py", [], (), "moved signatures"),
+        "symdiff": ("symdiff.py", [], (), "symbols added, removed and renamed"),
+        "orphans": ("orphans.py", [], (), "removed symbols the head no longer holds"),
+        "collisions": ("collisions.py", [], (), "names held as both a Bash variable and a command"),
+        "locals": ("localcount.sh", [], BASE, "body-local symbols by language and kind"),
+        "structshape": ("structshape.py", [], (), "body-local Rust structs by shape"),
     }),
 }
 
