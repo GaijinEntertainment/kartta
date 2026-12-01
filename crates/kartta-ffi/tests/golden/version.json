@@ -18,7 +18,8 @@
         "ruby",
         "lua",
         "puppet",
-        "dshl"
+        "dshl",
+        "objc"
       ],
       "methods": [
         "analyze_change",

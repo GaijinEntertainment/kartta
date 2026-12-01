@@ -1,9 +1,10 @@
 //! Every language kartta ships, as one set to build an engine with, or a selection of them by name.
 //!
 //! kartta's engine names no language of its own: `kartta::Engine::build` takes the languages to build with, each a
-//! value implementing [`Language`], and kartta's own sixteen live in fourteen language crates, `kartta-lang-jsts`
-//! holding three. [`all`] gives every one of them in the order the engine should be handed them, and [`select`] gives
-//! the ones a list names, for a consumer that takes the list from its own caller, so neither has to name those crates.
+//! value implementing [`Language`], and kartta's own seventeen live in fourteen language crates, `kartta-lang-jsts`
+//! holding three and `kartta-lang-cpp` two. [`all`] gives every one of them in the order the engine should be handed
+//! them, and [`select`] gives the ones a list names, for a consumer that takes the list from its own caller, so neither
+//! has to name those crates.
 //!
 //! The languages are the ones [`NAMES`] lists, each under the [name](Language::name) it reports:
 //!
@@ -25,6 +26,7 @@
 //! | `lua`        | `kartta-lang-lua`     | `.lua`                                                                   |
 //! | `puppet`     | `kartta-lang-puppet`  | `.pp`                                                                    |
 //! | `dshl`       | `kartta-lang-dshl`    | `.dshl`                                                                  |
+//! | `objc`       | `kartta-lang-cpp`     | `.m`, `.mm`                                                              |
 //!
 //! Each claims its files by extension, in any case, and no two claim the same file. The engine hands a file to the
 //! first language that claims it, so the order decides only the order the engine lists the graphs and counts of the
@@ -57,7 +59,7 @@ use std::fmt;
 use kartta_lang::Language;
 use kartta_lang_bash::Bash;
 use kartta_lang_blk::Blk;
-use kartta_lang_cpp::Cpp;
+use kartta_lang_cpp::{Cpp, ObjC};
 use kartta_lang_daslang::Daslang;
 use kartta_lang_dshl::Dshl;
 use kartta_lang_go::Go;
@@ -72,7 +74,7 @@ use kartta_lang_rust::Rust;
 
 type Make = fn() -> Box<dyn Language>;
 
-const LANGUAGES: [(&str, Make); 16] = [
+const LANGUAGES: [(&str, Make); 17] = [
     ("go", || Box::new(Go::new())),
     ("cpp", || Box::new(Cpp::new())),
     ("typescript", || Box::new(TypeScript::new())),
@@ -89,6 +91,7 @@ const LANGUAGES: [(&str, Make); 16] = [
     ("lua", || Box::new(Lua::new())),
     ("puppet", || Box::new(Puppet::new())),
     ("dshl", || Box::new(Dshl::new())),
+    ("objc", || Box::new(ObjC::new())),
 ];
 
 /// The name of every language kartta ships, in the order [`all`] gives them: the names [`select`] takes.

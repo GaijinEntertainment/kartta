@@ -18,6 +18,7 @@ workspace = true
 kartta-lang = { workspace = true, features = ["tree-sitter"] }
 tree-sitter = "0.27.2"
 tree-sitter-cpp = "0.23.4"
+tree-sitter-objc = "3.0.2"
 
 [build-dependencies]
 kartta-lang.workspace = true
