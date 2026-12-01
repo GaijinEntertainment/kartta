@@ -1,0 +1,8 @@
+# arm64 Debian with Box64 and x86-64 Wine, to run Go's windows/amd64 binaries: Wine under Rosetta dies on them with
+# "invalid gdt selector index 5" (#345). Build: docker build --platform linux/arm64 -t kartta-win-box64:1 -f Dockerfile.box64 .
+FROM debian:trixie-slim
+RUN dpkg --add-architecture amd64 && apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl gcc g++ cmake make python3 git wine64:amd64 wine:amd64 libc6:amd64
+RUN curl -fsSL https://github.com/ptitSeb/box64/archive/refs/tags/v0.4.4.tar.gz | tar -xzC /opt \
+    && cd /opt/box64-0.4.4 && mkdir build && cd build \
+    && cmake .. -DARM_DYNAREC=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo && make -j2 && make install

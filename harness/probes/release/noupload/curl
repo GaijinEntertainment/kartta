@@ -1,0 +1,11 @@
+#!/bin/sh
+# Usage: STUB_HELD=<package> PATH=<this dir>:$PATH <script>. Answers 200 for a URL under /<package>/, and hands every
+# other call to /usr/bin/curl.
+for arg in "$@"; do last=$arg; done
+case $last in
+  */"$STUB_HELD"/*)
+    printf 200
+    exit 0
+    ;;
+esac
+exec /usr/bin/curl "$@"
