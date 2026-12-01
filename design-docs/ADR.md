@@ -292,6 +292,7 @@ lost, and what would reopen it.
 - [3.213 Resolve a TypeScript or JavaScript specifier through the nearest config's `paths` and `baseUrl`](/design-docs/adr/3.213-jsts-configured-paths.md)
 - [3.216 Extract Kotlin into the jvm family beside Java](/design-docs/adr/3.216-kotlin-extraction.md)
 - [3.217 Read HLSL through a C++ copy into the dshl family](/design-docs/adr/3.217-hlsl-extraction.md)
+- [3.218 Extract C# in a family of its own, its namespaces read from directories](/design-docs/adr/3.218-csharp-extraction.md)
 - [3.222 Read a C++ macro-headed body that holds only such bodies as a namespace](/design-docs/adr/3.222-cpp-macro-body-scopes.md)
 - [3.224 Keep the call that heads a C++ macro-headed body through a second parse](/design-docs/adr/3.224-cpp-spilled-macro-heads.md)
 - [3.226 Read a C++ keyword that a C file names as a name](/design-docs/adr/3.226-cpp-keywords-named-in-c.md)
