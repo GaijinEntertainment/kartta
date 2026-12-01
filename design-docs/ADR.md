@@ -200,6 +200,7 @@ lost, and what would reopen it.
 - [3.225 Follow a C++ call or use on a field of a value through each field's declared class](/design-docs/adr/3.225-cpp-field-chains.md)
 - [3.227 Reach through a parent only the overrides a call's receiver class can run](/design-docs/adr/3.227-receiver-class-dispatch.md)
 - [3.228 Bind a Rust library method's call on an untyped value only as a guess](/design-docs/adr/3.228-rust-library-method-calls.md)
+- [3.231 Bind a call below certain where several overloads of its callee take its argument count](/design-docs/adr/3.231-overload-ties.md)
 
 ## crates/kartta-lang
 
