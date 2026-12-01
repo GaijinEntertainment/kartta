@@ -41,6 +41,26 @@ pub(crate) fn extract(source: &[u8]) -> RawExtraction {
     raw
 }
 
+/// Whether a line of `source` opens an Objective-C class interface or protocol, `@interface` or `@protocol` after
+/// nothing but blanks, which no C or C++ file writes.
+pub(crate) fn declares_a_class(source: &[u8]) -> bool {
+    memchr::memchr_iter(b'@', source).any(|at| {
+        let opens_its_line = source[..at]
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte != b'\n')
+            .all(|&byte| byte == b' ' || byte == b'\t');
+        let keyword = &source[at + 1..];
+        opens_its_line
+            && [&b"interface"[..], b"protocol"].iter().any(|word| {
+                keyword.starts_with(word)
+                    && keyword
+                        .get(word.len())
+                        .is_none_or(|&byte| !is_name_byte(char::from(byte)))
+            })
+    })
+}
+
 /// Where a member the walk meets is declared, which decides how the copy writes it.
 enum Members {
     /// Outside every class: a member there is a misreading, and the copy blanks it.
@@ -99,16 +119,9 @@ impl<'s> Copy<'s> {
     }
 
     /// Drops the source up to `end`, keeping its line breaks so every later line stays where it stands.
-    #[expect(
-        clippy::naive_bytecount,
-        reason = "only the Objective-C constructs of an .m or an .mm file are dropped, too few to take a dependency for"
-    )]
     fn skip_to(&mut self, end: usize) {
         if end > self.at {
-            let breaks = self.source[self.at..end]
-                .iter()
-                .filter(|&&byte| byte == b'\n')
-                .count();
+            let breaks = memchr::memchr_iter(b'\n', &self.source[self.at..end]).count();
             self.out.extend(std::iter::repeat_n(b'\n', breaks));
             self.at = end;
         }
@@ -1340,6 +1353,19 @@ void draw(Widget *widget) {
                 ("foo_0_".to_owned(), 6, SymbolKind::Function),
             ]
         );
+    }
+
+    #[test]
+    fn a_file_that_opens_a_class_interface_or_a_protocol_on_a_line_declares_objective_c() {
+        assert!(declares_a_class(
+            b"#import <Foundation/Foundation.h>\n@interface Widget : NSObject\n@end\n"
+        ));
+        assert!(declares_a_class(b"\t @protocol Drawing\n@end\n"));
+        assert!(!declares_a_class(
+            b"/**\n * @interface Widget\n */\nint draw(void);\n"
+        ));
+        assert!(!declares_a_class(b"int draw(void); // @protocol\n"));
+        assert!(!declares_a_class(b"@interfaces\nint draw(void);\n"));
     }
 
     #[test]
