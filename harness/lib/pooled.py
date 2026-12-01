@@ -1,0 +1,124 @@
+#!/usr/bin/env -S python3 -I
+"""One random sample drawn over the added, removed or moved pairs of several trees at once, so a precision figure
+covers each tree in proportion to the pairs it moves.
+
+usage: harness edges pooled <base.tsv>=<head.tsv>[@<root>]... [--show added|removed|moved] [--sample N=30] [--seed S] [--tier T]
+           [--from-tier T] [--target REGEX] [--exclude-path REGEX]... [--source REGEX] [--owners N] [--out FILE]
+       dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side)\t' | pooled.py --from - ...
+
+Each argument pairs two `edges` or `sites` dumps of one tree, with the tree's root after `@` to print each sampled
+pair's source line. Prints the pool of each tree and of all of them, then N pairs drawn from the union, each tagged
+with its tree and, as delta.py prints it, what its line binds on the other side. --from reads the pairs from the lines
+of a dumps.sh run, a file or `-`, the first side named being the base. --target keeps the pairs whose target's qualified
+name matches (on an `includes` dump, the included file's path), for a pool one target dominates; --tier keeps the pairs
+at a head confidence and --from-tier those at a base confidence, as the pairs a demotion moved from one tier;
+--exclude-path, repeatable, drops the pairs whose caller's file matches any of its patterns; --source keeps those
+whose source line matches, for a rare shape, which needs each tree's root. --owners N prints the pool's N most-bound
+target owners. --sample 0 prints the counts alone.
+"""
+
+import argparse
+import collections
+import random
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from delta import by_site, fmt, load, pair_line, targets  # noqa: E402 -- a sibling script, imported by path
+
+
+def listed_pairs(listing):
+    """The `<base>=<head>@<root>` pairs of a dumps.sh listing, whose lines are tab-separated `<side> <tree> <dump>`."""
+    sides, trees = [], {}
+    with (sys.stdin if listing == "-" else open(listing, encoding="utf-8")) as lines:
+        for line in lines:
+            words = line.rstrip("\n").split("\t")
+            if len(words) != 3:
+                continue
+            side, tree, dump = words
+            if side not in sides:
+                sides.append(side)
+            trees.setdefault(tree, {})[side] = dump
+    return [f"{dumps[sides[0]]}={dumps[sides[1]]}@{tree}" for tree, dumps in trees.items()]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("pairs", nargs="*", metavar="BASE=HEAD[@ROOT]")
+    parser.add_argument("--from", dest="listing", metavar="FILE", help="the lines of a dumps.sh run, or - for stdin")
+    parser.add_argument("--show", default="added", choices=["added", "removed", "moved"])
+    parser.add_argument("--sample", type=int, default=30)
+    parser.add_argument("--seed", type=int, default=203)
+    parser.add_argument("--tier", type=int, help="keep only the pairs at this confidence on the sampled side")
+    parser.add_argument("--from-tier", type=int, metavar="T",
+                        help="keep only the pairs the base holds at this confidence")
+    parser.add_argument("--target", metavar="REGEX",
+                        help="keep only the pairs whose target's qualified name, or included path, matches")
+    parser.add_argument("--exclude-path", action="append", default=[], metavar="REGEX",
+                        help="drop the pairs whose caller's file matches; repeatable")
+    parser.add_argument("--source", metavar="REGEX", help="keep only the pairs whose source line matches")
+    parser.add_argument("--owners", type=int, default=0, metavar="N", help="print the N most-bound target owners")
+    parser.add_argument("--out", metavar="FILE", help="also write the sampled pairs to FILE, to classify and keep")
+    args = parser.parse_args()
+    target = re.compile(args.target) if args.target else None
+    written = re.compile(args.source) if args.source else None
+    excluded = [re.compile(pattern) for pattern in args.exclude_path]
+    pairs = args.pairs + (listed_pairs(args.listing) if args.listing else [])
+    if not pairs:
+        parser.error("no pairs: pass BASE=HEAD arguments or --from")
+
+    pool = []
+    for pair in pairs:
+        dumps, _, root = pair.partition("@")
+        base_path, separator, head_path = dumps.partition("=")
+        if not separator:
+            parser.error(f"not a BASE=HEAD pair: {pair}")
+        base, head = load(base_path), load(head_path)
+        if args.show == "added":
+            keys = [key for key in head if key not in base]
+        elif args.show == "removed":
+            keys = [key for key in base if key not in head]
+        else:
+            keys = [key for key in head if key in base and head[key][0] != base[key][0]]
+        source = base if args.show == "removed" else head
+        if args.tier is not None:
+            keys = [key for key in keys if source[key][0] == args.tier]
+        if args.from_tier is not None:
+            keys = [key for key in keys if key in base and base[key][0] == args.from_tier]
+        if target:
+            keys = [key for key in keys if target.search(key[3] if key[1] == "includes" else key[4])]
+        if excluded:
+            keys = [key for key in keys if not any(pattern.search(key[0]) for pattern in excluded)]
+        if written:
+            if not root:
+                parser.error(f"--source needs a root: {pair}")
+            keys = [key for key in keys if written.search(pair_line(root, key, source[key][1]) or "")]
+        other = {"added": lambda: by_site(base), "removed": lambda: by_site(head)}.get(args.show, dict)()
+        tree = Path(root).name if root else Path(head_path).stem
+        print(f"{tree}: {args.show}={len(keys)}")
+        pool.extend((tree, key, source, base, other, root) for key in sorted(keys))
+    print(f"all: {args.show}={len(pool)}")
+    owners = collections.Counter(re.sub(r"(::|\.|#)[^.:#]*$", "", entry[1][4]) for entry in pool)
+    for owner, count in owners.most_common(args.owners):
+        print(f"{count:>7} {owner}")
+
+    sampled = []
+    for tree, key, source, base, other, root in random.Random(args.seed).sample(pool, min(args.sample, len(pool))):
+        confidence, line = source[key]
+        if args.show == "moved":
+            extra = f"  (was {base[key][0]})"
+        else:
+            there = other.get((key[0], line), [])
+            label = "now" if args.show == "removed" else "was"
+            extra = f"  {label}: {targets(there)}"
+        sampled.append(f"[{tree}] {fmt(key, confidence, line)}{extra}")
+        if root:
+            sampled.append(f"      | {pair_line(root, key, line)}")
+    print("\n".join(sampled))
+    if args.out:
+        Path(args.out).write_text("\n".join(sampled) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
