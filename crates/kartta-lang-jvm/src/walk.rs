@@ -4,14 +4,15 @@ use kartta_lang::tree::{
     child_nodes, line, named_child_nodes, preorder, signature, text, uncommented,
 };
 use kartta_lang::{
-    Banner, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags, SymbolId,
-    SymbolKind,
+    Banner, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
 use tree_sitter::{Node, Tree};
 
+use crate::walk::deferred::Pending;
 use crate::walk::names::Names;
 
 mod body;
+pub(crate) mod deferred;
 pub(crate) mod names;
 
 /// `import a.b.C;`, its specifier the type's name.
@@ -60,33 +61,9 @@ struct OpenType {
     members_public: bool,
 }
 
-/// What the expression a call or a field access is written on spells of its type, before the walk has seen the
-/// whole file.
-enum Spelled {
-    This,
-    Super,
-    /// A type, as written.
-    Type(String),
-    /// A field of the site's type or of a type around it, by its name.
-    Field(String),
-    /// A field of the site's type's base, by its name, written on `super`.
-    SuperField(String),
-    /// A simple name in upper case no local declares: a field of the site's type or of a type around it where one
-    /// declares it, else a type.
-    Named(String),
-    /// A constant the type written first declares, by its name.
-    Constant(String, String),
-    /// A value of a type the walk cannot name.
-    Value,
-}
-
 /// A local whose scope is open: the byte its scope ends at, its name, and what the name was bound to before, which
 /// the walk restores as it leaves the scope.
 type Scope = (usize, String, Option<Option<String>>);
-
-/// A call or a use whose receiver waits for the whole file: its index among the calls, or among the uses where the
-/// flag is set, the symbols of the types around its site, innermost first, and what it is written on.
-type Pending = (usize, bool, Vec<SymbolId>, Spelled);
 
 struct Walk<'s> {
     source: &'s [u8],
@@ -187,106 +164,8 @@ impl Walk<'_> {
         self.scopes.clear();
     }
 
-    /// The extraction, each receiver the walk held back read now that every type and field of the file is known.
-    /// The type the type `owner` declares its field `name` as, as written.
-    fn declared_field(&self, SymbolId(owner): SymbolId, name: &str) -> Option<&str> {
-        self.names
-            .declared_field(&self.raw.symbols[owner as usize].qualified_name, name)
-    }
-
-    /// The class, from the root, of the field `name` as the innermost of `owners` that declares one declares it.
-    fn field_class(
-        &self,
-        owners: &[SymbolId],
-        name: &str,
-        package: Option<&str>,
-    ) -> Option<String> {
-        owners.iter().find_map(|&owner| {
-            let written = self.declared_field(owner, name)?;
-            let scope = &self.raw.symbols[owner.0 as usize].qualified_name;
-            Some(self.names.receiver_in(written, package, scope))
-        })
-    }
-
-    /// The class, from the root, of the constant `name` as the type `owner` names where it is written in `scope`
-    /// declares it, where the file declares that type.
-    fn constant_class(&self, owner: &str, name: &str, scope: &str) -> Option<String> {
-        let package = self.raw.package.as_deref();
-        let owner = self.names.receiver_in(owner, package, scope);
-        let owner = owner.strip_prefix('.')?;
-        let written = self.names.declared_field(owner, name)?;
-        Some(self.names.receiver_in(written, package, owner))
-    }
-
-    fn finish(mut self) -> RawExtraction {
-        let package = self.raw.package.as_deref();
-        for (SymbolId(at), written) in std::mem::take(&mut self.parents) {
-            let child = &self.raw.symbols[at as usize].qualified_name;
-            let parents = written
-                .iter()
-                .map(|written| self.names.parent(written, package, child))
-                .collect();
-            self.raw.symbols[at as usize].parents = parents;
-        }
-        for symbol in &mut self.raw.symbols {
-            if symbol.kind != SymbolKind::Field {
-                continue;
-            }
-            let Some((owner, name)) = symbol.qualified_name.rsplit_once('.') else {
-                continue;
-            };
-            let class = self
-                .names
-                .declared_field(owner, name)
-                .map(|written| self.names.receiver_in(written, package, owner))
-                .filter(|class| class.starts_with('.'));
-            if let Some(class) = class {
-                symbol.value_types = vec![class];
-            }
-        }
-        for (at, is_use, owners, spelled) in std::mem::take(&mut self.pending) {
-            let SymbolId(site) = if is_use {
-                self.raw.uses[at].site_of
-            } else {
-                self.raw.calls[at].site_of
-            };
-            let scope = self
-                .raw
-                .symbols
-                .get(site as usize)
-                .map_or("", |site| site.qualified_name.as_str());
-            let receiver = match spelled {
-                Spelled::Type(written) => Some(self.names.receiver_in(&written, package, scope)),
-                Spelled::Field(name) => self
-                    .field_class(&owners, &name, package)
-                    .or_else(|| (!is_use).then(|| format!("->{name}"))),
-                // constraint: a constant no type around the site declares is one it inherits, as a lower case field is
-                Spelled::Named(name) => match self.field_class(&owners, &name, package) {
-                    Some(class) => Some(class),
-                    None if body::names_a_constant(&name) => (!is_use).then(|| format!("->{name}")),
-                    None => Some(self.names.receiver_in(&name, package, scope)),
-                },
-                // constraint: `super.f` is the field `f` of the superclass, JLS 15.11.2, which the graph reaches
-                // through the fields the site's type inherits unless that type declares a field `f` that hides it
-                Spelled::SuperField(name) => {
-                    let hidden = owners
-                        .first()
-                        .is_some_and(|&owner| self.declared_field(owner, &name).is_some());
-                    (!hidden && !is_use).then(|| format!("->{name}"))
-                }
-                Spelled::Constant(owner, name) => self.constant_class(&owner, &name, scope),
-                Spelled::This | Spelled::Super | Spelled::Value => None,
-            };
-            if is_use {
-                let owner = receiver
-                    .as_deref()
-                    .and_then(|receiver| receiver.rsplit('.').next());
-                self.raw.uses[at].receiver = Receiver::Path(owner.unwrap_or_default().to_owned());
-            } else {
-                self.raw.calls[at].receiver = Some(receiver.unwrap_or_default());
-            }
-        }
-        self.raw
+    fn finish(self) -> RawExtraction {
+        deferred::finish(self.raw, &self.names, self.parents, self.pending)
     }
 
     fn import(&mut self, node: Node<'_>) {

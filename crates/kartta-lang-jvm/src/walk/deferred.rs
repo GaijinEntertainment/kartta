@@ -1,0 +1,153 @@
+use kartta_lang::{RawExtraction, Receiver, SymbolId, SymbolKind};
+
+use super::names::Names;
+
+/// What the expression a call or a field access is written on spells of its type, before the walk has seen the
+/// whole file.
+pub(crate) enum Spelled {
+    This,
+    Super,
+    /// A type, as written.
+    Type(String),
+    /// A field of the site's type or of a type around it, by its name.
+    Field(String),
+    /// A field of the site's type's base, by its name, written on `super`.
+    SuperField(String),
+    /// A simple name in upper case no local declares: a field of the site's type or of a type around it where one
+    /// declares it, else a type.
+    Named(String),
+    /// A constant the type written first declares, by its name.
+    Constant(String, String),
+    /// A value of a type the walk cannot name.
+    Value,
+}
+
+/// A call or a use whose receiver waits for the whole file: its index among the calls, or among the uses where the
+/// flag is set, the symbols of the types around its site, innermost first, and what it is written on.
+pub(crate) type Pending = (usize, bool, Vec<SymbolId>, Spelled);
+
+/// What a file declares, read once the walk has seen all of it.
+struct Declared<'w> {
+    raw: &'w RawExtraction,
+    names: &'w Names,
+}
+
+impl Declared<'_> {
+    /// The type the type `owner` declares its field `name` as, as written.
+    fn declared_field(&self, SymbolId(owner): SymbolId, name: &str) -> Option<&str> {
+        self.names
+            .declared_field(&self.raw.symbols[owner as usize].qualified_name, name)
+    }
+
+    /// The class, from the root, of the field `name` as the innermost of `owners` that declares one declares it.
+    fn field_class(&self, owners: &[SymbolId], name: &str) -> Option<String> {
+        let package = self.raw.package.as_deref();
+        owners.iter().find_map(|&owner| {
+            let written = self.declared_field(owner, name)?;
+            let scope = &self.raw.symbols[owner.0 as usize].qualified_name;
+            Some(self.names.receiver_in(written, package, scope))
+        })
+    }
+
+    /// The class, from the root, of the constant `name` as the type `owner` names where it is written in `scope`
+    /// declares it, where the file declares that type.
+    fn constant_class(&self, owner: &str, name: &str, scope: &str) -> Option<String> {
+        let package = self.raw.package.as_deref();
+        let owner = self.names.receiver_in(owner, package, scope);
+        let owner = owner.strip_prefix('.')?;
+        let written = self.names.declared_field(owner, name)?;
+        Some(self.names.receiver_in(written, package, owner))
+    }
+
+    /// The receiver, from the root, of the call or the use at `at` that `spelled` spells, with `owners` the types
+    /// around its site.
+    fn receiver(&self, (at, is_use, owners, spelled): Pending) -> Option<String> {
+        let package = self.raw.package.as_deref();
+        let SymbolId(site) = if is_use {
+            self.raw.uses[at].site_of
+        } else {
+            self.raw.calls[at].site_of
+        };
+        let scope = self
+            .raw
+            .symbols
+            .get(site as usize)
+            .map_or("", |site| site.qualified_name.as_str());
+        match spelled {
+            Spelled::Type(written) => Some(self.names.receiver_in(&written, package, scope)),
+            Spelled::Field(name) => self
+                .field_class(&owners, &name)
+                .or_else(|| (!is_use).then(|| format!("->{name}"))),
+            // constraint: a constant no type around the site declares is one it inherits, as a lower case field is
+            Spelled::Named(name) => match self.field_class(&owners, &name) {
+                Some(class) => Some(class),
+                None if names_a_constant(&name) => (!is_use).then(|| format!("->{name}")),
+                None => Some(self.names.receiver_in(&name, package, scope)),
+            },
+            // constraint: `super.f` is the field `f` of the superclass, JLS 15.11.2, which the graph reaches
+            // through the fields the site's type inherits unless that type declares a field `f` that hides it
+            Spelled::SuperField(name) => {
+                let hidden = owners
+                    .first()
+                    .is_some_and(|&owner| self.declared_field(owner, &name).is_some());
+                (!hidden && !is_use).then(|| format!("->{name}"))
+            }
+            Spelled::Constant(owner, name) => self.constant_class(&owner, &name, scope),
+            Spelled::This | Spelled::Super | Spelled::Value => None,
+        }
+    }
+}
+
+/// The extraction `raw`, each parent, field class and receiver the walk held back read now that every type and field
+/// of the file is known: `parents` the types each type declaration extends or implements, as written, and `pending`
+/// the calls and uses whose receiver waits.
+pub(crate) fn finish(
+    mut raw: RawExtraction,
+    names: &Names,
+    parents: Vec<(SymbolId, Vec<String>)>,
+    pending: Vec<Pending>,
+) -> RawExtraction {
+    let package = raw.package.as_deref();
+    for (SymbolId(at), written) in parents {
+        let child = &raw.symbols[at as usize].qualified_name;
+        let parents = written
+            .iter()
+            .map(|written| names.parent(written, package, child))
+            .collect();
+        raw.symbols[at as usize].parents = parents;
+    }
+    for symbol in &mut raw.symbols {
+        if symbol.kind != SymbolKind::Field {
+            continue;
+        }
+        let Some((owner, name)) = symbol.qualified_name.rsplit_once('.') else {
+            continue;
+        };
+        let class = names
+            .declared_field(owner, name)
+            .map(|written| names.receiver_in(written, package, owner))
+            .filter(|class| class.starts_with('.'));
+        if let Some(class) = class {
+            symbol.value_types = vec![class];
+        }
+    }
+    for pending in pending {
+        let (at, is_use) = (pending.0, pending.1);
+        let receiver = Declared { raw: &raw, names }.receiver(pending);
+        if is_use {
+            let owner = receiver
+                .as_deref()
+                .and_then(|receiver| receiver.rsplit('.').next());
+            raw.uses[at].receiver = Receiver::Path(owner.unwrap_or_default().to_owned());
+        } else {
+            raw.calls[at].receiver = Some(receiver.unwrap_or_default());
+        }
+    }
+    raw
+}
+
+// constraint: a constant's name is upper case words joined by underscores, and a type's mixes cases, by the naming
+// conventions of JLS 6.1, so a name of two or more characters with no lower case letter is taken for a constant
+pub(crate) fn names_a_constant(name: &str) -> bool {
+    name.len() > 1 && name.chars().any(char::is_uppercase) && !name.chars().any(char::is_lowercase)
+}
