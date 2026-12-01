@@ -7,7 +7,7 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree, TreeCursor};
 
-const INCLUDE_FORM: u32 = 0;
+use crate::resolve::{HLSL_INCLUDE, INCLUDE};
 
 struct Scope {
     names: Range<u32>,
@@ -238,7 +238,7 @@ impl Walker<'_> {
             let spec = text(path, self.source).trim_matches('"').to_owned();
             self.raw
                 .directives
-                .push(RawDirective::new(INCLUDE_FORM, spec, line(node)));
+                .push(RawDirective::new(INCLUDE, spec, line(node)));
         }
     }
 
@@ -249,7 +249,7 @@ impl Walker<'_> {
             if let Some(spec) = hlsl_include(row) {
                 let offset = u32::try_from(at).unwrap_or(u32::MAX);
                 self.raw.directives.push(RawDirective::new(
-                    INCLUDE_FORM,
+                    HLSL_INCLUDE,
                     spec,
                     first.saturating_add(offset),
                 ));

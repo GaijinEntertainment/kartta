@@ -30,7 +30,7 @@ does not is blanked and every byte keeps its offset: a qualifier such as `out` o
 semantic, a `register` or a `packoffset`, an attribute such as `[numthreads(8, 8, 1)]`, and the head and braces of a
 `cbuffer` or a `tbuffer`. A function, a structure and its fields, a global and a `#define` are symbols, as C++ names
 them; a `cbuffer` is a namespace symbol whose members stay globals. Every declaration outside a body is exported, since
-an include pastes its file's text in. No call, read or include of an HLSL file is recorded.
+an include pastes its file's text in. No call or read of an HLSL file is recorded.
 
 ## Resolution
 
@@ -38,7 +38,8 @@ The shader compiler looks an include up under the include paths of the build con
 and the repository does not record which configuration that is. The resolver matches a spelling against the files whose
 path ends in it, and of several takes the one that shares the most directories with the including file; two files
 equally near resolve to neither, and the include is kept as an import. A spelling that climbs, `../common.dshl`, is
-relative to the including file.
+relative to the including file. An HLSL `#include`, of an HLSL file or of an `hlsl { }` block, takes the file of its
+spelling beside the including file first, where the compiler looks first, and resolves alike where there is none.
 
 A use binds what its own file declares, else what the one file it includes directly declares, else what the one file
 those include in turn declares; a name two files of one such step declare binds neither.

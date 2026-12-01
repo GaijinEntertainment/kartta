@@ -42,17 +42,18 @@
 //!
 //! What the C++ extraction finds is a symbol, as C++'s rules name it: a function, a structure and its fields, a
 //! global, a `#define`. A `cbuffer` or a `tbuffer` is a namespace symbol of its name whose members stay globals. Every
-//! declaration outside a body is exported, `static` included, since an include pastes its file's text in. No call,
-//! read or include of an HLSL file is recorded.
+//! declaration outside a body is exported, `static` included, since an include pastes its file's text in. No call or
+//! read of an HLSL file is recorded.
 //!
 //! # Resolution
 //!
 //! The shader compiler looks an `include` up under the include paths of the build configuration that compiles the
-//! file, and an HLSL `#include` the same way. Which configuration compiles a file is the build's, not the
-//! repository's, so [`Dshl::resolver`] matches a spelling against the files whose path ends in it, and of several
-//! takes the one sharing the most directories with the including file; two equally near resolve to neither. A spelling
-//! that climbs, `../common.dshl`, is taken relative to the including file. An include that names no file of the
-//! repository is kept as an import.
+//! file. Which configuration compiles a file is the build's, not the repository's, so [`Dshl::resolver`] matches a
+//! spelling against the files whose path ends in it, and of several takes the one sharing the most directories with the
+//! including file; two equally near resolve to neither. A spelling that climbs, `../common.dshl`, is taken relative to
+//! the including file. An include that names no file of the repository is kept as an import. An HLSL `#include`, of
+//! an HLSL file or of an `hlsl { }` block, takes the file of its spelling beside the including file first, where the
+//! compiler looks first, and resolves as an `include` where there is none.
 //!
 //! A use binds what its own file declares, else what the one file it includes directly declares, else what the one
 //! file those include in turn declares, as [`ValueUses::ImportedThenReached`] says; a name two files of one such step
