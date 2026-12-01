@@ -5,7 +5,7 @@
               without cfg(test), so a missing symbol fails the test by a panic"
 )]
 
-use kartta_lang::{Language, RawExtraction, Symbol, SymbolKind};
+use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
 use kartta_lang_csharp::CSharp;
 
 const SAMPLE: &str = r#"using System;
@@ -300,4 +300,121 @@ fn csharp_claims_its_files_in_any_case_and_names_its_family() {
     assert!(!csharp.claims("src/A.csproj"));
     assert_eq!((csharp.name(), csharp.family()), ("csharp", "csharp"));
     assert!(csharp.fingerprint().starts_with(b"kartta-lang-csharp "));
+}
+
+fn resolve(source: &str, path: &str, files: &[&str]) -> Extraction {
+    let csharp = CSharp::new();
+    let repository = MemoryRepository::of_paths(files);
+    let resolver = csharp.resolver(&repository);
+    resolver.resolve(csharp.extract(source.as_bytes()), path, &repository)
+}
+
+fn includes(extraction: &Extraction) -> Vec<&str> {
+    extraction
+        .includes
+        .iter()
+        .map(|include| include.target.as_str())
+        .collect()
+}
+
+fn imports(extraction: &Extraction) -> Vec<&str> {
+    extraction
+        .imports
+        .iter()
+        .map(|import| import.module.as_str())
+        .collect()
+}
+
+const USINGS: &str = "using System;
+using Fx.Core.Models;
+using static Fx.Core.Util.Strings;
+using Mailer = Fx.Mail.Sender;
+global using Fx.Mail;
+
+namespace Fx.Web.Pages;
+
+class App {}
+";
+
+const TREE: &[&str] = &[
+    "src/Fx.Web/Pages/App.cs",
+    "src/Fx.Web/Pages/Home.cs",
+    "src/Fx.Web/Fx.Web.csproj",
+    "src/Fx.Core/Fx.Core.csproj",
+    "src/Fx.Core/Models/User.cs",
+    "src/Fx.Core/Models/Role.cs",
+    "src/Fx.Core/Models/notes.txt",
+    "src/Fx.Core/Util/Strings.cs",
+    "lib/Fx.Mail/Sender.cs",
+    "lib/Fx.Mail/Queue.cs",
+    "other/Models/User.cs",
+];
+
+#[test]
+fn a_using_of_a_namespace_includes_the_files_its_project_places_it_in() {
+    let extraction = resolve(USINGS, TREE[0], TREE);
+
+    assert_eq!(
+        includes(&extraction),
+        [
+            "src/Fx.Core/Models/User.cs",
+            "src/Fx.Core/Models/Role.cs",
+            "src/Fx.Core/Util/Strings.cs",
+        ]
+    );
+    assert_eq!(
+        imports(&extraction),
+        ["System", "Fx.Mail.Sender", "Fx.Mail"]
+    );
+}
+
+#[test]
+fn a_using_reaches_a_namespace_under_the_root_the_importing_file_s_own_namespace_leaves() {
+    let tree = [
+        "lib/Fx/Web/App.cs",
+        "lib/Fx/Mail/Sender.cs",
+        "lib/Fx/Mail/Queue.cs",
+    ];
+    let extraction = resolve(
+        "using Fx.Mail;\nusing Mailer = Fx.Mail.Sender;\nnamespace Fx.Web { class App {} }\n",
+        tree[0],
+        &tree,
+    );
+
+    assert_eq!(
+        includes(&extraction),
+        ["lib/Fx/Mail/Sender.cs", "lib/Fx/Mail/Queue.cs"]
+    );
+}
+
+#[test]
+fn a_namespace_s_segments_name_directories_or_dotted_parts_of_one() {
+    let tree = [
+        "Fx.Web/App.cs",
+        "Fx.Core/Fx.Core.csproj",
+        "Fx.Core/Data.Sql/Store.cs",
+        "Fx.Core/Data/Sql/Pool.cs",
+    ];
+    let extraction = resolve("using Fx.Core.Data.Sql;\nclass App {}\n", tree[0], &tree);
+
+    assert_eq!(
+        includes(&extraction),
+        ["Fx.Core/Data.Sql/Store.cs", "Fx.Core/Data/Sql/Pool.cs"]
+    );
+}
+
+#[test]
+fn a_file_in_a_test_project_is_test_code() {
+    let flagged = |path: &str| {
+        resolve("class A { void F() {} }\n", path, &[path]).symbols[0]
+            .flags
+            .is_test()
+    };
+
+    assert!(flagged("tests/Fx.Api/AppHost.cs"));
+    assert!(flagged("src/Fx.Api.Tests/AppHost.cs"));
+    assert!(flagged("src/Fx.Api.UnitTests/AppHost.cs"));
+    assert!(flagged("src/Fx.Api/AppHostTests.cs"));
+    assert!(!flagged("src/Fx.Api/AppHost.cs"));
+    assert!(!flagged("src/Fx.Api/Contest.cs"));
 }
