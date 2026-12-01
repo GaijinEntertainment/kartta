@@ -1,0 +1,32 @@
+[package]
+name = "explore-jsts-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "filetimes"
+path = "src/filetimes.rs"
+
+[[bin]]
+name = "langcomments"
+path = "src/langcomments.rs"
+
+[[bin]]
+name = "onefile"
+path = "src/onefile.rs"
+
+[dependencies]
+kartta-fs = { path = "../../../crates/kartta-fs" }
+kartta-lang = { path = "../../../crates/kartta-lang", features = ["tree-sitter"] }
+kartta-languages = { path = "../../../crates/kartta-languages" }
+libc = "0.2.191"
+tree-sitter = "0.27.1"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-typescript = "0.23.2"
+
+[profile.release]
+opt-level = 3
+debug = 1
+
+[workspace]

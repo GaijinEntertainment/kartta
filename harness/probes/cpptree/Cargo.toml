@@ -1,0 +1,11 @@
+[package]
+name = "cpptree"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tree-sitter = "=0.27.1"
+tree-sitter-cpp = "=0.23.4"
+
+[workspace]

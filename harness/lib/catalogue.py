@@ -1,0 +1,88 @@
+"""Example probes: what each one is, and a build of the probe crates into the cache.
+
+usage: harness probe list
+       harness probe build <name>
+
+A crate probe is copied to <cache>/probes/<name> with its paths into `../../../crates` pointed at the configured
+checkout, and built there into its own target with the checkout's toolchain pin unless the probe pins its own; the last
+line printed is the release directory. A probe of kind
+`scratch` is a source file to place in a scratch worktree of kartta, as its line says; a `script` probe runs as it is.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import harnesscfg
+
+PROBES = harnesscfg.ROOT / "probes"
+# name: (kind, what it shows and how it runs)
+CATALOGUE = {
+    "cpptree": ("crate", "tree-sitter-cpp parse tree of a file, one node per line: cpptree <file> [word,...]"),
+    "phptree": ("crate", "tree-sitter-php parse tree of a file: phptree <file>"),
+    "gotree": ("crate", "tree-sitter Go parse tree of a file: gotree <file>"),
+    "jsclassexpr": ("crate", "JS/TS class expressions of a tree, by shape: rg --files <root> | classexpr <root> "
+                    "[--list SHAPE]"),
+    "argbench": ("crate", "ns per MCP argument read, serde_json against serde_path_to_error: argbench [iterations]"),
+    "resolveheap": ("crate", "heap per resolve under a counting allocator: resolveheap <root> <language> <runs>"),
+    "filetimes": ("crate", "per-file extraction time of a real build: filetimes <root> <out.tsv> <threads> "
+                  "[languages]; onefile and langcomments beside it; gen.py and series.sh drive onefile"),
+    "wireprobe": ("crate", "builds and asks through the C ABI wire: rg --files <root> | wireprobe <root> <langs> "
+                  "<threads> <cap>; at.sh builds it against another checkout; wirepair.py and flagged.py read its "
+                  "output"),
+    "rangecensus": ("go", "go/types census of range statements of a Go tree: go run . <tree> (GOPROXY=off)"),
+    "phpfieldcensus": ("script", "PHP field census: apply census-*.sub in a scratch worktree, run census.py, join.py"),
+    "through": ("scratch", "callers a walk adds through a parent method: through.rs as crates/kartta-ffi/examples/; "
+                "runall.sh runs it per configured tree, sample.py draws rows"),
+    "filescope": ("scratch", "file-scope listings: apply census.sub, place filescope.rs in "
+                  "crates/kartta-ffi/examples/, draw.py samples"),
+    "outside": ("scratch", "find_implementations of parents outside the graph: census.sub plus outside.rs, draw.py, "
+                "alias_census.py"),
+    "refreshprobe": ("scratch", "Engine::refresh_paths behind no wire check: refreshprobe.rs in "
+                     "crates/kartta-languages/examples/"),
+    "rust": ("script", "Rust impl census and sites over a tree, and crate manifests: implcensus.py, implsites.py, "
+             "manifests.py"),
+    "python": ("script", "Python MRO check of a delta's pairs: mrocheck.py"),
+}
+
+
+def build(name):
+    kind, _ = CATALOGUE.get(name, (None, None))
+    if kind not in ("crate", "go"):
+        sys.exit(f"harness probe build: {name!r} is not a crate or Go probe; harness probe list says how to run it")
+    work = harnesscfg.cache("probes", name)
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(PROBES / name, work, ignore=shutil.ignore_patterns("target"))
+    if kind == "go":
+        subprocess.run(["go", "build", "-o", str(work / name), "."], cwd=work, check=True,
+                       env=dict(os.environ, GOPROXY="off"))
+        print(work / name)
+        return
+    if not (work / "rust-toolchain.toml").exists():
+        shutil.copy(harnesscfg.kartta() / "rust-toolchain.toml", work)
+    manifest = work / "Cargo.toml"
+    checkout = str(harnesscfg.kartta() / "crates")
+    manifest.write_text(re.sub(r'path = "\.\./\.\./\.\./crates', f'path = "{checkout}', manifest.read_text()))
+    target = work / "target"
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+    env.setdefault("CARGO_BUILD_JOBS", "4")
+    subprocess.run(["cargo", "build", "--release", "--manifest-path", str(manifest)], cwd=work, env=env, check=True)
+    print(target / "release")
+
+
+def main(argv):
+    if argv == ["list"]:
+        width = max(map(len, CATALOGUE))
+        for name, (kind, text) in CATALOGUE.items():
+            print(f"{name:<{width}}  {kind:<7}  probes/{name}: {text}")
+        return 0
+    if len(argv) == 2 and argv[0] == "build":
+        build(argv[1])
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

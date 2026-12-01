@@ -1,0 +1,62 @@
+path: crates/kartta-graph/src/implementations.rs
+--- find
+/// The types that name, as a parent, a type the graph does not hold, and how many there are.
+--- replace
+impl Graph {
+    /// Probe: every distinct parent and asserted interface the graph's files write, leading separators trimmed.
+    #[must_use]
+    pub fn census_spellings(&self) -> Vec<String> {
+        let trimmed = |written: Str| {
+            self.strings
+                .resolve(written)
+                .trim_start_matches(QUALIFIER_SEPARATORS)
+                .to_owned()
+        };
+        let mut spelled = Vec::new();
+        for file in self.files.iter().flatten() {
+            spelled.extend(file.parents.iter().map(|parent| trimmed(parent.written)));
+            spelled.extend(file.assertions.iter().map(|assertion| trimmed(assertion.interface)));
+        }
+        spelled.sort_unstable();
+        spelled.dedup();
+        spelled
+    }
+
+    /// Probe: each implementor `implementations_outside(name)` lists, with each written parent or asserted interface
+    /// that spelled it, and the file that wrote it.
+    #[must_use]
+    pub fn census_outside(&self, name: &str) -> Vec<(Definition<'_>, String, &str)> {
+        let listed = self.implementations_outside(name, usize::MAX).found;
+        let asked = name.trim_start_matches(QUALIFIER_SEPARATORS);
+        let Some(key) = self.strings.get(last_segment(asked)) else {
+            return Vec::new();
+        };
+        let outside = Outside {
+            spelled: asked,
+            namesakes: Namesakes { name: key, types: &[] },
+        };
+        let types = Types::new(self);
+        let mut rows = Vec::new();
+        for &slot in self.parenting_files(key) {
+            let path = self.strings.resolve(self.file(slot).path);
+            for parent in &self.file(slot).parents {
+                let child = self.definition_at(SymbolAt::new(slot, parent.symbol));
+                if outside.is_spelled_by(self, parent.written) && listed.contains(&child) {
+                    rows.push((child, self.strings.resolve(parent.written).to_owned(), path));
+                }
+            }
+            for assertion in &self.file(slot).assertions {
+                let Some(at) = types.asserted_name(slot, (assertion.type_name, assertion.type_file)) else {
+                    continue;
+                };
+                let child = self.definition_at(at);
+                if outside.is_spelled_by(self, assertion.interface) && listed.contains(&child) {
+                    rows.push((child, self.strings.resolve(assertion.interface).to_owned(), path));
+                }
+            }
+        }
+        rows
+    }
+}
+
+/// The types that name, as a parent, a type the graph does not hold, and how many there are.
