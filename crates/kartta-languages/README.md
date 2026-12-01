@@ -29,7 +29,7 @@ to name those crates.
 | `objc`       | `kartta-lang-cpp`     | `.m`, `.mm`                                                              |
 | `java`       | `kartta-lang-jvm`     | `.java`                                                                  |
 | `kotlin`     | `kartta-lang-jvm`     | `.kt`, `.kts`                                                            |
-| `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`                                                        |
+| `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`, `.glsl`                                               |
 | `csharp`     | `kartta-lang-csharp`  | `.cs`                                                                    |
 
 `NAMES` lists the names in this order, which is the order `all()` gives the languages in.

@@ -29,7 +29,7 @@
 //! | `objc`       | `kartta-lang-cpp`     | `.m`, `.mm`                                                              |
 //! | `java`       | `kartta-lang-jvm`     | `.java`                                                                  |
 //! | `kotlin`     | `kartta-lang-jvm`     | `.kt`, `.kts`                                                            |
-//! | `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`                                                        |
+//! | `hlsl`       | `kartta-lang-dshl`    | `.hlsl`, `.hlsli`, `.glsl`                                               |
 //! | `csharp`     | `kartta-lang-csharp`  | `.cs`                                                                    |
 //!
 //! Each claims its files by extension, in any case, and no two claim the same file. The engine hands a file to the

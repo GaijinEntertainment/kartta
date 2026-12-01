@@ -64,7 +64,7 @@ fn each_file_of_the_set_goes_to_the_one_language_that_lists_its_extension() {
         ("objc", &["m", "mm"]),
         ("java", &["java"]),
         ("kotlin", &["kt", "kts"]),
-        ("hlsl", &["hlsl", "hlsli"]),
+        ("hlsl", &["hlsl", "hlsli", "glsl"]),
         ("csharp", &["cs"]),
     ];
     let languages = all();
