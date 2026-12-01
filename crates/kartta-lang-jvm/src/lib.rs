@@ -97,7 +97,7 @@ use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, InheritedMembers,
     Language, MemberCalls, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers, Receivers,
-    Repository, Resolver, TypeArguments, ValueUses,
+    Repository, Resolver, Twins, TypeArguments, ValueUses,
 };
 
 pub use crate::kotlin::Kotlin;
@@ -127,6 +127,9 @@ const CONVENTIONS: Conventions = {
     conventions.base_receivers = &["super"];
     conventions.bare_receivers = BareReceivers::Classes(&["super", "this"]);
     conventions.value_uses = ValueUses::Imported;
+    // constraint: javac picks the most specific applicable method by its parameters' types, `Resolve.java`:1678
+    // (`mostSpecific`), and Kotlin the most specific candidate, Kotlin specification `overload-resolution.md`:389
+    conventions.twins = Twins::Overloads;
     // constraint: a class type is a subtype of another only through the supertype of that class its declarations
     // name, javac `Types.java`:1185-1192 (`asSuper`), and Kotlin subtyping is nominal, Kotlin specification
     // `type-system.md`:107

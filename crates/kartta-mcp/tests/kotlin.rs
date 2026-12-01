@@ -211,3 +211,31 @@ fn a_call_on_a_generic_type_reaches_no_class_that_gives_it_other_type_arguments(
         ]
     );
 }
+
+#[test]
+fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely() {
+    let answers = answers(
+        &[(
+            "p/K.kt",
+            concat!(
+                "package p\n\nclass K {\n",
+                "    fun g(x: Int) { }\n",
+                "    fun g(s: String) { }\n",
+                "    fun byTypeK() { g(\"s\") }\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "p.K.byTypeK"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.K.byTypeK" total="1">"#,
+            r#"<match lang="jvm" of="byTypeK" qn="p.K.byTypeK" loc="p/K.kt:6" total="1" unexpanded="1">"#,
+            r#"<ref name="g" qn="p.K.g" loc="p/K.kt:4" role="consumer" confidence="likely" hops="1" at="6"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
