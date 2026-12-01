@@ -1,9 +1,12 @@
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, text, uncommented};
-use kartta_lang::{RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind};
+use kartta_lang::{RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind};
 use tree_sitter::{Node, Tree};
 
-use crate::walk::BANNER;
 use crate::walk::names::Names;
+use crate::walk::{
+    BANNER, PACKAGE_IMPORT, PACKAGE_MEMBER_IMPORT, STATIC_IMPORT, STATIC_MEMBERS_IMPORT,
+    TYPE_IMPORT,
+};
 
 pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     let mut walk = Walk {
@@ -51,10 +54,12 @@ impl Walk<'_> {
                     .map(|name| dotted(name, self.source));
                 false
             }
-            "import" | "type_alias" => {
-                if node.kind() == "type_alias" {
-                    self.type_alias(node);
-                }
+            "import" => {
+                self.import(node);
+                false
+            }
+            "type_alias" => {
+                self.type_alias(node);
                 false
             }
             "class_declaration" | "object_declaration" => {
@@ -88,6 +93,46 @@ impl Walk<'_> {
             self.raw.symbols[at as usize].parents = parents;
         }
         self.raw
+    }
+
+    // constraint: an import names a package, a type or an object, or a member of a package or of an object, Kotlin
+    // specification packages.md:32-34, which its path does not tell apart; by the naming convention a type's name
+    // starts in upper case and a package's or a member's in lower case
+    fn import(&mut self, node: Node<'_>) {
+        let Some(name) = named_child_nodes(node)
+            .find(|part| matches!(part.kind(), "identifier" | "qualified_identifier"))
+        else {
+            return;
+        };
+        let spec = dotted(name, self.source);
+        let alias = child_nodes(node)
+            .skip_while(|part| part.kind() != "as")
+            .find(|part| part.kind() == "identifier")
+            .map(|alias| identifier(alias, self.source));
+        let (prefix, last) = spec.rsplit_once('.').unwrap_or(("", spec.as_str()));
+        let form = match (
+            child_nodes(node).any(|part| part.kind() == "*"),
+            starts_upper(last),
+        ) {
+            (true, true) => STATIC_MEMBERS_IMPORT,
+            (true, false) => PACKAGE_IMPORT,
+            (false, true) => TYPE_IMPORT,
+            (false, false) if starts_upper(prefix.rsplit('.').next().unwrap_or_default()) => {
+                STATIC_IMPORT
+            }
+            (false, false) => PACKAGE_MEMBER_IMPORT,
+        };
+        match form {
+            TYPE_IMPORT => self
+                .names
+                .import_as(alias.as_deref().unwrap_or(last), &spec),
+            PACKAGE_IMPORT => self.names.import_on_demand(),
+            STATIC_IMPORT if alias.is_none() => self.names.import_static(&spec),
+            _ => {}
+        }
+        let mut directive = RawDirective::new(form, spec, line(node.start_position().row));
+        directive.names.extend(alias);
+        self.raw.directives.push(directive);
     }
 
     // constraint: a companion object's members are reached through the name of the class that declares it, Kotlin
@@ -310,6 +355,10 @@ impl Walk<'_> {
 fn is_top_level(node: Node<'_>) -> bool {
     node.parent()
         .is_some_and(|parent| parent.kind() == "source_file")
+}
+
+fn starts_upper(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_uppercase())
 }
 
 fn type_kind(node: Node<'_>) -> SymbolKind {
