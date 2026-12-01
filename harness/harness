@@ -152,6 +152,9 @@ GROUPS = {
         "check": ("leakcheck.py", [], BASE, "lines of files or of a git range that name a private tree"),
         "lexicon": ("leakcheck.py", ["--rebuild"], BASE, "rebuild the lexicon from the private trees"),
     }),
+    "land": ("merge a pull request and clean up after it", {
+        "pr": ("land.sh", [], BASE + ("kartta.github", "kartta.worktrees"), "merge on ci-ok and a clean leak check, then clean up"),
+    }),
 }
 
 
