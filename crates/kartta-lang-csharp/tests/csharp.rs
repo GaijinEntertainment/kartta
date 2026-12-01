@@ -5,7 +5,9 @@
               without cfg(test), so a missing symbol fails the test by a panic"
 )]
 
-use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
+use kartta_lang::{
+    Access, Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind,
+};
 use kartta_lang_csharp::CSharp;
 
 const SAMPLE: &str = r#"using System;
@@ -417,4 +419,191 @@ fn a_file_in_a_test_project_is_test_code() {
     assert!(flagged("src/Fx.Api/AppHostTests.cs"));
     assert!(!flagged("src/Fx.Api/AppHost.cs"));
     assert!(!flagged("src/Fx.Api/Contest.cs"));
+}
+
+const CALLS: &str = r#"using Fx.Models;
+using Store = Fx.Data.UserStore;
+
+namespace Fx.App;
+
+public class Service : BaseService, IService
+{
+    private readonly Store _store;
+    private Repository repo;
+    private string[] names;
+    public Logger Log { get; }
+    public Logger Logger { get; }
+    private Logger _last;
+
+    public Service(Store store) : base(store) { _store = store; }
+
+    public void Run(User user, int count)
+    {
+        user.Save();
+        _store.Find(count);
+        repo.Load();
+        Log.Write("x");
+        this.Helper();
+        base.Run(user, count);
+        Helper();
+        var made = new Widget(1);
+        made.Draw();
+        Widget.Create();
+        int Local(int x) => x;
+        Local(count);
+        GetUser().Save();
+        user?.Delete();
+        inherited.Go();
+        count.CompareTo(2);
+        names.Clone();
+        var n = nameof(Helper);
+        count++;
+        user.Name = "a";
+        Total = count;
+        var w = new Widget(1) { Size = 2 };
+        var named = user?.Name;
+    }
+
+    private void Helper() { }
+}
+"#;
+
+#[test]
+fn a_call_names_its_receiver_s_class_where_the_file_declares_it() {
+    let raw = extract(CALLS);
+    let calls: Vec<(&str, Option<&str>, u8)> = raw
+        .calls
+        .iter()
+        .map(|call| {
+            (
+                call.callee.as_str(),
+                call.receiver.as_deref(),
+                call.arguments,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("BaseService", Some("base"), 2),
+            ("Save", Some("User"), 1),
+            ("Find", Some("UserStore"), 2),
+            ("Load", Some("Repository"), 1),
+            ("Write", Some("Logger"), 2),
+            ("Helper", Some("this"), 1),
+            ("Run", Some("base"), 3),
+            ("Helper", None, 0),
+            ("Widget", None, 1),
+            ("Draw", Some("Widget"), 1),
+            ("Create", Some("Widget"), 1),
+            ("Save", Some(""), 1),
+            ("GetUser", None, 0),
+            ("Delete", Some("User"), 1),
+            ("Go", Some("->inherited"), 1),
+            ("CompareTo", Some("int"), 2),
+            ("Clone", Some("Array"), 1),
+            ("Widget", None, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_field_s_value_type_is_the_class_its_declaration_names() {
+    let raw = extract(CALLS);
+    let value_types = |qualified| symbol(&raw.symbols, qualified).value_types.clone();
+
+    assert_eq!(value_types("Fx.App.Service._store"), ["UserStore"]);
+    assert_eq!(value_types("Fx.App.Service.Log"), ["Logger"]);
+    assert_eq!(
+        symbol(&raw.symbols, "Fx.App.Service").parents,
+        ["BaseService", "IService"]
+    );
+}
+
+#[test]
+fn a_member_read_or_written_and_a_type_named_are_uses() {
+    let raw = extract(CALLS);
+    assert!(
+        !raw.uses.iter().any(|site| site.name == "Logger"),
+        "a type named as a property of the class records no use"
+    );
+    let uses: Vec<(&str, String, Access)> = raw
+        .uses
+        .iter()
+        .filter(|site| site.line >= 16)
+        .map(|site| {
+            (
+                site.name.as_str(),
+                format!("{:?}", site.receiver),
+                site.access,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        uses,
+        [
+            ("User", "Bare".to_owned(), Access::Type),
+            ("_store", "Bare".to_owned(), Access::Read),
+            ("repo", "Bare".to_owned(), Access::Read),
+            ("Log", "Bare".to_owned(), Access::Read),
+            ("Widget", "Bare".to_owned(), Access::Read),
+            ("inherited", "Bare".to_owned(), Access::Read),
+            ("names", "Bare".to_owned(), Access::Read),
+            ("Helper", "Bare".to_owned(), Access::Read),
+            ("Name", "Path(\"User\")".to_owned(), Access::Write),
+            ("Total", "Bare".to_owned(), Access::Write),
+            ("Size", "Path(\"Widget\")".to_owned(), Access::Write),
+            ("Name", "Path(\"User\")".to_owned(), Access::Read),
+        ]
+    );
+}
+
+#[test]
+fn an_attribute_names_its_class_through_a_using_alias_and_with_its_suffix() {
+    let raw = extract(
+        "using Marker = Fx.Meta.TagAttribute;\n\nnamespace Fx;\n\n[Marker]\n[Obsolete]\npublic class C { }\n",
+    );
+    let classes: Vec<&str> = raw
+        .uses
+        .iter()
+        .filter(|site| site.access == Access::Type)
+        .map(|site| site.name.as_str())
+        .collect();
+
+    assert_eq!(classes, ["TagAttribute", "ObsoleteAttribute"]);
+}
+
+#[test]
+fn a_base_class_written_with_arguments_after_a_primary_constructor_calls_its_constructor() {
+    let raw = extract(
+        "namespace Fx;\n\npublic class Shop(int size, string name) : Store(size), IShop\n{\n}\n",
+    );
+    let calls: Vec<(&str, Option<&str>, u8)> = raw
+        .calls
+        .iter()
+        .map(|call| {
+            (
+                call.callee.as_str(),
+                call.receiver.as_deref(),
+                call.arguments,
+            )
+        })
+        .collect();
+
+    assert_eq!(calls, [("Store", None, 1)]);
+}
+
+#[test]
+fn invoking_a_delegate_field_or_property_of_the_class_records_no_call() {
+    let raw = extract(
+        "namespace Fx;\n\npublic class C\n{\n    private Action _done;\n    public Func<int> Next { get; }\n\n\
+         public void Run()\n    {\n        _done();\n        this.Next();\n        Stop();\n\
+         this.Stop();\n    }\n\n\
+         private void Stop() { }\n}\n",
+    );
+    let callees: Vec<&str> = raw.calls.iter().map(|call| call.callee.as_str()).collect();
+
+    assert_eq!(callees, ["Stop", "Stop"]);
 }

@@ -23,11 +23,37 @@ declaration inside a body of code, a local function among them, makes no symbol.
 A using directive of a namespace, `using Fx.Core.Models;`, includes the C# files of the directories that hold the
 namespace: those under the directory of the project file its leading segments name, `src/Fx.Core` for `Fx.Core.csproj`,
 the longest such name first, and those under the importing file's namespace root, the directory its own path and
-namespace leave, `src` for `src/Fx/Web/App.cs` in `Fx.Web`. Each remaining segment names a directory or a dotted part
-of one. A static using directive and an alias include the file of the type's name in a directory of its namespace; an
-alias of a namespace includes the namespace's files. A directive that reaches no file of the repository is an import as
-written. A file under a `test` or `tests` directory, or one whose name ends in `Test` or `Tests`, or whose own name
-does, is test code.
+namespace leave, `src` for `src/Fx/Web/App.cs` in `Fx.Web`. Each remaining segment names a directory or a dotted part of
+one. The types of those directories are in the file's scope, as those of its own directory are. A static using directive
+and an alias include the file of the type's name in a directory of its namespace; an alias of a namespace includes the
+namespace's files. A directive that reaches no file of the repository is an import as written. A file under a `test` or
+`tests` directory, or one whose name ends in `Test` or `Tests`, or whose own name does, is test code.
+
+## Calls and uses
+
+A method invocation is a call of its method's name, an object creation, `new User()`, and a base class written with
+arguments after a primary constructor one of the class it names, and `base(...)` and `this(...)` one of a constructor of
+the base class or of the caller's own class. A call written on a type, `Strings.Join(a)`, or on a local, a parameter, a
+field or a property the file declares with its type, `user.Save()`, binds a member of that type or one it inherits; one
+written on `this` or `base` a member of the caller's class or of its base, and one on a field or a property of another
+name, written in lower case or after `_`, a member of the type a base class declares it as. A capitalized name that no
+local and no member of a type of the file takes reads as a type, an inherited property's among them. A call on any other
+value, a call's result among them, and one of a method the class of its receiver neither declares nor inherits bind only
+the one method of their name, as a guess where the caller shares that name, or the one method of the name the files its
+using directives import declare, which is how an extension method of an imported namespace binds. A value of a
+predefined type, `string` or `int`, or of an array is of a class outside the repository, so a call on one binds nothing,
+an extension method's included, and so does an extension method called through its class, `Strings.Twice(s)`. A call
+bound to a method reaches each method of a class below that overrides or implements it, one whose parameters take the
+same types, a name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, taking any type. A call of
+a local, of a field or a property of a type around the call, which holds a delegate, or of a local function, and
+`nameof`, record no call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the type
+it stands for.
+
+A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the file
+names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute, are
+uses; an attribute names its class with the `Attribute` suffix. An assignment in an object initializer, `new User { Name
+= n }`, writes the member of the class created. A type whose name a type around it gives a field or a property, `Color`
+beside `public Color Color`, records no use, since the graph would bind the member.
 
 ## Fingerprint
 

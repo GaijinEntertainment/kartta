@@ -25,14 +25,40 @@
 //!
 //! A using directive of a namespace, `using Fx.Core.Models;`, includes the C# files of the directories that hold the
 //! namespace: those under the directory of the project file its leading segments name, `src/Fx.Core` for
-//! `Fx.Core.csproj`, the longest such name first, and those under the importing file's namespace root, the
-//! directory its own path and namespace leave, `src` for `src/Fx/Web/App.cs` in `Fx.Web`. Each remaining segment
-//! names a directory or a dotted part of one, so `Fx.Core.Data.Sql` is `Data/Sql` or `Data.Sql` under
-//! `src/Fx.Core`. A static using directive, `using static Fx.Core.Util.Strings;`, and an alias, `using Mailer =
-//! Fx.Mail.Sender;`, include the file of the type's name in a directory of its namespace, `Strings.cs`; an alias of a
-//! namespace includes the namespace's files. A directive that reaches no file of the repository is an import as
-//! written. A file under a `test` or `tests` directory, or one whose name ends in `Test` or `Tests`, as `Fx.Tests`
-//! does, or whose own name does, is test code.
+//! `Fx.Core.csproj`, the longest such name first, and those under the importing file's namespace root, the directory
+//! its own path and namespace leave, `src` for `src/Fx/Web/App.cs` in `Fx.Web`. Each remaining segment names a
+//! directory or a dotted part of one, so `Fx.Core.Data.Sql` is `Data/Sql` or `Data.Sql` under `src/Fx.Core`. The types
+//! of those directories are in the file's scope, as those of its own directory are. A static using directive, `using
+//! static Fx.Core.Util.Strings;`, and an alias, `using Mailer = Fx.Mail.Sender;`, include the file of the type's name
+//! in a directory of its namespace, `Strings.cs`; an alias of a namespace includes the namespace's files. A directive
+//! that reaches no file of the repository is an import as written. A file under a `test` or `tests` directory, or one
+//! whose name ends in `Test` or `Tests`, as `Fx.Tests` does, or whose own name does, is test code.
+//!
+//! # Calls and uses
+//!
+//! A method invocation is a call of its method's name, an object creation, `new User()`, and a base class written with
+//! arguments after a primary constructor one of the class it names, and `base(...)` and `this(...)` one of a
+//! constructor of the base class or of the caller's own class. A call written on a type, `Strings.Join(a)`, or on a
+//! local, a parameter, a field or a property the file declares with its type, `user.Save()`, binds a member of that
+//! type or one it inherits; one written on `this` or `base` a member of the caller's class or of its base, and one on a
+//! field or a property of another name, written in lower case or after `_`, a member of the type a base class declares
+//! it as. A capitalized name that no local and no member of a type of the file takes reads as a type, an inherited
+//! property's among them. A call on any other value, a call's result among them, and one of a method the class of its
+//! receiver neither declares nor inherits bind only the one method of their name, as a guess where the caller shares
+//! that name, or the one method of the name the files its using directives import declare, which is how an extension
+//! method of an imported namespace binds. A value of a predefined type, `string` or `int`, or of an array is of a class
+//! outside the repository, so a call on one binds nothing, an extension method's included, and so does an extension
+//! method called through its class, `Strings.Twice(s)`. A call bound to a method reaches each method of a class below
+//! that overrides or implements it, one whose parameters take the same types, a name that reads as a type parameter of
+//! the base, `T` or `T` and a word, `TKey`, taking any type. A call of a local, of a field or a property of a type
+//! around the call, which holds a delegate, or of a local function, and `nameof`, record no call. A type names a class
+//! by its last name, `User` for `Fx.Models.User`, a using alias by the type it stands for.
+//!
+//! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
+//! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,
+//! are uses; an attribute names its class with the `Attribute` suffix. An assignment in an object initializer, `new
+//! User { Name = n }`, writes the member of the class created. A type whose name a type around it gives a field or a
+//! property, `Color` beside `public Color Color`, records no use, since the graph would bind the member.
 //!
 //! # Fingerprint
 //!
@@ -55,15 +81,40 @@
 //! ```
 
 use kartta_lang::path::has_extension;
-use kartta_lang::{Conventions, DocComments, Language, RawExtraction, Repository, Resolver};
+use kartta_lang::{
+    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, Implements,
+    InheritedMembers, Language, MemberCalls, OwnMembers, RawExtraction, ReceiverMembers, Receivers,
+    Repository, Resolver, SameMethod, TypeArguments,
+};
 
 use crate::resolve::Namespaces;
 
+mod overrides;
 mod resolve;
 mod walk;
 
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
+    // constraint: a simple name is looked up in the members of the types around it, their inherited members included,
+    // before the namespaces, C# standard `expressions.md` 12.8.4
+    conventions.own_members = OwnMembers::First;
+    conventions.inherited_members = InheritedMembers::Found;
+    // constraint: an invocation names a method group, C# standard `expressions.md` 12.8.10.2, and a delegate a local
+    // holds records no call
+    conventions.values_are_call_targets = false;
+    conventions.member_calls = MemberCalls::Members;
+    // constraint: the class of a value the extraction cannot name, a call's result or a library's object, is most
+    // often declared far from the call, so the nearest namesake of its method is most often not the one it runs
+    conventions.calls_on_values = CallsOnValues::NoNearestGuess;
+    conventions.receivers = Receivers::InheritedFields;
+    conventions.receiver_members = ReceiverMembers::Inherited;
+    conventions.own_type_receivers = Some(&["this"]);
+    conventions.base_receivers = &["base"];
+    conventions.bare_receivers = BareReceivers::Classes(&["base", "this"]);
+    // constraint: a class or a struct is a subtype of an interface only through the base types its declarations name,
+    // C# standard `classes.md` 15.2.4 and `interfaces.md` 19.2.4
+    conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(writes_no_arguments));
+    conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
     conventions.includers = Some(
         "the files whose using directive names the namespace of this file's directory, and those whose static or \
          alias using directive names a type of this file's name",
@@ -112,6 +163,11 @@ impl Language for CSharp {
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
         Box::new(Namespaces)
     }
+}
+
+/// Rules out no class by type arguments: a receiver writes none, since the walk names a type by its last name alone.
+const fn writes_no_arguments(_generic: &str, _writer: &str, _written: &str) -> bool {
+    false
 }
 
 fn grammar() -> tree_sitter::Language {
