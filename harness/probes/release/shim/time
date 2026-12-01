@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for time(1) in an image whose sh has no `time` keyword.
+exec "$@"

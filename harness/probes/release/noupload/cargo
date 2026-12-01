@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stands in for cargo in front of scripts/publish-crates.sh: `cargo publish` prints its arguments and uploads nothing,
+# every other subcommand runs the real cargo. Set SHIM_PUBLISH_STATUS to the status the fake publish returns.
+set -euo pipefail
+if [[ "${1-}" == publish ]]; then
+  printf 'SHIM cargo'
+  printf ' %q' "$@"
+  printf '\n'
+  exit "${SHIM_PUBLISH_STATUS:-0}"
+fi
+if [[ "${1-}" == metadata && -n "${SHIM_METADATA_STATUS-}" ]]; then
+  exit "$SHIM_METADATA_STATUS"
+fi
+exec /opt/homebrew/opt/rustup/bin/cargo "$@"
