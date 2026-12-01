@@ -1,8 +1,9 @@
-//! DSHL, the shader language of the Dagor Engine, for the kartta code graph: the shaders, blocks, macros and
-//! variables of shader source, the macro invocations between them and the files they include.
+//! DSHL, the shader language of the Dagor Engine, and HLSL, the shading language its shaders hold, for the kartta code
+//! graph: the shaders, blocks, macros and variables of shader source, the functions, structures and globals of HLSL,
+//! the calls between them and the files they include.
 //!
 //! [`Dshl`] implements [`Language`] over the `tree-sitter-dshl` grammar. It claims every file whose extension is
-//! `dshl`, in any case.
+//! `dshl`, in any case. [`Hlsl`] claims every `.hlsl` and `.hlsli` file into the same graph, the family `dshl`.
 //!
 //! # What a file extracts to
 //!
@@ -28,6 +29,21 @@
 //!   interval against, `quality == high`, is no use either: the graph binds no use to an enum variant.
 //! - The text of an `hlsl { }` block is HLSL, which the grammar keeps as text: no HLSL declaration becomes a symbol,
 //!   and only its `#include` lines are read, as includes.
+//!
+//! # HLSL
+//!
+//! HLSL is read through the C++ extraction of `kartta-lang-cpp`, of a copy of the text that C++ reads: every byte
+//! keeps its offset, and what HLSL writes and C++ does not is blanked. The copy blanks a parameter's or a declaration's
+//! HLSL qualifier, `out`, `inout`, `groupshared` or `nointerpolation` among them, where a name follows it; a
+//! semantic, a `register` or a `packoffset` after a declarator, a parameter or a function's head; an attribute,
+//! `[numthreads(8, 8, 1)]` or `[unroll]`, that opens a statement or a declaration, and an upper-case macro alone in
+//! its place before a loop, a branch or a block; and the head and the braces of a `cbuffer` or a `tbuffer`, whose
+//! members are globals.
+//!
+//! What the C++ extraction finds is a symbol, as C++'s rules name it: a function, a structure and its fields, a
+//! global, a `#define`. A `cbuffer` or a `tbuffer` is a namespace symbol of its name whose members stay globals. Every
+//! declaration outside a body is exported, `static` included, since an include pastes its file's text in. No call,
+//! read or include of an HLSL file is recorded.
 //!
 //! # Resolution
 //!
@@ -73,14 +89,19 @@
 //! assert_eq!(raw.symbols[1].parents, ["global_frame"]);
 //! ```
 
+use std::sync::OnceLock;
+
 use kartta_lang::path::has_extension;
 use kartta_lang::{
     Conventions, DocComments, IncludeReach, Language, OwnMembers, RawExtraction, Repository,
     Resolver, SymbolKind, ValueUses,
 };
+use kartta_lang_cpp::Cpp;
 
 use crate::resolve::DshlResolver;
 
+mod copy;
+mod hlsl;
 mod resolve;
 mod walk;
 
@@ -119,7 +140,7 @@ impl Language for Dshl {
     }
 
     fn fingerprint(&self) -> &[u8] {
-        kartta_lang::tree_sitter_fingerprint!(grammar(), tree_sitter_dshl::NODE_TYPES)
+        fingerprint()
     }
 
     fn doc_comments(&self) -> DocComments {
@@ -137,6 +158,66 @@ impl Language for Dshl {
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
         Box::new(DshlResolver)
     }
+}
+
+/// HLSL, the shading language of Direct3D, as a language of the `dshl` family, whose files resolve against DSHL files
+/// in one graph.
+///
+/// It claims `.hlsl` and `.hlsli` files, in any letter case, and resolves and binds as [`Dshl`] does.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct Hlsl;
+
+impl Hlsl {
+    /// The HLSL language.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Language for Hlsl {
+    fn name(&self) -> &'static str {
+        "hlsl"
+    }
+
+    fn family(&self) -> &'static str {
+        "dshl"
+    }
+
+    fn claims(&self, path: &str) -> bool {
+        has_extension(path, &["hlsl", "hlsli"])
+    }
+
+    fn fingerprint(&self) -> &[u8] {
+        fingerprint()
+    }
+
+    fn doc_comments(&self) -> DocComments {
+        DocComments::C_LIKE
+    }
+
+    fn conventions(&self) -> Conventions {
+        CONVENTIONS
+    }
+
+    fn extract(&self, source: &[u8]) -> RawExtraction {
+        hlsl::extract(source)
+    }
+
+    fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {
+        Dshl.resolver(repository)
+    }
+}
+
+// constraint: HLSL text, a file's or a block's, is extracted by `kartta-lang-cpp`, so a change there changes what
+// either language extracts from the same bytes
+fn fingerprint() -> &'static [u8] {
+    static FINGERPRINT: OnceLock<Vec<u8>> = OnceLock::new();
+    FINGERPRINT.get_or_init(|| {
+        let own = kartta_lang::tree_sitter_fingerprint!(grammar(), tree_sitter_dshl::NODE_TYPES);
+        [own.as_slice(), Cpp::new().fingerprint()].concat()
+    })
 }
 
 fn grammar() -> tree_sitter::Language {

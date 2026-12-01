@@ -115,6 +115,7 @@ its family, and a family names one graph.
 - `daslang` (family `daslang`)
 - `dshl` (family `dshl`)
 - `go` (family `go`)
+- `hlsl` (family `dshl`)
 - `java` (family `jvm`)
 - `javascript` (family `jsts`)
 - `kotlin` (family `jvm`)

@@ -1,10 +1,11 @@
 # kartta-lang-dshl
 
-DSHL for the kartta code graph: the shaders, blocks, macros and variables of Dagor Engine shader source, the macro
-invocations between them and the files they include.
+DSHL and HLSL for the kartta code graph: the shaders, blocks, macros and variables of Dagor Engine shader source, the
+functions, structures and globals of the HLSL it holds, the calls between them and the files they include.
 
 `Dshl` implements the `kartta_lang::Language` contract over the `tree-sitter-dshl` grammar. It claims every file whose
-extension is `dshl`, in any case.
+extension is `dshl`, in any case. `Hlsl` claims every `.hlsl` and `.hlsli` file, in any case, into the same graph, the
+family `dshl`, since a DSHL file includes HLSL files and its HLSL calls and reads what they declare.
 
 ## What a file extracts to
 
@@ -21,6 +22,15 @@ with several. A macro invocation is a call of the macro, made by the declaration
 every declaration. A name that a condition, an `assume`, a `##if`, `##bool` or `##declare` directive, a preshader value
 or an initial value reads is a use; keyword-like values, intrinsics and hardware features are not. The text of an
 `hlsl { }` block is HLSL: no HLSL declaration is a symbol, and only its `#include` lines are read, as includes.
+
+## HLSL
+
+HLSL is read through the C++ extraction of `kartta-lang-cpp`, of a copy of the text in which what HLSL writes and C++
+does not is blanked and every byte keeps its offset: a qualifier such as `out` or `groupshared` before a name, a
+semantic, a `register` or a `packoffset`, an attribute such as `[numthreads(8, 8, 1)]`, and the head and braces of a
+`cbuffer` or a `tbuffer`. A function, a structure and its fields, a global and a `#define` are symbols, as C++ names
+them; a `cbuffer` is a namespace symbol whose members stay globals. Every declaration outside a body is exported, since
+an include pastes its file's text in. No call, read or include of an HLSL file is recorded.
 
 ## Resolution
 

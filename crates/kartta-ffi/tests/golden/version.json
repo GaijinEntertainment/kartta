@@ -21,7 +21,8 @@
         "dshl",
         "objc",
         "java",
-        "kotlin"
+        "kotlin",
+        "hlsl"
       ],
       "methods": [
         "analyze_change",
