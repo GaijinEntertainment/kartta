@@ -5,6 +5,7 @@ use kartta_lang::path::base;
 use kartta_lang::tree::parse;
 use tree_sitter::Language;
 
+use crate::generated::is_generated_source;
 use crate::walk;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,8 +39,9 @@ impl Flavor {
     }
 
     pub(crate) fn extract(self, source: &[u8]) -> RawExtraction {
-        parse(&self.grammar(), source)
-            .map_or_else(RawExtraction::default, |tree| walk::walk(&tree, source))
+        parse(&self.grammar(), source).map_or_else(RawExtraction::default, |tree| {
+            walk::walk(&tree, source, is_generated_source(source))
+        })
     }
 
     pub(crate) fn fingerprint(self) -> &'static [u8] {
@@ -50,7 +52,7 @@ impl Flavor {
         })
     }
 
-    fn grammar(self) -> Language {
+    pub(crate) fn grammar(self) -> Language {
         match self {
             Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),

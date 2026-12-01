@@ -131,6 +131,7 @@ its family, and a family names one graph.
 - `rust` (family `rust`)
 - `tsx` (family `jsts`)
 - `typescript` (family `jsts`)
+- `vue` (family `jsts`)
 
 ### Bounds
 

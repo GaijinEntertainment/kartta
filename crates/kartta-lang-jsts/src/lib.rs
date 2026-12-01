@@ -1,8 +1,13 @@
-//! TypeScript, TSX and JavaScript for the kartta code graph.
+//! TypeScript, TSX, JavaScript and the script of a Vue component for the kartta code graph.
 //!
 //! Three [`Language`] values, [`TypeScript`], [`Tsx`] and [`JavaScript`], each parse their files with their own
 //! tree-sitter grammar and share one walk and one family, `jsts`, so a `.tsx` component and the `.ts` module it
-//! imports resolve against each other in one graph.
+//! imports resolve against each other in one graph. A fourth, [`Vue`], joins the family with the `<script>` and
+//! `<script setup>` blocks of a `.vue` file, which it parses as one program, at their lines in the file, with the
+//! grammar their `lang` names: TypeScript for `ts`, TSX for `tsx`, and JavaScript for `js`, `jsx` or none. It finds
+//! them as Vue's compiler does: the first block of each kind among the root elements that holds code or names a `src`,
+//! of a `lang` the compiler compiles. A block that names a `src` yields nothing, and neither does the `<template>`, so
+//! a name the template alone uses has no use in the graph.
 //!
 //! # What a file yields
 //!
@@ -136,6 +141,7 @@ mod modules;
 mod package_json;
 mod resolve;
 mod runtime;
+mod sfc;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -150,6 +156,7 @@ use kartta_lang::{
 
 use crate::flavor::Flavor;
 use crate::resolve::JstsResolver;
+use crate::sfc::Sfc;
 
 const FAMILY: &str = "jsts";
 
@@ -237,4 +244,10 @@ flavor_language! {
 flavor_language! {
     /// JavaScript, named `javascript`: the files ending in `.js`, `.jsx`, `.mjs` or `.cjs`, in any case.
     JavaScript => Flavor::JavaScript
+}
+
+flavor_language! {
+    /// The script of a Vue single-file component, named `vue`: the `<script>` and `<script setup>` blocks of the files
+    /// ending in `.vue`, in any case.
+    Vue => Sfc
 }

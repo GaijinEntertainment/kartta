@@ -24,7 +24,8 @@
         "kotlin",
         "hlsl",
         "csharp",
-        "jam"
+        "jam",
+        "vue"
       ],
       "methods": [
         "analyze_change",

@@ -17,15 +17,14 @@ use self::context::{parameter_name, parameters_of, untyped_name};
 use self::exports::binds_a_require;
 use self::locals::Locals;
 use self::uses::{constructed_type, names_a_value};
-use crate::generated::is_generated_source;
 use crate::syntax::{
     BLOCK_STATEMENTS, declaration_start_line, declarator_kind, declared_var, end_line,
     function_value, is_function_type, is_member_exported, is_strict, member_name,
     named_child_nodes, parents, trim_quotes, type_name,
 };
 
-pub(crate) fn walk(tree: &Tree, source: &[u8]) -> RawExtraction {
-    let mut emitter = Emitter::new(source);
+pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtraction {
+    let mut emitter = Emitter::new(source, generated);
     emitter.hoist(tree.root_node());
 
     preorder(tree.root_node(), |node| {
@@ -184,7 +183,7 @@ struct Emitter<'s> {
 }
 
 impl<'s> Emitter<'s> {
-    fn new(source: &'s [u8]) -> Self {
+    fn new(source: &'s [u8], file_is_generated: bool) -> Self {
         Self {
             source,
             scopes: Vec::new(),
@@ -200,7 +199,7 @@ impl<'s> Emitter<'s> {
             returned: Vec::new(),
             exported_ids: (None, None),
             exported_names: Vec::new(),
-            file_is_generated: is_generated_source(source),
+            file_is_generated,
             parameter_calls: false,
             overloads: OverloadRun::default(),
             raw: RawExtraction::default(),
