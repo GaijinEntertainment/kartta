@@ -65,3 +65,579 @@ fn a_method_is_found_by_its_package_qualified_name_and_outlined_with_its_class()
         ]
     );
 }
+
+const SHAPES: &[(&str, &str)] = &[
+    (
+        "src/main/java/fx/shape/Shape.java",
+        "package fx.shape;\n\npublic interface Shape {\n    double area();\n}\n",
+    ),
+    (
+        "src/main/java/fx/shape/Circle.java",
+        "package fx.shape;\n\npublic class Circle implements Shape {\n    public double area() { return 3.0; }\n}\n",
+    ),
+    (
+        "src/main/java/fx/shape/Square.java",
+        concat!(
+            "package fx.shape;\n",
+            "\n",
+            "public class Square implements Shape {\n",
+            "    public double area() { return 1.0; }\n",
+            "    public void grow() {}\n",
+            "    public boolean fits(Circle c) { return c.area() < area(); }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/main/java/fx/app/Report.java",
+        concat!(
+            "package fx.app;\n",
+            "\n",
+            "import fx.shape.Shape;\n",
+            "import fx.shape.Square;\n",
+            "\n",
+            "public class Report {\n",
+            "    private Square last;\n",
+            "\n",
+            "    public double total(Shape shape, Square square) {\n",
+            "        square.grow();\n",
+            "        last.grow();\n",
+            "        return shape.area();\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn a_call_binds_through_the_type_its_receiver_is_declared_as_and_an_interface_call_reaches_its_implementations()
+ {
+    let answers = answers(
+        SHAPES,
+        &[
+            ("find_implementations", json!({"name": "Shape"})),
+            ("find_callers", json!({"name": "grow"})),
+            ("find_callers", json!({"name": "fx.shape.Circle.area"})),
+            ("find_callees", json!({"name": "total"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<implementations of="Shape" total="2">"#,
+                r#"<type name="Circle" qn="fx.shape.Circle" lang="jvm" loc="src/main/java/fx/shape/Circle.java:3-5"/>"#,
+                r#"<type name="Square" qn="fx.shape.Square" lang="jvm" loc="src/main/java/fx/shape/Square.java:3-7"/>"#,
+                "</implementations>",
+            ]),
+            lines(&[
+                r#"<callers of="grow" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="grow" qn="fx.shape.Square.grow" "#,
+                    r#"loc="src/main/java/fx/shape/Square.java:5" "#,
+                    r#"total="1" consumers="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="total" qn="fx.app.Report.total" loc="src/main/java/fx/app/Report.java:9-13" "#,
+                    r#"role="consumer" hops="1" at="10"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="fx.shape.Circle.area" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="area" qn="fx.shape.Circle.area" "#,
+                    r#"loc="src/main/java/fx/shape/Circle.java:4" "#,
+                    r#"total="2" consumers="2">"#,
+                ),
+                concat!(
+                    r#"<ref name="total" qn="fx.app.Report.total" loc="src/main/java/fx/app/Report.java:9-13" "#,
+                    r#"role="consumer" through="fx.shape.Shape.area" hops="1" at="12"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="fits" qn="fx.shape.Square.fits" loc="src/main/java/fx/shape/Square.java:6" "#,
+                    r#"role="consumer" hops="1" at="6"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callees of="total" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="total" qn="fx.app.Report.total" "#,
+                    r#"loc="src/main/java/fx/app/Report.java:9-13" "#,
+                    r#"total="4" unexpanded="4">"#,
+                ),
+                concat!(
+                    r#"<ref name="area" qn="fx.shape.Shape.area" loc="src/main/java/fx/shape/Shape.java:4" "#,
+                    r#"role="consumer" hops="1" at="12"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="grow" qn="fx.shape.Square.grow" loc="src/main/java/fx/shape/Square.java:5" "#,
+                    r#"role="consumer" hops="1" at="10"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="area" qn="fx.shape.Circle.area" loc="src/main/java/fx/shape/Circle.java:4" "#,
+                    r#"role="consumer" through="fx.shape.Shape.area" hops="1" at="12"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="area" qn="fx.shape.Square.area" loc="src/main/java/fx/shape/Square.java:4" "#,
+                    r#"role="consumer" through="fx.shape.Shape.area" hops="1" at="12"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn an_imported_type_and_a_field_are_referenced_where_a_body_names_them() {
+    let answers = answers(
+        SHAPES,
+        &[
+            ("find_references", json!({"name": "Square"})),
+            ("find_references", json!({"name": "last"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<references of="Square" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="Square" qn="fx.shape.Square" "#,
+                    r#"loc="src/main/java/fx/shape/Square.java:3-7" "#,
+                    r#"kind="class" total="2" files="1" types="2">"#,
+                ),
+                r#"<file path="src/main/java/fx/app/Report.java" total="2">"#,
+                concat!(
+                    r#"<ref name="last" qn="fx.app.Report.last" lines="7" role="consumer" site="type" at="7" "#,
+                    r#"confidence="likely"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="total" qn="fx.app.Report.total" lines="9-13" role="consumer" site="type" at="9" "#,
+                    r#"confidence="likely"/>"#,
+                ),
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="last" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="last" qn="fx.app.Report.last" loc="src/main/java/fx/app/Report.java:7" "#,
+                    r#"kind="field" total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="src/main/java/fx/app/Report.java" total="1">"#,
+                r#"<ref name="total" qn="fx.app.Report.total" lines="9-13" role="consumer" site="read" at="11"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_a_type_imported_from_outside_the_repository_binds_no_namesake_the_repository_holds() {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/Headers.java",
+                "package fx;\n\npublic class Headers {\n    public static Headers of() { return null; }\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Client.java",
+                concat!(
+                    "package fx.app;\n",
+                    "\n",
+                    "import okhttp3.Headers;\n",
+                    "\n",
+                    "public class Client {\n",
+                    "    void send() {\n",
+                    "        Headers.of();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "send"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="send" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="send" qn="fx.app.Client.send" loc="src/main/java/fx/app/Client.java:6-8" "#,
+                r#"total="0" unresolved="1">"#,
+            ),
+            concat!(
+                "no callees - no call in its body binds a definition the graph holds; ",
+                "each unresolved record is a call ",
+                "that binds none, and its miss says why",
+            ),
+            r#"<unresolved name="of" receiver=".okhttp3.Headers" at="7" miss="not_admitted"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_a_field_a_base_class_declares_in_another_file_binds_through_the_field_s_type() {
+    let files: Vec<(&str, &str)> = SHAPES
+        .iter()
+        .copied()
+        .chain([
+            (
+                "src/main/java/fx/shape/Holder.java",
+                "package fx.shape;\n\npublic class Holder {\n    protected Square held;\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Display.java",
+                concat!(
+                    "package fx.app;\n",
+                    "\n",
+                    "import fx.shape.Holder;\n",
+                    "\n",
+                    "public class Display extends Holder {\n",
+                    "    void show() {\n",
+                    "        held.grow();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ])
+        .collect();
+    let answers = answers(&files, &[("find_callers", json!({"name": "grow"}))]);
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callers of="grow" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="grow" qn="fx.shape.Square.grow" loc="src/main/java/fx/shape/Square.java:5" "#,
+                r#"total="2" consumers="2">"#,
+            ),
+            concat!(
+                r#"<ref name="show" qn="fx.app.Display.show" loc="src/main/java/fx/app/Display.java:6-8" "#,
+                r#"role="consumer" hops="1" at="7"/>"#,
+            ),
+            concat!(
+                r#"<ref name="total" qn="fx.app.Report.total" loc="src/main/java/fx/app/Report.java:9-13" "#,
+                r#"role="consumer" hops="1" at="10"/>"#,
+            ),
+            "</match>",
+            "</callers>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_an_outside_class_whose_name_holds_a_dollar_binds_no_method_of_the_caller_s_file() {
+    let answers = answers(
+        &[(
+            "src/main/java/fx/app/Client.java",
+            concat!(
+                "package fx.app;\n",
+                "\n",
+                "import okhttp3.Lib$Headers;\n",
+                "\n",
+                "public class Client {\n",
+                "    static void of() {}\n",
+                "    void send() {\n",
+                "        Lib$Headers.of();\n",
+                "    }\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "send"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="send" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="send" qn="fx.app.Client.send" loc="src/main/java/fx/app/Client.java:7-9" "#,
+                r#"total="0" unresolved="1">"#,
+            ),
+            concat!(
+                "no callees - no call in its body binds a definition the graph holds; ",
+                "each unresolved record is a call that binds none, and its miss says why",
+            ),
+            r#"<unresolved name="of" receiver=".okhttp3.Lib$Headers" at="8" miss="not_admitted"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_an_unnamed_value_binds_a_lone_method_and_leaves_a_shared_one_unresolved() {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/a/Only.java",
+                "package fx.a;\n\npublic class Only {\n    public void unique() {}\n    public void shared() {}\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Near.java",
+                "package fx.app;\n\nclass Near {\n    void shared() {}\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Use.java",
+                concat!(
+                    "package fx.app;\n",
+                    "\n",
+                    "public class Use {\n",
+                    "    void run() {\n",
+                    "        lookup().unique();\n",
+                    "        lookup().shared();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="run" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="run" qn="fx.app.Use.run" loc="src/main/java/fx/app/Use.java:4-7" "#,
+                r#"total="1" unexpanded="1" unresolved="3">"#,
+            ),
+            concat!(
+                r#"<ref name="unique" qn="fx.a.Only.unique" loc="src/main/java/fx/a/Only.java:4" role="consumer" "#,
+                r#"confidence="likely" hops="1" at="5"/>"#,
+            ),
+            r#"<unresolved name="lookup" at="5" miss="undefined"/>"#,
+            r#"<unresolved name="shared" receiver="" at="6" miss="ambiguous"/>"#,
+            r#"<unresolved name="lookup" at="6" miss="undefined"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_qualified_creation_binds_the_class_it_names_and_not_a_namesake_the_file_declares() {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/model/Outer.java",
+                "package fx.model;\n\npublic class Outer {\n    public static class Inner {}\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Use.java",
+                concat!(
+                    "package fx.app;\n",
+                    "\n",
+                    "public class Use {\n",
+                    "    void run() {\n",
+                    "        new fx.model.Outer.Inner();\n",
+                    "        new com.lib.Moshi.Builder();\n",
+                    "    }\n",
+                    "\n",
+                    "    static final class Inner {}\n",
+                    "\n",
+                    "    static final class Builder {}\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="run" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="run" qn="fx.app.Use.run" loc="src/main/java/fx/app/Use.java:4-7" "#,
+                r#"total="1" unexpanded="1" unresolved="1">"#,
+            ),
+            concat!(
+                r#"<ref name="Inner" qn="fx.model.Outer.Inner" loc="src/main/java/fx/model/Outer.java:4" "#,
+                r#"role="consumer" hops="1" at="5"/>"#,
+            ),
+            r#"<unresolved name="Builder" receiver=".com.lib.Moshi.Builder" at="6" miss="not_admitted"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_through_a_super_field_a_subclass_hides_binds_no_method_of_the_hiding_field_s_type() {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/app/Printer.java",
+                "package fx.app;\n\npublic class Printer {\n    public void print() {}\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Logger.java",
+                "package fx.app;\n\npublic class Logger {\n    public void print() {}\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Base.java",
+                "package fx.app;\n\npublic class Base {\n    protected Printer out;\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Sub.java",
+                concat!(
+                    "package fx.app;\n",
+                    "\n",
+                    "public class Sub extends Base {\n",
+                    "    protected Logger out;\n",
+                    "\n",
+                    "    void run() {\n",
+                    "        super.out.print();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="run" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="run" qn="fx.app.Sub.run" loc="src/main/java/fx/app/Sub.java:6-8" "#,
+                r#"total="0" unresolved="1">"#,
+            ),
+            concat!(
+                "no callees - no call in its body binds a definition the graph holds; ",
+                "each unresolved record is a call that binds none, and its miss says why",
+            ),
+            r#"<unresolved name="print" receiver="" at="7" miss="ambiguous"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn an_explicit_constructor_invocation_calls_a_constructor_of_its_own_class_or_of_its_base() {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/app/A.java",
+                "package fx.app;\n\npublic class A {\n    public A() {}\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/B.java",
+                concat!(
+                    "package fx.app;\n",
+                    "\n",
+                    "public class B extends A {\n",
+                    "    public B() {\n",
+                    "        super();\n",
+                    "    }\n",
+                    "\n",
+                    "    public B(String s) {\n",
+                    "        this();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "fx.app.A.A", "hops": 1})),
+            ("find_callers", json!({"name": "fx.app.B.B", "hops": 1})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="fx.app.A.A" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="A" qn="fx.app.A.A" loc="src/main/java/fx/app/A.java:4" total="1" "#,
+                    r#"unexpanded="1" consumers="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="B" qn="fx.app.B.B" loc="src/main/java/fx/app/B.java:4-6" role="consumer" hops="1" "#,
+                    r#"at="5"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="fx.app.B.B" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="B" qn="fx.app.B.B" loc="src/main/java/fx/app/B.java:4-6" total="1" "#,
+                    r#"unexpanded="1" passed_over="1" consumers="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="B" qn="fx.app.B.B" loc="src/main/java/fx/app/B.java:8-10" role="consumer" hops="1" "#,
+                    r#"at="9"/>"#,
+                ),
+                concat!(
+                    r#"<candidate name="B" qn="fx.app.B.B" kind="method" loc="src/main/java/fx/app/B.java:8-10" "#,
+                    r#"callers="0"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_a_constant_a_base_class_declares_in_another_file_binds_through_its_type() {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/app/Printer.java",
+                "package fx.app;\n\npublic class Printer {\n    public void print() {}\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Base.java",
+                "package fx.app;\n\npublic class Base {\n    protected static final Printer OUT = new Printer();\n}\n",
+            ),
+            (
+                "src/main/java/fx/app/Sub.java",
+                concat!(
+                    "package fx.app;\n",
+                    "\n",
+                    "public class Sub extends Base {\n",
+                    "    void run() {\n",
+                    "        OUT.print();\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="run" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="run" qn="fx.app.Sub.run" loc="src/main/java/fx/app/Sub.java:4-6" total="1" "#,
+                r#"unexpanded="1">"#,
+            ),
+            concat!(
+                r#"<ref name="print" qn="fx.app.Printer.print" loc="src/main/java/fx/app/Printer.java:4" "#,
+                r#"role="consumer" hops="1" at="5"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}

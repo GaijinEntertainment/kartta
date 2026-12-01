@@ -1,12 +1,14 @@
 //! What a Java file extracts to: its symbols, their names, owners, kinds and exports, and where the doc comment of a
-//! definition starts; and the files its imports include, and what its path says it is.
+//! definition starts, its calls and its uses; and the files its imports include, and what its path says it is.
 #![expect(
     clippy::panic,
     reason = "clippy's allow-panic-in-tests covers #[test] functions and #[cfg(test)] modules, and the lookup \
               helpers of an integration test crate are neither; a failed lookup is the assertion"
 )]
 
-use kartta_lang::{Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind};
+use kartta_lang::{
+    Access, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol, SymbolKind,
+};
 use kartta_lang_jvm::Java;
 
 const SAMPLE: &str = r#"package fx.app;
@@ -398,4 +400,353 @@ fn a_file_of_a_test_source_set_or_a_test_class_s_name_is_test_code() {
     ] {
         assert!(!is_test(path), "{path}");
     }
+}
+
+const CALLS: &str = r#"package fx.app;
+
+import fx.model.User;
+import static fx.util.Strings.join;
+import static fx.util.Strings.pad;
+import static fx.util.Other.pad;
+
+public class App extends Base {
+    private User owner;
+    private int count;
+
+    public App() {
+        super(1);
+    }
+
+    App(int n) {
+        this();
+    }
+
+    void run(User user, Object o) {
+        user.save();
+        owner.save();
+        this.count = 2;
+        count++;
+        join("a");
+        pad("b");
+        Strings.trim("c");
+        helper().go();
+        inherited.go();
+        new User();
+        Object k = Service.class;
+        if (o instanceof User) {}
+        User cast = (User) o;
+        user
+            .save();
+    }
+
+    User helper() { return owner; }
+}
+"#;
+
+#[test]
+fn a_call_names_the_type_it_is_written_on_from_the_root_and_counts_its_object_among_its_arguments()
+{
+    let raw = extract(CALLS);
+    let calls: Vec<(&str, Option<&str>, u32, u8)> = raw
+        .calls
+        .iter()
+        .map(|call| {
+            (
+                call.callee.as_str(),
+                call.receiver.as_deref(),
+                call.line,
+                call.arguments,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Base", Some("super"), 13, 1),
+            ("App", Some("this"), 17, 0),
+            ("save", Some(".fx.model.User"), 21, 1),
+            ("save", Some(".fx.model.User"), 22, 1),
+            ("join", Some(".fx.util.Strings"), 25, 2),
+            ("trim", Some(".fx.app.Strings"), 27, 2),
+            ("go", Some(""), 28, 1),
+            ("helper", None, 28, 0),
+            ("go", Some("->inherited"), 29, 1),
+            ("User", None, 30, 0),
+            ("save", Some(".fx.model.User"), 35, 1),
+        ]
+    );
+}
+
+#[test]
+fn a_field_holds_the_class_its_type_names_from_the_root() {
+    let raw = extract(CALLS);
+
+    assert_eq!(
+        symbol(&raw.symbols, "fx.app.App.owner").value_types,
+        [".fx.model.User"]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "fx.app.App.count").value_types,
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn fields_and_types_a_body_names_are_uses() {
+    let raw = extract(CALLS);
+    let uses: Vec<(&str, &Receiver, Access, u32)> = raw
+        .uses
+        .iter()
+        .filter(|site| site.line >= 22 && site.line <= 33)
+        .map(|site| (site.name.as_str(), &site.receiver, site.access, site.line))
+        .collect();
+
+    assert_eq!(
+        uses,
+        [
+            ("owner", &Receiver::Bare, Access::Read, 22),
+            ("count", &Receiver::Own, Access::Write, 23),
+            ("count", &Receiver::Bare, Access::Update, 24),
+            ("Strings", &Receiver::Bare, Access::Read, 27),
+            ("inherited", &Receiver::Bare, Access::Read, 29),
+            ("Object", &Receiver::Bare, Access::Type, 31),
+            ("Service", &Receiver::Bare, Access::Type, 31),
+            ("User", &Receiver::Bare, Access::Type, 32),
+            ("User", &Receiver::Bare, Access::Type, 33),
+            ("User", &Receiver::Bare, Access::Type, 33),
+        ]
+    );
+}
+
+#[test]
+fn a_field_read_through_super_is_a_use_of_the_base_class_s_field() {
+    let raw = extract(
+        "package fx;\n\nclass B extends A {\n    int x;\n    void f() { super.x = 1; this.x = 2; }\n}\n",
+    );
+    let uses: Vec<(&str, &Receiver, Access)> = raw
+        .uses
+        .iter()
+        .filter(|site| site.name == "x")
+        .map(|site| (site.name.as_str(), &site.receiver, site.access))
+        .collect();
+
+    assert_eq!(
+        uses,
+        [
+            ("x", &Receiver::Path("A".to_owned()), Access::Write),
+            ("x", &Receiver::Own, Access::Write),
+        ]
+    );
+}
+
+#[test]
+fn a_lambda_parameter_shadows_a_field_only_inside_its_lambda() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "import fx.model.User;\n",
+        "\n",
+        "class A {\n",
+        "    User owner;\n",
+        "    void f(java.util.List<User> users) {\n",
+        "        users.forEach(owner -> owner.save());\n",
+        "        owner.save();\n",
+        "    }\n",
+        "}\n",
+    ));
+    let saves: Vec<(Option<&str>, u32)> = raw
+        .calls
+        .iter()
+        .filter(|call| call.callee == "save")
+        .map(|call| (call.receiver.as_deref(), call.line))
+        .collect();
+
+    assert_eq!(saves, [(Some(""), 8), (Some(".fx.model.User"), 9)]);
+}
+
+#[test]
+fn a_call_through_a_pattern_variable_names_its_type_and_one_through_super_names_the_field() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "import fx.model.User;\n",
+        "\n",
+        "class B extends A {\n",
+        "    void f(Object o) {\n",
+        "        if (o instanceof User u && u.valid()) {}\n",
+        "        switch (o) { case User v -> v.save(); default -> {} }\n",
+        "        super.owner.save();\n",
+        "    }\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>, u32)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref(), call.line))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("valid", Some(".fx.model.User"), 7),
+            ("save", Some(".fx.model.User"), 8),
+            ("save", Some("->owner"), 9),
+        ]
+    );
+}
+
+#[test]
+fn a_type_name_two_classes_declare_names_the_one_nearest_the_call() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "class A {\n",
+        "    static class Inner {}\n",
+        "}\n",
+        "\n",
+        "class B {\n",
+        "    static class Inner {}\n",
+        "    void f() {\n",
+        "        Inner.make();\n",
+        "    }\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(calls, [("make", Some(".fx.B.Inner"))]);
+}
+
+#[test]
+fn a_type_written_from_its_package_is_a_use_only_where_its_simple_name_names_that_type() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "import fx.model.User;\n",
+        "\n",
+        "class A {\n",
+        "    okhttp3.Headers headers;\n",
+        "    fx.Local local;\n",
+        "    fx.model.User user;\n",
+        "}\n",
+    ));
+    let names: Vec<&str> = raw.uses.iter().map(|site| site.name.as_str()).collect();
+
+    assert_eq!(names, ["Local", "User"]);
+}
+
+#[test]
+fn a_call_on_a_field_named_in_upper_case_goes_through_the_field_s_type() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "import fx.model.User;\n",
+        "\n",
+        "class A {\n",
+        "    static final User OWNER = null;\n",
+        "    void f() {\n",
+        "        OWNER.save();\n",
+        "        Strings.join();\n",
+        "    }\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("save", Some(".fx.model.User")),
+            ("join", Some(".fx.Strings"))
+        ]
+    );
+}
+
+#[test]
+fn a_type_written_from_its_package_as_a_call_s_object_is_checked_whole() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "import fx.other.User;\n",
+        "\n",
+        "class A {\n",
+        "    void f() {\n",
+        "        fx.model.User.of();\n",
+        "        fx.other.User.of();\n",
+        "    }\n",
+        "}\n",
+    ));
+    let uses: Vec<(&str, u32)> = raw
+        .uses
+        .iter()
+        .map(|site| (site.name.as_str(), site.line))
+        .collect();
+
+    assert_eq!(uses, [("User", 8)]);
+}
+
+#[test]
+fn a_call_on_a_constant_a_type_declares_goes_through_the_constant_s_type() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "import fx.model.User;\n",
+        "\n",
+        "class Config {\n",
+        "    static final User DEFAULT = null;\n",
+        "}\n",
+        "\n",
+        "class A {\n",
+        "    void f() {\n",
+        "        Config.DEFAULT.save();\n",
+        "    }\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+    let uses: Vec<(&str, u32)> = raw
+        .uses
+        .iter()
+        .map(|site| (site.name.as_str(), site.line))
+        .filter(|&(_, line)| line == 11)
+        .collect();
+
+    assert_eq!(calls, [("save", Some(".fx.model.User"))]);
+    assert_eq!(uses, [("DEFAULT", 11), ("Config", 11)]);
+}
+
+#[test]
+fn a_member_type_of_another_class_does_not_shadow_an_imported_type() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "import fx.model.User;\n",
+        "\n",
+        "class Other {\n",
+        "    static class User {}\n",
+        "}\n",
+        "\n",
+        "class App {\n",
+        "    void f(User user) {\n",
+        "        user.save();\n",
+        "    }\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(calls, [("save", Some(".fx.model.User"))]);
 }
