@@ -1,0 +1,92 @@
+//! Jam for the kartta code graph: the rules, actions and global variables of a Jam build file.
+//!
+//! [`Jam`] implements [`Language`] over a reader of its own, which follows the scanner and the grammar of Jam 2.5
+//! (`jam_src/scan.c` and `jam_src/jamgram.yy`). It claims every file named `jamfile` and every file whose extension is
+//! `jam`, in any case.
+//!
+//! # What a file extracts to
+//!
+//! Every `rule` definition and every `actions` definition is a function symbol spanning its body, signed by its head:
+//! `rule BuildApp target : sources`. Every variable a file assigns outside every rule's body, with `=`, `+=`, `?=` or
+//! `default =`, in an `if`, a loop or a `switch` too, is a variable symbol at its first such assignment in the file.
+//! An assignment inside a rule's body, one of a name the file declared `local`, one on targets (`x on t = v`) and one
+//! whose name is computed (`$(x) = v`) is no symbol. Jam has no namespaces, so a symbol's qualified name is its name,
+//! and every symbol is exported.
+//!
+//! # Fingerprint
+//!
+//! [`Jam::fingerprint`] identifies this crate's name and version and a digest of its source, which holds the reader.
+//! A change to `kartta-lang` is covered by `kartta_lang::FINGERPRINT`, which a cache keys beside it.
+//!
+//! # Examples
+//!
+//! ```
+//! use kartta_lang::Language;
+//! use kartta_lang_jam::Jam;
+//!
+//! let jam = Jam::new();
+//! assert!(jam.claims("app/jamfile") && jam.claims("rules.jam"));
+//!
+//! let raw = jam.extract(b"rule BuildApp\n{\n  Main $(1) : $(2) ;\n}\n");
+//! let names: Vec<&str> = raw.symbols.iter().map(|symbol| symbol.name.as_str()).collect();
+//! assert_eq!(names, ["BuildApp"]);
+//! ```
+
+use kartta_lang::path::{base, has_extension};
+use kartta_lang::{Conventions, DocComments, Language, RawExtraction, Repository, Resolver};
+
+use crate::resolve::Includes;
+
+mod lex;
+mod resolve;
+mod walk;
+
+const CONVENTIONS: Conventions = {
+    let mut conventions = Conventions::DEFAULT;
+    conventions.values_are_call_targets = false;
+    conventions.includers = Some("no file, since the extraction reads no include statement yet");
+    conventions
+};
+
+/// The Jam language.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct Jam;
+
+impl Jam {
+    /// The Jam language.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Language for Jam {
+    fn name(&self) -> &'static str {
+        "jam"
+    }
+
+    fn claims(&self, path: &str) -> bool {
+        base(path).eq_ignore_ascii_case("jamfile") || has_extension(path, &["jam"])
+    }
+
+    fn fingerprint(&self) -> &[u8] {
+        env!("SOURCE_ID").as_bytes()
+    }
+
+    fn conventions(&self) -> Conventions {
+        CONVENTIONS
+    }
+
+    fn doc_comments(&self) -> DocComments {
+        DocComments::lines(&["#"])
+    }
+
+    fn extract(&self, source: &[u8]) -> RawExtraction {
+        walk::raw_walk(source)
+    }
+
+    fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
+        Box::new(Includes)
+    }
+}

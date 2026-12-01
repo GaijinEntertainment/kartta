@@ -117,6 +117,7 @@ its family, and a family names one graph.
 - `dshl` (family `dshl`)
 - `go` (family `go`)
 - `hlsl` (family `dshl`)
+- `jam` (family `jam`)
 - `java` (family `jvm`)
 - `javascript` (family `jsts`)
 - `kotlin` (family `jvm`)

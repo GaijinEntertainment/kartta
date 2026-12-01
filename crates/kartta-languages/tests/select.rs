@@ -33,6 +33,7 @@ fn the_set_holds_every_language_under_its_listed_name_in_the_listed_order() {
             "kotlin",
             "hlsl",
             "csharp",
+            "jam",
         ]
     );
 }
@@ -66,6 +67,7 @@ fn each_file_of_the_set_goes_to_the_one_language_that_lists_its_extension() {
         ("kotlin", &["kt", "kts"]),
         ("hlsl", &["hlsl", "hlsli", "glsl"]),
         ("csharp", &["cs"]),
+        ("jam", &["jam"]),
     ];
     let languages = all();
 
@@ -82,6 +84,19 @@ fn each_file_of_the_set_goes_to_the_one_language_that_lists_its_extension() {
                 assert_eq!(claimants, [owner], "{path}");
             }
         }
+    }
+}
+
+#[test]
+fn a_file_named_jamfile_goes_to_jam_alone_in_any_case() {
+    let languages = all();
+
+    for path in ["jamfile", "src/Jamfile", "SRC/JAMFILE"] {
+        let claimants: Vec<&str> = (languages.iter())
+            .filter(|language| language.claims(path))
+            .map(|language| language.name())
+            .collect();
+        assert_eq!(claimants, ["jam"], "{path}");
     }
 }
 
@@ -121,7 +136,7 @@ fn an_unknown_name_fails_the_selection_and_the_error_lists_the_known_names() {
     assert_eq!(
         error.to_string(),
         "unknown languages \"golang\", \"Go\"; the known languages are go, cpp, typescript, tsx, javascript, \
-         daslang, quirrel, blk, rust, python, bash, php, ruby, lua, puppet, dshl, objc, java, kotlin, hlsl, csharp"
+         daslang, quirrel, blk, rust, python, bash, php, ruby, lua, puppet, dshl, objc, java, kotlin, hlsl, csharp, jam"
     );
 }
 

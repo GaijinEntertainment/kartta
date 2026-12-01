@@ -23,7 +23,8 @@
         "java",
         "kotlin",
         "hlsl",
-        "csharp"
+        "csharp",
+        "jam"
       ],
       "methods": [
         "analyze_change",

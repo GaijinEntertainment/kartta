@@ -15,6 +15,7 @@ members = [
     "crates/kartta-lang-daslang",
     "crates/kartta-lang-dshl",
     "crates/kartta-lang-go",
+    "crates/kartta-lang-jam",
     "crates/kartta-lang-jsts",
     "crates/kartta-lang-jvm",
     "crates/kartta-lang-lua",
@@ -53,6 +54,7 @@ kartta-lang-csharp = { version = "0.3.0", path = "crates/kartta-lang-csharp" }
 kartta-lang-daslang = { version = "0.3.0", path = "crates/kartta-lang-daslang" }
 kartta-lang-dshl = { version = "0.3.0", path = "crates/kartta-lang-dshl" }
 kartta-lang-go = { version = "0.3.0", path = "crates/kartta-lang-go" }
+kartta-lang-jam = { version = "0.3.0", path = "crates/kartta-lang-jam" }
 kartta-lang-jsts = { version = "0.3.0", path = "crates/kartta-lang-jsts" }
 kartta-lang-jvm = { version = "0.3.0", path = "crates/kartta-lang-jvm" }
 kartta-lang-lua = { version = "0.3.0", path = "crates/kartta-lang-lua" }
