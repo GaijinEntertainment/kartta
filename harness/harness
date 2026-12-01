@@ -105,6 +105,22 @@ GROUPS = {
         "symsize": ("symsize.py", [], (), "two bins per function: symbols and text bytes"),
         "resolve": ("ab.sh", [], (), "resolve-time A/B of two bins"),
     }),
+    "gates": ("per-commit gates", {
+        "rust": ("gates.sh", [], (), "fmt, width, notices, clippy, doc and tests per commit in one warm target"),
+        "lint": ("lintgates.sh", [], (), "actionlint, shellcheck, rumdl, links and version check per commit"),
+        "go": ("gogates.sh", [], (), "go vet, go test -race and govulncheck per commit"),
+        "node": ("nodegates.sh", [], (), "the Node binding's gates per commit"),
+        "ci-step": ("runstep.sh", [], (), "run one step of a CI workflow locally"),
+        "links": ("mdlinks.py", [], (), "Markdown links that resolve to nothing"),
+        "flake": ("repeat.sh", [], (), "a test's failure rate over many runs"),
+        "fresh": ("fresh.sh", [], (), "a fresh dependency resolve, built and tested"),
+    }),
+    "proof": ("show a test pins a behaviour", {
+        "mutate": ("mutate.sh", [], (), "apply each disabling change and report which tests fail"),
+        "substitute": ("substitute.py", [], (), "apply or reverse a substitution file"),
+        "tests-on-base": ("testsonbase.sh", [], ("kartta.checkout",), "a tip's tests on the base's code"),
+        "layouts": ("gitlayouts.sh", [], (), "ten git repository layouts for root-discovery changes"),
+    }),
     "refresh": ("refreshed answers against a fresh build", {
         "build": ("crates/series/build.sh", [], BASE, "build the series bin for one side"),
         "run": ("crates/series/run.sh", [], BASE, "run the refresh series on a configured tree"),
