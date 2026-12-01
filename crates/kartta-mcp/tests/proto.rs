@@ -82,3 +82,27 @@ fn a_message_is_found_by_its_qualified_name_and_outlined_with_its_service() {
         ]
     );
 }
+
+#[test]
+fn a_file_is_imported_by_the_file_whose_import_ends_with_its_path() {
+    let answers = answers(
+        &[
+            (
+                "api/fx/a.proto",
+                "syntax = \"proto3\";\nimport \"fx/b.proto\";\n",
+            ),
+            ("proto/fx/b.proto", "syntax = \"proto3\";\nmessage B {}\n"),
+        ],
+        &[("find_importers", json!({"file": "proto/fx/b.proto"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<importers of="proto/fx/b.proto" total="1">"#,
+            "<note>the proto graph counts the files whose import statement names this file</note>",
+            r#"<file path="api/fx/a.proto"/>"#,
+            "</importers>",
+        ])]
+    );
+}
