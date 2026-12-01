@@ -15,6 +15,7 @@ members = [
     "crates/kartta-lang-dshl",
     "crates/kartta-lang-go",
     "crates/kartta-lang-jsts",
+    "crates/kartta-lang-jvm",
     "crates/kartta-lang-lua",
     "crates/kartta-lang-php",
     "crates/kartta-lang-puppet",
@@ -51,6 +52,7 @@ kartta-lang-daslang = { version = "0.3.0", path = "crates/kartta-lang-daslang" }
 kartta-lang-dshl = { version = "0.3.0", path = "crates/kartta-lang-dshl" }
 kartta-lang-go = { version = "0.3.0", path = "crates/kartta-lang-go" }
 kartta-lang-jsts = { version = "0.3.0", path = "crates/kartta-lang-jsts" }
+kartta-lang-jvm = { version = "0.3.0", path = "crates/kartta-lang-jvm" }
 kartta-lang-lua = { version = "0.3.0", path = "crates/kartta-lang-lua" }
 kartta-lang-php = { version = "0.3.0", path = "crates/kartta-lang-php" }
 kartta-lang-puppet = { version = "0.3.0", path = "crates/kartta-lang-puppet" }

@@ -19,7 +19,8 @@
         "lua",
         "puppet",
         "dshl",
-        "objc"
+        "objc",
+        "java"
       ],
       "methods": [
         "analyze_change",
