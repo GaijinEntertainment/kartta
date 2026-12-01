@@ -754,3 +754,31 @@ fn a_call_on_a_value_of_a_sub_interface_reaches_a_method_a_class_inherits_beside
         ])]
     );
 }
+
+#[test]
+fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely() {
+    let answers = answers(
+        &[(
+            "p/C.java",
+            concat!(
+                "package p;\n\npublic class C {\n",
+                "    void f(int x) { }\n",
+                "    void f(String s) { }\n",
+                "    void byType() { f(\"s\"); }\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "p.C.byType"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.C.byType" total="1">"#,
+            r#"<match lang="jvm" of="byType" qn="p.C.byType" loc="p/C.java:6" total="1" unexpanded="1">"#,
+            r#"<ref name="f" qn="p.C.f" loc="p/C.java:4" role="consumer" confidence="likely" hops="1" at="6"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
