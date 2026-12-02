@@ -251,6 +251,11 @@ pub struct Conventions {
     /// bodiless mod declaration loads this file, so a crate root has none, and not a file that only names its items in
     /// a use declaration or a path`. `None` where the language states none.
     pub includers: Option<&'static str>,
+    /// The files of this language the language records as including a file of another language, as a phrase an
+    /// answer quotes after "counts" as it quotes [`Conventions::includers`]: Jam's `the Jam files whose Sources
+    /// list names this file`. A question about such a file, which that file's own graph cannot answer, lists them.
+    /// `None` where the language records no include of another language's file.
+    pub foreign_includers: Option<&'static str>,
     /// The module every file sees with no include, where only includes put a definition in a file's scope: a call with
     /// no receiver binds by its name alone only a definition of a file its own file reaches through includes, however
     /// deep, or of the file whose package this names, and a bare use under [`ValueUses::Expanded`] that the use's file
@@ -364,6 +369,7 @@ impl Conventions {
         directory_packages: false,
         include_reach: IncludeReach::Direct,
         includers: None,
+        foreign_includers: None,
         module_seen_everywhere: None,
         member_calls: MemberCalls::NearbyFreeFunctions,
         runtime_methods: &[],

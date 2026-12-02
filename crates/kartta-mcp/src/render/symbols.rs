@@ -450,43 +450,84 @@ pub(crate) fn implementations_outside(
     element.children(std::iter::once(note).chain(types))
 }
 
-/// What a `find_importers` call asked: the file, and how many of its importers the answer lists.
+/// What a `find_importers` call asked: the file, and how many of its importers the answer lists; and the files of
+/// other languages' graphs that name it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ImportersAsk<'a> {
     pub(crate) file: &'a str,
     pub(crate) listed: usize,
+    pub(crate) elsewhere: &'a [Elsewhere<'a>],
 }
 
-/// The `find_importers` answer: a `<file/>` per file that includes the file, nearest first, the first `listed` of
-/// them, `hops` marking one that includes it through another. `graphless` says why a file no graph answers for has
-/// none, and `counted` names the family of the graph that holds it with the
-/// [includers](kartta_lang::Conventions::includers) its language counts.
+/// The files of one graph whose includes name a file of another language's graph, or of none, with what that graph's
+/// language [counts](kartta_lang::Conventions::foreign_includers) as such an includer.
+#[derive(Debug, Clone)]
+pub(crate) struct Elsewhere<'a> {
+    pub(crate) family: &'a str,
+    pub(crate) counted: &'static str,
+    pub(crate) files: Vec<&'a str>,
+}
+
+/// The `find_importers` answer: a `<file/>` per file of another graph that names the file, marked with its `lang`,
+/// then one per file that includes it, nearest first, the first `listed` of them in all, `hops` marking one that
+/// includes it through another. `graphless` says why a file no graph answers for has none of its own, and `counted`
+/// names the family of the graph that holds it with the [includers](kartta_lang::Conventions::includers) its language
+/// counts.
 pub(crate) fn importers(
-    &ImportersAsk { file, listed }: &ImportersAsk<'_>,
+    &ImportersAsk {
+        file,
+        listed,
+        elsewhere,
+    }: &ImportersAsk<'_>,
     graphless: Graphless<'_>,
     dependents: Option<&Dependents<'_>>,
     counted: Option<(&str, &str)>,
 ) -> String {
     let element = Element::new("importers").attr("of", file);
-    let Some(dependents) = dependents else {
-        return element.attr("total", 0).inline(&graphless.note());
+    let own = dependents.map_or(&[][..], |dependents| dependents.found.as_slice());
+    let total = elsewhere
+        .iter()
+        .map(|graph| graph.files.len())
+        .sum::<usize>()
+        + own.len();
+    let mut counts: Vec<String> = match (dependents, counted) {
+        (None, _) => vec![graphless.note()],
+        (Some(_), Some((family, includers))) => {
+            vec![format!("the {family} graph counts {includers}")]
+        }
+        (Some(_), None) => Vec::new(),
     };
-    let cut = dependents.found.len() > listed;
+    counts.extend(
+        (elsewhere.iter())
+            .map(|graph| format!("the {} graph counts {}", graph.family, graph.counted)),
+    );
+    let counts = counts.join("; ");
+    let cut = total > listed;
     let element = element
-        .attr("total", dependents.found.len())
+        .attr("total", total)
         .optional("shown", cut.then_some(listed))
         .flag("truncated", cut)
-        .count("unexpanded", dependents.unexpanded);
-    let counts =
-        counted.map(|(family, includers)| format!("the {family} graph counts {includers}"));
-    if dependents.found.is_empty() {
-        return match counts {
-            Some(counts) => element.inline(&counts),
-            None => element.close(),
+        .count(
+            "unexpanded",
+            dependents.map_or(0, |dependents| dependents.unexpanded),
+        );
+    if total == 0 {
+        return if counts.is_empty() {
+            element.close()
+        } else {
+            element.inline(&counts)
         };
     }
-    let note = counts.map(|counts| Element::new("note").inline(&counts));
-    let records = dependents.found.iter().take(listed).map(|dependent| {
+    let note = (!counts.is_empty()).then(|| Element::new("note").inline(&counts));
+    let named = elsewhere.iter().flat_map(|graph| {
+        (graph.files.iter()).map(|path| {
+            Element::new("file")
+                .attr("path", path)
+                .attr("lang", graph.family)
+                .close()
+        })
+    });
+    let records = own.iter().map(|dependent| {
         Element::new("file")
             .attr("path", dependent.file)
             .optional("hops", (dependent.depth > 1).then_some(dependent.depth))
@@ -494,7 +535,7 @@ pub(crate) fn importers(
     });
     element.children(
         note.into_iter()
-            .chain(records)
+            .chain(named.chain(records).take(listed))
             .chain(cut.then(|| LIMIT_CUT.to_owned())),
     )
 }
