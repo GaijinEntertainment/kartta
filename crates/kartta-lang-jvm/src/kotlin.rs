@@ -5,6 +5,7 @@ use tree_sitter::Tree;
 
 use crate::resolve::Packages;
 
+mod skipped;
 mod walk;
 
 /// The Kotlin language.
@@ -53,10 +54,14 @@ impl Language for Kotlin {
             return RawExtraction::default();
         };
         let mut renamed: Option<Vec<u8>> = None;
-        while let Some(at) = unread_suspend(&tree) {
-            let copy = renamed.get_or_insert_with(|| source.to_vec());
-            copy[at] = b'_';
-            let Some(again) = parse(&grammar, copy) else {
+        let mut skipped = skipped::Skipped::default();
+        loop {
+            if let Some(at) = unread_suspend(&tree) {
+                renamed.get_or_insert_with(|| source.to_vec())[at] = b'_';
+            } else if !skipped.grow(&tree, renamed.as_deref().unwrap_or(source)) {
+                break;
+            }
+            let Some(again) = skipped.parse(&grammar, renamed.as_deref().unwrap_or(source)) else {
                 break;
             };
             tree = again;

@@ -431,6 +431,144 @@ fn a_file_that_names_something_suspend_keeps_every_declaration_and_call_after_it
     );
 }
 
+fn names_and_lines(raw: &RawExtraction) -> Vec<(&str, u32)> {
+    raw.symbols
+        .iter()
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.line))
+        .collect()
+}
+
+#[test]
+fn a_primary_constructor_on_the_line_after_the_class_name_keeps_the_rest_of_the_file() {
+    let raw = extract(concat!(
+        "package p\n\n",
+        "class C {\n",
+        "    class Entry\n",
+        "    // made by C alone\n",
+        "    private constructor(val key: String) {\n",
+        "        fun get(): String = key\n",
+        "    }\n",
+        "}\n\n",
+        "class A\n",
+        "(val x: Int)\n\n",
+        "class G<T>\n",
+        "@Ann internal constructor(val t: T)\n\n",
+        "class O {\n",
+        "    class N\n",
+        "    (val y: Int) {\n",
+        "        fun m(): Int = helper()\n",
+        "    }\n",
+        "}\n\n",
+        "fun helper(): Int = 1\n\n",
+        "class W\n",
+        "/** Doc. */\n",
+        "@Keep\n",
+        "internal constructor( // the handle\n",
+        "    private var handle: Long,\n",
+        ") : Base() {\n",
+        "    fun close() = helper()\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, u32)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+
+    assert_eq!(
+        names_and_lines(&raw),
+        [
+            ("p.C", 3),
+            ("p.C.Entry", 4),
+            ("p.C.Entry.key", 6),
+            ("p.C.Entry.get", 7),
+            ("p.A", 11),
+            ("p.A.x", 12),
+            ("p.G", 14),
+            ("p.G.t", 15),
+            ("p.O", 17),
+            ("p.O.N", 18),
+            ("p.O.N.y", 19),
+            ("p.O.N.m", 20),
+            ("p.helper", 24),
+            ("p.W", 26),
+            ("p.W.handle", 30),
+            ("p.W.close", 32)
+        ]
+    );
+    assert_eq!(calls, [("helper", 20), ("Base", 31), ("helper", 32)]);
+}
+
+#[test]
+fn an_annotated_declaration_on_the_line_after_a_class_name_stays_its_own_in_a_file_the_grammar_misreads()
+ {
+    let raw = extract(concat!(
+        "package p\n\n",
+        "class K\n",
+        "@Ann fun k(): Int = 1\n\n",
+        "fun broken(: Int) {}\n\n",
+        "fun after() = 1\n",
+    ));
+
+    assert_eq!(
+        names_and_lines(&raw),
+        [("p.K", 3), ("p.k", 4), ("p.broken", 6), ("p.after", 8)]
+    );
+}
+
+#[test]
+fn a_comment_that_holds_a_dollar_run_between_a_class_and_its_constructor_keeps_the_rest_of_the_file()
+ {
+    let raw = extract(concat!(
+        "package p\n\n",
+        "class A // costs $$\"\n",
+        "(val x: Int)\n\n",
+        "fun after(): Int = 1\n",
+    ));
+
+    assert_eq!(
+        names_and_lines(&raw),
+        [("p.A", 3), ("p.A.x", 4), ("p.after", 6)]
+    );
+}
+
+#[test]
+fn a_string_that_opens_with_more_than_one_dollar_keeps_the_rest_of_the_file() {
+    let raw = extract(concat!(
+        "package p\n\n",
+        "val x = 1\n",
+        "val s = $$\"cost $${x} and $plain\"\n",
+        "val r = $$$\"\"\"\n",
+        "    $$$x $${x} ${g()}\n",
+        "\"\"\"\n",
+        "fun after(): Int = g()\n",
+        "fun g(): Int = 1\n",
+    ));
+    let calls: Vec<(&str, u32)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    let uses: Vec<(&str, u32)> = raw
+        .uses
+        .iter()
+        .map(|site| (site.name.as_str(), site.line))
+        .collect();
+
+    assert_eq!(
+        names_and_lines(&raw),
+        [
+            ("p.x", 3),
+            ("p.s", 4),
+            ("p.r", 5),
+            ("p.after", 8),
+            ("p.g", 9)
+        ]
+    );
+    assert_eq!(calls, [("g", 8)]);
+    assert_eq!(uses, [("x", 4), ("x", 6), ("Int", 8), ("Int", 9)]);
+}
+
 #[test]
 fn a_call_with_one_type_argument_the_grammar_reads_as_comparisons_is_a_call() {
     let raw = extract(concat!(
