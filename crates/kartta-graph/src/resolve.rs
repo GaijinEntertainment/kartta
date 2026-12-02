@@ -1726,6 +1726,7 @@ impl<'g> Cascade<'g> {
             None => self
                 .one_type_outside_tests(call, &shape, targets)
                 .filter(|&at| self.is_in_the_caller_s_scope(call, at))
+                .or_else(|| self.offered_where_pasted(call, candidates, reach))
                 .map(|at| (at, confidence::UNIQUE))
                 .or_else(|| {
                     self.resolve_by_proximity(call, candidates, reach)
@@ -2024,6 +2025,44 @@ impl<'g> Cascade<'g> {
                     .any(|declaration| self.reaches(file, declaration.file))
         };
         reaches(call.file) || self.graph.includers_of(call.file).any(reaches)
+    }
+
+    // constraint: a script pastes a file it includes at the include, so a bare call in the included file sees what the
+    // includer's includes define, and each includer offers what its own call binds through them: the first of the
+    // overloads one direct include defines, else of the one file its includes reach in turn; the name binds only where
+    // every includer that offers a definition offers the same one
+    fn offered_where_pasted(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'_>,
+        reach: Option<&Reach>,
+    ) -> Option<SymbolAt> {
+        if self.conventions.include_reach != IncludeReach::Script || call.receiver.is_some() {
+            return None;
+        }
+        let offered_to = |includer: u32| {
+            let includes = self.includes(includer);
+            let defined =
+                (includes.iter()).map(|&included| candidates.in_file(self.graph, included));
+            let direct = self.offered(call, reach, defined);
+            if direct != Scoped::Nothing {
+                return direct;
+            }
+            let closure = self.closure(includer);
+            let reached = (candidates.named)
+                .chunk_by(|left, right| left.file == right.file)
+                .filter(|defined| closure.binary_search(&defined[0].file).is_ok());
+            self.offered(call, reach, reached)
+        };
+        let mut offered = None;
+        for includer in self.graph.includers_of(call.file) {
+            match offered_to(includer) {
+                Scoped::Nothing => {}
+                Scoped::One(at) if offered.is_none_or(|bound| bound == at) => offered = Some(at),
+                Scoped::One(_) | Scoped::Several => return None,
+            }
+        }
+        offered
     }
 
     // constraint: a type test code defines stands in for the type outside test code that it shares the name of, or

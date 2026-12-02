@@ -84,6 +84,11 @@ pub const RE_EXPORT: u8 = 65;
 /// A DSHL use its own file and includes leave unbound binds here the one file that declares the name, of all the
 /// scripts the use's file compiles in.
 ///
+/// Under [`IncludeReach::Script`](kartta_lang::IncludeReach::Script), a bare call whose name several callables share
+/// binds here what the files including the caller's file offer it through their other includes, directly or else in
+/// turn, where each that offers one offers the same definition: a call in an included `.glsl` file binds the first of
+/// the `mod` overloads a header the block included before it defines, as the block's own call does.
+///
 /// Under [`Conventions::module_seen_everywhere`](kartta_lang::Conventions::module_seen_everywhere), a call with no
 /// receiver binds here and at the steps below only a definition its file reaches or that module holds.
 pub const UNIQUE: u8 = 60;
