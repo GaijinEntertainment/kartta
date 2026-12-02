@@ -136,6 +136,9 @@ const CONVENTIONS: Conventions = {
     conventions.include_reach = IncludeReach::Script;
     conventions.includers =
         Some("the files whose include, or #include inside an hlsl block, names this file");
+    conventions.foreign_includers = Some(
+        "the files whose include, or #include inside an hlsl block, names this file, listed with lang=\"dshl\"",
+    );
     conventions
 };
 

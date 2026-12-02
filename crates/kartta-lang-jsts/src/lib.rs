@@ -180,6 +180,10 @@ const CONVENTIONS: Conventions = {
     conventions.includers = Some(
         "the files whose import, export ... from, require or import() of a string resolves to this file",
     );
+    conventions.foreign_includers = Some(
+        "the files whose import, export ... from, require or import() of a string resolves to this file, listed \
+         with lang=\"jsts\"",
+    );
     conventions
 };
 
