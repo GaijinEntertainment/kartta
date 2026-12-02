@@ -144,7 +144,7 @@ lost, and what would reopen it.
 - [3.21 Search definitions by the words of their names and paths](/design-docs/adr/3.21-definition-search.md)
 - [3.22 Analyze what a change reaches with the walk the call queries take](/design-docs/adr/3.22-change-impact-analysis.md)
 - [3.23 Judge code dead only where the graph sees it used](/design-docs/adr/3.23-dead-code-judgment.md)
-- [3.24 Count what a graph holds and how its calls bind when asked](/design-docs/adr/3.24-graph-stats-and-coverage.md)
+- [3.24 Count what an engine holds, its bytes and how its calls bind, when asked](/design-docs/adr/3.24-graph-stats-and-coverage.md)
 - [3.34 Record each read and write of a field or a value, and bind it when a query asks](/design-docs/adr/3.34-field-and-value-uses.md)
 - [3.35 Pick a shared name's symbol by its path, and list the others](/design-docs/adr/3.35-shared-name-selection.md)
 - [3.36 Keep a graph's files in path order through labelled blocks](/design-docs/adr/3.36-graph-file-order.md)
