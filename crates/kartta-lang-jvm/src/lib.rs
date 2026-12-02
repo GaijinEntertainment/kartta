@@ -77,7 +77,11 @@
 //! `: Base(name)`, calls a constructor of the base class; and an infix call, `owner to user`, calls its function on
 //! its left side. A call that passes one type argument, `check<User>(owner)`, is a call though the grammar reads it as
 //! two comparisons. A call of a local function, and a read of a local, a parameter or a lambda's `it`, record nothing;
-//! a property read or written and a type named are uses, as a Java field and type are.
+//! a property read or written and a type named are uses, as a Java field and type are. A top-level extension function,
+//! `fun String.shout()`, names the type it extends as its parent, and a call on a value that no member of the value's
+//! type answers, `s.shout()`, binds the extension function of its name that the file sees nearest, its own, its
+//! package's or an imported file's, whose type is the value's or one above it, and one of any type, as a guess, on a
+//! value whose type the walk cannot name.
 //!
 //! # Fingerprint
 //!
@@ -101,8 +105,8 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, Implements,
-    InheritedMembers, Language, MemberCalls, OwnMembers, ParentSpelling, RawExtraction,
+    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
+    Implements, InheritedMembers, Language, MemberCalls, OwnMembers, ParentSpelling, RawExtraction,
     ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, ValueUses,
 };
 
@@ -123,7 +127,9 @@ const CONVENTIONS: Conventions = {
     conventions.inherited_members = InheritedMembers::Found;
     // constraint: a method invocation names a method, never a field, a local or a type, JLS 6.5.7.1 and 15.12
     conventions.values_are_call_targets = false;
-    conventions.member_calls = MemberCalls::Members;
+    // constraint: a call with an explicit receiver calls a member of the receiver's type, else an extension function
+    // of that type or a type above it, Kotlin specification overload-resolution.md:186-208
+    conventions.member_calls = MemberCalls::MembersOrExtensions(ExtensionCallers(calls_extensions));
     // constraint: the class of a value the extraction cannot name, a call's result or a library's object, is most
     // often declared far from the call, so the nearest namesake of its method is most often not the one it runs
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
@@ -149,6 +155,14 @@ const CONVENTIONS: Conventions = {
     );
     conventions
 };
+
+// constraint: a Java method invocation on a value looks the method up among the members of the value's type and of
+// the types above it alone, JLS 15.12.1 and javac `Resolve.java`:1874-1897 (`findMethod`)
+/// Whether a member call in the file at `path` can call an extension function: a Kotlin file's can, a Java file's
+/// cannot.
+fn calls_extensions(path: &str) -> bool {
+    Kotlin.claims(path)
+}
 
 /// The Java language.
 #[derive(Debug, Clone, Copy, Default)]
