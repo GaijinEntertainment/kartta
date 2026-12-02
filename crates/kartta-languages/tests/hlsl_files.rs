@@ -45,6 +45,15 @@ fn callers<'g>(graph: &'g Graph, name: &str) -> Vec<(&'g str, u8)> {
         .collect()
 }
 
+fn callee_names<'g>(graph: &'g Graph, name: &str) -> Vec<(&'g str, u8)> {
+    (graph.callees(name, Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect()
+}
+
 const COMMON: &str = "float hlslTwice(float x) { return x * 2.0; }\n";
 
 const USER: &str = "#include \"common.hlsli\"\n\nfloat4 main_ps(float x : TEXCOORD0) : SV_Target\n{\n  \
@@ -400,4 +409,76 @@ fn an_hlsl_block_calls_what_its_includes_define_and_reads_what_dshl_declares() {
         .map(|site| (site.site_of.qualified_name, site.line))
         .collect();
     assert_eq!(readers, [("lit", 4), ("shade", 7)]);
+}
+
+const NESTED: &str = "struct Inner {\n  float v;\n  void Abort() { v = 0; }\n  void Flush() { v = 1; }\n};\n\
+                      struct Outer {\n  Inner inner;\n  void Abort() { inner.Abort(); }\n  \
+                        void Stop() { inner.Flush(); }\n  void Flush() { inner.Flush(); }\n};\n";
+
+#[test]
+fn a_member_call_on_a_field_binds_the_method_of_the_field_s_type() {
+    let (_tree, engine) = build(&[("a.hlsl", NESTED)]);
+    let graph = graph(&engine, "a.hlsl");
+    let mut flushed = callers(graph, "Inner::Flush");
+    flushed.sort_unstable();
+
+    assert_eq!(
+        callee_names(graph, "Outer::Abort"),
+        [("Inner::Abort", confidence::RECEIVER)]
+    );
+    assert_eq!(
+        flushed,
+        [
+            ("Outer::Flush", confidence::RECEIVER),
+            ("Outer::Stop", confidence::RECEIVER)
+        ]
+    );
+    assert_eq!(callers(graph, "Outer::Flush"), []);
+    let aborted = (graph.callees("Outer::Abort", Limits::new(1))).expect("the name is defined");
+    assert_eq!(aborted.self_call, None);
+}
+
+#[test]
+fn a_call_through_a_chain_the_graph_cannot_follow_keeps_its_receiver_past_the_direct_includes() {
+    let (_tree, engine) = build(&[
+        (
+            "emu.hlsli",
+            "struct Emu {\n  float Sample(int s) { return 0; }\n};\n",
+        ),
+        ("common.hlsli", "#include \"emu.hlsli\"\n"),
+        (
+            "a.hlsl",
+            "#include \"common.hlsli\"\n\
+             float viaHeader(int i) { Material m; return m.textures[i].Sample(0); }\n\
+             float viaValue() { return make().Compute(); }\n",
+        ),
+    ]);
+
+    assert_eq!(
+        callee_names(graph(&engine, "a.hlsl"), "viaHeader"),
+        [("Emu::Sample", confidence::UNIQUE)]
+    );
+}
+
+const SLOTS: &str = "struct Tex {\n  float Sample(int s) { return 0; }\n};\n\
+                     struct Slot {\n  float Sample(int s) { return 1; }\n};\n\
+                     struct Material {\n  Slot textures[4];\n  Slot albedo;\n};\n\
+                     float viaElement(int i) { Material m; return m.textures[i].Sample(0); }\n\
+                     float viaField() { Material m; return m.albedo.Sample(0); }\n";
+
+#[test]
+fn a_member_call_through_fields_and_elements_binds_the_method_of_the_last_link_s_type() {
+    let (_tree, engine) = build(&[("b.hlsl", SLOTS)]);
+    let graph = graph(&engine, "b.hlsl");
+    let mut sampled = callers(graph, "Slot::Sample");
+    sampled.sort_unstable();
+
+    assert_eq!(
+        sampled,
+        [
+            ("viaElement", confidence::RECEIVER),
+            ("viaField", confidence::RECEIVER)
+        ]
+    );
+    assert_eq!(callers(graph, "Tex::Sample"), []);
 }

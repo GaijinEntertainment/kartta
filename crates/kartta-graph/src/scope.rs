@@ -5,7 +5,7 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
     BareReceivers, CallableRole, CallsOnValues, InheritedMembers, MemberCalls, ParentSpelling,
-    ReceiverMembers, SymbolKind, UnlistedReceivers, UntypedOwners, ValueUses,
+    ReceiverMembers, Receivers, SymbolKind, UnlistedReceivers, UntypedOwners, ValueUses,
 };
 
 use crate::candidates::Candidates;
@@ -1236,19 +1236,31 @@ impl Cascade<'_> {
         call: &Call,
         candidates: &Candidates<'_>,
     ) -> OwnerMember {
-        let (Some(_), Some(receiver)) =
-            (self.conventions.scope_separator, self.named_receiver(call))
-        else {
+        let Some(receiver) = self.named_receiver(call) else {
             return OwnerMember::NotDeclared;
         };
         let written = self.graph.strings.resolve(receiver);
-        if let Some(chain) = fields_spelled(written) {
-            return self.class_of_fields(call, chain).map_or(
+        let separator = self.conventions.scope_separator;
+        if (separator.is_some() || self.conventions.receivers == Receivers::FieldChains)
+            && let Some(chain) = fields_spelled(written)
+        {
+            let owned = self.class_of_fields(call, chain).map_or(
                 OwnerMember::Elsewhere,
                 |(class, spelled)| {
                     self.member_of_a_reached_class(call, candidates, (class, &spelled))
                 },
             );
+            // constraint: where the language sets no scope separator, a chain the graph cannot follow, as one through a
+            // type a C++ header declares, keeps its spelling, since read as a call on a value it binds a namesake past
+            // the direct includes, a method of another type
+            return if separator.is_none() && owned == OwnerMember::Elsewhere {
+                OwnerMember::NotDeclared
+            } else {
+                owned
+            };
+        }
+        if separator.is_none() {
+            return OwnerMember::NotDeclared;
         }
         let Some(class) = self.bare_owner(receiver) else {
             return OwnerMember::Elsewhere;
@@ -1278,8 +1290,11 @@ impl Cascade<'_> {
                 .owner?;
             self.class_of_field(call, own, first)?
         } else {
-            let separator = self.conventions.scope_separator?;
-            let bare = unargued(root).rsplit(separator).next()?;
+            let root = unargued(root);
+            let bare = match self.conventions.scope_separator {
+                Some(separator) => root.rsplit(separator).next()?,
+                None => root,
+            };
             let owner = self.graph.strings.get(bare)?;
             self.class_of_aliased_field(call, (owner, root), first)?
         };
