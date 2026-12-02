@@ -303,6 +303,7 @@ lost, and what would reopen it.
 - [3.230 Extract Java as the first language of the jvm family](/design-docs/adr/3.230-java-extraction.md)
 - [3.232 Extract Protocol Buffers with a reader of its own, its imports bound by path suffix](/design-docs/adr/3.232-proto-extraction.md)
 - [3.233 Extract the script of a Vue single-file component into the jsts family](/design-docs/adr/3.233-vue-script-extraction.md)
+- [3.236 Read a TypeScript or JavaScript file as a module where TypeScript binds it as one](/design-docs/adr/3.236-jsts-module-files.md)
 
 ## crates/kartta-languages
 
