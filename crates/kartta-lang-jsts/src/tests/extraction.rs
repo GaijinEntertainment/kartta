@@ -339,6 +339,36 @@ fn an_export_clause_without_a_source_exports_the_declarations_it_names() {
 }
 
 #[test]
+fn a_default_export_or_an_export_assignment_of_a_name_exports_what_it_names() {
+    let default = extracted(
+        "src/a.ts",
+        "function shown() {}\nfunction hidden() {}\nexport default shown;\n",
+    );
+    let assigned = extracted(
+        "src/b.ts",
+        "function shown() {}\nfunction hidden() {}\nexport = shown;\n",
+    );
+
+    for extraction in [&default, &assigned] {
+        assert!(symbol(extraction, "shown").exported);
+        assert!(!symbol(extraction, "hidden").exported);
+    }
+}
+
+#[test]
+fn a_declare_global_block_exports_what_it_declares() {
+    let source = "declare global {\n  var goto: (path: string) => void\n  function reset(): void\n\
+                  interface Settings { theme: string }\n}\nfunction hidden() {}\nexport {};\n";
+
+    let extraction = extracted("src/shims.ts", source);
+
+    assert!(symbol(&extraction, "goto").exported);
+    assert!(symbol(&extraction, "reset").exported);
+    assert!(symbol(&extraction, "Settings").exported);
+    assert!(!symbol(&extraction, "hidden").exported);
+}
+
+#[test]
 fn a_private_method_is_not_visible_outside_its_module() {
     let source =
         "export class Store {\n    private load() {}\n    #reset() {}\n    refresh() {}\n}\n";

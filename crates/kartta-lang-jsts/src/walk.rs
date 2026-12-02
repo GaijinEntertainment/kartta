@@ -19,7 +19,7 @@ use self::exports::binds_a_require;
 use self::locals::Locals;
 use self::uses::{constructed_type, names_a_value};
 use crate::syntax::{
-    BLOCK_STATEMENTS, declaration_start_line, declarator_kind, declared_var, end_line,
+    BLOCK_STATEMENTS, child_nodes, declaration_start_line, declarator_kind, declared_var, end_line,
     function_value, is_function_type, is_member_exported, is_strict, member_name,
     named_child_nodes, parents, trim_quotes, type_name,
 };
@@ -214,6 +214,8 @@ struct Emitter<'s> {
     returned: Vec<String>,
     exported_ids: (Option<usize>, Option<usize>),
     exported_names: Vec<String>,
+    /// The end of the `declare global` block the walk is in, whose declarations every file sees.
+    global_until: usize,
     file_is_generated: bool,
     parameter_calls: bool,
     overloads: OverloadRun,
@@ -237,6 +239,7 @@ impl<'s> Emitter<'s> {
             returned: Vec::new(),
             exported_ids: (None, None),
             exported_names: Vec::new(),
+            global_until: 0,
             file_is_generated,
             parameter_calls: false,
             overloads: OverloadRun::default(),
@@ -269,6 +272,9 @@ impl<'s> Emitter<'s> {
             }
             "interface_declaration" => self.type_with_members(node, SymbolKind::Interface),
             "internal_module" | "module" => self.type_with_members(node, SymbolKind::Namespace),
+            "ambient_declaration" if child_nodes(node).any(|child| child.kind() == "global") => {
+                self.global_until = node.end_byte();
+            }
             "class" => self.class_expression(node),
             "type_alias_declaration" => {
                 self.type_declaration(node, SymbolKind::TypeAlias, Vec::new());
@@ -949,9 +955,12 @@ impl<'s> Emitter<'s> {
             .map_or_else(|| name.to_owned(), |owner| format!("{owner}.{name}"))
     }
 
+    // constraint: TypeScript declares what a `declare global` block holds in the global scope, which every file sees
     fn is_export_target(&self, node: Node<'_>) -> bool {
         let id = Some(node.id());
-        self.exported_ids.0 == id || self.exported_ids.1 == id
+        self.exported_ids.0 == id
+            || self.exported_ids.1 == id
+            || node.start_byte() < self.global_until
     }
 
     fn member(&self, name: String, kind: SymbolKind, node: Node<'_>) -> Symbol {
