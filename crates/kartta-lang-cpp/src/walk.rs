@@ -4087,6 +4087,26 @@ void F() {
     }
 
     #[test]
+    fn scoped_template_calls_drop_their_own_template_arguments_and_keep_the_scopes() {
+        let raw = extract(
+            b"void f() {\n  dag::bit_cast<float>(1u);\n  a::b::make<int, 2>();\n  ::ns::get<T>();\n\
+              Box<int>::create<char>();\n  T::template apply<int>(0);\n  ns::plain();\n}\n",
+        );
+
+        assert_eq!(
+            callees(&raw),
+            [
+                "dag::bit_cast",
+                "a::b::make",
+                "::ns::get",
+                "Box<int>::create",
+                "T::apply",
+                "ns::plain",
+            ]
+        );
+    }
+
+    #[test]
     fn templated_casts_emit_no_calls() {
         let raw = extract(
             br"

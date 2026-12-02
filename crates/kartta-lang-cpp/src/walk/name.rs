@@ -123,11 +123,11 @@ pub(super) fn call_target(call: Node<'_>, source: &[u8]) -> Option<(String, Opti
             (function_base_name(field, source), receiver)
         }
         "qualified_identifier" if function.child_by_field_name("scope").is_some() => {
-            (text(function, source), None)
+            (scoped_callee(function, source)?, None)
         }
         "qualified_identifier" => {
             let name = function.child_by_field_name("name")?;
-            (format!("::{}", function_base_name(name, source)), None)
+            (format!("::{}", scoped_callee(name, source)?), None)
         }
         "template_function" => (
             unless_cast(text(function.child_by_field_name("name")?, source))?,
@@ -137,6 +137,18 @@ pub(super) fn call_target(call: Node<'_>, source: &[u8]) -> Option<(String, Opti
     };
 
     Some(target).filter(|(callee, _)| !callee.is_empty())
+}
+
+/// A scoped callee with its scopes as written and its own template arguments dropped, `ns::f` of `ns::f<int>`.
+fn scoped_callee(function: Node<'_>, source: &[u8]) -> Option<String> {
+    let mut terminal = function;
+    while terminal.kind() == "qualified_identifier" {
+        terminal = terminal.child_by_field_name("name")?;
+    }
+    let mut callee =
+        String::from_utf8_lossy(&source[function.start_byte()..terminal.start_byte()]).into_owned();
+    callee.push_str(&function_base_name(terminal, source));
+    Some(callee)
 }
 
 fn unless_cast(name: String) -> Option<String> {
