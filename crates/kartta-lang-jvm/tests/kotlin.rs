@@ -457,6 +457,37 @@ fn a_call_with_one_type_argument_the_grammar_reads_as_comparisons_is_a_call() {
     assert_eq!(types, [("Any", 3), ("Int", 4), ("Int", 5), ("Unit", 6)]);
 }
 
+#[test]
+fn a_lambda_after_parenthesized_arguments_is_an_argument_of_that_call() {
+    let raw = extract(concat!(
+        "package fx\n\nfun f(x: Any) {\n",
+        "    two(1) { }\n",
+        "    two(1, { })\n",
+        "    one { }\n",
+        "    x.two(1) { }\n",
+        "    none() { }\n",
+        "    make(1)(2)\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, u32, u8)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.line, call.arguments))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("two", 4, 2),
+            ("two", 5, 2),
+            ("one", 6, 1),
+            ("two", 7, 3),
+            ("none", 8, 1),
+            ("make", 9, 1)
+        ]
+    );
+}
+
 fn resolve(language: &dyn Language, source: &str, path: &str, files: &[&str]) -> Extraction {
     let repository = MemoryRepository::new::<&str, &str>([]).with_paths(files);
     let resolver = language.resolver(&repository);
