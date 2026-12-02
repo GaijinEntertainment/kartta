@@ -1,7 +1,8 @@
-//! Times resolving every call site of one language: builds the engine once, then resolves the whole graph `runs` times
-//! and prints the fastest and the median.
+//! Times resolving every call site of one language family's graph: builds the engine once, then resolves the whole
+//! graph `runs` times and prints the fastest and the median. The languages of one family, as `java,kotlin`, build that
+//! family's graph from all of them.
 //!
-//! usage: resolution <root> <language> <runs>
+//! usage: resolution <root> <language[,language...]> <runs>
 
 use std::time::Instant;
 
@@ -9,13 +10,15 @@ use kartta::{BuildOptions, Engine, IgnoreSources};
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let root = args.next().expect("usage: resolution <root> <language> <runs>");
-    let language = args.next().expect("usage: resolution <root> <language> <runs>");
+    let usage = "usage: resolution <root> <language[,language...]> <runs>";
+    let root = args.next().expect(usage);
+    let names = args.next().expect(usage);
+    let names: Vec<&str> = names.split(',').collect();
     let runs: usize = args.next().map_or(21, |runs| runs.parse().expect("a count"));
 
     let mut options = BuildOptions::default();
     options.ignore_sources = IgnoreSources::InTree;
-    let languages = kartta_languages::select([language.as_str()]).expect("a known language");
+    let languages = kartta_languages::select(&names).expect("known languages");
     let outcome = Engine::build(std::path::Path::new(&root), &options, languages, None).expect("build");
     assert!(
         outcome.errors.is_empty(),
@@ -24,10 +27,14 @@ fn main() {
         outcome.errors.first()
     );
     let engine = outcome.engine;
+    let family = engine
+        .languages()
+        .find(|&(name, _)| name == names[0])
+        .map_or(names[0], |(_, family)| family);
     let (_, graph) = engine
         .graphs()
-        .find(|(family, _)| *family == language)
-        .expect("the language's graph");
+        .find(|(name, _)| *name == family)
+        .expect("a graph of the family: the tree holds none of its files otherwise");
 
     let mut times: Vec<f64> = (0..runs)
         .map(|_| {

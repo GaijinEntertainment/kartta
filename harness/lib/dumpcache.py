@@ -30,9 +30,9 @@ The measuring bins are not cached: --print-bin prints the built binary's path to
   extract-time  extraction alone, per language and round: extract-time <root> [rounds] [language,...]
   build-time    one build and no query, to run under harness time ab: build-time <root> [language,...]
   dhat          the heap of one build: [DHAT_OUT=<profile.json>] dhat <root> [cache-dir]; compare with harness time dhat
-  resolution    resolving one language's graph again: resolution <root> <language> <runs>
+  resolution    resolving one family's graph again: resolution <root> <language[,language...]> <runs>
   resolver      the Rust resolver alone: resolver <root> <runs>
-  unbound       every unbound call site of one language with its reason: unbound <root> <language> <out.tsv>
+  unbound       every unbound call site of one family with its reason: unbound <root> <language[,...]> <out.tsv>
   warm          builds from a content cache: warm <root> <cache-dir> <runs>
   follow        a followed engine's refresh of one manifest: follow <root> <manifest> <rounds>
   whole         whole refreshes of an unchanged tree, time and heap per call: whole <root> <rounds>

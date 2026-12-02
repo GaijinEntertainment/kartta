@@ -12,10 +12,11 @@
   `edges`, `sites` and `implementors`, because the last two read parents that `edges` does not.
 - `dump one <rev|checkout> --bin B --print-bin` builds a measuring bin and prints its path: `extract <file>...` (a
   file's raw extraction, printed whole), `extract-time`, `build-time <root> [languages]` (one build and no query; it
-  builds Rust only unless given languages), `dhat <root> [cache-dir]`, `resolution <root> <language> <runs>`,
-  `resolver`, `warm`, `follow`, `refresh`, `whole <root> <rounds>` and `unbound <root> <language> <out.tsv>` (each
-  unbound call site with its reason: `comm` over two sides lists the sites whose reason moved). Each bin's header in
-  `crates/edges/src` states its output.
+  builds Rust only unless given languages), `dhat <root> [cache-dir]`, `resolution <root> <languages> <runs>`,
+  `resolver`, `warm`, `follow`, `refresh`, `whole <root> <rounds>` and `unbound <root> <languages> <out.tsv>` (each
+  unbound call site of the family's graph with its reason: `comm` over two sides lists the sites whose reason moved).
+  Each bin's header in `crates/edges/src` states its output. `languages` are one family's, comma-separated, as
+  `--language` takes them.
 - `dump many [--bin B --language L --threads N] <side>=<rev|checkout>... -- <tree>...` runs `one` for every side and
   tree and prints one tab-separated `<side> <tree> <dump>` line each, `<side> <tree> FAILED` for a side that failed.
   Build progress is mixed into its output: select the dumps with `rg '^<side> '`, not `tail`.
