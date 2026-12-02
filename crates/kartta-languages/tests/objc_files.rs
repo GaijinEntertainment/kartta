@@ -109,6 +109,90 @@ fn a_send_on_a_class_the_graph_does_not_hold_binds_the_own_class_s_namesake_as_a
 }
 
 #[test]
+fn a_send_on_a_class_the_graph_does_not_hold_binds_another_class_s_namesake_as_a_guess() {
+    let (_tree, engine) = build(&[(
+        "shade.m",
+        "@interface Highlight : NSObject\n- (int)color;\n@end\n\n\
+         @implementation Highlight\n- (int)color { return 1; }\n@end\n\n\
+         void paint(UIColor *tint) { [tint color]; }\n",
+    )]);
+    let (_, graph) = engine
+        .graph_of("shade.m")
+        .expect("a language claims the file");
+
+    let callers: Vec<(&str, u8)> = (graph.callers("Highlight::color", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect();
+    assert_eq!(callers, [("paint", confidence::FIRST_PARTY)]);
+}
+
+#[test]
+fn a_send_on_a_chain_of_fields_binds_the_file_s_namesake() {
+    let (_tree, engine) = build(&[(
+        "shade.m",
+        "@interface Highlight : NSObject\n- (int)color;\n@end\n\n\
+         @implementation Highlight\n- (int)color { return 1; }\n@end\n\n\
+         @interface Shade : NSObject {\n  UIColor *_tint;\n}\n@end\n\n\
+         @implementation Shade\n- (void)paint { [self->_tint color]; }\n@end\n",
+    )]);
+    let (_, graph) = engine
+        .graph_of("shade.m")
+        .expect("a language claims the file");
+
+    let callers: Vec<(&str, u8)> = (graph.callers("Highlight::color", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect();
+    assert_eq!(callers, [("Shade::paint", confidence::SAME_FILE)]);
+}
+
+#[test]
+fn a_send_on_a_chain_of_fields_binds_the_caller_s_own_namesake_as_a_guess() {
+    let (_tree, engine) = build(&[(
+        "shade.m",
+        "@interface Shade : NSObject {\n  UIColor *_tint;\n}\n- (int)color;\n@end\n\n\
+         @implementation Shade\n- (int)color { return 2; }\n- (void)paint { [self->_tint color]; }\n@end\n",
+    )]);
+    let (_, graph) = engine
+        .graph_of("shade.m")
+        .expect("a language claims the file");
+
+    let callers: Vec<(&str, u8)> = (graph.callers("Shade::color", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect();
+    assert_eq!(callers, [("Shade::paint", confidence::FIRST_PARTY)]);
+}
+
+#[test]
+fn a_send_on_a_receiver_the_walk_cannot_type_binds_the_file_s_namesake() {
+    let (_tree, engine) = build(&[(
+        "pad.m",
+        "@interface Pad : NSObject\n- (int)count;\n@end\n\n\
+         @implementation Pad\n- (int)count { return 1; }\n@end\n\n\
+         static Pad *pads;\nint total(void) { return [pads count]; }\n",
+    )]);
+    let (_, graph) = engine
+        .graph_of("pad.m")
+        .expect("a language claims the file");
+
+    let callers: Vec<(&str, u8)> = (graph.callers("Pad::count", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect();
+    assert_eq!(callers, [("total", confidence::SAME_FILE)]);
+}
+
+#[test]
 fn an_import_includes_the_header_it_names_and_binds_what_the_header_declares() {
     let (_tree, engine) = build(&[
         ("widget.h", "int widgetCount(void);\n"),
