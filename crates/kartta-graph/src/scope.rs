@@ -671,6 +671,15 @@ impl Cascade<'_> {
             .is_some_and(|up| up.owners.contains(&owner))
     }
 
+    /// Whether a type above `ty` that the graph holds has the qualified name `qualified`.
+    pub(crate) fn has_located_ancestor(&self, ty: SymbolAt, qualified: Str) -> bool {
+        self.type_ancestors(ty).is_some_and(|up| {
+            up.homes
+                .iter()
+                .any(|&(_, home)| home.qualified == Some(qualified))
+        })
+    }
+
     fn type_ancestors(&self, ty: SymbolAt) -> Option<Rc<Ancestors>> {
         derived(&self.type_ancestors, ty, || {
             self.walk_type_ancestors(ty).map(Rc::new)
@@ -878,7 +887,7 @@ impl Cascade<'_> {
     fn takes_a_member_alone(&self, call: &Call) -> bool {
         match self.conventions.member_calls {
             MemberCalls::NearbyFreeFunctionsUnlessTyped => self.receiver_names_a_type(call),
-            MemberCalls::Members => true,
+            MemberCalls::Members | MemberCalls::MembersOrExtensions(_) => true,
             MemberCalls::ModulePaths => !self.receiver_names_a_module(call),
             _ => false,
         }

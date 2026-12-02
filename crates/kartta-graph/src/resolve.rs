@@ -843,19 +843,22 @@ impl<'g> Cascade<'g> {
             }
             ConstantValue::NoValueType | ConstantValue::Untold => call,
         };
-        let resolved = self.resolve_by_tiers(call).and_then(|(at, confidence)| {
-            if self.is_unbound_namespace(at) || !self.constant_receiver_reaches(call, at) {
-                Err(Miss::NotAdmitted)
-            } else if matches!(constant, ConstantValue::Untold)
-                || self.writes_on_a_value(call)
-                || self.own_member_on_a_field(call, at)
-                || (confidence == confidence::SAME_FILE && self.sends_to_another_class(call, at))
-            {
-                Ok((at, confidence::FIRST_PARTY))
-            } else {
-                Ok((at, confidence))
-            }
-        });
+        let resolved = (self.resolve_by_tiers(call))
+            .or_else(|miss| self.extension(call).ok_or(miss))
+            .and_then(|(at, confidence)| {
+                if self.is_unbound_namespace(at) || !self.constant_receiver_reaches(call, at) {
+                    Err(Miss::NotAdmitted)
+                } else if matches!(constant, ConstantValue::Untold)
+                    || self.writes_on_a_value(call)
+                    || self.own_member_on_a_field(call, at)
+                    || (confidence == confidence::SAME_FILE
+                        && self.sends_to_another_class(call, at))
+                {
+                    Ok((at, confidence::FIRST_PARTY))
+                } else {
+                    Ok((at, confidence))
+                }
+            });
         let made_may_decide = match resolved {
             Ok((at, _)) => self.graph.sym(at).flags.is_made(),
             Err(miss) => miss == Miss::Ambiguous && self.names_a_made_definition(call.callee),
