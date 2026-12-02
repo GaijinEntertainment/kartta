@@ -86,6 +86,46 @@ pub(crate) struct StoredFile {
 }
 
 impl StoredFile {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        // constraint: every field named, so a field added to a file is counted or named here as holding no heap
+        let Self {
+            path: _,
+            dir: _,
+            parent_dir: _,
+            package: _,
+            symbols,
+            parents,
+            value_types,
+            locals,
+            callables,
+            folded,
+            calls,
+            file_scope_names,
+            local_calls,
+            uses,
+            includes,
+            re_exports,
+            bindings,
+            assertions,
+            words,
+        } = self;
+        size_of_val(&**symbols)
+            + size_of_val(&**parents)
+            + size_of_val(&**value_types)
+            + size_of_val(&**locals)
+            + size_of_val(&**callables)
+            + size_of_val(&**folded)
+            + size_of_val(&**calls)
+            + size_of_val(&**file_scope_names)
+            + size_of_val(&**local_calls)
+            + size_of_val(&**uses)
+            + size_of_val(&**includes)
+            + size_of_val(&**re_exports)
+            + size_of_val(&**bindings)
+            + size_of_val(&**assertions)
+            + words.get().map_or(0, WordSet::allocated_bytes)
+    }
+
     pub(crate) fn holder(&self, index: u32) -> Option<u32> {
         of_symbol(&self.locals, index, |local| local.symbol).map(|local| local.holder)
     }

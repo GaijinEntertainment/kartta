@@ -46,6 +46,16 @@ impl Strings {
         id
     }
 
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let Self {
+            bytes,
+            spans,
+            table,
+            state: _,
+        } = self;
+        bytes.capacity() + spans.capacity() * size_of::<(u32, u32)>() + table.allocation_size()
+    }
+
     pub(crate) fn get(&self, text: &str) -> Option<Str> {
         let hash = self.state.hash_one(text);
         self.table
