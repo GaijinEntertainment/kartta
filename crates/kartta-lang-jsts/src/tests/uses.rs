@@ -425,6 +425,60 @@ fn a_strict_file_keeps_a_block_s_function_to_its_block() {
 }
 
 #[test]
+fn a_file_its_extension_makes_a_module_keeps_a_block_s_function_to_its_block() {
+    for path in ["lib.mjs", "lib.mts"] {
+        assert_eq!(
+            bare_reads(&extracted(path, BLOCKS), "read"),
+            ["config", "top", "config", "root", "key", "item", "width"],
+            "{path}"
+        );
+    }
+    for path in ["lib.cjs", "lib.MJS"] {
+        assert!(
+            bare_reads(&extracted(path, BLOCKS), "read").contains(&"helper"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_module_s_block_function_keeps_the_uses_inside_its_block() {
+    let source = "if (ready) {\n  function helper() { return helper; }\n  function other() { return helper; }\n}\n";
+    let extraction = extracted("lib.mjs", source);
+
+    assert_eq!(bare_reads(&extraction, "helper"), ["helper"]);
+    assert_eq!(bare_reads(&extraction, "other"), ["helper"]);
+
+    let source = concat!(
+        "if (ready) {\n  function helper() { return helper; }\n}",
+        " else {\n  function helper() { return helper; }\n}\n",
+    );
+    assert_eq!(
+        bare_reads(&extracted("lib.mjs", source), "helper"),
+        ["helper", "helper"]
+    );
+}
+
+#[test]
+fn a_module_s_block_function_keeps_a_use_that_a_top_level_declaration_of_its_name_binds() {
+    for declaration in [
+        "var helper;\n",
+        "function helper() {}\n",
+        "class helper {}\n",
+    ] {
+        for source in [
+            format!("{declaration}{BLOCKS}"),
+            format!("{BLOCKS}{declaration}"),
+        ] {
+            assert!(
+                bare_reads(&extracted("lib.mjs", &source), "read").contains(&"helper"),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_var_in_a_block_keeps_its_name_as_a_receiver_after_the_block_and_names_no_type_for_a_member() {
     let extraction = extracted(
         "lib.js",

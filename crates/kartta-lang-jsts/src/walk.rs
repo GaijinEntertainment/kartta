@@ -14,7 +14,7 @@ use kartta_lang::{
 use tree_sitter::{Node, Tree};
 
 use self::context::{parameter_name, parameters_of, untyped_name};
-pub(crate) use self::exports::{DEFAULT_IMPORT_FORM, MODULE_FORM, mark_module};
+pub(crate) use self::exports::{DEFAULT_IMPORT_FORM, MODULE_FORM, SCRIPT_USES_FORM, mark_module};
 use self::exports::{binds_a_require, writes_an_export};
 use self::locals::Locals;
 use self::uses::{constructed_type, names_a_value};
@@ -78,6 +78,9 @@ pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> (RawExtractio
     // seen every declaration
     emitter.locals.settle(&mut emitter.raw);
     let mut raw = emitter.raw;
+    if !emitter.script_uses.is_empty() {
+        exports::mark_script_uses(&mut raw, &emitter.script_uses);
+    }
     if emitter.parameter_calls {
         calls::settle_parameter_calls(&mut raw);
     }
@@ -185,6 +188,10 @@ enum Binding {
     /// A name an import or a `require` binds, or a function or a class the module declares at its top level: a name
     /// taken as a value uses it, and a member taken of it keeps the name as its receiver.
     Definition,
+    /// A function a block outside every body declares, the span reaching over each block that declares the name, which
+    /// only Annex B.3.3 makes the module's name, in a script that is not strict code: a [`Binding::Definition`] there,
+    /// and in a module a binding of those blocks alone.
+    Script(Span),
 }
 
 // constraint: a binding lives until the innermost scope around its declaration ends — a function, a block, a catch
@@ -221,6 +228,8 @@ struct Emitter<'s> {
     parameter_calls: bool,
     /// Whether a statement makes the file a module `module.exports` hands out, were it JavaScript.
     commonjs: bool,
+    /// The index in the extraction's uses of each use a [`Binding::Script`] binds.
+    script_uses: Vec<usize>,
     overloads: OverloadRun,
     raw: RawExtraction,
 }
@@ -246,6 +255,7 @@ impl<'s> Emitter<'s> {
             file_is_generated,
             parameter_calls: false,
             commonjs: false,
+            script_uses: Vec::new(),
             overloads: OverloadRun::default(),
             raw: RawExtraction::default(),
         }
@@ -378,7 +388,8 @@ impl<'s> Emitter<'s> {
 
     // constraint: a `var` that a block outside every body declares belongs to the module, and in a script that is not
     // strict code so does a function the block declares, as ECMAScript's Annex B.3.3 scopes it; a `let`, a `const` and
-    // a class stay the block's
+    // a class stay the block's. Only a path makes some files modules, and the walk sees none, so such a function that
+    // no other top-level declaration names binds outside its block as a script's alone
     fn hoist_blocks<'t>(
         &mut self,
         statements: &mut Vec<Node<'t>>,
@@ -393,7 +404,7 @@ impl<'s> Emitter<'s> {
                 "function_declaration" | "generator_function_declaration"
                     if !*strict.get_or_insert_with(|| is_strict(program, self.source)) =>
                 {
-                    self.declare_module_name(statement);
+                    self.declare_script_function(statement);
                 }
                 kind if BLOCK_STATEMENTS.contains(&kind) => {
                     statements.extend(named_child_nodes(statement).rev());
@@ -497,6 +508,20 @@ impl<'s> Emitter<'s> {
     fn declare_module_name(&mut self, declaration: Node<'_>) {
         if let Some(name) = declaration.child_by_field_name("name") {
             self.declare(name.byte_range(), usize::MAX, Binding::Definition);
+        }
+    }
+
+    fn declare_script_function(&mut self, declaration: Node<'_>) {
+        if let Some(name) = declaration.child_by_field_name("name") {
+            let declared = self.bindings.get(&self.source[name.byte_range()]);
+            let binding = match (declaration.parent(), declared) {
+                (Some(block), None) => Binding::Script((block.start_byte(), block.end_byte())),
+                (Some(block), Some(&Binding::Script((start, end)))) => {
+                    Binding::Script((start.min(block.start_byte()), end.max(block.end_byte())))
+                }
+                _ => Binding::Definition,
+            };
+            self.declare(name.byte_range(), usize::MAX, binding);
         }
     }
 

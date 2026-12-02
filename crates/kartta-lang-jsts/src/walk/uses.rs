@@ -37,11 +37,18 @@ impl Emitter<'_> {
     // export of the name is no use
     pub(super) fn value_use(&mut self, identifier: Node<'_>, caller: SymbolId) {
         let binding = self.binding(&self.source[identifier.byte_range()]);
-        if !matches!(binding, Some(Binding::Module(_) | Binding::Definition))
-            || is_callee(identifier)
+        if !matches!(
+            binding,
+            Some(Binding::Module(_) | Binding::Definition | Binding::Script(_))
+        ) || is_callee(identifier)
             || declares(identifier)
         {
             return;
+        }
+        if let Some(&Binding::Script((start, end))) = binding
+            && !(start..end).contains(&identifier.start_byte())
+        {
+            self.script_uses.push(self.raw.uses.len());
         }
         let access = access_of(identifier);
         self.push_use(caller, identifier, (Receiver::Bare, access));
@@ -104,7 +111,7 @@ impl Emitter<'_> {
                 Some(Held::Type(typed) | Held::Constructed(typed)) => self.spelled(*typed),
                 Some(Held::Returned(_)) | None => String::new(),
             },
-            Some(Binding::Type | Binding::Definition) | None => {
+            Some(Binding::Type | Binding::Definition | Binding::Script(_)) | None => {
                 String::from_utf8_lossy(name).into_owned()
             }
         }
