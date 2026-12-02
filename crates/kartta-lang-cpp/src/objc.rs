@@ -8,6 +8,7 @@
 //! the signatures as the file writes them are put back.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, parse, text, uncommented};
 use kartta_lang::{RawExtraction, SymbolKind};
@@ -89,6 +90,7 @@ struct Copy<'s> {
     selectors: HashMap<String, String>,
     encodings: HashMap<String, String>,
     written: Option<HashSet<String>>,
+    declared: Option<HashSet<String>>,
     heads: Vec<Head>,
     sent: HashMap<String, String>,
 }
@@ -105,6 +107,7 @@ impl<'s> Copy<'s> {
             selectors: HashMap::new(),
             encodings: HashMap::new(),
             written: None,
+            declared: None,
             heads: Vec::new(),
             sent: HashMap::new(),
         }
@@ -210,6 +213,7 @@ impl<'s> Copy<'s> {
             return;
         };
         let body = head_end(node);
+        self.declared = None;
         let extends = node.child_by_field_name("category").is_some()
             || child_nodes(node).any(|child| child.kind() == "(");
         let outer = if extends {
@@ -462,17 +466,128 @@ impl<'s> Copy<'s> {
         }
     }
 
-    /// A property, a field of its class: its attributes are dropped, and in a category or an extension, which declares
-    /// no field of its own, the whole of it.
+    /// A property, a field of its class followed by the accessors it declares: its attributes are dropped, and in a
+    /// category or an extension, which declares no field of its own, only the accessors are written, out of line.
     fn property(&mut self, node: Node<'_>) {
         let declaration = child_nodes(node).find(|child| child.kind() == "struct_declaration");
-        match (&self.members, declaration) {
-            (Members::Class, Some(declaration)) => {
-                self.replace_range(node.start_byte(), declaration.start_byte(), "");
-                self.walk(declaration);
-            }
-            _ => self.replace(node, ""),
+        let Some(declaration) = declaration.filter(|_| !matches!(self.members, Members::None))
+        else {
+            self.replace(node, "");
+            return;
+        };
+        let accessors = self.accessors(node, declaration);
+        if matches!(self.members, Members::Class) {
+            self.replace_range(node.start_byte(), declaration.start_byte(), "");
+            self.walk(declaration);
+            self.copy_to(declaration.end_byte());
+        } else {
+            self.replace_range(node.start_byte(), declaration.end_byte(), "");
         }
+        self.emit(&accessors);
+    }
+
+    // constraint: a property declares a getter named by its `getter=` or else its own name, and unless it is
+    // `readonly` a setter named by its `setter=` or else `set` and its name capitalized, each only where its class,
+    // category or extension declares no method of that selector (`SemaObjC::ProcessPropertyDecl`,
+    // clang/lib/Sema/SemaObjCProperty.cpp:2372 and :2451, `SelectorTable::constructSetterName`,
+    // clang/lib/Basic/IdentifierTable.cpp:758)
+    /// The accessors `node` declares, written as member functions' declarations in the class body or out of line,
+    /// with the property's head as their signature.
+    fn accessors(&mut self, node: Node<'_>, declaration: Node<'_>) -> String {
+        let attributes = Attributes::of(node, self.source);
+        let owner = match &self.members {
+            Members::OutOfLine(owner) => format!("{owner}::"),
+            _ => String::new(),
+        };
+        let of_class = if attributes.of_class && owner.is_empty() {
+            "static "
+        } else {
+            ""
+        };
+        let line = line(declaration.end_position().row);
+        let head = uncommented(node, node.start_byte()..declaration.end_byte(), self.source);
+        let head = head.trim_end().trim_end_matches(';').trim_end().to_owned();
+        let declarators: Vec<Node<'_>> = child_nodes(declaration)
+            .filter(|child| child.kind() == "struct_declarator")
+            .filter_map(|declarator| declarator.named_child(0))
+            .collect();
+        let specifiers = declarators
+            .first()
+            .map_or_else(|| declaration.start_byte(), Node::start_byte);
+        let specifiers =
+            String::from_utf8_lossy(&self.source[declaration.start_byte()..specifiers]);
+        let mut written = String::new();
+        for declarator in declarators {
+            let Some(name) = declared_name(declarator) else {
+                continue;
+            };
+            let before = cpp_type(&format!(
+                "{specifiers} {}",
+                String::from_utf8_lossy(&self.source[declarator.start_byte()..name.start_byte()])
+            ));
+            let after =
+                String::from_utf8_lossy(&self.source[name.end_byte()..declarator.end_byte()]);
+            let after = if after.trim().is_empty() {
+                String::new()
+            } else {
+                cpp_type(&after)
+            };
+            let property = text(name, self.source);
+            let getter = (attributes.getter.clone()).unwrap_or_else(|| property.clone());
+            let (returns, trailing) = if after.is_empty() {
+                (before.as_str(), String::new())
+            } else {
+                ("auto", format!(" -> {before}{after}"))
+            };
+            if let Some(getter) = self.undeclared(node, getter, (line, &head)) {
+                let _ = write!(written, " {of_class}{returns} {owner}{getter}(){trailing};");
+            }
+            let setter = (attributes.setter.clone()).unwrap_or_else(|| setter_of(&property));
+            if !attributes.readonly
+                && let Some(setter) = self.undeclared(node, setter, (line, &head))
+            {
+                let _ = write!(
+                    written,
+                    " void {owner}{setter}({before} {property}{after});"
+                );
+            }
+        }
+        written
+    }
+
+    /// The name the copy writes `selector` under where the class, the category or the extension that declares the
+    /// property `node` declares no method of it, recording the accessor's head at `line`.
+    fn undeclared(
+        &mut self,
+        node: Node<'_>,
+        selector: String,
+        (line, head): (u32, &str),
+    ) -> Option<String> {
+        if self.declares(node, &selector) {
+            return None;
+        }
+        let encoded = self.encode(&selector);
+        self.heads.push(Head {
+            line,
+            name: selector,
+            signature: Some(head.to_owned()),
+            kind: None,
+        });
+        Some(encoded)
+    }
+
+    /// Whether the class, the category or the extension that declares the property `node` declares a method of
+    /// `selector` itself.
+    fn declares(&mut self, node: Node<'_>, selector: &str) -> bool {
+        let source = self.source;
+        let declared = self.declared.get_or_insert_with(|| {
+            (node.parent().into_iter())
+                .flat_map(child_nodes)
+                .filter(|child| child.kind() == "method_declaration")
+                .map(|method| Method::of(method, source).selector)
+                .collect()
+        });
+        declared.contains(selector)
     }
 
     /// The instance variables of a class, fields of its body; an implementation's, outside every class body the copy
@@ -549,7 +664,10 @@ impl<'s> Copy<'s> {
             .map(|head| ((head.line, head.name.as_str()), head))
             .collect();
         for symbol in &mut raw.symbols {
-            let Some(head) = heads.get(&(symbol.line, symbol.name.as_str())) else {
+            let Some(head) = heads
+                .get(&(symbol.line, symbol.name.as_str()))
+                .filter(|_| symbol.kind != SymbolKind::Field)
+            else {
                 continue;
             };
             if head.signature.is_some() {
@@ -660,6 +778,58 @@ fn is_self_property(node: Node<'_>, source: &[u8]) -> bool {
     argument.is_some_and(|argument| {
         argument.kind() == "identifier" && &source[argument.byte_range()] == b"self"
     }) && child_nodes(node).any(|child| child.kind() == ".")
+}
+
+/// What a property's attributes say of its accessors: the getter and the setter they name, whether it has no setter,
+/// and whether it is the class's own.
+#[derive(Default)]
+struct Attributes {
+    getter: Option<String>,
+    setter: Option<String>,
+    readonly: bool,
+    of_class: bool,
+}
+
+impl Attributes {
+    fn of(node: Node<'_>, source: &[u8]) -> Self {
+        let mut attributes = Self::default();
+        let written = child_nodes(node)
+            .filter(|child| child.kind() == "property_attributes_declaration")
+            .flat_map(named_child_nodes);
+        for attribute in written {
+            let mut words = named_child_nodes(attribute).map(|word| text(word, source));
+            match (words.next().as_deref(), words.next()) {
+                (Some("readonly"), _) => attributes.readonly = true,
+                (Some("class"), _) => attributes.of_class = true,
+                (Some("getter"), Some(name)) => attributes.getter = Some(name),
+                (Some("setter"), Some(name)) => attributes.setter = Some(format!("{name}:")),
+                _ => {}
+            }
+        }
+        attributes
+    }
+}
+
+/// The name a property's declarator declares, inside its pointers, its block and its parentheses.
+fn declared_name(declarator: Node<'_>) -> Option<Node<'_>> {
+    let mut declarator = declarator;
+    while !matches!(declarator.kind(), "identifier" | "field_identifier") {
+        declarator =
+            (declarator.child_by_field_name("declarator")).or_else(|| declarator.named_child(0))?;
+    }
+    Some(declarator)
+}
+
+/// The selector of the setter a property of `name` declares where it names none: `set`, then `name` with its first
+/// letter in upper case, then the colon of its one argument.
+fn setter_of(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    format!(
+        "set{}{}:",
+        first.map(String::from).unwrap_or_default(),
+        letters.as_str()
+    )
 }
 
 /// Moves `cursor` past the subtree it stands on to the next node in preorder, and answers whether it found one.
@@ -1072,6 +1242,8 @@ mod tests {
                 ("Widget".to_owned(), 9, SymbolKind::Class),
                 ("Widget::_x".to_owned(), 10, SymbolKind::Field),
                 ("Widget::title".to_owned(), 12, SymbolKind::Field),
+                ("Widget::title".to_owned(), 12, SymbolKind::Method),
+                ("Widget::setTitle:".to_owned(), 12, SymbolKind::Method),
                 ("Widget::extra".to_owned(), 19, SymbolKind::Method),
                 (
                     "Widget::initWithFrame:style:".to_owned(),
@@ -1118,6 +1290,88 @@ mod tests {
         assert!(
             keys.contains(&"Widget::initWithFrame:style:(CGRect,int)"),
             "{keys:?}"
+        );
+    }
+
+    #[test]
+    fn a_property_declares_the_accessors_its_class_does_not_declare() {
+        let raw = extract(
+            b"@interface Widget : NSObject
+@property (nonatomic, readonly) int count;
+@property (nonatomic, getter=isHidden, setter=hide:) BOOL hidden;
+@property (class) Widget *shared;
+@property (copy) void (^handler)(int code);
+@property int x, y;
+- (int)y;
+@end
+
+@interface Widget ()
+@property (nonatomic) NSString *secret;
+@end
+",
+        );
+
+        assert_eq!(
+            outline(&raw),
+            [
+                ("Widget".to_owned(), 1, SymbolKind::Class),
+                ("Widget::count".to_owned(), 2, SymbolKind::Field),
+                ("Widget::count".to_owned(), 2, SymbolKind::Method),
+                ("Widget::hidden".to_owned(), 3, SymbolKind::Field),
+                ("Widget::isHidden".to_owned(), 3, SymbolKind::Method),
+                ("Widget::hide:".to_owned(), 3, SymbolKind::Method),
+                ("Widget::shared".to_owned(), 4, SymbolKind::Field),
+                ("Widget::shared".to_owned(), 4, SymbolKind::Method),
+                ("Widget::setShared:".to_owned(), 4, SymbolKind::Method),
+                ("Widget::handler".to_owned(), 5, SymbolKind::Field),
+                ("Widget::handler".to_owned(), 5, SymbolKind::Method),
+                ("Widget::setHandler:".to_owned(), 5, SymbolKind::Method),
+                ("Widget::x".to_owned(), 6, SymbolKind::Field),
+                ("Widget::y".to_owned(), 6, SymbolKind::Field),
+                ("Widget::x".to_owned(), 6, SymbolKind::Method),
+                ("Widget::setX:".to_owned(), 6, SymbolKind::Method),
+                ("Widget::setY:".to_owned(), 6, SymbolKind::Method),
+                ("Widget::y".to_owned(), 7, SymbolKind::Method),
+                ("Widget::secret".to_owned(), 11, SymbolKind::Method),
+                ("Widget::setSecret:".to_owned(), 11, SymbolKind::Method),
+            ]
+        );
+        let keys: Vec<&str> = (raw.callables.iter())
+            .map(|callable| callable.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "Widget::count()",
+                "Widget::isHidden()",
+                "Widget::hide:(BOOL)",
+                "Widget::shared()",
+                "Widget::setShared:(Widget *)",
+                "Widget::x()",
+                "Widget::setX:(int)",
+                "Widget::setY:(int)",
+                "Widget::y()",
+                "Widget::secret()",
+                "Widget::setSecret:(NSString *)"
+            ]
+        );
+        assert_eq!(
+            symbol(&raw, "Widget::setSecret:", 11).signature.as_deref(),
+            Some("@property (nonatomic) NSString *secret")
+        );
+        let count: Vec<(SymbolKind, Option<&str>)> = (raw.symbols.iter())
+            .filter(|symbol| symbol.qualified_name == "Widget::count")
+            .map(|symbol| (symbol.kind, symbol.signature.as_deref()))
+            .collect();
+        assert_eq!(
+            count,
+            [
+                (SymbolKind::Field, Some("int count")),
+                (
+                    SymbolKind::Method,
+                    Some("@property (nonatomic, readonly) int count")
+                )
+            ]
         );
     }
 

@@ -161,7 +161,62 @@ fn a_header_that_declares_a_class_outlines_with_its_properties_and_methods() {
         .collect();
     assert_eq!(
         outline,
-        [("Widget", 3), ("Widget::title", 4), ("Widget::drawIn:", 5)]
+        [
+            ("Widget", 3),
+            ("Widget::title", 4),
+            ("Widget::title", 4),
+            ("Widget::setTitle:", 4),
+            ("Widget::drawIn:", 5)
+        ]
+    );
+}
+
+#[test]
+fn a_send_of_a_synthesized_accessor_calls_the_accessor_its_property_declares() {
+    let (_tree, engine) = build(&[
+        (
+            "w.h",
+            "@interface Widget : NSObject\n@property (nonatomic, copy) NSString *title;\n\
+             @property (nonatomic) int count;\n@end\n\n@interface Widget (Extra)\n\
+             @property (nonatomic) BOOL shown;\n@end\n",
+        ),
+        (
+            "w.m",
+            "#import \"w.h\"\n\n@implementation Widget\n- (NSString *)title { return @\"x\"; }\n@end\n",
+        ),
+        (
+            "u.m",
+            "#import \"w.h\"\n\nvoid synth(Widget *widget) {\n  int n = [widget count];\n  [widget setCount:3];\n\
+             [widget title];\n  [widget setTitle:@\"y\"];\n  [widget setShown:[widget shown]];\n}\n",
+        ),
+    ]);
+    let (_, graph) = engine.graph_of("u.m").expect("a language claims the file");
+
+    let mut callees: Vec<(&str, &str, u32, u8)> = (graph.callees("synth", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| {
+            let symbol = &reached.symbol;
+            (
+                symbol.qualified_name,
+                symbol.file,
+                symbol.line,
+                reached.confidence,
+            )
+        })
+        .collect();
+    callees.sort_unstable();
+    assert_eq!(
+        callees,
+        [
+            ("Widget::count", "w.h", 3, confidence::RECEIVER),
+            ("Widget::setCount:", "w.h", 3, confidence::RECEIVER),
+            ("Widget::setShown:", "w.h", 7, confidence::RECEIVER),
+            ("Widget::setTitle:", "w.h", 2, confidence::RECEIVER),
+            ("Widget::shown", "w.h", 7, confidence::RECEIVER),
+            ("Widget::title", "w.m", 4, confidence::RECEIVER)
+        ]
     );
 }
 
