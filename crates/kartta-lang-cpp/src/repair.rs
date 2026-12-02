@@ -100,6 +100,20 @@ pub(crate) fn for_parse(source: &[u8]) -> Option<Vec<u8>> {
     repaired.copy
 }
 
+/// The source with each conditional that splits a statement, a return type or a linkage read as [`for_parse`] reads
+/// it, for a grammar that reads a conditional's branches as runs of whole statements, as the C++ one does.
+pub(crate) fn split_conditionals_taken(source: &[u8]) -> Option<Vec<u8>> {
+    let mut repaired = Repaired::of(source);
+    let mut at = 0;
+    while at < source.len() {
+        for directives in split_conditional(source, at).into_iter().flatten() {
+            repaired.blank(directives);
+        }
+        at += line_len(&source[at..]) + 1;
+    }
+    repaired.copy
+}
+
 /// The copy of a source that a repair blanks or renames, made at its first change, so a source with nothing to repair
 /// costs no allocation.
 struct Repaired<'s> {

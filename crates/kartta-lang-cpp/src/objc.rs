@@ -29,6 +29,8 @@ pub(crate) fn extract(source: &[u8]) -> RawExtraction {
     {
         return RawExtraction::default();
     }
+    let repaired = crate::repair::split_conditionals_taken(source);
+    let source = repaired.as_deref().unwrap_or(source);
     let Some(tree) = parse(&grammar(), source) else {
         return RawExtraction::default();
     };
@@ -1523,6 +1525,86 @@ int objcTwice(int x) { return x * 2; }
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_conditional_whose_branches_each_open_with_else_keeps_the_methods_around_it() {
+        let raw = extract(
+            b"@interface W
+- (void)a;
+- (void)later;
+- (void)ping;
+@end
+
+@implementation W
+- (void)a {
+  if (x) {
+    [self ping];
+  }
+#ifdef A
+  else if (y) {
+#else
+  else {
+#endif
+    [self ping];
+  }
+}
+- (void)later {
+  [self ping];
+}
+- (void)ping {
+}
+@end
+",
+        );
+
+        assert_eq!(
+            calls(&raw),
+            [
+                ("W::a -> ping".to_owned(), Some("W"), 10),
+                ("W::a -> ping".to_owned(), Some("W"), 17),
+                ("W::later -> ping".to_owned(), Some("W"), 21),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_condition_each_branch_writes_keeps_the_methods_around_it() {
+        let raw = extract(
+            b"@implementation View
+- (void)handle:(int)type {
+#if NEW_SDK
+  if (type == 1)
+#else
+  if (type == 2)
+#endif
+  {
+    [self ping];
+  }
+#if NEW_SDK
+  else if (type == 3)
+#else
+  else if (type == 4)
+#endif
+  {
+    [self ping];
+  }
+}
+- (void)later {
+  [self ping];
+}
+@end
+",
+        );
+
+        assert_eq!(
+            calls(&raw),
+            [
+                ("View::handle: -> ping".to_owned(), Some("View"), 9),
+                ("View::handle: -> ping".to_owned(), Some("View"), 17),
+                ("View::later -> ping".to_owned(), Some("View"), 21),
+            ]
+        );
     }
 
     const SENDS: &[u8] = b"@interface Widget : NSObject

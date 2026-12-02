@@ -224,6 +224,8 @@
 //! - A forward `@class` or `@protocol`, an `@import`, a `@synthesize` and a `@dynamic` yield nothing, and neither do a
 //!   `@selector`, an `@encode` and an `@available`, which read as a value; a send the Objective-C grammar reads only
 //!   with an error inside is left as written, for the C++ grammar to read what it can.
+//! - A conditional that splits a statement, a return type or a linkage specification is read with its first branch
+//!   taken before the Objective-C grammar reads the file, as the C++ above reads it before its first parse.
 //!
 //! An `.m` file whose text opens with a `%`, a MATLAB or Octave script and never Objective-C, yields nothing.
 //!
