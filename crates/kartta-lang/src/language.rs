@@ -522,6 +522,12 @@ pub enum Receivers {
     /// holds binds as a call with no receiver. A file's top level records such a read as a use of the line, `#` and the
     /// call's name, per line.
     PastedBodies,
+    /// As [`Receivers::Owners`], where the language sets no [`Conventions::scope_separator`] and a receiver can still
+    /// spell a chain of fields as C++'s does, `.inner` or `Material.textures[]`: the HLSL of the `dshl` family,
+    /// whose DSHL owners are joined with `.`, which a separator would read as scopes. The graph binds a member of the
+    /// owner that the [value type](crate::Symbol::value_types) of the chain's last field names, each field found in the
+    /// owner the one before it reached.
+    FieldChains,
 }
 
 /// What a receiver written as a bare name, of letters, digits and `_`, names.

@@ -102,8 +102,8 @@ use std::sync::OnceLock;
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, IncludeReach, Language, OwnMembers, RawExtraction, Repository,
-    Resolver, SymbolKind, ValueUses,
+    Conventions, DocComments, IncludeReach, Language, OwnMembers, RawExtraction, Receivers,
+    Repository, Resolver, SymbolKind, ValueUses,
 };
 use kartta_lang_cpp::Cpp;
 
@@ -134,6 +134,10 @@ const CONVENTIONS: Conventions = {
     conventions.unrecorded_data = &[SymbolKind::Field];
     conventions.value_uses = ValueUses::ImportedThenReached;
     conventions.include_reach = IncludeReach::Script;
+    // constraint: HLSL looks a member up in the record type of its base (DXC `Sema/SemaExprMember.cpp:1253-1256`), and
+    // the C++ extraction of its text spells a chain of fields as C++'s; a scope separator would read DSHL's dotted
+    // owners, a block a macro declares, as scopes
+    conventions.receivers = Receivers::FieldChains;
     conventions.includers =
         Some("the files whose include, or #include inside an hlsl block, names this file");
     conventions.foreign_includers = Some(
