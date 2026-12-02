@@ -333,13 +333,11 @@ impl Index {
         }
 
         let reads = self.next_content_id..self.next_content_id + node_sized(learned.len());
-        let (finished, mut unindexed) = match content {
-            Some(collected) => {
-                let (finished, unindexed) = self.finished(collected, reads, asked.cancel)?;
-                (Some(finished), unindexed)
-            }
-            None => (None, Vec::new()),
-        };
+        let (finished, unindexed) = content
+            .map(|collected| self.finished(collected, reads, asked.cancel))
+            .transpose()?
+            .unzip();
+        let mut unindexed = unindexed.unwrap_or_default();
         unindexed.sort_unstable();
         let facts = Facts {
             first_read: self.next_content_id,
