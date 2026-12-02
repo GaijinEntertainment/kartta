@@ -10,7 +10,7 @@ use kartta_walk::{Dir, Entry, EntryKind, Policy, Visit};
 
 use crate::binary::BinaryExtensions;
 use crate::build::{BuildError, IgnoreSources};
-use crate::cache::SharedCache;
+use crate::cache::{ContentCacheStats, SharedCache};
 use crate::content::{Content, ContentId, ContentVisitor};
 use crate::content_index::{Collector, Full, Pairs};
 use crate::index::Previous;
@@ -78,6 +78,7 @@ pub(crate) struct Reading<'a> {
     visitor: Option<&'a dyn ContentVisitor>,
     collector: Option<Collector>,
     cache: Option<SharedCache>,
+    cache_unopened: bool,
     binary_extensions: &'a BinaryExtensions,
     numbering: Numbering<'a>,
     // constraint: an id is handed out and its trigrams join the run under one lock, so a run's pairs arrive in the
@@ -155,6 +156,7 @@ pub(crate) struct Report {
     pub(crate) content: Option<Collected>,
     pub(crate) targets: Vec<Box<str>>,
     pub(crate) worktrees: Vec<Box<str>>,
+    pub(crate) cache: Option<ContentCacheStats>,
 }
 
 pub(crate) struct Collected {
@@ -176,6 +178,7 @@ impl<'a> Reading<'a> {
             visitor,
             collector,
             cache: None,
+            cache_unopened: false,
             binary_extensions,
             numbering,
             kept: Mutex::new(Kept {
@@ -190,8 +193,12 @@ impl<'a> Reading<'a> {
         }
     }
 
-    pub(crate) fn with_cache(self, cache: Option<SharedCache>) -> Self {
-        Self { cache, ..self }
+    pub(crate) fn with_cache(self, cache: Option<SharedCache>, unopened: bool) -> Self {
+        Self {
+            cache,
+            cache_unopened: unopened,
+            ..self
+        }
     }
 }
 
@@ -230,6 +237,15 @@ impl<'a> Indexing<'a> {
         }
     }
 
+    /// What the content cache counted for a walk that stops before [`Indexing::into_report`], which publishes nothing.
+    pub(crate) fn abandon(self) -> Option<ContentCacheStats> {
+        let reading = self.reading?;
+        match reading.cache {
+            Some(cache) => Some(cache.abandon()),
+            None => reading.cache_unopened.then(ContentCacheStats::of_unopened),
+        }
+    }
+
     pub(crate) fn into_report(self) -> Report {
         let mut errors = into_inner(self.errors);
         let targets = into_inner(self.targets);
@@ -243,6 +259,7 @@ impl<'a> Indexing<'a> {
                 content: None,
                 targets,
                 worktrees,
+                cache: None,
             };
         };
 
@@ -253,7 +270,13 @@ impl<'a> Indexing<'a> {
             ran_out,
             ..
         } = into_inner(reading.kept);
-        errors.extend(reading.cache.and_then(SharedCache::publish));
+        let cache = match reading.cache.map(SharedCache::publish) {
+            Some((counted, error)) => {
+                errors.extend(error);
+                Some(counted)
+            }
+            None => reading.cache_unopened.then(ContentCacheStats::of_unopened),
+        };
         let content = reading
             .collector
             .zip(pairs)
@@ -271,6 +294,7 @@ impl<'a> Indexing<'a> {
             content,
             targets,
             worktrees,
+            cache,
         }
     }
 

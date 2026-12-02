@@ -129,6 +129,10 @@ pub struct BuildOptions {
     ///
     /// A failure to open, write or publish to the directory costs only the sharing: the build computes what it could
     /// not take from the store, and reports the failure as [`BuildError::Cache`].
+    ///
+    /// [`Index::content_cache_stats`](crate::Index::content_cache_stats) counts what the cache did for the index: its
+    /// lookups, what it published and could not publish, what its merges removed and could not, and the walks that
+    /// could not open the directory.
     pub content_cache: Option<PathBuf>,
     /// The age past which an entry of [`BuildOptions::content_cache`] expires, counted from when the build that
     /// computed it began. Zero, the default, is [`kartta_cache::DEFAULT_TTL`], a week, and never "expire everything":

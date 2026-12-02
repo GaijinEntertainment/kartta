@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -8,12 +9,14 @@ use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 use std::{io, iter, mem};
 
-use kartta_walk::{CancelToken, Children, EntryKind, Tree, WalkOptions, WalkOutcome, walk};
+use kartta_walk::{
+    CancelToken, Children, EntryKind, Tree, WalkError, WalkOptions, WalkOutcome, walk,
+};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::binary::BinaryExtensions;
 use crate::build::{BuildError, BuildOptions, IgnoreSources};
-use crate::cache::SharedCache;
+use crate::cache::{ContentCacheStats, SharedCache};
 use crate::content::{ContentId, ContentVisitor};
 use crate::content_index::{
     Collector, ContentIndex, ContentIndexStats, ContentIndexStorage, ContentIndexes, IdPositions,
@@ -101,6 +104,7 @@ pub struct Index {
     content_failure: Option<Box<str>>,
     content_cache: Option<PathBuf>,
     content_cache_ttl: Duration,
+    cache_stats: Option<ContentCacheStats>,
     content: ContentIndexes,
     pool: Option<Arc<ThreadPool>>,
     worktrees: Vec<Box<str>>,
@@ -204,6 +208,7 @@ impl Index {
         let mut changed = ChangedFiles::since(self);
         changed.add_between(Held::all(self), Held::all(&index));
         index.content_failure = self.content_failure.take();
+        index.cache_stats = self.cache_stats;
         *self = index;
         release_freed_memory();
 
@@ -215,12 +220,14 @@ impl Index {
         ))
     }
 
-    fn counting_handed<R>(&mut self, operation: impl FnOnce(&Self, &AtomicU32) -> R) -> R {
-        let handed = AtomicU32::new(0);
+    fn counting_handed<R>(&mut self, operation: impl FnOnce(&Self, &Handed) -> R) -> R {
+        let handed = Handed::default();
         // constraint: a visitor that panics unwinds through the walk after it was handed ids, and a caller that catches
-        // the panic keeps this index, so the ids it handed out are counted before the panic goes on
+        // the panic keeps this index, so the ids it handed out are counted before the panic goes on; a refresh that
+        // returns an error hands back what the cache counted the same way, and one a panic unwinds counted nothing
         let ran = panic::catch_unwind(AssertUnwindSafe(|| operation(self, &handed)));
-        self.next_content_id += handed.into_inner();
+        self.next_content_id += handed.ids.into_inner();
+        ContentCacheStats::add(&mut self.cache_stats, handed.counted.into_inner());
 
         ran.unwrap_or_else(|panicked| panic::resume_unwind(panicked))
     }
@@ -260,7 +267,7 @@ impl Index {
     fn walk_again(
         &self,
         asked: Asked<'_>,
-        handed: &AtomicU32,
+        handed: &Handed,
     ) -> Result<(BuildOutcome, Vec<Range<u32>>), BuildError> {
         let options = self.rebuild_options();
         let can_carry = asked.visitor.is_some() || self.content_storage.is_some();
@@ -318,7 +325,7 @@ impl Index {
         } = walking;
         let numbering = Numbering {
             first_id: first_content_id,
-            handed,
+            handed: handed.map(|handed| &handed.ids),
             stamps: options.stamps.then(Stamping::starting_now),
             previous,
         };
@@ -327,19 +334,18 @@ impl Index {
         walk_options.cancel_token = cancel.cloned();
         walk_options.listed_stats = policy.may_carry();
 
+        let (walked, policy) = Handed::walked(handed, policy, |policy| {
+            on_pool(pool.as_deref(), || {
+                walk(root, policy, &DirState::default(), &walk_options)
+            })
+        })?;
         let WalkOutcome {
             tree,
             errors: walk_errors,
             cancelled,
             unvisited,
             ..
-        } = on_pool(pool.as_deref(), || {
-            walk(root, &policy, &DirState::default(), &walk_options)
-        })?;
-        let refreshing = handed.is_some();
-        if cancelled && refreshing {
-            return Err(BuildError::Cancelled);
-        }
+        } = walked;
 
         let Report {
             mut errors,
@@ -349,7 +355,9 @@ impl Index {
             content,
             targets,
             worktrees,
+            cache,
         } = policy.into_report();
+        Handed::count(handed, cache);
         if ran_out_of_ids {
             return Err(BuildError::ContentIdsExhausted);
         }
@@ -366,6 +374,7 @@ impl Index {
         };
         let (mut index, carried_text) = Self::from_tree(base, tree, targets, placing);
         index.note_worktrees(&[String::new()], worktrees);
+        index.cache_stats = cache;
         let stored = content.filter(|_| !cancelled).map(|content| {
             let reads = ReadIds {
                 first: first_content_id,
@@ -377,7 +386,7 @@ impl Index {
             index.finish_content_index(content, reads, cancel)
         });
         let stopped =
-            cancelled || (!refreshing && matches!(stored, Some(Err(BuildError::Cancelled))));
+            cancelled || (handed.is_none() && matches!(stored, Some(Err(BuildError::Cancelled))));
         index.settle_content_index(stored.filter(|_| !stopped), handed.is_none(), &mut errors)?;
         order_errors(&mut errors);
         if stopped {
@@ -560,6 +569,7 @@ impl Index {
             content_failure: None,
             content_cache,
             content_cache_ttl,
+            cache_stats: None,
             content: ContentIndexes::default(),
             pool,
             worktrees: Vec::new(),
@@ -575,6 +585,19 @@ impl Index {
     pub fn content_index_stats(&self) -> Option<ContentIndexStats> {
         self.content_storage.as_ref()?;
         Some(self.content.stats())
+    }
+
+    /// What the content cache did for this index: the lookups, the publish and the merge of its build and of every
+    /// refresh since, added up, and how many of them found that the directory would not open. `None` when the build
+    /// named no [`BuildOptions::content_cache`], or had neither a visitor nor a content index it could create, so no
+    /// walk opened the directory.
+    ///
+    /// The counts are kept as each walk ends, and cost nothing to read. A refresh that returns an error adds what its
+    /// store counted all the same: one cancelled in its walk publishes and merges nothing, so the entries it computed
+    /// count as unpublished. A refresh that a visitor's panic unwinds adds nothing of the cache.
+    #[must_use]
+    pub const fn content_cache_stats(&self) -> Option<ContentCacheStats> {
+        self.cache_stats
     }
 
     /// Why this index holds no content index though its build was asked for one: the text of the
@@ -1213,10 +1236,57 @@ impl<'a> Asked<'a> {
     }
 }
 
+/// What a refresh's walk hands back to its index whether or not the refresh returns an error: the content ids it handed
+/// out, and what the content cache counted.
+#[derive(Default)]
+struct Handed {
+    ids: AtomicU32,
+    counted: Cell<Option<ContentCacheStats>>,
+}
+
+impl Handed {
+    fn count(handed: Option<&Self>, counted: Option<ContentCacheStats>) {
+        if let Some(handed) = handed {
+            handed.counted.set(counted);
+        }
+    }
+
+    /// The walk's result with its policy, or its error once a refresh's handed keeps what the cache counted.
+    fn unless_failed<'a, T>(
+        handed: Option<&Self>,
+        walked: Result<T, BuildError>,
+        policy: Indexing<'a>,
+    ) -> Result<(T, Indexing<'a>), BuildError> {
+        match walked {
+            Ok(walked) => Ok((walked, policy)),
+            Err(error) => {
+                Self::count(handed, policy.abandon());
+                Err(error)
+            }
+        }
+    }
+
+    /// The walk `policy` drives, where a cancel stops a refresh, which leaves the tree it walked unread.
+    fn walked<'a>(
+        handed: Option<&Self>,
+        policy: Indexing<'a>,
+        walk: impl FnOnce(&Indexing<'a>) -> Result<WalkOutcome<Payload>, WalkError>,
+    ) -> Result<(WalkOutcome<Payload>, Indexing<'a>), BuildError> {
+        let walked = walk(&policy).map_err(BuildError::from).and_then(|walked| {
+            if walked.cancelled && handed.is_some() {
+                Err(BuildError::Cancelled)
+            } else {
+                Ok(walked)
+            }
+        });
+        Self::unless_failed(handed, walked, policy)
+    }
+}
+
 struct Walking<'a> {
     asked: Asked<'a>,
     first_content_id: u32,
-    handed: Option<&'a AtomicU32>,
+    handed: Option<&'a Handed>,
     pool: Option<Arc<ThreadPool>>,
     previous: Option<&'a Previous<'a>>,
 }
@@ -1461,7 +1531,8 @@ fn indexing<'a>(
         Err(error) => (None, Some(error)),
     };
     let reading = reads.then(|| {
-        Reading::new(visitor, collector, &options.binary_extensions, numbering).with_cache(cache)
+        Reading::new(visitor, collector, &options.binary_extensions, numbering)
+            .with_cache(cache, unopened.is_some())
     });
 
     let indexing = Indexing::new(options.ignore_sources, &options.pruned_names, root, reading);
@@ -1880,6 +1951,7 @@ mod tests {
             content_failure: None,
             content_cache: None,
             content_cache_ttl: Duration::ZERO,
+            cache_stats: None,
             content: ContentIndexes::default(),
             pool: None,
             worktrees: Vec::new(),
@@ -2013,6 +2085,43 @@ mod tests {
             Some(at),
             "the index answers as it did"
         );
+    }
+
+    #[test]
+    fn a_refresh_that_fails_after_it_published_adds_what_its_store_counted() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let cache = tempfile::tempdir().expect("create cache dir");
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(dir.path().join(name), name).expect("write file");
+        }
+        let options = BuildOptions {
+            content_index: Some(ContentIndexStorage::Memory),
+            content_cache: Some(cache.path().to_path_buf()),
+            ..BuildOptions::default()
+        };
+        let mut index = Index::build(dir.path(), &options).expect("build").index;
+        index.next_content_id = u32::MAX - 1;
+        let built = index.content_cache_stats().expect("a cache").counts();
+        let stored = || {
+            kartta_cache::Store::open(cache.path())
+                .expect("open the store")
+                .stats()
+                .entries
+        };
+        let before = stored();
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(dir.path().join(name), format!("{name} rewritten"))
+                .expect("rewrite file");
+        }
+
+        let refreshed = index.refresh(None, None);
+
+        assert!(matches!(refreshed, Err(BuildError::ContentIdsExhausted)));
+        let published = stored() - before;
+        assert!(published > 0, "the refresh published before it failed");
+        let counted = index.content_cache_stats().expect("a cache").counts();
+        assert_eq!(counted.published, built.published + published);
+        assert!(counted.misses > built.misses);
     }
 
     #[test]

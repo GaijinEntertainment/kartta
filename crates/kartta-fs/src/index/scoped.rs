@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::panic::resume_unwind;
-use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
@@ -10,8 +9,8 @@ use rayon::prelude::*;
 
 use super::splice::{Fresh, Pending, Replacement};
 use super::{
-    Asked, ChangedFiles, Finished, Held, Index, Previous, RefreshOutcome, depth_first_below,
-    indexing, node_sized, order_errors, tree_order, unfinished_error,
+    Asked, ChangedFiles, Finished, Handed, Held, Index, Previous, RefreshOutcome,
+    depth_first_below, indexing, node_sized, order_errors, tree_order, unfinished_error,
 };
 use crate::build::{BuildError, IgnoreSources, PathFault};
 use crate::content::{ContentId, ContentVisitor};
@@ -285,7 +284,7 @@ impl Index {
         &self,
         scopes: &[String],
         asked: Asked<'_>,
-        handed: &AtomicU32,
+        handed: &Handed,
     ) -> Result<Planned, BuildError> {
         let ranges: Vec<Range<usize>> = scopes.iter().map(|scope| self.range_of(scope)).collect();
         let can_carry = asked.visitor.is_some() || self.content_storage.is_some();
@@ -293,7 +292,7 @@ impl Index {
         let options = self.rebuild_options();
         let numbering = Numbering {
             first_id: self.next_content_id,
-            handed: Some(handed),
+            handed: Some(&handed.ids),
             stamps: options.stamps.then(Stamping::starting_now),
             previous: previous.as_ref(),
         };
@@ -304,11 +303,11 @@ impl Index {
             cancel: asked.cancel,
             errors: Vec::new(),
         };
-        let found = rewalk.found(scopes)?;
-
+        let found = rewalk.found(scopes);
         let Rewalk {
             policy, mut errors, ..
         } = rewalk;
+        let (found, policy) = Handed::unless_failed(Some(handed), found, policy)?;
         let Report {
             errors: read_errors,
             learned,
@@ -317,7 +316,9 @@ impl Index {
             content,
             targets,
             worktrees,
+            cache,
         } = policy.into_report();
+        handed.counted.set(cache);
         if ran_out_of_ids {
             return Err(BuildError::ContentIdsExhausted);
         }
@@ -852,7 +853,7 @@ pub(super) fn holds(dir: &str, path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
     use crate::build::BuildOptions;
