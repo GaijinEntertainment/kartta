@@ -1733,7 +1733,8 @@ impl<'g> Cascade<'g> {
         } else {
             candidates
         };
-        let targets = candidates.targets.iter().copied();
+        let nameable = self.nameable_by(call, Cow::Borrowed(&candidates.targets));
+        let targets = nameable.iter().copied();
         let shape = self.shape(call, &targets, reach);
         if !targets.clone().any(|at| self.admits(&shape, at)) {
             return Err(self.unadmitted(call));
@@ -1775,6 +1776,17 @@ impl<'g> Cascade<'g> {
                 })
                 .ok_or(Miss::Ambiguous),
         }
+    }
+
+    // constraint: a module keeps its top-level declarations in an environment of its own, and another module names
+    // only what it exports (`ecma262` InitializeEnvironment), so a bare call names none another file keeps, and the
+    // caller's own file binds before the tiers that read this; a call on a value or of one may reach one through the
+    // value, and the argument counts that turn a call away need none of this, as a TS/JS definition records no count
+    pub(crate) fn is_kept_from(&self, call: &Call, at: SymbolAt) -> bool {
+        if call.receiver.is_some() || call.calls_a_value {
+            return false;
+        }
+        !self.graph.sym(at).exported() && self.graph.exports_only(at.file)
     }
 
     // constraint: a variable or a constant a body declares, and a function one declares where values carry it out of

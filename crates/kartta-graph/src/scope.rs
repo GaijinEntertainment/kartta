@@ -2161,9 +2161,12 @@ impl Cascade<'_> {
                     first || !self.graph.sym(at).flags.is_vendored(),
                 ]
             });
-        let same_dir = candidates.in_dir(self.graph, caller_file.dir);
+        let same_dir = self.nameable_by(call, candidates.in_dir(self.graph, caller_file.dir));
         let (nearby, confidence, value_nearby) = if same_dir.is_empty() && !value_in_dir {
-            let parent_dir = candidates.in_parent_dir(self.graph, caller_file.parent_dir);
+            let parent_dir = self.nameable_by(
+                call,
+                candidates.in_parent_dir(self.graph, caller_file.parent_dir),
+            );
             if !parent_dir.is_empty() || value_in_parent_dir {
                 (parent_dir, confidence::PARENT_DIR, value_in_parent_dir)
             } else if candidates.turned_away {
@@ -2171,7 +2174,7 @@ impl Cascade<'_> {
                 // is, so a name that packages the caller's is not built with also define binds no guess there
                 return None;
             } else {
-                let nearby = candidates.first_party(self.graph);
+                let nearby = self.nameable_by(call, candidates.first_party(self.graph));
                 (nearby, confidence::FIRST_PARTY, value_first_party)
             }
         } else {
@@ -2200,6 +2203,21 @@ impl Cascade<'_> {
         self.one_callable(&shape, nearby.clone())
             .or_else(|| self.constructor_of_a_type_outside(&shape, &nearby))
             .and_then(guess)
+    }
+
+    /// The definitions of `near` that `call` can name, as [`Cascade::is_kept_from`] reads it.
+    pub(crate) fn nameable_by<'n>(
+        &self,
+        call: &Call,
+        near: Cow<'n, [SymbolAt]>,
+    ) -> Cow<'n, [SymbolAt]> {
+        let Some(first) = near.iter().position(|&at| self.is_kept_from(call, at)) else {
+            return near;
+        };
+        let mut nameable = near[..first].to_vec();
+        nameable
+            .extend((near[first + 1..].iter().copied()).filter(|&at| !self.is_kept_from(call, at)));
+        Cow::Owned(nameable)
     }
 
     fn constructor_of_a_type_outside(

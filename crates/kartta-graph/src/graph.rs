@@ -50,6 +50,8 @@ pub struct Graph {
     // constraint: by slot and apart from `StoredFile`, as most files of a language that has any hold none and most
     // languages have none
     build_constraints: HashMap<u32, Str, FixedState>,
+    // constraint: by slot and apart from `StoredFile`, as only a language of modules marks a file so
+    exports_only: HashSet<u32, FixedState>,
     pub(crate) symbols: usize,
 }
 
@@ -267,6 +269,9 @@ impl Graph {
         if let Some(constraint) = &extraction.build_constraint {
             let constraint = self.strings.intern(constraint);
             self.build_constraints.insert(slot, constraint);
+        }
+        if extraction.exports_only {
+            self.exports_only.insert(slot);
         }
         self.index(slot);
         for target in &extraction.test_includes {
@@ -734,6 +739,11 @@ impl Graph {
         (self.built_with).insert(package, (Arc::clone(dependencies), reached.into()));
     }
 
+    /// Whether another file reaches the top-level definitions of the file at `slot` only through what it exports.
+    pub(crate) fn exports_only(&self, slot: u32) -> bool {
+        self.exports_only.contains(&slot)
+    }
+
     pub(crate) fn build_constraint(&self, slot: u32) -> Option<&str> {
         let constraint = self.build_constraints.get(&slot)?;
         Some(self.strings.resolve(*constraint))
@@ -1167,6 +1177,7 @@ impl Graph {
             return;
         };
         self.build_constraints.remove(&slot);
+        self.exports_only.remove(&slot);
         for key in parent_keys {
             unlist(&mut self.parented, key, |&held| held != slot);
         }
