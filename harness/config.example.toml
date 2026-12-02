@@ -172,6 +172,102 @@ rev = "06bde939fb1e9c4c8d8641d810f0a916b5bce127"
 languages = ["typescript", "tsx", "javascript"]
 private = false
 
+# Homebrew/brew: 2,485 .rb files under Library/Homebrew, the Ruby tree the brief names
+[[trees]]
+name = "homebrew"
+url = "https://github.com/Homebrew/brew"
+rev = "53fe92738d73c29f6bd21f123ec9a56b5f8bfe0c"
+languages = ["ruby", "bash"]
+private = false
+
+# daScript: 5,314 .das, 1,071 C++, 81 .py and 46 shell files
+[[trees]]
+name = "dascript"
+url = "https://github.com/GaijinEntertainment/daScript"
+rev = "f916e0092ef38032dd81e8a55a231c3c4b4a5533"
+languages = ["daslang", "cpp", "python", "bash"]
+private = false
+
+# 447 Objective-C and 401 C++ files
+[[trees]]
+name = "texture"
+url = "https://github.com/TextureGroup/Texture"
+rev = "d8aa8c796dd7770ea177989253ef1cf8878cd50a"
+languages = ["objc", "cpp"]
+private = false
+
+# 1,354 C++ and 376 HLSL files
+[[trees]]
+name = "wickedengine"
+url = "https://github.com/turanszkij/WickedEngine"
+rev = "84de7a80bf265c8387f19229cef3cee5a1fc65d9"
+languages = ["cpp", "hlsl"]
+private = false
+
+# the published Dagor Engine: 23,595 C++, 2,617 .das, 1,922 .nut, 1,228 Jam, 1,146 .dshl and 675 HLSL files
+[[trees]]
+name = "dagorengine"
+url = "https://github.com/GaijinEntertainment/DagorEngine"
+rev = "9639942de5a8e5b01d91977f60ed82cda22d5f41"
+languages = ["cpp", "daslang", "quirrel", "jam", "dshl", "hlsl", "blk", "python", "objc"]
+private = false
+
+# 1,103 .ts, 1,022 .vue and 142 .tsx files
+[[trees]]
+name = "element-plus"
+url = "https://github.com/element-plus/element-plus"
+rev = "3645a6bc79a8e949f8dfff04da3d643cef1fcf50"
+languages = ["typescript", "tsx", "vue"]
+private = false
+
+# 188 .ts and 76 .vue files
+[[trees]]
+name = "vitepress"
+url = "https://github.com/vuejs/vitepress"
+rev = "31a7a19ba1d2e66f95d15bf8626f266209665d44"
+languages = ["typescript", "vue"]
+private = false
+
+# 719 .kt and 545 .java files
+[[trees]]
+name = "fresco"
+url = "https://github.com/facebook/fresco"
+rev = "6d309fa131b11b0e26e635f95788c20f3e5b3926"
+languages = ["kotlin", "java", "cpp"]
+private = false
+
+# 2,292 .cs files
+[[trees]]
+name = "jellyfin"
+url = "https://github.com/jellyfin/jellyfin"
+rev = "9514e36f7eb67aa0b357d1da3d802ea2808f985a"
+languages = ["csharp"]
+private = false
+
+# 1,082 .kt files
+[[trees]]
+name = "kotlinx-coroutines"
+url = "https://github.com/Kotlin/kotlinx.coroutines"
+rev = "8de702c6c9d4767607f43e6228825c60ae1c6841"
+languages = ["kotlin", "java"]
+private = false
+
+# 951 .cs files
+[[trees]]
+name = "newtonsoft-json"
+url = "https://github.com/JamesNK/Newtonsoft.Json"
+rev = "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa"
+languages = ["csharp"]
+private = false
+
+# 307 .java and 16 .kt files
+[[trees]]
+name = "retrofit"
+url = "https://github.com/square/retrofit"
+rev = "3e8c18a3aaf0fa3197fef7701cff9faa4e603056"
+languages = ["java", "kotlin"]
+private = false
+
 [leak]
 # Words that mark a line on sight, case-insensitive whole words: the private trees' and products' names.
 words = []
