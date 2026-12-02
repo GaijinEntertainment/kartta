@@ -239,3 +239,44 @@ fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely() {
         ])]
     );
 }
+
+#[test]
+fn a_call_bound_to_a_function_reaches_only_the_overrides_below_it_and_none_from_a_private_one() {
+    let answers = answers(
+        &[(
+            "p/a.kt",
+            concat!(
+                "package p\n",
+                "\n",
+                "open class Base {\n",
+                "    private fun h() {}\n",
+                "    protected open fun k() {}\n",
+                "    fun g() { h(); k() }\n",
+                "}\n",
+                "\n",
+                "class Sub : Base() {\n",
+                "    private fun h() {}\n",
+                "    override fun k() {}\n",
+                "    fun k(n: Int) {}\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "p.Base.g"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.Base.g" total="1">"#,
+            r#"<match lang="jvm" of="g" qn="p.Base.g" loc="p/a.kt:6" total="3" unexpanded="3">"#,
+            r#"<ref name="h" qn="p.Base.h" loc="p/a.kt:4" role="consumer" hops="1" at="6"/>"#,
+            r#"<ref name="k" qn="p.Base.k" loc="p/a.kt:5" role="consumer" hops="1" at="6"/>"#,
+            concat!(
+                r#"<ref name="k" qn="p.Sub.k" loc="p/a.kt:11" role="consumer" through="p.Base.k" hops="1" "#,
+                r#"at="6"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}

@@ -6,7 +6,7 @@ use tree_sitter::Node;
 // constraint: Kotlin names these classes of the Java platform by names of its own, javac and kotlinc read one class
 // through both, `JavaToKotlinClassMap.kt`:57-114 of JetBrains/kotlin at v2.4.21
 /// Kotlin's names of the Java classes it maps, each beside the Java class's simple name.
-const KOTLIN_NAMES: &[(&str, &str)] = &[
+pub(crate) const KOTLIN_NAMES: &[(&str, &str)] = &[
     ("Any", "Object"),
     ("Char", "Character"),
     ("Int", "Integer"),
@@ -115,7 +115,7 @@ pub(crate) fn rule_out(declared: &str, writer: &str, arguments: &str) -> bool {
 // constraint: a type variable's name holds no lower case letter by the naming convention of JLS 6.1, and a class
 // nested in another may name the other's type variables, JLS 8.1.3, which the nested class's signature does not declare
 /// Whether `word`, a type argument a signature writes, may be a type variable of a type around the declaration.
-fn named_as_a_variable(word: &str) -> bool {
+pub(crate) fn named_as_a_variable(word: &str) -> bool {
     !word.contains(char::is_lowercase)
 }
 

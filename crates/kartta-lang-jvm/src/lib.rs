@@ -59,7 +59,13 @@
 //! and leaves the call no class. A call on a type outside the repository binds nothing, and one on any other value, a
 //! call's result among them, binds only the one method of its name, as a guess where the caller shares that name, and
 //! none where several classes declare it. A name that single-static imports take from two types records no call, since
-//! the arguments' types pick the method.
+//! the arguments' types pick the method. A call bound to a method reaches each method of a class below that overrides
+//! it: one neither `private` nor `static`, marked `override` in Kotlin, whose parameters take the same types by their
+//! simple names, a Kotlin name of a Java class read as the Java one, a Kotlin primitive type as a Java primitive or its
+//! box and a Kotlin function type as `FunctionN` of its count of parameters, a receiver counted. A parent's type named
+//! with no lower case letter reads as a type variable of its class and takes a type of as many array dimensions or
+//! more, but no Java primitive type of as many, and a type variable a method declares reads as its erasure, its first
+//! bound or `Object`.
 //!
 //! A field read or written by its bare name, through `this` or `super`, or on a value whose type the file names, and a
 //! type named in a declaration, a cast, an `instanceof`, a class literal or an annotation, are uses. A use binds by its
@@ -95,9 +101,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, InheritedMembers,
-    Language, MemberCalls, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers, Receivers,
-    Repository, Resolver, Twins, TypeArguments, ValueUses,
+    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, Implements,
+    InheritedMembers, Language, MemberCalls, OwnMembers, ParentSpelling, RawExtraction,
+    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, ValueUses,
 };
 
 pub use crate::kotlin::Kotlin;
@@ -105,6 +111,7 @@ use crate::resolve::Packages;
 
 mod arguments;
 mod kotlin;
+mod overrides;
 mod resolve;
 mod walk;
 
@@ -134,6 +141,7 @@ const CONVENTIONS: Conventions = {
     // name, javac `Types.java`:1185-1192 (`asSuper`), and Kotlin subtyping is nominal, Kotlin specification
     // `type-system.md`:107
     conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(arguments::rule_out));
+    conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
     conventions.includers = Some(
         "the files whose import names a type this file declares, or a static member of one, and those whose \
          import of a package, or of a function or a property at its top level, names the package of this file's \

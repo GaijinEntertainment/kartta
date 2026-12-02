@@ -782,3 +782,154 @@ fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely() {
         ])]
     );
 }
+
+#[test]
+fn a_call_bound_to_an_interface_method_reaches_no_static_method_or_overload_of_its_name_below_it() {
+    let answers = answers(
+        &[
+            ("p/I.java", "package p;\npublic interface I { void m(); }\n"),
+            (
+                "p/Base.java",
+                "package p;\npublic class Base implements I { public void m() {} }\n",
+            ),
+            (
+                "p/Sub.java",
+                "package p;\npublic class Sub extends Base { static void m(int n) {} }\n",
+            ),
+            (
+                "p/Inst.java",
+                "package p;\npublic class Inst extends Base { public void m(int a, int b) {} }\n",
+            ),
+            (
+                "p/Over.java",
+                "package p;\npublic class Over extends Base { @Override public void m() {} }\n",
+            ),
+            (
+                "p/A.java",
+                "package p;\npublic class A { void f(I i) { i.m(); } }\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "p.A.f"})),
+            ("find_callers", json!({"name": "p.Inst.m"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="p.A.f" total="1">"#,
+                r#"<match lang="jvm" of="f" qn="p.A.f" loc="p/A.java:2" total="3" unexpanded="3">"#,
+                r#"<ref name="m" qn="p.I.m" loc="p/I.java:2" role="consumer" hops="1" at="2"/>"#,
+                concat!(
+                    r#"<ref name="m" qn="p.Base.m" loc="p/Base.java:2" role="consumer" through="p.I.m" hops="1" "#,
+                    r#"at="2"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="m" qn="p.Over.m" loc="p/Over.java:2" role="consumer" through="p.I.m" hops="1" "#,
+                    r#"at="2"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callers of="p.Inst.m" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="m" qn="p.Inst.m" loc="p/Inst.java:2" total="0">"#,
+                    "no callers - entry point, dead code, or dynamic dispatch</match>",
+                ),
+                "</callers>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_a_value_of_a_sub_interface_reaches_a_method_a_class_inherits_beside_an_overload_of_its_count()
+ {
+    let answers = answers(
+        &[
+            (
+                "p/I.java",
+                "package p;\npublic interface I { void m(String s); }\n",
+            ),
+            ("p/J.java", "package p;\npublic interface J extends I {}\n"),
+            (
+                "p/Base.java",
+                "package p;\npublic class Base implements I { public void m(String s) {} }\n",
+            ),
+            (
+                "p/Sub.java",
+                "package p;\npublic class Sub extends Base implements J { public void m(int n) {} }\n",
+            ),
+            (
+                "p/A.java",
+                "package p;\npublic class A { void f(J j) { j.m(\"x\"); } }\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "p.A.f"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.A.f" total="1">"#,
+            r#"<match lang="jvm" of="f" qn="p.A.f" loc="p/A.java:2" total="2" unexpanded="2">"#,
+            r#"<ref name="m" qn="p.I.m" loc="p/I.java:2" role="consumer" hops="1" at="2"/>"#,
+            concat!(
+                r#"<ref name="m" qn="p.Base.m" loc="p/Base.java:2" role="consumer" through="p.I.m" hops="1" "#,
+                r#"at="2"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_bound_to_a_private_method_reaches_no_namesake_below_it_and_one_bound_to_a_package_method_its_override()
+ {
+    let answers = answers(
+        &[
+            (
+                "p/Base.java",
+                concat!(
+                    "package p;\n",
+                    "public class Base {\n",
+                    "    private void h() {}\n",
+                    "    void k() {}\n",
+                    "    public void g() { h(); k(); }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "p/Sub.java",
+                concat!(
+                    "package p;\n",
+                    "public class Sub extends Base {\n",
+                    "    private void h() {}\n",
+                    "    void k() {}\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "p.Base.g"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.Base.g" total="1">"#,
+            r#"<match lang="jvm" of="g" qn="p.Base.g" loc="p/Base.java:5" total="3" unexpanded="3">"#,
+            r#"<ref name="h" qn="p.Base.h" loc="p/Base.java:3" role="consumer" hops="1" at="5"/>"#,
+            r#"<ref name="k" qn="p.Base.k" loc="p/Base.java:4" role="consumer" hops="1" at="5"/>"#,
+            concat!(
+                r#"<ref name="k" qn="p.Sub.k" loc="p/Sub.java:4" role="consumer" through="p.Base.k" hops="1" "#,
+                r#"at="5"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
