@@ -23,6 +23,7 @@ use crate::entry::Entry;
 use crate::filter::Filter;
 use crate::inspection::Inspection;
 use crate::list::excluded_ancestor;
+use crate::matches::Narrowing;
 use crate::policy::{
     Collected, Descending, DirState, Indexing, Learned, Numbering, Payload, Reading, Report,
 };
@@ -583,8 +584,14 @@ impl Index {
         self.content_failure.as_deref()
     }
 
-    pub(crate) fn narrowed(&self, requirement: &Requirement) -> Option<Narrowed> {
-        self.content_storage.as_ref()?;
+    pub(crate) fn narrowed(&self, requirement: &Requirement) -> Result<Narrowed, Narrowing> {
+        if self.content_storage.is_none() {
+            return Err(if self.content_failure.is_some() {
+                Narrowing::IndexNotKept
+            } else {
+                Narrowing::NoIndex
+            });
+        }
         let ids = IdPositions {
             first: self.first_content_id,
             positions: &self.content_positions,
@@ -1731,6 +1738,7 @@ impl RefreshOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Case, GrepOptions, Patterns};
 
     fn tree_order_by_byte(left: &str, right: &str) -> Ordering {
         let rank = |byte: u8| if byte == b'/' { 0 } else { u16::from(byte) + 1 };
@@ -2018,5 +2026,34 @@ mod tests {
                 .content_position(ContentId::from_slot(u32::MAX - 1))
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_content_index_whose_read_fails_leaves_the_search_unnarrowed_and_says_why() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let scratch = tempfile::tempdir().expect("create scratch dir");
+        std::fs::write(dir.path().join("hit.txt"), "needle\n").expect("write file");
+        std::fs::write(dir.path().join("miss.txt"), "haystack\n").expect("write file");
+        let options = BuildOptions {
+            content_index: Some(ContentIndexStorage::File {
+                dir: scratch.path().to_path_buf(),
+            }),
+            ..BuildOptions::default()
+        };
+        let index = Index::build(dir.path(), &options).expect("build").index;
+        let needle = Patterns::new(["needle"], Case::Sensitive).expect("compile");
+        let narrowed = index.grep(&needle, &GrepOptions::default());
+        assert_eq!(narrowed.narrowing(), Narrowing::Narrowed);
+        assert_eq!(narrowed.ruled_out(), 1);
+
+        for segment in &index.content.segments {
+            segment.cut_storage().expect("cut the scratch file");
+        }
+        let found = index.grep(&needle, &GrepOptions::default());
+
+        assert_eq!(found.narrowing(), Narrowing::IndexUnreadable);
+        assert_eq!(found.ruled_out(), 0);
+        assert_eq!(found.searched(), 2);
+        assert_eq!(found.files().len(), 1);
     }
 }

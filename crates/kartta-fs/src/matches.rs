@@ -35,6 +35,7 @@ pub struct Matches<'a> {
     pub(crate) cancelled: bool,
     pub(crate) tally: Tally,
     pub(crate) failures: Vec<Failure>,
+    pub(crate) narrowing: Narrowing,
 }
 
 impl<'a> Matches<'a> {
@@ -131,9 +132,9 @@ impl<'a> Matches<'a> {
     }
 
     /// How many candidates the content index ruled out, so the search never read them: the trigrams a match needs are
-    /// missing from the content the build read. Zero for an index built without
-    /// [`BuildOptions::content_index`](crate::BuildOptions::content_index), and for patterns that need no trigram, such
-    /// as `\w+`, which read every candidate.
+    /// missing from the content the build read. Zero whenever the index did not narrow the search, as for an index
+    /// built without [`BuildOptions::content_index`](crate::BuildOptions::content_index) and for patterns that need no
+    /// trigram, such as `\w+`, which read every candidate: [`Matches::narrowing`] says which.
     ///
     /// The index holds each file's content as the build read it, so a file changed since then is ruled in or out by
     /// that content rather than by what it holds now.
@@ -155,6 +156,50 @@ impl<'a> Matches<'a> {
     #[must_use]
     pub fn failures(&self) -> &[Failure] {
         &self.failures
+    }
+
+    /// Whether the content index narrowed this search, and why not where it did not.
+    #[must_use]
+    pub const fn narrowing(&self) -> Narrowing {
+        self.narrowing
+    }
+}
+
+/// Whether the content index narrowed a search, or why it did not: one outcome per search, decided before it reads a
+/// candidate.
+///
+/// A search the index did not narrow reads every candidate it cannot settle unopened, so its
+/// [`Matches::ruled_out`] is 0. A narrowed search can rule out nothing too, where every candidate holds the trigrams a
+/// match needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Narrowing {
+    /// The content index ruled out each candidate missing a trigram every match must contain.
+    Narrowed,
+    /// The index holds no content index: its build was not asked for one by
+    /// [`BuildOptions::content_index`](crate::BuildOptions::content_index), or stopped before it finished one.
+    NoIndex,
+    /// The build was asked for a content index and could not keep it, as
+    /// [`Index::content_index_failure`](crate::Index::content_index_failure) says.
+    IndexNotKept,
+    /// The patterns require no trigram, as `\w+` does, so the index holds nothing to rule a candidate out by.
+    NoTrigram,
+    /// A read of the content index failed where it is kept, as a scratch file's read can.
+    IndexUnreadable,
+}
+
+impl Narrowing {
+    /// The word for the outcome in an answer: `narrowed`, `no_index`, `index_not_kept`, `no_trigram` or
+    /// `index_unreadable`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Narrowed => "narrowed",
+            Self::NoIndex => "no_index",
+            Self::IndexNotKept => "index_not_kept",
+            Self::NoTrigram => "no_trigram",
+            Self::IndexUnreadable => "index_unreadable",
+        }
     }
 }
 

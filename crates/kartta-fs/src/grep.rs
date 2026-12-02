@@ -9,7 +9,7 @@ use crate::content_index::Narrowed;
 use crate::filter::Filter;
 use crate::index::{Index, node_sized};
 use crate::list::{excluded_ancestor, is_below};
-use crate::matches::{Failure, Line, LineKind, MatchedFile, Matches, Tally, Total};
+use crate::matches::{Failure, Line, LineKind, MatchedFile, Matches, Narrowing, Tally, Total};
 use crate::patterns::Patterns;
 use crate::scan::{Found, Scanned, Scanner};
 
@@ -162,7 +162,8 @@ impl Index {
     /// answers, from the first read that settled it.
     ///
     /// An index built with [`BuildOptions::content_index`](crate::BuildOptions::content_index) opens fewer files: a
-    /// candidate missing a trigram every match must contain is counted in [`Matches::ruled_out`] and never read. Which
+    /// candidate missing a trigram every match must contain is counted in [`Matches::ruled_out`] and never read, and
+    /// [`Matches::narrowing`] says whether the index narrowed the search, or why it did not. Which
     /// files hold a match is the same either way, as of the content the build read; a file changed since the build is
     /// ruled in or out by that content.
     ///
@@ -212,7 +213,12 @@ impl Index {
         options: &GrepOptions<'_>,
     ) -> Matches<'_> {
         let narrowed = self.narrowed(patterns.requirement());
-        let (runs, tally) = self.plan_grep(options, narrowed.as_ref());
+        let narrowing = narrowed
+            .as_ref()
+            .err()
+            .copied()
+            .unwrap_or(Narrowing::Narrowed);
+        let (runs, tally) = self.plan_grep(options, narrowed.as_ref().ok());
         let mut fold = Fold::new(options, tally);
         let mut batches = runs.iter().flat_map(|run| run.chunks(BATCH));
 
@@ -244,7 +250,7 @@ impl Index {
 
         let rest: usize = batches.map(<[u32]>::len).sum();
         fold.leave_unsearched(rest);
-        fold.finish()
+        fold.finish(narrowing)
     }
 
     fn plan_grep(
@@ -465,7 +471,7 @@ impl<'a> Fold<'a> {
         }
     }
 
-    fn finish(self) -> Matches<'a> {
+    fn finish(self, narrowing: Narrowing) -> Matches<'a> {
         Matches {
             files: self.files,
             lines: self.lines,
@@ -474,6 +480,7 @@ impl<'a> Fold<'a> {
             cancelled: self.cancelled,
             tally: self.tally,
             failures: self.failures,
+            narrowing,
         }
     }
 }
