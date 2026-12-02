@@ -310,6 +310,8 @@ struct Table {
     roots: Vec<Root>,
     /// How many times a call named a held root, which stamps each root with its latest ask.
     asks: u64,
+    /// The id and root of the build that runs, while it holds the build slot; every other build waits for it.
+    running: Option<(u64, PathBuf)>,
 }
 
 #[derive(Debug)]
@@ -334,6 +336,7 @@ pub(crate) enum Unready {
     Building {
         root: String,
         elapsed: Duration,
+        progress: Progress,
     },
     Failed {
         root: String,
@@ -343,17 +346,47 @@ pub(crate) enum Unready {
     Unheld(String),
 }
 
+/// Where a build under way stands: it runs only while it holds the build slot.
+#[derive(Debug)]
+pub(crate) enum Progress {
+    Runs,
+    /// It has not started: it waits for the build of the root named to end, or, with `None`, for the index it
+    /// replaces or drops to be released and the slot to pass to it.
+    Waits(Option<String>),
+}
+
 /// The error a query answers in place of an index.
 impl fmt::Display for Unready {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Building { root, elapsed } => write!(
-                formatter,
-                "the index of {root} is still building ({}s so far) - index_stats answers once it is ready, and \
-                 index_root with the same root, languages and index_ignored waits for it, up to {}s",
-                elapsed.as_secs(),
-                INDEX_WAIT.as_secs()
-            ),
+            Self::Building {
+                root,
+                elapsed,
+                progress,
+            } => {
+                let elapsed = elapsed.as_secs();
+                match progress {
+                    Progress::Runs => write!(
+                        formatter,
+                        "the index of {root} is still building ({elapsed}s so far)"
+                    )?,
+                    Progress::Waits(Some(behind)) => write!(
+                        formatter,
+                        "the index of {root} waits for the build of {behind} to end before its own starts \
+                         ({elapsed}s so far)"
+                    )?,
+                    Progress::Waits(None) => write!(
+                        formatter,
+                        "the build of the index of {root} has not started yet ({elapsed}s so far)"
+                    )?,
+                }
+                write!(
+                    formatter,
+                    " - index_stats answers once it is ready, and index_root with the same root, languages and \
+                     index_ignored waits for it, up to {}s",
+                    INDEX_WAIT.as_secs()
+                )
+            }
             Self::Failed { root, error } => write!(
                 formatter,
                 "indexing {root} failed: {error} - call index_root again"
@@ -373,10 +406,16 @@ struct Build {
 }
 
 impl Build {
-    fn unready(&self) -> Unready {
+    /// What a call finds while this build is under way, given the build that `running` names as holding the slot.
+    fn unready(&self, running: Option<&(u64, PathBuf)>) -> Unready {
         Unready::Building {
             root: self.request.root.display().to_string(),
             elapsed: self.started.elapsed(),
+            progress: match running {
+                Some((running, _)) if *running == self.id => Progress::Runs,
+                Some((_, root)) => Progress::Waits(Some(root.display().to_string())),
+                None => Progress::Waits(None),
+            },
         }
     }
 }
@@ -456,18 +495,17 @@ impl Roots {
             if let Some(engine) = replaced.and_then(|replaced| replaced.into_engine(&runtime)) {
                 release(engine);
             }
-            let built = {
-                let _alone = roots
-                    .building
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                build(&request, &options, &cancel, roots.watch)
-            };
-            let (built, follower) = match built {
+            let alone = roots
+                .building
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            roots.lock().running = Some((id, request.root.clone()));
+            let (built, follower) = match build(&request, &options, &cancel, roots.watch) {
                 Ok((served, follower)) => (Ok(Arc::new(served)), follower),
                 Err(error) => (Err(error), None),
             };
             let ready = roots.lock().finish(id, &built);
+            drop(alone);
             match (&built, follower) {
                 (Ok(served), _) if !ready => {
                     served.unwatch("a later index_root replaced this index".to_owned());
@@ -495,12 +533,18 @@ impl Roots {
         let Some(at) = table.position(Path::new(root)) else {
             return Err(Unready::Unheld(table.missed(root)));
         };
-        table.ask(at).served()
+        table.ask(at);
+        table.roots[at].served(table.running.as_ref())
     }
 
     /// What each root holds, in the order the server was first asked to build them, none of them stamped as asked.
     pub(crate) fn listed(&self) -> Vec<Result<Arc<Served>, Unready>> {
-        self.lock().roots.iter().map(Root::served).collect()
+        let table = self.lock();
+        table
+            .roots
+            .iter()
+            .map(|root| root.served(table.running.as_ref()))
+            .collect()
     }
 
     /// What the server answers while it builds `request`, or `None` once its root holds anything else.
@@ -508,7 +552,9 @@ impl Roots {
         let table = self.lock();
         let at = table.position(&request.root)?;
         match &table.roots.get(at)?.state {
-            State::Building(build) if build.request == *request => Some(build.unready()),
+            State::Building(build) if build.request == *request => {
+                Some(build.unready(table.running.as_ref()))
+            }
             State::Building(_) | State::Ready(_) | State::Failed(_) => None,
         }
     }
@@ -581,8 +627,9 @@ impl Table {
     }
 
     /// Settles the root of build `id` on its outcome, unless a later build replaced it or the bound dropped its root,
-    /// and answers whether it did.
+    /// and answers whether it did. The build still holds the slot, so no build runs once it returns.
     fn finish(&mut self, id: u64, outcome: &Outcome) -> bool {
+        self.running = None;
         let Some(root) = self
             .roots
             .iter_mut()
@@ -640,11 +687,11 @@ impl Root {
         }
     }
 
-    /// The engine this root holds, or what it holds in its place.
-    fn served(&self) -> Result<Arc<Served>, Unready> {
+    /// The engine this root holds, or what it holds in its place, given the build `running` names as under way.
+    fn served(&self, running: Option<&(u64, PathBuf)>) -> Result<Arc<Served>, Unready> {
         match &self.state {
             State::Ready(served) => Ok(Arc::clone(served)),
-            State::Building(build) => Err(build.unready()),
+            State::Building(build) => Err(build.unready(running)),
             State::Failed(error) => Err(Unready::Failed {
                 root: self.path.display().to_string(),
                 error: error.clone(),
@@ -775,6 +822,8 @@ impl Served {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
+
     use super::*;
 
     #[test]
@@ -782,9 +831,23 @@ mod tests {
         let building = Unready::Building {
             root: "/repo".into(),
             elapsed: Duration::from_secs(3),
+            progress: Progress::Runs,
+        };
+        let queued = Unready::Building {
+            root: "/repo".into(),
+            elapsed: Duration::from_secs(3),
+            progress: Progress::Waits(Some("/other".into())),
+        };
+        let releasing = Unready::Building {
+            root: "/repo".into(),
+            elapsed: Duration::from_secs(3),
+            progress: Progress::Waits(None),
         };
 
-        for answer in [building.to_string(), crate::render::unready(&building)] {
+        for answer in [&building, &queued, &releasing]
+            .into_iter()
+            .flat_map(|unready| [unready.to_string(), crate::render::unready(unready)])
+        {
             assert!(
                 answer.contains("root, languages and index_ignored waits"),
                 "{answer}"
@@ -1061,12 +1124,78 @@ mod tests {
         let building = roots.start(request(tree.path()), options).unwrap();
         let waited = (0..200).all(|_| {
             std::thread::sleep(Duration::from_millis(10));
-            roots.building(&request(tree.path())).is_some()
+            matches!(
+                roots.building(&request(tree.path())),
+                Some(Unready::Building {
+                    progress: Progress::Waits(None),
+                    ..
+                })
+            )
         });
         drop(alone);
 
         assert!(waited, "the build ran beside the one under way");
         assert!(settled(&runtime, building).is_ok());
+    }
+
+    #[test]
+    fn a_build_waiting_behind_another_names_the_root_whose_build_runs() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for at in 0..2000 {
+            std::fs::write(
+                first.path().join(format!("f{at}.go")),
+                format!("package a\n\nfunc F{at}() {{ F{}() }}\n", at / 2),
+            )
+            .unwrap();
+        }
+        let runtime = runtime();
+        let _entered = runtime.enter();
+        let roots = Arc::new(Roots::new(false, NonZeroUsize::new(2).unwrap()));
+        let options = crate::Config::default().build_options(false);
+
+        let running = roots.start(request(first.path()), options.clone()).unwrap();
+        let began = (0..5000).any(|_| {
+            roots.lock().running.is_some() || {
+                std::thread::sleep(Duration::from_millis(1));
+                false
+            }
+        });
+        assert!(began, "the first build never took the build slot");
+        let waiting = roots.start(request(second.path()), options).unwrap();
+        let queued = roots
+            .building(&request(second.path()))
+            .expect("the second build ended while the first ran");
+        let started = roots.building(&request(first.path()));
+
+        let behind = first.path().display().to_string();
+        assert_matches!(
+            &queued,
+            Unready::Building { progress: Progress::Waits(Some(root)), .. } if *root == behind
+        );
+        assert_matches!(
+            started,
+            Some(Unready::Building {
+                progress: Progress::Runs,
+                ..
+            })
+        );
+        assert!(
+            crate::render::unready(&queued).contains(&format!(" behind={behind:?} ")),
+            "{}",
+            crate::render::unready(&queued)
+        );
+        assert!(
+            queued.to_string().contains(&format!(
+                "waits for the build of {behind} to end before its own starts"
+            )),
+            "{queued}"
+        );
+        assert!(settled(&runtime, running).is_ok());
+        assert!(settled(&runtime, waiting).is_ok());
+        assert!(
+            roots.lock().running.is_none(),
+            "an ended build still holds the slot"
+        );
     }
 
     #[test]

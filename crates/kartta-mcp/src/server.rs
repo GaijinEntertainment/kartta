@@ -390,8 +390,9 @@ impl Server {
         description = "Build the code index of a repository root: every file its ignore rules keep, for the file \
                        tools, and a code graph per language of its symbols, calls, uses and includes. Call it when \
                        index_stats shows no index of the root; every other tool errors on a root without one. A build \
-                       at 2 threads takes about a minute on 170,000 files; one still running after 30 s answers \
-                       status=\"building\" and runs on - call index_stats until it answers the index. The server holds \
+                       at 2 threads takes about a minute on 170,000 files; one not done after 30 s answers \
+                       status=\"building\", with behind= naming the root whose build it waits for, and goes on - call \
+                       index_stats until it answers the index. The server holds \
                        up to KARTTA_MAX_ROOTS roots (4 by default); a build past them drops a failed root, else the \
                        root asked least recently that is not building, and names it. Building a held root with other \
                        languages or index_ignored replaces its index, and a build of the same root, languages and \

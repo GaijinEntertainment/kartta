@@ -25,7 +25,7 @@ pub(crate) use self::symbols::{
 pub(crate) use self::unused::{UnusedAsk, unused};
 use crate::languages::CATALOG;
 use crate::llmxml::Element;
-use crate::state::{Gitignore, Indexed, Refreshed, Unready};
+use crate::state::{Gitignore, Indexed, Progress, Refreshed, Unready};
 
 /// How an answer echoes an empty `languages` filter.
 pub(crate) const EMPTY_LANGUAGES: &str = "[]";
@@ -728,15 +728,30 @@ pub(crate) fn unready(unready: &Unready) -> String {
     let element = Element::new("index");
     match unready {
         Unready::Unheld(miss) => miss.clone(),
-        Unready::Building { root, elapsed } => element
-            .attr("root", root)
-            .attr("status", "building")
-            .attr("elapsed_secs", elapsed.as_secs())
-            .inline(&format!(
-                "still building - call index_stats until it answers the index; every other tool answers once it \
-                 is ready, and index_root with this root, languages and index_ignored waits for it, up to {}s",
-                crate::state::INDEX_WAIT.as_secs()
-            )),
+        Unready::Building {
+            root,
+            elapsed,
+            progress,
+        } => {
+            let (behind, standing) = match progress {
+                Progress::Runs => (None, "still building"),
+                Progress::Waits(Some(behind)) => (
+                    Some(behind),
+                    "not started: it waits for the build of the root behind names to end",
+                ),
+                Progress::Waits(None) => (None, "not started yet"),
+            };
+            element
+                .attr("root", root)
+                .attr("status", "building")
+                .optional("behind", behind)
+                .attr("elapsed_secs", elapsed.as_secs())
+                .inline(&format!(
+                    "{standing} - call index_stats until it answers the index; every other tool answers once it is \
+                     ready, and index_root with this root, languages and index_ignored waits for it, up to {}s",
+                    crate::state::INDEX_WAIT.as_secs()
+                ))
+        }
         Unready::Failed { root, error } => element
             .attr("root", root)
             .attr("status", "failed")
