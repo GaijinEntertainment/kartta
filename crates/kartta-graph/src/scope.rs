@@ -468,6 +468,27 @@ impl Cascade<'_> {
             || self
                 .qualified(owner)
                 .is_none_or(|ty| self.graph.sym(ty).kind != SymbolKind::Class))
+            && self.is_handed_on(at)
+    }
+
+    // constraint: a Kotlin class's scope holds the companion objects of its superclasses and never an interface's,
+    // Kotlin specification scoping.md:88-96 and overload-resolution.md:42-44, and the jvm extraction qualifies an
+    // interface's companion member through the companion
+    /// Whether the type whose body declares the member `at` hands it on to the types that derive from it: every member
+    /// but one of an interface that its qualified name places in a scope nested in the interface.
+    fn is_handed_on(&self, at: SymbolAt) -> bool {
+        let Some(ty) = self.class_of(at) else {
+            return true;
+        };
+        let base = self.graph.sym(ty);
+        base.kind != SymbolKind::Interface
+            || self
+                .graph
+                .qualifier(at)
+                .and_then(|qualifier| {
+                    qualifier.strip_prefix(self.graph.strings.resolve(base.qualified_name))
+                })
+                .is_none_or(|between| !between.contains(|c: char| c.is_alphanumeric() || c == '_'))
     }
 
     fn chain_encloses(&self, outer: Str, inner: Str) -> bool {
