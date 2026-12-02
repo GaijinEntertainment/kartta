@@ -150,7 +150,7 @@ lost, and what would reopen it.
 - [3.36 Keep a graph's files in path order through labelled blocks](/design-docs/adr/3.36-graph-file-order.md)
 - [3.37 Count what a call walk leaves out](/design-docs/adr/3.37-call-walk-cut-counts.md)
 - [3.38 List a call under the last part of its callee's own name](/design-docs/adr/3.38-callee-listing-key.md)
-- [3.39 Bind a member call to a free function only where a value can hold one](/design-docs/adr/3.39-member-call-free-functions.md)
+- [3.39 Bind a member call to a free function only where a value can hold one or it extends the value's type](/design-docs/adr/3.39-member-call-free-functions.md)
 - [3.40 Bind a runtime method's call only to a member that scope reaches](/design-docs/adr/3.40-runtime-method-calls.md)
 - [3.41 Trust the caller's own owner only on the receivers a language lists](/design-docs/adr/3.41-own-owner-receivers.md)
 - [3.42 Read transitive includes for a name few definitions share](/design-docs/adr/3.42-transitive-include-reach.md)
