@@ -9,7 +9,7 @@ use kartta_lang::{
 use crate::config::is_vendored;
 use crate::generated::name_marks_generated;
 use crate::modules::{Configs, Modules};
-use crate::walk::{DEFAULT_IMPORT_FORM, MODULE_FORM};
+use crate::walk::{DEFAULT_IMPORT_FORM, MODULE_FORM, SCRIPT_USES_FORM};
 
 #[derive(PartialEq)]
 pub(crate) struct JstsResolver {
@@ -47,6 +47,10 @@ impl Resolver for JstsResolver {
         for directive in directives {
             if directive.form == MODULE_FORM {
                 module = true;
+                continue;
+            }
+            if directive.form == SCRIPT_USES_FORM {
+                drop_script_uses(&mut extraction.uses, &directive.names, path);
                 continue;
             }
             let target = modules.resolve(&directive.spec, path);
@@ -129,6 +133,30 @@ fn has_module_extension(path: &str) -> bool {
     [".mjs", ".cjs", ".mts", ".cts"]
         .iter()
         .any(|extension| path.ends_with(extension))
+}
+
+// constraint: TypeScript binds every `.mjs` and `.mts` file as a module in strict mode, reading the extension
+// case-sensitively (`utilities.ts` isFileForcedToBeModuleByFormat, `binder.ts` bindInStrictMode), and ECMAScript runs
+// module code as strict code (ECMA-262 Strict Mode Code)
+fn is_strict_by_extension(path: &str) -> bool {
+    [".mjs", ".mts"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+fn drop_script_uses<T>(uses: &mut Vec<T>, dropped: &[String], path: &str) {
+    if !is_strict_by_extension(path) {
+        return;
+    }
+    let mut dropped = (dropped.iter())
+        .filter_map(|index| index.parse::<usize>().ok())
+        .peekable();
+    let mut at = 0;
+    uses.retain(|_| {
+        let keep = dropped.next_if_eq(&at).is_none();
+        at += 1;
+        keep
+    });
 }
 
 fn is_test_file(path: &str) -> bool {

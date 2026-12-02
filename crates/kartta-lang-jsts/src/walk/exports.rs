@@ -11,6 +11,16 @@ pub(crate) const DEFAULT_IMPORT_FORM: u32 = 1;
 /// A fact of the whole file, with an empty specifier: it is a module, whose top-level definitions another file reaches
 /// only through what it exports.
 pub(crate) const MODULE_FORM: u32 = 2;
+/// A fact of the whole file, with an empty specifier: `names` holds the index among the file's uses of each use that
+/// binds only where the file is a script.
+pub(crate) const SCRIPT_USES_FORM: u32 = 3;
+
+/// Records the indices among `raw`'s uses of those that bind only where the file is a script.
+pub(super) fn mark_script_uses(raw: &mut RawExtraction, uses: &[usize]) {
+    let mut directive = RawDirective::new(SCRIPT_USES_FORM, String::new(), 1);
+    directive.names = uses.iter().map(usize::to_string).collect();
+    raw.directives.push(directive);
+}
 
 /// Records that `raw` is the extraction of a module.
 pub(crate) fn mark_module(raw: &mut RawExtraction) {
