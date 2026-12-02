@@ -74,7 +74,10 @@
 //! - Imports, `require` and dynamic `import()` of a string, and `export … from` re-exports, a type-only one included.
 //!
 //! Export assignments, `module.exports = …` and `exports.f = …`, are not modelled: a function that exists only as the
-//! right side of one yields no symbol. No symbol is an entry point.
+//! right side of one yields no symbol. No symbol is an entry point. They still make a JavaScript file a module, whose
+//! top-level definitions another file's bare call does not name, as does a call of `require` with one argument or of
+//! `Object.defineProperty` on `exports` or `module.exports` with a literal key, anywhere in the file; so is every
+//! `.mjs`, `.cjs`, `.mts` and `.cts` file that is not a declaration file.
 //!
 //! A file is test code when its name holds `.test.` or `.spec.`, or a directory on its path is `__tests__` or
 //! `tests` in any case; a directory named `test` is not enough. A file is generated code, its text read after a UTF-8

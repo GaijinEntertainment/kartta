@@ -41,8 +41,10 @@ impl Flavor {
 
     pub(crate) fn extract(self, source: &[u8]) -> RawExtraction {
         parse(&self.grammar(), source).map_or_else(RawExtraction::default, |tree| {
-            let mut raw = walk::walk(&tree, source, is_generated_source(source));
-            if is_module(tree.root_node()) {
+            let (mut raw, commonjs) = walk::walk(&tree, source, is_generated_source(source));
+            // constraint: TypeScript reads what marks a CommonJS module in a JavaScript file alone
+            // (`binder.ts:3021-3023`; `utilities.ts` getAssignmentDeclarationKind)
+            if is_module(tree.root_node()) || (commonjs && self == Self::JavaScript) {
                 walk::mark_module(&mut raw);
             }
             raw

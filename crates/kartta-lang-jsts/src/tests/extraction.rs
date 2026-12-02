@@ -381,10 +381,11 @@ fn a_module_a_component_or_a_bundle_keeps_what_it_does_not_export_and_a_script_d
         "src/c.vue",
         "<script setup>\nconst f = () => 1\n</script>\n"
     ));
-    assert!(!module(
+    assert!(module(
         "src/a.js",
         "function f() {}\nmodule.exports = { f };\n"
     ));
+    assert!(module("src/a.mjs", "function f() {}\n"));
     assert!(!module(
         "src/a.d.ts",
         "export function f(): void;\ndeclare function g(): void;\n"

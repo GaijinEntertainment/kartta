@@ -54,6 +54,20 @@ const SCRIPT: &str = "function isExternal(path) {
 }
 ";
 
+const REQUIRED: &str = "function helper() {
+  return 1
+}
+module.exports = { helper }
+";
+
+const REQUIRING: &str = "const { helper } = require('../lib/a')
+
+function caller() {
+  return helper()
+}
+module.exports = { caller }
+";
+
 const PICKER: &str = "function onPick(): number {
   return 1
 }
@@ -135,6 +149,87 @@ fn a_definition_a_module_does_not_export_neither_binds_nor_ties_a_bare_call_else
     assert_eq!(callees_of_check(&[("other/l.ts", KEPT)]), shared);
     assert_eq!(callees_of_check(&[("client/l.ts", KEPT)]), shared);
     assert_eq!(callees_of_check(&[("lib/bundle.min.js", BUNDLED)]), shared);
+}
+
+#[test]
+fn a_definition_a_commonjs_module_keeps_neither_binds_nor_ties_a_bare_call_elsewhere() {
+    let marks = [
+        "module.exports = { shown: () => isExternal('a') }\n",
+        "module.exports.shown = isExternal\n",
+        "exports.shown = isExternal\n",
+        "exports['shown'] = isExternal\n",
+        "Object.defineProperty(exports, '__esModule', { value: true })\n",
+        "const fs = require('fs')\n",
+        "function load() {\n  return require('fs')\n}\n",
+    ];
+
+    for mark in marks {
+        let source = format!("{SCRIPT}{mark}");
+        assert_eq!(
+            callees_of_check(&[("other/l.js", &source)]),
+            [("shared/s.ts".to_owned(), 1)],
+            "{mark}"
+        );
+    }
+}
+
+#[test]
+fn a_definition_a_file_its_extension_makes_a_module_neither_binds_nor_ties_a_bare_call_elsewhere() {
+    for path in ["other/l.mjs", "other/l.cjs", "other/l.mts", "other/l.cts"] {
+        assert_eq!(
+            callees_of_check(&[(path, SCRIPT)]),
+            [("shared/s.ts".to_owned(), 1)],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_script_that_writes_no_commonjs_export_or_a_typescript_file_that_calls_require_still_ties_the_call()
+ {
+    let scripts = [
+        (
+            "other/l.js",
+            "const exported = {}\nexported.shown = isExternal\n",
+        ),
+        ("other/l.js", "require('a', 'b')\n"),
+        (
+            "other/l.js",
+            "Object.defineProperty(exported, 'shown', {})\n",
+        ),
+        ("other/l.js", "Object.defineProperty(exports, key, {})\n"),
+        (
+            "other/l.js",
+            "Object.defineProperty(exports, 'shown', {}, 1)\n",
+        ),
+        (
+            "other/l.js",
+            "function write(key) {\n  exports[key] = isExternal\n}\n",
+        ),
+        (
+            "other/l.ts",
+            "const fs = require('fs')\nexports.shown = isExternal\n",
+        ),
+    ];
+
+    for (path, statements) in scripts {
+        let source = format!("{SCRIPT}{statements}");
+        assert_eq!(
+            callees_of_check(&[(path, &source)]),
+            [],
+            "{path}: {statements}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_call_of_a_name_a_require_of_a_commonjs_module_binds_still_binds_its_definition() {
+    let more = [("lib/a.js", REQUIRED), ("app/b.js", REQUIRING)];
+
+    assert_eq!(
+        callees(&more, "app/b.js", "caller"),
+        [("lib/a.js".to_owned(), 1)]
+    );
 }
 
 #[test]

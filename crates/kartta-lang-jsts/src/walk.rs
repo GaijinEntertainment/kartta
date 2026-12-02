@@ -14,8 +14,8 @@ use kartta_lang::{
 use tree_sitter::{Node, Tree};
 
 use self::context::{parameter_name, parameters_of, untyped_name};
-use self::exports::binds_a_require;
 pub(crate) use self::exports::{DEFAULT_IMPORT_FORM, MODULE_FORM, mark_module};
+use self::exports::{binds_a_require, writes_an_export};
 use self::locals::Locals;
 use self::uses::{constructed_type, names_a_value};
 use crate::syntax::{
@@ -61,7 +61,8 @@ pub(crate) fn top_level_names<'s>(program: Node<'_>, source: &'s [u8]) -> HashSe
     names
 }
 
-pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtraction {
+/// The extraction of `tree`, and whether a statement of it makes a JavaScript file a module `module.exports` hands out.
+pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> (RawExtraction, bool) {
     let mut emitter = Emitter::new(source, generated);
     emitter.hoist(tree.root_node());
 
@@ -85,7 +86,7 @@ pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtraction
             symbol.exported = true;
         }
     }
-    raw
+    (raw, emitter.commonjs)
 }
 
 #[derive(Default)]
@@ -218,6 +219,8 @@ struct Emitter<'s> {
     global_until: usize,
     file_is_generated: bool,
     parameter_calls: bool,
+    /// Whether a statement makes the file a module `module.exports` hands out, were it JavaScript.
+    commonjs: bool,
     overloads: OverloadRun,
     raw: RawExtraction,
 }
@@ -242,6 +245,7 @@ impl<'s> Emitter<'s> {
             global_until: 0,
             file_is_generated,
             parameter_calls: false,
+            commonjs: false,
             overloads: OverloadRun::default(),
             raw: RawExtraction::default(),
         }
@@ -320,6 +324,9 @@ impl<'s> Emitter<'s> {
                     self.push_type_barrier(node);
                 }
                 self.literal_keys(node, caller);
+            }
+            "assignment_expression" if !self.commonjs => {
+                self.commonjs = writes_an_export(node, self.source);
             }
             "export_statement" => self.export_statement(node),
             "import_statement" => self.import_statement(node),

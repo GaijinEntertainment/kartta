@@ -81,7 +81,8 @@ impl Resolver for JstsResolver {
         // reads at its top level is that function's, and the script hands out only what it assigns
         let generated =
             (extraction.symbols.first()).is_some_and(|symbol| symbol.flags.is_generated());
-        extraction.exports_only = (module || generated) && !is_declaration_file(path);
+        extraction.exports_only =
+            (module || generated || has_module_extension(path)) && !is_declaration_file(path);
         extraction
     }
 
@@ -119,6 +120,15 @@ fn is_declaration_file(path: &str) -> bool {
     (name.ends_with(".ts") && name.contains(".d."))
         || name.ends_with(".d.mts")
         || name.ends_with(".d.cts")
+}
+
+// constraint: TypeScript binds every `.mjs`, `.cjs`, `.mts` and `.cts` file as a module under its default module
+// detection, reading the extension case-sensitively (`utilities.ts` isFileForcedToBeModuleByFormat, `path.ts`
+// fileExtensionIs)
+fn has_module_extension(path: &str) -> bool {
+    [".mjs", ".cjs", ".mts", ".cts"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
 }
 
 fn is_test_file(path: &str) -> bool {
