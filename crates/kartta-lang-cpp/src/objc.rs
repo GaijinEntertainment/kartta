@@ -328,7 +328,8 @@ impl<'s> Copy<'s> {
 
     /// A message send, written as the call of a member named by its selector on its receiver: `this` for `self` in a
     /// method, the superclass the file names for `super`, through its scope, as a class whose name the receiver
-    /// spells, capitalized as a class's name is, and on any other receiver as on a value.
+    /// spells, capitalized as a class's name is, and on any other receiver as on a value. The member's name is the one
+    /// [`sent`](Self::sent) gives the selector, which tells the send from a call of C++ beside it.
     fn send(&mut self, node: Node<'_>) {
         let Some(receiver) = node.child_by_field_name("receiver") else {
             self.replace(node, "0");
@@ -350,12 +351,8 @@ impl<'s> Copy<'s> {
         }
         let encoded = self.encode(&selector);
         self.replace_range(node.start_byte(), receiver.start_byte(), "");
-        let (operator, on_a_value) = self.receiver(receiver);
-        let name = if on_a_value {
-            self.sent(&selector, &encoded)
-        } else {
-            encoded
-        };
+        let operator = self.receiver(receiver);
+        let name = self.sent(&selector, &encoded);
         self.emit(operator);
         self.emit(&name);
         self.emit("(");
@@ -371,13 +368,12 @@ impl<'s> Copy<'s> {
         self.skip_to(node.end_byte());
     }
 
-    /// Writes a send's receiver, and answers the operator that takes the member after it and whether the receiver is
-    /// a value whose class the file does not spell there: neither `self`, `super` nor a class.
-    fn receiver(&mut self, receiver: Node<'_>) -> (&'static str, bool) {
+    /// Writes a send's receiver, and answers the operator that takes the member after it.
+    fn receiver(&mut self, receiver: Node<'_>) -> &'static str {
         if let Some((written, operator)) = named_class(receiver, self.source, self.within.is_some())
         {
             self.replace(receiver, written);
-            return (operator, false);
+            return operator;
         }
         match receiver.kind() {
             "identifier" => {
@@ -392,9 +388,8 @@ impl<'s> Copy<'s> {
                     _ if names_a_class(&name) => (name, "::"),
                     _ => (name, "->"),
                 };
-                let on_a_value = operator == "->" && written != "this";
                 self.replace(receiver, &written);
-                (operator, on_a_value)
+                operator
             }
             "field_expression"
             | "call_expression"
@@ -403,7 +398,7 @@ impl<'s> Copy<'s> {
             | "parenthesized_expression" => {
                 self.walk(receiver);
                 self.copy_to(receiver.end_byte());
-                ("->", true)
+                "->"
             }
             _ => {
                 self.copy_to(receiver.start_byte());
@@ -411,7 +406,7 @@ impl<'s> Copy<'s> {
                 self.walk(receiver);
                 self.copy_to(receiver.end_byte());
                 self.emit(")");
-                ("->", true)
+                "->"
             }
         }
     }
@@ -619,9 +614,9 @@ impl<'s> Copy<'s> {
         encoded
     }
 
-    /// The name the copy writes a send on a value under: `_0_` before the selector's `encoded` name, and as many
-    /// `_0_` more as set it apart from every other name of the copy and of the file, so that a call of that name is
-    /// the send and no C++ call beside it.
+    /// The name the copy writes a send under: `_0_` before the selector's `encoded` name, and as many `_0_` more as
+    /// set it apart from every other name of the copy and of the file, so that a call of that name is the send and no
+    /// C++ call beside it.
     fn sent(&mut self, selector: &str, encoded: &str) -> String {
         if let Some(sent) = self.sent.get(selector) {
             return sent.clone();
@@ -1589,7 +1584,7 @@ void draw(Widget *widget) {
     }
 
     #[test]
-    fn a_send_on_a_value_is_marked_and_one_on_self_super_or_a_class_is_not() {
+    fn every_send_is_marked_and_a_call_of_c_inside_one_is_not() {
         let raw = extract(SENDS);
 
         let sends: Vec<(&str, bool)> = (raw.calls.iter())
@@ -1598,19 +1593,19 @@ void draw(Widget *widget) {
         assert_eq!(
             sends,
             [
-                ("drawIn:", false),
-                ("NSObject::drawIn:", false),
+                ("drawIn:", true),
+                ("NSObject::drawIn:", true),
                 ("helper", false),
-                ("Widget::make", false),
-                ("Widget::initWithFrame:style:", false),
+                ("Widget::make", true),
+                ("Widget::initWithFrame:style:", true),
                 ("drawIn:", true),
                 ("title", true),
                 ("dispatch_async", false),
-                ("finish", false),
+                ("finish", true),
                 ("count", false),
                 ("value", false),
                 ("drawIn:", true),
-                ("super::draw", false),
+                ("super::draw", true),
             ]
         );
     }
@@ -1659,7 +1654,7 @@ void draw(Widget *widget) {
             ]
         );
         let sends: Vec<bool> = raw.calls.iter().map(|call| call.sends_a_message).collect();
-        assert_eq!(sends, [false, false, true, false, false]);
+        assert_eq!(sends, [true; 5]);
     }
 
     #[test]

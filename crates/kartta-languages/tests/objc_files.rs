@@ -6,6 +6,7 @@
               test crate are neither; a failed build is the assertion"
 )]
 
+use std::fmt::Write as _;
 use std::fs;
 
 use kartta::{BuildOptions, Engine, Limits, confidence};
@@ -245,6 +246,68 @@ fn a_send_on_a_receiver_the_walk_cannot_type_binds_the_file_s_namesake() {
         .map(|reached| (reached.symbol.qualified_name, reached.confidence))
         .collect();
     assert_eq!(callers, [("total", confidence::SAME_FILE)]);
+}
+
+#[test]
+fn a_message_send_binds_no_cpp_member_or_function_of_its_selector_s_name() {
+    let (_tree, engine) = build(&[
+        (
+            "a.h",
+            "class Mutex {\npublic:\n  void lock() {}\n};\n\n\
+             struct Attrs {\n  Attrs copy() const { return *this; }\n};\n\nvoid reset(void);\n",
+        ),
+        (
+            "b.mm",
+            "#import \"a.h\"\n\n@interface Node : NSObject\n- (void)run:(NSString *)text;\n@end\n\n\
+             @implementation Node\n- (void)run:(NSString *)text {\n  [self lock];\n  [text copy];\n  [self reset];\n}\n\
+             - (void)hold {\n  Mutex mutex;\n  mutex.lock();\n  reset();\n}\n@end\n",
+        ),
+    ]);
+    let (_, graph) = engine.graph_of("b.mm").expect("a language claims the file");
+
+    let callees = |name: &str| -> Vec<String> {
+        let mut callees: Vec<String> = (graph.callees(name, Limits::new(1)))
+            .expect("the name is defined")
+            .reached
+            .iter()
+            .map(|reached| reached.symbol.qualified_name.to_owned())
+            .collect();
+        callees.sort();
+        callees
+    };
+    assert_eq!(callees("Node::run:"), Vec::<String>::new());
+    assert_eq!(callees("Node::hold"), ["Mutex::lock", "reset"]);
+}
+
+#[test]
+fn a_send_and_a_cpp_call_of_a_name_many_classes_define_bind_apart() {
+    let mut locks = String::new();
+    for at in 0..64 {
+        writeln!(locks, "struct Lock{at} {{\n  void lock() {{}}\n}};")
+            .expect("a String takes the text");
+    }
+    let (_tree, engine) = build(&[
+        ("locks.h", &locks),
+        (
+            "b.mm",
+            "#import \"locks.h\"\n\nstruct Mutex {\n  void lock() {}\n};\n\n@implementation Node\n\
+             - (void)run {\n  [self lock];\n  Mutex mutex;\n  mutex.lock();\n}\n@end\n",
+        ),
+    ]);
+    let (_, graph) = engine.graph_of("b.mm").expect("a language claims the file");
+
+    let callees = |name: &str| -> Vec<(String, u8)> {
+        (graph.callees(name, Limits::new(1)))
+            .expect("the name is defined")
+            .reached
+            .iter()
+            .map(|reached| (reached.symbol.qualified_name.to_owned(), reached.confidence))
+            .collect()
+    };
+    assert_eq!(
+        callees("Node::run"),
+        [("Mutex::lock".to_owned(), confidence::RECEIVER)]
+    );
 }
 
 #[test]
