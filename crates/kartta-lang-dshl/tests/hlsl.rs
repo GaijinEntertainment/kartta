@@ -155,6 +155,22 @@ fn a_method_of_an_hlsl_object_is_recorded_only_on_a_value_of_a_type_the_file_nam
 }
 
 #[test]
+fn a_method_of_an_hlsl_object_is_not_recorded_on_a_parameter_or_a_local_of_its_type() {
+    let raw = hlsl(
+        "struct Fetch { float4 Load(int i) { return 0; } float4 SampleLevel(float2 uv) { return 0; } };\n\
+         float4 main_ps(Texture2D tex, SamplerState smp, Fetch fetch, float2 tc) : SV_Target\n{\n\
+           Texture2D<float4> local = tex;\n\
+           Texture2D layers[2] = { tex, tex };\n\
+           ByteAddressBuffer words;\n\
+           return tex.SampleLevel(smp, tc, 0) + local.SampleLevel(smp, tc, 0)\n\
+             + layers[1].SampleLevel(smp, tc, 0) + words.Load(0)\n\
+             + fetch.SampleLevel(tc);\n}\n",
+    );
+
+    assert_eq!(calls(&raw), [(Some("main_ps"), "SampleLevel")]);
+}
+
+#[test]
 fn the_hlsl_of_a_dshl_file_s_blocks_extracts_beside_its_dshl() {
     let raw = Dshl::new().extract(
         b"float4 tint = (1, 1, 1, 1);\n\
