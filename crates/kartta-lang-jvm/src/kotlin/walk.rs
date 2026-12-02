@@ -343,7 +343,10 @@ impl Walk<'_> {
             return;
         };
         let (kind, qualified) = match &owner {
-            Some((qualifier, _)) => (SymbolKind::Method, format!("{qualifier}.{name}")),
+            Some((qualifier, _)) => (
+                SymbolKind::Method,
+                member_qualified_name(node, qualifier, &name, self.source),
+            ),
             None if is_top_level(node) => (SymbolKind::Function, self.in_package(&name)),
             // constraint: a function a body declares is local to it, Kotlin specification declarations.md, so a call
             // of its name in that body calls no declaration of the name outside
@@ -391,7 +394,10 @@ impl Walk<'_> {
             .owner_of(node)
             .map(|owner| (owner.qualified.clone(), owner.name.clone()));
         let (kind, qualified) = match &owner {
-            Some((qualifier, _)) => (SymbolKind::Field, format!("{qualifier}.{name}")),
+            Some((qualifier, _)) => (
+                SymbolKind::Field,
+                member_qualified_name(node, qualifier, &name, self.source),
+            ),
             None if is_top_level(node) && has_modifier(node, "const") => {
                 (SymbolKind::Constant, self.in_package(&name))
             }
@@ -402,6 +408,13 @@ impl Walk<'_> {
             (&owner, self.declared_type(node, declaration))
         {
             self.names.declare_field(qualifier, &name, &written);
+            // constraint: the last pass reads a field's declared type under its qualified name's qualifier, the
+            // companion's for a member of an interface's companion
+            if let Some((own, _)) = qualified.rsplit_once('.')
+                && own != qualifier
+            {
+                self.names.declare_field(own, &name, &written);
+            }
         }
         let mut symbol = self.symbol(node, &name, kind);
         symbol.qualified_name = qualified;
@@ -459,6 +472,35 @@ impl Walk<'_> {
         symbol.flags = self.flags;
         symbol
     }
+}
+
+// constraint: Kotlin brings into a class's scope the companion objects of its superclasses and never an interface's,
+// Kotlin specification scoping.md:88-96 and overload-resolution.md:42-44, so a member of an interface's companion is
+// qualified through the companion, the name a Kotlin import spells, and no implementer of the interface inherits it
+/// The qualified name of the member `node`, named `name`, of the type qualified as `qualifier`: through the type, or
+/// for a member of an interface's companion object through the companion, `fx.Channel.Factory.BUFFERED`, named
+/// `Companion` where it is unnamed.
+fn member_qualified_name(node: Node<'_>, qualifier: &str, name: &str, source: &[u8]) -> String {
+    let Some(companion) = interface_companion(node) else {
+        return format!("{qualifier}.{name}");
+    };
+    companion.child_by_field_name("name").map_or_else(
+        || format!("{qualifier}.Companion.{name}"),
+        |companion| format!("{qualifier}.{}.{name}", identifier(companion, source)),
+    )
+}
+
+/// The companion object of an interface whose body declares `node`, or `None` where no such body does.
+fn interface_companion(node: Node<'_>) -> Option<Node<'_>> {
+    let mut body = node.parent()?;
+    if body.kind() == "ERROR" {
+        body = body.parent()?;
+    }
+    let companion = body
+        .parent()
+        .filter(|companion| companion.kind() == "companion_object")?;
+    let declaration = companion.parent()?.parent()?;
+    (type_kind(declaration) == SymbolKind::Interface).then_some(companion)
 }
 
 fn is_top_level(node: Node<'_>) -> bool {

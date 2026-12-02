@@ -22,7 +22,8 @@ comments carry `@generated` or `DO NOT EDIT` is generated code.
 A Kotlin file's class, interface, object, enum class, annotation class, function, secondary constructor, property,
 property a primary constructor declares with `val` or `var`, enum entry and type alias are symbols, qualified as a
 Java file's are, and a top-level function or property by its package alone, `fx.kotlinTwice`. A companion object's
-members are its class's, as code reaches them through the class's name. An object is a class symbol, an enum class an
+members are its class's, as code reaches them through the class's name, and an interface's are qualified through the
+companion as well, `fx.Channel.Factory.BUFFERED`. An object is a class symbol, an enum class an
 enum and an annotation class an interface; a top-level `const val` is a constant and another top-level property a
 variable. A Kotlin declaration is exported unless it is `private` or `internal`.
 
