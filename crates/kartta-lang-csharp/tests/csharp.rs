@@ -383,6 +383,129 @@ public class A
 }
 
 #[test]
+fn a_conditional_the_grammar_cannot_place_keeps_the_declarations_and_calls_of_the_file() {
+    let raw = extract(
+        "namespace Fx;
+
+public class G
+{
+    public string Describe(int kind)
+    {
+        switch (kind)
+        {
+            case 1:
+#if NET20
+            case 2:
+#endif
+#if NET40
+            case 3:
+#endif
+                return Before();
+            default:
+                return \"\";
+        }
+    }
+
+    public string Before() { return \"\"; }
+
+    public void After() { Before(); }
+}
+",
+    );
+
+    assert_eq!(
+        qualified_names(&raw),
+        ["Fx.G", "Fx.G.Describe", "Fx.G.Before", "Fx.G.After"]
+    );
+    assert_eq!(
+        calls_by_site(&raw),
+        [("Fx.G.Describe", "Before"), ("Fx.G.After", "Before")]
+    );
+    assert_eq!(symbol(&raw.symbols, "Fx.G.After").line, 24);
+}
+
+#[test]
+fn a_conditional_whose_directive_holds_a_quote_keeps_the_declarations_of_its_branches() {
+    let raw = extract(
+        "namespace Fx;
+
+#if NET20 // \"legacy\"
+class Legacy { }
+#else // \"current\"
+public class C
+{
+#if DEBUG // \"debug\" builds
+    public void OnlyDebug() { }
+#endif
+}
+#endif
+",
+    );
+
+    assert_eq!(
+        qualified_names(&raw),
+        ["Fx.Legacy", "Fx.C", "Fx.C.OnlyDebug"]
+    );
+}
+
+#[test]
+fn a_conditional_s_symbols_are_no_uses() {
+    let raw = extract(
+        "namespace Fx;
+
+public class C
+{
+    public void Run()
+    {
+#if NET20
+        Old();
+#endif
+    }
+}
+",
+    );
+
+    assert_eq!(
+        raw.uses.iter().filter(|site| site.name == "NET20").count(),
+        0
+    );
+}
+
+#[test]
+fn a_file_read_with_its_directives_blanked_keeps_the_banner_of_its_leading_comment() {
+    let raw = extract(
+        "/*
+#if DO NOT EDIT
+*/
+namespace Fx;
+
+public class G
+{
+    public int Describe(int kind)
+    {
+        switch (kind)
+        {
+            case 1:
+#if NET20
+            case 2:
+#endif
+#if NET40
+            case 3:
+#endif
+                return 0;
+            default:
+                return 1;
+        }
+    }
+}
+",
+    );
+
+    assert_eq!(qualified_names(&raw), ["Fx.G", "Fx.G.Describe"]);
+    assert!(raw.symbols.iter().all(|symbol| symbol.flags.is_generated()));
+}
+
+#[test]
 fn each_part_of_a_partial_type_is_a_symbol_of_one_qualified_name() {
     let csharp = CSharp::new();
     let first = csharp.extract(b"namespace Fx;\npartial class A { void F() {} }\n");
