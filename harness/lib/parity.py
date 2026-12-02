@@ -35,37 +35,18 @@ import time
 from pathlib import Path
 
 import harnesscfg
+import languages
 
 CACHE = harnesscfg.cache()
 REPO = harnesscfg.kartta()
 
 # Bumped whenever the plan asks something new, so compare warns when it lines up two different plans.
-PLAN_VERSION = 7
+PLAN_VERSION = 8
 
 # Paths no tree holds: absolute, with a drive, with a backslash, one that climbs out of the root, and a well-formed
 # relative one.
 FOREIGN_PATHS = ["/etc/hosts", "C:/kartta-parity", "kartta-parity\\probe.rs", "../kartta-parity",
                  "kartta-parity/missing.rs"]
-
-# The extensions each language family claims, as crates/kartta-lang-*/src/lib.rs claim them on main. Only used to
-# pick each family's files through glob_files; a family missing here is reported and skipped, not guessed.
-EXTENSIONS = {
-    "bash": ["sh", "bash"],
-    "blk": ["blk"],
-    "cpp": ["cpp", "cc", "cxx", "h", "hpp", "hxx", "hh", "c", "inl", "inc", "m", "mm"],
-    "daslang": ["das"],
-    "dshl": ["dshl"],
-    "go": ["go"],
-    "jsts": ["ts", "mts", "cts", "tsx", "js", "jsx", "mjs", "cjs"],
-    "jvm": ["java"],
-    "lua": ["lua"],
-    "php": ["php", "phtml"],
-    "puppet": ["pp"],
-    "python": ["py", "pyi"],
-    "quirrel": ["nut"],
-    "ruby": ["rb"],
-    "rust": ["rs"],
-}
 
 CALLABLE = {"function", "method", "macro"}
 TYPES = {"class", "struct", "interface", "trait", "defined-type", "enum", "type-alias"}
@@ -290,9 +271,9 @@ class Plan:
         return key, text
 
 
-def glob_paths(text, extensions):
-    suffixes = tuple("." + extension for extension in extensions)
-    return [line for line in text.splitlines() if line.lower().endswith(suffixes) and not line.startswith(("(", '"'))]
+def glob_paths(text, family):
+    return [line for line in text.splitlines()
+            if languages.claimed(line, family) and not line.startswith(("(", '"'))]
 
 
 def outline_symbols(family, path, key, text):
@@ -436,7 +417,7 @@ def ask_symbols(plan, family, callables, types, data):
 
 def ask_files(plan, family, files, glob_key, outlined, callables, count):
     """The file tools, over one family's files and the directories of its sampled symbols."""
-    extensions = ["*." + extension for extension in EXTENSIONS[family]]
+    extensions = languages.globs(family)
     for path in sorted(outlined, key=lambda path: rank("importers", path))[:count]:
         plan.ask("find_importers", {"file": path}, [glob_key])
     directories = sorted({parent_dir(symbol["file"]) for symbol in callables} - {""}, key=lambda d: rank("dir", d))
@@ -540,9 +521,9 @@ def answers(args):
         # so a capped binary samples the symbols an uncapped one does.
         whole = ({"limit": 1_000_000} if "limit" in tool_schemas(server).get("file_outline", {}).get("properties", {})
                  else None)
-        unknown = [family for family in families if family not in EXTENSIONS]
+        unknown = [family for family in families if family not in languages.FAMILIES]
         if unknown:
-            log(f"no extensions known for {unknown}: those families are skipped - add them to EXTENSIONS")
+            log(f"no files known for {unknown}: those families are skipped - add them to harness/lib/languages.py")
         plan.ask("glob_files", {"globs": ["**"], "max_results": 50}, [index_key])
         plan.ask("glob_files", {"globs": ["**/*.md", "**/*.txt"], "excludes": ["**/doc*/**"], "max_results": 100},
                  [index_key])
@@ -553,11 +534,11 @@ def answers(args):
             if family in unknown:
                 continue
             phase = time.monotonic()
-            globs = ["*." + extension for extension in EXTENSIONS[family]]
+            globs = languages.globs(family)
             # The sample is drawn from the whole family: `max_results` 0 lists every match on a binary with a default
             # cap and on one without.
             glob_key, listing = plan.ask("glob_files", {"globs": globs}, [coverage_key], {"max_results": 0})
-            files = glob_paths(listing, EXTENSIONS[family])
+            files = glob_paths(listing, family)
             candidates, outlined = [], files[::args.stride]
             for path in outlined:
                 key, text = plan.ask("file_outline", {"file": path}, [glob_key], whole)
