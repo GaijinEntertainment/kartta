@@ -151,6 +151,48 @@ fn every_declaration_is_qualified_by_the_package_and_the_types_around_it() {
 }
 
 #[test]
+fn a_member_of_an_interface_s_companion_is_qualified_through_the_companion() {
+    let raw = extract(concat!(
+        "package fx\n",
+        "\n",
+        "interface Channel {\n",
+        "    fun send()\n",
+        "    companion object Factory {\n",
+        "        const val BUFFERED = -2\n",
+        "        fun make(): Int = 1\n",
+        "    }\n",
+        "}\n",
+        "\n",
+        "interface Flow {\n",
+        "    companion object {\n",
+        "        val EMPTY: Flow? = null\n",
+        "    }\n",
+        "}\n",
+    ));
+    let names: Vec<(&str, Option<&str>)> = raw
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.owner.as_deref()))
+        .collect();
+
+    assert_eq!(
+        names,
+        [
+            ("fx.Channel", None),
+            ("fx.Channel.send", Some("Channel")),
+            ("fx.Channel.Factory.BUFFERED", Some("Channel")),
+            ("fx.Channel.Factory.make", Some("Channel")),
+            ("fx.Flow", None),
+            ("fx.Flow.Companion.EMPTY", Some("Flow")),
+        ]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "fx.Flow.Companion.EMPTY").value_types,
+        [".fx.Flow"]
+    );
+}
+
+#[test]
 fn a_declaration_is_exported_unless_it_is_private_or_internal() {
     let raw = extract(SAMPLE);
     let hidden: Vec<&str> = raw
