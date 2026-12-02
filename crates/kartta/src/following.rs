@@ -41,6 +41,18 @@ struct Kept {
     run: u32,
 }
 
+// constraint: a std table of capacity c holds the buckets that capacity rounds to, c + 1 below 8 and 8/7 of it past,
+// each a slot and a control byte; the few bytes of control padding past the last bucket are not counted
+const fn table_bytes<T>(capacity: usize) -> usize {
+    let buckets = match capacity {
+        0 => 0,
+        1..=3 => 4,
+        4..=7 => 8,
+        _ => capacity / 7 * 8,
+    };
+    buckets * (size_of::<T>() + 1)
+}
+
 /// The run of a file that asked nothing: no refresh can reach it through its keys, so it takes no run.
 const NO_RUN: u32 = u32::MAX;
 
@@ -97,6 +109,31 @@ struct Plan {
 }
 
 impl Following {
+    /// The bytes this state holds on the heap: each followed file's record and path, the keys of the questions the
+    /// files asked, the file tables, and what each family's resolver asked while it was built. A table counts a slot
+    /// and a control byte for each bucket its capacity implies. A resolver itself counts only its own record, as the
+    /// language that built it keeps the rest out of reach.
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let Self {
+            files,
+            asked,
+            resolvers,
+            tables,
+        } = self;
+        let paths: usize = files.values().map(|kept| kept.path.len()).sum();
+        let Asked {
+            keys,
+            runs,
+            retired: _,
+        } = asked;
+        table_bytes::<(ContentId, Kept)>(files.capacity())
+            + paths
+            + keys.capacity() * size_of::<u32>()
+            + runs.capacity() * size_of::<Run>()
+            + resolvers.allocated_bytes()
+            + tables.allocated_bytes()
+    }
+
     pub(crate) fn new(followed: Vec<(ContentId, Followed)>, resolvers: Resolvers) -> Self {
         let mut following = Self {
             resolvers,

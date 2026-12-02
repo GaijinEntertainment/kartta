@@ -17,7 +17,7 @@ use crate::extracting::{Extracting, FileCounts, claimant};
 use crate::following::{Following, Refreshing, Walked};
 use crate::resolving::{Graphs, Resolving};
 use crate::source::{FileLines, Source, SourceOptions};
-use crate::stats::{EngineStats, LanguageFiles};
+use crate::stats::{EngineMemory, EngineStats, LanguageFiles};
 
 const ENTRIES_PER_PART: usize = 30;
 const FEWEST_PARTS: usize = 50;
@@ -690,6 +690,26 @@ impl Engine {
                 .graphs()
                 .map(|(name, graph)| (name, graph.stats()))
                 .collect(),
+        }
+    }
+
+    /// The bytes the engine holds, by component, summed over their structures when asked: the file index and its
+    /// content index as [`Index::memory`] sums them, each family's graph as [`Graph::allocated_bytes`] does, and what
+    /// an engine built with [stamps](BuildOptions::stamps) keeps to follow its tree. The cost is one pass over every
+    /// file each graph holds and every list of its tables, over every file the engine follows, and over the index's
+    /// symlinks, worktrees and content index segments.
+    #[must_use]
+    pub fn memory(&self) -> EngineMemory<'_> {
+        EngineMemory {
+            index: self.index.memory(),
+            families: self
+                .graphs()
+                .map(|(name, graph)| (name, graph.allocated_bytes()))
+                .collect(),
+            follow: self
+                .following
+                .as_ref()
+                .map_or(0, Following::allocated_bytes),
         }
     }
 
