@@ -569,7 +569,7 @@ impl<'s, 't> Replayer<'s, 't> {
         let (class, receiver) = if node.kind() == "new_expression" {
             (node.child_by_field_name("type")?, None)
         } else {
-            let class = declared_class(node)?;
+            let class = declared_class(node, self.source)?;
             (class, self.owner_spelled(class).map(str::to_owned))
         };
         Some((type_base_name(class, self.source), receiver))
@@ -1022,7 +1022,7 @@ fn is_entry_point(symbol: &Symbol) -> bool {
 /// The class an object declaration constructs where it initializes its object with parentheses or braces, `T x(1)`,
 /// `ns::T x{1}`, `T<int> x{}` or `T x = {1}`; a declaration through `=` and an expression, of a pointer, a reference
 /// or an array, or of a type a keyword or a placeholder spells, constructs none here.
-fn declared_class(declarator: Node<'_>) -> Option<Node<'_>> {
+fn declared_class<'t>(declarator: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
     let listed = declarator
         .child_by_field_name("value")
         .is_some_and(|initializer| {
@@ -1042,8 +1042,21 @@ fn declared_class(declarator: Node<'_>) -> Option<Node<'_>> {
             matches!(
                 written.kind(),
                 "type_identifier" | "qualified_identifier" | "template_type"
-            )
+            ) && !is_misread_type(*written, source)
         })
+}
+
+// constraint: tree-sitter-cpp reads the name a directive tests as a declaration's type when the directive follows a
+// label, `out:` then `#ifdef X`, and an `else` after a macro that expands to a loop the same way, though a directive
+// ends at its line's end and `else` is a keyword
+fn is_misread_type(written: Node<'_>, source: &[u8]) -> bool {
+    let start = written.start_byte();
+    let line = source[..start]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |newline| newline + 1);
+    source[line..start].trim_ascii_start().starts_with(b"#")
+        || &source[written.byte_range()] == b"else"
 }
 
 // constraint: the language calls a constructor for each object it makes, of which only a `new` expression and an
@@ -2633,6 +2646,20 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
                 ("Copy", Some("Copy"), f),
                 ("make", None, f),
             ]
+        );
+    }
+
+    #[test]
+    fn a_directive_or_an_else_the_grammar_reads_as_a_type_records_no_call() {
+        let raw = extract(
+            b"void f(Box *d) {\nout:\n#ifdef CONFIG_X\n\tkfree(d->p);\n#endif\n\
+              \tif (d)\n\t\tfor_each(d)\n\t\t\tgo(1);\n\telse\n\t\tgo(2);\n}\n",
+        );
+
+        let callees = callees(&raw);
+        assert!(
+            !callees.contains(&"CONFIG_X") && !callees.contains(&"else"),
+            "{callees:?}"
         );
     }
 
