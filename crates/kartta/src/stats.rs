@@ -1,3 +1,4 @@
+use kartta_fs::IndexMemory;
 use kartta_graph::Stats;
 
 /// The files one language claimed during the build, and what became of them.
@@ -29,4 +30,18 @@ pub struct EngineStats<'e> {
     pub languages: Vec<LanguageFiles<'e>>,
     /// Each family's name and what its graph holds, in the order of [`Engine::graphs`](crate::Engine::graphs).
     pub families: Vec<(&'e str, Stats)>,
+}
+
+/// The bytes an engine holds, by component, as [`Engine::memory`](crate::Engine::memory) sums them when asked.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct EngineMemory<'e> {
+    /// What the file index and its content index hold.
+    pub index: IndexMemory,
+    /// Each family's name and the bytes its graph allocated, in the order of [`Engine::graphs`](crate::Engine::graphs).
+    pub families: Vec<(&'e str, usize)>,
+    /// The bytes an engine built with [stamps](kartta_fs::BuildOptions::stamps) allocated to follow its tree: for each
+    /// file its graphs hold, its path and the questions its resolution asked, and the tables a refresh finds files in.
+    /// 0 for an engine built without stamps.
+    pub follow: usize,
 }

@@ -44,6 +44,29 @@ pub(crate) struct Resolvers {
     pub(crate) configurations: Vec<Option<Configuration>>,
 }
 
+impl Resolvers {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let Self {
+            of_family,
+            configurations,
+        } = self;
+        let resolvers: usize = of_family
+            .iter()
+            .flatten()
+            .map(|resolver| size_of_val(&**resolver))
+            .sum();
+        let asked: usize = configurations
+            .iter()
+            .flatten()
+            .map(Configuration::allocated_bytes)
+            .sum();
+        of_family.capacity() * size_of::<Option<Box<dyn Resolver>>>()
+            + resolvers
+            + configurations.capacity() * size_of::<Option<Configuration>>()
+            + asked
+    }
+}
+
 impl fmt::Debug for Resolvers {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let built: Vec<bool> = self.of_family.iter().map(Option::is_some).collect();

@@ -938,6 +938,49 @@ fn the_stats_count_the_files_each_language_claimed_read_took_from_the_cache_and_
 }
 
 #[test]
+fn each_component_s_memory_is_zero_for_an_engine_that_holds_none_of_it_and_grows_with_what_it_holds()
+ {
+    let unclaimed = tree(&[("notes.md", "def notes\n")]);
+    let one = tree(&[("a.defs", "def parse\n")]);
+    let defs = two_hundred_defs("d");
+    let many = tree(&[("a.defs", &defs), ("b/b.defs", &defs), ("c/c.defs", &defs)]);
+    let languages =
+        || -> Vec<Box<dyn Language>> { vec![Box::new(Defs::new("defs", "defs", ".defs"))] };
+    let mut indexed = stamped();
+    indexed.content_index = Some(ContentIndexStorage::Memory);
+
+    let (none, small, large) = (
+        build(unclaimed.path(), &BuildOptions::default(), languages()),
+        build(one.path(), &indexed, languages()),
+        build(many.path(), &indexed, languages()),
+    );
+    let (none, small, large) = (none.memory(), small.memory(), large.memory());
+
+    assert_eq!(none.families, [("defs", 0)], "a graph that holds no file");
+    assert_eq!(
+        none.follow, 0,
+        "an engine built without stamps follows nothing"
+    );
+    assert_eq!(
+        (
+            none.index.content_index_allocated,
+            none.index.content_index_mapped
+        ),
+        (0, 0),
+        "no content index was asked for"
+    );
+    assert!(none.index.allocated > 0, "the index holds the one entry");
+    assert!(small.families[0].1 > 0 && large.families[0].1 > small.families[0].1);
+    assert!(small.follow > 0 && large.follow > small.follow);
+    assert!(large.index.allocated > small.index.allocated);
+    assert!(large.index.content_index_allocated > small.index.content_index_allocated);
+    assert_eq!(
+        large.index.content_index_mapped, 0,
+        "the content index is kept in memory"
+    );
+}
+
+#[test]
 fn every_family_s_call_sites_resolve_on_the_index_s_threads() {
     let tree = tree(&[
         ("a.defs", "def main\ncall parse\ncall printf\n"),

@@ -42,6 +42,18 @@ pub(crate) struct ReadFile {
     pub(crate) stamp: Option<FileStamp>,
 }
 
+impl Configuration {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let Self {
+            answers: _,
+            asked,
+            read,
+        } = self;
+        let paths: usize = read.iter().map(|file| file.path.len()).sum();
+        size_of_val(&**asked) + size_of_val(&**read) + paths
+    }
+}
+
 impl ReadFile {
     /// Whether the file under `root` holds now what the resolver read: its stamp then and now are trusted and equal.
     pub(crate) fn unchanged(&self, root: &Path) -> bool {
@@ -191,6 +203,17 @@ const ENTRIES_PER_BUCKET_BITS: u32 = 6;
 const MAX_BUCKET_BITS: u32 = 16;
 
 impl FileTables {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let Self {
+            by_name,
+            folded_paths,
+        } = self;
+        by_name.as_deref().map_or(0, size_of_val)
+            + folded_paths.as_ref().map_or(0, |paths| {
+                size_of_val(&*paths.by_hash) + size_of_val(&*paths.bucket_starts)
+            })
+    }
+
     /// These tables as they stand for `index` after the refresh `outcome` reports: kept as they are when it kept every
     /// position, and otherwise each file outside the parts it walked moved to its position now and the files the
     /// parts hold now hashed in, so a refresh costs a pass over each table, not a walk of every entry.
