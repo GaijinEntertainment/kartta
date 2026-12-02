@@ -34,6 +34,10 @@ pub struct Config {
     /// failed, else the least recently asked root that is not building, so 1 holds one repository, which an
     /// `index_root` of another replaces.
     pub max_roots: NonZeroUsize,
+    /// The file the server keeps the tag of kartta's latest release in, which it asks GitHub for at most once a day
+    /// across the servers that share the file, to tell an agent when that release is newer than itself; `None` asks
+    /// nothing.
+    pub update_check: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -45,6 +49,7 @@ impl Default for Config {
             threads: None,
             watch: true,
             max_roots: Self::MAX_ROOTS,
+            update_check: None,
         }
     }
 }
@@ -65,8 +70,10 @@ impl Config {
     /// | `KARTTA_THREADS` | [`Config::threads`]: a positive count |
     /// | `KARTTA_WATCH` | [`Config::watch`]: `off`, `0`, `false` or `no` turns it off |
     /// | `KARTTA_MAX_ROOTS` | [`Config::max_roots`]: a positive count |
+    /// | `KARTTA_UPDATE_CHECK` | [`Config::update_check`]: `off`, `0`, `false` or `no` turns it off, as `CI` set does |
     ///
-    /// The words of `KARTTA_GREP_INDEX` and `KARTTA_WATCH` read in any case.
+    /// The update check keeps `latest-release` in the `kartta` user cache directory, and is off without one.
+    /// The words of `KARTTA_GREP_INDEX`, `KARTTA_WATCH` and `KARTTA_UPDATE_CHECK` read in any case.
     #[must_use]
     pub fn from_env() -> (Self, Vec<String>) {
         Self::from_vars(|name| std::env::var(name).ok())
@@ -115,6 +122,16 @@ impl Config {
         })
         .unwrap_or(Self::MAX_ROOTS);
         let watch = switch(&var, "KARTTA_WATCH", "following the tree", &mut warnings);
+        let checks = switch(
+            &var,
+            "KARTTA_UPDATE_CHECK",
+            "checking for a newer release",
+            &mut warnings,
+        );
+        let update_check = (checks && var("CI").is_none())
+            .then(|| user_cache_dir(&var))
+            .flatten()
+            .map(|dir| dir.join("latest-release"));
         let config = Self {
             content_cache,
             content_cache_ttl,
@@ -122,6 +139,7 @@ impl Config {
             threads,
             watch,
             max_roots,
+            update_check,
         };
         (config, warnings)
     }
@@ -239,7 +257,11 @@ mod tests {
         read(&[vars, &OFF].concat())
     }
 
-    const OFF: [(&str, &str); 2] = [("KARTTA_CACHE_DIR", ""), ("KARTTA_GREP_INDEX", "")];
+    const OFF: [(&str, &str); 3] = [
+        ("KARTTA_CACHE_DIR", ""),
+        ("KARTTA_GREP_INDEX", ""),
+        ("KARTTA_UPDATE_CHECK", "off"),
+    ];
 
     const USER_DIRS: [(&str, &str); 3] = [
         ("HOME", "/home/u"),
@@ -392,6 +414,52 @@ mod tests {
                 "{on:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_unset_update_check_keeps_the_latest_release_in_the_kartta_user_cache_directory() {
+        let (config, warnings) = read(&USER_DIRS);
+
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(
+            config.update_check,
+            config.content_cache.map(|dir| dir.join("latest-release"))
+        );
+    }
+
+    #[test]
+    fn kartta_update_check_or_ci_turns_the_check_off() {
+        for off in [
+            ("KARTTA_UPDATE_CHECK", "0"),
+            ("KARTTA_UPDATE_CHECK", "Off"),
+            ("KARTTA_UPDATE_CHECK", "false"),
+            ("KARTTA_UPDATE_CHECK", " no "),
+            ("CI", "1"),
+            ("CI", ""),
+        ] {
+            let (config, warnings) = read(&[&USER_DIRS[..], &[off]].concat());
+
+            assert_eq!(
+                (config.update_check, warnings),
+                (None, Vec::new()),
+                "{off:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_kartta_update_check_warns_and_checks() {
+        let (config, warnings) =
+            read(&[&USER_DIRS[..], &[("KARTTA_UPDATE_CHECK", "daily")]].concat());
+
+        assert!(config.update_check.is_some());
+        assert_eq!(
+            warnings,
+            [
+                "KARTTA_UPDATE_CHECK=\"daily\" is none of off, 0, false, no, on, 1, true and yes; checking for a newer \
+                 release"
+            ]
+        );
     }
 
     #[test]

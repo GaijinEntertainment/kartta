@@ -33,6 +33,7 @@ mod paths;
 mod render;
 mod server;
 mod state;
+mod update;
 
 pub use crate::config::Config;
 pub use crate::server::Server;

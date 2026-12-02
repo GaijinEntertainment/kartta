@@ -102,6 +102,7 @@ impl Client {
             .env("KARTTA_GREP_INDEX", "")
             .env("KARTTA_CACHE_DIR", "")
             .env("KARTTA_WATCH", watch)
+            .env("KARTTA_UPDATE_CHECK", "off")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
