@@ -325,3 +325,41 @@ fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely_and
         ]
     );
 }
+
+#[test]
+fn a_call_on_a_value_of_a_sub_interface_reaches_a_method_a_class_inherits_beside_an_overload_of_its_count()
+ {
+    let answers = answers(
+        &[
+            (
+                "P/I.cs",
+                "namespace P;\npublic interface I { void M(string s); }\n",
+            ),
+            ("P/J.cs", "namespace P;\npublic interface J : I { }\n"),
+            (
+                "P/Base.cs",
+                "namespace P;\npublic class Base : I { public void M(string s) { } }\n",
+            ),
+            (
+                "P/Sub.cs",
+                "namespace P;\npublic class Sub : Base, J { public void M(int n) { } }\n",
+            ),
+            (
+                "P/A.cs",
+                "namespace P;\npublic class A { void F(J j) { j.M(\"x\"); } }\n",
+            ),
+        ],
+        &[("find_callers", json!({"name": "P.Base.M"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callers of="P.Base.M" total="1">"#,
+            r#"<match lang="csharp" of="M" qn="P.Base.M" loc="P/Base.cs:2" total="1" consumers="1">"#,
+            r#"<ref name="F" qn="P.A.F" loc="P/A.cs:2" role="consumer" through="P.I.M" hops="1" at="2"/>"#,
+            "</match>",
+            "</callers>",
+        ])]
+    );
+}

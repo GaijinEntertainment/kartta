@@ -156,10 +156,10 @@ fn arguments_rule_out(
 
 // constraint: a class inherits the methods of its superclass it does not override and may implement an interface of
 // its own, JLS 8.4.8 and 8.1.5, so an instance of an interface may run a method its class inherits from a class that
-// does not implement it, and a method of the name that takes another count of arguments overloads it, JLS 8.4.9
+// does not implement it, and a method of the name that does not override it overloads it, JLS 8.4.9
 /// Whether a class below `owner`, the class of a method a call bound to `method` may run, is or sits below
 /// `interface` and inherits that method, overriding it neither itself nor in a class between with a method of its name
-/// and its count of arguments, so that a value of the interface may be an instance of a class that runs `owner`'s
+/// that [`overrides`] it, so that a value of the interface may be an instance of a class that runs `owner`'s
 /// method. False where `interface` is no interface: a value of a class
 /// is one of a class below it, which inherits the method only from a class at or above it.
 fn inherited_below(
@@ -172,17 +172,16 @@ fn inherited_below(
         return false;
     }
     let method = graph.sym(method);
-    let overrides = |ty: SymbolAt| {
+    let overridden_in = |ty: SymbolAt| {
         (graph.named(method.name).iter()).any(|&at| {
-            cascade.class_of(at) == Some(ty)
-                && graph.sym(at).most_arguments == method.most_arguments
+            cascade.class_of(at) == Some(ty) && overrides(cascade, graph.sym(at), method)
         })
     };
     let mut walked = vec![owner];
     let mut pending = vec![owner];
     while let Some(ty) = pending.pop() {
         for below in types.implementors_of(ty) {
-            if walked.contains(&below) || overrides(below) {
+            if walked.contains(&below) || overridden_in(below) {
                 continue;
             }
             if below == interface || types.ancestors(below, below.file).contains(&interface) {
@@ -293,20 +292,11 @@ pub(crate) fn parent_methods<'g>(
             if lineage.is_empty() {
                 return Dispatching::default();
             }
-            let stands_for = |at: SymbolAt| {
-                let Implements::Overrides(SameMethod(overrides)) = implements else {
-                    return true;
-                };
-                let signature = |symbol: &StoredSymbol| {
-                    symbol.signature.map(|text| graph.strings.resolve(text))
-                };
-                signature(symbol)
-                    .zip(signature(graph.sym(at)))
-                    .is_some_and(|(own, parent)| overrides(own, parent))
-            };
             let parents = candidates
                 .filter(|&at| {
-                    cascade.class_of(at).is_some_and(|ty| lineage.contains(&ty)) && stands_for(at)
+                    cascade.class_of(at).is_some_and(|ty| lineage.contains(&ty))
+                        && (!matches!(implements, Implements::Overrides(_))
+                            || overrides(cascade, symbol, graph.sym(at)))
                 })
                 .collect();
             lineage.push(class);
@@ -324,6 +314,22 @@ pub(crate) fn parent_methods<'g>(
     parents.dedup();
     parents.retain(|&at| at != method);
     dispatching
+}
+
+/// Whether `method` overrides `parent`, a method of its name: under [`Implements::Overrides`] where the language's
+/// [`SameMethod`] says so from their signatures, and under any other reading where it takes as many arguments.
+fn overrides(cascade: &Cascade<'_>, method: &StoredSymbol, parent: &StoredSymbol) -> bool {
+    let Implements::Overrides(SameMethod(overrides)) = cascade.conventions.implements else {
+        return method.most_arguments == parent.most_arguments;
+    };
+    let signature = |symbol: &StoredSymbol| {
+        symbol
+            .signature
+            .map(|text| cascade.graph.strings.resolve(text))
+    };
+    signature(method)
+        .zip(signature(parent))
+        .is_some_and(|(own, parent)| overrides(own, parent))
 }
 
 /// The methods of `parent`'s name that a call bound to `parent` may run in its place: those whose parents, as
