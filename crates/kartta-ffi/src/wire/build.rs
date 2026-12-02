@@ -229,6 +229,8 @@ pub(crate) struct StatsAnswer<'e> {
     content_index: Option<ContentIndexView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     content_index_failure: Option<&'e str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_cache: Option<ContentCacheView>,
     errors: &'e StoredErrors,
     watch: WatchView<'e>,
     memory: MemoryView<'e>,
@@ -326,6 +328,7 @@ impl<'e> StatsAnswer<'e> {
                 .collect(),
             content_index: ContentIndexView::of(engine.index()),
             content_index_failure: engine.index().content_index_failure(),
+            content_cache: ContentCacheView::of(engine.index()),
             errors,
             watch: WatchView::new(watch),
             memory: MemoryView::of(engine.memory()),
@@ -343,6 +346,7 @@ impl<'e> StatsAnswer<'e> {
             graphs: Vec::new(),
             content_index: ContentIndexView::of(&stopped.index),
             content_index_failure: stopped.index.content_index_failure(),
+            content_cache: ContentCacheView::of(&stopped.index),
             errors: &stopped.errors,
             watch: WatchView::new(None),
             memory: MemoryView::of_index(stopped.index.memory()),
@@ -383,6 +387,48 @@ impl ContentIndexView {
             unindexed: index.unindexed(),
             trigrams: index.trigrams(),
             bytes: index.bytes(),
+        })
+    }
+}
+
+/// What the content cache did for the index, as `Index::content_cache_stats` counts it: the build's and every
+/// refresh's since, added up.
+#[derive(Debug, Serialize)]
+struct ContentCacheView {
+    unopened: u64,
+    hits: u64,
+    hit_bytes: u64,
+    misses: u64,
+    damaged: u64,
+    published: u64,
+    published_bytes: u64,
+    unpublished: u64,
+    merged: u64,
+    expired: u64,
+    orphans: u64,
+    unreadable: u64,
+    unremoved: u64,
+}
+
+impl ContentCacheView {
+    fn of(index: &Index) -> Option<Self> {
+        index.content_cache_stats().map(|stats| {
+            let counts = stats.counts();
+            Self {
+                unopened: stats.unopened(),
+                hits: counts.hits,
+                hit_bytes: counts.hit_bytes,
+                misses: counts.misses,
+                damaged: counts.damaged,
+                published: counts.published,
+                published_bytes: counts.published_bytes,
+                unpublished: counts.unpublished,
+                merged: counts.merged,
+                expired: counts.expired,
+                orphans: counts.orphans,
+                unreadable: counts.unreadable,
+                unremoved: counts.unremoved,
+            }
         })
     }
 }
