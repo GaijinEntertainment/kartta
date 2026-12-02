@@ -383,6 +383,55 @@ fn properties_and_types_a_body_names_are_uses_and_its_locals_are_not() {
 }
 
 #[test]
+fn a_file_that_names_something_suspend_keeps_every_declaration_and_call_after_it() {
+    let raw = extract(concat!(
+        "package p\n\nclass A {\n",
+        "    fun f() {\n",
+        "        val c = suspend {\n",
+        "            g()\n",
+        "        }\n",
+        "        h(suspend = true)\n",
+        "    }\n\n",
+        "    fun g() {}\n\n",
+        "    fun h(suspend: Boolean) {\n",
+        "        suspend(g())\n",
+        "    }\n\n",
+        "    fun k(): suspend () -> Unit {\n",
+        "        return suspend { g() }\n",
+        "    }\n",
+        "}\n\n",
+        "val t: suspend () -> Unit = {}\n",
+    ));
+    let symbols: Vec<&str> = raw
+        .symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+    let calls: Vec<(&str, u32)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+
+    assert_eq!(symbols, ["p.A", "p.A.f", "p.A.g", "p.A.h", "p.A.k", "p.t"]);
+    assert_eq!(
+        calls,
+        [
+            ("suspend", 5),
+            ("g", 6),
+            ("h", 8),
+            ("g", 14),
+            ("suspend", 18),
+            ("g", 18)
+        ]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "p.A.k").signature.as_deref(),
+        Some("fun k(): suspend () -> Unit")
+    );
+}
+
+#[test]
 fn a_call_with_one_type_argument_the_grammar_reads_as_comparisons_is_a_call() {
     let raw = extract(concat!(
         "package fx\n\nfun f(x: Any) {\n",
