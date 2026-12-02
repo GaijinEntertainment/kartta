@@ -1,7 +1,8 @@
 use std::fmt::Write;
 
 use kartta_fs::{
-    Capped, EntryKind, Failure, Index, Line, LineKind, Listing, MatchedFile, Matches, Paths,
+    Capped, EntryKind, Failure, Index, Line, LineKind, Listing, MatchedFile, Matches, Narrowing,
+    Paths,
 };
 
 use super::{fixed_cut, push_cut_end};
@@ -189,7 +190,8 @@ pub(crate) fn globbed(globs: &Selection<'_>, found: &Capped<'_>) -> String {
 }
 
 /// The `grep` answer: a `<file>` block per matched file, in path order, with `N:text` for a match and `N-text` for
-/// context, `--` between regions that do not touch, the unreadable files, and what the search did not cover. The
+/// context, `--` between regions that do not touch, the unreadable files, and what the search did not cover;
+/// `grep_index="off"` where no content index exists, so the search read every candidate it could. The
 /// patterns echo one a line, which the attribute writes as `\n`: a pattern can hold a comma, and the search refuses
 /// one that holds a line break.
 ///
@@ -217,6 +219,15 @@ pub(crate) fn grep(
         .count("oversized", matches.oversized())
         .count("ruled_out", matches.ruled_out())
         .count("symlinks", matches.symlinks())
+        .optional(
+            "grep_index",
+            (matches.searched() > 0
+                && matches!(
+                    matches.narrowing(),
+                    Narrowing::NoIndex | Narrowing::IndexNotKept
+                ))
+            .then_some("off"),
+        )
         .optional("context_lines", shown.map(|_| context_lines))
         .optional("context_shown", shown);
     let directories = includes.directories();

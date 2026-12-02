@@ -30,6 +30,7 @@ fn a_grep_index_that_cannot_be_kept_costs_only_itself_and_stays_named_through_a_
     assert!(indexed.contains("<language name=\"go\""), "{indexed}");
     assert!(indexed.contains("<errors total=\"1\">"), "{indexed}");
     assert!(found.contains("func (s *Service) Greet"), "{found}");
+    assert!(found.contains(" grep_index=\"off\""), "{found}");
     assert!(refreshed.contains(reason), "{refreshed}");
     assert!(!refreshed.contains("<errors"), "{refreshed}");
 }
@@ -91,6 +92,7 @@ fn a_server_told_nothing_shares_a_cache_under_the_user_s_and_narrows_grep_by_an_
     let published = std::fs::read_dir(&cache).map_or(0, Iterator::count);
 
     assert!(found.contains("ruled_out=\"2\""), "{found}");
+    assert!(!found.contains("grep_index"), "{found}");
     assert!(published > 0, "nothing in {}", cache.display());
 }
 
@@ -557,8 +559,8 @@ fn an_empty_file_answer_names_the_globs_that_name_a_directory() {
             &json!({"patterns": ["zzz"], "includes": ["pkg/", "*.go"]})
         ),
         format!(
-            "<grep patterns=\"zzz\" candidates=\"2\" files=\"0\" total=\"0\">no line matches - {DIRECTORY_FIX} \
-             \"pkg/**\" in place of \"pkg/\"</grep>"
+            "<grep patterns=\"zzz\" candidates=\"2\" files=\"0\" total=\"0\" grep_index=\"off\">no line matches - \
+             {DIRECTORY_FIX} \"pkg/**\" in place of \"pkg/\"</grep>"
         )
     );
     assert_eq!(
@@ -608,8 +610,8 @@ fn a_listed_answer_and_a_name_below_the_root_name_the_glob_that_names_a_director
             &json!({"patterns": ["^module"], "includes": ["pkg", "go.mod"]})
         ),
         format!(
-            "<grep patterns=\"^module\" candidates=\"1\" files=\"1\" total=\"1\">\n<file path=\"go.mod\" \
-             total=\"1\">\n1:module example.com/app\n</file>\n<note>{one}</note>\n</grep>"
+            "<grep patterns=\"^module\" candidates=\"1\" files=\"1\" total=\"1\" grep_index=\"off\">\n\
+             <file path=\"go.mod\" total=\"1\">\n1:module example.com/app\n</file>\n<note>{one}</note>\n</grep>"
         )
     );
     assert_eq!(
@@ -670,7 +672,7 @@ fn grep_answers_lines_with_context_and_counts_what_it_did_not_cover() {
 
     assert_eq!(
         client.answer("grep", &json!({"patterns": ["Greet"]})),
-        "<grep patterns=\"Greet\" candidates=\"4\" files=\"2\" total=\"3\" excluded=\"1\">\n\
+        "<grep patterns=\"Greet\" candidates=\"4\" files=\"2\" total=\"3\" excluded=\"1\" grep_index=\"off\">\n\
          <file path=\"cmd/app/main.go\" total=\"1\">\n\
          11:\ts.Greet(\"x\")\n\
          </file>\n\
@@ -691,7 +693,7 @@ fn grep_answers_lines_with_context_and_counts_what_it_did_not_cover() {
                 "max_results": 1
             })
         ),
-        "<grep patterns=\"greet\" candidates=\"1\" files=\"1\" total=\"1\" truncated=\"true\">\n\
+        "<grep patterns=\"greet\" candidates=\"1\" files=\"1\" total=\"1\" truncated=\"true\" grep_index=\"off\">\n\
          <file path=\"pkg/service.go\" total=\"1\">\n\
          2-\n\
          3:// Service greets.\n\
@@ -704,8 +706,8 @@ fn grep_answers_lines_with_context_and_counts_what_it_did_not_cover() {
             "grep",
             &json!({"patterns": ["Greet.*World"], "excludes": []})
         ),
-        "<grep patterns=\"Greet.*World\" candidates=\"5\" files=\"0\" total=\"0\">no line matches - matching is \
-         per-line: \".*\"/\".+\" cannot cross line breaks; search the most distinctive part alone</grep>"
+        "<grep patterns=\"Greet.*World\" candidates=\"5\" files=\"0\" total=\"0\" grep_index=\"off\">no line matches - \
+         matching is per-line: \".*\"/\".+\" cannot cross line breaks; search the most distinctive part alone</grep>"
     );
     assert_eq!(
         client.answer("grep", &json!({"patterns": ["x"], "includes": ["*.rs"]})),
@@ -828,7 +830,7 @@ fn grep_keeps_every_match_whose_lines_alone_pass_the_answer_s_size_and_shows_no_
     );
 
     assert!(
-        answer.contains("total=\"50\" context_lines=\"1\" context_shown=\"0\""),
+        answer.contains("total=\"50\" grep_index=\"off\" context_lines=\"1\" context_shown=\"0\""),
         "{answer}"
     );
     assert_eq!(
