@@ -35,7 +35,8 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   - Read the compiler's source and the specification under `<cache>/compilers/`, one directory per language at the
     commit `harness/compilers/pins.tsv` records (`harness setup compilers` fetches them): `rust`, `rust-reference`,
     `go`, `php-src`, `php-langspec`, `typescript`, `ecma262`, `cpython`, `ruby`, `lua`, `clang`, `cpp-draft`, `daslang`,
-    `quirrel`, `puppet`. Read them only: nothing there is built or run. A coordinator adds a language as a row of
+    `quirrel`, `puppet`, `openjdk`, `kotlin`, `kotlin-spec`, `csharp-spec`, `roslyn`, `dxc` (HLSL), `jam`, `protobuf`,
+    `protobuf-spec` and `vue`. Read them only: nothing there is built or run. A coordinator adds a language as a row of
     `harness/compilers/manifest.tsv`, which `harness setup compilers <name>` fetches and pins.
   - daslang is `compilers/daslang`, the GitHub project, which is daslang v2. A patched older copy that a private tree
     bundles, with gen2 off by default, is not a target.

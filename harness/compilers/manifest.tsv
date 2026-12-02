@@ -14,3 +14,13 @@ quirrel	https://github.com/GaijinEntertainment/quirrel	master	-
 puppet	https://github.com/puppetlabs/puppet	8.10.0	-
 ruby	https://github.com/ruby/ruby	v3_4_12	-
 git	https://github.com/git/git	v2.56.1	-
+openjdk	https://github.com/openjdk/jdk	jdk-25-ga	src/jdk.compiler
+kotlin	https://github.com/JetBrains/kotlin	v2.4.21	compiler/psi
+kotlin-spec	https://github.com/Kotlin/kotlin-spec	release	-
+csharp-spec	https://github.com/dotnet/csharpstandard	draft-v15	-
+roslyn	https://github.com/dotnet/roslyn	Visual-Studio-2026-Version-18.9.3	src/Compilers/CSharp/Portable
+dxc	https://github.com/microsoft/DirectXShaderCompiler	v1.9.2609	tools/clang/include/clang/Basic tools/clang/lib/Parse tools/clang/lib/Sema tools/clang/lib/Lex tools/clang/lib/Frontend tools/clang/lib/AST docs utils/hct
+jam	https://github.com/GaijinEntertainment/jam-G8	main	-
+protobuf	https://github.com/protocolbuffers/protobuf	v36.2	src/google/protobuf
+protobuf-spec	https://github.com/protocolbuffers/protocolbuffers.github.io	main	content/reference/protobuf
+vue	https://github.com/vuejs/core	v3.5.46	packages
