@@ -27,9 +27,10 @@ semantics its author brings ([`kartta-lang`](crates/kartta-lang/README.md)).
 kartta answers LLM agents first, through an MCP server, and serves Rust, Go, Node and C programs as a library.
 
 Its languages are Go, C and C++, Objective-C and Objective-C++, TypeScript, TSX, JavaScript, the script of a Vue
-component, Rust, Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, Java and Kotlin. TypeScript, TSX,
-JavaScript and Vue share one graph, and so do C, C++, Objective-C and Objective-C++, and Java and Kotlin; every other
-language has its own, and no answer follows a call from one graph into another, such as a call through FFI.
+component, Rust, Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, HLSL, Java, Kotlin, C# and Jam.
+TypeScript, TSX, JavaScript and Vue share one graph, and so do C, C++, Objective-C and Objective-C++, DSHL and HLSL,
+and Java and Kotlin; every other language has its own, and no answer follows a call from one graph into another, such
+as a call through FFI.
 
 ## Quick start
 
@@ -125,8 +126,8 @@ The two work together: kartta for structure and search, a language server for th
 
 ## What kartta does not do
 
-- **Languages it does not ship:** C#, Swift, Scala and Dart among them. A file of such a language is still
-  found by path and by `grep`.
+- **Languages it does not ship:** Swift, Scala and Dart among them. A file of such a language is still found by
+  path and by `grep`.
 - **No framework awareness.** It follows no HTTP route to its handler, no dependency injection and no event emitter.
 - **No edge between two graphs,** such as a call through FFI.
 - **Calls it cannot bind yet:** a Go type that satisfies an interface through a method an embedded field promotes, a Go
@@ -201,8 +202,9 @@ may change the MCP server's tools, the C ABI and every crate's API. Each release
   [Ruby](crates/kartta-lang-ruby/README.md), [Lua](crates/kartta-lang-lua/README.md),
   [Bash](crates/kartta-lang-bash/README.md), [Puppet](crates/kartta-lang-puppet/README.md),
   [daslang](crates/kartta-lang-daslang/README.md), [Quirrel](crates/kartta-lang-quirrel/README.md),
-  [BLK](crates/kartta-lang-blk/README.md), [DSHL](crates/kartta-lang-dshl/README.md) and
-  [Java and Kotlin](crates/kartta-lang-jvm/README.md).
+  [BLK](crates/kartta-lang-blk/README.md), [DSHL and HLSL](crates/kartta-lang-dshl/README.md),
+  [Java and Kotlin](crates/kartta-lang-jvm/README.md), [C#](crates/kartta-lang-csharp/README.md) and
+  [Jam](crates/kartta-lang-jam/README.md).
 - The decisions in force: [design-docs/ADR.md](design-docs/ADR.md).
 - [Contributing](CONTRIBUTING.md), [releasing](RELEASING.md), [security](SECURITY.md), and the
   [MIT licence](LICENSE).
