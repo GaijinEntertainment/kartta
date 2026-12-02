@@ -298,7 +298,7 @@ pub struct Symbol {
     /// The type or namespace that declares a member, as written.
     pub owner: Option<String>,
     /// The types this definition extends or implements, as written; the implementations of a type are found from
-    /// these.
+    /// these. A function's first names the type it is an extension of, where the language declares such functions.
     pub parents: Vec<String>,
     /// The one-based line the definition starts on.
     pub line: u32,

@@ -229,6 +229,43 @@ fn a_type_names_the_types_it_extends_from_the_root() {
 }
 
 #[test]
+fn a_top_level_extension_function_names_the_type_it_extends_from_the_root() {
+    let raw = extract(concat!(
+        "package fx.app\n\n",
+        "import fx.model.User\n\n",
+        "class Box\n\n",
+        "fun String.shout(): String = this\n",
+        "fun <T> List<T>?.firstOr(x: T): T = x\n",
+        "fun Box.open() {}\n",
+        "fun User.greet() {}\n",
+        "fun plain() {}\n",
+        "fun (() -> Unit).runIt() {}\n",
+        "class Holder {\n",
+        "    fun String.inner() {}\n",
+        "}\n",
+    ));
+
+    let parents = |qualified| symbol(&raw.symbols, qualified).parents.clone();
+    assert_eq!(parents("fx.app.shout"), ["fx.app.String"]);
+    assert_eq!(parents("fx.app.firstOr"), ["fx.app.List"]);
+    assert_eq!(parents("fx.app.open"), ["fx.app.Box"]);
+    assert_eq!(parents("fx.app.greet"), ["fx.model.User"]);
+    assert_eq!(parents("fx.app.plain"), Vec::<String>::new());
+    assert_eq!(parents("fx.app.runIt"), Vec::<String>::new());
+    assert_eq!(parents("fx.app.Holder.inner"), Vec::<String>::new());
+
+    let unpackaged = extract(
+        "class Box
+fun Box.open() {}
+fun String.shout() {}
+",
+    );
+    let parents = |qualified| symbol(&unpackaged.symbols, qualified).parents.clone();
+    assert_eq!(parents("open"), ["Box"]);
+    assert_eq!(parents("shout"), ["String"]);
+}
+
+#[test]
 fn a_symbol_spans_its_declaration_from_its_doc_comment_s_next_line() {
     let raw = extract(SAMPLE);
     let greeter = symbol(&raw.symbols, "fx.app.Greeter");

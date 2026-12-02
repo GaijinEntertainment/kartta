@@ -363,6 +363,11 @@ impl Walk<'_> {
             .find(|part| part.kind() == "function_value_parameters")
             .map_or((0, 0), parameter_counts);
         let id = self.raw.push_symbol(symbol);
+        if kind == SymbolKind::Function
+            && let Some(extended) = extended_type(node, self.source)
+        {
+            self.parents.push((id, vec![extended]));
+        }
         self.open_site(node, id);
     }
 
@@ -477,6 +482,17 @@ fn type_kind(node: Node<'_>) -> SymbolKind {
     } else {
         SymbolKind::Class
     }
+}
+
+// constraint: a function declared with a receiver type before its name is an extension of that type, Kotlin
+// specification declarations.md:1130-1131
+/// The type the function `node` is an extension of, as [`type_written`] reads it, or `None` for a function of no
+/// receiver type and one whose receiver is a function type.
+fn extended_type(node: Node<'_>, source: &[u8]) -> Option<String> {
+    let name = node.child_by_field_name("name")?;
+    child_nodes(node)
+        .take_while(|part| part.id() != name.id())
+        .find_map(|part| type_written(part, source))
 }
 
 /// The body of a class, an object or a function, which its signature stops before.
