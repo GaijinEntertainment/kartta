@@ -198,7 +198,7 @@ pub use crate::filter::{Filter, FilterError};
 pub use crate::fuzzy::{FuzzyMatch, FuzzyMatches, FuzzyOptions};
 pub use crate::glob::{Capped, GlobOptions};
 pub use crate::grep::GrepOptions;
-pub use crate::index::{BuildOutcome, Index, Paths, RefreshOutcome, Stopped};
+pub use crate::index::{BuildOutcome, Index, IndexMemory, Paths, RefreshOutcome, Stopped};
 pub use crate::list::{ListError, ListOptions, Listed, Listing};
 pub use crate::matches::{Cut, Failure, Line, LineKind, MatchedFile, Matches, Narrowing};
 pub use crate::patterns::{Case, PatternError, Patterns};

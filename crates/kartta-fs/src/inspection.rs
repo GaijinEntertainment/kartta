@@ -34,6 +34,10 @@ impl Inspection {
         }
     }
 
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        size_of_val(&*self.sizes) + size_of_val(&*self.classes)
+    }
+
     pub(crate) fn size(&self, at: usize, native_path: impl FnOnce() -> PathBuf) -> Option<u64> {
         let slot = self.sizes.get(at)?;
 

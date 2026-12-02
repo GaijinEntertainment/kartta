@@ -38,6 +38,18 @@ pub struct PrunedNames {
 }
 
 impl PrunedNames {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.names.capacity() * size_of::<Cow<'static, str>>()
+            + self
+                .names
+                .iter()
+                .map(|name| match name {
+                    Cow::Borrowed(_) => 0,
+                    Cow::Owned(owned) => owned.capacity(),
+                })
+                .sum::<usize>()
+    }
+
     /// The names editors and the operating system leave in a tree: `.DS_Store`, `.fleet`, `.idea` and `.vscode`.
     #[must_use]
     pub fn builtin() -> Self {

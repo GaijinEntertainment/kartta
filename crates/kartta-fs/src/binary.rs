@@ -46,6 +46,18 @@ pub struct BinaryExtensions {
 }
 
 impl BinaryExtensions {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.extensions.capacity() * size_of::<Cow<'static, str>>()
+            + self
+                .extensions
+                .iter()
+                .map(|name| match name {
+                    Cow::Borrowed(_) => 0,
+                    Cow::Owned(owned) => owned.capacity(),
+                })
+                .sum::<usize>()
+    }
+
     /// The built-in set, every format the [type docs](Self) list.
     #[must_use]
     pub fn builtin() -> Self {
