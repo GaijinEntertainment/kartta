@@ -77,7 +77,13 @@ impl Config {
         let content_cache = match var("KARTTA_CACHE_DIR") {
             Some(dir) if dir.is_empty() => None,
             Some(dir) => Some(PathBuf::from(dir)),
-            None => user_cache_dir(&var, &mut warnings),
+            None => {
+                let dir = user_cache_dir(&var);
+                if dir.is_none() {
+                    warnings.push(no_user_cache_dir());
+                }
+                dir
+            }
         };
         let content_cache_ttl = cache_ttl(var("KARTTA_CACHE_ENTRY_TTL_SECS"), &mut warnings);
         let index_dir = || {
@@ -108,18 +114,7 @@ impl Config {
             )
         })
         .unwrap_or(Self::MAX_ROOTS);
-        let watch = var("KARTTA_WATCH").is_none_or(|raw| {
-            match raw.trim().to_ascii_lowercase().as_str() {
-                "off" | "0" | "false" | "no" => false,
-                "" | "on" | "1" | "true" | "yes" => true,
-                _ => {
-                    warnings.push(format!(
-                        "KARTTA_WATCH={raw:?} is none of off, 0, false, no, on, 1, true and yes; following the tree"
-                    ));
-                    true
-                }
-            }
-        });
+        let watch = switch(&var, "KARTTA_WATCH", "following the tree", &mut warnings);
         let config = Self {
             content_cache,
             content_cache_ttl,
@@ -150,11 +145,8 @@ impl Config {
 /// `kartta` under the user's cache directory: `$HOME/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows, and
 /// elsewhere `$XDG_CACHE_HOME`, or `$HOME/.cache` where that is unset, empty or relative, as the XDG Base Directory
 /// Specification 0.8 reads it. A relative base is no directory at all, since the server's working directory is its
-/// client's choice, and a warning says so.
-fn user_cache_dir(
-    var: &impl Fn(&str) -> Option<String>,
-    warnings: &mut Vec<String>,
-) -> Option<PathBuf> {
+/// client's choice.
+fn user_cache_dir(var: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let absolute = |name: &str| var(name).map(PathBuf::from).filter(|dir| dir.is_absolute());
     let base = if cfg!(target_os = "macos") {
         absolute("HOME").map(|home| home.join("Library").join("Caches"))
@@ -163,17 +155,42 @@ fn user_cache_dir(
     } else {
         absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))
     };
-    if base.is_none() {
-        let named = if cfg!(windows) {
-            "LOCALAPPDATA"
-        } else {
-            "HOME"
-        };
-        warnings.push(format!(
-            "{named} is unset or not absolute, so there is no user cache directory; building without a content cache"
-        ));
-    }
     base.map(|base| base.join("kartta"))
+}
+
+/// The warning of a server that finds no user cache directory.
+fn no_user_cache_dir() -> String {
+    let named = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "HOME"
+    };
+    format!(
+        "{named} is unset or not absolute, so there is no user cache directory; building without a content cache"
+    )
+}
+
+/// Whether the switch `name` is on: unset, empty, `on`, `1`, `true` or `yes` in any case is on, and `off`, `0`,
+/// `false` or `no` off. Any other value warns that the switch stays on, `kept` naming what it keeps.
+fn switch(
+    var: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    kept: &str,
+    warnings: &mut Vec<String>,
+) -> bool {
+    let Some(raw) = var(name) else {
+        return true;
+    };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" | "0" | "false" | "no" => false,
+        "" | "on" | "1" | "true" | "yes" => true,
+        _ => {
+            warnings.push(format!(
+                "{name}={raw:?} is none of off, 0, false, no, on, 1, true and yes; {kept}"
+            ));
+            true
+        }
+    }
 }
 
 /// The positive count `raw` holds, or `None` with the warning `unread` writes when it holds none.
