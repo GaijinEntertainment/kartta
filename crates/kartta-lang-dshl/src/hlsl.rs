@@ -18,7 +18,7 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
     raw.calls.retain(|call| match call.receiver.as_deref() {
         None => !names_a_builtin(&call.callee),
         Some("") => OBJECT_METHODS.binary_search(&call.callee.as_str()).is_err(),
-        Some(_) => true,
+        Some(receiver) => !names_an_object_type(receiver),
     });
 
     let mut local = vec![false; raw.symbols.len()];
@@ -65,6 +65,11 @@ fn names_a_numeric_type(name: &str) -> bool {
         Some((rows, columns)) => dimension(rows) && dimension(columns),
     };
     (shaped && SCALARS.contains(&scalar)) || matches!(name, "vector" | "matrix")
+}
+
+fn names_an_object_type(receiver: &str) -> bool {
+    let name = receiver.split_once('<').map_or(receiver, |(name, _)| name);
+    OBJECT_TYPES.binary_search(&name).is_ok()
 }
 
 #[rustfmt::skip]
@@ -150,6 +155,24 @@ const OBJECT_METHODS: [&str; 146] = [
     "WriteSamplerFeedbackGrad", "WriteSamplerFeedbackLevel",
 ];
 
+// constraint: DXC defines every method of these object types itself (DXC `Sema/SemaHLSL.cpp:2461-2676`, their names at
+// `:1786-1961`), so a member call on a value declared as one, a parameter or a local, names no method a file declares
+#[rustfmt::skip]
+const OBJECT_TYPES: [&str; 58] = [
+    "AppendStructuredBuffer", "Buffer", "ByteAddressBuffer", "ConsumeStructuredBuffer", "EmptyNodeInput",
+    "EmptyNodeOutput", "FeedbackTexture2D", "FeedbackTexture2DArray", "GroupNodeInputRecords", "GroupNodeOutputRecords",
+    "LineStream", "NodeOutput", "PointStream", "RWBuffer", "RWByteAddressBuffer", "RWDispatchNodeInputRecord",
+    "RWGroupNodeInputRecords", "RWStructuredBuffer", "RWTexture1D", "RWTexture1DArray", "RWTexture2D",
+    "RWTexture2DArray", "RWTexture2DMS", "RWTexture2DMSArray", "RWTexture3D", "RasterizerOrderedBuffer",
+    "RasterizerOrderedByteAddressBuffer", "RasterizerOrderedStructuredBuffer", "RasterizerOrderedTexture1D",
+    "RasterizerOrderedTexture1DArray", "RasterizerOrderedTexture2D", "RasterizerOrderedTexture2DArray",
+    "RasterizerOrderedTexture3D", "RayQuery", "StructuredBuffer", "SubpassInput", "SubpassInputMS", "Texture1D",
+    "Texture1DArray", "Texture2D", "Texture2DArray", "Texture2DMS", "Texture2DMSArray", "Texture3D", "TextureCube",
+    "TextureCubeArray", "ThreadNodeOutputRecords", "TriangleStream", "dx::HitObject", "vk::SampledTexture1D",
+    "vk::SampledTexture1DArray", "vk::SampledTexture2D", "vk::SampledTexture2DArray", "vk::SampledTexture2DMS",
+    "vk::SampledTexture2DMSArray", "vk::SampledTexture3D", "vk::SampledTextureCUBE", "vk::SampledTextureCUBEArray",
+];
+
 fn line_of(source: &[u8], at: usize) -> u32 {
     let lines = source[..at.min(source.len())]
         .split(|&byte| byte == b'\n')
@@ -209,6 +232,7 @@ mod tests {
     fn the_intrinsics_and_the_object_methods_are_sorted_for_their_search() {
         assert!(INTRINSICS.is_sorted());
         assert!(OBJECT_METHODS.is_sorted());
+        assert!(OBJECT_TYPES.is_sorted());
     }
 
     #[test]

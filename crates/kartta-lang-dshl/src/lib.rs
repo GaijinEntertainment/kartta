@@ -49,7 +49,8 @@
 //! declaration outside a body is exported, `static` included, since an include pastes its file's text in. A call
 //! spelled by one of HLSL's own scalar, vector or matrix types, `float4(...)`, or by one of its intrinsic functions,
 //! `saturate(...)`, is not recorded: the compiler defines them, and a namesake a file declares is most often a
-//! stand-in for the compiler's. Neither is a call of an HLSL object's method, `SampleLevel` or `Load`, on a value
+//! stand-in for the compiler's. Neither is a member call on a parameter or a local declared as an HLSL object type,
+//! `Texture2D t` and then `t.SampleLevel(...)`, nor a call of an object's method, `SampleLevel` or `Load`, on a value
 //! whose type the file does not name, as a global's.
 //!
 //! # Resolution
