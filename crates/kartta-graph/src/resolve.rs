@@ -2059,7 +2059,9 @@ impl<'g> Cascade<'g> {
     // constraint: a script pastes a file it includes at the include, so a bare call in the included file sees what the
     // includer's includes define, and each includer offers what its own call binds through them: the first of the
     // overloads one direct include defines, else of the one file its includes reach in turn; the name binds only where
-    // every includer that offers a definition offers the same one
+    // every includer that offers a definition offers the same one; an includer pasted in turn into the files including
+    // it sees what they paste before it, so where no includer offers one, the files including the includers offer it,
+    // and those including them where they offer nothing, each file once
     fn offered_where_pasted(
         &self,
         call: &Call,
@@ -2087,6 +2089,25 @@ impl<'g> Cascade<'g> {
         for includer in self.graph.includers_of(call.file) {
             match offered_to(includer) {
                 Scoped::Nothing => {}
+                Scoped::One(at) if offered.is_none_or(|bound| bound == at) => offered = Some(at),
+                Scoped::One(_) | Scoped::Several => return None,
+            }
+        }
+        if offered.is_some() {
+            return offered;
+        }
+        let mut visited: HashSet<u32, FixedState> = HashSet::default();
+        visited.insert(call.file);
+        visited.extend(self.graph.includers_of(call.file));
+        let mut pending: Vec<u32> = (self.graph.includers_of(call.file))
+            .flat_map(|includer| self.graph.includers_of(includer))
+            .filter(|&file| visited.insert(file))
+            .collect();
+        while let Some(file) = pending.pop() {
+            match offered_to(file) {
+                Scoped::Nothing => pending.extend(
+                    (self.graph.includers_of(file)).filter(|&includer| visited.insert(includer)),
+                ),
                 Scoped::One(at) if offered.is_none_or(|bound| bound == at) => offered = Some(at),
                 Scoped::One(_) | Scoped::Several => return None,
             }

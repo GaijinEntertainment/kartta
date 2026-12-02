@@ -230,6 +230,54 @@ fn a_call_in_a_file_a_block_includes_binds_what_the_block_s_includes_reach_in_tu
     );
 }
 
+const PASTED_TWICE: [(&str, &str); 5] = [
+    ("s/a/port.hlsl", "float deep(float x) { return x; }\n"),
+    (
+        "s/b/other.hlsl",
+        "float deep(float x) { return x * 2.0; }\n",
+    ),
+    ("s/leaf.hlsl", "float use_it(float x) { return deep(x); }\n"),
+    ("s/mid.hlsl", "#include \"leaf.hlsl\"\n"),
+    (
+        "s/main.dshl",
+        "shader s\n{\n  hlsl(ps) {\n    #include \"a/port.hlsl\"\n    #include \"mid.hlsl\"\n  }\n}\n",
+    ),
+];
+
+fn callees<'g>(graph: &'g Graph, name: &str) -> Vec<(&'g str, u32, u8)> {
+    (graph.callees(name, Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.file, reached.symbol.line, reached.confidence))
+        .collect()
+}
+
+#[test]
+fn a_call_in_a_file_an_included_file_includes_binds_what_the_block_s_other_include_defines() {
+    let (_tree, engine) = build(&PASTED_TWICE);
+
+    assert_eq!(
+        callees(graph(&engine, "s/leaf.hlsl"), "use_it"),
+        [("s/a/port.hlsl", 1, confidence::UNIQUE)]
+    );
+}
+
+#[test]
+fn a_call_in_a_file_pasted_twice_binds_nothing_where_a_block_further_up_defines_it_apart() {
+    let mut files = PASTED_TWICE.to_vec();
+    files.extend([
+        ("s/wrap.hlsl", "#include \"mid.hlsl\"\n"),
+        (
+            "s/other.dshl",
+            "shader o\n{\n  hlsl(ps) {\n    #include \"b/other.hlsl\"\n    #include \"wrap.hlsl\"\n  }\n}\n",
+        ),
+    ]);
+    let (_tree, engine) = build(&files);
+
+    assert_eq!(callees(graph(&engine, "s/leaf.hlsl"), "use_it"), []);
+}
+
 #[test]
 fn a_call_in_a_file_blocks_include_binds_what_every_block_offering_the_name_defines() {
     let (_tree, engine) = build(&[
