@@ -533,8 +533,22 @@ fn argument_count(node: Node<'_>) -> u8 {
             "annotated_lambda" => 1,
             _ => 0,
         })
-        .sum::<usize>();
+        .sum::<usize>()
+        + usize::from(lambda_outside(node));
     u8::try_from(count).unwrap_or(u8::MAX)
+}
+
+// constraint: a lambda after a call's parenthesized arguments is an argument of that call, KotlinParser.g4:481-483 of
+// the specification and KotlinExpressionParsing.java:404-406 of Kotlin 2.4.21
+/// Whether the trailing lambda of the call `node` hangs on a call around it, as the grammar reads `f(1) { }` as a call
+/// of the call `f(1)` that passes the lambda alone.
+fn lambda_outside(node: Node<'_>) -> bool {
+    node.parent().is_some_and(|around| {
+        around.kind() == "call_expression"
+            && named_child_nodes(around)
+                .skip(1)
+                .all(|part| part.kind() == "annotated_lambda")
+    })
 }
 
 /// How the expression `node` touches what it names: written by an assignment, read and written by a compound one or

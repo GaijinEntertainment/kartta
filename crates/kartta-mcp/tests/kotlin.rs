@@ -241,6 +241,33 @@ fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely() {
 }
 
 #[test]
+fn a_call_with_a_lambda_after_its_parenthesized_arguments_binds_the_function_that_takes_both() {
+    let answers = answers(
+        &[(
+            "p/a.kt",
+            concat!(
+                "package p\n\nfun two(a: Int, b: () -> Unit) {}\n\n",
+                "fun same() {\n",
+                "    two(1) { }\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "p.same"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.same" total="1">"#,
+            r#"<match lang="jvm" of="same" qn="p.same" loc="p/a.kt:5-7" total="1" unexpanded="1">"#,
+            r#"<ref name="two" qn="p.two" loc="p/a.kt:3" role="consumer" hops="1" at="6"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
 fn a_call_bound_to_a_function_reaches_only_the_overrides_below_it_and_none_from_a_private_one() {
     let answers = answers(
         &[(
