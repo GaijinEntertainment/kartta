@@ -265,6 +265,123 @@ fn nested_namespaces_join_their_names() {
     assert_eq!(raw.package.as_deref(), Some("Fx"));
 }
 
+fn qualified_names(raw: &RawExtraction) -> Vec<&str> {
+    raw.symbols
+        .iter()
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect()
+}
+
+/// Each call of `raw` as the qualified name of the symbol it is made in and the name it calls.
+fn calls_by_site(raw: &RawExtraction) -> Vec<(&str, &str)> {
+    raw.calls
+        .iter()
+        .map(|call| {
+            let site = usize::try_from(call.site_of.0).map_or("", |at| {
+                raw.symbols
+                    .get(at)
+                    .map_or("", |symbol| symbol.qualified_name.as_str())
+            });
+            (site, call.callee.as_str())
+        })
+        .collect()
+}
+
+#[test]
+fn a_declaration_a_conditional_holds_is_declared_where_the_conditional_stands() {
+    let raw = extract(
+        "namespace Fx
+{
+    public class C
+    {
+#if DEBUG
+        public void OnlyDebug() { Plain(); }
+#elif TRACE
+        int traced;
+#else
+        public class Inner { }
+#endif
+
+        public void Plain() { }
+    }
+
+#if NET20
+    class Legacy { }
+#endif
+
+    enum E
+    {
+        A,
+#if DEBUG
+        B
+#endif
+    }
+}
+",
+    );
+
+    assert_eq!(
+        qualified_names(&raw),
+        [
+            "Fx.C",
+            "Fx.C.OnlyDebug",
+            "Fx.C.traced",
+            "Fx.C.Inner",
+            "Fx.C.Plain",
+            "Fx.Legacy",
+            "Fx.E",
+            "Fx.E.A",
+            "Fx.E.B",
+        ]
+    );
+    assert_eq!(calls_by_site(&raw), [("Fx.C.OnlyDebug", "Plain")]);
+}
+
+#[test]
+fn a_type_a_conditional_holds_at_the_top_of_its_file_is_a_symbol() {
+    let raw = extract(
+        "#if NET20
+class Legacy { void Old() { } }
+#endif
+",
+    );
+
+    assert_eq!(qualified_names(&raw), ["Legacy", "Legacy.Old"]);
+}
+
+#[test]
+fn a_method_head_split_across_branches_keeps_the_members_after_it() {
+    let raw = extract(
+        "namespace Fx;
+
+public class A
+{
+    public void Before() { }
+
+#if NET20
+    public void M(int x)
+#else
+    public void M(long x)
+#endif
+    {
+        Before();
+    }
+
+    public void After() { Before(); }
+}
+",
+    );
+
+    assert_eq!(
+        qualified_names(&raw),
+        ["Fx.A", "Fx.A.Before", "Fx.A.M", "Fx.A.M", "Fx.A.After"]
+    );
+    assert_eq!(
+        calls_by_site(&raw),
+        [("Fx.A.M", "Before"), ("Fx.A.After", "Before")]
+    );
+}
+
 #[test]
 fn each_part_of_a_partial_type_is_a_symbol_of_one_qualified_name() {
     let csharp = CSharp::new();
