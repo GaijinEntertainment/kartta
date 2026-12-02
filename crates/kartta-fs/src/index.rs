@@ -32,11 +32,13 @@ use crate::requirement::Requirement;
 use crate::stamp::{Stamp, Stamping, UNTRUSTED};
 
 mod changed;
+mod memory;
 mod refresh;
 mod scoped;
 mod splice;
 
 use changed::{ChangedFiles, Held, Replaced};
+pub use memory::IndexMemory;
 
 pub(crate) use refresh::Previous;
 

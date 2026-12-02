@@ -207,6 +207,28 @@ impl ContentIndexes {
         self.files
     }
 
+    // constraint: (allocated, mapped); a segment kept in a file read by position holds neither, only the records that
+    // find its lists
+    pub(crate) fn memory(&self) -> (usize, usize) {
+        let Self {
+            segments,
+            unindexed,
+            files: _,
+        } = self;
+        let mut allocated =
+            segments.capacity() * size_of::<Arc<ContentIndex>>() + size_of_val(&**unindexed);
+        let mut mapped = 0;
+        for segment in segments {
+            allocated += 2 * size_of::<usize>() + size_of::<ContentIndex>();
+            match &segment.blob {
+                Blob::Memory(bytes) => allocated += bytes.len(),
+                Blob::Mapped(map) => mapped += map.len(),
+                Blob::File { .. } => {}
+            }
+        }
+        (allocated, mapped)
+    }
+
     // constraint: a read that fails after the first chunk leaves its file classified as text with no list in any
     // segment, and only the unindexed positions record that
     pub(crate) fn holds_list(&self, inspection: &Inspection, at: u32) -> bool {

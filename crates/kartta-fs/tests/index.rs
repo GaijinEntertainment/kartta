@@ -16,9 +16,9 @@ use std::path::Path;
 
 use common::tree;
 use kartta_fs::{
-    BinaryExtensions, BuildError, BuildOptions, BuildOutcome, Entry, EntryKind, Filter,
-    FuzzyOptions, GlobOptions, IgnoreSources, Index, ListError, ListOptions, Listed, Listing,
-    PrunedNames,
+    BinaryExtensions, BuildError, BuildOptions, BuildOutcome, ContentIndexStorage, Entry,
+    EntryKind, Filter, FuzzyOptions, GlobOptions, IgnoreSources, Index, ListError, ListOptions,
+    Listed, Listing, PrunedNames,
 };
 
 fn index(root: &Path, options: &BuildOptions) -> Index {
@@ -2217,4 +2217,70 @@ fn a_file_replaced_by_a_symlink_is_measured_through_neither_surface() {
         None,
         "and the probe refuses the link rather than reading through it"
     );
+}
+
+#[test]
+fn the_memory_grows_with_the_entries_and_holds_no_content_index_bytes_without_one() {
+    let few = tree(&[("src/a.rs", "fn a() {}\n")]);
+    let names: Vec<(String, &str)> = (0..300)
+        .map(|at| (format!("src/m{}/file_{at}.rs", at % 9), "fn f() {}\n"))
+        .collect();
+    let spec: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(path, text)| (path.as_str(), *text))
+        .collect();
+    let many = tree(&spec);
+
+    let few = default_index(few.path()).memory();
+    let many = default_index(many.path()).memory();
+
+    assert!(few.allocated > 0, "the paths and kinds of three entries");
+    assert!(
+        many.allocated > few.allocated,
+        "three hundred files hold more than one"
+    );
+    assert_eq!(
+        (many.content_index_allocated, many.content_index_mapped),
+        (0, 0),
+        "no content index was asked for"
+    );
+}
+
+#[test]
+fn a_content_index_counts_as_allocated_in_memory_as_mapped_from_its_file_and_as_neither_read_by_position()
+ {
+    let dir = tree(&[
+        ("src/a.rs", "fn alpha() {}\n"),
+        ("src/b.rs", "fn beta() {}\n"),
+    ]);
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let built = |storage| {
+        let mut options = BuildOptions::default();
+        options.content_index = Some(storage);
+        index(dir.path(), &options)
+    };
+
+    let in_memory = built(ContentIndexStorage::Memory);
+    let mapped = built(ContentIndexStorage::Mapped {
+        dir: scratch.path().to_path_buf(),
+    });
+    let read = built(ContentIndexStorage::File {
+        dir: scratch.path().to_path_buf(),
+    });
+    let kept = |index: &Index| {
+        index
+            .content_index_stats()
+            .expect("a content index")
+            .bytes()
+    };
+
+    let in_memory_held = in_memory.memory();
+    let mapped_held = mapped.memory();
+    let read_held = read.memory();
+    assert_eq!(in_memory_held.content_index_mapped, 0);
+    assert!(in_memory_held.content_index_allocated as u64 >= kept(&in_memory));
+    assert_eq!(mapped_held.content_index_mapped as u64, kept(&mapped));
+    assert!(mapped_held.content_index_allocated < mapped_held.content_index_mapped);
+    assert_eq!(read_held.content_index_mapped, 0);
+    assert!(read_held.content_index_allocated as u64 <= kept(&read) / 4);
 }
