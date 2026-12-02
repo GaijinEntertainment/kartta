@@ -57,7 +57,7 @@ def fetch(path, url, commit, sparse=None):
         git("remote", "add", "origin", url, cwd=part)
         if sparse:
             git("config", "remote.origin.partialclonefilter", "blob:none", cwd=part)
-            git("sparse-checkout", "set", sparse, cwd=part)
+            git("sparse-checkout", "set", *sparse, cwd=part)
         git("fetch", "-q", "--depth", "1", *(["--filter=blob:none"] if sparse else []), "origin", commit, cwd=part)
         git("checkout", "-q", "--detach", "FETCH_HEAD", cwd=part)
         part.rename(path)
@@ -101,7 +101,7 @@ def compilers(names):
         path = harnesscfg.cache("compilers", name)
         if have(name, path, pins.get(name)):
             continue
-        sparse = None if sparse == "-" else sparse
+        sparse = None if sparse == "-" else sparse.split()
         if name in pins:
             print(f"fetch {name} {pins[name][:12]} -> {path}", flush=True)
             fetch(path, url, pins[name], sparse)
@@ -110,7 +110,7 @@ def compilers(names):
         clone = ["clone", "-q", "--depth", "1", "--branch", ref]
         if sparse:
             git(*clone, "--filter=blob:none", "--sparse", url, str(path))
-            git("sparse-checkout", "set", sparse, cwd=path)
+            git("sparse-checkout", "set", *sparse, cwd=path)
         else:
             git(*clone, url, str(path))
         with (COMPILERS / "pins.tsv").open("a") as out:

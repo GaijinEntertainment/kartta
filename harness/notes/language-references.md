@@ -4,10 +4,11 @@
 
 ## Compiler and specification sources
 
-- `compilers/manifest.tsv` lists the references, one or more per language (name, repository, ref, sparse path or `-`),
-  and `compilers/pins.tsv` the commit each was fetched at. `harness setup compilers [name...]` fetches each under
-  `<cache>/compilers/<name>` at its pinned commit, shallow; a row with no pin is cloned at its ref and pinned. They are
-  read and never built. `compilers/git` answers how git lays out a repository, a worktree or a gitfile.
+- `compilers/manifest.tsv` lists the references, one or more per language (name, repository, ref, and the sparse paths,
+  space-separated, or `-`), and `compilers/pins.tsv` the commit each was fetched at. `harness setup compilers [name...]`
+  fetches each under `<cache>/compilers/<name>` at its pinned commit, shallow; a row with no pin is cloned at its ref
+  and pinned. They are read and never built. `compilers/git` answers how git lays out a repository, a worktree or a
+  gitfile.
 - A claim about a language cites one of these, read or run: a `path:line` or a section. A source that does not settle
   the claim is stated as unsettled.
 
