@@ -232,7 +232,7 @@ impl Walk<'_> {
     /// The type whose body declares `node` as a member, or `None` for a declaration inside a body of code, which
     /// makes no symbol.
     fn owner_of(&self, node: Node<'_>) -> Option<&OpenType> {
-        let body = node.parent()?;
+        let body = parent_past_conditionals(node)?;
         if !matches!(
             body.kind(),
             "declaration_list" | "enum_member_declaration_list"
@@ -247,7 +247,7 @@ impl Walk<'_> {
 
     /// Whether `node` is declared in a namespace or at the top of its file, outside every type.
     fn in_namespace(node: Node<'_>) -> bool {
-        node.parent().is_some_and(|parent| match parent.kind() {
+        parent_past_conditionals(node).is_some_and(|parent| match parent.kind() {
             "compilation_unit" => true,
             "declaration_list" => parent
                 .parent()
@@ -536,6 +536,21 @@ fn member_exported(node: Node<'_>, owner: &OpenType) -> bool {
     }
     (has_modifier(node, "public") || has_modifier(node, "protected"))
         && !has_modifier(node, "private")
+}
+
+// constraint: a conditional section the build does not select makes no tokens, C# standard
+// `lexical-structure.md`:1496-1498, so each branch's declarations are those of the body around the conditional in the
+// build that selects it
+/// The parent of `node` past the preprocessor conditionals around it.
+fn parent_past_conditionals(node: Node<'_>) -> Option<Node<'_>> {
+    let mut parent = node.parent()?;
+    while matches!(
+        parent.kind(),
+        "preproc_if" | "preproc_elif" | "preproc_else"
+    ) {
+        parent = parent.parent()?;
+    }
+    Some(parent)
 }
 
 /// The last name of the type `written`, `User` for `Fx.Models.User`.
