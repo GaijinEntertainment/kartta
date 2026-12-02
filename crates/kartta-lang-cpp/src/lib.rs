@@ -102,11 +102,13 @@
 //! member keeps `this`, and any other operand records the empty receiver, because the operand of `.` or `->` is a
 //! value whose name names no type. A call through a named
 //! scope keeps the scope as written, `ns::f`, and one through the root keeps the `::`, `::f`.
-//! `new ns::Widget<T>()` is a call of `Widget`. A cast, a call spelled by a type keyword, and a call or a `new` of a
-//! parameter of an enclosing template, `Compare()` in a template over `Compare`, are not recorded. A call outside every
-//! function is a call from file scope, before the file's first symbol too. A name in a constructor's initializer list
-//! is a call of its bare name where it spells a scope or a template's arguments, or where the class around the
-//! constructor derives from a class of that name, unless it names the caller's own class.
+//! `new ns::Widget<T>()` is a call of `Widget`, and so is an object declaration that initializes its object with
+//! parentheses or braces, `ns::Widget<T> w(1)` or `ns::Widget<T> w{}`, whose receiver is the class as a member call on
+//! `w` spells it, so it binds the class's constructor. A cast, a call spelled by a type keyword, and a call or a `new`
+//! of a parameter of an enclosing template, `Compare()` in a template over `Compare`, are not recorded.
+//! A call outside every function is a call from file scope, before the file's first symbol too. A name in a
+//! constructor's initializer list is a call of its bare name where it spells a scope or a template's arguments, or
+//! where the class around the constructor derives from a class of that name, unless it names the caller's own class.
 //!
 //! # Uses
 //!

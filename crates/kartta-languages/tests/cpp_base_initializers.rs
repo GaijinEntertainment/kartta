@@ -68,7 +68,7 @@ fn a_base_initializer_binds_the_base_constructor() {
     let (_tree, engine) = build(&[("a.cpp", BASE_AND_DERIVED)]);
 
     assert_eq!(callees(&engine, "a.cpp", "D::D"), ["B::B"]);
-    assert_eq!(callers(&engine, "a.cpp", "B::B"), ["D::D"]);
+    assert_eq!(callers(&engine, "a.cpp", "B::B"), ["D::D", "make"]);
 }
 
 #[test]
