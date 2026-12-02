@@ -285,10 +285,13 @@ pub(crate) struct GraphRow {
 
 pub(crate) type Outcome = Result<Arc<Served>, String>;
 
-/// Where a started build's outcome arrives, and the note that names the root the bound dropped to make room for it.
+/// Where a started build's outcome arrives, the root it is held under, and the note that names the root the bound
+/// dropped to make room for it.
 #[derive(Debug)]
 pub(crate) struct Started {
     pub(crate) outcome: watch::Receiver<Option<Outcome>>,
+    /// The spelling of the held root when the request named its directory by another, else the request's.
+    pub(crate) root: PathBuf,
     pub(crate) dropped: Option<String>,
 }
 
@@ -318,6 +321,9 @@ struct Table {
 struct Root {
     /// The root as `index_root` or the launch named it.
     path: PathBuf,
+    /// The directory `path` named when the root was added, which another spelling of it names as well, or `None`
+    /// when it named none.
+    directory: Option<Directory>,
     state: State,
     /// The stamp of the latest call that named this root.
     asked: u64,
@@ -435,26 +441,29 @@ impl Roots {
     /// Starts building `request` on a blocking thread and returns where its outcome arrives, or the error that says
     /// why the server takes no other root.
     ///
-    /// A build of the same request already under way is joined rather than started again, and the index the same
-    /// request built is answered as it is held, brought up to its tree first when it does not follow the tree, unless
-    /// a refresh broke it. A build of another request for the same root is cancelled, and so is a refresh of the engine
-    /// this one replaces. A root past the bound drops a root that holds no build, one that failed first and else the
-    /// least recently asked, cancelled the same way, and names it in `dropped`; when every root builds, no root is
+    /// A request that names a held root's directory by another spelling is taken as a request for that root, under its
+    /// spelling. A build of the same request already under way is joined rather than started again, and the index the
+    /// same request built is answered as it is held, brought up to its tree first when it does not follow the tree,
+    /// unless a refresh broke it. A build of another request for the same root is cancelled, and so is a refresh of the
+    /// engine this one replaces. A root past the bound drops a root that holds no build, one that failed first and else
+    /// the least recently asked, cancelled the same way, and names it in `dropped`; when every root builds, no root is
     /// dropped and the request is refused. The new build starts once every other build has ended, and once the engine
     /// it replaces or drops is gone, a cancelled build's included, and every query that was answering from it has
     /// answered, so the server never holds more engines than its bound.
     pub(crate) fn start(
         self: &Arc<Self>,
-        request: Request,
+        mut request: Request,
         options: BuildOptions,
     ) -> Result<Started, String> {
-        let mut table = self.lock();
-        let at = table.position(&request.root);
+        let (mut table, found) = self.find(&request.root);
+        let at = found.as_ref().ok().copied();
         if let Some(at) = at {
+            request.root.clone_from(&table.roots[at].path);
             match &table.ask(at).state {
                 State::Building(build) if build.request == request => {
                     return Ok(Started {
                         outcome: build.outcome.clone(),
+                        root: request.root,
                         dropped: None,
                     });
                 }
@@ -463,6 +472,7 @@ impl Roots {
                 {
                     return Ok(Started {
                         outcome: held(Arc::clone(served)),
+                        root: request.root,
                         dropped: None,
                     });
                 }
@@ -483,12 +493,13 @@ impl Roots {
             cancel: cancel.clone(),
             outcome: outcome.clone(),
         });
-        let replaced = table.take(&request.root, at, starting).or(dropped);
+        let replaced = table.take(&request.root, found, starting).or(dropped);
         drop(table);
         if let Some(replaced) = &replaced {
             replaced.cancel();
         }
 
+        let root = request.root.clone();
         let roots = Arc::clone(self);
         let runtime = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
@@ -517,6 +528,7 @@ impl Roots {
         });
         Ok(Started {
             outcome,
+            root,
             dropped: note,
         })
     }
@@ -529,8 +541,8 @@ impl Roots {
     /// The engine to answer a query about `root` from, or what the server holds in its place, the root stamped as
     /// asked now.
     pub(crate) fn served(&self, root: &str) -> Result<Arc<Served>, Unready> {
-        let mut table = self.lock();
-        let Some(at) = table.position(Path::new(root)) else {
+        let (mut table, found) = self.find(Path::new(root));
+        let Ok(at) = found else {
             return Err(Unready::Unheld(table.missed(root)));
         };
         table.ask(at);
@@ -562,11 +574,34 @@ impl Roots {
     fn lock(&self) -> MutexGuard<'_, Table> {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The table, locked, and where it holds the root `asked` names: by that spelling, else by the directory it
+    /// names, or the miss with that directory. The filesystem is read only when no root is held under `asked`.
+    fn find(&self, asked: &Path) -> (MutexGuard<'_, Table>, Result<usize, Option<Directory>>) {
+        let table = self.lock();
+        if let Some(at) = table.position(asked) {
+            return (table, Ok(at));
+        }
+        drop(table);
+        let named = directory(asked);
+        let table = self.lock();
+        let found = table
+            .position(asked)
+            .or_else(|| table.holding(named.as_ref()?))
+            .ok_or(named);
+        (table, found)
+    }
 }
 
 impl Table {
     fn position(&self, root: &Path) -> Option<usize> {
         self.roots.iter().position(|held| held.path == root)
+    }
+
+    fn holding(&self, directory: &Directory) -> Option<usize> {
+        self.roots
+            .iter()
+            .position(|held| held.directory.as_ref() == Some(directory))
     }
 
     /// Stamps the root at `at` with a new ask, and returns it.
@@ -577,14 +612,21 @@ impl Table {
         root
     }
 
-    /// Puts `state` in the root at `at`, or in a new root at `path` when there is none, stamped as asked now, and
-    /// answers the state it replaced.
-    fn take(&mut self, path: &Path, at: Option<usize>, state: State) -> Option<State> {
-        if let Some(at) = at {
-            return Some(std::mem::replace(&mut self.roots[at].state, state));
-        }
+    /// Puts `state` in the root `found` holds it at, or, on a miss, in a new root at `path` that names the directory
+    /// the miss carries, stamped as asked now, and answers the state it replaced.
+    fn take(
+        &mut self,
+        path: &Path,
+        found: Result<usize, Option<Directory>>,
+        state: State,
+    ) -> Option<State> {
+        let directory = match found {
+            Ok(at) => return Some(std::mem::replace(&mut self.roots[at].state, state)),
+            Err(directory) => directory,
+        };
         self.roots.push(Root {
             path: path.to_owned(),
+            directory,
             state,
             asked: 0,
         });
@@ -721,6 +763,28 @@ impl State {
             Self::Ready(served) => Some(served),
             Self::Failed(_) => None,
         }
+    }
+}
+
+/// One directory however a path spells it: its device and inode, which a symlink and a macOS firmlink to it share,
+/// or on Windows, whose standard library exposes no file index, its path with every link resolved.
+#[cfg(unix)]
+type Directory = (u64, u64);
+#[cfg(not(unix))]
+type Directory = PathBuf;
+
+/// The directory `path` names, or `None` when it names none the server can read.
+fn directory(path: &Path) -> Option<Directory> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path)
+            .ok()
+            .map(|metadata| (metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::canonicalize(path).ok()
     }
 }
 
@@ -1262,6 +1326,56 @@ mod tests {
                 inner.display().to_string()
             )
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_spelling_of_a_held_root_answers_from_it() {
+        let (tree, links) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let link = links.path().join("link");
+        std::os::unix::fs::symlink(tree.path(), &link).unwrap();
+        let runtime = runtime();
+        let _entered = runtime.enter();
+        let roots = Arc::new(Roots::new(false, NonZeroUsize::new(2).unwrap()));
+        let held = Arc::downgrade(&built(&roots, &runtime, tree.path()));
+
+        let asked = asked(&roots, &link).unwrap();
+        assert!(
+            held.upgrade()
+                .is_some_and(|held| Arc::ptr_eq(&asked, &held)),
+            "the link answered from another index"
+        );
+        drop(asked);
+        let again = built(&roots, &runtime, &link);
+
+        assert!(
+            held.upgrade()
+                .is_some_and(|held| Arc::ptr_eq(&again, &held)),
+            "an index_root of the link built it again"
+        );
+        assert_eq!(roots.listed().len(), 1);
+        assert_eq!(
+            again.read().unwrap().root,
+            tree.path().display().to_string()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_firmlinked_spelling_of_a_held_root_answers_from_it() {
+        let tree = tempfile::tempdir().unwrap();
+        let firmlinked = Path::new("/System/Volumes/Data").join(
+            std::fs::canonicalize(tree.path())
+                .unwrap()
+                .strip_prefix("/")
+                .unwrap(),
+        );
+        let runtime = runtime();
+        let _entered = runtime.enter();
+        let roots = Arc::new(Roots::new(false, NonZeroUsize::MIN));
+        let held = built(&roots, &runtime, tree.path());
+
+        assert!(Arc::ptr_eq(&asked(&roots, &firmlinked).unwrap(), &held));
     }
 
     #[test]

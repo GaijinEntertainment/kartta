@@ -427,7 +427,7 @@ impl Server {
         .await
         .map_err(|error| format!("the root check stopped before it answered: {error}"))??;
         let index_ignored = p.index_ignored.unwrap_or_default();
-        let request = Request {
+        let mut request = Request {
             root,
             languages: CATALOG.to_build(p.languages.as_deref()),
             index_ignored,
@@ -435,6 +435,7 @@ impl Server {
         let started = self
             .roots
             .start(request.clone(), self.config.build_options(index_ignored))?;
+        request.root = started.root;
         let mut outcome = started.outcome;
         let answer = async {
             let waited = tokio::time::timeout(self.index_wait, outcome.wait_for(Option::is_some))
@@ -1769,6 +1770,51 @@ mod tests {
         assert_eq!(
             server.roots.current(&root).unwrap().read().unwrap().root,
             root
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_index_root_of_another_spelling_of_a_building_root_answers_that_build() {
+        let (first, second, links) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let link = links.path().join("link");
+        std::os::unix::fs::symlink(second.path(), &link).unwrap();
+        let mut server = Server::with_config(Config {
+            watch: false,
+            max_roots: NonZeroUsize::MIN,
+            ..Config::default()
+        });
+        server.index_wait = Duration::from_millis(50);
+        assert_eq!(server.index_at_launch(first.path().to_owned()).await, None);
+        let held = server
+            .roots
+            .current(&first.path().display().to_string())
+            .unwrap();
+        let params = |root: &std::path::Path| IndexRootParams {
+            root: root.display().to_string(),
+            languages: None,
+            index_ignored: None,
+        };
+        drop(server.index_root(Parameters(params(second.path()))).await);
+
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            server.index_root(Parameters(params(&link))),
+        )
+        .await
+        .expect("index_root held the request for the whole build")
+        .unwrap();
+        drop(held);
+
+        let root = second.path().display().to_string();
+        assert!(
+            answer.starts_with(&format!("<index root={root:?}"))
+                && answer.contains(" status=\"building\" "),
+            "{answer}"
         );
     }
 
