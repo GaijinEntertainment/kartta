@@ -471,6 +471,12 @@ pub struct ImportBinding {
 }
 
 impl ImportBinding {
+    /// The `last_segment` of a binding under an alias whose `target_dir` is a file, where the alias names what that
+    /// file's module exports as `default`, as an ECMAScript default import does: a bare call of the alias binds that
+    /// export where the file defines it without a name of its own, else the file's top-level value of the alias's
+    /// name, else nothing, and no member is reached through it.
+    pub const DEFAULT_EXPORT: &str = "default";
+
     /// A binding of the module at `target_dir`, under `alias` where the import writes one.
     #[inline]
     #[must_use]

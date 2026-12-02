@@ -7,9 +7,9 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
-    IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions, MemberCalls,
-    NamespaceCalls, OwnMembers, Receivers, SymbolFlags, SymbolKind, Twins, UntypedMembers,
-    ValueUses, path,
+    ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions,
+    MemberCalls, NamespaceCalls, OwnMembers, Receivers, SymbolFlags, SymbolKind, Twins,
+    UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -118,6 +118,7 @@ pub(crate) enum UseMiss {
 #[derive(Debug, Default)]
 struct Bindings {
     named: Vec<(Str, Option<Str>, Str)>,
+    defaults: Vec<(Str, u32)>,
     dot_dirs: Vec<Str>,
     modules: bool,
     required: Vec<(Str, u32)>,
@@ -685,6 +686,7 @@ impl<'g> Cascade<'g> {
 
     fn read_bindings(&self, file: u32) -> Bindings {
         let mut bindings = Bindings::default();
+        let default = self.graph.strings.get(ImportBinding::DEFAULT_EXPORT);
         for binding in &self.graph.file(file).bindings {
             match binding.alias.map(|alias| self.graph.strings.resolve(alias)) {
                 Some("_") => continue,
@@ -693,6 +695,15 @@ impl<'g> Cascade<'g> {
                     continue;
                 }
                 _ => {}
+            }
+            // constraint: a default import binds the value its module exports as `default`, never the module, so no
+            // member is reached through it
+            if let Some(name) = binding.alias
+                && Some(binding.last_segment) == default
+                && let Some(module) = binding.target_dir.and_then(|file| self.graph.slot_of(file))
+            {
+                bindings.defaults.push((name, module));
+                continue;
             }
             let name = binding.alias.unwrap_or_else(|| {
                 binding
@@ -2082,7 +2093,9 @@ impl<'g> Cascade<'g> {
 
     fn through_binding(&self, call: &Call) -> Option<Result<Bound, Miss>> {
         let Some(receiver) = call.receiver else {
-            return self.imported_module_export(call).map(Ok);
+            return (self.default_import(call))
+                .map(|default| self.default_export(call, default))
+                .or_else(|| self.imported_module_export(call).map(Ok));
         };
         let Some((binding, source)) = self.binding_and_source(call.file, receiver) else {
             if let Some(at) =
@@ -2154,6 +2167,48 @@ impl<'g> Cascade<'g> {
             .find(|&&(held, _, _)| held == call.callee)?;
         let module = self.graph.slot_of(target?)?;
         self.module_item(call, (module, source), &mut Vec::new())
+    }
+
+    fn default_import(&self, call: &Call) -> Option<u32> {
+        if self.graph.file(call.file).bindings.is_empty() {
+            return None;
+        }
+        (self.bindings(call.file).defaults.iter())
+            .find(|&&(held, _)| held == call.callee)
+            .map(|&(_, module)| module)
+    }
+
+    // constraint: a default import binds what its module exports as `default`, which the extraction names `default`
+    // where it is a function or a class with no name of its own; a default export that names a definition, as
+    // `export default widget`, is read where the import spells that name, of the module's top-level values, since a
+    // call names no type; nothing else the graph holds is what the import binds
+    fn default_export(&self, call: &Call, module: u32) -> Result<Bound, Miss> {
+        let top_level = |name| {
+            let defined = self.graph.in_file(self.named(name), module).iter().copied();
+            self.call_targets(call, defined)
+                .filter(|&at| self.declared_at_top_level(at))
+        };
+        let anonymous =
+            (self.graph.strings.get(ImportBinding::DEFAULT_EXPORT)).and_then(|default| {
+                top_level(default).find(|&at| {
+                    matches!(
+                        self.graph.sym(at).kind,
+                        SymbolKind::Function | SymbolKind::Class
+                    )
+                })
+            });
+        if let Some(at) = anonymous {
+            return Ok((at, confidence::IMPORT));
+        }
+        top_level(call.callee)
+            .find(|&at| {
+                !matches!(
+                    self.graph.sym(at).kind,
+                    SymbolKind::TypeAlias | SymbolKind::Interface
+                )
+            })
+            .map(|at| (at, confidence::INCLUDE))
+            .ok_or(Miss::NotExported)
     }
 
     fn module_export(&self, call: &Call, module: u32) -> Option<Bound> {
