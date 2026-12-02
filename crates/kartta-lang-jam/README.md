@@ -31,6 +31,12 @@ wherever a file assigns the list: a word of `UseProgLibs` or `ImportProgLibs`, `
 `include $(Root)/prog/engine/kernel/jamfile` names, a word of `UseRootLibs` what `include $(Root)/<word>/jamfile`
 names, and a word of `Dependencies` what an `include` of the path it spells names.
 
+A word of `Sources`, or of `Sources(<target>)`, is an include of the file the target builds, as the public Dagor
+Engine's build rules compile it: the file below the directory the last `Location` assigned before it names, or, where
+no `Location` the extraction can spell holds, the one beside the build file. A word that holds an expansion names
+nothing. Such a file belongs to another language, which
+the Jam graph does not hold, so the include binds no call and no read.
+
 ## Fingerprint
 
 The fingerprint covers the crate's version and source, which holds the reader, so a cache keeps the extractions of each
