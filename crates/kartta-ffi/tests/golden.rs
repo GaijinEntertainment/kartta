@@ -3,9 +3,10 @@
 //! named after it, and a method whose params or answer hold keys only a second request reaches has a file for that
 //! request too, named after the method and what it pins, as `references-unmatched.json`, or `list-not_found.json` for
 //! a request the method refuses. The requests run on one handle, the build first and the rest in the order of their
-//! file names, so the goldens after the refreshes pin that a refresh of the unchanged fixture changes no answer. Every
-//! value must match exactly, except a `score`, which must agree with the pinned one within a relative 1e-12, and a
-//! count under `memory`, which must be 0 where the pinned one is.
+//! file names, so the goldens after the refreshes pin that a refresh of the unchanged fixture changes no answer. A
+//! build golden's `content_cache` is replaced by a directory fresh for that golden, so its answer holds the counts of a
+//! cache no earlier run filled. Every value must match exactly, except a `score`, which must agree with the pinned one
+//! within a relative 1e-12, and a count under `memory`, which must be 0 where the pinned one is.
 //! `KARTTA_FFI_BLESS=1` writes the answers the dispatch gives now in place of the pinned ones.
 #![expect(
     clippy::expect_used,
@@ -102,12 +103,16 @@ fn goldens() -> Vec<PathBuf> {
     goldens
 }
 
-/// The golden at `path`, and what `kartta` answers its request now.
-fn replayed(kartta: &Kartta, path: &Path) -> (Value, Value) {
+/// The golden at `path`, and what `kartta` answers its request now, a `content_cache` it names placed under `caches`.
+fn replayed(kartta: &Kartta, path: &Path, caches: &Path) -> (Value, Value) {
     let golden: Value = serde_json::from_slice(&fs::read(path).expect("a golden")).expect("JSON");
     let method = golden["method"].as_str().expect("a method");
-    let params = golden["params"].to_string();
-    let answer = serde_json::from_slice(&kartta.call(method, params.as_bytes())).expect("JSON");
+    let mut params = golden["params"].clone();
+    if let Some(cache) = params.get_mut("content_cache") {
+        *cache = json!(caches.join(path.file_stem().expect("a file name")));
+    }
+    let answer =
+        serde_json::from_slice(&kartta.call(method, params.to_string().as_bytes())).expect("JSON");
     (golden, answer)
 }
 
@@ -115,10 +120,11 @@ fn replayed(kartta: &Kartta, path: &Path) -> (Value, Value) {
 fn every_method_answers_its_golden_request_as_pinned() {
     let kartta = opened();
     let bless = std::env::var_os("KARTTA_FFI_BLESS").is_some();
+    let caches = tempfile::tempdir().expect("a directory for the caches");
 
     let mut answered = Vec::new();
     for path in &goldens() {
-        let (mut golden, mut answer) = replayed(&kartta, path);
+        let (mut golden, mut answer) = replayed(&kartta, path, caches.path());
         let method = golden["method"].as_str().expect("a method").to_owned();
         answered.push(method.clone());
         if bless {

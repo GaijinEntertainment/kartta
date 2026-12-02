@@ -248,6 +248,8 @@ export type Stats = {
 	content_index?: ContentIndexStats;
 	/** Why the build made no content index though it was asked for one; a build tries again, and a refresh does not. */
 	content_index_failure?: string;
+	/** Absent when the build named no `content_cache`. */
+	content_cache?: ContentCacheStats;
 	errors: BuildErrors;
 	watch: Watch;
 	memory: Memory;
@@ -346,6 +348,40 @@ export type ContentIndexStats = {
 	unindexed?: number;
 	trigrams: number;
 	bytes: number;
+};
+
+/**
+ * What the content cache did for the build and every refresh since, added up. Each count only grows for the life of the
+ * engine, so a host that reads them now and again derives rates from the differences. A refresh that fails adds
+ * what its store did all the same.
+ */
+export type ContentCacheStats = {
+	/** The build and refreshes that could not open the cache directory, and so shared nothing. */
+	unopened: number;
+	/** The lookups a sound entry answered. */
+	hits: number;
+	/** The payload bytes those lookups lent. */
+	hit_bytes: number;
+	/** The lookups no entry answered. */
+	misses: number;
+	/** The lookups whose key only entries hold whose payload lies outside their pack or fails its check, answered as misses. */
+	damaged: number;
+	/** The entries the build and refreshes published. */
+	published: number;
+	/** Their payload bytes. */
+	published_bytes: number;
+	/** The entries the build and refreshes computed and could not publish. */
+	unpublished: number;
+	/** The packs the merges merged. */
+	merged: number;
+	/** The entries past their time to live the merges removed. */
+	expired: number;
+	/** The temporary files of writers that never published that the merges removed. */
+	orphans: number;
+	/** The files with the pack extension the cache could not read that the merges removed. */
+	unreadable: number;
+	/** The files the merges meant to remove and could not, which stay in the directory. */
+	unremoved: number;
 };
 
 /** The failures a build collected rather than stopped on: `total` of them, the first of them listed. */

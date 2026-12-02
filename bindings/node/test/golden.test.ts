@@ -1,3 +1,6 @@
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {expect, onTestFinished, test} from 'vite-plus/test';
@@ -348,7 +351,16 @@ test('the typed calls cover every method the library answers', async () => {
 	expect(Object.keys(replays).toSorted()).toStrictEqual(methods);
 });
 
+/** `params` with `cache` as the `content_cache` they name, so the answer counts a cache no earlier run filled. */
+function withFreshCache(params: unknown, cache: string): unknown {
+	return isJsonObject(params) && 'content_cache' in params ? {...params, content_cache: cache} : params;
+}
+
 test('every golden request answers through its typed call as pinned', async () => {
+	const caches = mkdtempSync(path.join(tmpdir(), 'kartta-golden-'));
+	onTestFinished(() => {
+		rmSync(caches, {recursive: true, force: true});
+	});
 	const kartta = Kartta.open(fixture);
 	onTestFinished(() => {
 		kartta.close();
@@ -365,7 +377,7 @@ test('every golden request answers through its typed call as pinned', async () =
 		const replay = replays[method] as (kartta: Kartta, params: unknown) => Promise<unknown>;
 		// Each replay asks what the build golden built, so the replays run in the goldens' order, one at a time.
 		// oxlint-disable-next-line no-await-in-loop
-		answered[stem] = await envelope(replay(kartta, golden.params));
+		answered[stem] = await envelope(replay(kartta, withFreshCache(golden.params, path.join(caches, stem))));
 	}
 	const pinned = Object.fromEntries(everyGolden.map(([stem, golden]) => [stem, golden.answer]));
 

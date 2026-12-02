@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"dev.gaijin.team/go/kartta"
@@ -102,6 +103,29 @@ func scoresAgree(answer, pinned any) bool {
 	return aIsNumber && pIsNumber && math.Abs(a-p) <= scoreTolerance*max(math.Abs(a), math.Abs(p))
 }
 
+// withFreshCache names dir as the content cache of params that name one, so the answer holds the counts of a cache no
+// earlier run filled.
+func withFreshCache(t *testing.T, params json.RawMessage, dir string) json.RawMessage {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(params, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["content_cache"]; !ok {
+		return params
+	}
+	cache, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields["content_cache"] = cache
+	replaced, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return replaced
+}
+
 func Test_golden(t *testing.T) {
 	// constraint: the skip keys on the repository, not on the golden files, so a checkout that lost them still fails
 	if _, err := os.Stat(filepath.Join("..", "..", "Cargo.lock")); errors.Is(err, fs.ErrNotExist) {
@@ -117,6 +141,7 @@ func Test_golden(t *testing.T) {
 	}
 	build := filepath.Join(tests, "golden", "build.json")
 	paths = append([]string{build}, slices.DeleteFunc(paths, func(path string) bool { return path == build })...)
+	caches := t.TempDir()
 	k := open(t, filepath.Join(tests, "fixture"))
 
 	replays := map[string]replay{
@@ -171,7 +196,8 @@ func Test_golden(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s has no typed call", golden.Method)
 			}
-			answer, err := call(k, golden.Params)
+			stem := strings.TrimSuffix(filepath.Base(path), ".json")
+			answer, err := call(k, withFreshCache(t, golden.Params, filepath.Join(caches, stem)))
 
 			envelope := map[string]any{"ok": answer}
 			var failure *wire.Error

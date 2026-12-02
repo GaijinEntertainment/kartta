@@ -652,6 +652,67 @@ fn the_memory_counts_a_mapped_content_index_apart_and_leaves_out_what_is_0() {
 }
 
 #[test]
+fn a_build_answers_what_the_cache_it_named_did_and_a_later_build_counts_afresh() {
+    let tree = tree();
+    let cache = tempfile::tempdir().expect("a cache directory");
+    let kartta = open(tree.path());
+    let params = json!({
+        "languages": ["go"],
+        "content_index": { "storage": "memory" },
+        "content_cache": cache.path(),
+    });
+
+    let cold = ok(&kartta, "build", &params)["content_cache"].clone();
+    let warm = ok(&kartta, "build", &params)["content_cache"].clone();
+
+    let counted = |answer: &Value, keys: &[&str]| {
+        keys.iter()
+            .map(|key| answer[key].clone())
+            .collect::<Vec<_>>()
+    };
+    let keys = ["unopened", "hits", "misses", "published", "unpublished"];
+    assert_eq!(counted(&cold, &keys), [0, 0, 4, 4, 0].map(Value::from));
+    assert_eq!(counted(&warm, &keys), [0, 4, 0, 0, 0].map(Value::from));
+    assert_eq!(cold["published_bytes"], warm["hit_bytes"]);
+    assert_eq!(ok(&kartta, "stats", &Value::Null)["content_cache"], warm);
+}
+
+#[test]
+fn a_build_of_no_language_and_no_content_index_still_answers_the_cache_it_named() {
+    let tree = tree();
+    let cache = tempfile::tempdir().expect("a cache directory");
+    let kartta = open(tree.path());
+
+    let built = ok(
+        &kartta,
+        "build",
+        &json!({ "languages": [], "content_cache": cache.path() }),
+    );
+
+    assert_eq!(built["content_cache"]["unopened"], 0);
+    assert_eq!(built["content_cache"]["misses"], 0);
+}
+
+#[test]
+fn a_cache_that_cannot_be_opened_answers_as_unopened_and_no_cache_answers_nothing() {
+    let tree = tree();
+    let not_a_directory = tempfile::NamedTempFile::new().expect("a temporary file");
+    let kartta = open(tree.path());
+
+    let unopened = ok(
+        &kartta,
+        "build",
+        &json!({ "languages": ["go"], "content_cache": not_a_directory.path() }),
+    );
+    let uncached = ok(&kartta, "build", &json!({ "languages": ["go"] }));
+
+    assert_eq!(unopened["content_cache"]["unopened"], 1);
+    assert_eq!(unopened["content_cache"]["hits"], 0);
+    assert_eq!(unopened["errors"]["total"], 1);
+    assert_eq!(uncached.get("content_cache"), None);
+}
+
+#[test]
 fn a_list_of_0_answers_the_counts_alone() {
     let tree = tree();
     fs::write(

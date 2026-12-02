@@ -816,8 +816,7 @@ fn every_key_of_a_golden_is_a_name_of_the_reference() {
 /// The keys no golden holds, because what answers them is no file of a fixture: an unreadable or removed file, a
 /// symlink a Windows checkout does not make, a machine's own path, a watcher that failed. Each comes with the file
 /// whose test pins it.
-const PINNED_ELSEWHERE: [(&str, &str, &str); 27] = [
-    ("BuildParams", "content_cache", "tests/dispatch.rs"),
+const PINNED_ELSEWHERE: [(&str, &str, &str); 26] = [
     ("ContentIndexView", "unindexed", "tests/dispatch.rs"),
     ("FileView", "special", "tests/dispatch.rs"),
     ("FileView", "symlink", "tests/dispatch.rs"),

@@ -141,10 +141,12 @@ type Stats struct {
 	ContentIndex *ContentIndexStats `json:"content_index,omitempty"`
 	// ContentIndexFailure says why the build made no content index though it was asked for one; a build of the handle
 	// tries again, and a refresh does not.
-	ContentIndexFailure string      `json:"content_index_failure,omitempty"`
-	Errors              BuildErrors `json:"errors"`
-	Watch               Watch       `json:"watch"`
-	Memory              Memory      `json:"memory"`
+	ContentIndexFailure string `json:"content_index_failure,omitempty"`
+	// ContentCache is nil when the build named no ContentCache.
+	ContentCache *ContentCacheStats `json:"content_cache,omitempty"`
+	Errors       BuildErrors        `json:"errors"`
+	Watch        Watch              `json:"watch"`
+	Memory       Memory             `json:"memory"`
 	// StoppedBuild is nil unless the answer reads a stopped build's index, which leaves Languages and Graphs empty.
 	StoppedBuild *StoppedBuild `json:"stopped_build,omitempty"`
 }
@@ -225,6 +227,33 @@ type ContentIndexStats struct {
 	Unindexed int    `json:"unindexed,omitempty"`
 	Trigrams  int    `json:"trigrams"`
 	Bytes     uint64 `json:"bytes"`
+}
+
+// ContentCacheStats counts what the content cache did for the build and every refresh since, added up. Each count only
+// grows for the life of the engine, so a host that reads them now and again derives rates from the differences. A
+// refresh that fails adds what its store did all the same.
+type ContentCacheStats struct {
+	// Unopened counts the build and refreshes that could not open the cache directory, and so shared nothing.
+	Unopened uint64 `json:"unopened"`
+	// Hits counts the lookups a sound entry answered, and HitBytes the payload bytes they lent.
+	Hits     uint64 `json:"hits"`
+	HitBytes uint64 `json:"hit_bytes"`
+	// Misses counts the lookups no entry answered, and Damaged those whose key only entries hold whose payload lies
+	// outside their pack or fails its check.
+	Misses  uint64 `json:"misses"`
+	Damaged uint64 `json:"damaged"`
+	// Published counts the entries the build and refreshes published, PublishedBytes their payload bytes, and
+	// Unpublished those they computed and could not publish.
+	Published      uint64 `json:"published"`
+	PublishedBytes uint64 `json:"published_bytes"`
+	Unpublished    uint64 `json:"unpublished"`
+	// Merged counts the packs the merges merged; Expired, Orphans and Unreadable the expired entries, the temporary
+	// files and the unreadable packs they removed; Unremoved the files they could not remove.
+	Merged     uint64 `json:"merged"`
+	Expired    uint64 `json:"expired"`
+	Orphans    uint64 `json:"orphans"`
+	Unreadable uint64 `json:"unreadable"`
+	Unremoved  uint64 `json:"unremoved"`
 }
 
 // BuildErrors are the failures a build collected rather than stopped on: Total of them, the first of them Listed.

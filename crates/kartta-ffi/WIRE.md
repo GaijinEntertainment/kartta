@@ -467,6 +467,8 @@ How a site touches a symbol. A call reads it.
 - `content_index` ([`ContentIndexView`](#contentindexview), optional): Absent when the build made no content index.
 - `content_index_failure` (string, optional): Why the build made no content index though it was asked for one; a build
   tries again, and a refresh does not. Absent otherwise.
+- `content_cache` ([`ContentCacheView`](#contentcacheview), optional): What the content cache did for the index. Absent
+  when the build named no `content_cache`.
 - `errors` ([`Listed`](#listed), always): The failures the build collected rather than stopped on.
 - `watch` ([`WatchView`](#watchview), always): Whether the index follows its tree.
 - `memory` ([`MemoryView`](#memoryview), always): The bytes the engine holds, by component.
@@ -545,6 +547,31 @@ The fields of [`Stats`](#stats), and:
   selects one reads it. Absent at 0.
 - `trigrams` (integer, always): The distinct trigrams it holds.
 - `bytes` (integer, always): The bytes it takes.
+
+### ContentCacheView
+
+What the content cache did for the build and every refresh since, added up. Each count only grows for the life of the
+engine, so a host that reads it now and again derives rates from the differences. A build that replaces the engine
+starts it again, and a refresh that fails adds what its store did all the same.
+
+- `unopened` (integer, always): The build and refreshes that could not open the cache directory, and so shared
+  nothing; each also listed a `cache` failure.
+- `hits` (integer, always): The lookups a sound entry answered.
+- `hit_bytes` (integer, always): The payload bytes those lookups lent.
+- `misses` (integer, always): The lookups no entry answered. A lookup whose key only an entry of another producer or
+  format holds counts here, since the cache keys each producer and format apart.
+- `damaged` (integer, always): The lookups whose key only entries hold whose payload lies outside their pack or fails
+  its check, answered as misses.
+- `published` (integer, always): The entries the build and refreshes published.
+- `published_bytes` (integer, always): Their payload bytes.
+- `unpublished` (integer, always): The entries the build and refreshes computed and could not publish, because a
+  write into the directory failed.
+- `merged` (integer, always): The packs the merges merged.
+- `expired` (integer, always): The entries past their time to live the merges removed.
+- `orphans` (integer, always): The temporary files of writers that never published that the merges removed.
+- `unreadable` (integer, always): The files with the pack extension the cache could not read, of another format or
+  damaged, that the merges removed.
+- `unremoved` (integer, always): The files the merges meant to remove and could not, which stay in the directory.
 
 ### Listed
 
