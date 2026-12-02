@@ -89,12 +89,13 @@ impl Call {
         SymbolAt::new(self.file, self.caller)
     }
 
-    const fn form(&self) -> (bool, bool, u8, bool) {
+    const fn form(&self) -> (bool, bool, u8, bool, bool) {
         (
             self.binds_apart,
             self.calls_a_method,
             self.arguments,
             self.arguments != 0 && self.receiver.is_some(),
+            self.sends_a_message,
         )
     }
 }
@@ -128,7 +129,7 @@ type Derived<K, V> = RefCell<HashMap<K, V, FixedState>>;
 
 // constraint: the call targets of one name, of the call's form, a call apart, a method call or neither, with the
 // arguments it passes, and among those the ones the caller's package binds by name where it is gated, else every one
-type CandidatesKey = (Str, (bool, bool, u8, bool), Option<Str>);
+type CandidatesKey = (Str, (bool, bool, u8, bool, bool), Option<Str>);
 
 pub(crate) fn derived<K: Eq + Hash, V: Clone>(
     cache: &Derived<K, V>,
@@ -348,6 +349,7 @@ impl<'g> Cascade<'g> {
         self.is_call_target(symbol)
             && self.is_of_the_call_s_form(call, symbol.kind)
             && !self.names_a_type(call, symbol)
+            && self.answers_the_send(call, symbol)
             && Self::takes_the_arguments(call, symbol)
             && self.binds_if_made(symbol.kind, symbol.flags)
             && (file.locals.is_empty()
@@ -380,6 +382,21 @@ impl<'g> Cascade<'g> {
     // constraint: a method call names a member, never a type or the constructor that stands for one
     fn names_a_type(&self, call: &Call, symbol: &StoredSymbol) -> bool {
         call.calls_a_method && (symbol.kind.is_type() || self.is_constructor(symbol))
+    }
+
+    // constraint: a message send runs the method of its selector that the receiver's class, a category of it or a
+    // protocol it adopts declares (`SemaObjC::LookupMethodInObjectType`, clang/lib/Sema/SemaExprObjC.cpp:1939), and
+    // records an `ObjCMethodDecl` as its callee (`ObjCMessageExpr::getMethodDecl`,
+    // clang/include/clang/AST/ExprObjC.h:1350), never a C or C++ function, whose head opens with neither a method's
+    // `-` or `+` nor a property's `@property`
+    /// Whether `symbol` may answer `call`: any symbol a call that sends no message, and an Objective-C method or a
+    /// property's accessor a send.
+    fn answers_the_send(&self, call: &Call, symbol: &StoredSymbol) -> bool {
+        !call.sends_a_message
+            || symbol.signature.is_some_and(|head| {
+                let head = self.graph.strings.resolve(head);
+                head.starts_with(['-', '+']) || head.starts_with("@property")
+            })
     }
 
     fn is_constructor(&self, symbol: &StoredSymbol) -> bool {
@@ -1548,6 +1565,7 @@ impl<'g> Cascade<'g> {
                         && takes
                         && self.is_of_the_call_s_form(call, symbol.kind)
                         && !self.names_a_type(call, symbol)
+                        && self.answers_the_send(call, symbol)
                         && self.binds_if_made(symbol.kind, symbol.flags)
                 })
                 .partition(|&at| self.holder(at).is_some());
