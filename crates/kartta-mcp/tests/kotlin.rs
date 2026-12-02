@@ -307,3 +307,32 @@ fn a_call_bound_to_a_function_reaches_only_the_overrides_below_it_and_none_from_
         ])]
     );
 }
+
+#[test]
+fn a_call_of_a_function_after_a_primary_constructor_on_its_own_line_binds_it_in_its_package() {
+    let answers = answers(
+        &[
+            (
+                "a.kt",
+                "package p\n\nclass A\n(val x: Int)\n\nfun helper(): Int = 1\n",
+            ),
+            ("c.kt", "package p\n\nfun use(): Int = helper()\n"),
+            ("q/b.kt", "package q\n\nfun helper(): Int = 2\n"),
+        ],
+        &[("find_callees", json!({"name": "use"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="use" total="1">"#,
+            r#"<match lang="jvm" of="use" qn="p.use" loc="c.kt:3" total="1" unexpanded="1">"#,
+            concat!(
+                r#"<ref name="helper" qn="p.helper" loc="a.kt:6" role="consumer" confidence="likely" hops="1" "#,
+                r#"at="3"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
