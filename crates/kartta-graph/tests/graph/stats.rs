@@ -50,6 +50,23 @@ fn empty(path: &str) -> Extraction {
 }
 
 #[test]
+fn the_allocated_bytes_are_zero_for_an_empty_graph_and_grow_with_each_file_it_takes_in() {
+    let mut graph = Graph::new(Conventions::default());
+    assert_eq!(graph.allocated_bytes(), 0);
+
+    graph.insert(&empty("src/lib.h"));
+    let one = graph.allocated_bytes();
+    graph.insert(&library());
+    let two = graph.allocated_bytes();
+
+    assert!(one > 0, "a file's path and its place in the tables");
+    assert!(
+        two > one,
+        "the definitions, calls and uses of the second file"
+    );
+}
+
+#[test]
 fn the_counts_cover_every_file_definition_site_and_include_the_graph_holds() {
     let mut graph = Graph::new(Conventions::default());
     graph.insert(&library());

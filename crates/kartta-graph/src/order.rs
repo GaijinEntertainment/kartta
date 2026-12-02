@@ -21,6 +21,15 @@ struct Block {
 }
 
 impl PathOrder {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let Self { blocks, ranks } = self;
+        let slots: usize = blocks
+            .iter()
+            .map(|block| block.slots.capacity() * size_of::<u32>())
+            .sum();
+        blocks.capacity() * size_of::<Block>() + slots + ranks.capacity() * size_of::<u64>()
+    }
+
     pub(crate) fn rank(&self, slot: u32) -> u64 {
         self.ranks[slot as usize]
     }

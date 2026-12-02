@@ -445,6 +445,12 @@ pub(crate) struct WordSet {
     count: u32,
 }
 
+impl WordSet {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        size_of_val(&*self.hashes)
+    }
+}
+
 // constraint: a definition's words are counted as `file_word_matches` counts them, its qualified name's then its
 // name's, so the mean the length of every definition is weighed against is taken over the same lengths; a file with no
 // definition holds no word, since no hit can come from it; a run of letters and digits splits into the same words

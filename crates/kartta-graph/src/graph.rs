@@ -241,6 +241,69 @@ impl Graph {
         &self.conventions
     }
 
+    /// The bytes the graph holds on the heap, summed over its structures when asked: its files, the names it
+    /// interned, and the tables that find them, each at the capacity it holds. A block counts at the size the graph
+    /// asked for, not at what the allocator rounded it up to. Nothing is kept between calls, so the cost grows with
+    /// the files, names and table lists the graph holds.
+    #[must_use]
+    pub fn allocated_bytes(&self) -> usize {
+        // constraint: every field named, so a field added to the graph is counted or named here as holding no heap
+        let Self {
+            conventions: _,
+            strings,
+            files,
+            vacant,
+            by_path,
+            by_name,
+            order,
+            sites,
+            uses,
+            callables,
+            package_files,
+            built_with,
+            renamed_from,
+            included_by,
+            test_included_by,
+            test_modules,
+            parented,
+            named_at_file_scope,
+            build_constraints,
+            exports_only,
+            symbols: _,
+        } = self;
+        let held_files: usize = files
+            .iter()
+            .flatten()
+            .map(StoredFile::allocated_bytes)
+            .sum();
+        let built_with_lists: usize = built_with
+            .values()
+            .map(|(_, reached)| size_of_val(&**reached))
+            .sum::<usize>()
+            + arcs_once(built_with.values().map(|(written, _)| written));
+        strings.allocated_bytes()
+            + files.capacity() * size_of::<Option<StoredFile>>()
+            + held_files
+            + vacant.capacity() * size_of::<u32>()
+            + by_path.allocation_size()
+            + lists(by_name)
+            + order.allocated_bytes()
+            + lists(sites)
+            + lists(uses)
+            + lists(callables)
+            + lists(package_files)
+            + built_with.allocation_size()
+            + built_with_lists
+            + lists(renamed_from)
+            + lists(included_by)
+            + lists(test_included_by)
+            + test_modules.get().map_or(0, HashSet::allocation_size)
+            + lists(parented)
+            + lists(named_at_file_scope)
+            + build_constraints.allocation_size()
+            + exports_only.allocation_size()
+    }
+
     /// Takes in one file's extraction, replacing whatever the graph held for the same path.
     ///
     /// Files can arrive in any order: the graph keeps them in path order, and placing a file among those it holds
@@ -1298,6 +1361,28 @@ fn qualified_tail(written: &str) -> Option<&str> {
     let trimmed = written.trim_end_matches(QUALIFIER_SEPARATORS);
     let last = last_segment(trimmed);
     (!last.is_empty() && last.len() < trimmed.len()).then(|| &written[trimmed.len() - last.len()..])
+}
+
+fn lists<K: Eq + Hash, T>(table: &HashMap<K, Vec<T>, FixedState>) -> usize {
+    table.allocation_size()
+        + table
+            .values()
+            .map(|list| list.capacity() * size_of::<T>())
+            .sum::<usize>()
+}
+
+// constraint: an `Arc<str>` is one block, its two counts before the text, padded to the counts' alignment, and
+// packages can share one, so each block counts once
+fn arcs_once<'a>(texts: impl Iterator<Item = &'a Arc<str>>) -> usize {
+    let mut blocks: Vec<(usize, usize)> = texts
+        .map(|text| {
+            let bytes = (2 * size_of::<usize>() + text.len()).next_multiple_of(align_of::<usize>());
+            (Arc::as_ptr(text).cast::<u8>().addr(), bytes)
+        })
+        .collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    blocks.iter().map(|&(_, bytes)| bytes).sum()
 }
 
 fn unlist<T>(index: &mut HashMap<Str, Vec<T>, FixedState>, key: Str, keep: impl FnMut(&T) -> bool) {
