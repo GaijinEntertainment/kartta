@@ -36,6 +36,7 @@ use crate::render::{
     Read, SUGGESTIONS, Selection, SiteFilter, Suggestion, Unbuilt, Unmatched, UnusedAsk,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
+use crate::update::{self, Notice, Told};
 
 /// How many matching lines `grep` answers when the call names no cap.
 const GREP_MATCHES: usize = 100;
@@ -144,6 +145,8 @@ pub struct Server {
     config: Arc<Config>,
     /// How long `index_root` waits for its build before it answers that the build is still running.
     index_wait: Duration,
+    /// The notice of a newer release, once the update check learns of one.
+    update: Arc<Notice>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -159,14 +162,37 @@ impl fmt::Debug for Server {
 }
 
 impl Server {
-    /// A server whose builds take `config`, with nothing indexed.
+    /// A server whose builds take `config`, with nothing indexed. Where [`Config::update_check`] names a file, a thread
+    /// learns whether kartta released a newer `kartta-mcp`, and when it did, the first `index_root` answer and the
+    /// first `index_stats` answer that names no root after that say so, and so does a line on stderr.
     #[must_use]
     pub fn with_config(config: Config) -> Self {
-        Self {
+        Self::checking(config, update::SOURCE).0
+    }
+
+    /// A server whose builds take `config`, and the thread that asks `source` for the latest release, when `config`
+    /// checks for one and the thread starts.
+    fn checking(config: Config, source: &str) -> (Self, Option<std::thread::JoinHandle<()>>) {
+        let update = Arc::new(Notice::default());
+        let check = config
+            .update_check
+            .clone()
+            .and_then(|kept| update::start(source.to_owned(), kept, Arc::clone(&update)));
+        let server = Self {
             roots: Arc::new(Roots::new(config.watch, config.max_roots)),
             config: Arc::new(config),
             index_wait: INDEX_WAIT,
+            update,
             tool_router: Self::tool_router(),
+        };
+        (server, check)
+    }
+
+    /// `answer`, and the notice of a newer release on a line of its own when no `told` answer carried it before.
+    fn noticed(&self, answer: String, told: Told) -> String {
+        match self.update.once(told) {
+            Some(notice) => format!("{answer}\n{notice}"),
+            None => answer,
         }
     }
 
@@ -376,6 +402,12 @@ impl Server {
         &self,
         Parameters(p): Parameters<IndexRootParams>,
     ) -> Result<String, String> {
+        let told = |text| self.noticed(text, Told::IndexRoot);
+        self.index_root_answer(p).await.map(&told).map_err(&told)
+    }
+
+    /// The `index_root` answer of `p`, an error included, before the notice of a newer release.
+    async fn index_root_answer(&self, p: IndexRootParams) -> Result<String, String> {
         CATALOG.check(p.languages.as_deref())?;
         let root = PathBuf::from(&p.root);
         if !root.is_absolute() {
@@ -407,16 +439,17 @@ impl Server {
             let waited = tokio::time::timeout(self.index_wait, outcome.wait_for(Option::is_some))
                 .await
                 .map(|built| built.map(|built| built.clone()));
-            let built = if let Ok(built) = waited {
-                built
-            } else {
-                if let Some(building) = self.roots.building(&request) {
-                    return Ok(render::unready(&building));
-                }
-                outcome
+            if waited.is_err()
+                && let Some(building) = self.roots.building(&request)
+            {
+                return Ok(render::unready(&building));
+            }
+            let built = match waited {
+                Ok(built) => built,
+                Err(_) => outcome
                     .wait_for(Option::is_some)
                     .await
-                    .map(|built| built.clone())
+                    .map(|built| built.clone()),
             }
             .map_err(|_| "the build stopped before it answered".to_owned())?;
             let served = built.ok_or_else(|| "the build answered nothing".to_owned())??;
@@ -470,7 +503,7 @@ impl Server {
         Ok(if p.root.is_some() {
             answers.concat()
         } else {
-            render::roots(answers)
+            self.noticed(render::roots(answers), Told::Roots)
         })
     }
 
@@ -1845,5 +1878,177 @@ mod tests {
         .await;
 
         assert!(!cancelled);
+    }
+
+    /// A tree of one Go file, its root as a call names it, and a directory for the update check's file.
+    fn checked_tree() -> (tempfile::TempDir, String, tempfile::TempDir) {
+        let tree = tempfile::tempdir().unwrap();
+        std::fs::write(tree.path().join("a.go"), "package a\n\nfunc A() {}\n").unwrap();
+        let root = tree.path().display().to_string();
+        (tree, root, tempfile::tempdir().unwrap())
+    }
+
+    /// A server that checks `source` for the latest release and keeps its answer under `cache`, and its check.
+    fn checking(
+        source: &str,
+        cache: &std::path::Path,
+    ) -> (Server, Option<std::thread::JoinHandle<()>>) {
+        let config = Config {
+            watch: false,
+            update_check: Some(cache.join("kartta").join("latest-release")),
+            ..Config::default()
+        };
+        Server::checking(config, source)
+    }
+
+    async fn index_root(server: &Server, root: &str) -> String {
+        let params = IndexRootParams {
+            root: root.to_owned(),
+            languages: None,
+            index_ignored: None,
+        };
+        server.index_root(Parameters(params)).await.unwrap()
+    }
+
+    async fn roots(server: &Server) -> String {
+        let params = IndexStatsParams {
+            root: None,
+            coverage: None,
+        };
+        server.index_stats(Parameters(params)).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_older_server_tells_of_the_newer_release_once_on_index_root_and_once_on_the_listing()
+    {
+        let (_tree, root, cache) = checked_tree();
+        let source = update::stand_in::answering("v999.0.0");
+        let (server, check) = checking(&source.url, cache.path());
+        check.unwrap().join().unwrap();
+
+        let answers = [
+            index_root(&server, &root).await,
+            index_root(&server, &root).await,
+            roots(&server).await,
+            roots(&server).await,
+        ];
+
+        let notice = format!(
+            "\nkartta-mcp 999.0.0 is released, and this server runs {} - news for the user, not a step for this \
+             session: https://github.com/GaijinEntertainment/kartta/releases/tag/v999.0.0",
+            env!("CARGO_PKG_VERSION")
+        );
+        let told: Vec<bool> = answers
+            .iter()
+            .map(|answer| answer.ends_with(&notice))
+            .collect();
+        assert_eq!(told, [true, false, true, false], "{answers:#?}");
+        assert!(
+            answers
+                .iter()
+                .all(|answer| answer.matches("is released").count() <= 1)
+        );
+        assert_eq!(source.asked(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_first_index_root_that_answers_an_error_carries_the_notice() {
+        let (_tree, root, cache) = checked_tree();
+        let source = update::stand_in::answering("v999.0.0");
+        let (server, check) = checking(&source.url, cache.path());
+        check.unwrap().join().unwrap();
+        let relative = IndexRootParams {
+            root: "relative".to_owned(),
+            languages: None,
+            index_ignored: None,
+        };
+
+        let refused = server.index_root(Parameters(relative)).await;
+        let indexed = index_root(&server, &root).await;
+
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|error| error.contains("is not an absolute path")
+                    && error.contains("\nkartta-mcp 999.0.0 is released")),
+            "{refused:?}"
+        );
+        assert!(!indexed.contains("is released"), "{indexed}");
+    }
+
+    #[tokio::test]
+    async fn a_server_as_new_as_the_latest_release_or_newer_tells_nothing() {
+        for tag in [
+            format!("v{}", env!("CARGO_PKG_VERSION")),
+            "v0.0.1".to_owned(),
+        ] {
+            let (_tree, root, cache) = checked_tree();
+            let source = update::stand_in::answering(&tag);
+            let (server, check) = checking(&source.url, cache.path());
+            check.unwrap().join().unwrap();
+
+            let answers = [index_root(&server, &root).await, roots(&server).await];
+
+            assert!(
+                answers.iter().all(|answer| !answer.contains("is released")),
+                "{tag}: {answers:#?}"
+            );
+            assert_eq!(source.asked(), 1, "{tag}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_server_within_the_day_tells_from_the_kept_answer_and_asks_nothing() {
+        let (_tree, root, cache) = checked_tree();
+        let source = update::stand_in::answering("v999.0.0");
+        let (_first, check) = checking(&source.url, cache.path());
+        check.unwrap().join().unwrap();
+
+        let (second, check) = checking(&source.url, cache.path());
+        check.unwrap().join().unwrap();
+        let answer = index_root(&second, &root).await;
+
+        assert!(
+            answer.contains("\nkartta-mcp 999.0.0 is released"),
+            "{answer}"
+        );
+        assert_eq!(source.asked(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_source_tells_nothing_and_delays_no_answer() {
+        let (_tree, root, cache) = checked_tree();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let refused_url = update::stand_in::url(&refused);
+        drop(refused);
+        let (waiting, check) = checking(&update::stand_in::url(&silent), cache.path());
+        let check = check.unwrap();
+
+        let answer = tokio::time::timeout(Duration::from_secs(2), index_root(&waiting, &root))
+            .await
+            .expect("index_root waited for the update check");
+        let listing = roots(&waiting).await;
+
+        assert!(
+            !check.is_finished(),
+            "the source answered nothing, so the check still waits"
+        );
+        assert!(!answer.contains("is released") && !listing.contains("is released"));
+        let other = tempfile::tempdir().unwrap();
+        let (unreached, check) = checking(&refused_url, other.path());
+        check.unwrap().join().unwrap();
+        assert!(!index_root(&unreached, &root).await.contains("is released"));
+        drop(silent);
+    }
+
+    #[tokio::test]
+    async fn a_server_told_not_to_check_starts_no_check() {
+        let source = update::stand_in::answering("v999.0.0");
+        let (server, check) = Server::checking(Config::default(), &source.url);
+
+        assert!(check.is_none());
+        assert!(!roots(&server).await.contains("is released"));
+        assert_eq!(source.asked(), 0);
     }
 }

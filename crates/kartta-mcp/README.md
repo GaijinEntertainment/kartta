@@ -67,6 +67,7 @@ says how much it left out.
 | `KARTTA_THREADS` | how many threads builds and queries run on; every core by default |
 | `KARTTA_WATCH` | `off`, `0`, `false` or `no`: take in edits only through `refresh`; the tree is followed by default |
 | `KARTTA_MAX_ROOTS` | how many roots the server holds an index of at once; 4 by default |
+| `KARTTA_UPDATE_CHECK` | `off`, `0`, `false` or `no`: ask for no newer release; on by default, and off when `CI` is set |
 
 A server whose environment sets neither keeps a cache and a trigram index, because every session pays for its build and
 an agent greps many times in one:
@@ -84,5 +85,15 @@ an agent greps many times in one:
   answered a literal `grep` of the whole tree in 4 ms against 3.4 s without it. A tree full of text files that are not
   source pays for reading them: on the data volume a warm build took 276 s against 158 s, and the index held 3.7 GiB.
   A pattern with no three-byte literal reads every file with or without it. `KARTTA_GREP_INDEX=` (empty) turns it off.
+
+A server checks whether kartta released a newer `kartta-mcp` than itself. At most once a day per user cache directory,
+which the servers of one user on a machine share, it asks `api.github.com` for the tag of the repository's latest
+release, an HTTPS GET of `/repos/GaijinEntertainment/kartta/releases/latest` through the system's `curl`, which sends
+nothing about the user, the roots or their indexes; a server started within the day reads the answer kept as
+`latest-release` in the `kartta` user cache directory instead. When that release is newer, the first `index_root`
+answer, an error included, and the first `index_stats` answer without a root end with a line that names both versions
+and the release page, and stderr gets the same line. The check runs beside the server and delays no answer: it gives up
+after 5 s, and without `curl`, a network, a reachable proxy or a readable answer it says nothing.
+`KARTTA_UPDATE_CHECK=off`, or `CI` set to any value, turns it off.
 
 stdout carries protocol frames alone, and every diagnostic goes to stderr.

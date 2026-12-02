@@ -33,7 +33,10 @@ Environment:
   KARTTA_GREP_INDEX_DIR  where a file or mmap trigram index lives (default: the temporary directory)
   KARTTA_THREADS         how many threads builds and queries run on (default: every core)
   KARTTA_WATCH           off, 0, false or no: take in edits only through the refresh tool (default: follow the tree)
-  KARTTA_MAX_ROOTS       how many roots the server holds an index of at once (default: 4)";
+  KARTTA_MAX_ROOTS       how many roots the server holds an index of at once (default: 4)
+  KARTTA_UPDATE_CHECK    off, 0, false or no: ask for no newer release (default: at most once a day per user cache
+                         directory, an HTTPS GET of the latest release's tag from api.github.com through the system's
+                         curl, which sends nothing about the user, the roots or their indexes; off when CI is set)";
 
 enum Launch {
     Serve(Option<PathBuf>),
