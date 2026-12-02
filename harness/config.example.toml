@@ -279,6 +279,7 @@ allow_names = []
 allow_dependabot = []
 # Public code whose identifiers and file names never count as private, beside the checkout's crates and bindings.
 public_sources = ["~/.cache/kartta-harness/compilers/go/src", "~/.cache/kartta-harness/compilers/typescript/src",
-  "~/.cache/kartta-harness/trees/symfony", "~/.cache/kartta-harness/trees/laravel"]
+  "~/.cache/kartta-harness/trees/symfony", "~/.cache/kartta-harness/trees/laravel",
+  "~/.cache/kartta-harness/trees/dagorengine"]
 # Where the lexicon is kept; `harness leak lexicon` builds it again.
 # lexicon = "~/.cache/kartta-harness/leak-lexicon.json"
