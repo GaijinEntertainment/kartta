@@ -23,27 +23,11 @@ import sys
 from pathlib import Path
 
 import dumpcache
+from languages import FAMILIES
 
 DUMPCACHE = [os.environ["HARNESS"], "dump", "one"]
 FRONTENDS = {"kartta-mcp", "kartta-ffi", "kartta-node"}
 NOT_BUILT = re.compile(r"^crates/[^/]+/(tests|benches|examples)/|\.md$")
-FAMILIES = {
-    "go": "go",
-    "cpp": "cpp,objc",
-    "jsts": "typescript,tsx,javascript",
-    "daslang": "daslang",
-    "quirrel": "quirrel",
-    "blk": "blk",
-    "rust": "rust",
-    "python": "python",
-    "bash": "bash",
-    "php": "php",
-    "ruby": "ruby",
-    "lua": "lua",
-    "puppet": "puppet",
-    "dshl": "dshl",
-    "jvm": "java",
-}
 
 
 def differing_sources(rev_a, rev_b):
@@ -65,7 +49,7 @@ def differing_sources(rev_a, rev_b):
 
 
 def dump(rev, key, tree, kind, family, threads):
-    languages = FAMILIES[family]
+    languages = ",".join(FAMILIES[family])
     done = subprocess.run(
         [*DUMPCACHE, rev, tree, "--bin", kind, "--language", languages, "--threads", str(threads), "--expect-key", key],
         capture_output=True, text=True,
