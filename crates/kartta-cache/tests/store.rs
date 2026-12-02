@@ -10,7 +10,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kartta_cache::{ContentHash, ContentHasher, DEFAULT_TTL, Merged, Namespace, PackWriter, Store};
+use kartta_cache::{
+    ContentHash, ContentHasher, Counts, DEFAULT_TTL, Merged, Namespace, PackWriter, Store,
+};
 use tempfile::TempDir;
 
 fn trigrams() -> Namespace {
@@ -445,4 +447,210 @@ fn a_pack_whose_namespace_ranges_are_damaged_is_refused_and_never_merged_away() 
         pack.exists(),
         "a pack the store refused is not the merge's to remove"
     );
+}
+
+#[test]
+fn each_lookup_counts_as_a_hit_with_the_bytes_it_lent_or_as_a_miss() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = published(&dir, &[(&trigrams(), b"fn main() {}", b"trigrams")]);
+
+    let hit = Some(&b"trigrams"[..]);
+    assert_eq!(
+        store.get(&trigrams(), &ContentHash::of(b"fn main() {}")),
+        hit
+    );
+    assert_eq!(
+        store.get(&trigrams(), &ContentHash::of(b"fn main() {}")),
+        hit
+    );
+    assert_eq!(
+        store.get(&trigrams(), &ContentHash::of(b"never cached")),
+        None
+    );
+    let cpp = Namespace::new("graph/cpp", b"1");
+    assert_eq!(store.get(&cpp, &ContentHash::of(b"fn main() {}")), None);
+
+    let counts = store.counts();
+    assert_eq!(
+        (counts.hits, counts.hit_bytes, counts.misses, counts.damaged),
+        (2, 16, 2, 0)
+    );
+}
+
+#[test]
+fn a_lookup_of_a_content_only_a_refused_pack_holds_counts_as_a_plain_miss() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    publish_each(&dir, (0..2).map(|at| format!("file {at}")));
+    let pack = packs(dir.path()).remove(0);
+    damage(&pack, |bytes| {
+        let (footer_len, namespace_record_len, range_start_in_record) = (40, 48, 32);
+        let range_start = bytes.len() - footer_len - namespace_record_len + range_start_in_record;
+        bytes[range_start] = 1;
+    });
+    let store = Store::open(dir.path()).expect("open");
+
+    let answered = (0..2)
+        .filter(|at| answers(&store, &format!("file {at}")))
+        .count();
+
+    let counts = store.counts();
+    assert_eq!((answered, store.stats().packs), (1, 1));
+    assert_eq!((counts.hits, counts.misses, counts.damaged), (1, 1, 0));
+}
+
+#[test]
+fn a_lookup_whose_key_only_damaged_entries_hold_counts_as_damaged_not_as_a_miss() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    published(&dir, &[(&trigrams(), b"content", b"payload")]);
+    damage(&packs(dir.path())[0], |bytes| bytes[0] ^= 0xff);
+    let store = Store::open(dir.path()).expect("open");
+
+    assert_eq!(store.get(&trigrams(), &ContentHash::of(b"content")), None);
+
+    let counts = store.counts();
+    assert_eq!((counts.hits, counts.misses, counts.damaged), (0, 0, 1));
+}
+
+#[test]
+fn a_damaged_entry_another_pack_answers_for_counts_as_a_hit() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    published(
+        &dir,
+        &[
+            (&trigrams(), b"content", b"payload"),
+            (&trigrams(), b"first other", b"first other"),
+            (&trigrams(), b"second other", b"second other"),
+        ],
+    );
+    damage(&packs(dir.path())[0], |bytes| bytes[0] ^= 0xff);
+    published(&dir, &[(&trigrams(), b"content", b"payload")]);
+    let store = Store::open(dir.path()).expect("open");
+
+    assert_eq!(
+        store.get(&trigrams(), &ContentHash::of(b"content")),
+        Some(&b"payload"[..])
+    );
+
+    let counts = store.counts();
+    assert_eq!((counts.hits, counts.damaged), (1, 0));
+}
+
+#[test]
+fn a_publish_counts_the_entries_it_published_and_their_payload_bytes() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("open");
+    let writer = store.writer();
+    for (content, payload) in [("a", "four"), ("b", "sixsix"), ("a", "a later payload")] {
+        writer
+            .insert(
+                &trigrams(),
+                &ContentHash::of(content.as_bytes()),
+                payload.as_bytes(),
+            )
+            .expect("insert");
+    }
+
+    writer.publish().expect("publish");
+
+    let counts = store.counts();
+    assert_eq!(
+        (counts.published, counts.published_bytes, counts.unpublished),
+        (2, 10, 0),
+        "a key inserted twice is one entry"
+    );
+}
+
+#[test]
+fn an_insert_into_a_directory_gone_since_the_store_opened_counts_as_unpublished() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path().join("cache")).expect("open");
+    fs::remove_dir(store.dir()).expect("remove the directory");
+    let writer = store.writer();
+
+    assert!(
+        writer
+            .insert(&trigrams(), &ContentHash::of(b"a"), b"a")
+            .is_err()
+    );
+    assert!(
+        writer
+            .insert(&trigrams(), &ContentHash::of(b"b"), b"b")
+            .is_err()
+    );
+
+    assert_eq!(store.counts().unpublished, 2);
+}
+
+#[test]
+fn a_writer_dropped_unpublished_counts_its_entries_as_unpublished() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("open");
+    let writer = store.writer();
+    for content in ["a", "b", "c"] {
+        writer
+            .insert(&trigrams(), &ContentHash::of(content.as_bytes()), b"x")
+            .expect("insert");
+    }
+
+    drop(writer);
+
+    let counts = store.counts();
+    assert_eq!((counts.published, counts.unpublished), (0, 3));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_publish_into_a_directory_that_cannot_be_written_counts_its_entries_as_unpublished() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = Store::open(dir.path()).expect("open");
+    let writer = store.writer();
+    for content in ["a", "b"] {
+        writer
+            .insert(&trigrams(), &ContentHash::of(content.as_bytes()), b"x")
+            .expect("insert");
+    }
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).expect("lock");
+    let binds = fs::write(dir.path().join("probe"), b"").is_err();
+
+    let publish = writer.publish();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).expect("unlock");
+    if !binds {
+        return; // running as a user permissions do not bind, such as root
+    }
+
+    assert!(publish.is_err());
+    let counts = store.counts();
+    assert_eq!((counts.published, counts.unpublished), (0, 2));
+}
+
+#[test]
+fn a_merge_counts_the_packs_it_merged_in_the_store_that_ran_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    publish_each(&dir, (0..9).map(|at| format!("file {at}")));
+    let store = Store::open(dir.path()).expect("open");
+
+    store.merge(DEFAULT_TTL).expect("merge");
+
+    let counts = store.counts();
+    assert_eq!((counts.merged, counts.unremoved), (9, 0));
+    assert_eq!(
+        counts.published, 0,
+        "a merge's pack holds entries published before"
+    );
+}
+
+#[test]
+fn counts_added_together_sum_each_count() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = published(&dir, &[(&trigrams(), b"a", b"payload")]);
+    assert!(store.get(&trigrams(), &ContentHash::of(b"a")).is_some());
+    assert!(store.get(&trigrams(), &ContentHash::of(b"b")).is_none());
+
+    let mut sum = Counts::default();
+    sum += store.counts();
+    sum += store.counts();
+
+    assert_eq!((sum.hits, sum.hit_bytes, sum.misses), (2, 14, 2));
 }

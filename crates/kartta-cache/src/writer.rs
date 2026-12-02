@@ -4,9 +4,10 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::counts::Tally;
 use crate::key::{self, ContentHash, Namespace};
 use crate::pack::{self, Footer, IndexEntry, Published};
 
@@ -22,11 +23,15 @@ use crate::pack::{self, Footer, IndexEntry, Published};
 ///
 /// Every entry is stamped with the time the writer was made, which is when its age starts:
 /// [`Store::merge`](crate::Store::merge) removes it once that age passes the time to live it is given.
+///
+/// A writer counts in the [`Store::counts`](crate::Store::counts) of the store that made it the entries it publishes,
+/// and those it was given and does not publish.
 #[derive(Debug)]
 pub struct PackWriter {
     dir: PathBuf,
     published: Published,
     state: Mutex<Option<Writing>>,
+    tally: Option<Arc<Tally>>,
 }
 
 #[derive(Debug)]
@@ -53,8 +58,10 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const WRITE_BUFFER: usize = 1 << 20;
 
 impl PackWriter {
-    pub(crate) fn new(dir: &Path) -> Self {
-        Self::published_at(dir, SystemTime::now())
+    pub(crate) fn new(dir: &Path, tally: Option<Arc<Tally>>) -> Self {
+        let mut writer = Self::published_at(dir, SystemTime::now());
+        writer.tally = tally;
+        writer
     }
 
     pub(crate) fn published_at(dir: &Path, published: SystemTime) -> Self {
@@ -62,6 +69,7 @@ impl PackWriter {
             dir: dir.to_path_buf(),
             published: Published::at(published),
             state: Mutex::new(None),
+            tally: None,
         }
     }
 
@@ -71,24 +79,31 @@ impl PackWriter {
     ///
     /// Returns the error of creating or writing the temporary file, and [`io::ErrorKind::InvalidInput`] for a payload
     /// of 4 GiB or more, which a pack cannot hold. A failed write leaves part of a payload in the file, so the writer
-    /// fails as a whole from then on: every later insert and [`PackWriter::publish`] return an error.
+    /// fails as a whole from then on: every later insert and [`PackWriter::publish`] return an error. An insert that
+    /// returns an error counts its entry as unpublished.
     pub fn insert(
         &self,
         namespace: &Namespace,
         content: &ContentHash,
         payload: &[u8],
     ) -> io::Result<()> {
-        let len = u32::try_from(payload.len()).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidInput, "a payload of 4 GiB or more")
-        })?;
-        let record = IndexEntry {
-            content: *content,
-            offset: 0,
-            len,
-            check: key::check(namespace, content, payload),
-            published: self.published,
-        };
-        self.insert_record(namespace, record, payload)
+        let inserted = u32::try_from(payload.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a payload of 4 GiB or more"))
+            .and_then(|len| {
+                let record = IndexEntry {
+                    content: *content,
+                    offset: 0,
+                    len,
+                    check: key::check(namespace, content, payload),
+                    published: self.published,
+                };
+                self.insert_record(namespace, record, payload)
+            });
+        if inserted.is_err() {
+            self.unpublished(1);
+        }
+
+        inserted
     }
 
     pub(crate) fn insert_record(
@@ -112,9 +127,13 @@ impl PackWriter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map_or(0, |writing| {
-                writing.entries.values().map(HashMap::len).sum()
-            })
+            .map_or(0, Writing::entry_count)
+    }
+
+    fn unpublished(&self, entries: usize) {
+        if let Some(tally) = &self.tally {
+            tally.unpublished(entries);
+        }
     }
 
     /// Finishes the pack and links it into the store's directory, returning its path, or `None` when nothing was
@@ -127,7 +146,7 @@ impl PackWriter {
     /// # Errors
     ///
     /// Returns the error of writing, syncing or linking the pack, or the failure of an earlier insert. The temporary
-    /// file is removed either way.
+    /// file is removed either way, and the entries the writer held count as unpublished.
     pub fn publish(mut self) -> io::Result<Option<PathBuf>> {
         let Some(writing) = self
             .state
@@ -137,13 +156,21 @@ impl PackWriter {
         else {
             return Ok(None);
         };
-        if writing.failed {
+        let (entries, bytes) = (writing.entry_count(), writing.written);
+        let published = if writing.failed {
             writing.discard();
-            return Err(failed_earlier());
+            Err(failed_earlier())
+        } else {
+            let temp = writing.temp.clone();
+            let published = writing.finish(&self.dir);
+            let _ = fs::remove_file(&temp);
+            published
+        };
+        match (&published, &self.tally) {
+            (Ok(_), Some(tally)) => tally.published(entries, bytes),
+            (Err(_), _) => self.unpublished(entries),
+            (Ok(_), None) => {}
         }
-        let temp = writing.temp.clone();
-        let published = writing.finish(&self.dir);
-        let _ = fs::remove_file(&temp);
 
         published.map(Some)
     }
@@ -157,7 +184,9 @@ impl Drop for PackWriter {
             .unwrap_or_else(PoisonError::into_inner)
             .take()
         {
+            let entries = writing.entry_count();
             writing.discard();
+            self.unpublished(entries);
         }
     }
 }
@@ -216,6 +245,10 @@ impl Writing {
         self.written += u64::from(record.len);
 
         Ok(())
+    }
+
+    fn entry_count(&self) -> usize {
+        self.entries.values().map(HashMap::len).sum()
     }
 
     fn discard(self) {
@@ -310,7 +343,7 @@ mod tests {
     #[test]
     fn a_writer_dropped_unpublished_writes_none_of_its_buffer_into_the_file_it_removes() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let writer = PackWriter::new(dir.path());
+        let writer = PackWriter::new(dir.path(), None);
         writer
             .insert(
                 &Namespace::new("test", b"1"),
@@ -339,7 +372,7 @@ mod tests {
             Namespace::new("first", b"1"),
             Namespace::new("second", b"1"),
         );
-        let writer = PackWriter::new(dir.path());
+        let writer = PackWriter::new(dir.path(), None);
         for (namespace, content, payload) in [
             (&second, "b", "second b"),
             (&first, "a", "first a"),
