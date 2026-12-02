@@ -231,9 +231,10 @@ pub struct CallRef {
     /// body declares, as a call through a receiver may. False for every other call.
     pub calls_a_value: bool,
     /// Whether the call is a message send on a value, a receiver that is neither the caller's own object nor a class,
-    /// whose method the receiver's class alone answers for when it runs, as Objective-C's `[widget draw]`: where the
-    /// receiver does not spell the caller's own class, a member of that class the call binds by its name alone is a
-    /// guess. False for every other call, a send on `self`, on `super` or on a class among them.
+    /// whose method the receiver's class alone answers for when it runs, as Objective-C's `[widget draw]`: a member
+    /// the call binds by its name alone is a guess where the receiver does not spell its owner and names a class that
+    /// neither is nor derives from that owner, or names no class and the member is the caller's own class's. False
+    /// for every other call, a send on `self`, on `super` or on a class among them.
     pub sends_a_message: bool,
     /// How many arguments the call passes at least, the object of a member call among them, where the language counts
     /// them, or `0`. A call binds no definition that takes fewer ([`Symbol::most_arguments`](crate::Symbol)), and a

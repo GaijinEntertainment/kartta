@@ -1832,18 +1832,31 @@ impl Cascade<'_> {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     }
 
-    /// Whether `call`, a message send, reaches `at`, a member of the caller's own owner, on a receiver that does not
-    /// spell that owner.
-    // constraint: the receiver's class alone answers a send, so where the graph holds no class of the receiver, the
-    // namesake the caller's own class holds is the likeliest of the name and no more: `[name length]` in a class with
-    // a `length` of its own most often asks a string
+    /// Whether `call`, a message send, reaches `at` on a receiver that does not spell its owner: a member of a class
+    /// the receiver's class does not derive from, where the receiver names a class, or else a member of the caller's
+    /// own owner.
+    // constraint: the receiver's class alone answers a send, with the classes it derives from
+    // (`SemaObjC::LookupMethodInObjectType`, clang/lib/Sema/SemaExprObjC.cpp:1939, and
+    // `ObjCInterfaceDecl::lookupMethod`, clang/lib/AST/DeclObjC.cpp:696 and :745), so where the graph holds no class of
+    // the receiver, the namesake the name alone reaches is no likelier the callee than any other: `[name length]` in a
+    // class with a `length` of its own most often asks a string, and `tint.color` on a `UIColor` asks no `color` of the
+    // file's other classes
     pub(crate) fn sends_to_another_class(&self, call: &Call, at: SymbolAt) -> bool {
-        call.sends_a_message && {
+        call.sends_a_message && !self.receiver_spells_owner(call, at) && {
             let owner = self.owner(at);
-            owner.is_some()
-                && owner == self.owner(call.caller_at())
-                && !self.receiver_spells_owner(call, at)
+            self.class_receiver(call).map_or_else(
+                || owner.is_some() && owner == self.owner(call.caller_at()),
+                |class| owner.is_none_or(|owner| !self.owner_derives_from(class, owner)),
+            )
         }
+    }
+
+    /// The class the call's receiver names, which a chain of fields, `.lock` or `->layer`, does not.
+    fn class_receiver(&self, call: &Call) -> Option<Str> {
+        self.named_receiver(call).filter(|&receiver| {
+            let spelled = self.graph.strings.resolve(receiver);
+            !spelled.contains('.') && !spelled.contains("->")
+        })
     }
 
     /// What a call through one of [`kartta_lang::Conventions::base_receivers`] binds: the member of the name that the
