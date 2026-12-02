@@ -237,6 +237,24 @@ fn the_instructions_state_the_vocabulary_every_answer_shares() {
 }
 
 #[test]
+fn the_instructions_say_what_binds_a_call_likely_besides_the_module_layout() {
+    let client = Client::start(&[]);
+
+    let likely = client
+        .instructions
+        .split_once("confidence=\"likely\"")
+        .and_then(|(_, rest)| rest.split_once("\"guess\""))
+        .map(|(likely, _)| likely)
+        .expect("the instructions name likely before guess");
+    let told = [
+        "to a definition a macro writes",
+        "to the first of the overloads its argument count leaves",
+        "by the name alone to its one callable in the tree or in the caller's directory",
+    ];
+    assert!(told.iter().all(|tier| likely.contains(tier)), "{likely}");
+}
+
+#[test]
 fn the_instructions_name_every_tool() {
     let mut client = Client::start(&[]);
 

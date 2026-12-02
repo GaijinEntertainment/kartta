@@ -1518,9 +1518,11 @@ impl ServerHandler for Server {
              loc= is file:start-end, a definition's span, or file:line for one line, and lines= is that span without \
              the file, on a record inside a <file> or an answer of one file. role= marks a reach artifact as test, \
              entry or generated, and an ordinary caller, callee or site as \"consumer\". confidence=\"likely\" (bound \
-             through the module layout) or \"guess\" (bound by the name alone) marks a weakly bound call or use, and \
-             an unmarked one is certain. A name no definition carries answers up to 5 close alternatives (did you \
-             mean): those named one edit from it, which one_edit= counts, or else the best search hits. \
+             through the module layout, to a definition a macro writes, to the first of the overloads its argument \
+             count leaves, or by the name alone to its one callable in the tree or in the caller's directory) or \
+             \"guess\" (bound by the name alone otherwise) marks a weakly bound call or use, and an unmarked one is \
+             certain. A name no definition carries answers up to 5 close alternatives (did you mean): those named one \
+             edit from it, which one_edit= counts, or else the best search hits. \
              at= is the line of a call or a use, in the file of the symbol that calls or uses. through= names the \
              interface, trait or base-class method a call binds through, so another implementation may run, or the Go \
              field of function type it calls, which holds the function. \
