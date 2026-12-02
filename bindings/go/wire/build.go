@@ -144,8 +144,36 @@ type Stats struct {
 	ContentIndexFailure string      `json:"content_index_failure,omitempty"`
 	Errors              BuildErrors `json:"errors"`
 	Watch               Watch       `json:"watch"`
+	Memory              Memory      `json:"memory"`
 	// StoppedBuild is nil unless the answer reads a stopped build's index, which leaves Languages and Graphs empty.
 	StoppedBuild *StoppedBuild `json:"stopped_build,omitempty"`
+}
+
+// Memory counts the bytes the engine holds, by component, summed over its structures when the answer is made, each
+// block at the size the engine asked for rather than what the allocator rounded it up to. The process holds more: the
+// free space the build left in the allocator, the threads' stacks and the library's own pages.
+type Memory struct {
+	// FileIndex counts the bytes the index allocated for its entries and what it knows of them, the content index
+	// apart.
+	FileIndex uint64 `json:"file_index"`
+	// ContentIndex counts the bytes the content index allocated: the whole index where memory storage keeps it, and
+	// wherever it is kept, the records that find its lists.
+	ContentIndex uint64 `json:"content_index,omitempty"`
+	// ContentIndexMapped counts the bytes of the content index mapped from its scratch file, where mapped storage keeps
+	// it; the system keeps resident only the pages searches read.
+	ContentIndexMapped uint64 `json:"content_index_mapped,omitempty"`
+	// Graphs holds each family's graph, in the order of Stats.Graphs.
+	Graphs []GraphMemory `json:"graphs"`
+	// Follow counts the bytes an engine built with stamps keeps to follow its tree: each held file's path and the
+	// questions its resolution asked, and the tables a refresh finds files in.
+	Follow uint64 `json:"follow,omitempty"`
+}
+
+// GraphMemory counts the bytes one family's graph allocated: its files, the names it interned and the tables that find
+// them.
+type GraphMemory struct {
+	Name  string `json:"name"`
+	Bytes uint64 `json:"bytes,omitempty"`
 }
 
 // StoppedBuild says that a cancel stopped the last build, so the handle holds its index and no graph, and an answer

@@ -59,6 +59,8 @@ func pinAgreeingScores(answer, golden any) {
 		for key, value := range answer {
 			if key == "score" && scoresAgree(value, pinned[key]) {
 				answer[key] = pinned[key]
+			} else if key == "memory" {
+				pinAgreeingBytes(value, pinned[key])
 			} else {
 				pinAgreeingScores(value, pinned[key])
 			}
@@ -67,6 +69,29 @@ func pinAgreeingScores(answer, golden any) {
 		pinned, _ := golden.([]any)
 		for i := range min(len(answer), len(pinned)) {
 			pinAgreeingScores(answer[i], pinned[i])
+		}
+	}
+}
+
+// constraint: a byte count follows the sizes the platform gives the engine's types and the length of the root's path, so
+// only whether it is 0 is pinned
+func pinAgreeingBytes(answer, golden any) {
+	switch answer := answer.(type) {
+	case map[string]any:
+		pinned, _ := golden.(map[string]any)
+		for key, value := range answer {
+			count, isCount := value.(float64)
+			pinnedCount, pinnedIsCount := pinned[key].(float64)
+			if isCount && pinnedIsCount && (count == 0) == (pinnedCount == 0) {
+				answer[key] = pinnedCount
+			} else {
+				pinAgreeingBytes(value, pinned[key])
+			}
+		}
+	case []any:
+		pinned, _ := golden.([]any)
+		for i := range min(len(answer), len(pinned)) {
+			pinAgreeingBytes(answer[i], pinned[i])
 		}
 	}
 }
@@ -218,6 +243,34 @@ func Test_pinAgreeingScores(t *testing.T) {
 			answer, golden := hits(tt.giveScore, tt.giveWeight), hits(pinnedScore, pinnedWeight)
 			pinAgreeingScores(answer, golden)
 			got, want := canonical(t, answer), canonical(t, golden)
+			if agree := got == want; agree != tt.wantAgree {
+				t.Errorf("%s against %s: agree %v, want %v", got, want, agree, tt.wantAgree)
+			}
+		})
+	}
+}
+
+func Test_pinAgreeingBytes(t *testing.T) {
+	memory := func(fileIndex, bytes float64, name string) any {
+		return map[string]any{"memory": map[string]any{
+			"file_index": fileIndex,
+			"graphs":     []any{map[string]any{"name": name, "bytes": bytes}},
+		}}
+	}
+	tests := []struct {
+		name      string
+		give      any
+		wantAgree bool
+	}{
+		{name: "a byte count agrees with any pinned one but 0", give: memory(4100, 1, "go"), wantAgree: true},
+		{name: "a byte count of 0 does not agree with one past 0", give: memory(4100, 0, "go"), wantAgree: false},
+		{name: "a name under memory must match exactly", give: memory(4100, 1, "rust"), wantAgree: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			golden := memory(4096, 512, "go")
+			pinAgreeingScores(tt.give, golden)
+			got, want := canonical(t, tt.give), canonical(t, golden)
 			if agree := got == want; agree != tt.wantAgree {
 				t.Errorf("%s against %s: agree %v, want %v", got, want, agree, tt.wantAgree)
 			}

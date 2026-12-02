@@ -289,6 +289,24 @@ function scoresAgree(answer: unknown, pinned: unknown): boolean {
 	);
 }
 
+// constraint: a byte count follows the sizes the platform gives the engine's types and the length of the root's path, so
+// only whether it is 0 is pinned
+function pinAgreeingBytes(answer: unknown, golden: unknown): unknown {
+	if (typeof answer === 'number' && typeof golden === 'number' && (answer === 0) === (golden === 0)) {
+		return golden;
+	}
+	if (Array.isArray(answer)) {
+		return answer.map((item: unknown, index) =>
+			pinAgreeingBytes(item, Array.isArray(golden) ? golden[index] : undefined),
+		);
+	}
+	if (!isJsonObject(answer)) {
+		return answer;
+	}
+	const pinned = isJsonObject(golden) ? golden : {};
+	return Object.fromEntries(Object.entries(answer).map(([key, value]) => [key, pinAgreeingBytes(value, pinned[key])]));
+}
+
 function pinAgreeingScores(answer: unknown, golden: unknown): unknown {
 	if (Array.isArray(answer)) {
 		return answer.map((item: unknown, index) =>
@@ -300,11 +318,15 @@ function pinAgreeingScores(answer: unknown, golden: unknown): unknown {
 	}
 	const pinned = isJsonObject(golden) ? golden : {};
 	return Object.fromEntries(
-		Object.entries(answer).map(([key, value]) => [
-			key,
-			key === 'score' && scoresAgree(value, pinned[key]) ? pinned[key] : pinAgreeingScores(value, pinned[key]),
-		]),
+		Object.entries(answer).map(([key, value]) => [key, pinAgreeingField(key, value, pinned[key])]),
 	);
+}
+
+function pinAgreeingField(key: string, answer: unknown, golden: unknown): unknown {
+	if (key === 'score' && scoresAgree(answer, golden)) {
+		return golden;
+	}
+	return key === 'memory' ? pinAgreeingBytes(answer, golden) : pinAgreeingScores(answer, golden);
 }
 
 test("the goldens' fields are the ones the wire types name", () => {
@@ -373,4 +395,16 @@ test('a number outside a score must match exactly', () => {
 	const golden = hits(pinnedScore, pinnedWeight);
 
 	expect(pinAgreeingScores(hits(pinnedScore, 0.7024774156511925), golden)).not.toStrictEqual(golden);
+});
+
+function memory(fileIndex: number, bytes: number, name: string): unknown {
+	return {memory: {file_index: fileIndex, graphs: [{name, bytes}]}};
+}
+
+test('a byte count agrees with any pinned one but 0', () => {
+	const golden = memory(4096, 512, 'go');
+
+	expect(pinAgreeingScores(memory(4100, 1, 'go'), golden)).toStrictEqual(golden);
+	expect(pinAgreeingScores(memory(4100, 0, 'go'), golden)).not.toStrictEqual(golden);
+	expect(pinAgreeingScores(memory(4100, 1, 'rust'), golden)).not.toStrictEqual(golden);
 });

@@ -469,6 +469,7 @@ How a site touches a symbol. A call reads it.
   tries again, and a refresh does not. Absent otherwise.
 - `errors` ([`Listed`](#listed), always): The failures the build collected rather than stopped on.
 - `watch` ([`WatchView`](#watchview), always): Whether the index follows its tree.
+- `memory` ([`MemoryView`](#memoryview), always): The bytes the engine holds, by component.
 - `stopped_build` ([`StoppedView`](#stoppedview), optional): The answer reads a stopped build's index, so `languages`
   and `graphs` are empty. Absent after a build that finished.
 
@@ -481,6 +482,29 @@ nothing.
 - `entries` (integer, always): The entries the index holds. Which ones depends on where the walk's threads stood.
 - `unvisited` (integer, always): The entries the walk listed and the cancel turned away: a floor on what the index
   lacks, since one that is a directory holds more. 0 when the cancel turned nothing away.
+
+### MemoryView
+
+The bytes the engine holds, by component, summed over its structures when the answer is made, each block at the size
+the engine asked for rather than what the allocator rounded it up to. The process holds more: the free space the build
+left in the allocator, the threads' stacks and the library's own pages. A golden pins only whether each count is 0,
+since the counts follow the sizes the platform gives the engine's types and the length of the root's path.
+
+- `file_index` (integer, always): The bytes the index allocated for its entries and what it knows of them, the content
+  index apart.
+- `content_index` (integer, optional): The bytes the content index allocated: the whole index where `memory` keeps it,
+  and wherever it is kept, the records that find its lists. Absent at 0.
+- `content_index_mapped` (integer, optional): The bytes of the content index mapped from its scratch file, where
+  `mapped` keeps it; the system keeps resident only the pages searches read. Absent at 0.
+- `graphs` (array of [`GraphMemory`](#graphmemory), always): Each family's graph, in the order of `graphs`.
+- `follow` (integer, optional): The bytes an engine built with `stamps` keeps to follow its tree: each held file's path
+  and the questions its resolution asked, and the tables a refresh finds files in. Absent at 0.
+
+### GraphMemory
+
+- `name` (string, always): The family.
+- `bytes` (integer, optional): The bytes its graph allocated: its files, the names it interned and the tables that find
+  them. Absent at 0.
 
 ### LanguageFiles
 

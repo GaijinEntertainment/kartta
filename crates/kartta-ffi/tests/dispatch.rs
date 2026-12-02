@@ -616,6 +616,42 @@ fn a_build_answers_what_it_indexed_and_what_each_graph_holds() {
 }
 
 #[test]
+fn the_memory_counts_a_mapped_content_index_apart_and_leaves_out_what_is_0() {
+    let tree = tree();
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let kartta = open(tree.path());
+
+    let mapped = ok(
+        &kartta,
+        "build",
+        &json!({ "languages": ["go"], "content_index": { "storage": "mapped", "dir": scratch.path() } }),
+    )["memory"]
+        .clone();
+    let unindexed = ok(&kartta, "build", &json!({ "languages": ["go"] }))["memory"].clone();
+
+    assert!(
+        mapped["content_index_mapped"].as_u64() > Some(0),
+        "{mapped}"
+    );
+    assert!(
+        mapped["content_index"].as_u64() < mapped["content_index_mapped"].as_u64(),
+        "only the records that find the lists are allocated: {mapped}"
+    );
+    assert_eq!(unindexed.get("content_index"), None, "{unindexed}");
+    assert_eq!(unindexed.get("content_index_mapped"), None, "{unindexed}");
+    assert_eq!(
+        unindexed.get("follow"),
+        None,
+        "built without stamps: {unindexed}"
+    );
+    assert!(unindexed["file_index"].as_u64() > Some(0), "{unindexed}");
+    assert!(
+        unindexed["graphs"][0]["bytes"].as_u64() > Some(0),
+        "{unindexed}"
+    );
+}
+
+#[test]
 fn a_list_of_0_answers_the_counts_alone() {
     let tree = tree();
     fs::write(
