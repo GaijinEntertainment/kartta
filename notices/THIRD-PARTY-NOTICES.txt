@@ -71,7 +71,7 @@ notify-types 2.3.1                         MIT OR Apache-2.0  [kartta-ffi, kartt
 objc2-core-foundation 0.3.2                Zlib OR Apache-2.0 OR MIT  [kartta-ffi, kartta-node]
 objc2-core-services 0.3.2                  Zlib OR Apache-2.0 OR MIT  [kartta-ffi, kartta-node]
 object 0.39.1                              Apache-2.0 OR MIT  [kartta-ffi, kartta-node]
-pin-project-lite 0.2.18                    Apache-2.0 OR MIT  [kartta-node]
+pin-project-lite 0.2.19                    Apache-2.0 OR MIT  [kartta-node]
 portable-simd of the standard library      see its text  [kartta-ffi, kartta-node]
 rayon 1.12.0                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 rayon-core 1.13.0                          MIT OR Apache-2.0  [kartta-ffi, kartta-node]
@@ -683,7 +683,7 @@ limitations under the License.
 adler2 2.0.1 (LICENSE-MIT)
 fastrand 2.5.0 (LICENSE-MIT)
 itoa 1.0.19 (LICENSE-MIT)
-pin-project-lite 0.2.18 (LICENSE-MIT)
+pin-project-lite 0.2.19 (LICENSE-MIT)
 rustc-hash 2.1.3 (LICENSE-MIT)
 serde 1.0.229 (LICENSE-MIT)
 serde_core 1.0.229 (LICENSE-MIT)
@@ -3663,7 +3663,7 @@ gix-trace 0.3.2 (LICENSE-APACHE)
 gix-utils 0.5.3 (LICENSE-APACHE)
 gix-validate 0.13.2 (LICENSE-APACHE)
 miniz_oxide 0.9.1 (LICENSE-APACHE.md)
-pin-project-lite 0.2.18 (LICENSE-APACHE)
+pin-project-lite 0.2.19 (LICENSE-APACHE)
 simdutf8 0.1.5 (LICENSE-Apache)
 ================================================================================
 
