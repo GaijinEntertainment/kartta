@@ -339,6 +339,7 @@ lost, and what would reopen it.
 - [4.83 Give an outline's limit to a file's definitions before its labels](/design-docs/adr/4.83-mcp-outline-labels.md)
 - [4.84 Bound a find_implementations answer by the size of its records](/design-docs/adr/4.84-mcp-implementations-answer-size.md)
 - [4.86 Tell the user once a day when a newer kartta-mcp is released](/design-docs/adr/4.86-mcp-update-check.md)
+- [4.87 Bound a read_definitions answer by its size](/design-docs/adr/4.87-mcp-definitions-answer-size.md)
 
 ## crates/kartta-node
 
