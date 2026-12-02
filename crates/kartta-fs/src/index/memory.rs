@@ -49,6 +49,7 @@ impl Index {
             content_failure,
             content_cache,
             content_cache_ttl: _,
+            cache_stats: _,
             content,
             pool: _,
             worktrees,

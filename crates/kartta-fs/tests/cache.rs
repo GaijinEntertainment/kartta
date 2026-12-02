@@ -16,8 +16,8 @@ use std::time::{Duration, SystemTime};
 use common::tree;
 use kartta_cache::Store;
 use kartta_fs::{
-    BuildError, BuildOptions, BuildOutcome, Case, Content, ContentHash, ContentIndexStorage,
-    ContentVisitor, GrepOptions, Index, Namespace, Patterns,
+    BuildError, BuildOptions, BuildOutcome, CancelToken, Case, Content, ContentCacheStats,
+    ContentHash, ContentIndexStorage, ContentVisitor, GrepOptions, Index, Namespace, Patterns,
 };
 
 const DAY: Duration = Duration::from_hours(24);
@@ -333,4 +333,217 @@ fn a_build_without_a_cache_hands_the_visitor_no_entry() {
             cached: None,
         }]
     );
+}
+
+const fn cache_stats(index: &Index) -> ContentCacheStats {
+    index
+        .content_cache_stats()
+        .expect("the build named a cache")
+}
+
+#[test]
+fn a_cold_build_counts_its_misses_and_what_it_published_and_a_warm_one_its_hits() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let root = tree(&[("a.txt", "alpha\n"), ("b.txt", "beta\n")]);
+
+    let cold = cache_stats(&build(root.path(), &cached(cache.path())).index);
+    let warm = cache_stats(&build(root.path(), &cached(cache.path())).index);
+
+    let (cold, warm) = (cold.counts(), warm.counts());
+    assert_eq!(
+        (cold.hits, cold.misses, cold.published, cold.unpublished),
+        (0, 2, 2, 0)
+    );
+    assert_eq!((warm.hits, warm.misses, warm.published), (2, 0, 0));
+    assert!(warm.hit_bytes > 0 && cold.published_bytes == warm.hit_bytes);
+}
+
+#[test]
+fn a_build_that_named_no_cache_has_no_cache_stats() {
+    let root = tree(&[("a.txt", "alpha\n")]);
+    let mut options = BuildOptions::default();
+    options.content_index = Some(ContentIndexStorage::Memory);
+
+    assert_eq!(
+        build(root.path(), &options).index.content_cache_stats(),
+        None
+    );
+}
+
+#[test]
+fn a_build_that_reads_nothing_for_the_cache_it_named_has_no_cache_stats() {
+    let root = tree(&[("a.txt", "alpha\n")]);
+    let parent = tempfile::tempdir().expect("cache parent");
+    let cache = parent.path().join("cache");
+    let mut options = BuildOptions::default();
+    options.content_cache = Some(cache.clone());
+
+    assert_eq!(
+        build(root.path(), &options).index.content_cache_stats(),
+        None
+    );
+    assert!(!cache.exists(), "no walk opened the directory");
+}
+
+#[test]
+fn a_cache_that_cannot_be_opened_counts_each_walk_that_tried() {
+    let root = tree(&[("a.txt", "alpha\n")]);
+    let not_a_directory = tempfile::NamedTempFile::new().expect("temp file");
+    let mut options = cached(not_a_directory.path());
+    options.stamps = true;
+    let mut index = Index::build(root.path(), &options)
+        .expect("build the index")
+        .index;
+    let built = cache_stats(&index);
+
+    index.refresh(None, None).expect("refresh");
+
+    assert_eq!((built.unopened(), built.counts().misses), (1, 0));
+    assert_eq!(cache_stats(&index).unopened(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_refresh_whose_walk_fails_still_counts_the_open_it_tried() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tree(&[("a.txt", "alpha\n")]);
+    let not_a_directory = tempfile::NamedTempFile::new().expect("temp file");
+    let mut options = cached(not_a_directory.path());
+    options.stamps = true;
+    let mut index = Index::build(root.path(), &options)
+        .expect("build the index")
+        .index;
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o000)).expect("lock the root");
+
+    let refreshed = index.refresh(None, None);
+
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).expect("unlock the root");
+    // a user whom permissions do not bind, as root is, lists the root all the same
+    let Err(error) = refreshed else {
+        return;
+    };
+    assert!(matches!(error, BuildError::Walk(_)), "{error:?}");
+    assert_eq!(cache_stats(&index).unopened(), 2);
+}
+
+#[test]
+fn a_refresh_adds_what_its_store_counted_to_the_build_s_counts() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let root = tree(&[("a.txt", "alpha\n"), ("b.txt", "beta\n")]);
+    let mut options = cached(cache.path());
+    options.stamps = true;
+    let mut index = build(root.path(), &options).index;
+    fs::write(root.path().join("b.txt"), "gamma, longer\n").expect("rewrite");
+
+    index.refresh(None, None).expect("refresh");
+
+    let counts = cache_stats(&index).counts();
+    assert_eq!((counts.misses, counts.published), (3, 3));
+}
+
+struct Cancelling {
+    namespace: Namespace,
+    cancel: CancelToken,
+}
+
+impl ContentVisitor for Cancelling {
+    fn wants(&self, _path: &str) -> bool {
+        true
+    }
+
+    fn visit(&self, content: Content<'_>) {
+        if content.cached(&self.namespace).is_none() {
+            content.cache(&self.namespace, b"seen");
+        }
+        self.cancel.cancel();
+    }
+}
+
+fn cancelling() -> Cancelling {
+    Cancelling {
+        namespace: Namespace::new("cancelling", b"1"),
+        cancel: CancelToken::new(),
+    }
+}
+
+#[test]
+fn a_refresh_cancelled_in_its_walk_adds_its_lookups_and_counts_what_it_computed_as_unpublished() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let root = tree(&[("a.txt", "alpha\n"), ("b.txt", "beta\n")]);
+    let mut options = cached(cache.path());
+    options.stamps = true;
+    let mut index = build(root.path(), &options).index;
+    let built = cache_stats(&index).counts();
+    fs::write(root.path().join("b.txt"), "gamma, longer\n").expect("rewrite");
+    let visitor = cancelling();
+
+    let refreshed = index.refresh(Some(&visitor), Some(&visitor.cancel));
+
+    assert!(matches!(refreshed, Err(BuildError::Cancelled)));
+    let counted = cache_stats(&index).counts();
+    assert!(counted.misses > built.misses, "{counted:?}");
+    assert_eq!(counted.published, built.published);
+    assert!(counted.unpublished > built.unpublished, "{counted:?}");
+}
+
+#[test]
+fn a_refresh_of_named_paths_cancelled_in_its_walk_adds_its_lookups_and_what_it_computed() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let root = tree(&[("a.txt", "alpha\n"), ("b.txt", "beta\n")]);
+    let mut options = cached(cache.path());
+    options.stamps = true;
+    let mut index = build(root.path(), &options).index;
+    let built = cache_stats(&index).counts();
+    fs::write(root.path().join("b.txt"), "gamma, longer\n").expect("rewrite");
+    let visitor = cancelling();
+
+    let refreshed = index.refresh_paths(["b.txt"], Some(&visitor), Some(&visitor.cancel));
+
+    assert!(refreshed.is_err());
+    let counted = cache_stats(&index).counts();
+    assert!(counted.misses > built.misses, "{counted:?}");
+    assert!(
+        counted.published + counted.unpublished > built.published + built.unpublished,
+        "{counted:?}"
+    );
+}
+
+#[test]
+fn a_refresh_of_named_paths_adds_what_its_store_counted_to_the_build_s_counts() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let root = tree(&[("a.txt", "alpha\n"), ("b.txt", "beta\n")]);
+    let mut options = cached(cache.path());
+    options.stamps = true;
+    let mut index = build(root.path(), &options).index;
+    fs::write(root.path().join("b.txt"), "gamma, longer\n").expect("rewrite");
+
+    index.refresh_paths(["b.txt"], None, None).expect("refresh");
+
+    let counts = cache_stats(&index).counts();
+    assert_eq!((counts.misses, counts.published), (3, 3));
+}
+
+#[test]
+fn the_build_that_merges_the_store_counts_the_packs_it_merged() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let namespace = Namespace::new("elsewhere", b"1");
+    for at in 0..9 {
+        let writer = Store::open(cache.path()).expect("open").writer();
+        let content = format!("published elsewhere {at}");
+        writer
+            .insert(
+                &namespace,
+                &ContentHash::of(content.as_bytes()),
+                content.as_bytes(),
+            )
+            .expect("insert");
+        writer.publish().expect("publish");
+    }
+    let empty = tree(&[]);
+
+    let index = build(empty.path(), &cached(cache.path())).index;
+
+    let counts = cache_stats(&index).counts();
+    assert_eq!((counts.merged, counts.unremoved), (9, 0));
 }

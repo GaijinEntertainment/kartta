@@ -3,11 +3,51 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use kartta_cache::{ContentHash, DEFAULT_TTL, Merged, Namespace, PackWriter, Store};
+use kartta_cache::{ContentHash, Counts, DEFAULT_TTL, Merged, Namespace, PackWriter, Store};
 
 use crate::build::BuildError;
 use crate::trigram::{self, Trigrams};
 use crate::{into_inner, lock};
+
+/// What the content cache did for an index, as [`Index::content_cache_stats`](crate::Index::content_cache_stats)
+/// reports it: the build's and every refresh's since, added up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ContentCacheStats {
+    counts: Counts,
+    unopened: u64,
+}
+
+impl ContentCacheStats {
+    /// What the stores the build and each refresh since opened counted, added up: their lookups, the pack each
+    /// published and the merge each ended with, as [`Counts`] says.
+    #[must_use]
+    pub const fn counts(&self) -> Counts {
+        self.counts
+    }
+
+    /// How many of the build and the refreshes since tried to open the cache directory and could not, and so took
+    /// nothing from it and shared nothing through it. Each also reported [`BuildError::Cache`]. A walk with neither a
+    /// visitor nor a content index it could create tries no open.
+    #[must_use]
+    pub const fn unopened(&self) -> u64 {
+        self.unopened
+    }
+
+    pub(crate) fn of_unopened() -> Self {
+        Self {
+            unopened: 1,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn add(total: &mut Option<Self>, walk: Option<Self>) {
+        if let Some(walk) = walk {
+            let total = total.get_or_insert_default();
+            total.counts += walk.counts;
+            total.unopened += walk.unopened;
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct SharedCache {
@@ -64,7 +104,19 @@ impl SharedCache {
         self.insert(&self.trigrams, content, &encoded);
     }
 
-    pub(crate) fn publish(self) -> Option<BuildError> {
+    /// What the store counted for a walk that stopped before it published: the writer is dropped, so the entries it
+    /// held count as unpublished, and the store merges nothing.
+    pub(crate) fn abandon(self) -> ContentCacheStats {
+        let Self { store, writer, .. } = self;
+        drop(writer);
+
+        ContentCacheStats {
+            counts: store.counts(),
+            unopened: 0,
+        }
+    }
+
+    pub(crate) fn publish(self) -> (ContentCacheStats, Option<BuildError>) {
         let Self {
             store,
             writer,
@@ -73,16 +125,33 @@ impl SharedCache {
             ..
         } = self;
         let dir = store.dir().to_path_buf();
+        let failed = into_inner(failure);
+        let published = match failed {
+            Some(source) => {
+                drop(writer);
+                Err(source)
+            }
+            None => writer.publish(),
+        };
+        let mut counts = store.counts();
         drop(store);
-        if let Some(source) = into_inner(failure) {
-            return Some(cache_error(&dir, source));
-        }
-
-        writer
-            .publish()
-            .and_then(|_| Store::open(&dir)?.merge(ttl))
+        let merged = published.and_then(|_| {
+            let merging = Store::open(&dir)?;
+            let merged = merging.merge(ttl);
+            counts += merging.counts();
+            merged
+        });
+        let error = merged
             .map_or_else(Some, |merged| unremoved(&merged))
-            .map(|source| cache_error(&dir, source))
+            .map(|source| cache_error(&dir, source));
+
+        (
+            ContentCacheStats {
+                counts,
+                unopened: 0,
+            },
+            error,
+        )
     }
 }
 
