@@ -63,6 +63,17 @@ fn a_chain_of_calls_builds_through_the_walk() {
 }
 
 #[test]
+fn a_nesting_of_messages_builds_through_the_walk() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    let source = nested(("@", ("message a {", "", "}")), 100_000);
+    fs::write(tree.path().join("a.proto"), source).expect("the file is written");
+    let languages = kartta_languages::select(["proto"]).expect("the language is known");
+    let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
+        .expect("the tree builds");
+    assert!(outcome.engine.graph_of("a.proto").is_some());
+}
+
+#[test]
 fn javascript_binds_the_name_inside_a_pattern() {
     for nesting in [("[", "bound", "]"), ("{a:", "bound", "}")] {
         let statement = "function f() { const @ = y; bound.m(); }";
@@ -247,6 +258,39 @@ fn rust_reads_past_an_attribute_or_a_macro() {
             ),
         ],
     );
+}
+
+#[test]
+fn proto_reads_past_a_nesting_of_messages_or_groups() {
+    assert_read_past_on(
+        BOUNDED_STACK_BYTES,
+        "proto",
+        "message after {}",
+        &[
+            ("@", ("message a {", "", "}")),
+            ("message a { @ }", ("optional group A = 1 {", "", "}")),
+            ("message a { @ }", ("oneof o { group A = 1 {", "", "}}")),
+            (
+                "message a { @ }",
+                ("extend a { optional group A = 1 {", "", "}}"),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_proto_message_is_read_through_the_nesting_protoc_accepts() {
+    let fields_read = |depth, nestings| {
+        let source =
+            nested(("@", ("message a {", "int32 reached = 1;", "}")), depth).repeat(nestings);
+        let raw = extraction("proto", source, BOUNDED_STACK_BYTES);
+        raw.symbols
+            .iter()
+            .filter(|symbol| symbol.name == "reached")
+            .count()
+    };
+    assert_eq!(fields_read(31, 2), 2);
+    assert_eq!(fields_read(32, 1), 0);
 }
 
 #[test]
