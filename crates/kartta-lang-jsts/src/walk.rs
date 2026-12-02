@@ -283,11 +283,7 @@ impl<'s> Emitter<'s> {
             "enum_declaration" => {
                 self.type_declaration(node, SymbolKind::Enum, Vec::new());
             }
-            "lexical_declaration" | "variable_declaration" => self.decls.push(DeclScope {
-                end: node.end_byte(),
-                kind: declarator_kind(node),
-                exported: self.is_export_target(node),
-            }),
+            "lexical_declaration" | "variable_declaration" => self.open_declaration(node),
             "variable_declarator" => {
                 let local = self.declarator(node);
                 self.declare_declarator(node, local);
@@ -330,6 +326,14 @@ impl<'s> Emitter<'s> {
             kind if names_a_value(kind) => self.value_use(node, caller),
             _ => {}
         }
+    }
+
+    fn open_declaration(&mut self, declaration: Node<'_>) {
+        self.decls.push(DeclScope {
+            end: declaration.end_byte(),
+            kind: declarator_kind(declaration),
+            exported: self.is_export_target(declaration),
+        });
     }
 
     // constraint: a body runs once the module has run its top level, so it reads a value the module declares or
