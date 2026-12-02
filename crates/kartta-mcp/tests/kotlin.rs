@@ -486,3 +486,121 @@ fn a_call_binds_an_imported_extension_of_a_type_above_its_receiver_s_and_on_an_u
         ])]
     );
 }
+
+const COMPANIONS: &[(&str, &str)] = &[
+    (
+        "p/Channel.kt",
+        concat!(
+            "package p\n",
+            "\n",
+            "interface Channel {\n",
+            "    companion object Factory {\n",
+            "        const val BUFFERED: Int = -2\n",
+            "        fun make(): Int = 1\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "p/BufferedChannel.kt",
+        concat!(
+            "package p\n",
+            "\n",
+            "open class Base {\n",
+            "    companion object {\n",
+            "        const val LIMIT: Int = 8\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "class BufferedChannel : Base(), Channel {\n",
+            "    fun state(): Any = BUFFERED\n",
+            "    fun limit(): Int = LIMIT\n",
+            "    fun made(): Int = make()\n",
+            "}\n",
+            "\n",
+            "internal val BUFFERED = Any()\n",
+            "\n",
+            "fun make(): Int = 2\n",
+        ),
+    ),
+    (
+        "q/Reader.kt",
+        concat!(
+            "package q\n",
+            "\n",
+            "import p.Channel\n",
+            "\n",
+            "class Reader {\n",
+            "    fun capacity(): Int = Channel.BUFFERED\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn a_bare_name_in_a_class_reaches_its_superclass_s_companion_and_not_an_interface_s() {
+    let answers = answers(
+        COMPANIONS,
+        &[
+            ("find_references", json!({"name": "p.BUFFERED"})),
+            (
+                "find_references",
+                json!({"name": "p.Channel.Factory.BUFFERED"}),
+            ),
+            ("find_references", json!({"name": "p.Base.LIMIT"})),
+            ("find_callers", json!({"name": "p.make"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<references of="p.BUFFERED" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="BUFFERED" qn="p.BUFFERED" loc="p/BufferedChannel.kt:15" "#,
+                    r#"kind="variable" total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="p/BufferedChannel.kt" total="1">"#,
+                r#"<ref name="state" qn="p.BufferedChannel.state" lines="10" role="consumer" site="read" at="10"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="p.Channel.Factory.BUFFERED" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="BUFFERED" qn="p.Channel.Factory.BUFFERED" loc="p/Channel.kt:5" "#,
+                    r#"kind="field" total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="q/Reader.kt" total="1">"#,
+                r#"<ref name="capacity" qn="q.Reader.capacity" lines="6" role="consumer" site="read" at="6"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="p.Base.LIMIT" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="LIMIT" qn="p.Base.LIMIT" loc="p/BufferedChannel.kt:5" kind="field" "#,
+                    r#"total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="p/BufferedChannel.kt" total="1">"#,
+                r#"<ref name="limit" qn="p.BufferedChannel.limit" lines="11" role="consumer" site="read" at="11"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<callers of="p.make" total="1">"#,
+                r#"<match lang="jvm" of="make" qn="p.make" loc="p/BufferedChannel.kt:17" total="1" consumers="1">"#,
+                concat!(
+                    r#"<ref name="made" qn="p.BufferedChannel.made" loc="p/BufferedChannel.kt:12" role="consumer" "#,
+                    r#"hops="1" at="12"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+        ]
+    );
+}
