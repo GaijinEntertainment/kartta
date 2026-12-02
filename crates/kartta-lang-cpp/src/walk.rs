@@ -34,8 +34,8 @@ const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT", "Code generate
     .with_lines(&["//"])
     .with_block("/*", "*/");
 
-pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
-    let mut replayer = Replayer::new(source);
+pub(crate) fn raw_walk(tree: &Tree, source: &[u8], objc_copy: bool) -> RawExtraction {
+    let mut replayer = Replayer::new(source, objc_copy);
 
     preorder(tree.root_node(), |node| {
         if node.is_named() {
@@ -98,11 +98,12 @@ struct Replayer<'s, 't> {
     used_namespaces: Vec<(Option<usize>, String)>,
     written_scopes: HashMap<usize, WrittenScope>,
     generated: bool,
+    objc_copy: bool,
     raw: RawExtraction,
 }
 
 impl<'s, 't> Replayer<'s, 't> {
-    fn new(source: &'s [u8]) -> Self {
+    fn new(source: &'s [u8], objc_copy: bool) -> Self {
         Self {
             source,
             ancestors: Vec::new(),
@@ -119,6 +120,7 @@ impl<'s, 't> Replayer<'s, 't> {
             used_namespaces: Vec::new(),
             written_scopes: HashMap::new(),
             generated: BANNER.opens(source),
+            objc_copy,
             raw: RawExtraction::default(),
         }
     }

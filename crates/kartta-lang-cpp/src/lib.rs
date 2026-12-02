@@ -333,7 +333,7 @@ impl Language for Cpp {
         if objc::declares_a_class(source) {
             objc::extract(source)
         } else {
-            extract(source)
+            extract(source, false)
         }
     }
 
@@ -397,7 +397,8 @@ fn grammar() -> tree_sitter::Language {
     tree_sitter_cpp::LANGUAGE.into()
 }
 
-fn extract(source: &[u8]) -> RawExtraction {
+/// The extraction of C or C++ `source`, or of the C++ copy of an Objective-C file where `objc_copy` is true.
+fn extract(source: &[u8], objc_copy: bool) -> RawExtraction {
     let grammar = grammar();
     let repaired = repair::for_parse(source);
     let parsed = repaired.as_deref().unwrap_or(source);
@@ -406,12 +407,14 @@ fn extract(source: &[u8]) -> RawExtraction {
     };
 
     let Some(second) = repair::after_recovery(&tree, parsed) else {
-        return walk::raw_walk(&tree, source);
+        return walk::raw_walk(&tree, source, objc_copy);
     };
     drop(tree);
     parse(&grammar, &second)
         .or_else(|| parse(&grammar, parsed))
-        .map_or_else(RawExtraction::default, |tree| walk::raw_walk(&tree, source))
+        .map_or_else(RawExtraction::default, |tree| {
+            walk::raw_walk(&tree, source, objc_copy)
+        })
 }
 
 #[cfg(test)]

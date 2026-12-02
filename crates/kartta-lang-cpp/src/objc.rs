@@ -37,7 +37,7 @@ pub(crate) fn extract(source: &[u8]) -> RawExtraction {
     copy.copy_to(source.len());
     drop(tree);
 
-    let mut raw = crate::extract(&copy.out);
+    let mut raw = crate::extract(&copy.out, true);
     copy.restore(&mut raw);
     raw
 }
@@ -173,9 +173,6 @@ impl<'s> Copy<'s> {
             "array_literal" | "dictionary_literal" => self.collection(node),
             "selector_expression" | "encode_expression" | "available_expression" => {
                 self.replace(node, "0");
-            }
-            "field_expression" if self.within.is_some() && is_self_property(node, self.source) => {
-                self.own_property(node);
             }
             "identifier" if self.within.is_some() && &self.source[node.byte_range()] == b"self" => {
                 self.replace(node, "this");
@@ -459,13 +456,6 @@ impl<'s> Copy<'s> {
         }
     }
 
-    /// `self.title` in a method, a property of the method's class, written as the member it reads.
-    fn own_property(&mut self, node: Node<'_>) {
-        if let Some(field) = node.child_by_field_name("field") {
-            self.replace_range(node.start_byte(), field.start_byte(), "this->");
-        }
-    }
-
     /// A property, a field of its class followed by the accessors it declares: its attributes are dropped, and in a
     /// category or an extension, which declares no field of its own, only the accessors are written, out of line.
     fn property(&mut self, node: Node<'_>) {
@@ -652,7 +642,7 @@ impl<'s> Copy<'s> {
         if !self.sent.is_empty() {
             for call in &mut raw.calls {
                 let name = call.callee.rsplit("::").next().unwrap_or_default();
-                call.sends_a_message = (self.selectors.get(name))
+                call.sends_a_message |= (self.selectors.get(name))
                     .and_then(|selector| self.sent.get(selector))
                     .is_some_and(|sent| sent == name);
             }
@@ -772,14 +762,6 @@ fn is_typeof_self(node: Node<'_>, source: &[u8]) -> bool {
         && named.next().is_none()
 }
 
-/// Whether `node` reads a property through `self`, `self.title`.
-fn is_self_property(node: Node<'_>, source: &[u8]) -> bool {
-    let argument = node.child_by_field_name("argument");
-    argument.is_some_and(|argument| {
-        argument.kind() == "identifier" && &source[argument.byte_range()] == b"self"
-    }) && child_nodes(node).any(|child| child.kind() == ".")
-}
-
 /// What a property's attributes say of its accessors: the getter and the setter they name, whether it has no setter,
 /// and whether it is the class's own.
 #[derive(Default)]
@@ -822,7 +804,7 @@ fn declared_name(declarator: Node<'_>) -> Option<Node<'_>> {
 
 /// The selector of the setter a property of `name` declares where it names none: `set`, then `name` with its first
 /// letter in upper case, then the colon of its one argument.
-fn setter_of(name: &str) -> String {
+pub(crate) fn setter_of(name: &str) -> String {
     let mut letters = name.chars();
     let first = letters.next().map(|first| first.to_ascii_uppercase());
     format!(
@@ -1376,6 +1358,96 @@ mod tests {
     }
 
     #[test]
+    fn a_dot_on_this_or_on_a_pointer_calls_an_accessor_in_an_objective_c_copy_alone() {
+        const SOURCE: &[u8] = b"struct Shade { float f(); };
+struct Light {
+  float r;
+  Shade s;
+  float level() { return this.r + this.s.f(); }
+};
+float shade(Light *light) { return light.r; }
+";
+        let calls = |raw: RawExtraction| -> Vec<(String, Option<String>)> {
+            (raw.calls.into_iter())
+                .map(|call| (call.callee, call.receiver))
+                .collect()
+        };
+        let call = |callee: &str, receiver: &str| (callee.to_owned(), Some(receiver.to_owned()));
+
+        assert_eq!(calls(crate::extract(SOURCE, false)), [call("f", "")]);
+        assert_eq!(
+            calls(crate::extract(SOURCE, true)),
+            [
+                call("r", "Light"),
+                call("f", ".s"),
+                call("s", "Light"),
+                call("r", "Light")
+            ]
+        );
+    }
+
+    #[test]
+    fn dot_syntax_on_self_or_on_a_pointer_sends_the_getter_to_read_and_the_setter_to_write() {
+        let raw = extract(
+            b"@implementation Widget
+- (void)draw {
+  self.title = self.name;
+  self.count += 1;
+  Widget *other = nil;
+  int n = other.count;
+  other.title = 0;
+  CGRect frame;
+  frame.size = other.frame.size;
+  dispatch_async(queue, ^{ self.done = YES; });
+  [other draw];
+  [self.layer display];
+}
+@end
+",
+        );
+
+        assert_eq!(
+            calls(&raw),
+            [
+                ("Widget::draw -> setTitle:".to_owned(), Some("Widget"), 3),
+                ("Widget::draw -> name".to_owned(), Some("Widget"), 3),
+                ("Widget::draw -> count".to_owned(), Some("Widget"), 4),
+                ("Widget::draw -> setCount:".to_owned(), Some("Widget"), 4),
+                ("Widget::draw -> count".to_owned(), Some("Widget"), 6),
+                ("Widget::draw -> setTitle:".to_owned(), Some("Widget"), 7),
+                ("Widget::draw -> frame".to_owned(), Some("Widget"), 9),
+                ("Widget::draw -> dispatch_async".to_owned(), None, 10),
+                ("Widget::draw -> setDone:".to_owned(), Some("Widget"), 10),
+                ("Widget::draw -> draw".to_owned(), Some("Widget"), 11),
+                ("Widget::draw -> display".to_owned(), Some("->layer"), 12),
+                ("Widget::draw -> layer".to_owned(), Some("Widget"), 12),
+            ]
+        );
+        let marked: Vec<bool> = raw.calls.iter().map(|call| call.sends_a_message).collect();
+        assert_eq!(
+            marked,
+            [
+                true, true, true, true, true, true, true, false, true, true, true, true
+            ]
+        );
+        let reads: Vec<(&str, u32)> = (raw.uses.iter())
+            .filter(|used| matches!(used.name.as_str(), "title" | "count" | "size"))
+            .map(|used| (used.name.as_str(), used.line))
+            .collect();
+        assert_eq!(
+            reads,
+            [
+                ("title", 3),
+                ("count", 4),
+                ("count", 6),
+                ("title", 7),
+                ("size", 9),
+                ("size", 9)
+            ]
+        );
+    }
+
+    #[test]
     fn a_selector_spelled_as_a_keyword_of_cpp_keeps_its_name() {
         let raw = extract(b"@interface Box : NSObject\n+ (id)new;\n- (id)class;\n- (void)delete:(id)item;\n@end\n");
 
@@ -1505,6 +1577,7 @@ void draw(Widget *widget) {
                     11
                 ),
                 ("Widget::drawIn: -> drawIn:".to_owned(), Some("Widget"), 14),
+                ("Widget::drawIn: -> title".to_owned(), Some("Widget"), 14),
                 ("Widget::drawIn: -> dispatch_async".to_owned(), None, 15),
                 ("Widget::drawIn: -> finish".to_owned(), Some("Widget"), 15),
                 ("Widget::drawIn: -> count".to_owned(), None, 16),
@@ -1531,6 +1604,7 @@ void draw(Widget *widget) {
                 ("Widget::make", false),
                 ("Widget::initWithFrame:style:", false),
                 ("drawIn:", true),
+                ("title", true),
                 ("dispatch_async", false),
                 ("finish", false),
                 ("count", false),
