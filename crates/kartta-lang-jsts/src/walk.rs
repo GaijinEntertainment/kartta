@@ -14,8 +14,8 @@ use kartta_lang::{
 use tree_sitter::{Node, Tree};
 
 use self::context::{parameter_name, parameters_of, untyped_name};
-pub(crate) use self::exports::DEFAULT_IMPORT_FORM;
 use self::exports::binds_a_require;
+pub(crate) use self::exports::{DEFAULT_IMPORT_FORM, MODULE_FORM, mark_module};
 use self::locals::Locals;
 use self::uses::{constructed_type, names_a_value};
 use crate::syntax::{

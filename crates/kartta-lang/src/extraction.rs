@@ -178,6 +178,10 @@ pub struct Extraction {
     /// What keeps the file from some builds, in the form the language's [`BuiltApart`](crate::BuiltApart) reads; `None`
     /// where nothing does.
     pub build_constraint: Option<String>,
+    /// Whether code in another file reaches the file's top-level definitions only through what the file exports, as an
+    /// ECMAScript module holds the rest in an environment of its own; `false` where files share their top-level names,
+    /// as scripts share the global one, and for a language that marks no exports.
+    pub exports_only: bool,
 }
 
 impl Extraction {

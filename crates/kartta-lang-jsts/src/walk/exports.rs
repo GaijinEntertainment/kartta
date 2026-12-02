@@ -1,5 +1,5 @@
 use kartta_lang::tree::{signature_from, text};
-use kartta_lang::{RawDirective, RawReExport, SymbolKind};
+use kartta_lang::{RawDirective, RawExtraction, RawReExport, SymbolKind};
 use tree_sitter::Node;
 
 use super::{Binding, Emitter, Scope};
@@ -8,6 +8,15 @@ use crate::syntax::{child_nodes, named_child_nodes, parents, start_line, unquote
 const IMPORT_FORM: u32 = 0;
 /// An import whose clause binds a default name: `names` holds the names [`IMPORT_FORM`] would, then that name.
 pub(crate) const DEFAULT_IMPORT_FORM: u32 = 1;
+/// A fact of the whole file, with an empty specifier: it is a module, whose top-level definitions another file reaches
+/// only through what it exports.
+pub(crate) const MODULE_FORM: u32 = 2;
+
+/// Records that `raw` is the extraction of a module.
+pub(crate) fn mark_module(raw: &mut RawExtraction) {
+    raw.directives
+        .push(RawDirective::new(MODULE_FORM, String::new(), 1));
+}
 
 impl Emitter<'_> {
     pub(super) fn import_statement(&mut self, node: Node<'_>) {
