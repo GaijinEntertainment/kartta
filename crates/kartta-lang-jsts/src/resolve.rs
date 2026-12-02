@@ -9,7 +9,7 @@ use kartta_lang::{
 use crate::config::is_vendored;
 use crate::generated::name_marks_generated;
 use crate::modules::{Configs, Modules};
-use crate::walk::DEFAULT_IMPORT_FORM;
+use crate::walk::{DEFAULT_IMPORT_FORM, MODULE_FORM};
 
 #[derive(PartialEq)]
 pub(crate) struct JstsResolver {
@@ -43,7 +43,12 @@ impl Resolver for JstsResolver {
 
         // constraint: the walk records re-exports in the order of their statements' directives
         let mut re_exports = extraction.re_exports.iter_mut().peekable();
+        let mut module = false;
         for directive in directives {
+            if directive.form == MODULE_FORM {
+                module = true;
+                continue;
+            }
             let target = modules.resolve(&directive.spec, path);
             while let Some(re_export) =
                 re_exports.next_if(|re_export| re_export.source_path == directive.spec)
@@ -72,6 +77,11 @@ impl Resolver for JstsResolver {
             }
         }
 
+        // constraint: a bundler wraps a generated script's code in a function, as UMD and webpack do, so what the walk
+        // reads at its top level is that function's, and the script hands out only what it assigns
+        let generated =
+            (extraction.symbols.first()).is_some_and(|symbol| symbol.flags.is_generated());
+        extraction.exports_only = (module || generated) && !is_declaration_file(path);
         extraction
     }
 
@@ -96,6 +106,19 @@ fn bind_outside(bindings: &mut Vec<ImportBinding>, spec: &str, names: Vec<String
             .into_iter()
             .map(|name| ImportBinding::new(Some(name), None, last_segment.to_owned())),
     );
+}
+
+// constraint: TypeScript names a declaration file by its `.d.` extension (`parser.ts` getDeclarationFileExtension), and
+// exports every declaration of one that holds no export list or assignment (`binder.ts` setExportContextFlag)
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "TypeScript reads a declaration file's extension case-sensitively"
+)]
+fn is_declaration_file(path: &str) -> bool {
+    let name = base(path);
+    (name.ends_with(".ts") && name.contains(".d."))
+        || name.ends_with(".d.mts")
+        || name.ends_with(".d.cts")
 }
 
 fn is_test_file(path: &str) -> bool {

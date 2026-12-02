@@ -369,6 +369,32 @@ fn a_declare_global_block_exports_what_it_declares() {
 }
 
 #[test]
+fn a_module_a_component_or_a_bundle_keeps_what_it_does_not_export_and_a_script_does_not() {
+    let module = |path: &str, source: &str| extracted(path, source).exports_only;
+
+    assert!(module(
+        "src/a.ts",
+        "import { b } from './b';\nfunction f() {}\n"
+    ));
+    assert!(module("src/a.js", "function f() {}\nexport {};\n"));
+    assert!(module(
+        "src/c.vue",
+        "<script setup>\nconst f = () => 1\n</script>\n"
+    ));
+    assert!(!module(
+        "src/a.js",
+        "function f() {}\nmodule.exports = { f };\n"
+    ));
+    assert!(!module(
+        "src/a.d.ts",
+        "export function f(): void;\ndeclare function g(): void;\n"
+    ));
+    assert!(!module("src/a.d.mts", "export function f(): void;\n"));
+    assert!(module("src/lib/bundle.min.js", "function f() {}\n"));
+    assert!(!module("src/lib/bundle.js", "function f() {}\n"));
+}
+
+#[test]
 fn a_private_method_is_not_visible_outside_its_module() {
     let source =
         "export class Store {\n    private load() {}\n    #reset() {}\n    refresh() {}\n}\n";

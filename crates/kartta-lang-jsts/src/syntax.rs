@@ -159,9 +159,14 @@ pub(crate) fn is_strict(program: Node<'_>, source: &[u8]) -> bool {
         let literal = &source[directive.byte_range()];
         literal.get(1..literal.len().saturating_sub(1)) == Some(b"use strict".as_slice())
     });
-    use_strict
-        || named_child_nodes(program)
-            .any(|statement| matches!(statement.kind(), "import_statement" | "export_statement"))
+    use_strict || is_module(program)
+}
+
+// constraint: ECMAScript parses an import or an export only as a module's item, and TypeScript takes a file that holds
+// one at its top level for a module (`parser.ts` isFileProbablyExternalModule)
+pub(crate) fn is_module(program: Node<'_>) -> bool {
+    named_child_nodes(program)
+        .any(|statement| matches!(statement.kind(), "import_statement" | "export_statement"))
 }
 
 pub(crate) fn declarator_kind(declaration: Node<'_>) -> SymbolKind {

@@ -64,6 +64,10 @@ impl Sfc {
             return RawExtraction::default();
         };
         let mut raw = walk::walk(&tree, source, generated);
+        // constraint: `@vue/compiler-sfc` parses a component's script as a module (`script/context.ts:112`) and
+        // compiles its `<script setup>` block into the body of the `setup()` its default export holds
+        // (`compileScript.ts:1014-1016`, `:1055-1082`), so no other file names what the script does not export
+        walk::mark_module(&mut raw);
         if let Some(template) = template {
             let names = walk::top_level_names(tree.root_node(), source);
             if !names.is_empty() {

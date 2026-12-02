@@ -6,6 +6,7 @@ use kartta_lang::tree::parse;
 use tree_sitter::Language;
 
 use crate::generated::is_generated_source;
+use crate::syntax::is_module;
 use crate::walk;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +41,11 @@ impl Flavor {
 
     pub(crate) fn extract(self, source: &[u8]) -> RawExtraction {
         parse(&self.grammar(), source).map_or_else(RawExtraction::default, |tree| {
-            walk::walk(&tree, source, is_generated_source(source))
+            let mut raw = walk::walk(&tree, source, is_generated_source(source));
+            if is_module(tree.root_node()) {
+                walk::mark_module(&mut raw);
+            }
+            raw
         })
     }
 
