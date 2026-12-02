@@ -1115,9 +1115,10 @@ A candidate is a regular file the filter selected and the exclusion kept. Each l
 - `binary` (integer, always): The candidates skipped as binary, by extension or by a NUL in the first 64 KiB.
 - `oversized` (integer, always): The candidates larger than `max_file_bytes`.
 - `ruled_out` (integer, always): The candidates the content index ruled out unread. 0 does not show that an index
-  narrowed the search: with none to ask, or none it could read, the search reads every candidate and answers 0.
+  narrowed the search: `narrowing` says whether one did.
 - `unsearched` (integer, always): The candidates this answer does not cover, because a match past the limit proved the
   cut or a cancel landed first.
+- `narrowing` ([`Narrowing`](#narrowing), always): Whether the content index narrowed the search, or why it did not.
 - `failures` (array of [`GrepFailureView`](#grepfailureview), always): The candidates that could not be read.
 - `stopped_build` ([`StoppedView`](#stoppedview), optional): The answer reads a stopped build's index, whose candidates
   are the files it holds. Absent after a build that finished.
@@ -1184,6 +1185,18 @@ Each value is the engine's label. From `cancelled` on, a failure stops the call,
 - `not_admitted`: Definitions of the name exist, and the call can bind none of them.
 - `past_bound`: The graph stopped reading the receiver at a bound, so nothing is known of what the call reaches.
 - `ambiguous`: Several definitions of the name may be meant, and neither scope nor nearness picks one.
+
+### Narrowing
+
+Each value is the engine's label, decided once per search. Every value but `narrowed` reads every candidate it cannot
+settle unopened, and answers `ruled_out` 0.
+
+- `narrowed`: The content index ruled out each candidate missing a trigram every match must contain, none at all
+  where every candidate holds them.
+- `no_index`: The build was not asked for a content index, or stopped before it finished one.
+- `index_not_kept`: The build was asked for a content index and could not keep it, as `content_index_failure` says.
+- `no_trigram`: The patterns require no trigram, as `\w+` does, so the index holds nothing to rule a file out by.
+- `index_unreadable`: A read of the content index failed where it is kept, as a scratch file's read can.
 
 ### Nearness
 

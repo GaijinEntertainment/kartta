@@ -51,6 +51,7 @@ import fuzzy from '../../../crates/kartta-ffi/tests/golden/fuzzy.json' with {typ
 import globInvalidGlob from '../../../crates/kartta-ffi/tests/golden/glob-invalid_glob.json' with {type: 'json'};
 import glob from '../../../crates/kartta-ffi/tests/golden/glob.json' with {type: 'json'};
 import grepCut from '../../../crates/kartta-ffi/tests/golden/grep-cut.json' with {type: 'json'};
+import grepNoTrigram from '../../../crates/kartta-ffi/tests/golden/grep-no_trigram.json' with {type: 'json'};
 import grepInvalidPattern from '../../../crates/kartta-ffi/tests/golden/grep-invalid_pattern.json' with {type: 'json'};
 import grep from '../../../crates/kartta-ffi/tests/golden/grep.json' with {type: 'json'};
 import implementationsCandidateLimit from '../../../crates/kartta-ffi/tests/golden/implementations-candidate_limit.json' with {type: 'json'};
@@ -149,6 +150,7 @@ const laterGoldens = {
 	'dependents-missing': dependentsMissing,
 	'fuzzy-globs': fuzzyGlobs,
 	'grep-cut': grepCut,
+	'grep-no_trigram': grepNoTrigram,
 	'implementations-candidate_limit': implementationsCandidateLimit,
 	'implementations-candidates': implementationsCandidates,
 	'implementations-method_set': implementationsMethodSet,

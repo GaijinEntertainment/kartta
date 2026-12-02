@@ -420,6 +420,7 @@ fn engine_value_sets() -> Vec<BTreeSet<String>> {
     for file in [
         "../kartta-fs/src/build.rs",
         "../kartta-fs/src/list.rs",
+        "../kartta-fs/src/matches.rs",
         "../kartta-graph/src/analyze.rs",
         "../kartta-graph/src/graph.rs",
         "../kartta-graph/src/resolution.rs",

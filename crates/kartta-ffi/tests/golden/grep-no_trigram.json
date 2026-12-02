@@ -1,0 +1,45 @@
+{
+  "answer": {
+    "ok": {
+      "binary": 0,
+      "cancelled": false,
+      "candidates": 1,
+      "excluded": 0,
+      "failures": [],
+      "files": [
+        {
+          "lines": [
+            {
+              "kind": "match",
+              "number": 1,
+              "text": "The fixture tree the wire goldens ask about."
+            },
+            {
+              "kind": "match",
+              "number": 2,
+              "text": "A helper in go/run.go calls nothing."
+            }
+          ],
+          "path": "notes.txt"
+        }
+      ],
+      "lines": 2,
+      "narrowing": "no_trigram",
+      "oversized": 0,
+      "ruled_out": 0,
+      "searched": 1,
+      "symlinks": 0,
+      "truncated": false,
+      "unsearched": 0
+    }
+  },
+  "method": "grep",
+  "params": {
+    "globs": [
+      "notes.txt"
+    ],
+    "patterns": [
+      "\\w+"
+    ]
+  }
+}

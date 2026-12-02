@@ -1274,6 +1274,11 @@ export type Grep = {
 	/** The candidates the content index ruled out unread. */
 	ruled_out: number;
 	unsearched: number;
+	/**
+	 * Whether the content index narrowed the search, or why it did not: `narrowed`, `no_index`, `index_not_kept`,
+	 * `no_trigram` or `index_unreadable`. Every value but `narrowed` rules no candidate out, so `ruled_out` is 0.
+	 */
+	narrowing: string;
 	failures: Array<{path: string; message: string}>;
 	/** Present when the answer reads a stopped build's index. */
 	stopped_build?: StoppedBuild;

@@ -274,6 +274,7 @@ pub(crate) struct GrepView<'a> {
     oversized: usize,
     ruled_out: usize,
     unsearched: usize,
+    narrowing: &'static str,
     failures: Vec<GrepFailureView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stopped_build: Option<StoppedView>,
@@ -384,6 +385,7 @@ impl<'a> GrepView<'a> {
             oversized: matches.oversized(),
             ruled_out: matches.ruled_out(),
             unsearched: matches.unsearched(),
+            narrowing: matches.narrowing().label(),
             failures: matches
                 .failures()
                 .iter()
