@@ -149,6 +149,173 @@ fn an_hlsl_block_calls_what_a_glsl_file_it_includes_defines() {
     assert_eq!(includers, ["c.dshl"]);
 }
 
+const OVERLOADS: &str = "float mod(float x, float y) { return x - y * floor(x / y); }\n\
+                         float2 mod(float2 x, float2 y) { return x - y * floor(x / y); }\n";
+
+const OVERLOADED: &str = "shader s\n{\n  \
+                            hlsl(ps) {\n    \
+                              #include \"port.hlsl\"\n    \
+                              #include \"a.glsl\"\n    \
+                              #include \"b.hlsl\"\n    \
+                              float4 main_ps() : SV_Target\n    \
+                              { return float4(wave(1.0), ripple(1.0), mod(1.0, 2.0), 1); }\n  \
+                            }\n}\n";
+
+#[test]
+fn a_call_in_a_file_a_block_includes_binds_the_first_overload_another_include_defines() {
+    let (_tree, engine) = build(&[
+        ("port.hlsl", OVERLOADS),
+        ("a.glsl", "float wave(float x) { return mod(x, 2.0); }\n"),
+        ("b.hlsl", "float ripple(float x) { return mod(x, 3.0); }\n"),
+        ("c.dshl", OVERLOADED),
+    ]);
+    let graph = graph(&engine, "c.dshl");
+    let mut callers = callers(graph, "mod");
+    callers.sort_unstable();
+
+    assert_eq!(
+        callers,
+        [
+            ("main_ps", confidence::INCLUDE),
+            ("ripple", confidence::UNIQUE),
+            ("wave", confidence::UNIQUE),
+        ]
+    );
+    for caller in ["wave", "ripple"] {
+        let bound: Vec<(&str, u32)> = (graph.callees(caller, Limits::new(1)))
+            .expect("the name is defined")
+            .reached
+            .iter()
+            .map(|reached| (reached.symbol.file, reached.symbol.line))
+            .collect();
+        assert_eq!(bound, [("port.hlsl", 1)]);
+    }
+}
+
+#[test]
+fn a_call_in_a_file_a_block_includes_binds_nothing_where_two_other_includes_define_it() {
+    let (_tree, engine) = build(&[
+        ("port.hlsl", OVERLOADS),
+        ("more.hlsl", OVERLOADS),
+        ("a.glsl", "float wave(float x) { return mod(x, 2.0); }\n"),
+        (
+            "c.dshl",
+            "shader c\n{\n  hlsl(ps) {\n    #include \"port.hlsl\"\n    #include \"more.hlsl\"\n    \
+             #include \"a.glsl\"\n  }\n}\n",
+        ),
+        (
+            "d.dshl",
+            "shader d\n{\n  hlsl(ps) {\n    #include \"port.hlsl\"\n    #include \"a.glsl\"\n  }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(callers(graph(&engine, "c.dshl"), "mod"), []);
+}
+
+#[test]
+fn a_call_in_a_file_a_block_includes_binds_what_the_block_s_includes_reach_in_turn() {
+    let (_tree, engine) = build(&[
+        ("port.hlsl", OVERLOADS),
+        ("common.hlsl", "#include \"port.hlsl\"\n"),
+        ("a.glsl", "float wave(float x) { return mod(x, 2.0); }\n"),
+        (
+            "c.dshl",
+            "shader s\n{\n  hlsl(ps) {\n    #include \"common.hlsl\"\n    #include \"a.glsl\"\n  }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        callers(graph(&engine, "c.dshl"), "mod"),
+        [("wave", confidence::UNIQUE)]
+    );
+}
+
+#[test]
+fn a_call_in_a_file_blocks_include_binds_what_every_block_offering_the_name_defines() {
+    let (_tree, engine) = build(&[
+        ("port.hlsl", OVERLOADS),
+        ("a.glsl", "float wave(float x) { return mod(x, 2.0); }\n"),
+        (
+            "c.dshl",
+            "shader c\n{\n  hlsl(ps) {\n    #include \"port.hlsl\"\n    #include \"a.glsl\"\n  }\n}\n",
+        ),
+        (
+            "d.dshl",
+            "shader d\n{\n  hlsl(ps) {\n    #include \"port.hlsl\"\n    #include \"a.glsl\"\n  }\n}\n",
+        ),
+        (
+            "e.dshl",
+            "shader e\n{\n  hlsl(ps) {\n    #include \"a.glsl\"\n  }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        callers(graph(&engine, "c.dshl"), "mod"),
+        [("wave", confidence::UNIQUE)]
+    );
+}
+
+#[test]
+fn a_call_in_a_file_two_blocks_include_binds_nothing_where_their_includes_define_it_apart() {
+    let (_tree, engine) = build(&[
+        ("port.hlsl", OVERLOADS),
+        ("more.hlsl", OVERLOADS),
+        ("a.glsl", "float wave(float x) { return mod(x, 2.0); }\n"),
+        (
+            "c.dshl",
+            "shader c\n{\n  hlsl(ps) {\n    #include \"port.hlsl\"\n    #include \"a.glsl\"\n  }\n}\n",
+        ),
+        (
+            "d.dshl",
+            "shader d\n{\n  hlsl(ps) {\n    #include \"more.hlsl\"\n    #include \"a.glsl\"\n  }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(callers(graph(&engine, "c.dshl"), "mod"), []);
+}
+
+#[test]
+fn a_method_call_in_a_file_a_block_includes_binds_no_member_another_include_defines() {
+    let (_tree, engine) = build(&[
+        (
+            "surface.hlsl",
+            "struct Surface { float load(float x) { return x; } };\n",
+        ),
+        (
+            "other.hlsl",
+            "struct Other { float load(float x) { return -x; } };\n",
+        ),
+        (
+            "a.hlsl",
+            "float wave(float x) { Shade shade; return shade.load(x); }\n",
+        ),
+        (
+            "c.dshl",
+            "shader c\n{\n  hlsl(ps) {\n    #include \"surface.hlsl\"\n    #include \"a.hlsl\"\n  }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(callers(graph(&engine, "c.dshl"), "Surface::load"), []);
+}
+
+#[test]
+fn a_c_header_s_call_binds_no_overload_another_include_of_its_includer_defines() {
+    let (_tree, engine) = build(&[
+        ("lib/port.h", OVERLOADS),
+        ("src/a.h", "float wave(float x) { return mod(x, 2.0f); }\n"),
+        (
+            "src/main.cpp",
+            "#include \"../lib/port.h\"\n#include \"a.h\"\nint main() { return 0; }\n",
+        ),
+    ]);
+    let (family, graph) = engine
+        .graph_of("src/a.h")
+        .expect("a language claims the file");
+    assert_eq!(family, "cpp");
+
+    assert_eq!(callers(graph, "mod"), []);
+}
+
 const GLOBALS: &str = "float4 tint = (1, 1, 1, 1);\n";
 
 const SHADER: &str = "include \"globals.dshl\"\n\
