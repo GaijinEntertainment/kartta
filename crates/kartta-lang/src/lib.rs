@@ -86,10 +86,10 @@ pub use crate::extraction::{
 };
 pub use crate::language::{
     BareReceivers, BuiltApart, CallsApart, CallsOnValues, Conventions, DataUses, DeclaredTypes,
-    Exports, Implements, IncludeReach, IncludedRuntimeMembers, InheritedMembers, Language,
-    LocalFunctions, MemberCalls, NamedMemberCalls, NamespaceCalls, OwnMembers, ParentSpelling,
-    ReceiverMembers, Receivers, Recursion, Repository, Resolver, SameMethod, Twins, TypeArguments,
-    TypeUses, UnlistedReceivers, UntypedMembers, UntypedOwners, ValueUses,
+    Exports, ExtensionCallers, Implements, IncludeReach, IncludedRuntimeMembers, InheritedMembers,
+    Language, LocalFunctions, MemberCalls, NamedMemberCalls, NamespaceCalls, OwnMembers,
+    ParentSpelling, ReceiverMembers, Receivers, Recursion, Repository, Resolver, SameMethod, Twins,
+    TypeArguments, TypeUses, UnlistedReceivers, UntypedMembers, UntypedOwners, ValueUses,
 };
 pub use crate::memory::MemoryRepository;
 pub use crate::symbol::{FILE_SCOPE, Symbol, SymbolFlags, SymbolId, SymbolKind};

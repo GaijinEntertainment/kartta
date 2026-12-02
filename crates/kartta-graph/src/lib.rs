@@ -52,6 +52,7 @@ pub mod confidence;
 mod dead;
 mod dependents;
 mod dispatch;
+mod extensions;
 mod graph;
 mod implementations;
 mod members;

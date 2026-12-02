@@ -578,6 +578,11 @@ pub enum MemberCalls {
     /// Nothing: a Go member call calls a method or a field of its value and reaches a package's function only through
     /// the import of the package, which binds before any tier that takes a member.
     Members,
+    /// As [`MemberCalls::Members`], and where no member of the value's type answers the call, a function the type is
+    /// extended by: one whose first entry of [`Symbol::parents`](crate::Symbol::parents) names the type it extends,
+    /// as a Kotlin extension function's does, and that the caller's file sees, the nearest first; only in a file
+    /// [`ExtensionCallers`] names.
+    MembersOrExtensions(ExtensionCallers),
     /// A free function only through a receiver that names a module, a name whose last segment starts in lower case, as
     /// the receiver of a Rust path call `walk::run()` does, and then as [`MemberCalls::NearbyFreeFunctions`] takes one,
     /// but for the caller's own file, where it takes only the item whose qualified name ends with the receiver,
@@ -722,6 +727,27 @@ impl PartialEq for TypeArguments {
 impl Eq for TypeArguments {}
 
 impl Hash for TypeArguments {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+/// Says from a file's path whether a member call it writes can call an extension function.
+///
+/// A Kotlin file's can, and a Java file's of the same family cannot, Java calling one only through the class its file
+/// compiles to.
+#[derive(Debug, Clone, Copy)]
+pub struct ExtensionCallers(pub fn(&str) -> bool);
+
+impl PartialEq for ExtensionCallers {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for ExtensionCallers {}
+
+impl Hash for ExtensionCallers {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.hash(state);
     }
