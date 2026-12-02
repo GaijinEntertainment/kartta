@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 
@@ -8,7 +11,7 @@ use crate::graph::{
     Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Selector, distinct, is_parent,
     last_segment, names_as_parent,
 };
-use crate::resolve::Cascade;
+use crate::resolve::{Cascade, Derived, derived};
 use crate::stored::{Parent, StoredAssertion, SymbolAt};
 use crate::strings::Str;
 
@@ -218,6 +221,7 @@ pub struct OutsideImplementations<'g> {
 pub(crate) struct Types<'g> {
     graph: &'g Graph,
     cascade: Cascade<'g>,
+    ancestors: Derived<(SymbolAt, u32), Rc<[SymbolAt]>>,
 }
 
 impl<'g> Types<'g> {
@@ -225,6 +229,7 @@ impl<'g> Types<'g> {
         Self {
             graph,
             cascade: Cascade::new(graph),
+            ancestors: RefCell::default(),
         }
     }
 
@@ -645,7 +650,13 @@ impl Types<'_> {
     /// The types `ty` implements, extends or includes, transitively, each once and `ty` not among them, nearest first:
     /// those its written parents name, read as [`Graph::implementations`] reads a parent, and those an assertion in the
     /// file at `asserting` names for it, as a Rust impl apart from its type does.
-    pub(crate) fn ancestors(&self, ty: SymbolAt, asserting: u32) -> Vec<SymbolAt> {
+    pub(crate) fn ancestors(&self, ty: SymbolAt, asserting: u32) -> Rc<[SymbolAt]> {
+        derived(&self.ancestors, (ty, asserting), || {
+            self.walk_ancestors(ty, asserting).into()
+        })
+    }
+
+    fn walk_ancestors(&self, ty: SymbolAt, asserting: u32) -> Vec<SymbolAt> {
         let parents_of = |at: SymbolAt| self.named_by_parents(at).into_iter().flatten();
         let mut walked = vec![ty];
         let mut level: Vec<SymbolAt> = parents_of(ty).collect();

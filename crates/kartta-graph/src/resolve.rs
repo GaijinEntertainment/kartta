@@ -125,7 +125,7 @@ struct Bindings {
     required: Vec<(Str, u32)>,
 }
 
-type Derived<K, V> = RefCell<HashMap<K, V, FixedState>>;
+pub(crate) type Derived<K, V> = RefCell<HashMap<K, V, FixedState>>;
 
 // constraint: the call targets of one name, of the call's form, a call apart, a method call or neither, with the
 // arguments it passes, and among those the ones the caller's package binds by name where it is gated, else every one
@@ -172,6 +172,8 @@ pub(crate) struct Cascade<'g> {
     written_only: bool,
     written: OnceCell<Box<Self>>,
     made_names: Derived<Str, bool>,
+    past_a_conditional: Derived<(SymbolAt, bool), Option<SymbolAt>>,
+    pub(crate) classes: Derived<SymbolAt, Option<SymbolAt>>,
 }
 
 impl<'g> Cascade<'g> {
@@ -203,6 +205,8 @@ impl<'g> Cascade<'g> {
             written_only,
             written: OnceCell::new(),
             made_names: RefCell::default(),
+            past_a_conditional: RefCell::default(),
+            classes: RefCell::default(),
         }
     }
 
@@ -935,6 +939,13 @@ impl<'g> Cascade<'g> {
     // leaves `bound` out, as a header's stub under one configuration beside the source file that defines the function;
     // of several such definitions none is meant, each a platform's own most often, and test code is built apart
     fn definition_past_a_conditional(&self, call: &Call, bound: SymbolAt) -> Option<SymbolAt> {
+        let in_test = self.graph.flags(call.caller_at()).is_test();
+        derived(&self.past_a_conditional, (bound, in_test), || {
+            self.find_past_a_conditional(bound, in_test)
+        })
+    }
+
+    fn find_past_a_conditional(&self, bound: SymbolAt, in_test: bool) -> Option<SymbolAt> {
         let symbol = self.graph.sym(bound);
         let key = match self.graph.file(bound.file).callable(bound.index) {
             Some(callable) if callable.role == CallableRole::Definition => Some(callable.key),
@@ -942,7 +953,6 @@ impl<'g> Cascade<'g> {
             None if symbol.exported() => return None,
             None => None,
         };
-        let in_test = self.graph.flags(call.caller_at()).is_test();
         let mut defined = self.named(symbol.name).iter().copied().filter(|&at| {
             let other = self.graph.sym(at);
             at.file != bound.file

@@ -1,4 +1,5 @@
 use std::cell::LazyCell;
+use std::rc::Rc;
 
 use kartta_lang::{
     DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind, TypeArguments,
@@ -43,7 +44,7 @@ impl Dispatching {
         &self,
         (types, cascade): (&Types<'g>, &Cascade<'g>),
         (caller, parent, declared): (SymbolAt, SymbolAt, Option<Declared>),
-        constructed: &LazyCell<Vec<Vec<SymbolAt>>, impl FnOnce() -> Vec<Vec<SymbolAt>>>,
+        constructed: &LazyCell<Rc<[Vec<SymbolAt>]>, impl FnOnce() -> Rc<[Vec<SymbolAt>]>>,
     ) -> bool {
         let Some(lineage) = &self.lineage else {
             return true;
@@ -280,7 +281,7 @@ pub(crate) fn parent_methods<'g>(
             let Some(class) = cascade.class_of(method) else {
                 return Dispatching::default();
             };
-            let mut lineage = types.ancestors(class, method.file);
+            let mut lineage = types.ancestors(class, method.file).to_vec();
             if implements == Implements::Traits {
                 lineage.retain(|&ty| {
                     matches!(

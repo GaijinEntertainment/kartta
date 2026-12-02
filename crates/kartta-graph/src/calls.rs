@@ -1,9 +1,11 @@
 use std::borrow::Cow;
-use std::cell::LazyCell;
+use std::cell::{LazyCell, RefCell};
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::hash::Hash;
+use std::iter;
 use std::ops::Range;
+use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
@@ -17,7 +19,7 @@ use crate::graph::{
 };
 use crate::implementations::Types;
 use crate::resolution::{Miss, Unbound};
-use crate::resolve::{Call, Cascade, UseMiss};
+use crate::resolve::{Call, Cascade, Derived, UseMiss, derived};
 use crate::stored::{Entry, Site, SymbolAt, UseAt};
 use crate::strings::Str;
 
@@ -680,6 +682,7 @@ pub(crate) struct Calls<'g> {
     held_fields: HashMap<SymbolAt, Vec<Assigned>, FixedState>,
     held_names: HashSet<Str, FixedState>,
     held_values: HashMap<SymbolAt, Vec<Assigned>, FixedState>,
+    constructed: Derived<SymbolAt, Rc<[Vec<SymbolAt>]>>,
     types: Types<'g>,
 }
 
@@ -838,6 +841,7 @@ impl<'g> Calls<'g> {
             held_fields: HashMap::default(),
             held_names: HashSet::default(),
             held_values: HashMap::default(),
+            constructed: RefCell::default(),
             types: Types::new(graph),
         }
     }
@@ -1445,7 +1449,11 @@ impl<'g> Calls<'g> {
     }
 
     /// The classes and structs `body`'s calls bind, as [`Calls::constructed`] reads them from its call pairs.
-    fn constructed_by(&self, body: SymbolAt) -> Vec<Vec<SymbolAt>> {
+    fn constructed_by(&self, body: SymbolAt) -> Rc<[Vec<SymbolAt>]> {
+        derived(&self.constructed, body, || self.find_constructed_by(body))
+    }
+
+    fn find_constructed_by(&self, body: SymbolAt) -> Rc<[Vec<SymbolAt>]> {
         let mut callees: Vec<SymbolAt> = Vec::new();
         for site in self.call_sites(body) {
             let call = self.cascade.call(site);
@@ -1460,7 +1468,7 @@ impl<'g> Calls<'g> {
 
     /// The classes and structs among `callees`, each once, each first in a list of it and the types above it, as
     /// [`Types::ancestors`] reads them.
-    fn constructed(&self, mut classes: Vec<SymbolAt>) -> Vec<Vec<SymbolAt>> {
+    fn constructed(&self, mut classes: Vec<SymbolAt>) -> Rc<[Vec<SymbolAt>]> {
         classes.retain(|&at| {
             matches!(
                 self.graph.sym(at).kind,
@@ -1471,9 +1479,8 @@ impl<'g> Calls<'g> {
         classes.dedup();
         (classes.into_iter())
             .map(|class| {
-                let mut lineage = self.types.ancestors(class, class.file);
-                lineage.insert(0, class);
-                lineage
+                let ancestors = self.types.ancestors(class, class.file);
+                iter::once(class).chain(ancestors.iter().copied()).collect()
             })
             .collect()
     }
