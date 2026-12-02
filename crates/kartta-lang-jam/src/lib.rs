@@ -34,6 +34,11 @@
 //! expansion after the literal part, `$(TOP)/$(Platform)/rules.jam`, names nothing, and so does a path that names no
 //! file of the repository.
 //!
+//! A word of a list that the public Dagor Engine's build rules include a jamfile for is an include of that jamfile,
+//! wherever a file assigns the list: a word of `UseProgLibs` or `ImportProgLibs`, `engine/kernel`, names what
+//! `include $(Root)/prog/engine/kernel/jamfile` names, a word of `UseRootLibs` what `include $(Root)/<word>/jamfile`
+//! names, and a word of `Dependencies` what an `include` of the path it spells names.
+//!
 //! # Fingerprint
 //!
 //! [`Jam::fingerprint`] identifies this crate's name and version and a digest of its source, which holds the reader.
@@ -73,7 +78,10 @@ const CONVENTIONS: Conventions = {
     conventions.includers = Some(
         "the Jam files whose include statement names this file first in its list, by a literal path beside the \
          including file or from the root, or by the literal tail after the expansions it starts with, as in \
-         $(TOP)/rules.jam, from the root or as the one file whose path ends in it",
+         $(TOP)/rules.jam, from the root or as the one file whose path ends in it; and the Jam files that list it as \
+         a dependency, which the build rules include at run time: a word of UseProgLibs or ImportProgLibs names \
+         the file an include of $(Root)/prog/<word>/jamfile names, one of UseRootLibs that of \
+         $(Root)/<word>/jamfile, and one of Dependencies that of the path it spells",
     );
     conventions
 };

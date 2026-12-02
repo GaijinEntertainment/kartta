@@ -9,6 +9,17 @@ use crate::lex::{Lexer, Mode, Word};
 
 const INCLUDE_FORM: u32 = 0;
 
+// constraint: the public Dagor Engine's build rules include a jamfile for each word of these lists, which a target's
+// jamfile assigns: a path as written for `Dependencies`, `$(Root)/prog/<word>/jamfile` for `UseProgLibs` and
+// `ImportProgLibs`, `$(Root)/<word>/jamfile` for `UseRootLibs` (`prog/_jBuild/jBuild.jam:583-600` at 9639942d
+// gathers them, `:1742-1757` includes each)
+const DEPENDENCY_LISTS: [(&str, &str, &str); 4] = [
+    ("Dependencies", "", ""),
+    ("UseProgLibs", "$(Root)/prog/", "/jamfile"),
+    ("ImportProgLibs", "$(Root)/prog/", "/jamfile"),
+    ("UseRootLibs", "$(Root)/", "/jamfile"),
+];
+
 // constraint: the modifiers `jam_src/jamgram.yy:283-297` lets an `actions` statement carry before its name
 const ACTION_FLAGS: [&[u8]; 6] = [
     b"updated",
@@ -396,7 +407,14 @@ impl Reader<'_> {
         if let Some(head) = head {
             self.reads(head);
         }
-        self.list();
+        let dependency_template = head.and_then(|head| {
+            let name = head.text(self.source);
+            DEPENDENCY_LISTS
+                .iter()
+                .find(|(list, ..)| *list == name)
+                .map(|&(_, prefix, suffix)| (prefix, suffix))
+        });
+        self.list_naming(dependency_template);
         let Some(name) = head.filter(|_| !self.in_rule()) else {
             return;
         };
@@ -431,6 +449,10 @@ impl Reader<'_> {
     }
 
     fn list(&mut self) {
+        self.list_naming(None);
+    }
+
+    fn list_naming(&mut self, dependency_template: Option<(&str, &str)>) {
         while let Some(word) = self.lexer.peek() {
             match word.keyword(self.source, Mode::List) {
                 Some(b"[") => {
@@ -441,9 +463,18 @@ impl Reader<'_> {
                 None => {
                     self.lexer.next();
                     self.reads(word);
+                    self.dependency(word, dependency_template);
                 }
             }
         }
+    }
+
+    fn dependency(&mut self, word: Word, template: Option<(&str, &str)>) {
+        let Some((prefix, suffix)) = template else {
+            return;
+        };
+        let spec = format!("{prefix}{}{suffix}", word.text(self.source));
+        (self.raw.directives).push(RawDirective::new(INCLUDE_FORM, spec, word.line));
     }
 
     fn argument(&mut self) {

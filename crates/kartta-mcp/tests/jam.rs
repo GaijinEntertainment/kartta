@@ -81,7 +81,10 @@ fn the_jamfile_that_includes_a_rules_file_is_its_importer() {
                 "<note>the jam graph counts the Jam files whose include statement names this file first in its list, ",
                 "by a literal path beside the including file or from the root, or by the literal tail after the ",
                 "expansions it starts with, as in $(TOP)/rules.jam, from the root or as the one file whose path ends ",
-                "in it</note>",
+                "in it; and the Jam files that list it as a dependency, which the build rules include at run time: a ",
+                "word of UseProgLibs or ImportProgLibs names the file an include of $(Root)/prog/<word>/jamfile ",
+                "names, one of UseRootLibs that of $(Root)/<word>/jamfile, and one of Dependencies that of the path ",
+                "it spells</note>",
             ),
             r#"<file path="Jamfile"/>"#,
             "</importers>",
@@ -184,5 +187,49 @@ fn a_rule_reads_the_variable_an_included_file_assigns() {
             "</match>",
             "</references>",
         ])
+    );
+}
+
+#[test]
+fn a_jamfile_that_names_a_library_in_a_dependency_list_is_an_importer_of_its_jamfile() {
+    let tree = tree(&[
+        (
+            "prog/_jBuild/build.jam",
+            concat!(
+                "rule ProcessTargetVariables\n{\n  for t in $(UseProgLibs) {\n",
+                "    Dependencies += $(Root)/prog/$(t)/jamfile ;\n  }\n  UseProgLibs = ;\n}\n\n",
+                "ProcessTargetVariables ;\n\nfor t_jamfile in $(Dependencies) {\n  include $(t_jamfile) ;\n}\n",
+            ),
+        ),
+        (
+            "prog/app/jamfile",
+            "Root ?= ../.. ;\nTarget = app ;\nUseProgLibs = lib/a ;\ninclude $(Root)/prog/_jBuild/build.jam ;\n",
+        ),
+        ("prog/lib/a/jamfile", "Target = a ;\n"),
+        (
+            "prog/app2/jamfile",
+            "Root ?= ../.. ;\ninclude $(Root)/prog/lib/b/jamfile ;\n",
+        ),
+        ("prog/lib/b/jamfile", "Target = b ;\n"),
+    ]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+
+    let listed = |answer: String| -> Vec<String> {
+        answer
+            .lines()
+            .filter(|line| line.starts_with("<file "))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        [
+            listed(client.answer("find_importers", &json!({"file": "prog/lib/a/jamfile"}))),
+            listed(client.answer("find_importers", &json!({"file": "prog/lib/b/jamfile"}))),
+        ],
+        [
+            [r#"<file path="prog/app/jamfile"/>"#],
+            [r#"<file path="prog/app2/jamfile"/>"#],
+        ]
     );
 }
