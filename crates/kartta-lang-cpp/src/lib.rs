@@ -305,6 +305,10 @@ const CONVENTIONS: Conventions = {
     conventions.named_member_calls = NamedMemberCalls::Qualified;
     conventions.includers =
         Some("the files whose #include names this file, and none through a #include of a macro");
+    conventions.foreign_includers = Some(
+        "the files whose #include names this file, and none through a #include of a macro, listed with \
+         lang=\"cpp\"",
+    );
     conventions
 };
 

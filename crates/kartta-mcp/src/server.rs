@@ -1006,8 +1006,8 @@ impl Server {
                        whole-file impact: for lines use impact_of_edit, for one function find_callers. It answers \
                        <file/> records nearest first. A Go file counts every importer of its package, and a Rust file \
                        the mod declarations that load it, not the files that use its items: the answer's note says \
-                       what the file's language counts. A Jam file that names the file in its Sources, or \
-                       includes it, is listed first, marked lang=\"jam\"."
+                       what the file's language counts. A C++, DSHL, JS/TS or Jam file of another language whose \
+                       include, import or Sources names the file is listed first, marked with its lang=."
     )]
     async fn find_importers(
         &self,
@@ -1476,7 +1476,8 @@ impl ServerHandler for Server {
              index_root whose build runs past 30 s answers status=\"building\": call index_stats until it answers \
              the index. Each language has its own code \
              graph, and no tool follows a link from one language into another, such as a call through FFI, but \
-             find_importers lists the Jam files whose sources or includes name a file of another language. A path or \
+             find_importers lists the C++, DSHL, JS/TS and Jam files whose include, import or Sources names a \
+             file of another language. A path or \
              a path_prefix the index does not hold is a tool error that names what is wrong with it and the nearest \
              paths it holds. Every answer counts in one vocabulary: total= is every record an element counted, \
              shown= how many it lists where it lists fewer, truncated=\"true\" marks a list or a body that is \

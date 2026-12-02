@@ -60,3 +60,52 @@ fn a_function_is_found_on_its_line_and_outlined() {
         ]
     );
 }
+
+#[test]
+fn a_file_of_another_language_whose_include_names_the_file_is_listed_among_its_importers() {
+    let answers = answers(
+        &[
+            ("a.hlsli", "float twice(float x) { return x * 2; }\n"),
+            (
+                "c.hlsl",
+                "#include \"a.hlsli\"\nfloat use(float y) { return twice(y); }\n",
+            ),
+            ("b.cpp", "#include \"a.hlsli\"\nint main() { return 0; }\n"),
+            ("d.h", "#define SIZE 4\n"),
+            ("e.cpp", "#include \"d.h\"\nint k = SIZE;\n"),
+            (
+                "s.dshl",
+                concat!(
+                    "shader s {\n  hlsl(ps) {\n    #include \"d.h\"\n",
+                    "    float4 main_ps() : SV_Target { return SIZE; }\n  }\n}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_importers", json!({"file": "a.hlsli"})),
+            ("find_importers", json!({"file": "d.h"})),
+        ],
+    );
+    let cpp = "the cpp graph counts the files whose #include names this file, and none through a #include of a macro";
+    let dshl = "the dshl graph counts the files whose include, or #include inside an hlsl block, names this file";
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<importers of="a.hlsli" total="2">"#,
+                &format!(r#"<note>{dshl}; {cpp}, listed with lang="cpp"</note>"#),
+                r#"<file path="b.cpp" lang="cpp"/>"#,
+                r#"<file path="c.hlsl"/>"#,
+                "</importers>",
+            ]),
+            lines(&[
+                r#"<importers of="d.h" total="2">"#,
+                &format!(r#"<note>{cpp}; {dshl}, listed with lang="dshl"</note>"#),
+                r#"<file path="s.dshl" lang="dshl"/>"#,
+                r#"<file path="e.cpp"/>"#,
+                "</importers>",
+            ]),
+        ]
+    );
+}

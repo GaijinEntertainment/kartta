@@ -960,6 +960,45 @@ fn find_importers_says_what_the_language_counts_as_an_importer() {
 }
 
 #[test]
+fn find_importers_lists_the_scripts_that_import_a_stylesheet_or_an_image() {
+    let web = tree(&[
+        (
+            "src/app.ts",
+            "import './app.css';\nimport logo from './logo.svg';\n\nexport const icon = logo;\n",
+        ),
+        ("src/app.css", "body { margin: 0; }\n"),
+        ("src/logo.svg", "<svg/>\n"),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(web.path());
+    let jsts = concat!(
+        "the jsts graph counts the files whose import, export ... from, require or import() of a string resolves ",
+        r#"to this file, listed with lang="jsts""#,
+    );
+
+    assert_eq!(
+        [
+            client.answer("find_importers", &json!({"file": "src/app.css"})),
+            client.answer("find_importers", &json!({"file": "src/logo.svg"})),
+        ],
+        [
+            lines(&[
+                r#"<importers of="src/app.css" total="1">"#,
+                &format!("<note>{NOT_HELD}; {jsts}</note>"),
+                r#"<file path="src/app.ts" lang="jsts"/>"#,
+                "</importers>",
+            ]),
+            lines(&[
+                r#"<importers of="src/logo.svg" total="1">"#,
+                &format!("<note>{NOT_HELD}; {jsts}</note>"),
+                r#"<file path="src/app.ts" lang="jsts"/>"#,
+                "</importers>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn find_call_path_and_find_references_follow_the_calls() {
     let answers = answers(&[
         ("find_call_path", json!({"from": "main", "to": "Greet"})),
