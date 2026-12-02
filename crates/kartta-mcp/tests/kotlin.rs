@@ -336,3 +336,153 @@ fn a_call_of_a_function_after_a_primary_constructor_on_its_own_line_binds_it_in_
         ])]
     );
 }
+
+#[test]
+fn a_call_on_a_value_binds_an_extension_function_of_the_receiver_s_type_its_file_sees() {
+    let answers = answers(
+        &[
+            (
+                "p/a.kt",
+                concat!(
+                    "package p\n",
+                    "\n",
+                    "fun String.shout(): String = this\n",
+                    "\n",
+                    "class C {\n",
+                    "    fun m() {}\n",
+                    "}\n",
+                    "\n",
+                    "fun String.twice(): String = shout()\n",
+                    "\n",
+                    "fun use(s: String, c: C) {\n",
+                    "    s.shout()\n",
+                    "    c.m()\n",
+                    "}\n",
+                    "\n",
+                    "fun C.m() {}\n",
+                ),
+            ),
+            (
+                "p/b.kt",
+                "package p\n\nfun C.ext() {}\n\nfun other(c: C) {\n    c.ext()\n}\n",
+            ),
+            (
+                "p/J.java",
+                "package p;\n\nclass J {\n    void run(C c) {\n        c.ext();\n    }\n}\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "p.use"})),
+            ("find_callees", json!({"name": "p.other"})),
+            ("find_callers", json!({"name": "p.shout"})),
+            ("find_callees", json!({"name": "p.J.run"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="p.use" total="1">"#,
+                r#"<match lang="jvm" of="use" qn="p.use" loc="p/a.kt:11-14" total="2" unexpanded="2">"#,
+                r#"<ref name="shout" qn="p.shout" loc="p/a.kt:3" role="consumer" hops="1" at="12"/>"#,
+                r#"<ref name="m" qn="p.C.m" loc="p/a.kt:6" role="consumer" hops="1" at="13"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="p.other" total="1">"#,
+                r#"<match lang="jvm" of="other" qn="p.other" loc="p/b.kt:5-7" total="1" unexpanded="1">"#,
+                r#"<ref name="ext" qn="p.ext" loc="p/b.kt:3" role="consumer" hops="1" at="6"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callers of="p.shout" total="1">"#,
+                r#"<match lang="jvm" of="shout" qn="p.shout" loc="p/a.kt:3" total="2" consumers="2">"#,
+                r#"<ref name="twice" qn="p.twice" loc="p/a.kt:9" role="consumer" hops="1" at="9"/>"#,
+                r#"<ref name="use" qn="p.use" loc="p/a.kt:11-14" role="consumer" hops="1" at="12"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callees of="p.J.run" total="1">"#,
+                r#"<match lang="jvm" of="run" qn="p.J.run" loc="p/J.java:4-6" total="0" unresolved="1">"#,
+                concat!(
+                    "no callees - no call in its body binds a definition the graph holds; each unresolved record is a ",
+                    "call that binds none, and its miss says why",
+                ),
+                r#"<unresolved name="ext" receiver=".p.C" at="5" miss="not_admitted"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_call_binds_an_imported_extension_of_a_type_above_its_receiver_s_and_on_an_unknown_value_as_a_guess()
+ {
+    let answers = answers(
+        &[
+            (
+                "p/base.kt",
+                concat!(
+                    "package p\n",
+                    "\n",
+                    "open class Base\n",
+                    "\n",
+                    "class Derived : Base()\n",
+                    "\n",
+                    "fun Int.ping() {}\n",
+                    "\n",
+                    "fun Base.ping() {}\n",
+                    "\n",
+                    "fun Base.pong() {}\n",
+                ),
+            ),
+            (
+                "q/use.kt",
+                concat!(
+                    "package q\n",
+                    "\n",
+                    "import p.Derived\n",
+                    "import p.ping\n",
+                    "import p.pong\n",
+                    "\n",
+                    "fun make(): Derived = Derived()\n",
+                    "\n",
+                    "fun use(d: Derived, n: Long) {\n",
+                    "    d.ping()\n",
+                    "    make().pong()\n",
+                    "    n.ping()\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "q.use"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="q.use" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="use" qn="q.use" loc="q/use.kt:9-13" total="3" unexpanded="3" "#,
+                r#"unresolved="1">"#,
+            ),
+            concat!(
+                r#"<ref name="ping" qn="p.ping" loc="p/base.kt:9" role="consumer" confidence="likely" hops="1" "#,
+                r#"at="10"/>"#,
+            ),
+            concat!(
+                r#"<ref name="pong" qn="p.pong" loc="p/base.kt:11" role="consumer" confidence="guess" hops="1" "#,
+                r#"at="11"/>"#,
+            ),
+            r#"<ref name="make" qn="q.make" loc="q/use.kt:7" role="consumer" hops="1" at="11"/>"#,
+            r#"<unresolved name="ping" receiver=".q.Long" at="12" miss="not_admitted"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
