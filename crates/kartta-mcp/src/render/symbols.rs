@@ -152,11 +152,58 @@ pub(crate) struct Read<'g> {
 
 /// The `read_definitions` answer: one `<name>` per requested name, in request order, each holding its definitions
 /// nearest first with their text numbered from its first line, then a `<candidate/>` for each of the next nearest.
+/// The bodies give way, the same number of lines for each, so that the answer fills at most
+/// [`DIRECT_RECORD_BYTES`] past the marks of what it cut; where the rest of the answer alone passes that, no body
+/// shows a line.
 pub(crate) fn definitions(
     languages: Option<&str>,
     built: Option<&str>,
     answers: &[NameDefinitions<'_>],
 ) -> String {
+    let bodies: Vec<Option<Body>> = (answers.iter())
+        .flat_map(|answer| &answer.definitions)
+        .map(|read| {
+            (read.source.as_ref().ok())
+                .filter(|source| !source.text.is_empty())
+                .map(Body::of)
+        })
+        .collect();
+    let ask = |lines| Shown {
+        bodies: &bodies,
+        lines,
+    };
+    let whole = definitions_shown(languages, built, answers, ask(usize::MAX));
+    let body_bytes: usize = bodies
+        .iter()
+        .flatten()
+        .map(|body| body.text.len() + 1)
+        .sum();
+    let shown = records_shown(
+        bodies.iter().flatten().map(Body::line_bytes),
+        DIRECT_RECORD_BYTES.saturating_sub(whole.len() - body_bytes),
+    );
+    if shown == usize::MAX {
+        return whole;
+    }
+    definitions_shown(languages, built, answers, ask(shown))
+}
+
+/// The bodies of a `read_definitions` answer, one for each definition it answers in order, and how many lines of each
+/// it shows.
+#[derive(Debug, Clone, Copy)]
+struct Shown<'b> {
+    bodies: &'b [Option<Body>],
+    lines: usize,
+}
+
+/// The `read_definitions` answer with the lines of each body that `shown` shows.
+fn definitions_shown(
+    languages: Option<&str>,
+    built: Option<&str>,
+    answers: &[NameDefinitions<'_>],
+    shown: Shown<'_>,
+) -> String {
+    let mut bodies = shown.bodies.iter();
     let element = Element::new("definitions")
         .optional("languages", languages)
         .attr("total", answers.len());
@@ -182,7 +229,8 @@ pub(crate) fn definitions(
         name.optional("shown", cut.then_some(answer.definitions.len()))
             .flag("truncated", cut)
             .children(
-                (answer.definitions.iter().map(definition))
+                (answer.definitions.iter().zip(&mut bodies))
+                    .map(|(read, body)| definition(read, body.as_ref(), shown.lines))
                     .chain(others)
                     .chain(candidates_cut(
                         answer.total > listed,
@@ -195,7 +243,41 @@ pub(crate) fn definitions(
     }))
 }
 
-fn definition(read: &Read<'_>) -> String {
+/// A definition's text as the answer numbers it, and where each of its lines ends in it.
+#[derive(Debug)]
+struct Body {
+    text: String,
+    ends: Vec<usize>,
+}
+
+impl Body {
+    fn of(source: &Source) -> Self {
+        let mut text = String::new();
+        let mut ends = Vec::new();
+        let mut cuts = source.cut_lines.iter().peekable();
+        for (line, number) in source.text.lines().zip(source.first_line..) {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let _ = write!(text, "{number:>6}\t{line}");
+            if let Some(cut) = cuts.next_if(|cut| cut.line == number) {
+                push_cut_end(&mut text, cut.bytes);
+            }
+            ends.push(text.len());
+        }
+        Self { text, ends }
+    }
+
+    /// The bytes of each line, without the line break after it.
+    fn line_bytes(&self) -> impl Iterator<Item = usize> {
+        let starts = std::iter::once(0).chain(self.ends.iter().map(|end| end + 1));
+        self.ends.iter().zip(starts).map(|(end, start)| end - start)
+    }
+}
+
+/// A definition with the first `shown` lines of its `body`, where it has one, then the line that ends a body cut
+/// short of its last line, by the answer's size or by the fixed cap.
+fn definition(read: &Read<'_>, body: Option<&Body>, shown: usize) -> String {
     let definition = &read.definition;
     let element = named("definition", definition)
         .optional("owner", definition.owner)
@@ -213,38 +295,57 @@ fn definition(read: &Read<'_>) -> String {
                 .close();
         }
     };
-    let answered_through = source.first_line + source.lines.saturating_sub(1);
+    let sized = body.is_some_and(|body| body.ends.len() > shown);
+    let lines = if sized {
+        u32::try_from(shown).unwrap_or(u32::MAX)
+    } else {
+        source.lines
+    };
+    let answered_through = source.first_line + lines.saturating_sub(1);
     let element = element
         .flag(
             "truncated",
-            source.lines == 0 || answered_through < definition.end_line,
+            lines == 0 || answered_through < definition.end_line,
         )
         .flag("resized", source.resized)
-        .count("cut_lines", source.cut_lines.len());
-    if source.text.is_empty() {
+        .count(
+            "cut_lines",
+            (source.cut_lines.iter())
+                .filter(|cut| cut.line < source.first_line + lines)
+                .count(),
+        );
+    let Some(whole) = body else {
         return element
             .optional("sig", definition.signature.map(flat))
             .close();
-    }
-    let mut body = String::new();
-    let mut cuts = source.cut_lines.iter().peekable();
-    for (line, number) in source.text.lines().zip(source.first_line..) {
+    };
+    let end = if sized {
+        shown.checked_sub(1).map_or(0, |last| whole.ends[last])
+    } else {
+        whole.text.len()
+    };
+    let mut body = whole.text[..end].to_owned();
+    let way = (!source.resized).then(|| {
+        format!(
+            "a read of lines {}-{} of its file",
+            source.first_line + lines,
+            definition.end_line
+        )
+    });
+    let ending = if sized {
+        let way = way.as_deref().unwrap_or("read_definitions of fewer names");
+        Some(format!(
+            "the answer's size cut this body - {way} lists the rest"
+        ))
+    } else {
+        way.filter(|_| answered_through < definition.end_line)
+            .map(|way| fixed_cut("this body", Some(&way)))
+    };
+    if let Some(ending) = ending {
         if !body.is_empty() {
             body.push('\n');
         }
-        let _ = write!(body, "{number:>6}\t{line}");
-        if let Some(cut) = cuts.next_if(|cut| cut.line == number) {
-            push_cut_end(&mut body, cut.bytes);
-        }
-    }
-    if !source.resized && answered_through < definition.end_line {
-        let way = format!(
-            "a read of lines {}-{} of its file",
-            answered_through + 1,
-            definition.end_line
-        );
-        body.push('\n');
-        body.push_str(&fixed_cut("this body", Some(&way)));
+        body.push_str(&ending);
     }
     element.wrap(&body)
 }

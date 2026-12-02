@@ -153,6 +153,102 @@ fn read_definitions_names_the_lines_past_its_500_line_cap() {
     );
 }
 
+/// A Go module whose `long/long.go` holds `Short` on line 3 and four functions `Long0` to `Long3` of 400 lines of
+/// `filler` each, the last a line past the byte cap, which together pass the size of a `read_definitions` answer;
+/// the function `Long{n}` starts on line `5 + 403 * n`.
+fn long_bodies(filler: &str) -> tempfile::TempDir {
+    let mut source = String::from("package long\n\nfunc Short() {}\n");
+    for name in 0..4 {
+        let _ = write!(source, "\nfunc Long{name}() {{\n");
+        for _ in 0..399 {
+            let _ = writeln!(source, "{filler}");
+        }
+        let _ = writeln!(source, "\t_ = \"{}\"", "y".repeat(1100));
+        source.push_str("}\n");
+    }
+    let tree = go_module();
+    std::fs::create_dir_all(tree.path().join("long")).expect("the directory");
+    std::fs::write(tree.path().join("long/long.go"), source).expect("the file");
+    tree
+}
+
+const LONG_BODIES: [&str; 5] = ["Short", "Long0", "Long1", "Long2", "Long3"];
+
+#[test]
+fn read_definitions_cuts_each_body_to_the_same_lines_where_the_answer_would_pass_its_size() {
+    let filler = format!("\t_ = \"{}\"", "x".repeat(40));
+    let tree = long_bodies(&filler);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answer = client.answer("read_definitions", &json!({"names": LONG_BODIES}));
+
+    assert!(
+        !answer.contains("cut_lines"),
+        "a line the byte cap cut is counted only where the answer shows it: {answer}"
+    );
+    assert!(
+        answer.contains(concat!(
+            r#"<definition name="Short" qn="long.Short" kind="function" lang="go" loc="long/long.go:3" "#,
+            "scope=\"other\">\n     3\tfunc Short() {}\n</definition>"
+        )),
+        "a short body stays whole: {answer}"
+    );
+    let shown = answer
+        .lines()
+        .filter(|line| line.ends_with(&filler))
+        .count()
+        / 4;
+    let cut: Vec<&str> = (answer.lines())
+        .filter(|line| line.starts_with("the answer's size cut this body"))
+        .collect();
+    let lines: Vec<String> = (0..4)
+        .map(|at| {
+            let start = 5 + 403 * at;
+            format!(
+                "the answer's size cut this body - a read of lines {}-{} of its file lists the rest",
+                start + 1 + shown,
+                start + 401
+            )
+        })
+        .collect();
+    assert_eq!(
+        cut, lines,
+        "each long body shows its first {shown} lines: {answer}"
+    );
+    let marks = cut.iter().map(|line| line.len() + 1).sum::<usize>()
+        + answer.matches(r#" truncated="true""#).count() * r#" truncated="true""#.len();
+    let line = format!("   406{filler}").len() + 1;
+    assert!(
+        answer.len() - marks <= 40_000 && answer.len() - marks + 4 * line > 40_000,
+        "the answer fills 40,000 bytes past its cut marks, and one more line of each long body would pass them: {}",
+        answer.len() - marks
+    );
+}
+
+#[test]
+fn read_definitions_names_fewer_names_for_the_rest_of_a_body_its_size_cut_in_a_resized_file() {
+    let tree = long_bodies(&format!("\t_ = \"{}\"", "x".repeat(40)));
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(tree.path().join("long/long.go"))
+        .expect("the file");
+    std::io::Write::write_all(&mut file, b"// grown\n").expect("the file takes a line");
+
+    let answer = client.answer("read_definitions", &json!({"names": LONG_BODIES}));
+
+    let cut: Vec<&str> = (answer.lines())
+        .filter(|line| line.starts_with("the answer's size cut this body"))
+        .collect();
+    assert_eq!(
+        cut,
+        ["the answer's size cut this body - read_definitions of fewer names lists the rest"; 4],
+        "{answer}"
+    );
+}
+
 #[test]
 fn read_definitions_answers_each_body_with_its_doc_comment() {
     let answers = answers(&[

@@ -781,9 +781,10 @@ fn widest<'s, 'g>(symbols: &'s [SegmentSymbol<'g>], listed: usize) -> Vec<&'s Se
 }
 
 /// How many bytes the records of an `impact_of_edit` answer's direct lists, of a `find_callees` answer, or of a
-/// `find_implementations` answer take at most before every list shrinks: a client moves a tool result past 50,000
-/// characters out of the context, and the rest is left to the symbols, the include lists, the candidates and the lines
-/// that name the call past a cut list, which grow with the symbols listed rather than with the records.
+/// `find_implementations` answer take at most before every list shrinks, and a `read_definitions` answer before its
+/// bodies do: a client moves a tool result past 50,000 characters out of the context, and the rest is left to the
+/// symbols, the include lists, the candidates and the lines that name the call past a cut list, which grow with the
+/// symbols listed rather than with the records.
 pub(super) const DIRECT_RECORD_BYTES: usize = 40_000;
 
 /// One direct list of a symbol an edit overlaps, its callers, users or callees, with each listed record rendered and
