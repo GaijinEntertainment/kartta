@@ -109,6 +109,61 @@ fn a_send_on_a_class_the_graph_does_not_hold_binds_the_own_class_s_namesake_as_a
 }
 
 #[test]
+fn a_property_s_dot_syntax_calls_its_getter_to_read_and_its_setter_to_write() {
+    let (_tree, engine) = build(&[
+        (
+            "w.h",
+            "@interface Widget : NSObject\n@property (nonatomic, copy) NSString *title;\n\
+             @property (nonatomic) int count;\n@end\n",
+        ),
+        (
+            "w.m",
+            "#import \"w.h\"\n\n@implementation Widget\n- (NSString *)title { return @\"x\"; }\n\
+             - (void)setTitle:(NSString *)title { }\n- (void)bump { self.count += 1; }\n@end\n",
+        ),
+        (
+            "u.m",
+            "#import \"w.h\"\n\nvoid reads(Widget *widget) {\n  NSString *t = widget.title;\n}\n\n\
+             void writes(Widget *widget) {\n  widget.title = @\"y\";\n}\n",
+        ),
+    ]);
+    let (_, graph) = engine.graph_of("u.m").expect("a language claims the file");
+
+    let callees = |name: &str| -> Vec<(String, u32, u8)> {
+        let mut callees: Vec<(String, u32, u8)> = (graph.callees(name, Limits::new(1)))
+            .expect("the name is defined")
+            .reached
+            .iter()
+            .map(|reached| {
+                let symbol = &reached.symbol;
+                (
+                    symbol.qualified_name.to_owned(),
+                    symbol.line,
+                    reached.confidence,
+                )
+            })
+            .collect();
+        callees.sort();
+        callees
+    };
+    assert_eq!(
+        callees("reads"),
+        [("Widget::title".to_owned(), 4, confidence::RECEIVER)]
+    );
+    assert_eq!(
+        callees("writes"),
+        [("Widget::setTitle:".to_owned(), 5, confidence::RECEIVER)]
+    );
+    assert_eq!(
+        callees("Widget::bump"),
+        [
+            ("Widget::count".to_owned(), 3, confidence::RECEIVER),
+            ("Widget::setCount:".to_owned(), 3, confidence::RECEIVER)
+        ]
+    );
+}
+
+#[test]
 fn a_send_on_a_class_the_graph_does_not_hold_binds_another_class_s_namesake_as_a_guess() {
     let (_tree, engine) = build(&[(
         "shade.m",

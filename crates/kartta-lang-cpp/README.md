@@ -10,8 +10,8 @@ C and C++ for the kartta code graph: definitions, calls and includes extracted t
 The tree-sitter Objective-C grammar locates what C++ cannot read, a copy of the file writes it as C++ on the same lines,
 a class as a class, a method as a member named by its selector, `Widget::drawIn:`, and a property as the getter and the
 setter it declares, beside a field where a class, not a category or an extension, declares it, and the C++ walk reads
-the copy.
-A message send is a member call of its selector, `#import` an include, and a block a lambda.
+the copy. A message send is a member call of its selector, a property's dot syntax on `self` or on a pointer a call of
+its getter to read and of its setter to write, `#import` an include, and a block a lambda.
 `design-docs/adr/3.229-objc-extraction.md` records the reading and what it leaves out.
 
 ## What a file yields

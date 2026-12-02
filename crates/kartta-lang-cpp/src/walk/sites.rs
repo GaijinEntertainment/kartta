@@ -437,7 +437,58 @@ impl<'s, 't> Replayer<'s, 't> {
             _ => Receiver::Path(String::new()),
         };
         let access = self.access_of(node);
+        if self.objc_copy && !arrow {
+            self.push_accessor_calls(operand, field, access);
+        }
         self.push_site(field, (text(field, self.source), receiver, access));
+    }
+
+    // constraint: C++ takes no member of a pointer with `.`, so `.` on `this`, which the Objective-C copy writes for
+    // `self`, or on a name declared as a pointer to a class is Objective-C's property syntax
+    /// The class whose property `.` on `operand` reads: the caller's for `this`, the pointee's for a name declared as
+    /// a pointer, none for any other operand.
+    fn property_owner(&self, operand: Node<'_>) -> Option<&str> {
+        match operand.kind() {
+            "this" => self.callers_owner(),
+            "identifier" => match self
+                .borrowed(operand)
+                .and_then(|name| self.locals.holds(name))
+            {
+                Some(Holds::Pointer(owner)) => Some(owner),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    // constraint: a property's read sends its getter and a write its setter, an update both
+    // (`ObjCPropertyOpBuilder::buildGet` and `buildSet`, clang/lib/Sema/SemaPseudoObject.cpp:727 and :760), named by
+    // the property where its declaration names none (`SelectorTable::constructSetterName`,
+    // clang/lib/Basic/IdentifierTable.cpp:758)
+    /// Records the accessor calls `.` on `operand` sends for the property `field`, where it reads one, each marked as
+    /// a send.
+    fn push_accessor_calls(&mut self, operand: Node<'_>, field: Node<'_>, access: Access) {
+        let Some(class) = self.property_owner(operand) else {
+            return;
+        };
+        let name = text(field, self.source);
+        let setter =
+            matches!(access, Access::Write | Access::Update).then(|| crate::objc::setter_of(&name));
+        let getter = matches!(access, Access::Read | Access::Update).then_some(name);
+        let calls = [getter, setter].map(|callee| {
+            callee.map(|callee| {
+                let mut call = CallRef::new(
+                    self.caller(),
+                    callee,
+                    Some(class.to_owned()),
+                    line(field.start_position().row),
+                );
+                call.calls_a_method = true;
+                call.sends_a_message = true;
+                call
+            })
+        });
+        self.raw.calls.extend(calls.into_iter().flatten());
     }
 
     /// The receiver of a member call on its operand, as `spelled_operand` spells it; else empty.
@@ -498,7 +549,8 @@ impl<'s, 't> Replayer<'s, 't> {
                 };
                 let inner_arrow = operator.kind() == "->";
                 if inner.kind() == "this" {
-                    (inner_arrow && self.callers_owner().is_some()).then_some(())?;
+                    ((inner_arrow || self.objc_copy) && self.callers_owner().is_some())
+                        .then_some(())?;
                 } else {
                     self.spell_operand(inner, inner_arrow, spelled)?;
                     (!spelled.is_empty()).then_some(())?;
