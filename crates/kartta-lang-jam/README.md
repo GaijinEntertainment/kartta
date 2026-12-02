@@ -26,6 +26,11 @@ its literal tail from the root of the repository, or else the only file whose pa
 path names a file beside the including one, or else one from the root. An expansion after the literal part names
 nothing.
 
+A word of a list that the public Dagor Engine's build rules include a jamfile for is an include of that jamfile,
+wherever a file assigns the list: a word of `UseProgLibs` or `ImportProgLibs`, `engine/kernel`, names what
+`include $(Root)/prog/engine/kernel/jamfile` names, a word of `UseRootLibs` what `include $(Root)/<word>/jamfile`
+names, and a word of `Dependencies` what an `include` of the path it spells names.
+
 ## Fingerprint
 
 The fingerprint covers the crate's version and source, which holds the reader, so a cache keeps the extractions of each

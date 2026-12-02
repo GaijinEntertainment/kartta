@@ -199,6 +199,43 @@ fn a_literal_include_names_the_file_beside_the_includer_or_else_one_from_the_roo
 }
 
 #[test]
+fn a_word_of_a_dependency_list_includes_the_jamfile_its_build_rules_name() {
+    let files = [
+        "prog/engine/kernel/jamfile",
+        "prog/gameLibs/a/jamfile",
+        "prog/app/prog/gameLibs/a/jamfile",
+        "prog/tools/kernel/jamfile",
+        "3rdParty/zlib/jamfile",
+        "vendor/sdk/png/jamfile",
+        "prog/tools/x/jamfile-dll",
+    ];
+
+    assert_eq!(
+        includes(
+            &files,
+            concat!(
+                "UseProgLibs =\n  engine/kernel\n  gameLibs/a\n;\n",
+                "if $(x) { ImportProgLibs += tools/kernel engine/missing gameLibs/$(Sub) [ GLOB a ] ; }\n",
+                "UseRootLibs ?= 3rdParty/zlib sdk/png ;\n",
+                "Dependencies default = $(Root)/prog/tools/x/jamfile-dll ;\n",
+                "Sources = engine/kernel ;\n",
+                "rule Gather { Dependencies += $(Root)/prog/$(t)/jamfile ; }\n",
+            ),
+            "prog/app/jamfile",
+        ),
+        [
+            "prog/engine/kernel/jamfile",
+            "prog/gameLibs/a/jamfile",
+            "prog/tools/kernel/jamfile",
+            "3rdParty/zlib/jamfile",
+            "vendor/sdk/png/jamfile",
+            "prog/tools/x/jamfile-dll",
+        ],
+        "a word naming no file, an expansion in a word and a list no build rule includes from name nothing"
+    );
+}
+
+#[test]
 fn an_include_in_a_rule_or_a_branch_and_only_the_first_file_of_its_list_is_read() {
     assert_eq!(
         includes(
