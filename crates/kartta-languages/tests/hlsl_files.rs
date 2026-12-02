@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Graph, Limits, SiteQuery, confidence};
+use kartta::{BuildOptions, Engine, Graph, Limits, Selector, SiteQuery, confidence};
 use tempfile::TempDir;
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -481,4 +481,38 @@ fn a_member_call_through_fields_and_elements_binds_the_method_of_the_last_link_s
         ]
     );
     assert_eq!(callers(graph, "Tex::Sample"), []);
+}
+
+const FOREIGN: &str = "struct Px {\n  int GetDither() { Ptr pointer; return pointer.GetDither(); }\n};\n\
+                       struct Emu {\n  float Sample(int s) { return texture_depth.Sample(s); }\n};\n";
+
+#[test]
+fn a_member_call_on_an_operand_of_a_type_the_graph_lacks_does_not_bind_its_caller() {
+    let (_tree, engine) = build(&[("a.hlsl", FOREIGN), ("a.cpp", FOREIGN)]);
+    let (_, cpp) = engine
+        .graph_of("a.cpp")
+        .expect("a language claims the file");
+
+    for name in ["Px::GetDither", "Emu::Sample"] {
+        let hlsl =
+            (graph(&engine, "a.hlsl").callees(name, Limits::new(1))).expect("the name is defined");
+        let recursed = (cpp.callees(name, Limits::new(1))).expect("the name is defined");
+        assert_eq!(hlsl.self_call, None, "{name}");
+        assert_eq!(hlsl.unresolved, 1, "{name}");
+        assert_ne!(recursed.self_call, None, "{name}");
+    }
+}
+
+#[test]
+fn a_bare_call_of_an_overload_keeps_the_first_overload_of_its_file() {
+    let (_tree, engine) = build(&[(
+        "a.hlsl",
+        "float2 twice(float2 v) { return float2(twice(v.x), twice(v.y)); }\n\
+         float twice(float x) { return x * 2.0; }\n",
+    )]);
+    let first = Selector::new("twice", None).with_line(Some(1));
+
+    let walk =
+        (graph(&engine, "a.hlsl").callees(first, Limits::new(1))).expect("the name is defined");
+    assert_ne!(walk.self_call, None);
 }

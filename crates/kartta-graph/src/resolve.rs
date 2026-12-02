@@ -8,7 +8,7 @@ use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
     ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions,
-    MemberCalls, NamespaceCalls, OwnMembers, Receivers, SymbolFlags, SymbolKind, Twins,
+    MemberCalls, NamespaceCalls, OwnMembers, Receivers, Recursion, SymbolFlags, SymbolKind, Twins,
     UntypedMembers, ValueUses, path,
 };
 
@@ -1624,7 +1624,19 @@ impl<'g> Cascade<'g> {
             return bound;
         }
         self.bound_by_name(call, &candidates)
-            .map(|(at, tier)| (at, self.library_guess_or(call, at, tier)))
+            .and_then(|(at, tier)| {
+                // constraint: HLSL rejects a recursive call (DXC `Sema/SemaHLSLDiagnoseTU.cpp:676-689`), so a member
+                // call its name alone binds to its caller calls a method of an operand whose type the graph does not
+                // hold; a bare call that binds its caller names another overload, which the overload rule answers
+                if self.conventions.recursion == Recursion::Rejected
+                    && call.receiver.is_some()
+                    && at == call.caller_at()
+                {
+                    Err(Miss::NotAdmitted)
+                } else {
+                    Ok((at, self.library_guess_or(call, at, tier)))
+                }
+            })
     }
 
     fn bound_by_name(&self, call: &Call, candidates: &Candidates<'_>) -> Result<Bound, Miss> {

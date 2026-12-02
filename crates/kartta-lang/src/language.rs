@@ -293,6 +293,8 @@ pub struct Conventions {
     /// Whether a member call on a value, `x.f()` with an `x` that names no owner, guesses the callable of its name
     /// nearest the caller.
     pub calls_on_values: CallsOnValues,
+    /// Whether a function can call itself.
+    pub recursion: Recursion,
     /// What a member call's receiver spells.
     pub receivers: Receivers,
     /// What a receiver written as a bare name, of letters, digits and `_`, names.
@@ -379,6 +381,7 @@ impl Conventions {
         included_runtime_members: IncludedRuntimeMembers::Any,
         untyped_owners: UntypedOwners::Types,
         calls_on_values: CallsOnValues::NearestGuessed,
+        recursion: Recursion::Allowed,
         receivers: Receivers::Owners,
         bare_receivers: BareReceivers::Any,
         own_type_receivers: None,
@@ -585,6 +588,18 @@ pub enum MemberCalls {
     /// segment's name, `Vec::new()` or `tempfile::NamedTempFile::new()`, calls code outside the graph: once no member
     /// of that owner binds it, it binds nothing.
     ModulePaths,
+}
+
+/// Whether a function can call itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Recursion {
+    /// It can: a call binds the function it is made from where a tier finds it.
+    #[default]
+    Allowed,
+    /// It cannot, as HLSL rejects a recursive call: a member call that its name alone would bind to the function it is
+    /// made from binds nothing, since its operand is of a type the graph does not hold, whose method it calls.
+    Rejected,
 }
 
 /// Whether a member call on a value, `x.f()` with an `x` that names no owner, guesses the callable of its name nearest
