@@ -755,17 +755,23 @@ fn parameter(node: Node<'_>, source: &[u8]) -> String {
     format!("{written} {name}")
 }
 
-/// The type a method's `(type)` writes, on one line, without the parentheses, the qualifiers C++ has no word for,
-/// and with a block's `^` read as a pointer.
+/// The type a method's `(type)` writes, without the parentheses, as [`cpp_type`] writes it.
 fn type_text(node: Node<'_>, source: &[u8]) -> String {
     let mut named = named_child_nodes(node);
     let Some(first) = named.next() else {
         return "id".to_owned();
     };
     let last = named.last().unwrap_or(first);
-    let written = String::from_utf8_lossy(&source[first.start_byte()..last.end_byte()]);
+    cpp_type(&String::from_utf8_lossy(
+        &source[first.start_byte()..last.end_byte()],
+    ))
+}
+
+/// A type as `written`, on one line, without the qualifiers C++ has no word for, and with a block's `^` read as a
+/// pointer; `id` where nothing is left.
+fn cpp_type(written: &str) -> String {
     let mut kept = String::with_capacity(written.len());
-    let mut rest = written.as_ref();
+    let mut rest = written;
     while !rest.is_empty() {
         let end = rest
             .find(|ch: char| is_name_byte(ch) != rest.starts_with(is_name_byte))
