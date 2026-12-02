@@ -90,7 +90,7 @@ use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, Implements,
     InheritedMembers, Language, MemberCalls, OwnMembers, RawExtraction, ReceiverMembers, Receivers,
-    Repository, Resolver, SameMethod, Twins, TypeArguments,
+    Repository, Resolver, SameMethod, Twins, TypeArguments, TypeParts,
 };
 
 use crate::resolve::Namespaces;
@@ -124,6 +124,9 @@ const CONVENTIONS: Conventions = {
     // constraint: overload resolution keeps the applicable candidates and picks the best by the conversions of the
     // arguments' types, C# standard `expressions.md` 12.6.4
     conventions.twins = Twins::Overloads;
+    // constraint: the declarations of a partial type make one type, whose base types and members are those of every
+    // part, C# standard `classes.md`:240, 396 and 991
+    conventions.type_parts = TypeParts::OneType;
     conventions.includers = Some(
         "the files whose using directive names the namespace of this file's directory, and those whose static or \
          alias using directive names a type of this file's name",
