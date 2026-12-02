@@ -89,6 +89,11 @@ const CONVENTIONS: Conventions = {
          the file an include of $(Root)/prog/<word>/jamfile names, one of UseRootLibs that of \
          $(Root)/<word>/jamfile, and one of Dependencies that of the path it spells",
     );
+    conventions.foreign_includers = Some(
+        "the Jam files whose Sources list names this file, below the directory their Location names or beside \
+         them where none holds, and those whose include statement or dependency list names it, listed with \
+         lang=\"jam\"",
+    );
     conventions
 };
 

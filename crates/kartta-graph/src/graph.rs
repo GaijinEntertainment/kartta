@@ -579,11 +579,23 @@ impl Graph {
     }
 
     pub(crate) fn includers_of(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
-        self.included_by
-            .get(&self.file(slot).path)
-            .into_iter()
-            .flatten()
+        listed(&self.included_by, &self.file(slot).path)
+            .iter()
             .copied()
+    }
+
+    /// The files of this graph whose includes name the file at `path`, which the graph need not hold, as a file of
+    /// another language, in path order.
+    #[must_use]
+    pub fn direct_includers(&self, path: &str) -> Vec<&str> {
+        let Some(target) = self.strings.get(path) else {
+            return Vec::new();
+        };
+        let mut includers = listed(&self.included_by, &target).to_vec();
+        includers.sort_unstable_by_key(|&slot| self.path_rank(slot));
+        (includers.into_iter())
+            .map(|slot| self.strings.resolve(self.file(slot).path))
+            .collect()
     }
 
     #[expect(

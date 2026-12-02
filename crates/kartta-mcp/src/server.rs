@@ -32,8 +32,8 @@ use crate::params::{
 };
 use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relative};
 use crate::render::{
-    self, CallersAsk, EditAsk, Found, Graphless, ImportersAsk, NameDefinitions, PathAsk, Read,
-    SUGGESTIONS, Selection, SiteFilter, Suggestion, Unbuilt, Unmatched, UnusedAsk,
+    self, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk, NameDefinitions, PathAsk,
+    Read, SUGGESTIONS, Selection, SiteFilter, Suggestion, Unbuilt, Unmatched, UnusedAsk,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
 
@@ -1006,7 +1006,8 @@ impl Server {
                        whole-file impact: for lines use impact_of_edit, for one function find_callers. It answers \
                        <file/> records nearest first. A Go file counts every importer of its package, and a Rust file \
                        the mod declarations that load it, not the files that use its items: the answer's note says \
-                       what the file's language counts."
+                       what the file's language counts. A Jam file that names the file in its Sources, or \
+                       includes it, is listed first, marked lang=\"jam\"."
     )]
     async fn find_importers(
         &self,
@@ -1020,9 +1021,22 @@ impl Server {
             let counted =
                 claimed.and_then(|(family, graph)| Some((family, graph.conventions().includers?)));
             let graphless = Graphless::of(&indexed.engine, file, claimed.map(|(family, _)| family));
+            let elsewhere: Vec<Elsewhere<'_>> = (indexed.engine.graphs())
+                .filter(|&(family, _)| claimed.is_none_or(|(own, _)| own != family))
+                .filter_map(|(family, graph)| {
+                    let counted = graph.conventions().foreign_includers?;
+                    let files = graph.direct_includers(file);
+                    (!files.is_empty()).then_some(Elsewhere {
+                        family,
+                        counted,
+                        files,
+                    })
+                })
+                .collect();
             let ask = ImportersAsk {
                 file,
                 listed: p.limit.map_or(IMPORTERS_LISTED, NonZeroUsize::get),
+                elsewhere: &elsewhere,
             };
             Ok(render::importers(
                 &ask,
@@ -1461,7 +1475,8 @@ impl ServerHandler for Server {
              Call index_root with the repository's absolute root when index_stats shows no index of it. An \
              index_root whose build runs past 30 s answers status=\"building\": call index_stats until it answers \
              the index. Each language has its own code \
-             graph, and no tool follows a link from one language into another, such as a call through FFI. A path or \
+             graph, and no tool follows a link from one language into another, such as a call through FFI, but \
+             find_importers lists the Jam files whose sources or includes name a file of another language. A path or \
              a path_prefix the index does not hold is a tool error that names what is wrong with it and the nearest \
              paths it holds. Every answer counts in one vocabulary: total= is every record an element counted, \
              shown= how many it lists where it lists fewer, truncated=\"true\" marks a list or a body that is \

@@ -191,6 +191,67 @@ fn a_rule_reads_the_variable_an_included_file_assigns() {
 }
 
 #[test]
+fn the_jamfile_whose_sources_name_a_file_of_another_language_is_listed_among_its_importers() {
+    let tree = tree(&[
+        (
+            "prog/lib/a/jamfile",
+            "Location = prog/lib/a ;\nTarget = a ;\nSources = a.cpp ;\nSources += a.cpp res/a.rc ;\n",
+        ),
+        (
+            "prog/lib/a/a.cpp",
+            "#include \"a.h\"\nint a() { return 1; }\n",
+        ),
+        ("prog/lib/a/a.h", "int a();\n"),
+        ("prog/lib/a/all.cpp", "#include \"a.cpp\"\n"),
+        ("prog/lib/a/res/a.rc", "1 ICON a.ico\n"),
+    ]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+    let jam_counts = concat!(
+        "the jam graph counts the Jam files whose Sources list names this file, below the directory their ",
+        r#"Location names or beside them where none holds, and those whose include statement or dependency list "#,
+        r#"names it, listed with lang="jam""#,
+    );
+
+    assert_eq!(
+        [
+            client.answer("find_importers", &json!({"file": "prog/lib/a/a.cpp"})),
+            client.answer("find_importers", &json!({"file": "prog/lib/a/a.h"})),
+            client.answer("find_importers", &json!({"file": "prog/lib/a/res/a.rc"})),
+        ],
+        [
+            lines(&[
+                r#"<importers of="prog/lib/a/a.cpp" total="2">"#,
+                &format!(
+                    "<note>the cpp graph counts the files whose #include names this file, and none through a \
+                     #include of a macro; {jam_counts}</note>"
+                ),
+                r#"<file path="prog/lib/a/jamfile" lang="jam"/>"#,
+                r#"<file path="prog/lib/a/all.cpp"/>"#,
+                "</importers>",
+            ]),
+            lines(&[
+                r#"<importers of="prog/lib/a/a.h" total="2">"#,
+                "<note>the cpp graph counts the files whose #include names this file, and none through a #include \
+                 of a macro</note>",
+                r#"<file path="prog/lib/a/a.cpp"/>"#,
+                r#"<file path="prog/lib/a/all.cpp" hops="2"/>"#,
+                "</importers>",
+            ]),
+            lines(&[
+                r#"<importers of="prog/lib/a/res/a.rc" total="1">"#,
+                &format!(
+                    "<note>no indexed language claims this file, so no code graph holds it - read or grep it; \
+                     {jam_counts}</note>"
+                ),
+                r#"<file path="prog/lib/a/jamfile" lang="jam"/>"#,
+                "</importers>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn a_jamfile_that_names_a_library_in_a_dependency_list_is_an_importer_of_its_jamfile() {
     let tree = tree(&[
         (

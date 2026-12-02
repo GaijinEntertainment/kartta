@@ -19,7 +19,7 @@ pub(crate) use self::calls::{
 };
 pub(crate) use self::files::{Selection, default_cut, dir, globbed, grep, grep_context, paths};
 pub(crate) use self::symbols::{
-    Found, ImportersAsk, NameDefinitions, Read, definitions, hits, implementations,
+    Elsewhere, Found, ImportersAsk, NameDefinitions, Read, definitions, hits, implementations,
     implementations_outside, importers, outline,
 };
 pub(crate) use self::unused::{UnusedAsk, unused};
