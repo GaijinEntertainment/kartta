@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::inspection::Inspection;
+use crate::matches::Narrowing;
 use crate::postings::{self, Shape};
 use crate::requirement::Requirement;
 use crate::trigram::Trigram;
@@ -261,7 +262,7 @@ impl ContentIndexes {
         requirement: &Requirement,
         ids: IdPositions<'_>,
         entries: usize,
-    ) -> Option<Narrowed> {
+    ) -> Result<Narrowed, Narrowing> {
         let mut positions = Bits::new(entries);
         for segment in &self.segments {
             segment.admit(requirement, ids, &mut positions)?;
@@ -270,7 +271,7 @@ impl ContentIndexes {
             positions.insert(at as usize);
         }
 
-        Some(Narrowed { positions })
+        Ok(Narrowed { positions })
     }
 }
 
@@ -309,16 +310,23 @@ impl ContentIndex {
         requirement: &Requirement,
         ids: IdPositions<'_>,
         positions: &mut Bits,
-    ) -> Option<()> {
-        let found = self.ids(requirement).ok()??;
-        let offset = self.first_id.checked_sub(ids.first)? as usize;
+    ) -> Result<(), Narrowing> {
+        let found = match self.ids(requirement) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Err(Narrowing::NoTrigram),
+            Err(Unreadable) => return Err(Narrowing::IndexUnreadable),
+        };
+        let offset = self
+            .first_id
+            .checked_sub(ids.first)
+            .ok_or(Narrowing::IndexUnreadable)? as usize;
         found.for_each_one(|id| {
             if let Some(&at) = ids.positions.get(offset + id) {
                 positions.insert(at as usize);
             }
         });
 
-        Some(())
+        Ok(())
     }
 
     fn ids(&self, requirement: &Requirement) -> Lookup<Option<Bits>> {
@@ -491,6 +499,14 @@ impl ContentIndex {
             postings::for_each(list.shape, &bytes, |id| ids.push(id));
         }
         ids
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cut_storage(&self) -> std::io::Result<()> {
+        match &self.blob {
+            Blob::File { file, .. } => file.set_len(0),
+            Blob::Memory(_) | Blob::Mapped(_) => Ok(()),
+        }
     }
 
     #[cfg(test)]

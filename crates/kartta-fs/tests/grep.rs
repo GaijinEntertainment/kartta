@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::{tree, write};
 use kartta_fs::{
     BuildError, BuildOptions, BuildOutcome, CancelToken, Case, Content, ContentIndexStorage,
-    ContentVisitor, Cut, Filter, GrepOptions, Index, LineKind, Matches, Patterns,
+    ContentVisitor, Cut, Filter, GrepOptions, Index, LineKind, Matches, Narrowing, Patterns,
 };
 use tempfile::TempDir;
 
@@ -808,8 +808,12 @@ fn a_visitor_beside_the_index_is_still_handed_only_what_it_wants() {
 #[test]
 fn a_build_not_asked_for_one_has_no_content_index() {
     let dir = tree(&[("main.rs", "fn main() {}\n")]);
+    let index = index(dir.path());
 
-    assert_eq!(index(dir.path()).content_index_stats(), None);
+    let found = index.grep(&patterns(&["fn main"]), &GrepOptions::default());
+
+    assert_eq!(index.content_index_stats(), None);
+    assert_eq!(found.narrowing(), Narrowing::NoIndex);
 }
 
 #[cfg(unix)]
@@ -900,6 +904,18 @@ fn a_literal_rules_out_every_file_missing_one_of_its_trigrams() {
     assert_eq!(printed(&index, &matches), ["hit.txt:1:needle"]);
     assert_eq!(matches.searched(), 1);
     assert_eq!(matches.ruled_out(), 2);
+    assert_eq!(matches.narrowing(), Narrowing::Narrowed);
+}
+
+#[test]
+fn a_search_the_index_narrowed_says_so_though_it_ruled_nothing_out() {
+    let dir = tree(&[("a.txt", "needle\n"), ("b.txt", "a needle\n")]);
+    let index = build(dir.path(), None).index;
+
+    let matches = index.grep(&patterns(&["needle"]), &GrepOptions::default());
+
+    assert_eq!(matches.ruled_out(), 0);
+    assert_eq!(matches.narrowing(), Narrowing::Narrowed);
 }
 
 #[test]
@@ -911,6 +927,7 @@ fn a_pattern_that_needs_no_trigram_reads_every_candidate() {
 
     assert_eq!(matches.ruled_out(), 0);
     assert_eq!(matches.searched(), 2);
+    assert_eq!(matches.narrowing(), Narrowing::NoTrigram);
 }
 
 #[test]
@@ -1069,6 +1086,7 @@ fn assert_gave_up_content_index(outcome: &BuildOutcome, dir: &Path) {
     let found = index.grep(&patterns(&["fn main"]), &GrepOptions::default());
     assert_eq!(printed(index, &found), ["main.rs:1:fn main() {}"]);
     assert_eq!(found.ruled_out(), 0, "nothing narrowed the search");
+    assert_eq!(found.narrowing(), Narrowing::IndexNotKept);
 }
 
 #[test]
