@@ -59,6 +59,7 @@
         }
       ],
       "lines": 3,
+      "narrowing": "narrowed",
       "oversized": 0,
       "ruled_out": 12,
       "searched": 2,

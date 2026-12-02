@@ -130,9 +130,12 @@ type Grep struct {
 	Binary     int  `json:"binary"`
 	Oversized  int  `json:"oversized"`
 	// RuledOut counts the candidates the content index ruled out unread.
-	RuledOut   int           `json:"ruled_out"`
-	Unsearched int           `json:"unsearched"`
-	Failures   []GrepFailure `json:"failures"`
+	RuledOut   int `json:"ruled_out"`
+	Unsearched int `json:"unsearched"`
+	// Narrowing says whether the content index narrowed the search, or why it did not: narrowed, no_index,
+	// index_not_kept, no_trigram or index_unreadable. Every value but narrowed rules no candidate out, so RuledOut is 0.
+	Narrowing string        `json:"narrowing"`
+	Failures  []GrepFailure `json:"failures"`
 	// StoppedBuild is nil unless the answer reads a stopped build's index.
 	StoppedBuild *StoppedBuild `json:"stopped_build,omitempty"`
 }

@@ -2725,6 +2725,7 @@ fn a_content_index_that_cannot_be_kept_leaves_the_graphs_and_says_why_through_a_
     assert_eq!(ok(&kartta, "stats", &Value::Null), built);
     let found = ok(&kartta, "grep", &json!({ "patterns": ["helper"] }));
     assert_eq!(found["files"].as_array().map(Vec::len), Some(1), "{found}");
+    assert_eq!(found["narrowing"], "index_not_kept", "{found}");
 
     let refreshed = ok(&kartta, "refresh", &Value::Null);
     let stats = ok(&kartta, "stats", &Value::Null);
@@ -2751,6 +2752,18 @@ fn a_source_whose_file_left_the_tree_answers_why_in_its_place() {
     let found = &answer["matches"][0]["found"][0];
     assert!(found["error"].is_string(), "{found}");
     assert!(found.get("source").is_none(), "{found}");
+}
+
+#[test]
+fn a_grep_of_a_build_without_a_content_index_says_none_narrowed_it() {
+    let tree = tree();
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    let found = ok(&kartta, "grep", &json!({ "patterns": ["helper"] }));
+
+    assert_eq!(found["narrowing"], "no_index", "{found}");
+    assert_eq!(found["ruled_out"], 0, "{found}");
 }
 
 #[test]
