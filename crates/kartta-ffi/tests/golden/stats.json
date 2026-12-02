@@ -100,6 +100,25 @@
           "read": 1
         }
       ],
+      "memory": {
+        "content_index": 788694,
+        "file_index": 789,
+        "follow": 1206,
+        "graphs": [
+          {
+            "bytes": 16756,
+            "name": "go"
+          },
+          {
+            "bytes": 8140,
+            "name": "cpp"
+          },
+          {
+            "bytes": 2908,
+            "name": "rust"
+          }
+        ]
+      },
       "threads": 2,
       "watch": {
         "following": false

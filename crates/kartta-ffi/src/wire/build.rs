@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kartta::{
-    BinaryExtensions, BuildError, BuildOptions, ContentIndexStorage, Engine, IgnoreSources, Index,
-    Language, LanguageFiles, PrunedNames, Stats, Watch,
+    BinaryExtensions, BuildError, BuildOptions, ContentIndexStorage, Engine, EngineMemory,
+    IgnoreSources, Index, IndexMemory, Language, LanguageFiles, PrunedNames, Stats, Watch,
 };
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -231,8 +231,30 @@ pub(crate) struct StatsAnswer<'e> {
     content_index_failure: Option<&'e str>,
     errors: &'e StoredErrors,
     watch: WatchView<'e>,
+    memory: MemoryView<'e>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stopped_build: Option<StoppedView>,
+}
+
+/// The bytes the engine holds, by component, as `Engine::memory` sums them when asked: the content index's and the
+/// follow state's absent at 0, as a graph's `bytes` is.
+#[derive(Serialize)]
+struct MemoryView<'e> {
+    file_index: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    content_index: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    content_index_mapped: usize,
+    graphs: Vec<GraphMemory<'e>>,
+    #[serde(skip_serializing_if = "is_zero")]
+    follow: usize,
+}
+
+#[derive(Serialize)]
+struct GraphMemory<'e> {
+    name: &'e str,
+    #[serde(skip_serializing_if = "is_zero")]
+    bytes: usize,
 }
 
 /// What a file query's answer reads from when a cancel stopped the last build: the entries that build's index holds,
@@ -306,6 +328,7 @@ impl<'e> StatsAnswer<'e> {
             content_index_failure: engine.index().content_index_failure(),
             errors,
             watch: WatchView::new(watch),
+            memory: MemoryView::of(engine.memory()),
             stopped_build: None,
         }
     }
@@ -322,7 +345,33 @@ impl<'e> StatsAnswer<'e> {
             content_index_failure: stopped.index.content_index_failure(),
             errors: &stopped.errors,
             watch: WatchView::new(None),
+            memory: MemoryView::of_index(stopped.index.memory()),
             stopped_build: Some(stopped.view()),
+        }
+    }
+}
+
+impl<'e> MemoryView<'e> {
+    fn of(memory: EngineMemory<'e>) -> Self {
+        Self {
+            graphs: memory
+                .families
+                .into_iter()
+                .map(|(name, bytes)| GraphMemory { name, bytes })
+                .collect(),
+            follow: memory.follow,
+            ..Self::of_index(memory.index)
+        }
+    }
+
+    /// What an index alone holds, as a stopped build's: no graph and nothing followed.
+    const fn of_index(index: IndexMemory) -> Self {
+        Self {
+            file_index: index.allocated,
+            content_index: index.content_index_allocated,
+            content_index_mapped: index.content_index_mapped,
+            graphs: Vec::new(),
+            follow: 0,
         }
     }
 }

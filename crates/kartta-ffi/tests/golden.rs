@@ -4,7 +4,8 @@
 //! request too, named after the method and what it pins, as `references-unmatched.json`, or `list-not_found.json` for
 //! a request the method refuses. The requests run on one handle, the build first and the rest in the order of their
 //! file names, so the goldens after the refreshes pin that a refresh of the unchanged fixture changes no answer. Every
-//! value must match exactly, except a `score`, which must agree with the pinned one within a relative 1e-12.
+//! value must match exactly, except a `score`, which must agree with the pinned one within a relative 1e-12, and a
+//! count under `memory`, which must be 0 where the pinned one is.
 //! `KARTTA_FFI_BLESS=1` writes the answers the dispatch gives now in place of the pinned ones.
 #![expect(
     clippy::expect_used,
@@ -35,6 +36,8 @@ fn pin_agreeing_scores(answer: &mut Value, golden: &Value) {
                 };
                 if key == "score" && scores_agree(value, pinned) {
                     value.clone_from(pinned);
+                } else if key == "memory" {
+                    pin_agreeing_bytes(value, pinned);
                 } else {
                     pin_agreeing_scores(value, pinned);
                 }
@@ -43,6 +46,31 @@ fn pin_agreeing_scores(answer: &mut Value, golden: &Value) {
         (Value::Array(answer), Value::Array(golden)) => {
             for (item, pinned) in answer.iter_mut().zip(golden) {
                 pin_agreeing_scores(item, pinned);
+            }
+        }
+        _ => {}
+    }
+}
+
+// constraint: a byte count follows the sizes the platform gives the engine's types and the length of the root's
+// path, so only whether it is 0 is pinned
+fn pin_agreeing_bytes(answer: &mut Value, golden: &Value) {
+    match (answer, golden) {
+        (Value::Number(count), Value::Number(pinned))
+            if (count.as_u64() == Some(0)) == (pinned.as_u64() == Some(0)) =>
+        {
+            *count = pinned.clone();
+        }
+        (Value::Object(answer), Value::Object(golden)) => {
+            for (key, value) in answer {
+                if let Some(pinned) = golden.get(key) {
+                    pin_agreeing_bytes(value, pinned);
+                }
+            }
+        }
+        (Value::Array(answer), Value::Array(golden)) => {
+            for (item, pinned) in answer.iter_mut().zip(golden) {
+                pin_agreeing_bytes(item, pinned);
             }
         }
         _ => {}
@@ -134,4 +162,25 @@ fn a_score_that_differs_in_a_real_digit_does_not_agree() {
 #[test]
 fn a_number_outside_a_score_must_match_exactly() {
     assert!(!agrees_with_golden(PINNED_SCORE, 0.702_477_415_651_192_5));
+}
+
+fn bytes_agree(answer: &Value) -> bool {
+    let golden =
+        json!({ "memory": { "file_index": 4096, "graphs": [{ "name": "go", "bytes": 512 }] } });
+    let mut answer = json!({ "memory": answer });
+    pin_agreeing_scores(&mut answer, &golden);
+    answer == golden
+}
+
+#[test]
+fn a_byte_count_agrees_with_any_pinned_one_but_0() {
+    assert!(bytes_agree(
+        &json!({ "file_index": 4100, "graphs": [{ "name": "go", "bytes": 1 }] })
+    ));
+    assert!(!bytes_agree(
+        &json!({ "file_index": 4100, "graphs": [{ "name": "go", "bytes": 0 }] })
+    ));
+    assert!(!bytes_agree(
+        &json!({ "file_index": 4100, "graphs": [{ "name": "rust", "bytes": 1 }] })
+    ));
 }

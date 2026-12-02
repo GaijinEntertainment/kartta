@@ -250,6 +250,7 @@ export type Stats = {
 	content_index_failure?: string;
 	errors: BuildErrors;
 	watch: Watch;
+	memory: Memory;
 	/** Present when the answer reads a stopped build's index, which leaves `languages` and `graphs` empty. */
 	stopped_build?: StoppedBuild;
 };
@@ -299,6 +300,40 @@ export type GraphStats = {
 	updates: number;
 	types: number;
 	includes: number;
+};
+
+/**
+ * The bytes the engine holds, by component, summed over its structures when the answer is made, each block at the size
+ * the engine asked for rather than what the allocator rounded it up to. The process holds more: the free space the
+ * build left in the allocator, the threads' stacks and the library's own pages.
+ */
+export type Memory = {
+	/** The bytes the index allocated for its entries and what it knows of them, the content index apart. */
+	file_index: number;
+	/**
+	 * The bytes the content index allocated: the whole index where `memory` storage keeps it, and wherever it is kept,
+	 * the records that find its lists. Absent at 0.
+	 */
+	content_index?: number;
+	/**
+	 * The bytes of the content index mapped from its scratch file, where `mapped` storage keeps it; the system keeps
+	 * resident only the pages searches read. Absent at 0.
+	 */
+	content_index_mapped?: number;
+	/** Each family's graph, in the order of `graphs`. */
+	graphs: GraphMemory[];
+	/**
+	 * The bytes an engine built with `stamps` keeps to follow its tree: each held file's path and the questions its
+	 * resolution asked, and the tables a refresh finds files in. Absent at 0.
+	 */
+	follow?: number;
+};
+
+/** The bytes one family's graph allocated: its files, the names it interned and the tables that find them. */
+export type GraphMemory = {
+	name: string;
+	/** Absent at 0. */
+	bytes?: number;
 };
 
 /** What a content index holds. */
