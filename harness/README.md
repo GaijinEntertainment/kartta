@@ -195,8 +195,8 @@ from.
    `list_dir` of the root at depth 1, and at depth 2 capped at 200.
 3. Per family, sorted:
    - `glob_files` of the family's files, the full list, as `lib/languages.py` lists the files each language of the
-     family claims. A family missing from it is reported on stderr and skipped, and `harness config languages` fails
-     while `crates/kartta-languages` ships a language the table lacks.
+     family claims. A family missing from it is reported on stderr and skipped, and `harness config languages`, which
+     CI runs, fails while `crates/kartta-languages` ships a language the table lacks.
    - `file_outline` of every Kth file of that sorted list (`--stride`, default 20).
    - From those outlines, the `--sample` lowest-ranked callables (function, method, macro; default 120), plus half as
      many types and half as many data symbols (field, variable, constant, enum-variant). Each is unique by the name
