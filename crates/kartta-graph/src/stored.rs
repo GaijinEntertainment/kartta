@@ -58,6 +58,9 @@ impl Site {
     }
 }
 
+/// Calls by their index into a file's calls, each with its callee as written.
+pub(crate) type ArguedCallees = Box<[(u32, Str)]>;
+
 #[derive(Debug)]
 pub(crate) struct StoredFile {
     pub(crate) path: Str,
@@ -73,6 +76,9 @@ pub(crate) struct StoredFile {
     // constraint: both sorted by caller, in source order within one, so `calls_by` and `local_calls_by` find a body's
     // calls without a scan
     pub(crate) calls: Box<[StoredCall]>,
+    // constraint: sorted by the index into `calls`, of each call whose callee's last name takes template arguments,
+    // which the stored callee leaves out, with the callee as written; a call stays 16 bytes
+    pub(crate) argued_callees: ArguedCallees,
     // constraint: the listing keys of the calls and the names of the uses made at file scope, sorted and once each;
     // they have no symbol to resolve from, so they are kept as names the file spells and not as sites
     pub(crate) file_scope_names: Box<[Str]>,
@@ -100,6 +106,7 @@ impl StoredFile {
             callables,
             folded,
             calls,
+            argued_callees,
             file_scope_names,
             local_calls,
             uses,
@@ -116,6 +123,7 @@ impl StoredFile {
             + size_of_val(&**callables)
             + size_of_val(&**folded)
             + size_of_val(&**calls)
+            + size_of_val(&**argued_callees)
             + size_of_val(&**file_scope_names)
             + size_of_val(&**local_calls)
             + size_of_val(&**uses)
@@ -124,6 +132,15 @@ impl StoredFile {
             + size_of_val(&**bindings)
             + size_of_val(&**assertions)
             + words.get().map_or(0, WordSet::allocated_bytes)
+    }
+
+    /// The callee of the call at `index` as written, where its last name takes template arguments.
+    pub(crate) fn argued_callee(&self, index: u32) -> Option<Str> {
+        let at = self
+            .argued_callees
+            .binary_search_by_key(&index, |&(call, _)| call)
+            .ok()?;
+        Some(self.argued_callees[at].1)
     }
 
     pub(crate) fn holder(&self, index: u32) -> Option<u32> {

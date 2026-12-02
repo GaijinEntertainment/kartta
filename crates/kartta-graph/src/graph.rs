@@ -12,11 +12,12 @@ use kartta_lang::{
 use crate::order::PathOrder;
 use crate::resolve::derives;
 use crate::stored::{
-    Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
-    StoredCallable, StoredFile, StoredLocalCall, StoredReExport, StoredSymbol, StoredUse, SymbolAt,
-    UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
+    ArguedCallees, Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding,
+    StoredCall, StoredCallable, StoredFile, StoredLocalCall, StoredReExport, StoredSymbol,
+    StoredUse, SymbolAt, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
 };
 use crate::strings::{Str, Strings};
+use crate::twins::without_own_arguments;
 
 pub(crate) const QUALIFIER_SEPARATORS: [char; 5] = ['.', ':', '\\', '#', '/'];
 
@@ -825,20 +826,28 @@ impl Graph {
             .map(|symbol| self.store_symbol(symbol))
             .collect();
 
+        let dir_key = self.strings.intern(dir);
+        let parent_dir = self.strings.intern(path::dir(dir));
+        let package = extraction
+            .package
+            .as_deref()
+            .map(|package| self.strings.intern(package));
+        let parents = self.store_parents(&extraction.symbols);
+        let value_types = self.store_value_types(&extraction.symbols);
+        let callables = self.store_callables(extraction);
+        let (calls, argued_callees) = self.store_calls(extraction);
         StoredFile {
             path,
-            dir: self.strings.intern(dir),
-            parent_dir: self.strings.intern(path::dir(dir)),
-            package: extraction
-                .package
-                .as_deref()
-                .map(|package| self.strings.intern(package)),
-            parents: self.store_parents(&extraction.symbols),
-            value_types: self.store_value_types(&extraction.symbols),
+            dir: dir_key,
+            parent_dir,
+            package,
+            parents,
+            value_types,
             locals: locals(extraction),
-            callables: self.store_callables(extraction),
+            callables,
             folded: folded(extraction),
-            calls: self.store_calls(extraction),
+            calls,
+            argued_callees,
             file_scope_names: self.store_file_scope_names(extraction),
             local_calls: local_calls(extraction),
             uses: self.store_uses(extraction),
@@ -950,17 +959,20 @@ impl Graph {
 
     // constraint: a stored call keeps its caller in the bits its marks leave, so a call inside a definition past the
     // `StoredCall::CALLERS`th of its file is not kept
-    fn store_calls(&mut self, extraction: &Extraction) -> Box<[StoredCall]> {
+    fn store_calls(&mut self, extraction: &Extraction) -> (Box<[StoredCall]>, ArguedCallees) {
         let return_paths = self.conventions.receivers == Receivers::ReturnPaths;
         let inherited_fields = self.conventions.receivers == Receivers::InheritedFields;
         let typed = matches!(self.conventions.declared_types, DeclaredTypes::Nominal(_));
-        let mut calls: Vec<StoredCall> = extraction
+        let mut calls: Vec<(StoredCall, Option<Str>)> = extraction
             .calls
             .iter()
             .filter(|call| holds(extraction, call.site_of) && call.site_of.0 < StoredCall::CALLERS)
             .map(|call| {
                 let rooted = self.written_from_root(&call.callee);
-                let callee = rooted.unwrap_or(&call.callee);
+                let written = rooted.unwrap_or(&call.callee);
+                let callee = self.unargued_callee(written);
+                let argued =
+                    (callee.len() < written.len()).then(|| self.strings.intern(&call.callee));
                 let receiver = call.receiver.as_deref();
                 let class = receiver.and_then(|receiver| self.class_named(receiver));
                 if return_paths
@@ -1012,11 +1024,22 @@ impl Graph {
                 if call.made_by_a_container {
                     stored = stored.by_a_container();
                 }
-                stored
+                (stored, argued)
             })
             .collect();
-        calls.sort_by_key(|call| call.caller());
-        calls.into_boxed_slice()
+        calls.sort_by_key(|(call, _)| call.caller());
+        let argued = (calls.iter().enumerate())
+            .filter_map(|(index, &(_, argued))| Some((narrow(index), argued?)))
+            .collect();
+        (calls.into_iter().map(|(call, _)| call).collect(), argued)
+    }
+
+    /// A callee without the template arguments its last name takes, where the language writes scopes.
+    fn unargued_callee<'a>(&self, callee: &'a str) -> &'a str {
+        self.conventions
+            .scope_separator
+            .and_then(|_| without_own_arguments(callee))
+            .unwrap_or(callee)
     }
 
     fn store_file_scope_names(&mut self, extraction: &Extraction) -> Box<[Str]> {
@@ -1026,7 +1049,7 @@ impl Graph {
                 continue;
             }
             let callee = self.written_from_root(&call.callee).unwrap_or(&call.callee);
-            let callee = self.strings.intern(callee);
+            let callee = self.strings.intern(self.unargued_callee(callee));
             keys.push(self.intern_listing_key(callee));
         }
         for site in &extraction.uses {

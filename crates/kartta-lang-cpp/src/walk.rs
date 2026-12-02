@@ -1522,7 +1522,12 @@ int defined_and_declared(int x) { return x; }
 
         assert_eq!(
             callees(&raw),
-            ["::dgs_get_settings", "::ns::helper", "ns::other", "::tmpl"]
+            [
+                "::dgs_get_settings",
+                "::ns::helper",
+                "ns::other",
+                "::tmpl<int>"
+            ]
         );
         assert_eq!(symbol(&raw, "W").parents, ["::Base"]);
     }
@@ -4083,6 +4088,27 @@ void F() {
         assert_eq!(
             calls,
             [("Widget", Some("Widget")), ("method", Some("Widget"))]
+        );
+    }
+
+    #[test]
+    fn scoped_template_calls_keep_their_scopes_and_own_template_arguments_as_written() {
+        let raw = extract(
+            b"void f() {\n  dag::bit_cast<float>(1u);\n  a::b::make<int, 2>();\n  ::ns::get<T>();\n\
+              Box<int>::create<char>();\n  T::template apply<int>(0);\n  ns::plain();\n  ns::vec <1>();\n}\n",
+        );
+
+        assert_eq!(
+            callees(&raw),
+            [
+                "dag::bit_cast<float>",
+                "a::b::make<int, 2>",
+                "::ns::get<T>",
+                "Box<int>::create<char>",
+                "T::apply<int>",
+                "ns::plain",
+                "ns::vec<1>",
+            ]
         );
     }
 

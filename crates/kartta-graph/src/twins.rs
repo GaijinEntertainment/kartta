@@ -387,6 +387,12 @@ impl<'g> Cascade<'g> {
         })
     }
 
+    /// Whether `class`, or a class around it, is a specialization whose head takes other template arguments than
+    /// `written` spells.
+    pub(crate) fn takes_other_arguments(&self, class: SymbolAt, written: &str) -> bool {
+        self.rank(class, &arguments(written)).0 == Rank::Other
+    }
+
     /// How the arguments a receiver spells, its class's first, match the ones `class` and the classes around it take,
     /// and whether `class` is a partial specialization, one whose head declares template parameters.
     fn rank(&self, class: SymbolAt, arguments: &[Option<&str>]) -> (Rank, bool) {
@@ -508,6 +514,16 @@ fn segments(written: &str) -> Vec<(usize, usize)> {
 fn segment_arguments(segment: &str) -> Option<&str> {
     let open = segment.find('<')?;
     segment[open + 1..].strip_suffix('>')
+}
+
+/// A callee's spelling without the template arguments its last name takes, `ns::vec` of `ns::vec<1>`; `None` where
+/// that name takes none, an operator's `<=>` among them.
+pub(crate) fn without_own_arguments(written: &str) -> Option<&str> {
+    let &(start, end) = segments(written).last()?;
+    let segment = &written[start..end];
+    let open = segment.find('<').filter(|&open| open > 0)?;
+    (!segment.starts_with("operator") && segment_arguments(segment).is_some())
+        .then(|| &written[..start + open])
 }
 
 /// The part of a receiver's spelling that names its class by scopes alone, as a class's qualified name does: `ns::Box`
@@ -686,6 +702,35 @@ mod tests {
                 "ns::Box",
                 "Inner",
                 "b::C"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_callee_drops_only_the_arguments_its_last_name_takes() {
+        let cut: Vec<Option<&str>> = [
+            "ns::vec<1>",
+            "::ns::Box<a::B<c>, d>",
+            "Box<int>::create<char>",
+            "Box<int>::create",
+            "ns::plain",
+            "ns::operator<=>",
+            "Less<(1 > 2)>",
+        ]
+        .into_iter()
+        .map(without_own_arguments)
+        .collect();
+
+        assert_eq!(
+            cut,
+            [
+                Some("ns::vec"),
+                Some("::ns::Box"),
+                Some("Box<int>::create"),
+                None,
+                None,
+                None,
+                Some("Less"),
             ]
         );
     }

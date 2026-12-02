@@ -51,6 +51,8 @@ pub(crate) struct Call {
     /// The receiver as written, under [`DeclaredTypes::Nominal`] where it ends in the type arguments of its type, which
     /// `receiver` leaves out.
     pub(crate) type_arguments: Option<Str>,
+    /// The callee as written, where its last name takes template arguments, which `callee` leaves out.
+    pub(crate) argued_callee: Option<Str>,
     pub(crate) written_from_root: bool,
     pub(crate) names_a_runtime_method: bool,
     pub(crate) on_a_class: bool,
@@ -74,6 +76,7 @@ impl Call {
             callee,
             receiver: None,
             type_arguments: None,
+            argued_callee: None,
             written_from_root: false,
             names_a_runtime_method: false,
             on_a_class: false,
@@ -226,6 +229,7 @@ impl<'g> Cascade<'g> {
                     callee: call.callee,
                     receiver,
                     type_arguments,
+                    argued_callee: file.argued_callee(index),
                     written_from_root: call.is_written_from_root(),
                     names_a_runtime_method: call.receiver.is_some()
                         && self.is_runtime_method(call.callee),
@@ -249,6 +253,7 @@ impl<'g> Cascade<'g> {
                     callee: file.symbols[call.local as usize].name,
                     receiver: None,
                     type_arguments: None,
+                    argued_callee: None,
                     written_from_root: false,
                     names_a_runtime_method: false,
                     on_a_class: false,
@@ -886,6 +891,7 @@ impl<'g> Cascade<'g> {
         };
         let resolved = (self.resolve_by_tiers(call))
             .or_else(|miss| self.extension(call).ok_or(miss))
+            .and_then(|(at, confidence)| Ok((self.class_the_arguments_name(call, at)?, confidence)))
             .and_then(|(at, confidence)| {
                 if self.is_unbound_namespace(at) || !self.constant_receiver_reaches(call, at) {
                     Err(Miss::NotAdmitted)
@@ -2799,6 +2805,40 @@ impl<'g> Cascade<'g> {
         };
         self.twin(caller, &written, &tier)
             .map_or(first, Twin::member)
+    }
+
+    // constraint: a template and its specializations share one qualified name, so a construction that writes the
+    // class's template arguments, `ns::vec<1>()`, names one of them as a receiver's arguments do; a function template's
+    // arguments name no other definition; a class whose head takes other arguments, as a specialization a macro builds
+    // and the graph holds no symbol of leaves, is surely not the one constructed
+    /// Of the classes of the qualified name of `at`, a class the call binds, the one the template arguments the callee
+    /// writes name, else `at`; ambiguous where that class's head takes other arguments.
+    fn class_the_arguments_name(&self, call: &Call, at: SymbolAt) -> Result<SymbolAt, Miss> {
+        let Some(written) = call.argued_callee else {
+            return Ok(at);
+        };
+        let symbol = self.graph.sym(at);
+        if !derives(symbol.kind) {
+            return Ok(at);
+        }
+        let written = self.graph.strings.resolve(written);
+        let mut classes: Vec<SymbolAt> = (self.qualified_as(symbol.qualified_name))
+            .filter(|&class| {
+                class == at
+                    || (derives(self.graph.sym(class).kind) && self.reaches(call.file, class.file))
+            })
+            .collect();
+        classes.sort_by_key(|&class| self.graph.order_of(class));
+        classes.dedup();
+        let class = match self.twin(call.caller_at(), written, &classes) {
+            Some(Twin::Member(class)) => class,
+            _ => at,
+        };
+        if self.takes_other_arguments(class, written) {
+            Err(Miss::Ambiguous)
+        } else {
+            Ok(class)
+        }
     }
 
     // constraint: a member nested in a class can keep the class's whole qualified name, `ns::Widget::Kind`, which a
