@@ -6,6 +6,8 @@ use super::{Binding, Emitter, Scope};
 use crate::syntax::{child_nodes, named_child_nodes, parents, start_line, unquote};
 
 const IMPORT_FORM: u32 = 0;
+/// An import whose clause binds a default name: `names` holds the names [`IMPORT_FORM`] would, then that name.
+pub(crate) const DEFAULT_IMPORT_FORM: u32 = 1;
 
 impl Emitter<'_> {
     pub(super) fn import_statement(&mut self, node: Node<'_>) {
@@ -18,6 +20,12 @@ impl Emitter<'_> {
         };
         let specifier = unquote(text(source, self.source));
         self.push_directive(specifier, start_line(node), Some(node));
+        if let Some(default) = default_import(node)
+            && let Some(directive) = self.raw.directives.last_mut()
+        {
+            directive.form = DEFAULT_IMPORT_FORM;
+            directive.names.push(text(default, self.source));
+        }
     }
 
     /// Declares the names `binder`, an import or a declarator that [`binds_a_require`], binds until `until`.
@@ -121,6 +129,16 @@ impl Emitter<'_> {
                 .push(Scope::spanning(target, target, id, Some(id)));
         }
     }
+}
+
+// constraint: an import that `type` or `typeof` marks binds a type alone, which no call names
+fn default_import(statement: Node<'_>) -> Option<Node<'_>> {
+    if child_nodes(statement).any(|child| matches!(child.kind(), "type" | "typeof")) {
+        return None;
+    }
+    child_nodes(statement)
+        .find(|clause| clause.kind() == "import_clause")
+        .and_then(|clause| child_nodes(clause).find(|name| name.kind() == "identifier"))
 }
 
 /// Whether `declarator` takes the module a `require` of a string names, as `const fs = require("fs")` does.

@@ -76,6 +76,44 @@ fn a_name_imported_from_a_package_outside_the_repository_is_bound_outside_it() {
 }
 
 #[test]
+fn a_default_import_of_a_file_that_resolves_binds_its_name_to_that_file_s_default_export() {
+    let files = MemoryRepository::new([
+        ("src/Box.vue", ""),
+        ("src/card.ts", ""),
+        ("src/shape.ts", ""),
+        ("src/app.tsx", ""),
+    ]);
+    let source = "import Box from \"./Box.vue\";\n\
+                  import Card, { Suit } from \"./card\";\n\
+                  import type Shape from \"./shape\";\n\
+                  import * as Cards from \"./card\";\n\
+                  import Gone from \"./missing\";\n\
+                  import React, { useState } from \"react\";\n";
+
+    let extraction = resolved("src/app.tsx", source, &files);
+
+    let bound: Vec<_> = (extraction.bindings.iter())
+        .map(|binding| {
+            (
+                binding.alias.as_deref(),
+                binding.target_dir.as_deref(),
+                binding.last_segment.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        bound,
+        [
+            (Some("Box"), Some("src/Box.vue"), "default"),
+            (Some("Card"), Some("src/card.ts"), "default"),
+            (Some("React"), None, "react"),
+            (Some("useState"), None, "react"),
+        ],
+        "a type-only import, a namespace import and a path that resolves nothing bind no default export"
+    );
+}
+
+#[test]
 fn a_hash_specifier_stops_at_the_nearest_package_even_without_imports() {
     let files = MemoryRepository::new([
         (

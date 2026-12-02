@@ -9,6 +9,7 @@ use kartta_lang::{
 use crate::config::is_vendored;
 use crate::generated::name_marks_generated;
 use crate::modules::{Configs, Modules};
+use crate::walk::DEFAULT_IMPORT_FORM;
 
 #[derive(PartialEq)]
 pub(crate) struct JstsResolver {
@@ -50,10 +51,17 @@ impl Resolver for JstsResolver {
                 re_export.source_file.clone_from(&target);
             }
 
+            let mut names = directive.names;
+            let default = (directive.form == DEFAULT_IMPORT_FORM)
+                .then(|| names.pop())
+                .flatten();
             match target {
-                Some(target) => extraction.includes.push(IncludeRef::new(target)),
+                Some(target) => {
+                    (extraction.bindings).extend(default.map(|name| bind_default(name, &target)));
+                    extraction.includes.push(IncludeRef::new(target));
+                }
                 None if !directive.spec.is_empty() => {
-                    bind_outside(&mut extraction.bindings, &directive.spec, directive.names);
+                    bind_outside(&mut extraction.bindings, &directive.spec, names);
                     extraction.imports.push(ImportRef::new(
                         directive.spec,
                         Vec::new(),
@@ -70,6 +78,13 @@ impl Resolver for JstsResolver {
     fn resolves_as(&self, kept: &dyn Resolver) -> bool {
         (kept as &dyn Any).downcast_ref::<Self>() == Some(self)
     }
+}
+
+// constraint: a default import binds its name to what the module it names exports as `default`, ecma262's ImportEntry
+// of an ImportedDefaultBinding (`spec.html:29769-29772`)
+fn bind_default(name: String, target: &str) -> ImportBinding {
+    let export = ImportBinding::DEFAULT_EXPORT.to_owned();
+    ImportBinding::new(Some(name), Some(target.to_owned()), export)
 }
 
 // constraint: a name imported from a module outside the repository holds that module's code, so a member call through
