@@ -1927,11 +1927,15 @@ impl<'g> Cascade<'g> {
             })
     }
 
+    // constraint: a field or a property of the name is no method the arguments or a gate turn away, and a lookup the
+    // call invokes drops every member that cannot be invoked, C# standard `expressions.md`:397-409
     fn owned_out_of_reach(&self, call: &Call, candidates: &Candidates<'_>) -> bool {
         candidates.turned_away
             && call.receiver.is_some_and(|receiver| {
-                (self.named(call.callee).iter())
-                    .any(|&at| self.graph.sym(at).owner == Some(receiver))
+                (self.named(call.callee).iter()).any(|&at| {
+                    let symbol = self.graph.sym(at);
+                    symbol.owner == Some(receiver) && self.is_call_target(symbol)
+                })
             })
     }
 

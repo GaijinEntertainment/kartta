@@ -363,3 +363,79 @@ fn a_call_on_a_value_of_a_sub_interface_reaches_a_method_a_class_inherits_beside
         ])]
     );
 }
+
+const TOKENS: &[(&str, &str)] = &[
+    (
+        "src/Fx.Linq/Token.cs",
+        concat!(
+            "namespace Fx.Linq;\n",
+            "\n",
+            "public abstract class Token : IEnumerable<Token>\n",
+            "{\n",
+            "    public virtual T Value<T>(object key) => default;\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Linq/Val.cs",
+        concat!(
+            "namespace Fx.Linq;\n",
+            "\n",
+            "public class Val : Token\n",
+            "{\n",
+            "    public object Value { get; set; }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Linq/Extensions.cs",
+        concat!(
+            "namespace Fx.Linq;\n",
+            "\n",
+            "public static class Extensions\n",
+            "{\n",
+            "    public static U Value<U>(this IEnumerable<Token> value) => default;\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.App/Report.cs",
+        concat!(
+            "using Fx.Linq;\n",
+            "\n",
+            "namespace Fx.App;\n",
+            "\n",
+            "public class Report\n",
+            "{\n",
+            "    private static readonly Val Single = new Val();\n",
+            "\n",
+            "    public string Convert() => Single.Value<string>();\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn a_call_on_a_value_binds_an_extension_where_no_method_of_its_class_takes_its_arguments() {
+    let answers = answers(
+        TOKENS,
+        &[("find_callees", json!({"name": "Fx.App.Report.Convert"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="Fx.App.Report.Convert" total="1">"#,
+            concat!(
+                r#"<match lang="csharp" of="Convert" qn="Fx.App.Report.Convert" loc="src/Fx.App/Report.cs:9" "#,
+                r#"total="1" unexpanded="1">"#,
+            ),
+            concat!(
+                r#"<ref name="Value" qn="Fx.Linq.Extensions.Value" loc="src/Fx.Linq/Extensions.cs:5" "#,
+                r#"role="consumer" confidence="likely" hops="1" at="9"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
