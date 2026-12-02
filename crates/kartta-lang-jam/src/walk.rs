@@ -8,6 +8,8 @@ use kartta_lang::{
 use crate::lex::{Lexer, Mode, Word};
 
 const INCLUDE_FORM: u32 = 0;
+pub(crate) const SOURCE_FORM: u32 = 1;
+pub(crate) const LOCATION_FORM: u32 = 2;
 
 // constraint: the public Dagor Engine's build rules include a jamfile for each word of these lists, which a target's
 // jamfile assigns: a path as written for `Dependencies`, `$(Root)/prog/<word>/jamfile` for `UseProgLibs` and
@@ -56,6 +58,19 @@ pub(crate) fn raw_walk(source: &[u8]) -> RawExtraction {
 enum Frame {
     Block { locals: usize },
     Rule { id: SymbolId, locals: usize },
+}
+
+/// What the words of an assigned list name besides the globals they read.
+#[derive(Clone, Copy)]
+enum Naming {
+    Nothing,
+    /// A jamfile to include, its path the word between the prefix and the suffix.
+    Dependency(&'static str, &'static str),
+    /// A file the target builds, below the directory `Location` names.
+    Source,
+    /// The directory the sources after it lie in, which an assignment of no word or of a word with an expansion leaves
+    /// to none the extraction can spell.
+    Location,
 }
 
 /// What a bracketed call `[ ... ]` expects next (`jam_src/jamgram.yy:255-270`).
@@ -407,14 +422,11 @@ impl Reader<'_> {
         if let Some(head) = head {
             self.reads(head);
         }
-        let dependency_template = head.and_then(|head| {
-            let name = head.text(self.source);
-            DEPENDENCY_LISTS
-                .iter()
-                .find(|(list, ..)| *list == name)
-                .map(|&(_, prefix, suffix)| (prefix, suffix))
-        });
-        self.list_naming(dependency_template);
+        let naming = head.map_or(Naming::Nothing, |head| self.naming(&head));
+        if let (Naming::Location, Some(head)) = (naming, head) {
+            (self.raw.directives).push(RawDirective::new(LOCATION_FORM, String::new(), head.line));
+        }
+        self.list_naming(naming);
         let Some(name) = head.filter(|_| !self.in_rule()) else {
             return;
         };
@@ -434,6 +446,33 @@ impl Reader<'_> {
         self.raw.push_symbol(symbol);
     }
 
+    // constraint: the public Dagor Engine's build rules compile each word of a target's `Sources`, or of
+    // `Sources(<target>)` for one of several targets, as `$(Location)/<word>` below `$(Root)`, `Location` being
+    // the directory the jamfile assigns (`prog/_jBuild/jBuild.jam:412`, `:555`, `:2280-2281`, `:2357` and `:940` at
+    // 9639942d)
+    fn naming(&self, head: &Word) -> Naming {
+        let name = head.text(self.source);
+        if name == "Sources"
+            || name
+                .strip_prefix("Sources(")
+                .is_some_and(|rest| rest.ends_with(')'))
+        {
+            return Naming::Source;
+        }
+        if name == "Location"
+            && !self.in_rule()
+            && !self.locals.iter().any(|local| local == "Location")
+        {
+            return Naming::Location;
+        }
+        DEPENDENCY_LISTS
+            .iter()
+            .find(|(list, ..)| *list == name)
+            .map_or(Naming::Nothing, |&(_, prefix, suffix)| {
+                Naming::Dependency(prefix, suffix)
+            })
+    }
+
     fn lists(&mut self) {
         loop {
             self.list();
@@ -449,10 +488,10 @@ impl Reader<'_> {
     }
 
     fn list(&mut self) {
-        self.list_naming(None);
+        self.list_naming(Naming::Nothing);
     }
 
-    fn list_naming(&mut self, dependency_template: Option<(&str, &str)>) {
+    fn list_naming(&mut self, naming: Naming) {
         while let Some(word) = self.lexer.peek() {
             match word.keyword(self.source, Mode::List) {
                 Some(b"[") => {
@@ -463,18 +502,25 @@ impl Reader<'_> {
                 None => {
                     self.lexer.next();
                     self.reads(word);
-                    self.dependency(word, dependency_template);
+                    self.named(word, naming);
                 }
             }
         }
     }
 
-    fn dependency(&mut self, word: Word, template: Option<(&str, &str)>) {
-        let Some((prefix, suffix)) = template else {
+    fn named(&mut self, word: Word, naming: Naming) {
+        if matches!(naming, Naming::Nothing) {
             return;
+        }
+        let text = word.text(self.source);
+        let (form, spec) = match naming {
+            Naming::Nothing => return,
+            Naming::Dependency(prefix, suffix) => (INCLUDE_FORM, format!("{prefix}{text}{suffix}")),
+            Naming::Source | Naming::Location if text.contains("$(") => return,
+            Naming::Source => (SOURCE_FORM, text.into_owned()),
+            Naming::Location => (LOCATION_FORM, text.into_owned()),
         };
-        let spec = format!("{prefix}{}{suffix}", word.text(self.source));
-        (self.raw.directives).push(RawDirective::new(INCLUDE_FORM, spec, word.line));
+        (self.raw.directives).push(RawDirective::new(form, spec, word.line));
     }
 
     fn argument(&mut self) {

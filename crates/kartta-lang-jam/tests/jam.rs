@@ -236,6 +236,52 @@ fn a_word_of_a_dependency_list_includes_the_jamfile_its_build_rules_name() {
 }
 
 #[test]
+fn a_source_word_includes_the_file_below_its_location_or_beside_a_build_file_without_one() {
+    let files = [
+        "prog/engine/kernel/debug.cpp",
+        "prog/engine/kernel/win/cpuFreq.cpp",
+        "prog/engine/kernel/build/debug.cpp",
+        "prog/engine/kernel/build/local.cpp",
+        "prog/engine/kernel/build/other.cpp",
+        "prog/engine/kernel/other.cpp",
+        "prog/engine/kernel/multi.cpp",
+        "prog/unused/local.cpp",
+    ];
+
+    assert_eq!(
+        includes(
+            &files,
+            concat!(
+                "Location = prog/engine/kernel ;\n",
+                "Sources =\n  debug.cpp\n  missing.cpp\n;\n",
+                "if $(Platform) = windows { Sources += win/cpuFreq.cpp local.cpp ; }\n",
+                "Sources(app) = multi.cpp $(Generated).cpp [ GLOB . : *.c ] ;\n",
+                "Location = $(Root)/elsewhere ;\n",
+                "Sources += other.cpp ;\n",
+                "Location = prog/engine/kernel ;\n",
+                "Location = ;\n",
+                "Sources += debug.cpp ;\n",
+                "Others = debug.cpp ;\n",
+                "rule Setup { Location = prog/unused ; }\n",
+                "if $(x) { local Location ; Location = prog/unused ; }\n",
+                "Sources += local.cpp ;\n",
+            ),
+            "prog/engine/kernel/build/jamfile",
+        ),
+        [
+            "prog/engine/kernel/debug.cpp",
+            "prog/engine/kernel/win/cpuFreq.cpp",
+            "prog/engine/kernel/multi.cpp",
+            "prog/engine/kernel/build/other.cpp",
+            "prog/engine/kernel/build/debug.cpp",
+            "prog/engine/kernel/build/local.cpp",
+        ],
+        "a word naming no file below its Location, a word with an expansion and a list of another name name \
+         nothing, and a Location the extraction cannot spell or of no word leaves the build file's directory"
+    );
+}
+
+#[test]
 fn an_include_in_a_rule_or_a_branch_and_only_the_first_file_of_its_list_is_read() {
     assert_eq!(
         includes(
