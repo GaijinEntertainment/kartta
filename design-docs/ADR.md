@@ -212,7 +212,7 @@ lost, and what would reopen it.
 - [3.134 Find a doc comment by the comment forms of its language](/design-docs/adr/3.134-doc-comment-forms.md)
 - [3.174 Mark a use as a type apart from a read](/design-docs/adr/3.174-type-use-access.md)
 - [3.205 List a wide node's children through a cursor and a short node's by index](/design-docs/adr/3.205-child-walk-cost.md)
-- [3.234 List the build files that name a source file among its importers, from the build file's graph](/design-docs/adr/3.234-source-build-files.md)
+- [3.234 List the files of other languages whose includes or imports name a file among its importers](/design-docs/adr/3.234-source-build-files.md)
 - [4.53 Leave each public type open to growth unless its set is closed](/design-docs/adr/4.53-public-type-growth.md)
 
 ## crates/kartta-lang-*
