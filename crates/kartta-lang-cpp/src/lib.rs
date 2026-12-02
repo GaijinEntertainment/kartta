@@ -225,7 +225,9 @@
 //!   `@selector`, an `@encode` and an `@available`, which read as a value; a send the Objective-C grammar reads only
 //!   with an error inside is left as written, for the C++ grammar to read what it can.
 //! - A conditional that splits a statement, a return type or a linkage specification is read with its first branch
-//!   taken before the Objective-C grammar reads the file, as the C++ above reads it before its first parse.
+//!   taken before the Objective-C grammar reads the file, as the C++ above reads it before its first parse, and a
+//!   macro name alone on its line above an `@interface`, a `@protocol` or an `@implementation` is blanked there, as
+//!   one above a class key is.
 //!
 //! An `.m` file whose text opens with a `%`, a MATLAB or Octave script and never Objective-C, yields nothing.
 //!

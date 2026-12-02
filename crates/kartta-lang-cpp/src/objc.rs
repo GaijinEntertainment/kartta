@@ -29,7 +29,7 @@ pub(crate) fn extract(source: &[u8]) -> RawExtraction {
     {
         return RawExtraction::default();
     }
-    let repaired = crate::repair::split_conditionals_taken(source);
+    let repaired = crate::repair::for_objc_parse(source);
     let source = repaired.as_deref().unwrap_or(source);
     let Some(tree) = parse(&grammar(), source) else {
         return RawExtraction::default();
@@ -1604,6 +1604,61 @@ int objcTwice(int x) { return x * 2; }
                 ("View::handle: -> ping".to_owned(), Some("View"), 17),
                 ("View::later -> ping".to_owned(), Some("View"), 21),
             ]
+        );
+    }
+
+    #[test]
+    fn a_class_below_a_macro_alone_on_its_line_keeps_its_members() {
+        let header = extract(
+            b"NS_ASSUME_NONNULL_BEGIN
+
+@interface W : NSObject
+@property (nonatomic) int size;
+- (void)go;
+@end
+
+NS_ASSUME_NONNULL_END
+",
+        );
+        let protocol = extract(
+            b"FOO_BEGIN
+
+@protocol P
+- (void)ping;
+@end
+",
+        );
+        let implementation = extract(
+            b"NS_ASSUME_NONNULL_BEGIN
+
+@implementation W
+- (void)go {
+  [self go];
+}
+@end
+",
+        );
+
+        assert_eq!(
+            outline(&header),
+            [
+                ("W".to_owned(), 3, SymbolKind::Class),
+                ("W::size".to_owned(), 4, SymbolKind::Field),
+                ("W::size".to_owned(), 4, SymbolKind::Method),
+                ("W::setSize:".to_owned(), 4, SymbolKind::Method),
+                ("W::go".to_owned(), 5, SymbolKind::Method),
+            ]
+        );
+        assert_eq!(
+            outline(&protocol),
+            [
+                ("P".to_owned(), 3, SymbolKind::Interface),
+                ("P::ping".to_owned(), 4, SymbolKind::Method),
+            ]
+        );
+        assert_eq!(
+            calls(&implementation),
+            [("W::go -> go".to_owned(), Some("W"), 5)]
         );
     }
 

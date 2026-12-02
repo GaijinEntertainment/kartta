@@ -5,6 +5,7 @@ use tree_sitter::{Node, Tree};
 
 const RECOVERY_SPILL_ROWS: usize = 3;
 const CLASS_KEYS: [&[u8]; 3] = [b"class", b"struct", b"union"];
+const OBJC_CLASS_KEYS: [&[u8]; 3] = [b"@interface", b"@protocol", b"@implementation"];
 const HEAD_WORDS_MAX: usize = 4;
 const HEAD_GROUP_MAX: usize = 256;
 const HEAD_ATTRIBUTES: [&[u8]; 4] = [b"alignas", b"_Alignas", b"__declspec", b"__attribute__"];
@@ -100,12 +101,16 @@ pub(crate) fn for_parse(source: &[u8]) -> Option<Vec<u8>> {
     repaired.copy
 }
 
-/// The source with each conditional that splits a statement, a return type or a linkage read as [`for_parse`] reads
-/// it, for a grammar that reads a conditional's branches as runs of whole statements, as the C++ one does.
-pub(crate) fn split_conditionals_taken(source: &[u8]) -> Option<Vec<u8>> {
+/// The source with each lone macro line above a head and each conditional that splits a statement, a return type or a
+/// linkage read as [`for_parse`] reads them, for the Objective-C grammar, which misreads them as the C++ one does.
+pub(crate) fn for_objc_parse(source: &[u8]) -> Option<Vec<u8>> {
     let mut repaired = Repaired::of(source);
+    let mut macro_run = MacroRun::default();
     let mut at = 0;
     while at < source.len() {
+        if let Some((start, end)) = lone_macro_line(source, at, &mut macro_run) {
+            repaired.blank(start..end);
+        }
         for directives in split_conditional(source, at).into_iter().flatten() {
             repaired.blank(directives);
         }
@@ -665,7 +670,8 @@ fn bounded_find(text: &[u8], needle: &[u8]) -> Option<usize> {
 // constraint: a macro alone on its line above a template, a class or a namespace head, `JPH_NAMESPACE_BEGIN` or
 // `RTM_IMPL_FILE_PRAGMA_PUSH` above `namespace rtm {`, parses as the type of a declaration whose declarator is the key
 // or the name below it, with the class body or the namespace read as a function's body, and the errors that leaves
-// span too few rows for the spill gate. Above a function the macro reads as its return type and stays; a macro call,
+// span too few rows for the spill gate; the Objective-C grammar reads no class below one above an `@interface`, a
+// `@protocol` or an `@implementation`. Above a function the macro reads as its return type and stays; a macro call,
 // as the `TABLE_END(name)` that closes a table an earlier line opens, is no such macro, and blanking it unbalances what
 // it closes. A macro that opens a namespace of its own inside another, `ABSL_NAMESPACE_BEGIN` right after `namespace
 // absl {`, reads as the type of the declaration below it, which loses an enum or a constant and starts a function at
@@ -703,6 +709,7 @@ fn lone_macro_line(source: &[u8], line: usize, run: &mut MacroRun) -> Option<(us
         run.blanked = word == b"template"
             || word == b"namespace"
             || CLASS_KEYS.contains(&word)
+            || (OBJC_CLASS_KEYS.iter()).any(|key| source[code..].starts_with(key))
             || (source[code..].starts_with(b"}") && run.closes_a_namespace(source, code))
             || (is_set_apart(&source[line_end..code]) && opens_a_namespace_body(source, line));
     }
