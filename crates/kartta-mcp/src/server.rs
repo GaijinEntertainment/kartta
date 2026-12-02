@@ -849,9 +849,10 @@ impl Server {
         description = "Read the source of named definitions - functions, methods, types - several names in one call: \
                        \"show me X\" without a search and a read of a guessed range. Each <name> holds its definitions \
                        nearest first, each body numbered from the doc comment above it to its last line, at most 500 \
-                       lines. The body is read at call time at the span the index last read, and resized=true marks a \
-                       file whose size changed since. A name nothing defines answers total=\"0\" with close \
-                       alternatives; past the limit, <candidate/> records locate the next nearest."
+                       lines, fewer where the answer would pass 40,000 bytes. The body is read at call time at the \
+                       span the index last read, and resized=true marks a file whose size changed since. A name \
+                       nothing defines answers total=\"0\" with close alternatives; past the limit, <candidate/> \
+                       records locate the next nearest."
     )]
     async fn read_definitions(
         &self,
