@@ -41,6 +41,14 @@ never published, once an hour has passed since they were last written and no wri
 another format version once they are older than both the time to live and an hour. `Merged` counts what it removed by
 age, and what is past its time to live but still in place.
 
+## Counts
+
+`Store::counts` reads what a store's lookups, the writers it handed out and its merges did since it opened: lookups
+answered, missed, and missed because only damaged entries hold the key; the bytes the hits lent; the entries published
+with their bytes, and those given to a writer and not published; and what the merges removed and could not. Each is a
+total that only grows, kept on atomics, and the store pushes it nowhere: a caller that monitors the directory reads
+`Counts` when it chooses and adds the counts of several stores with `+=`.
+
 `design-docs/adr/2.1-shared-cache-store.md` records the store's rules and why the
 alternatives were rejected, and `design-docs/adr/2.4-cache-pack-merge.md` the merge's;
 PRs #26 to #28 and #81 hold what was measured.

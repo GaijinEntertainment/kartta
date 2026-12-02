@@ -3,10 +3,12 @@ use std::ffi::OsStr;
 use std::fs::{self, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::counts::{Counts, Tally};
 use crate::key::{ContentHash, Namespace};
-use crate::pack::{self, Expired, Pack, Published};
+use crate::pack::{self, Expired, Lookup, Pack, Published};
 use crate::writer::{PackWriter, TEMP_PREFIX};
 
 /// A cache directory: every pack published into it, mapped read-only, answering lookups by key.
@@ -16,10 +18,13 @@ use crate::writer::{PackWriter, TEMP_PREFIX};
 /// binary search over each pack's mapped index — no file is opened per entry — and the payload it returns is checked
 /// against the 64-bit hash stored with it, so a damaged entry is passed over: another pack's sound copy answers
 /// instead, or the lookup misses.
+///
+/// A store counts what its lookups, the writers it hands out and its merges do, and [`Store::counts`] reads the counts.
 #[derive(Debug)]
 pub struct Store {
     dir: PathBuf,
     packs: Vec<Pack>,
+    tally: Arc<Tally>,
 }
 
 const MERGE_PAST: usize = 8;
@@ -104,15 +109,33 @@ impl Store {
         // costs one search rather than one per pack
         packs.sort_by_key(|pack| std::cmp::Reverse(pack.entry_count()));
 
-        Ok(Self { dir, packs })
+        Ok(Self {
+            dir,
+            packs,
+            tally: Arc::default(),
+        })
     }
 
     /// The payload cached under (`namespace`, `content`), borrowed from the mapped pack that holds it.
+    ///
+    /// Each lookup counts once in [`Store::counts`]: as a hit, as a miss, or as damaged when only entries that failed
+    /// their check hold its key.
     #[must_use]
     pub fn get(&self, namespace: &Namespace, content: &ContentHash) -> Option<&[u8]> {
-        self.packs
-            .iter()
-            .find_map(|pack| pack.get(namespace, content))
+        let mut damaged = false;
+        for pack in &self.packs {
+            match pack.get(namespace, content) {
+                Lookup::Sound(payload) => {
+                    self.tally.hit(payload.len());
+                    return Some(payload);
+                }
+                Lookup::Damaged => damaged = true,
+                Lookup::Absent => {}
+            }
+        }
+        self.tally.miss(damaged);
+
+        None
     }
 
     /// Removes the entries published longer ago than `ttl`, merges this store's packs into fewer when it holds more
@@ -150,13 +173,23 @@ impl Store {
     ///
     /// Returns the error of listing the directory, or of writing or publishing the merged pack; the packs it was
     /// merging then stay in place. A file that cannot be removed is not an error: it stays in place and is counted in
-    /// [`Merged::left_in_place`], [`Merged::orphans_left`] or [`Merged::unreadable_left`].
+    /// [`Merged::left_in_place`], [`Merged::orphans_left`] or [`Merged::unreadable_left`]. A merge that returns
+    /// `Merged` adds it to [`Store::counts`]; one that returns an error adds only the files it had removed, or failed
+    /// to remove, before the error.
     pub fn merge(&self, ttl: Duration) -> io::Result<Merged> {
         self.merge_at(ttl, SystemTime::now())
     }
 
     fn merge_at(&self, ttl: Duration, now: SystemTime) -> io::Result<Merged> {
-        let mut merged = self.sweep(ttl, now)?;
+        let swept = self.sweep(ttl, now)?;
+        let merged = self.merged_after(swept, ttl, now)?;
+        self.tally.merged(&merged);
+
+        Ok(merged)
+    }
+
+    fn merged_after(&self, swept: Merged, ttl: Duration, now: SystemTime) -> io::Result<Merged> {
+        let mut merged = swept;
         let cutoff = Published::rounded_up(now.checked_sub(ttl).unwrap_or(UNIX_EPOCH));
         let expired: Vec<Expired> = self
             .packs
@@ -168,7 +201,7 @@ impl Store {
         if inputs.is_empty() {
             return Ok(merged);
         }
-        let writer = self.writer();
+        let writer = PackWriter::new(&self.dir, None);
         for (pack, _) in &inputs {
             for (namespace, record, payload) in pack.entries_since(cutoff) {
                 writer.insert_record(&namespace, record, payload)?;
@@ -217,6 +250,13 @@ impl Store {
 
     fn sweep(&self, ttl: Duration, now: SystemTime) -> io::Result<Merged> {
         let mut swept = Merged::default();
+        let listed = self.sweep_into(&mut swept, ttl, now);
+        self.tally.swept(&swept);
+
+        listed.map(|()| swept)
+    }
+
+    fn sweep_into(&self, swept: &mut Merged, ttl: Duration, now: SystemTime) -> io::Result<()> {
         for entry in fs::read_dir(&self.dir)? {
             let path = entry?.path();
             let is_orphan = path
@@ -245,13 +285,26 @@ impl Store {
             }
         }
 
-        Ok(swept)
+        Ok(())
     }
 
     /// A writer whose pack will be published into this store's directory, for the entries this process computes.
+    ///
+    /// The writer counts in this store's [`Store::counts`] what it publishes and what it does not, for as long as it
+    /// lives, the store dropped or not.
     #[must_use]
     pub fn writer(&self) -> PackWriter {
-        PackWriter::new(&self.dir)
+        PackWriter::new(&self.dir, Some(Arc::clone(&self.tally)))
+    }
+
+    /// What this store's lookups, the writers it handed out and its merges did since it opened.
+    ///
+    /// Each store counts apart, another store of the same directory included; add the counts of several with `+=`.
+    ///
+    /// Reading the counts while lookups run gives each count as some moment saw it, not every count at one moment.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        self.tally.counts()
     }
 
     /// The directory the store reads.
@@ -579,7 +632,7 @@ mod tests {
     #[test]
     fn the_temporary_file_of_a_writer_still_writing_is_left_however_old() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let writer = PackWriter::new(dir.path());
+        let writer = PackWriter::new(dir.path(), None);
         writer
             .insert(&namespace(), &ContentHash::of(b"a"), b"a")
             .expect("insert");
@@ -611,5 +664,108 @@ mod tests {
         );
         assert_eq!(late.expired, 1, "a pack the store maps ages by its entries");
         assert!(!unreadable.exists());
+    }
+
+    #[test]
+    fn a_merge_counts_what_it_removed_in_the_store_that_ran_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = SystemTime::now();
+        publish_at(dir.path(), now - 8 * DAY, &named("file", 3));
+        fs::write(dir.path().join(format!("{TEMP_PREFIX}1-2-3")), b"part")
+            .expect("write an orphan");
+        let store = Store::open(dir.path()).expect("open");
+        fs::write(
+            dir.path().join("of another format version.pack"),
+            b"no footer",
+        )
+        .expect("write the pack");
+
+        store
+            .merge_at(DEFAULT_TTL, now + DEFAULT_TTL + DAY)
+            .expect("merge");
+
+        let counts = store.counts();
+        assert_eq!(
+            (
+                counts.merged,
+                counts.expired,
+                counts.orphans,
+                counts.unreadable,
+                counts.unremoved
+            ),
+            (1, 3, 1, 1, 0)
+        );
+    }
+
+    #[test]
+    fn a_merge_that_merged_nothing_counts_nothing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        publish_at(dir.path(), SystemTime::now(), &named("file", 3));
+        let store = Store::open(dir.path()).expect("open");
+
+        store.merge(DEFAULT_TTL).expect("merge");
+
+        assert_eq!(store.counts(), Counts::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_merge_that_fails_to_publish_still_counts_what_its_sweep_met() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = SystemTime::now();
+        for content in named("file", MERGE_PAST + 1) {
+            publish_at(dir.path(), now, &[content]);
+        }
+        fs::write(dir.path().join(format!("{TEMP_PREFIX}1-2-3")), b"part")
+            .expect("write an orphan");
+        let store = Store::open(dir.path()).expect("open");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).expect("lock");
+        let binds = fs::write(dir.path().join("probe"), b"").is_err();
+
+        let merged = store.merge_at(DEFAULT_TTL, now + SWEEP_AGE_FLOOR * 2);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).expect("unlock");
+        if !binds {
+            return; // running as a user permissions do not bind, such as root
+        }
+
+        assert!(merged.is_err(), "the merged pack cannot be written");
+        let counts = store.counts();
+        assert_eq!((counts.merged, counts.unremoved), (0, 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_merge_counts_the_files_it_could_not_remove() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = SystemTime::now();
+        publish_at(dir.path(), now - 8 * DAY, &named("file", 3));
+        fs::write(dir.path().join(format!("{TEMP_PREFIX}1-2-3")), b"part")
+            .expect("write an orphan");
+        let store = Store::open(dir.path()).expect("open");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).expect("lock");
+        let binds = fs::write(dir.path().join("probe"), b"").is_err();
+
+        let merged = store.merge_at(DEFAULT_TTL, now + SWEEP_AGE_FLOOR * 2);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).expect("unlock");
+        if !binds {
+            return; // running as a user permissions do not bind, such as root
+        }
+
+        let merged = merged.expect("merge");
+        assert_eq!((merged.left_in_place, merged.orphans_left), (1, 1));
+        let counts = store.counts();
+        assert_eq!(
+            (
+                counts.merged,
+                counts.expired,
+                counts.orphans,
+                counts.unremoved
+            ),
+            (1, 0, 0, 2)
+        );
     }
 }

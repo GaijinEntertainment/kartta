@@ -47,6 +47,14 @@
 //! that never published, once an hour has passed since they were last written and no writer holds their lock, and the
 //! packs of another format version once they are older than both the time to live and an hour.
 //!
+//! # Counts
+//!
+//! A store counts what its lookups, the writers it hands out and its merges do, and [`Store::counts`] reads the totals
+//! as one [`Counts`]: each lookup as a hit, a miss, or damaged when only entries hold its key whose payload lies
+//! outside their pack or fails its check; each entry a writer published or was given and did not publish; and what
+//! each merge removed and could not. A count is an atomic total for the life of the store, which pushes nothing
+//! anywhere: a caller that monitors the directory reads them when it chooses.
+//!
 //! # Examples
 //!
 //! ```
@@ -71,11 +79,13 @@
 //! # }
 //! ```
 
+mod counts;
 mod key;
 mod pack;
 mod store;
 mod writer;
 
+pub use crate::counts::Counts;
 pub use crate::key::{ContentHash, ContentHasher, Namespace};
 pub use crate::store::{DEFAULT_TTL, Merged, Stats, Store};
 pub use crate::writer::PackWriter;

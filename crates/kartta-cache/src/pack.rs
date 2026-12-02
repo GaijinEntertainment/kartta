@@ -108,6 +108,12 @@ impl Published {
     }
 }
 
+pub(crate) enum Lookup<'p> {
+    Absent,
+    Sound(&'p [u8]),
+    Damaged,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Expired {
     pub(crate) entries: u64,
@@ -183,14 +189,21 @@ impl Pack {
         ))
     }
 
-    pub(crate) fn get(&self, namespace: &Namespace, content: &ContentHash) -> Option<&[u8]> {
-        let entries = self.entry_records().get(self.namespace_range(namespace)?)?;
-        let found = entries
-            .binary_search_by(|record| record[..32].cmp(content.as_bytes()))
-            .ok()?;
+    pub(crate) fn get(&self, namespace: &Namespace, content: &ContentHash) -> Lookup<'_> {
+        let Some(entries) = self
+            .namespace_range(namespace)
+            .and_then(|range| self.entry_records().get(range))
+        else {
+            return Lookup::Absent;
+        };
+        let Ok(found) = entries.binary_search_by(|record| record[..32].cmp(content.as_bytes()))
+        else {
+            return Lookup::Absent;
+        };
 
         self.payload(&entries[found])
             .filter(|payload| key::check(namespace, content, payload) == check_of(&entries[found]))
+            .map_or(Lookup::Damaged, Lookup::Sound)
     }
 
     fn namespace_range(&self, namespace: &Namespace) -> Option<Range<usize>> {
