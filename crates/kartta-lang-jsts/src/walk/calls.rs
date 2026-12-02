@@ -4,6 +4,7 @@ use kartta_lang::tree::{signature_from, text};
 use kartta_lang::{CallRef, FILE_SCOPE, LocalCall, RawExtraction, Symbol, SymbolId, SymbolKind};
 use tree_sitter::Node;
 
+use super::exports::marks_commonjs;
 use super::{Binding, Emitter, Held, Scope};
 use crate::syntax::{
     call_target, first_string_argument, function_value, named_child_nodes, start_line, trim_quotes,
@@ -105,6 +106,10 @@ impl Emitter<'_> {
         let owner = self.this_owner(node);
         let on_this = owner.is_some();
         let receiver = owner.or(written);
+
+        if !self.commonjs && matches!(callee.as_str(), "require" | "defineProperty") {
+            self.commonjs = marks_commonjs(node, self.source);
+        }
 
         if receiver.is_none()
             && matches!(callee.as_str(), "require" | "import")

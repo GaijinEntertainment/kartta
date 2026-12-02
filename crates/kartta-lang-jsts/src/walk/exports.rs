@@ -3,7 +3,7 @@ use kartta_lang::{RawDirective, RawExtraction, RawReExport, SymbolKind};
 use tree_sitter::Node;
 
 use super::{Binding, Emitter, Scope};
-use crate::syntax::{child_nodes, named_child_nodes, parents, start_line, unquote};
+use crate::syntax::{child_nodes, named_child_nodes, parents, start_line, trim_quotes, unquote};
 
 const IMPORT_FORM: u32 = 0;
 /// An import whose clause binds a default name: `names` holds the names [`IMPORT_FORM`] would, then that name.
@@ -139,6 +139,85 @@ impl Emitter<'_> {
                 .push(Scope::spanning(target, target, id, Some(id)));
         }
     }
+}
+
+// constraint: TypeScript binds a JavaScript file as a CommonJS module where any of its calls is a `require` of one
+// argument or an `Object.defineProperty` of a literal key on `exports` or `module.exports` (`binder.ts:3005-3023`,
+// `:3598-3603`; `utilities.ts` isRequireCall, isBindableObjectDefinePropertyCall)
+/// Whether `call` makes a JavaScript file a module `module.exports` hands out.
+pub(super) fn marks_commonjs(call: Node<'_>, source: &[u8]) -> bool {
+    let (Some(function), Some(arguments)) = (
+        call.child_by_field_name("function"),
+        call.child_by_field_name("arguments"),
+    ) else {
+        return false;
+    };
+    let mut arguments =
+        named_child_nodes(arguments).filter(|argument| argument.kind() != "comment");
+    match function.kind() {
+        "identifier" => function.utf8_text(source) == Ok("require") && arguments.count() == 1,
+        "member_expression" => {
+            static_access(function, source).is_some_and(|(object, name)| {
+                name == "defineProperty" && object.utf8_text(source) == Ok("Object")
+            }) && arguments
+                .next()
+                .is_some_and(|target| is_exports(target, source))
+                && arguments
+                    .next()
+                    .is_some_and(|key| matches!(key.kind(), "string" | "number"))
+                && arguments.count() == 1
+        }
+        _ => false,
+    }
+}
+
+// constraint: TypeScript binds a JavaScript file as a CommonJS module where it assigns to `module.exports`, or to a
+// property of it or of `exports` that names and literal keys reach (`binder.ts:3217-3244`; `utilities.ts`
+// getAssignmentDeclarationPropertyAccessKind)
+// shortcut: a computed key on `exports` at the top level and a write through a variable that holds `exports` mark one
+// too (`binder.ts:3418-3422`), and go unread — read them once a tree holds a file no other mark makes a module
+/// Whether `assignment` makes a JavaScript file a module `module.exports` hands out.
+pub(super) fn writes_an_export(assignment: Node<'_>, source: &[u8]) -> bool {
+    let mut target = assignment.child_by_field_name("left");
+    while let Some((object, name)) = target.and_then(|target| static_access(target, source)) {
+        let root = object.utf8_text(source);
+        if root == Ok("exports") || (root == Ok("module") && name == "exports") {
+            return true;
+        }
+        target = Some(object);
+    }
+    false
+}
+
+/// Whether `node` is `exports` or `module.exports`.
+fn is_exports(node: Node<'_>, source: &[u8]) -> bool {
+    node.utf8_text(source) == Ok("exports")
+        || static_access(node, source).is_some_and(|(object, name)| {
+            name == "exports" && object.utf8_text(source) == Ok("module")
+        })
+}
+
+/// The object and the name of `access`, a property taken by its name or by a literal key.
+fn static_access<'t, 's>(access: Node<'t>, source: &'s [u8]) -> Option<(Node<'t>, &'s str)> {
+    let object = access.child_by_field_name("object")?;
+    let name = match access.kind() {
+        "member_expression" => access
+            .child_by_field_name("property")
+            .filter(|property| property.kind() == "property_identifier")?
+            .utf8_text(source)
+            .ok()?,
+        "subscript_expression" => {
+            let key = access.child_by_field_name("index")?;
+            let literal = key.utf8_text(source).ok()?;
+            match key.kind() {
+                "string" => trim_quotes(literal),
+                "number" => literal,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some((object, name))
 }
 
 // constraint: an import that `type` or `typeof` marks binds a type alone, which no call names
