@@ -316,7 +316,7 @@ impl<'s, 't> Replayer<'s, 't> {
 
     /// The class a type names as a receiver spells it: with the scopes and the template's arguments it writes,
     /// `ns::Box<bool>`, which tell a specialization apart from its primary template.
-    fn owner_spelled(&self, written: Node<'_>) -> Option<&'s str> {
+    pub(super) fn owner_spelled(&self, written: Node<'_>) -> Option<&'s str> {
         let (spelled, end, name) = owner_type(written)?;
         self.borrowed(name)
             .filter(|owner| !self.is_template_parameter(owner))

@@ -205,7 +205,7 @@ impl<'s, 't> Replayer<'s, 't> {
                     });
                 }
             }
-            "call_expression" | "new_expression" => self.record_call(node),
+            "call_expression" | "new_expression" | "init_declarator" => self.record_call(node),
             "preproc_include" => {
                 if let Some((spec, form)) = include_spec(node, self.source) {
                     let line = line(node.start_position().row);
@@ -531,12 +531,10 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     fn record_call(&mut self, node: Node<'_>) {
-        let target = if node.kind() == "new_expression" {
-            node.child_by_field_name("type")
-                .map(|constructed| (type_base_name(constructed, self.source), None))
-                .filter(|(callee, _)| is_simple_identifier(callee))
-        } else {
+        let target = if node.kind() == "call_expression" {
             call_target(node, self.source)
+        } else {
+            self.constructed(node)
         };
         let Some((callee, receiver)) = target else {
             return;
@@ -560,8 +558,22 @@ impl<'s, 't> Replayer<'s, 't> {
             receiver,
             line(node.start_position().row),
         );
-        call.calls_a_method = call.receiver.is_some();
+        call.calls_a_method = call.receiver.is_some() && node.kind() == "call_expression";
         self.raw.calls.push(call);
+    }
+
+    /// The class a `new` or an object declaration constructs, by its bare name, with no receiver for a `new`, so it
+    /// binds the class, and for a declaration the class as a member call on the object spells it, so it binds the
+    /// class's constructor, else the class.
+    fn constructed(&self, node: Node<'_>) -> Option<(String, Option<String>)> {
+        let (class, receiver) = if node.kind() == "new_expression" {
+            (node.child_by_field_name("type")?, None)
+        } else {
+            let class = declared_class(node)?;
+            (class, self.owner_spelled(class).map(str::to_owned))
+        };
+        Some((type_base_name(class, self.source), receiver))
+            .filter(|(callee, _)| is_simple_identifier(callee))
     }
 
     /// The class an alias of `written` names as its value type, spelled as a receiver spells it; a builtin, an unnamed
@@ -1007,8 +1019,36 @@ fn is_entry_point(symbol: &Symbol) -> bool {
         )
 }
 
-// constraint: the language calls a constructor for each object it makes, of which only a `new` expression is recorded
-// as a call, a destructor for each object it ends and an operator for an expression
+/// The class an object declaration constructs where it initializes its object with parentheses or braces, `T x(1)`,
+/// `ns::T x{1}`, `T<int> x{}` or `T x = {1}`; a declaration through `=` and an expression, of a pointer, a reference
+/// or an array, or of a type a keyword or a placeholder spells, constructs none here.
+fn declared_class(declarator: Node<'_>) -> Option<Node<'_>> {
+    let listed = declarator
+        .child_by_field_name("value")
+        .is_some_and(|initializer| {
+            matches!(initializer.kind(), "argument_list" | "initializer_list")
+        });
+    let object = declarator
+        .child_by_field_name("declarator")
+        .is_some_and(|name| matches!(name.kind(), "identifier" | "qualified_identifier"));
+    if !(listed && object) {
+        return None;
+    }
+    declarator
+        .parent()
+        .filter(|declaration| declaration.kind() == "declaration" && !declaration.has_error())?
+        .child_by_field_name("type")
+        .filter(|written| {
+            matches!(
+                written.kind(),
+                "type_identifier" | "qualified_identifier" | "template_type"
+            )
+        })
+}
+
+// constraint: the language calls a constructor for each object it makes, of which only a `new` expression and an
+// object declaration with parentheses or braces are recorded as a call, a destructor for each object it ends and an
+// operator for an expression
 fn is_implicitly_called(symbol: &Symbol) -> bool {
     let is_operator = symbol
         .name
@@ -2563,6 +2603,37 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
 
         let callees = callees(&raw);
         assert!(callees.contains(&"Window"), "{callees:?}");
+    }
+
+    #[test]
+    fn an_object_declared_with_parentheses_or_braces_records_a_call_on_its_class() {
+        let raw = extract(
+            b"namespace lib { struct Other { Other(int) {} }; }\n\
+              static lib::Other global(1);\n\
+              template <class T> void f(Foo *p) { lib::Other b(2); lib::Third c{3}; ns::Box<int> d{4}, e(5, p);\n\
+              const Plain g{}; T h(6); int i(7); auto j{8}; Ptr *k{nullptr}; Ref &l{*p}; Late m; Copy n = {9};\n\
+              Assigned o = make(); }\n",
+        );
+
+        let calls: Vec<(&str, Option<&str>, SymbolId)> = raw
+            .calls
+            .iter()
+            .map(|call| (call.callee.as_str(), call.receiver.as_deref(), call.site_of))
+            .collect();
+        let f = id_of(&raw, "f");
+        assert_eq!(
+            calls,
+            [
+                ("Other", Some("lib::Other"), FILE_SCOPE),
+                ("Other", Some("lib::Other"), f),
+                ("Third", Some("lib::Third"), f),
+                ("Box", Some("ns::Box<int>"), f),
+                ("Box", Some("ns::Box<int>"), f),
+                ("Plain", Some("Plain"), f),
+                ("Copy", Some("Copy"), f),
+                ("make", None, f),
+            ]
+        );
     }
 
     #[test]
