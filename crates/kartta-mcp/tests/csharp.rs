@@ -373,8 +373,30 @@ const TOKENS: &[(&str, &str)] = &[
             "public abstract class Token : IEnumerable<Token>\n",
             "{\n",
             "    public virtual T Value<T>(object key) => default;\n",
+            "    public override string ToString() => ToString(Formatting.Indented);\n",
+            "    public string ToString(Formatting formatting) => \"\";\n",
+            "    public static Token Parse(string json) => null;\n",
             "}\n",
         ),
+    ),
+    (
+        "src/Fx.Linq/Container.cs",
+        "namespace Fx.Linq;\n\npublic abstract class Container : Token { }\n",
+    ),
+    (
+        "src/Fx.Linq/Obj.cs",
+        concat!(
+            "namespace Fx.Linq;\n",
+            "\n",
+            "public partial class Obj : Container\n",
+            "{\n",
+            "    public static new Obj Parse(string json) => null;\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Linq/Obj.Async.cs",
+        "namespace Fx.Linq;\n\npublic partial class Obj { }\n",
     ),
     (
         "src/Fx.Linq/Val.cs",
@@ -384,6 +406,8 @@ const TOKENS: &[(&str, &str)] = &[
             "public class Val : Token\n",
             "{\n",
             "    public object Value { get; set; }\n",
+            "    public string ToString(string format) => format;\n",
+            "    public override string ToString() => \"\";\n",
             "}\n",
         ),
     ),
@@ -410,6 +434,12 @@ const TOKENS: &[(&str, &str)] = &[
             "    private static readonly Val Single = new Val();\n",
             "\n",
             "    public string Convert() => Single.Value<string>();\n",
+            "\n",
+            "    public string Print(Obj o) => o.ToString(Formatting.None);\n",
+            "\n",
+            "    public Obj Load() => Obj.Parse(\"{}\");\n",
+            "\n",
+            "    public string Show(Obj o) => o.ToString();\n",
             "}\n",
         ),
     ),
@@ -433,6 +463,135 @@ fn a_call_on_a_value_binds_an_extension_where_no_method_of_its_class_takes_its_a
             concat!(
                 r#"<ref name="Value" qn="Fx.Linq.Extensions.Value" loc="src/Fx.Linq/Extensions.cs:5" "#,
                 r#"role="consumer" confidence="likely" hops="1" at="9"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_a_value_of_a_partial_class_reaches_a_method_above_the_base_another_part_declares() {
+    let answers = answers(
+        TOKENS,
+        &[
+            ("find_callees", json!({"name": "Fx.App.Report.Print"})),
+            ("find_callees", json!({"name": "Fx.App.Report.Load"})),
+            ("find_callees", json!({"name": "Fx.App.Report.Show"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.App.Report.Print" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Print" qn="Fx.App.Report.Print" loc="src/Fx.App/Report.cs:11" "#,
+                    r#"total="1" unexpanded="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="ToString" qn="Fx.Linq.Token.ToString" loc="src/Fx.Linq/Token.cs:7" role="consumer" "#,
+                    r#"hops="1" at="11"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.App.Report.Load" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Load" qn="Fx.App.Report.Load" loc="src/Fx.App/Report.cs:13" "#,
+                    r#"total="1" unexpanded="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="Parse" qn="Fx.Linq.Obj.Parse" loc="src/Fx.Linq/Obj.cs:5" role="consumer" "#,
+                    r#"hops="1" at="13"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.App.Report.Show" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Show" qn="Fx.App.Report.Show" loc="src/Fx.App/Report.cs:15" "#,
+                    r#"total="1" unexpanded="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="ToString" qn="Fx.Linq.Token.ToString" loc="src/Fx.Linq/Token.cs:6" role="consumer" "#,
+                    r#"hops="1" at="15"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+const NODES: &[(&str, &str)] = &[
+    (
+        "src/Fx.Tree/Node.cs",
+        "namespace Fx.Tree;\n\npublic abstract class Node\n{\n    public virtual string Name() => \"\";\n}\n",
+    ),
+    (
+        "src/Fx.Tree/Leaf.cs",
+        concat!(
+            "namespace Fx.Tree;\n",
+            "\n",
+            "public partial class Leaf : Node\n",
+            "{\n",
+            "    public override string Name() => \"leaf\";\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Tree/Leaf.Async.cs",
+        "namespace Fx.Tree;\n\npublic partial class Leaf { }\n",
+    ),
+    (
+        "src/Fx.Tree/Twig.cs",
+        "namespace Fx.Tree;\n\npublic partial class Twig : Node { }\n",
+    ),
+    (
+        "src/Fx.Tree/Twig.Async.cs",
+        concat!(
+            "namespace Fx.Tree;\n",
+            "\n",
+            "public partial class Twig\n",
+            "{\n",
+            "    public override string Name() => \"twig\";\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Tree/Walk.cs",
+        "namespace Fx.Tree;\n\npublic class Walk\n{\n    public string Show(Node node) => node.Name();\n}\n",
+    ),
+];
+
+// constraint: the override a part naming no base declares is out of the dispatch's reach, a limit ADR 3.218 accepts
+// and #1666 takes; a unit that reads every part for the dispatch changes this answer
+#[test]
+fn a_call_through_a_base_reaches_an_override_only_in_the_part_that_names_the_base() {
+    let answers = answers(
+        NODES,
+        &[("find_callees", json!({"name": "Fx.Tree.Walk.Show"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="Fx.Tree.Walk.Show" total="1">"#,
+            concat!(
+                r#"<match lang="csharp" of="Show" qn="Fx.Tree.Walk.Show" loc="src/Fx.Tree/Walk.cs:5" total="2" "#,
+                r#"unexpanded="2">"#,
+            ),
+            concat!(
+                r#"<ref name="Name" qn="Fx.Tree.Node.Name" loc="src/Fx.Tree/Node.cs:5" role="consumer" hops="1" "#,
+                r#"at="5"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Name" qn="Fx.Tree.Leaf.Name" loc="src/Fx.Tree/Leaf.cs:5" role="consumer" "#,
+                r#"through="Fx.Tree.Node.Name" hops="1" at="5"/>"#,
             ),
             "</match>",
             "</callees>",

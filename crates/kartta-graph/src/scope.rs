@@ -5,7 +5,7 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
     BareReceivers, CallableRole, CallsOnValues, InheritedMembers, MemberCalls, ParentSpelling,
-    ReceiverMembers, Receivers, SymbolKind, UnlistedReceivers, UntypedOwners, ValueUses,
+    ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers, UntypedOwners, ValueUses,
 };
 
 use crate::candidates::Candidates;
@@ -1614,10 +1614,28 @@ impl Cascade<'_> {
             return None;
         }
         let class = self.receiver_class(call, receiver)?;
-        if self.held_by(class, candidates).is_some() {
+        if self
+            .parts(class)
+            .any(|part| self.held_by(part, candidates).is_some())
+        {
             return None;
         }
         self.member_above(class, candidates)
+    }
+
+    /// The types of the qualified name of `class`, `class` among them, where [`TypeParts::OneType`] makes them parts
+    /// of one type; `class` alone otherwise.
+    fn parts(&self, class: SymbolAt) -> impl Iterator<Item = SymbolAt> + '_ {
+        let qualified = self.graph.sym(class).qualified_name;
+        let named = match self.conventions.type_parts {
+            TypeParts::OneType => self.named(self.graph.sym(class).name),
+            _ => &[],
+        };
+        let others = (named.iter().copied()).filter(move |&at| {
+            let part = self.graph.sym(at);
+            at != class && derives(part.kind) && part.qualified_name == qualified
+        });
+        std::iter::once(class).chain(others)
     }
 
     // constraint: an instance method of a class is no method of the class object, so a class's own method above the
@@ -1999,7 +2017,8 @@ impl Cascade<'_> {
     fn parents_of(&self, level: &[SymbolAt], admitted: fn(SymbolKind) -> bool) -> Vec<SymbolAt> {
         let mut parents: Vec<SymbolAt> = level
             .iter()
-            .flat_map(|&ty| {
+            .flat_map(|&ty| self.parts(ty))
+            .flat_map(|ty| {
                 let parents = self.graph.file(ty.file).parents_of(ty.index).iter();
                 parents
                     .filter_map(move |parent| {

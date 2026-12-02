@@ -353,6 +353,8 @@ pub struct Conventions {
     /// Which classes a value of the type a call's receiver names may be an instance of, so that a call bound to a
     /// parent's method runs no method of the others.
     pub declared_types: DeclaredTypes,
+    /// Whether the types of one qualified name are parts of one type.
+    pub type_parts: TypeParts,
 }
 
 impl Conventions {
@@ -401,6 +403,7 @@ impl Conventions {
         named_member_calls: NamedMemberCalls::BaseReceivers,
         exports: Exports::Recorded,
         declared_types: DeclaredTypes::Classes,
+        type_parts: TypeParts::Apart,
     };
 }
 
@@ -421,6 +424,18 @@ pub enum UnlistedReceivers {
     /// Its member, as on a listed receiver, and as a guess on one field of a listed receiver, `this.slot`, which holds
     /// any class: the list then says only which receivers name the caller's class.
     OwnMemberFieldsAsGuess,
+}
+
+/// Whether the types of one qualified name are parts of one type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TypeParts {
+    /// Each is a type of its own, as two files' top-level classes of one name are.
+    #[default]
+    Apart,
+    /// They are parts of one type, as C#'s `partial` declarations are: the parents of every part are the type's, and
+    /// a member any part holds is the type's own.
+    OneType,
 }
 
 /// How the extraction writes each entry of `Symbol::parents`.
