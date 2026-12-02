@@ -46,8 +46,9 @@ harness/harness parity pair --threads 4 <base> <tip> /tmp/pair <tree-path>...
 
 `call` and `diffcall` chase one call by hand, `tools` lists each tool's parameters, `perf` times index builds of two
 binaries, `raw` compares the raw `initialize` and `tools/list` replies, and `building` times one build to the ready
-index. `harness answers <reader>` explains a difference: `classify`, `capcheck`, `importercut`, `cutcount`,
-`notemask`, `sizes`, `attrmove` and `madehits`.
+index. `stats` builds once with a content cache and prints `index_stats` with coverage and the cache's bytes.
+`harness answers <reader>` explains a difference: `classify`, `capcheck`, `importercut`, `cutcount`, `notemask`,
+`sizes`, `attrmove` and `madehits`.
 
 ### Graph and extraction dumps: `harness dump` (`notes/dumps.md`)
 

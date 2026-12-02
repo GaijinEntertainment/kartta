@@ -49,6 +49,7 @@ GROUPS = {
         "pair": ("paritypair.sh", [], BASE, "rev, answers and compare for a base and a tip over several trees"),
         "raw": ("rawtools.sh", [], BASE, "raw initialize and tools/list replies of two servers, with the list budget"),
         "building": ("building.py", [], BASE, "how long one index build takes until the index is ready"),
+        "stats": ("indexstats.py", [], BASE, "one cached build: index_stats coverage and the cache's bytes"),
     }),
     "answers": ("read two answers files: what a parity difference consists of", {
         "classify": ("classify.py", [], (), "sort differing calls per tool by what moved"),
