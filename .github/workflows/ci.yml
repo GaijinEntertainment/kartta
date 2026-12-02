@@ -187,8 +187,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --workspace --exclude kartta-node --all-features
 
-  # The evaluation harness under harness/: every Python and shell file it tracks parses, and its router reads the
-  # example configuration, so a broken tool shows here rather than on the next machine that runs it (ADR 4.85).
+  # The evaluation harness under harness/: every Python and shell file it tracks parses, its router reads the example
+  # configuration, and its language table holds every language the crates ship, so a broken tool shows here rather
+  # than on the next machine that runs it (ADR 4.85).
   harness:
     runs-on: ubuntu-24.04
     steps:
@@ -215,6 +216,8 @@ jobs:
         run: |
           harness/harness help
           harness/harness config check
+      - name: the harness's language table holds every language the crates ship
+        run: harness/harness config languages
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race
