@@ -45,6 +45,7 @@ impl Emitter<'_> {
         let Some(source) = node.child_by_field_name("source") else {
             let local_names = export_specifiers(node)
                 .filter_map(|export| export.child_by_field_name("name"))
+                .chain(handed_out(node))
                 .map(|name| text(name, self.source));
             self.exported_names.extend(local_names);
             self.default_export(node);
@@ -193,6 +194,17 @@ pub(super) fn imported_names(node: Node<'_>, bound: &mut impl FnMut(Node<'_>)) {
             waiting.extend(child_nodes(node).rev());
         }
     }
+}
+
+// constraint: `export default name` and TypeScript's `export = name` hand out what `name` holds
+fn handed_out(node: Node<'_>) -> Option<Node<'_>> {
+    node.child_by_field_name("value")
+        .or_else(|| {
+            child_nodes(node)
+                .find(|child| child.kind() == "=")?
+                .next_named_sibling()
+        })
+        .filter(|value| value.kind() == "identifier")
 }
 
 fn export_specifiers(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
