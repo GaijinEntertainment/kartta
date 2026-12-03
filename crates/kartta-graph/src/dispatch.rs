@@ -115,7 +115,7 @@ pub(crate) fn declared_class(
         ),
         _ => false,
     };
-    (class == base
+    (cascade.is_part_of(base, class)
         || counts_below
             && (types.ancestors(class, class.file).contains(&base)
                 || cascade.is_above(base, class)))

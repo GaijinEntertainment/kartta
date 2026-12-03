@@ -3,7 +3,6 @@ use std::cell::{LazyCell, RefCell};
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::hash::Hash;
-use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -1494,7 +1493,9 @@ impl<'g> Calls<'g> {
         (classes.into_iter())
             .map(|class| {
                 let ancestors = self.types.ancestors(class, class.file);
-                iter::once(class).chain(ancestors.iter().copied()).collect()
+                (self.cascade.parts(class))
+                    .chain(ancestors.iter().copied())
+                    .collect()
             })
             .collect()
     }

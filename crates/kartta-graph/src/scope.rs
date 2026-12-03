@@ -1629,17 +1629,23 @@ impl Cascade<'_> {
 
     /// The types of the qualified name of `class`, `class` among them, where [`TypeParts::OneType`] makes them parts
     /// of one type; `class` alone otherwise.
-    fn parts(&self, class: SymbolAt) -> impl Iterator<Item = SymbolAt> + '_ {
-        let qualified = self.graph.sym(class).qualified_name;
+    pub(crate) fn parts(&self, class: SymbolAt) -> impl Iterator<Item = SymbolAt> + '_ {
         let named = match self.conventions.type_parts {
             TypeParts::OneType => self.named(self.graph.sym(class).name),
             _ => &[],
         };
-        let others = (named.iter().copied()).filter(move |&at| {
-            let part = self.graph.sym(at);
-            at != class && derives(part.kind) && part.qualified_name == qualified
-        });
+        let others =
+            (named.iter().copied()).filter(move |&at| at != class && self.is_part_of(at, class));
         std::iter::once(class).chain(others)
+    }
+
+    /// Whether `at` is among the [`parts`](Self::parts) of `class`.
+    pub(crate) fn is_part_of(&self, at: SymbolAt, class: SymbolAt) -> bool {
+        let part = self.graph.sym(at);
+        at == class
+            || self.conventions.type_parts == TypeParts::OneType
+                && derives(part.kind)
+                && part.qualified_name == self.graph.sym(class).qualified_name
     }
 
     // constraint: an instance method of a class is no method of the class object, so a class's own method above the
