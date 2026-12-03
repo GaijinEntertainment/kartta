@@ -24,6 +24,8 @@ impl Walk<'_> {
                 self.untyped_locals(node);
             }
             "type_pattern" => self.pattern_declared(node),
+            "binary_expression" => self.type_tests(node),
+            "assignment_expression" if !self.narrowed.is_empty() => self.narrowing_assigned(node),
             "field_access" => self.field_access(node),
             "identifier" => {
                 self.name_read(node);
@@ -55,7 +57,7 @@ impl Walk<'_> {
                 Some("") => return,
                 owner => owner.map(|owner| Spelled::Type(owner.to_owned())),
             },
-            Some(object) => Some(self.spelled(object)),
+            Some(object) => Some(self.call_spelled(object)),
         };
         let mut call = CallRef::new(self.site(), name, None, line(named.start_position().row));
         call.calls_a_method = true;
@@ -106,6 +108,26 @@ impl Walk<'_> {
         // constraint: an explicit constructor invocation passes no object of its own, as `new` passes none
         call.arguments = argument_count(node);
         self.raw.calls.push(call);
+    }
+
+    // constraint: a field access reads the field of the type its expression has, javac `Attr.java`:4558, the declared
+    // one, where a call runs the override of its value's class, so a type that a test narrows a name to serves calls
+    // alone
+    /// What `object`, the expression a call is written on, spells of its type: the type a type test narrows a simple
+    /// name to there where no local declared since shadows the name, else what [`Walk::spelled`] reads.
+    fn call_spelled(&self, object: Node<'_>) -> Spelled {
+        if object.kind() == "identifier" && !self.narrowed.is_empty() {
+            let (at, name) = (object.start_byte(), text(object, self.source));
+            if let Some((_, _, ty, _)) = self.narrowed.iter().rfind(|(over, narrowed, _, open)| {
+                over.contains(&at)
+                    && *narrowed == name
+                    && (self.scopes.get(*open..))
+                        .is_none_or(|later| later.iter().all(|(_, local, _)| *local != name))
+            }) {
+                return Spelled::Type(ty.clone());
+            }
+        }
+        self.spelled(object)
     }
 
     /// What `object`, the expression a call or a field access is written on, spells of its type.
@@ -380,6 +402,67 @@ impl Walk<'_> {
         }
     }
 
+    // constraint: javac evaluates the right operand of `&&` only where the left one is true, `Gen.java`:2207-2213,
+    // and `instanceof` tests the value against the type it names, :2304-2307, so a name the left operand tests holds a
+    // value of that type in the right one
+    /// Narrows each simple name a type test checks among the operands of `node`, a `&&` expression, or of the chain of
+    /// them it heads, over the operands after the test.
+    fn type_tests(&mut self, node: Node<'_>) {
+        if !is_and(node) {
+            return;
+        }
+        if !self.chained.remove(&node.id()) {
+            for operand in named_child_nodes(node) {
+                self.narrow(operand, node.end_byte());
+            }
+        }
+    }
+
+    /// Narrows the simple name `test` tests the type of, or each one the operands of a `&&` `test` writes test, from
+    /// the end of its test to the byte `end`.
+    fn narrow(&mut self, test: Node<'_>, end: usize) {
+        match test.kind() {
+            "binary_expression" if is_and(test) => {
+                self.chained.insert(test.id());
+                for operand in named_child_nodes(test) {
+                    self.narrow(operand, end);
+                }
+            }
+            "parenthesized_expression" => {
+                if let Some(inner) = named_child_nodes(test).next() {
+                    self.narrow(inner, end);
+                }
+            }
+            "instanceof_expression" => {
+                if let (Some(value), Some(ty)) = (
+                    (test.child_by_field_name("left")).filter(|value| value.kind() == "identifier"),
+                    (test.child_by_field_name("right")).and_then(|ty| self.declared(ty)),
+                ) {
+                    let over = test.end_byte()..end;
+                    (self.narrowed).push((over, text(value, self.source), ty, self.scopes.len()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // constraint: a simple assignment stores the value assigned in the variable its left operand names, javac
+    // `Gen.java`:2080, so a name narrowed to a type holds that type only up to an assignment to it
+    /// Ends each narrowing of the simple name that `node`, an assignment, writes, at the assignment.
+    fn narrowing_assigned(&mut self, node: Node<'_>) {
+        let Some(left) =
+            (node.child_by_field_name("left")).filter(|left| left.kind() == "identifier")
+        else {
+            return;
+        };
+        let (at, name) = (node.start_byte(), text(left, self.source));
+        for (over, narrowed, ..) in &mut self.narrowed {
+            if over.contains(&at) && *narrowed == name {
+                over.end = at;
+            }
+        }
+    }
+
     /// Binds the variable a type pattern, `User user`, declares, with the type it names.
     fn pattern_declared(&mut self, node: Node<'_>) {
         let ty = named_child_nodes(node)
@@ -575,4 +658,10 @@ fn declares(node: Node<'_>, parent: Node<'_>) -> bool {
         | "annotation_type_body" => true,
         _ => false,
     }
+}
+
+/// Whether `node` is a binary expression of `&&`.
+fn is_and(node: Node<'_>) -> bool {
+    node.child_by_field_name("operator")
+        .is_some_and(|operator| operator.kind() == "&&")
 }

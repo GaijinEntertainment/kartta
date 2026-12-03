@@ -1026,3 +1026,43 @@ fn a_read_of_a_field_a_receiver_s_class_inherits_from_a_base_in_another_file_of_
         ])]
     );
 }
+
+#[test]
+fn a_call_on_a_name_a_type_test_narrows_reaches_only_the_tested_class() {
+    let answers = answers(
+        &[
+            (
+                "p/Info.java",
+                "package p;\n\npublic interface Info { boolean has(); }\n",
+            ),
+            (
+                "p/Token.java",
+                "package p;\n\npublic class Token implements Info { public boolean has() { return false; } }\n",
+            ),
+            (
+                "p/Reader.java",
+                "package p;\n\npublic class Reader implements Info { public boolean has() { return true; } }\n",
+            ),
+            (
+                "p/Check.java",
+                concat!(
+                    "package p;\n\npublic class Check {\n",
+                    "    boolean run(Info info) { return info instanceof Token && info.has(); }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "p.Check.run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.Check.run" total="1">"#,
+            r#"<match lang="jvm" of="run" qn="p.Check.run" loc="p/Check.java:4" total="1" unexpanded="1">"#,
+            r#"<ref name="has" qn="p.Token.has" loc="p/Token.java:3" role="consumer" hops="1" at="4"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
