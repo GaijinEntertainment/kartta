@@ -46,6 +46,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], objc_copy: bool) -> RawExtrac
 
     replayer.flush_prototypes();
     replayer.free_namespace_members();
+    replayer.drop_constructions_of_c();
     replayer.raw
 }
 
@@ -99,6 +100,7 @@ struct Replayer<'s, 't> {
     written_scopes: HashMap<usize, WrittenScope>,
     generated: bool,
     objc_copy: bool,
+    reads_as_cpp: bool,
     raw: RawExtraction,
 }
 
@@ -121,12 +123,14 @@ impl<'s, 't> Replayer<'s, 't> {
             written_scopes: HashMap::new(),
             generated: BANNER.opens(source),
             objc_copy,
+            reads_as_cpp: false,
             raw: RawExtraction::default(),
         }
     }
 
     fn handle(&mut self, node: Node<'t>) {
         self.close_scopes(node.start_byte());
+        self.reads_as_cpp = self.reads_as_cpp || marks_cpp(node, self.source);
         self.handle_declaration(node);
         if self.functions.is_empty() {
             self.handle_at_file_scope(node);
@@ -160,16 +164,11 @@ impl<'s, 't> Replayer<'s, 't> {
                 } else {
                     self.queue_prototype(node);
                     self.push_fields(node);
+                    self.record_call(node);
                 }
             }
-            "declaration" if self.functions.is_empty() => {
-                if let Some(body) = misread_definition_body(node, self.source) {
-                    self.define_function(node, Some(body));
-                } else {
-                    self.queue_prototype(node);
-                    self.push_data(node);
-                }
-            }
+            "declaration" if self.functions.is_empty() => self.declare_at_file_scope(node),
+            "declaration" => self.record_uninitialized_objects(node),
             "compound_statement" => self.open_block_after_call(node),
             "class_specifier" | "struct_specifier" | "union_specifier" => self.open_class(node),
             "enum_specifier" if node.child_by_field_name("body").is_some() => {
@@ -215,6 +214,16 @@ impl<'s, 't> Replayer<'s, 't> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn declare_at_file_scope(&mut self, node: Node<'_>) {
+        if let Some(body) = misread_definition_body(node, self.source) {
+            self.define_function(node, Some(body));
+        } else {
+            self.queue_prototype(node);
+            self.push_data(node);
+            self.record_uninitialized_objects(node);
         }
     }
 
@@ -559,7 +568,32 @@ impl<'s, 't> Replayer<'s, 't> {
             line(node.start_position().row),
         );
         call.calls_a_method = call.receiver.is_some() && node.kind() == "call_expression";
+        call.initializes_by_default = constructs_in_cpp_alone(node);
         self.raw.calls.push(call);
+    }
+
+    /// Drops the constructions a declaration records that only C++ runs where the file holds nothing that only C++
+    /// writes, since C declares such objects too and runs no constructor, and from the copy of an Objective-C file,
+    /// whose classes and methods the copy writes in C++.
+    fn drop_constructions_of_c(&mut self) {
+        if self.reads_as_cpp && !self.objc_copy {
+            return;
+        }
+        self.raw.calls.retain(|call| !call.initializes_by_default);
+    }
+
+    /// Records the construction of each object a declaration names without an initializer, or with one the grammar
+    /// reads as a function's parameters; an initialized object records its own at its `init_declarator`.
+    fn record_uninitialized_objects(&mut self, declaration: Node<'_>) {
+        let mut cursor = declaration.walk();
+        for declarator in declaration.children_by_field_name("declarator", &mut cursor) {
+            if matches!(
+                declarator.kind(),
+                "identifier" | "qualified_identifier" | "function_declarator"
+            ) {
+                self.record_call(declarator);
+            }
+        }
     }
 
     /// The class a `new` or an object declaration constructs, by its bare name, with no receiver for a `new`, so it
@@ -569,7 +603,7 @@ impl<'s, 't> Replayer<'s, 't> {
         let (class, receiver) = if node.kind() == "new_expression" {
             (node.child_by_field_name("type")?, None)
         } else {
-            let class = declared_class(node, self.source)?;
+            let class = declared_class(node, self.source, !self.functions.is_empty())?;
             (class, self.owner_spelled(class).map(str::to_owned))
         };
         Some((type_base_name(class, self.source), receiver))
@@ -1019,24 +1053,48 @@ fn is_entry_point(symbol: &Symbol) -> bool {
         )
 }
 
-/// The class an object declaration constructs where it initializes its object with parentheses or braces, `T x(1)`,
-/// `ns::T x{1}`, `T<int> x{}` or `T x = {1}`; a declaration through `=` and an expression, of a pointer, a reference
-/// or an array, or of a type a keyword or a placeholder spells, constructs none here.
-fn declared_class<'t>(declarator: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
-    let listed = declarator
-        .child_by_field_name("value")
-        .is_some_and(|initializer| {
-            matches!(initializer.kind(), "argument_list" | "initializer_list")
-        });
-    let object = declarator
-        .child_by_field_name("declarator")
-        .is_some_and(|name| matches!(name.kind(), "identifier" | "qualified_identifier"));
-    if !(listed && object) {
-        return None;
-    }
-    declarator
-        .parent()
-        .filter(|declaration| declaration.kind() == "declaration" && !declaration.has_error())?
+/// The class an object declaration constructs: an object it initializes with parentheses or braces, `T x(1)`,
+/// `ns::T x{1}`, `T<int> x{}` or `T x = {1}`; one it declares without an initializer and outside `extern`, `T x;`;
+/// one a body declares that the grammar reads as a function's declaration whose every parameter is a lone type name,
+/// `Lock lock(mutex_)`; and a member its class's body initializes with braces, `T x{1}`. A declaration through `=`
+/// and an expression, of a pointer, a reference or an array, or of a type a keyword or a placeholder spells, constructs
+/// none here.
+fn declared_class<'t>(declarator: Node<'t>, source: &[u8], in_body: bool) -> Option<Node<'t>> {
+    let names_object =
+        |name: Node<'_>| matches!(name.kind(), "identifier" | "qualified_identifier");
+    let declaration = match declarator.kind() {
+        "init_declarator" => declarator
+            .child_by_field_name("declarator")
+            .filter(|&name| names_object(name))
+            .filter(|_| {
+                declarator
+                    .child_by_field_name("value")
+                    .is_some_and(|value| {
+                        matches!(value.kind(), "argument_list" | "initializer_list")
+                    })
+            })
+            .and_then(|_| declarator.parent()),
+        "identifier" | "qualified_identifier" => declarator
+            .parent()
+            .filter(|&declaration| !has_storage_class(declaration, "extern", source)),
+        "function_declarator" if in_body => declarator
+            .child_by_field_name("declarator")
+            .filter(|name| name.kind() == "identifier")
+            .filter(|_| takes_lone_type_names(declarator))
+            .and_then(|_| declarator.parent()),
+        "field_declaration" => declarator
+            .child_by_field_name("default_value")
+            .filter(|initializer| initializer.kind() == "initializer_list")
+            .and_then(|_| declarator.child_by_field_name("declarator"))
+            .filter(|name| name.kind() == "field_identifier")
+            .map(|_| declarator),
+        _ => None,
+    };
+    declaration
+        .filter(|declaration| {
+            matches!(declaration.kind(), "declaration" | "field_declaration")
+                && !declaration.has_error()
+        })?
         .child_by_field_name("type")
         .filter(|written| {
             matches!(
@@ -1059,8 +1117,49 @@ fn is_misread_type(written: Node<'_>, source: &[u8]) -> bool {
         || &source[written.byte_range()] == b"else"
 }
 
-// constraint: the language calls a constructor for each object it makes, of which only a `new` expression and an
-// object declaration with parentheses or braces are recorded as a call, a destructor for each object it ends and an
+/// Whether a declaration's construction runs in C++ alone: an object declared without an initializer, which C declares
+/// too.
+fn constructs_in_cpp_alone(declarator: Node<'_>) -> bool {
+    matches!(declarator.kind(), "identifier" | "qualified_identifier")
+}
+
+/// Whether a node is one only C++ writes: a namespace, a class, a template, an alias, a using-declaration or a name a
+/// scope qualifies with `::`.
+// constraint: the grammar reads C as C++, and around a macro it recovers into a qualified name that holds no `::`
+fn marks_cpp(node: Node<'_>, source: &[u8]) -> bool {
+    match node.kind() {
+        "namespace_definition"
+        | "class_specifier"
+        | "template_declaration"
+        | "alias_declaration"
+        | "using_declaration" => true,
+        "qualified_identifier" => source[node.byte_range()]
+            .windows(2)
+            .any(|pair| pair == b"::"),
+        _ => false,
+    }
+}
+
+/// Whether each of a function declarator's parameters is a lone type name, `(mutex_)` or `(a, b)`, which the grammar
+/// reads as a parameter where a body most often passes an object to a constructor.
+fn takes_lone_type_names(declarator: Node<'_>) -> bool {
+    let Some(parameters) = declarator.child_by_field_name("parameters") else {
+        return false;
+    };
+    let mut cursor = parameters.walk();
+    let mut named = parameters.named_children(&mut cursor).peekable();
+    named.peek().is_some()
+        && named.all(|parameter| {
+            parameter.kind() == "parameter_declaration"
+                && parameter.named_child_count() == 1
+                && parameter
+                    .child_by_field_name("type")
+                    .is_some_and(|written| written.kind() == "type_identifier")
+        })
+}
+
+// constraint: the language calls a constructor for each object it makes, of which only a `new` expression and the
+// object declarations `declared_class` reads are recorded as a call, a destructor for each object it ends and an
 // operator for an expression
 fn is_implicitly_called(symbol: &Symbol) -> bool {
     let is_operator = symbol
@@ -2618,13 +2717,89 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
         assert!(callees.contains(&"Window"), "{callees:?}");
     }
 
+    fn constructions(raw: &RawExtraction) -> Vec<(&str, Option<&str>, SymbolId)> {
+        raw.calls
+            .iter()
+            .map(|call| (call.callee.as_str(), call.receiver.as_deref(), call.site_of))
+            .collect()
+    }
+
+    #[test]
+    fn an_object_declared_without_an_initializer_records_a_call_on_its_class() {
+        let raw = extract(
+            b"Widget global;\nextern Widget declared;\nWidget Owner::member;\n\
+              template <class T> void f() { lib::Other b; ns::Box<int> c, *d, e; const Plain g; static Kept h; T i;\n\
+              int j; Ptr *k; Arr l[2]; extern Far m; }\n",
+        );
+
+        let f = id_of(&raw, "f");
+        assert_eq!(
+            constructions(&raw),
+            [
+                ("Widget", Some("Widget"), FILE_SCOPE),
+                ("Widget", Some("Widget"), FILE_SCOPE),
+                ("Other", Some("lib::Other"), f),
+                ("Box", Some("ns::Box<int>"), f),
+                ("Box", Some("ns::Box<int>"), f),
+                ("Plain", Some("Plain"), f),
+                ("Kept", Some("Kept"), f),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_with_nothing_only_cpp_writes_records_no_construction_c_declares_too() {
+        let raw = extract(
+            b"SQLITE_API sqlite3_int64 sqlite3_last_insert_rowid(sqlite3*);\nstruct S { int a; };\n\
+              void f(S s) { S t; S v = {1}; Lock w(x); }\n",
+        );
+
+        let f = id_of(&raw, "f");
+        assert_eq!(
+            constructions(&raw),
+            [("S", Some("S"), f), ("Lock", Some("Lock"), f)]
+        );
+    }
+
+    #[test]
+    fn a_body_object_the_grammar_reads_as_a_function_declaration_records_a_call_on_its_class() {
+        let raw = extract(
+            b"Lock outside(Mutex);\n\
+              void f() { Lock lock(mutex_); lib::Pair two(a, b); Lock none(); Lock typed(int);\n\
+              Lock named(Mutex m); }\n",
+        );
+
+        let f = id_of(&raw, "f");
+        assert_eq!(
+            constructions(&raw),
+            [("Lock", Some("Lock"), f), ("Pair", Some("lib::Pair"), f)]
+        );
+    }
+
+    #[test]
+    fn a_member_its_class_initializes_with_braces_records_a_call_on_its_class() {
+        let raw = extract(
+            b"struct Holder { lib::Widget w{1}; Widget v = {2}; Widget t; Widget *p{nullptr}; int n{3};\n\
+              Widget u = make(); };\n",
+        );
+
+        assert_eq!(
+            constructions(&raw),
+            [
+                ("Widget", Some("lib::Widget"), FILE_SCOPE),
+                ("Widget", Some("Widget"), FILE_SCOPE),
+                ("make", None, FILE_SCOPE),
+            ]
+        );
+    }
+
     #[test]
     fn an_object_declared_with_parentheses_or_braces_records_a_call_on_its_class() {
         let raw = extract(
             b"namespace lib { struct Other { Other(int) {} }; }\n\
               static lib::Other global(1);\n\
               template <class T> void f(Foo *p) { lib::Other b(2); lib::Third c{3}; ns::Box<int> d{4}, e(5, p);\n\
-              const Plain g{}; T h(6); int i(7); auto j{8}; Ptr *k{nullptr}; Ref &l{*p}; Late m; Copy n = {9};\n\
+              const Plain g{}; T h(6); int i(7); auto j{8}; Ptr *k{nullptr}; Ref &l{*p}; Copy n = {9};\n\
               Assigned o = make(); }\n",
         );
 
@@ -3905,7 +4080,10 @@ void F() {
             .iter()
             .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
             .collect();
-        assert_eq!(calls, [("method", Some("Widget"))]);
+        assert_eq!(
+            calls,
+            [("Widget", Some("Widget")), ("method", Some("Widget"))]
+        );
     }
 
     #[test]

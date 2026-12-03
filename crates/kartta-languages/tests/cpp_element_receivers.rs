@@ -83,8 +83,12 @@ fn callers(engine: &Engine, name: &str) -> Vec<String> {
 fn a_call_on_an_element_of_a_local_or_a_parameter_binds_the_member_of_the_element_s_class() {
     let (_tree, engine) = build();
 
-    for caller in ["Cache::viaField", "viaLocal", "viaParameter"] {
-        assert_eq!(callees(&engine, caller), ["Obj::tick"], "{caller}");
+    for (caller, expected) in [
+        ("Cache::viaField", &["Obj::tick"][..]),
+        ("viaLocal", &["Tab", "Obj::tick"]),
+        ("viaParameter", &["Obj::tick"]),
+    ] {
+        assert_eq!(callees(&engine, caller), expected, "{caller}");
     }
     assert_eq!(callers(&engine, "Other::tick"), Vec::<String>::new());
 }

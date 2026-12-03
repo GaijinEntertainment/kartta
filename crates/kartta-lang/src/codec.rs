@@ -12,15 +12,16 @@ const COUNTS_ARGUMENTS: u8 = 1 << 5;
 const QUALIFIED_AS_NAME: u8 = 1 << 6;
 const EXPORTED: u8 = 1 << 7;
 
-// constraint: a call's marks byte is the one an optional text writes for its receiver, with the apart, method, value
-// and message marks beside it, so a call that carries none is written as before the marks; a call with no count spends
-// no byte on it
+// constraint: a call's marks byte is the one an optional text writes for its receiver, with the apart, method, value,
+// message and default-initialization marks beside it, so a call that carries none is written as before the marks; a
+// call with no count spends no byte on it
 const CALL_RECEIVER: u8 = 1;
 const BINDS_APART: u8 = 1 << 1;
 const CALLS_A_METHOD: u8 = 1 << 2;
 const CALL_ARGUMENTS: u8 = 1 << 3;
 const CALLS_A_VALUE: u8 = 1 << 4;
 const SENDS_A_MESSAGE: u8 = 1 << 5;
+const INITIALIZES_BY_DEFAULT: u8 = 1 << 6;
 
 const FORM: u8 = 0b11;
 const BARE: u8 = 0;
@@ -221,6 +222,7 @@ impl Writer<'_> {
             | mark(call.calls_a_method, CALLS_A_METHOD)
             | mark(call.calls_a_value, CALLS_A_VALUE)
             | mark(call.sends_a_message, SENDS_A_MESSAGE)
+            | mark(call.initializes_by_default, INITIALIZES_BY_DEFAULT)
             | mark(call.arguments != 0, CALL_ARGUMENTS);
         match call.receiver.as_deref() {
             Some(receiver) => {
@@ -404,6 +406,7 @@ impl<'a> Reader<'a> {
                 | CALLS_A_METHOD
                 | CALLS_A_VALUE
                 | SENDS_A_MESSAGE
+                | INITIALIZES_BY_DEFAULT
                 | CALL_ARGUMENTS
                 | CALL_RECEIVER)
             != 0
@@ -430,6 +433,7 @@ impl<'a> Reader<'a> {
             calls_a_method: marks & CALLS_A_METHOD != 0,
             calls_a_value: marks & CALLS_A_VALUE != 0,
             sends_a_message: marks & SENDS_A_MESSAGE != 0,
+            initializes_by_default: marks & INITIALIZES_BY_DEFAULT != 0,
             arguments,
         })
     }
@@ -568,6 +572,7 @@ mod tests {
             calls_a_method: method,
             calls_a_value: value,
             sends_a_message: send,
+            initializes_by_default: false,
             arguments,
         };
         vec![
@@ -596,6 +601,14 @@ mod tests {
                 8,
                 (false, true, false, true, 1),
             ),
+            CallRef {
+                initializes_by_default: true,
+                ..call(
+                    (SymbolId(0), "Widget", Some("Widget")),
+                    9,
+                    (false, false, false, false, 0),
+                )
+            },
         ]
     }
 
@@ -656,6 +669,7 @@ mod tests {
                 calls_a_method: false,
                 calls_a_value: false,
                 sends_a_message: false,
+                initializes_by_default: false,
                 arguments: 0,
             };
             let (mut written, mut expected) = (Vec::new(), Vec::new());

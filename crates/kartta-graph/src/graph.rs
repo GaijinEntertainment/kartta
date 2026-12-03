@@ -1006,6 +1006,9 @@ impl Graph {
                 if call.sends_a_message {
                     stored = stored.sending_a_message();
                 }
+                if call.initializes_by_default {
+                    stored = stored.initializing_by_default();
+                }
                 stored
             })
             .collect();
