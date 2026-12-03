@@ -867,6 +867,52 @@ fn a_member_calls_on_a_primary_constructor_parameter_through_the_type_it_declare
 }
 
 #[test]
+fn a_var_local_takes_the_type_its_initializer_writes() {
+    let raw = extract(
+        "namespace Fx;\n\npublic class Runner\n{\n    public void Run(IServiceProvider provider, object item)\n    {\n\
+         var store = provider.GetRequiredService<IStore>();\n        store.Save();\n\
+         var cache = provider.GetService<ICache>();\n        cache.Get();\n\
+         var report = (IReport)item;\n        report.Print();\n\
+         var log = item as ILog;\n        log.Write();\n\
+         var wrapped = (item as ILog);\n        wrapped.Write();\n\
+         var all = provider.GetServices<IStore>();\n        all.Save();\n\
+         var made = Make<IStore>();\n        made.Save();\n\
+         var own = GetService<IStore>();\n        own.Save();\n\
+         var pair = provider.GetService<IStore, ICache>();\n        pair.Save();\n\
+         provider.GetRequiredService<IStore>().Save();\n        (item as ILog).Write();\n    }\n}\n",
+    );
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("GetRequiredService", Some("IServiceProvider")),
+            ("Save", Some("IStore")),
+            ("GetService", Some("IServiceProvider")),
+            ("Get", Some("ICache")),
+            ("Print", Some("IReport")),
+            ("Write", Some("ILog")),
+            ("Write", Some("ILog")),
+            ("GetServices", Some("IServiceProvider")),
+            ("Save", Some("")),
+            ("Make", None),
+            ("Save", Some("")),
+            ("GetService", None),
+            ("Save", Some("")),
+            ("GetService", Some("IServiceProvider")),
+            ("Save", Some("")),
+            ("Save", Some("IStore")),
+            ("GetRequiredService", Some("IServiceProvider")),
+            ("Write", Some("ILog")),
+        ]
+    );
+}
+
+#[test]
 fn invoking_a_delegate_field_or_property_of_the_class_records_no_call() {
     let raw = extract(
         "namespace Fx;\n\npublic class C\n{\n    private Action _done;\n    public Func<int> Next { get; }\n\n\

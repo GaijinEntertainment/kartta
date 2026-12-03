@@ -154,18 +154,56 @@ impl Walk<'_> {
             "identifier" => self.identifier_spelled(&text(object, self.source)),
             "predefined_type" => Spelled::Type(text(object, self.source)),
             "member_access_expression" => self.access_spelled(object),
-            "object_creation_expression" => object
-                .child_by_field_name("type")
-                .and_then(|ty| self.type_written(ty))
+            _ => self
+                .expression_type(object)
                 .map_or(Spelled::Value, Spelled::Type),
-            "parenthesized_expression" => named_child_nodes(object)
-                .next()
-                .filter(|inner| inner.kind() == "cast_expression")
-                .and_then(|cast| cast.child_by_field_name("type"))
-                .and_then(|ty| self.value_type(ty))
-                .map_or(Spelled::Value, Spelled::Type),
-            _ => Spelled::Value,
         }
+    }
+
+    // constraint: an implicitly typed local is of its initializer's type, C# standard `statements.md` 13.6.2.2; a cast
+    // and an `as` expression are of the type they write, `expressions.md` 12.9.8 and 12.15.13; and `GetService<T>` and
+    // `GetRequiredService<T>` of Microsoft.Extensions.DependencyInjection return their type argument,
+    // `ServiceProviderServiceExtensions.cs`:21 and :61 at v10.0.1
+    /// The type the expression `node` writes for its own value: the class an object creation names, the type a cast or
+    /// an `as` expression converts to, and the type argument of a `GetService<T>` or `GetRequiredService<T>` call.
+    fn expression_type(&self, node: Node<'_>) -> Option<String> {
+        match node.kind() {
+            "parenthesized_expression" => named_child_nodes(node)
+                .next()
+                .and_then(|inner| self.expression_type(inner)),
+            "object_creation_expression" => node
+                .child_by_field_name("type")
+                .and_then(|ty| self.type_written(ty)),
+            "cast_expression" => node
+                .child_by_field_name("type")
+                .and_then(|ty| self.value_type(ty)),
+            "as_expression" => node
+                .child_by_field_name("right")
+                .and_then(|ty| self.value_type(ty)),
+            "invocation_expression" => self.service_located(node),
+            _ => None,
+        }
+    }
+
+    /// The service type a `provider.GetService<T>()` or `provider.GetRequiredService<T>()` call written as `call` asks
+    /// for.
+    fn service_located(&self, call: Node<'_>) -> Option<String> {
+        let method = call
+            .child_by_field_name("function")
+            .filter(|function| function.kind() == "member_access_expression")?
+            .child_by_field_name("name")?;
+        let mut parts = named_child_nodes(method);
+        let name = text(parts.next()?, self.source);
+        if !matches!(name.as_str(), "GetService" | "GetRequiredService") {
+            return None;
+        }
+        let mut arguments = named_child_nodes(parts.next()?);
+        let service = arguments.next()?;
+        arguments
+            .next()
+            .is_none()
+            .then(|| self.value_type(service))
+            .flatten()
     }
 
     fn identifier_spelled(&self, name: &str) -> Spelled {
@@ -399,10 +437,7 @@ impl Walk<'_> {
             };
             let ty = match written {
                 Some(_) => written.clone(),
-                None => named_child_nodes(declarator)
-                    .find(|value| value.kind() == "object_creation_expression")
-                    .and_then(|value| value.child_by_field_name("type"))
-                    .and_then(|ty| self.type_written(ty)),
+                None => named_child_nodes(declarator).find_map(|value| self.expression_type(value)),
             };
             self.bind_local(node, name, ty);
         }
