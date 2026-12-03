@@ -1,4 +1,6 @@
-use kartta_lang::tree::{line, named_child_nodes, text};
+use std::ops::Range;
+
+use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
@@ -16,6 +18,8 @@ impl Walk<'_> {
             "constructor_initializer" => self.constructor_call(node),
             "base_list" => self.primary_base_call(node),
             "variable_declaration" => self.locals_declared(node),
+            "binary_expression" => self.type_tests(node),
+            "assignment_expression" if !self.narrowed.is_empty() => self.narrowing_assigned(node),
             "parameter"
             | "catch_declaration"
             | "declaration_expression"
@@ -56,7 +60,7 @@ impl Walk<'_> {
                 ) else {
                     return;
                 };
-                (name, Some(self.spelled(object)))
+                (name, Some(self.call_spelled(object)))
             }
             "conditional_access_expression" => {
                 let (Some(binding), Some(object)) = (
@@ -67,7 +71,7 @@ impl Walk<'_> {
                 };
                 match binding.child_by_field_name("name") {
                     Some(name) if binding.kind() == "member_binding_expression" => {
-                        (name, Some(self.spelled(object)))
+                        (name, Some(self.call_spelled(object)))
                     }
                     _ => return,
                 }
@@ -181,6 +185,27 @@ impl Walk<'_> {
             }
             previous = Some(part);
         }
+    }
+
+    // constraint: a member access reads the member that lookup finds in the type its expression has, C# standard
+    // `expressions.md` 12.8.7, the declared one, where a call runs the override of its value's type, so a type that a
+    // test narrows a name to serves calls alone
+    /// What `object`, the expression a call is written on, spells of its type: the type a type test or a local's `this`
+    /// initializer narrows a simple name to there where no local declared since shadows the name, else what
+    /// [`Self::spelled`] reads.
+    fn call_spelled(&self, object: Node<'_>) -> Spelled {
+        if object.kind() == "identifier" && !self.narrowed.is_empty() {
+            let (at, name) = (object.start_byte(), text(object, self.source));
+            if let Some((_, _, ty, _)) = self.narrowed.iter().rfind(|(over, narrowed, _, open)| {
+                over.contains(&at)
+                    && *narrowed == name
+                    && (self.scopes.get(*open..))
+                        .is_none_or(|later| later.iter().all(|(_, local, _)| *local != name))
+            }) {
+                return Spelled::Type(ty.clone());
+            }
+        }
+        self.spelled(object)
     }
 
     /// What `object`, the expression a call or a member access is written on, spells of its type.
@@ -489,11 +514,112 @@ impl Walk<'_> {
             else {
                 continue;
             };
-            let ty = match written {
-                Some(_) => written.clone(),
-                None => named_child_nodes(declarator).find_map(|value| self.expression_type(value)),
-            };
-            self.bind_local(node, name, ty);
+            // constraint: `this` in an instance member is a value of the type it is written in, C# standard
+            // `expressions.md` 12.8.14, so a local it initializes holds one, whose calls run that type's overrides;
+            // a member access on the local still reads what lookup finds in the type the local writes, 12.8.7, which
+            // alone reaches an explicit interface member implementation, `interfaces.md` 19.6.2
+            let own = (child_nodes(declarator).any(|value| value.kind() == "this"))
+                .then(|| self.types.last().map(|open| open.name.clone()))
+                .flatten();
+            let ty = (written.clone()).or_else(|| own.clone()).or_else(|| {
+                named_child_nodes(declarator).find_map(|value| self.expression_type(value))
+            });
+            self.bind_local(node, name.clone(), ty);
+            if written.is_some()
+                && let Some(own) = own
+            {
+                let end = self.scopes.last().map_or(usize::MAX, |(end, ..)| *end);
+                (self.narrowed).push((declarator.end_byte()..end, name, own, self.scopes.len()));
+            }
+        }
+    }
+
+    // constraint: `x && y` evaluates `y` only where `x` is true, C# standard `expressions.md` 12.17.2, and `E is T`
+    // is true only where the value of `E` converts to `T`, 12.15.12.1, so a name that `x` tests holds a `T` in `y`
+    /// Narrows each simple name a type test checks among the operands of `node`, a `&&` expression, or of the chain of
+    /// them it heads, over the operands after the test.
+    fn type_tests(&mut self, node: Node<'_>) {
+        if !is_and(node) {
+            return;
+        }
+        if !self.chained.remove(&node.id()) {
+            for operand in named_child_nodes(node) {
+                self.narrow(operand, node.end_byte());
+            }
+        }
+        // constraint: `is` binds tighter than `&&`, C# standard `expressions.md` 12.4.2, where tree-sitter-c-sharp
+        // 0.24 reads `x is T && y` as `x` matched against a constant pattern `T && y`
+        let tested = (node.parent())
+            .filter(|pattern| pattern.kind() == "constant_pattern")
+            .and_then(|pattern| pattern.parent())
+            .filter(|test| test.kind() == "is_pattern_expression")
+            .and_then(|test| test.child_by_field_name("expression"));
+        if let Some(tested) = tested {
+            let mut ty = node;
+            while is_and(ty)
+                && let Some(left) = ty.child_by_field_name("left")
+            {
+                ty = left;
+            }
+            self.narrowed_to(tested, Some(ty), ty.end_byte()..node.end_byte());
+        }
+    }
+
+    /// Narrows the simple name `test` tests the type of, or each one the operands of a `&&` `test` writes test, from
+    /// the end of its test to the byte `end`.
+    fn narrow(&mut self, test: Node<'_>, end: usize) {
+        let (value, ty) = match test.kind() {
+            "binary_expression" if is_and(test) => {
+                self.chained.insert(test.id());
+                for operand in named_child_nodes(test) {
+                    self.narrow(operand, end);
+                }
+                return;
+            }
+            "parenthesized_expression" => {
+                if let Some(inner) = named_child_nodes(test).next() {
+                    self.narrow(inner, end);
+                }
+                return;
+            }
+            "is_expression" => (
+                test.child_by_field_name("left"),
+                test.child_by_field_name("right"),
+            ),
+            "is_pattern_expression" => (
+                test.child_by_field_name("expression"),
+                test.child_by_field_name("pattern").and_then(pattern_type),
+            ),
+            _ => return,
+        };
+        if let Some(value) = value {
+            self.narrowed_to(value, ty, test.end_byte()..end);
+        }
+    }
+
+    /// Narrows `value` to the type `ty` over the bytes `over`, where `value` is a simple name and the walk names `ty`.
+    fn narrowed_to(&mut self, value: Node<'_>, ty: Option<Node<'_>>, over: Range<usize>) {
+        if value.kind() == "identifier"
+            && let Some(ty) = ty.and_then(|ty| self.value_type(ty))
+        {
+            (self.narrowed).push((over, text(value, self.source), ty, self.scopes.len()));
+        }
+    }
+
+    // constraint: a simple assignment stores the value assigned in the variable its left operand names, C# standard
+    // `expressions.md` 12.24.2, so a name narrowed to a type holds that type only up to an assignment to it
+    /// Ends each narrowing of the simple name that `node`, an assignment, writes, at the assignment.
+    fn narrowing_assigned(&mut self, node: Node<'_>) {
+        let Some(left) =
+            (node.child_by_field_name("left")).filter(|left| left.kind() == "identifier")
+        else {
+            return;
+        };
+        let (at, name) = (node.start_byte(), text(left, self.source));
+        for (over, narrowed, ..) in &mut self.narrowed {
+            if over.contains(&at) && *narrowed == name {
+                over.end = at;
+            }
         }
     }
 
@@ -635,6 +761,24 @@ impl Walk<'_> {
         };
         self.pending.push((at, is_use, owners, spelled));
     }
+}
+
+// constraint: tree-sitter-c-sharp 0.24 reads the type of `x is T` as a constant pattern where `T` is a simple name
+/// The type the pattern `pattern` tests a value against, where it names one.
+fn pattern_type(pattern: Node<'_>) -> Option<Node<'_>> {
+    match pattern.kind() {
+        "type_pattern" | "declaration_pattern" => pattern.child_by_field_name("type"),
+        "constant_pattern" => named_child_nodes(pattern)
+            .next()
+            .filter(|ty| matches!(ty.kind(), "identifier" | "generic_name")),
+        _ => None,
+    }
+}
+
+/// Whether `node` is a binary expression of `&&`.
+fn is_and(node: Node<'_>) -> bool {
+    node.child_by_field_name("operator")
+        .is_some_and(|operator| operator.kind() == "&&")
 }
 
 /// The type argument list of `parent` where it is the generic name an identifier starts, `<int>` of `Box<int>`.

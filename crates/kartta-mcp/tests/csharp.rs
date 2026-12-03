@@ -1721,3 +1721,72 @@ fn a_read_of_a_member_a_receiver_s_class_inherits_from_a_base_in_another_file_of
         ]
     );
 }
+
+#[test]
+fn a_call_on_a_local_set_to_this_or_on_a_name_a_type_test_narrows_reaches_only_that_class() {
+    let answers = answers(
+        &[
+            (
+                "P/IInfo.cs",
+                "namespace P;\npublic interface IInfo { bool Has(); int Line { get; } }\n",
+            ),
+            (
+                "P/Token.cs",
+                "namespace P;\npublic class Token : IInfo { public bool Has() => false; public int Line => 0; }\n",
+            ),
+            (
+                "P/Reader.cs",
+                concat!(
+                    "namespace P;\n",
+                    "public class Reader : IInfo\n",
+                    "{\n",
+                    "    public bool Has() => true;\n",
+                    "    public void Raise() { IInfo info = this; info.Has(); _ = info.Line; }\n",
+                    "    int IInfo.Line => 1;\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "P/Check.cs",
+                "namespace P;\npublic class Check { public bool Run(IInfo info) => info is Token && info.Has(); }\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "P.Reader.Raise"})),
+            ("find_callees", json!({"name": "P.Check.Run"})),
+            ("find_references", json!({"name": "P.IInfo.Line"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="P.Reader.Raise" total="1">"#,
+                r#"<match lang="csharp" of="Raise" qn="P.Reader.Raise" loc="P/Reader.cs:5" total="1" unexpanded="1">"#,
+                r#"<ref name="Has" qn="P.Reader.Has" loc="P/Reader.cs:4" role="consumer" hops="1" at="5"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="P.Check.Run" total="1">"#,
+                r#"<match lang="csharp" of="Run" qn="P.Check.Run" loc="P/Check.cs:2" total="1" unexpanded="1">"#,
+                r#"<ref name="Has" qn="P.Token.Has" loc="P/Token.cs:2" role="consumer" hops="1" at="2"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<references of="P.IInfo.Line" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Line" qn="P.IInfo.Line" loc="P/IInfo.cs:2" "#,
+                    r#"kind="field" total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="P/Reader.cs" total="1">"#,
+                r#"<ref name="Raise" qn="P.Reader.Raise" lines="5" role="consumer" site="read" at="5"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+        ]
+    );
+}
