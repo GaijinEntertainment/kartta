@@ -1,5 +1,15 @@
 import {execFileSync, execSync} from 'node:child_process';
-import {copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync} from 'node:fs';
+import {
+	copyFileSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -41,14 +51,14 @@ const lock = JSON.parse(text('package-lock.json')) as Lock;
 const stage = fileURLToPath(new URL('../scripts/stage.ts', import.meta.url));
 const dependencies = Object.fromEntries(TARGETS.map((name) => [`@gaijin/kartta-${name}`, root.version]));
 
-function runStage(args: string[]): {directory: string; run: () => string} {
+function runStage(args: string[], script = stage): {directory: string; run: () => string} {
 	const directory = mkdtempSync(path.join(tmpdir(), 'kartta-stage-'));
 	onTestFinished(() => {
 		rmSync(directory, {recursive: true});
 	});
 	return {
 		directory,
-		run: () => execFileSync(process.execPath, [stage, ...args], {cwd: directory, encoding: 'utf8', stdio: 'pipe'}),
+		run: () => execFileSync(process.execPath, [script, ...args], {cwd: directory, encoding: 'utf8', stdio: 'pipe'}),
 	};
 }
 
@@ -109,11 +119,28 @@ test('the stage copies the licence alone for the main package', () => {
 });
 
 test('the stage copies the licence, the notices and the addon for the host', () => {
-	const {directory, run} = runStage([target()]);
+	const repository = mkdtempSync(path.join(tmpdir(), 'kartta-repository-'));
+	onTestFinished(() => {
+		rmSync(repository, {recursive: true});
+	});
+	const addon = `kartta.${target()}.node`;
+	const sources = {
+		LICENSE: 'LICENSE',
+		'THIRD-PARTY-NOTICES.txt': 'notices/THIRD-PARTY-NOTICES.txt',
+		[addon]: `bindings/node/${addon}`,
+	};
+	const script = path.join(repository, 'bindings', 'node', 'scripts', 'stage.ts');
+	mkdirSync(path.dirname(script), {recursive: true});
+	mkdirSync(path.join(repository, 'notices'));
+	copyFileSync(stage, script);
+	for (const source of Object.values(sources)) {
+		writeFileSync(path.join(repository, source), source);
+	}
+	const {directory, run} = runStage([target()], script);
 	run();
-	expect(readdirSync(directory).toSorted()).toStrictEqual(
-		['LICENSE', 'THIRD-PARTY-NOTICES.txt', `kartta.${target()}.node`].toSorted(),
-	);
+	expect(
+		Object.fromEntries(readdirSync(directory).map((file) => [file, readFileSync(path.join(directory, file), 'utf8')])),
+	).toStrictEqual(sources);
 });
 
 test('the stage fails on a target with no addon built', () => {
