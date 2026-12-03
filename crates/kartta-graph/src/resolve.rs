@@ -1928,7 +1928,8 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a Java identifier may hold `$`, JLS 3.8, where a PHP value starts with it, so `$` stays in a class's
-    // name only where the name is written from the root with `.`
+    // name only where the name is written from the root with `.`; a C# generic type's name ends in a backtick and its
+    // count of type parameters, as its documentation ID writes it, C# standard `documentation-comments.md`:761
     /// Whether the call's receiver is a bare name that the language writes only for a class, or a class's name written
     /// from the root, and no type the graph holds is named.
     fn names_a_class_outside_the_graph(&self, call: &Call) -> bool {
@@ -1942,7 +1943,7 @@ impl<'g> Cascade<'g> {
             && written.bytes().all(|byte| {
                 !byte.is_ascii()
                     || byte.is_ascii_alphanumeric()
-                    || b"_\\.".contains(&byte)
+                    || b"_\\.`".contains(&byte)
                     || (byte == b'$' && written.starts_with('.'))
             })
             && !keywords
