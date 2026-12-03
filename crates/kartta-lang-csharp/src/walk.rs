@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt::Write;
 use std::ops::Range;
 
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, text, uncommented};
@@ -271,10 +272,11 @@ impl Walk<'_> {
         if !top_level && self.owner_of(node).is_none() {
             return;
         }
-        let Some(name) = node
-            .child_by_field_name("name")
-            .map(|name| text(name, self.source))
-        else {
+        let Some(name) = node.child_by_field_name("name").map(|name| {
+            let parameters =
+                named_child_nodes(node).find(|part| part.kind() == "type_parameter_list");
+            with_arity(text(name, self.source), parameters)
+        }) else {
             return;
         };
         let kind = match node.kind() {
@@ -353,6 +355,7 @@ impl Walk<'_> {
             return;
         };
         let name = match node.kind() {
+            "constructor_declaration" => owner.name.clone(),
             "destructor_declaration" => format!("~{}", owner.name),
             "indexer_declaration" => "this".to_owned(),
             "operator_declaration" => match node.child_by_field_name("operator") {
@@ -609,6 +612,20 @@ fn parent_past_conditionals(node: Node<'_>) -> Option<Node<'_>> {
         parent = parent.parent()?;
     }
     Some(parent)
+}
+
+// constraint: the fully qualified name of a generic type encodes its count of type parameters, so types of one name
+// and another count are distinct types, C# standard `basic-concepts.md`:1086 and `classes.md`:976, and a name written
+// with type arguments names a type of their count, `basic-concepts.md`:1006; the documentation ID writes the count
+// after a backtick, `MyList`1`, `documentation-comments.md`:761
+/// `name` followed by a backtick and the count of type parameters or type arguments `list` writes, ``Box`2`` for
+/// `Box` and `<K, V>` or `<,>`, and `name` alone where there is no list.
+pub(crate) fn with_arity(mut name: String, list: Option<Node<'_>>) -> String {
+    if let Some(list) = list {
+        let commas = child_nodes(list).filter(|part| part.kind() == ",").count();
+        let _ = write!(name, "`{}", commas + 1);
+    }
+    name
 }
 
 /// The last name of the type `written`, `User` for `Fx.Models.User`.

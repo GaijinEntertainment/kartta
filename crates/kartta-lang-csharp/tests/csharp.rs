@@ -1039,9 +1039,82 @@ fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_r
         [
             vec!["int".to_owned()],
             vec!["Array".to_owned()],
-            vec!["ILogger".to_owned()],
-            vec!["Fx.Logging.ILogger".to_owned()],
+            vec!["ILogger`1".to_owned()],
+            vec!["Fx.Logging.ILogger`1".to_owned()],
             Vec::new(),
         ]
+    );
+}
+
+#[test]
+fn a_generic_type_and_each_type_written_with_type_arguments_carry_the_count_of_its_parameters() {
+    let raw = extract(
+        "namespace Fx;\n\n[Tag<int>]\npublic class Box<T> : Store<T>, IStore, IMap<string, T>\n{\n\
+         private IMap<int, T> _map;\n\n    public Box() : base(1) { }\n    ~Box() { }\n\n\
+         public void Fill()\n    {\n        _map.Put(new Box<int>());\n        var kind = typeof(IMap<,>);\n\
+         Cache<T>.Clear();\n    }\n\n    public class Slot<K, V> { }\n}\n\n\
+         public class Box { }\n\npublic delegate T Make<T>();\n",
+    );
+    let names: Vec<(&str, Option<&str>)> = raw
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.owner.as_deref()))
+        .collect();
+    let calls: Vec<(&str, Option<&str>, u8)> = raw
+        .calls
+        .iter()
+        .map(|call| {
+            (
+                call.callee.as_str(),
+                call.receiver.as_deref(),
+                call.arguments,
+            )
+        })
+        .collect();
+    let generic_types: Vec<&str> = raw
+        .uses
+        .iter()
+        .filter(|site| site.access == Access::Type && site.name.contains('`'))
+        .map(|site| site.name.as_str())
+        .collect();
+
+    assert_eq!(
+        names,
+        [
+            ("Fx.Box`1", None),
+            ("Fx.Box`1._map", Some("Box`1")),
+            ("Fx.Box`1.Box`1", Some("Box`1")),
+            ("Fx.Box`1.~Box`1", Some("Box`1")),
+            ("Fx.Box`1.Fill", Some("Box`1")),
+            ("Fx.Box`1.Slot`2", Some("Box`1")),
+            ("Fx.Box", None),
+            ("Fx.Make`1", None),
+        ]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "Fx.Box`1").parents,
+        ["Store`1", "IStore", "IMap`2"]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "Fx.Box`1._map").value_types,
+        ["IMap`2"]
+    );
+    assert_eq!(
+        calls,
+        [
+            ("Store`1", Some("base"), 2),
+            ("Put", Some("IMap`2"), 2),
+            ("Box`1", None, 0),
+            ("Clear", Some("Cache`1"), 1),
+        ]
+    );
+    assert_eq!(
+        generic_types,
+        ["TagAttribute`1", "Store`1", "IMap`2", "IMap`2", "IMap`2"]
+    );
+    assert!(
+        raw.uses
+            .iter()
+            .any(|site| site.name == "Cache`1" && site.access == Access::Read)
     );
 }
