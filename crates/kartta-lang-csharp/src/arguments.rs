@@ -1,5 +1,6 @@
 //! The type arguments a C# type writes, read from a receiver's declared type and from a type declaration's signature.
 
+use kartta_lang::IsBelow;
 use kartta_lang::tree::named_child_nodes;
 use tree_sitter::Node;
 
@@ -81,16 +82,19 @@ pub(crate) fn written<'a>(
 }
 
 // constraint: a class implements a constructed interface with the type arguments its base types give it, and may
-// implement several constructions of one generic interface, C# standard `interfaces.md` 19.6.3; a constructed type
-// converts to another construction of its generic type with other arguments only by a variance conversion, at a
-// type parameter declared `in` or `out`, `interfaces.md` 19.2.3.3 and `conversions.md` 10.2.8
+// implement several constructions of one generic interface, C# standard `interfaces.md` 19.6.3; a construction
+// converts to another of its generic type only where, at each type parameter, the arguments are one type, or the
+// parameter is declared `out` and its argument converts to the other's, or `in` and the other's converts to it,
+// `interfaces.md` 19.2.3.3, and a class or an interface converts to the classes and interfaces it derives from or
+// implements, `conversions.md` 10.2.8
 /// Whether a class whose declaration has the signature `writer` and names among its base types the generic type whose
 /// declaration has the signature `declared` is no instance of that type with `arguments`, as [`written`] spells them:
 /// whether `writer` writes arguments for the type, and each time that it does, at some position both name a type, two
-/// types apart, where `declared` gives that position's type parameter no variance. Where `writer` writes a type
-/// parameter of its own at a position, or a name that reads as one, `T` or `T` and a word, as a type around it may
-/// declare, that position names none.
-pub(crate) fn rule_out(declared: &str, writer: &str, arguments: &str) -> bool {
+/// types apart where `declared` gives that position's type parameter no variance, or where it is declared `out` and
+/// `below` says the writer's type is not the receiver's or below it, or `in` and `below` says the receiver's type is
+/// not the writer's or below it. Where `writer` writes a type parameter of its own at a position, or a name that reads
+/// as one, `T` or `T` and a word, as a type around it may declare, that position names none.
+pub(crate) fn rule_out(declared: &str, writer: &str, arguments: &str, below: &IsBelow<'_>) -> bool {
     let declared: Vec<&str> = tokens(declared).collect();
     let Some((name, after)) = header(&declared) else {
         return false;
@@ -113,17 +117,23 @@ pub(crate) fn rule_out(declared: &str, writer: &str, arguments: &str) -> bool {
     let own = parameters(rest).unwrap_or_default();
     let is_variable =
         |word: &str| is_type_parameter(word) || own.iter().any(|&(variable, _)| variable == word);
+    let apart = |one: &str, other: &str, variance: Option<&str>| {
+        other != "?"
+            && names_a_type(one, &is_variable)
+            && match variance {
+                None => one != other,
+                Some("out") => below(one, other) == Some(false),
+                Some(_) => below(other, one) == Some(false),
+            }
+    };
     let named = base_arguments(&rest[enclosed(rest).unwrap_or(0)..], name);
     arguments.len() == generic.len()
         && !named.is_empty()
         && named.iter().all(|written| {
             let written: Vec<&str> = top_level(written).collect();
             written.len() == generic.len()
-                && (written.iter().zip(&arguments).zip(&generic)).any(
-                    |((&one, &other), &(_, variant))| {
-                        !variant && other != "?" && names_a_type(one, &is_variable) && one != other
-                    },
-                )
+                && (written.iter().zip(&arguments).zip(&generic))
+                    .any(|((&one, &other), &(_, variance))| apart(one, other, variance))
         })
 }
 
@@ -149,22 +159,22 @@ fn header<'t>(tokens: &[&'t str]) -> Option<(&'t str, usize)> {
     })
 }
 
-/// The type parameters a declaration's `tokens`, from just after its name, open with, each with whether it is
-/// declared with a variance, `in` or `out`; `None` where they open with none.
-fn parameters<'t>(tokens: &[&'t str]) -> Option<Vec<(&'t str, bool)>> {
+/// The type parameters a declaration's `tokens`, from just after its name, open with, each with the variance it is
+/// declared with, `in` or `out`; `None` where they open with none.
+fn parameters<'t>(tokens: &[&'t str]) -> Option<Vec<(&'t str, Option<&'t str>)>> {
     let end = enclosed(tokens)?;
     let mut parameters = Vec::new();
-    let (mut brackets, mut starts, mut variant) = (0_usize, true, false);
+    let (mut brackets, mut starts, mut variance) = (0_usize, true, None);
     for &token in &tokens[1..end - 1] {
         match token {
             "[" => brackets += 1,
             "]" => brackets = brackets.saturating_sub(1),
             _ if brackets > 0 => {}
             "," => starts = true,
-            "in" | "out" if starts => variant = true,
+            "in" | "out" if starts => variance = Some(token),
             word if starts => {
-                parameters.push((word, variant));
-                (starts, variant) = (false, false);
+                parameters.push((word, variance));
+                (starts, variance) = (false, None);
             }
             _ => {}
         }
@@ -219,7 +229,26 @@ fn base_arguments(tokens: &[&str], name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::rule_out;
+    use super::rule_out as rule_out_by;
+
+    /// A hierarchy where `Item` and `Flag` derive from `Spec`, and `Spec` implements `ISpec`.
+    fn below(one: &str, other: &str) -> Option<bool> {
+        let above = |name: &str| -> Option<&[&str]> {
+            match name {
+                "Item" | "Flag" => Some(&["Spec", "ISpec"]),
+                "Spec" => Some(&["ISpec"]),
+                "ISpec" => Some(&[]),
+                _ => None,
+            }
+        };
+        let ancestors = above(one)?;
+        above(other)?;
+        Some(one == other || ancestors.contains(&other))
+    }
+
+    fn rule_out(declared: &str, writer: &str, arguments: &str) -> bool {
+        rule_out_by(declared, writer, arguments, &below)
+    }
 
     #[test]
     fn a_class_that_gives_the_type_other_arguments_is_ruled_out() {
@@ -281,15 +310,42 @@ mod tests {
     }
 
     #[test]
-    fn a_position_whose_parameter_is_declared_with_a_variance_compares_nothing() {
+    fn an_in_parameter_admits_a_class_whose_argument_the_receiver_s_converts_to() {
         let declared = "public interface IPerformer<in TSpec, TResult>";
-        let writer = "public class Grant : IPerformer<Flag, Report>";
-        assert!(!rule_out(declared, writer, "<Item,Report>"));
-        assert!(rule_out(declared, writer, "<Flag,Receipt>"));
+        let flag = "public class FlagPerformer : IPerformer<Flag, Report>";
+        assert!(rule_out(declared, flag, "<Item,Report>"));
+        assert!(!rule_out(declared, flag, "<Flag,Report>"));
+        assert!(rule_out(declared, flag, "<Flag,Receipt>"));
+        let spec = "public class SpecPerformer : IPerformer<Spec, Report>";
+        assert!(!rule_out(declared, spec, "<Item,Report>"));
+        assert!(rule_out(declared, spec, "<ISpec,Report>"));
+        let unknown = "public class ObjectPerformer : IPerformer<object, Report>";
+        assert!(!rule_out(declared, unknown, "<Item,Report>"));
+        assert!(!rule_out(declared, flag, "<Document,Report>"));
+    }
+
+    #[test]
+    fn an_out_parameter_admits_a_class_whose_argument_converts_to_the_receiver_s() {
+        let declared = "public interface ISource<[Marker] out T>";
         assert!(!rule_out(
-            "public interface ISource<[Marker] out T>",
-            "public record struct Strings : ISource<string>",
-            "<Boolean>"
+            declared,
+            "public record struct Items : ISource<Item>",
+            "<Spec>"
+        ));
+        assert!(rule_out(
+            declared,
+            "public record struct Specs : ISource<Spec>",
+            "<Item>"
+        ));
+        assert!(rule_out(
+            declared,
+            "public class Flags : ISource<Flag>",
+            "<Item>"
+        ));
+        assert!(!rule_out(
+            declared,
+            "public class Strings : ISource<string>",
+            "<Item>"
         ));
     }
 }

@@ -737,9 +737,17 @@ pub enum DeclaredTypes {
 /// Says whether a class can be no instance of a generic type with the arguments a receiver writes for it.
 ///
 /// It reads the [signature](crate::Symbol::signature) of the generic type, that of a type at or above the class which
-/// names the generic type among its parents, and the arguments the receiver writes after the generic type.
+/// names the generic type among its parents, and the arguments the receiver writes after the generic type, and may
+/// ask [`IsBelow`] how two types the arguments name relate.
 #[derive(Debug, Clone, Copy)]
-pub struct TypeArguments(pub fn(&str, &str, &str) -> bool);
+pub struct TypeArguments(pub fn(&str, &str, &str, &IsBelow<'_>) -> bool);
+
+/// Says whether the type one name names is the type another names or a type below it.
+///
+/// A type is below another as the parents read for implementors reach it. The answer is `Some(true)` where it is,
+/// `Some(false)` where each name names one type the graph holds and it is not, and `None` where a name names no such
+/// type or several.
+pub type IsBelow<'a> = dyn Fn(&str, &str) -> Option<bool> + 'a;
 
 impl PartialEq for TypeArguments {
     fn eq(&self, other: &Self) -> bool {

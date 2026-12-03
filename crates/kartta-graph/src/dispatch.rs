@@ -5,6 +5,7 @@ use kartta_lang::{
     DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind, TypeArguments,
 };
 
+use crate::graph::Graph;
 use crate::implementations::Types;
 use crate::resolve::{Call, Cascade};
 use crate::scope::fields_spelled;
@@ -148,12 +149,41 @@ fn arguments_rule_out(
     let (Some(generic), Some(at)) = (signature(declared.class), written.find('<')) else {
         return false;
     };
+    let below = |one: &str, other: &str| {
+        let (one, other) = (one_type(graph, one)?, one_type(graph, other)?);
+        let qualified = |at: SymbolAt| graph.sym(at).qualified_name;
+        Some(
+            qualified(one.clone().next()?) == qualified(other.clone().next()?)
+                || one.into_iter().any(|part| {
+                    (types.ancestors(part, part.file).iter())
+                        .any(|&above| other.clone().any(|at| at == above))
+                }),
+        )
+    };
     (lineage.iter().copied())
         .filter(|&ty| {
             (types.named_by_parents(ty).iter().flatten()).any(|&named| named == declared.class)
         })
         .filter_map(signature)
-        .any(|writer| rule_out(generic, writer, &written[at..]))
+        .any(|writer| rule_out(generic, writer, &written[at..], &below))
+}
+
+/// The class, struct or interface symbols `name` names, the parts of one type of one qualified name; `None` where it
+/// names none, or types of several qualified names.
+fn one_type<'g>(
+    graph: &'g Graph,
+    name: &str,
+) -> Option<impl Iterator<Item = SymbolAt> + Clone + 'g> {
+    let parts = (graph.named_as(name).iter().copied()).filter(move |&at| {
+        matches!(
+            graph.sym(at).kind,
+            SymbolKind::Class | SymbolKind::Struct | SymbolKind::Interface
+        )
+    });
+    let qualified = graph.sym(parts.clone().next()?).qualified_name;
+    (parts.clone())
+        .all(|at| graph.sym(at).qualified_name == qualified)
+        .then_some(parts)
 }
 
 // constraint: a class inherits the methods of its superclass it does not override and may implement an interface of

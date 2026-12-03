@@ -1434,3 +1434,104 @@ fn a_call_on_a_value_of_a_constructed_type_binds_the_extension_method_of_its_gen
         ])]
     );
 }
+
+#[test]
+fn a_call_on_a_contravariant_interface_reaches_a_class_whose_argument_the_receiver_s_derives_from()
+{
+    let answers = answers(
+        &[
+            (
+                "P/IPerformer.cs",
+                "namespace P;\npublic interface IPerformer<in TSpec> { void Perform(); }\n",
+            ),
+            (
+                "P/Specs.cs",
+                "namespace P;\npublic class Spec { }\npublic class Item : Spec { }\npublic class Flag : Spec { }\n",
+            ),
+            (
+                "P/SpecPerformer.cs",
+                "namespace P;\npublic class SpecPerformer : IPerformer<Spec> { public void Perform() { } }\n",
+            ),
+            (
+                "P/ItemPerformer.cs",
+                "namespace P;\npublic class ItemPerformer : IPerformer<Item> { public void Perform() { } }\n",
+            ),
+            (
+                "P/FlagPerformer.cs",
+                "namespace P;\npublic class FlagPerformer : IPerformer<Flag> { public void Perform() { } }\n",
+            ),
+            (
+                "P/Use.cs",
+                "namespace P;\npublic class Runner\n{\n    void Run(IPerformer<Item> items) => items.Perform();\n}\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "P.Runner.Run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="P.Runner.Run" total="1">"#,
+            r#"<match lang="csharp" of="Run" qn="P.Runner.Run" loc="P/Use.cs:4" total="3" unexpanded="3">"#,
+            concat!(
+                r#"<ref name="Perform" qn="P.IPerformer`1.Perform" loc="P/IPerformer.cs:2" role="consumer" hops="1" "#,
+                r#"at="4"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Perform" qn="P.ItemPerformer.Perform" loc="P/ItemPerformer.cs:2" role="consumer" "#,
+                r#"through="P.IPerformer`1.Perform" hops="1" at="4"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Perform" qn="P.SpecPerformer.Perform" loc="P/SpecPerformer.cs:2" role="consumer" "#,
+                r#"through="P.IPerformer`1.Perform" hops="1" at="4"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_a_contravariant_interface_rules_out_no_class_whose_argument_names_several_types() {
+    let answers = answers(
+        &[
+            (
+                "P/IPerformer.cs",
+                "namespace P;\npublic interface IPerformer<in TSpec> { void Perform(); }\n",
+            ),
+            (
+                "A/Spec.cs",
+                "namespace A;\npublic class Spec { }\npublic class Item { }\n",
+            ),
+            ("B/Spec.cs", "namespace B;\npublic class Spec { }\n"),
+            (
+                "B/SpecPerformer.cs",
+                "using P;\nnamespace B;\npublic class SpecPerformer : IPerformer<Spec> { public void Perform() { } }\n",
+            ),
+            (
+                "P/Use.cs",
+                "using A;\nnamespace P;\npublic class Runner\n{\n\
+                 void Run(IPerformer<Item> items) => items.Perform();\n}\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "P.Runner.Run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="P.Runner.Run" total="1">"#,
+            r#"<match lang="csharp" of="Run" qn="P.Runner.Run" loc="P/Use.cs:5" total="2" unexpanded="2">"#,
+            concat!(
+                r#"<ref name="Perform" qn="P.IPerformer`1.Perform" loc="P/IPerformer.cs:2" role="consumer" hops="1" "#,
+                r#"at="5"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Perform" qn="B.SpecPerformer.Perform" loc="B/SpecPerformer.cs:3" role="consumer" "#,
+                r#"through="P.IPerformer`1.Perform" hops="1" at="5"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
