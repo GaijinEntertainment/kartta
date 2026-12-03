@@ -505,7 +505,8 @@ impl Walk<'_> {
     // constraint: a primary constructor's parameters are in scope throughout its type's body, where the type's members
     // shadow them, C# standard `classes.md`:6106-6114, so a member reads one through the type it declares as it reads
     // a field, and a member of its name declared after it takes its place; a record's positional parameters are its
-    // public properties too, Roslyn `SynthesizedRecordPropertySymbol.cs`:32
+    // public properties too, Roslyn `SynthesizedRecordPropertySymbol.cs`:32; a partial type's body is that of every
+    // part, `classes.md`:991, so another part reads its parameters through a private field the walk declares for each
     fn primary_parameters(&mut self, node: Node<'_>, parameters: Option<Node<'_>>) {
         let Some(parameters) = parameters else {
             return;
@@ -514,7 +515,11 @@ impl Walk<'_> {
             return;
         };
         let record = node.kind() == "record_declaration";
-        let (qualifier, owner_name) = (owner.qualified.clone(), record.then(|| owner.name.clone()));
+        let declared = record || has_modifier(node, "partial");
+        let (qualifier, owner_name) = (
+            owner.qualified.clone(),
+            declared.then(|| owner.name.clone()),
+        );
         for parameter in named_child_nodes(parameters).filter(|part| part.kind() == "parameter") {
             let Some(name) = parameter
                 .child_by_field_name("name")
@@ -531,13 +536,13 @@ impl Walk<'_> {
             if let Some(open) = self.types.last_mut() {
                 open.parameters.push((name.clone(), written));
             }
-            if !record {
+            if !declared {
                 continue;
             }
             let mut symbol = self.symbol(parameter, &name, SymbolKind::Field);
             symbol.qualified_name = format!("{qualifier}.{name}");
             symbol.owner.clone_from(&owner_name);
-            symbol.exported = true;
+            symbol.exported = record;
             symbol.signature = Some(text(parameter, self.source));
             self.raw.push_symbol(symbol);
         }

@@ -864,6 +864,14 @@ const INJECTED: &[(&str, &str)] = &[
         "namespace Fx;\n\npublic interface IFoo { void Run(); }\n",
     ),
     (
+        "Fx/P.cs",
+        "namespace Fx;\n\npublic partial class P(IFoo foo)\n{\n    public void Here() => foo.Run();\n}\n",
+    ),
+    (
+        "Fx/P.Other.cs",
+        "namespace Fx;\n\npublic partial class P\n{\n    public void There() => foo.Run();\n}\n",
+    ),
+    (
         "Fx/Q.cs",
         "namespace Fx;\n\npublic partial class Q\n{\n    private readonly IFoo _foo = null;\n}\n",
     ),
@@ -886,5 +894,36 @@ fn a_call_on_a_field_binds_through_the_type_another_part_of_its_class_declares_i
             "</match>",
             "</callees>",
         ])]
+    );
+}
+
+#[test]
+fn a_call_on_a_primary_constructor_parameter_binds_through_its_type_in_another_part_of_its_class() {
+    let answers = answers(
+        INJECTED,
+        &[
+            ("find_callees", json!({"name": "Fx.P.There"})),
+            ("file_outline", json!({"file": "Fx/P.cs"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.P.There" total="1">"#,
+                r#"<match lang="csharp" of="There" qn="Fx.P.There" loc="Fx/P.Other.cs:5" total="1" unexpanded="1">"#,
+                r#"<ref name="Run" qn="Fx.IFoo.Run" loc="Fx/IFoo.cs:3" role="consumer" hops="1" at="5"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<outline of="Fx/P.cs" total="3">"#,
+                r#"<symbol name="P" qn="Fx.P" kind="class" lines="3-6" sig="public partial class P(IFoo foo)"/>"#,
+                r#"<symbol name="foo" qn="Fx.P.foo" owner="P" kind="field" lines="3" sig="IFoo foo"/>"#,
+                r#"<symbol name="Here" qn="Fx.P.Here" owner="P" kind="method" lines="5" sig="public void Here()"/>"#,
+                "</outline>",
+            ]),
+        ]
     );
 }
