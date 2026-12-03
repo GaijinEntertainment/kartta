@@ -928,6 +928,34 @@ fn an_initializer_reads_a_primary_constructor_parameter_ahead_of_a_member_of_its
 }
 
 #[test]
+fn a_partial_type_s_primary_constructor_parameter_is_a_private_field_of_it() {
+    let raw = extract(
+        "namespace Fx;\n\npublic partial class P(IFoo foo) { }\n\npublic class N(IFoo bar) { }\n",
+    );
+    let foo = symbol(&raw.symbols, "Fx.P.foo");
+
+    assert_eq!(
+        (
+            foo.kind,
+            foo.owner.as_deref(),
+            foo.exported,
+            foo.value_types.as_slice()
+        ),
+        (
+            SymbolKind::Field,
+            Some("P"),
+            false,
+            ["IFoo".to_owned()].as_slice()
+        )
+    );
+    assert!(
+        raw.symbols
+            .iter()
+            .all(|symbol| symbol.qualified_name != "Fx.N.bar")
+    );
+}
+
+#[test]
 fn a_var_local_takes_the_type_its_initializer_writes() {
     let raw = extract(
         "namespace Fx;\n\npublic class Runner\n{\n    public void Run(IServiceProvider provider, object item)\n    {\n\
