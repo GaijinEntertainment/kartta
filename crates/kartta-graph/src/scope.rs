@@ -1458,6 +1458,7 @@ impl Cascade<'_> {
             });
         let owned = candidates.with_owner(self.graph, class);
         let tier = self.reached_tier(call.file, &owned);
+        let tier = self.with_specializations(call.file, tier, &owned);
         match self.twin(call.caller_at(), spelled, &tier) {
             Some(Twin::Member(at) | Twin::Namesake(at)) => OwnerMember::Member(at),
             Some(Twin::Unnamed(_)) => OwnerMember::Ambiguous,
@@ -1481,6 +1482,7 @@ impl Cascade<'_> {
         }
         let types = kept(self.named(class), |&at| derives(self.graph.sym(at).kind));
         let tier = self.reached_tier(call.file, &types);
+        let tier = self.with_specializations(call.file, tier, &types);
         let Some(Twin::Member(ty) | Twin::Namesake(ty)) =
             self.twin(call.caller_at(), written, &tier)
         else {
