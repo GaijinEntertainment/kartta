@@ -228,6 +228,26 @@ fn a_function_counts_the_arguments_its_parameters_take() {
 }
 
 #[test]
+fn a_class_counts_the_arguments_its_primary_constructor_takes() {
+    let raw = extract(concat!(
+        "package fx\n\n",
+        "class Opt(val a: Int, val b: Int = 0, vararg val rest: Int)\n",
+        "class Bare(x: Int)\n",
+        "class Empty()\n",
+        "class Secondary {\n    constructor(x: Int)\n}\n",
+    ));
+    let counts = |qualified| {
+        let symbol = symbol(&raw.symbols, qualified);
+        (symbol.fewest_arguments, symbol.most_arguments)
+    };
+
+    assert_eq!(counts("fx.Opt"), (1, u8::MAX));
+    assert_eq!(counts("fx.Bare"), (1, 1));
+    assert_eq!(counts("fx.Empty"), (0, 0));
+    assert_eq!(counts("fx.Secondary"), (0, u8::MAX));
+}
+
+#[test]
 fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
     let raw = extract(SAMPLE);
     let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();

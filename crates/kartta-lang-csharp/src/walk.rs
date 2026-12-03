@@ -297,6 +297,15 @@ impl Walk<'_> {
         symbol.owner = owner;
         symbol.exported = exported;
         symbol.signature = self.signature(node);
+        let parameters = named_child_nodes(node).find(|part| part.kind() == "parameter_list");
+        // constraint: a type declared with a parameter list has a primary constructor of those parameters, C# standard
+        // `classes.md`:6054 and, for a record, :7153, where a delegate's are those of its invocation
+        if node.kind() != "delegate_declaration"
+            && let Some(parameters) = parameters
+        {
+            (symbol.fewest_arguments, symbol.most_arguments) =
+                parameter_counts(parameters, self.source);
+        }
         let id = self.raw.push_symbol(symbol);
         self.open_site(node, id);
 
@@ -324,7 +333,7 @@ impl Walk<'_> {
             base,
             members_public: kind == SymbolKind::Interface,
         });
-        self.primary_parameters(node);
+        self.primary_parameters(node, parameters);
     }
 
     // constraint: a constructor is named as its class, and a finalizer as its class after a `~`, C# standard
@@ -462,9 +471,8 @@ impl Walk<'_> {
     // public properties too, Roslyn `SynthesizedRecordPropertySymbol.cs`:32
     // shortcut: a member initializer reads the parameter even where a member shares its name, and the walk reads the
     // member there; the measured trees write no such pair (#1673)
-    fn primary_parameters(&mut self, node: Node<'_>) {
-        let Some(parameters) = named_child_nodes(node).find(|part| part.kind() == "parameter_list")
-        else {
+    fn primary_parameters(&mut self, node: Node<'_>, parameters: Option<Node<'_>>) {
+        let Some(parameters) = parameters else {
             return;
         };
         let Some(owner) = self.types.last() else {

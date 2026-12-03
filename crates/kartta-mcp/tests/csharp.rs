@@ -688,6 +688,68 @@ fn a_construction_reaches_the_constructors_of_its_class_that_take_its_count_of_a
 }
 
 #[test]
+fn a_construction_reaches_a_constructor_tied_with_the_primary_one_below_certain() {
+    let answers = answers(
+        &[(
+            "Fx/Store.cs",
+            concat!(
+                "namespace Fx;\n\npublic class Copyable(int data)\n{\n",
+                "    public Copyable(System.Exception cause) : this(42) { }\n",
+                "}\n\npublic class Sized(int width, int height)\n{\n",
+                "    public Sized(int side) : this(side, side) { }\n",
+                "    public Sized(int a, int b, int c) : this(a, b) { }\n",
+                "}\n\npublic class Maker\n{\n",
+                "    public Copyable Copy() => new Copyable(239);\n",
+                "    public Sized Square() => new Sized(1);\n",
+                "    public Sized Box() => new Sized(1, 2, 3);\n",
+                "}\n",
+            ),
+        )],
+        &[
+            ("find_callees", json!({"name": "Fx.Maker.Copy"})),
+            ("find_callees", json!({"name": "Fx.Maker.Square"})),
+            ("find_callees", json!({"name": "Fx.Maker.Box"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.Maker.Copy" total="1">"#,
+                r#"<match lang="csharp" of="Copy" qn="Fx.Maker.Copy" loc="Fx/Store.cs:16" total="2" unexpanded="2">"#,
+                r#"<ref name="Copyable" qn="Fx.Copyable" loc="Fx/Store.cs:3-6" role="consumer" hops="1" at="16"/>"#,
+                concat!(
+                    r#"<ref name="Copyable" qn="Fx.Copyable.Copyable" loc="Fx/Store.cs:5" role="consumer" "#,
+                    r#"confidence="likely" hops="1" at="16"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Maker.Square" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Square" qn="Fx.Maker.Square" loc="Fx/Store.cs:17" total="2" "#,
+                    r#"unexpanded="2">"#,
+                ),
+                r#"<ref name="Sized" qn="Fx.Sized" loc="Fx/Store.cs:8-12" role="consumer" hops="1" at="17"/>"#,
+                r#"<ref name="Sized" qn="Fx.Sized.Sized" loc="Fx/Store.cs:10" role="consumer" hops="1" at="17"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Maker.Box" total="1">"#,
+                r#"<match lang="csharp" of="Box" qn="Fx.Maker.Box" loc="Fx/Store.cs:18" total="2" unexpanded="2">"#,
+                r#"<ref name="Sized" qn="Fx.Sized" loc="Fx/Store.cs:8-12" role="consumer" hops="1" at="18"/>"#,
+                r#"<ref name="Sized" qn="Fx.Sized.Sized" loc="Fx/Store.cs:11" role="consumer" hops="1" at="18"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn a_constructor_a_construction_reaches_is_not_unused_and_a_namesake_class_s_constructor_is() {
     let answers = answers(CONSTRUCTIONS, &[("find_unused", json!({}))]);
 
