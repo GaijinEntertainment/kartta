@@ -6,8 +6,9 @@
 // `classes.md` 15.6.5
 /// Whether the method `method` spells has the signature of the parent's method `parent` spells: the same count of
 /// type parameters and parameters, each of one passing mode and of one type, a type read without its spaces, its
-/// namespace qualifiers and its nullable `?`, and a name of the parent's that reads as a type parameter, `T`, or `T`
-/// and a word, `TItem`, standing for any type. A signature this cannot read overrides nothing.
+/// namespace qualifiers and its nullable `?` and a predefined type's keyword read as its `System` type, `int` as
+/// `Int32`, and a name of the parent's that reads as a type parameter, `T`, or `T` and a word, `TItem`, standing for
+/// any type. A signature this cannot read overrides nothing.
 pub(crate) fn overrides(method: &str, parent: &str) -> bool {
     let (Some((own_arity, own)), Some((parent_arity, parents))) =
         (signature(method), signature(parent))
@@ -72,7 +73,8 @@ fn skip_type_arguments<'t>(tokens: &mut impl Iterator<Item = &'t str>) {
 }
 
 /// The names and the punctuation of a type as a signature reads it: without spaces, the nullable `?`, and the
-/// namespace or the alias that qualifies a name, `System.` or `global::`.
+/// namespace or the alias that qualifies a name, `System.` or `global::`, and a predefined type's keyword read as the
+/// `System` type it stands for.
 fn tokens(text: &str) -> std::iter::Peekable<impl Iterator<Item = &str>> {
     let mut rest = text;
     std::iter::from_fn(move || {
@@ -94,11 +96,37 @@ fn tokens(text: &str) -> std::iter::Peekable<impl Iterator<Item = &str>> {
                 rest = qualified;
             } else {
                 rest = after;
-                return Some(name);
+                return Some(system_type(name));
             }
         }
     })
     .peekable()
+}
+
+// constraint: a predefined type's keyword is an alias of its `System` type, and `object` and `dynamic` are one type
+// in a signature, C# standard `types.md` 8.2.3, 8.2.5 and 8.3.5, `basic-concepts.md` 7.5 and `conversions.md` 10.2.2
+/// The name of the `System` type that the keyword `name` stands for, `Int32` for `int`, or `name` where it is none.
+fn system_type(name: &str) -> &str {
+    match name {
+        "object" | "dynamic" => "Object",
+        "string" => "String",
+        "sbyte" => "SByte",
+        "byte" => "Byte",
+        "short" => "Int16",
+        "ushort" => "UInt16",
+        "int" => "Int32",
+        "uint" => "UInt32",
+        "nint" => "IntPtr",
+        "nuint" => "UIntPtr",
+        "long" => "Int64",
+        "ulong" => "UInt64",
+        "char" => "Char",
+        "float" => "Single",
+        "double" => "Double",
+        "bool" => "Boolean",
+        "decimal" => "Decimal",
+        _ => name,
+    }
 }
 
 fn is_type_parameter(name: &str) -> bool {
@@ -327,6 +355,55 @@ mod tests {
             parent
         ));
         assert!(!overrides("void Take(Tree tree)", "void Take(Track track)"));
+    }
+
+    #[test]
+    fn a_predefined_type_s_keyword_is_the_system_type_it_stands_for() {
+        assert!(overrides(
+            "public async Task Drop(string key)",
+            "Task Drop(String key)"
+        ));
+        assert!(overrides(
+            "public void Note(Int32 count, Single at, ref Point point)",
+            "void Note(int count, float at, ref Point point)"
+        ));
+        assert!(overrides(
+            "Task<Dictionary<String, Int32>> Load(ICollection<string> ids, System.Boolean all, Object? tag)",
+            "Task<Dictionary<string, int>> Load(ICollection<String> ids, bool all, dynamic tag)"
+        ));
+        assert!(!overrides("void Take(int value)", "void Take(Int64 value)"));
+        assert!(!overrides(
+            "void Take(string value)",
+            "void Take(Object value)"
+        ));
+        for (keyword, system) in [
+            ("object", "Object"),
+            ("dynamic", "Object"),
+            ("string", "String"),
+            ("sbyte", "SByte"),
+            ("byte", "Byte"),
+            ("short", "Int16"),
+            ("ushort", "UInt16"),
+            ("int", "Int32"),
+            ("uint", "UInt32"),
+            ("nint", "IntPtr"),
+            ("nuint", "UIntPtr"),
+            ("long", "Int64"),
+            ("ulong", "UInt64"),
+            ("char", "Char"),
+            ("float", "Single"),
+            ("double", "Double"),
+            ("bool", "Boolean"),
+            ("decimal", "Decimal"),
+        ] {
+            assert!(
+                overrides(
+                    &format!("void Take({keyword} value)"),
+                    &format!("void Take(System.{system} value)")
+                ),
+                "{keyword} is System.{system}"
+            );
+        }
     }
 
     #[test]
