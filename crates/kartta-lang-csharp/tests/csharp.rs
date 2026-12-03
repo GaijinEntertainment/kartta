@@ -1188,3 +1188,47 @@ fn a_receiver_s_type_argument_written_through_a_using_alias_is_the_type_it_stand
         ]
     );
 }
+
+#[test]
+fn a_registration_the_container_constructs_from_records_a_construction_a_container_makes() {
+    let raw = extract(concat!(
+        "namespace Fx;\n\npublic class Setup\n{\n",
+        "    public void Register(IServiceCollection s, object key)\n    {\n",
+        "        s.AddScoped<IStore, Store>();\n",
+        "        s.AddSingleton<Clock>();\n",
+        "        s.TryAddTransient<Lazy.Cache>();\n",
+        "        s.AddKeyedSingleton<IStore, Keyed>(key);\n",
+        "        s.AddTransient(typeof(IRepo<>), typeof(Repo<>));\n",
+        "        s.AddScoped(typeof(Single));\n",
+        "        s.AddKeyedScoped(typeof(IStore), key, typeof(KeyedType));\n",
+        "        s.AddKeyedScoped(typeof(KeyedSelf), key);\n",
+        "        s.AddSingleton<IStore, Made>(provider => null);\n",
+        "        s.AddSingleton<Instance>(new Instance());\n",
+        "        s.AddSingleton(typeof(IStore), provider => null);\n",
+        "        s.AddKeyedSingleton<IStore>(key, provider => null);\n",
+        "        s.AddOptions<Settings>();\n",
+        "        s.AddSingleton<IStore, Box<int>>();\n",
+        "        s.AddTransient(typeof(IPair<,>), typeof(Pair<,>));\n",
+        "    }\n}\n",
+    ));
+    let made: Vec<(&str, u32)> = (raw.calls.iter())
+        .filter(|call| call.made_by_a_container)
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+
+    assert_eq!(
+        made,
+        [
+            ("Store", 7),
+            ("Clock", 8),
+            ("Cache", 9),
+            ("Keyed", 10),
+            ("Repo`1", 11),
+            ("Single", 12),
+            ("KeyedType", 13),
+            ("KeyedSelf", 14),
+            ("Box`1", 20),
+            ("Pair`2", 21),
+        ]
+    );
+}

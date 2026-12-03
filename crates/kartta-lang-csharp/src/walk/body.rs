@@ -80,10 +80,46 @@ impl Walk<'_> {
         if spelled.is_none() && (name == "nameof" || self.locals.contains_key(&name)) {
             return;
         }
+        self.registration(named, &name, node.child_by_field_name("arguments"));
         let mut call = CallRef::new(self.site(), name, None, line(named.start_position().row));
         call.calls_a_method = true;
         call.arguments = argument_count(node.child_by_field_name("arguments"));
         self.push_call(call, spelled);
+    }
+
+    // constraint: Microsoft.Extensions.DependencyInjection constructs the implementation type a registration names
+    // with no factory or instance, the last type argument of the generic form, which takes no argument but a key, and
+    // the last `typeof` of the form whose every argument but a key is a `typeof`,
+    // `ServiceCollectionServiceExtensions.cs`, `ServiceCollectionServiceExtensions.Keyed.cs` and
+    // `ServiceCollectionDescriptorExtensions.cs` at v10.0.1
+    /// Records the construction a container makes of the class that a call of `method`, written as `named` with
+    /// `arguments`, registers.
+    fn registration(&mut self, named: Node<'_>, method: &str, arguments: Option<Node<'_>>) {
+        let Some(keyed) = registers(method) else {
+            return;
+        };
+        let arguments = (arguments.into_iter())
+            .flat_map(named_child_nodes)
+            .filter(|argument| argument.kind() == "argument")
+            .filter_map(|argument| named_child_nodes(argument).last());
+        let implementation = if named.kind() == "generic_name" {
+            if arguments.count() != usize::from(keyed) {
+                return;
+            }
+            named_child_nodes(named)
+                .find(|part| part.kind() == "type_argument_list")
+                .and_then(|types| named_child_nodes(types).last())
+        } else {
+            last_typeof(arguments, keyed)
+        };
+        let Some((ty, class)) = implementation.and_then(|ty| Some((ty, self.type_written(ty)?)))
+        else {
+            return;
+        };
+        let class = super::last_name(&self.names.type_named(&class)).to_owned();
+        let mut call = CallRef::new(self.site(), class, None, line(ty.start_position().row));
+        call.made_by_a_container = true;
+        self.raw.calls.push(call);
     }
 
     // constraint: an object creation runs a constructor of the class it names, C# standard `expressions.md`
@@ -610,6 +646,35 @@ fn type_arguments_of(parent: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// The name a call's or an access's `name` writes, without its type arguments.
+/// The type the last `typeof` of `arguments` writes, where each of them but a keyed method's key, the second, is a
+/// `typeof`.
+fn last_typeof<'t>(arguments: impl Iterator<Item = Node<'t>>, keyed: bool) -> Option<Node<'t>> {
+    let mut written = None;
+    for (at, argument) in arguments.enumerate() {
+        if keyed && at == 1 {
+            continue;
+        }
+        if argument.kind() != "typeof_expression" {
+            return None;
+        }
+        written = Some(argument.child_by_field_name("type")?);
+    }
+    written
+}
+
+/// Whether a method of `name` registers a service with Microsoft.Extensions.DependencyInjection, `AddScoped` or
+/// `TryAddKeyedSingleton`, and if so whether it takes a key.
+fn registers(name: &str) -> Option<bool> {
+    let added = name
+        .strip_prefix("Try")
+        .unwrap_or(name)
+        .strip_prefix("Add")?;
+    let (keyed, lifetime) = added
+        .strip_prefix("Keyed")
+        .map_or((false, added), |lifetime| (true, lifetime));
+    matches!(lifetime, "Singleton" | "Scoped" | "Transient").then_some(keyed)
+}
+
 fn simple_name(name: Node<'_>, source: &[u8]) -> Option<String> {
     match name.kind() {
         "identifier" => Some(text(name, source)),

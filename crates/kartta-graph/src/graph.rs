@@ -1009,6 +1009,9 @@ impl Graph {
                 if call.initializes_by_default {
                     stored = stored.initializing_by_default();
                 }
+                if call.made_by_a_container {
+                    stored = stored.by_a_container();
+                }
                 stored
             })
             .collect();

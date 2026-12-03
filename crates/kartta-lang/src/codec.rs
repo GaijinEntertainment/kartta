@@ -13,8 +13,8 @@ const QUALIFIED_AS_NAME: u8 = 1 << 6;
 const EXPORTED: u8 = 1 << 7;
 
 // constraint: a call's marks byte is the one an optional text writes for its receiver, with the apart, method, value,
-// message and default-initialization marks beside it, so a call that carries none is written as before the marks; a
-// call with no count spends no byte on it
+// message, default-initialization and container marks beside it, which fill the byte, so every value of it is a
+// call's marks; a call that carries none is written as before the marks, and a call with no count spends no byte on it
 const CALL_RECEIVER: u8 = 1;
 const BINDS_APART: u8 = 1 << 1;
 const CALLS_A_METHOD: u8 = 1 << 2;
@@ -22,6 +22,7 @@ const CALL_ARGUMENTS: u8 = 1 << 3;
 const CALLS_A_VALUE: u8 = 1 << 4;
 const SENDS_A_MESSAGE: u8 = 1 << 5;
 const INITIALIZES_BY_DEFAULT: u8 = 1 << 6;
+const MADE_BY_A_CONTAINER: u8 = 1 << 7;
 
 const FORM: u8 = 0b11;
 const BARE: u8 = 0;
@@ -223,6 +224,7 @@ impl Writer<'_> {
             | mark(call.calls_a_value, CALLS_A_VALUE)
             | mark(call.sends_a_message, SENDS_A_MESSAGE)
             | mark(call.initializes_by_default, INITIALIZES_BY_DEFAULT)
+            | mark(call.made_by_a_container, MADE_BY_A_CONTAINER)
             | mark(call.arguments != 0, CALL_ARGUMENTS);
         match call.receiver.as_deref() {
             Some(receiver) => {
@@ -401,18 +403,6 @@ impl<'a> Reader<'a> {
         let site_of = self.id()?;
         let callee = self.text()?;
         let marks = self.byte()?;
-        if marks
-            & !(BINDS_APART
-                | CALLS_A_METHOD
-                | CALLS_A_VALUE
-                | SENDS_A_MESSAGE
-                | INITIALIZES_BY_DEFAULT
-                | CALL_ARGUMENTS
-                | CALL_RECEIVER)
-            != 0
-        {
-            return Err(Malformed);
-        }
         let receiver = if marks & CALL_RECEIVER == 0 {
             None
         } else {
@@ -434,6 +424,7 @@ impl<'a> Reader<'a> {
             calls_a_value: marks & CALLS_A_VALUE != 0,
             sends_a_message: marks & SENDS_A_MESSAGE != 0,
             initializes_by_default: marks & INITIALIZES_BY_DEFAULT != 0,
+            made_by_a_container: marks & MADE_BY_A_CONTAINER != 0,
             arguments,
         })
     }
@@ -561,52 +552,59 @@ mod tests {
     }
 
     fn every_call_mark() -> Vec<CallRef> {
-        let call = |(site_of, callee, receiver): (SymbolId, &str, Option<&str>),
-                    line,
-                    (apart, method, value, send, arguments)| CallRef {
-            site_of,
-            callee: callee.to_owned(),
-            receiver: receiver.map(str::to_owned),
-            line,
-            binds_apart: apart,
-            calls_a_method: method,
-            calls_a_value: value,
-            sends_a_message: send,
-            initializes_by_default: false,
-            arguments,
-        };
+        let call =
+            |(site_of, callee, receiver): (SymbolId, &str, Option<&str>),
+             line,
+             (apart, method, value, send, container, arguments)| CallRef {
+                site_of,
+                callee: callee.to_owned(),
+                receiver: receiver.map(str::to_owned),
+                line,
+                binds_apart: apart,
+                calls_a_method: method,
+                calls_a_value: value,
+                sends_a_message: send,
+                initializes_by_default: false,
+                made_by_a_container: container,
+                arguments,
+            };
         vec![
             call(
                 (SymbolId(0), "read", Some("")),
                 4,
-                (false, true, false, false, 0),
+                (false, true, false, false, false, 0),
             ),
             call(
                 (FILE_SCOPE, "init", None),
                 300_000,
-                (false, false, true, false, 3),
+                (false, false, true, false, false, 3),
             ),
             call(
                 (SymbolId(0), "ready", None),
                 6,
-                (true, false, false, false, 0),
+                (true, false, false, false, false, 0),
             ),
             call(
                 (SymbolId(0), "expand", Some("Parser")),
                 6,
-                (true, false, false, false, u8::MAX),
+                (true, false, false, false, false, u8::MAX),
             ),
             call(
                 (SymbolId(0), "draw", Some("Widget")),
                 8,
-                (false, true, false, true, 1),
+                (false, true, false, true, false, 1),
+            ),
+            call(
+                (SymbolId(0), "Store", None),
+                9,
+                (false, false, false, false, true, 0),
             ),
             CallRef {
                 initializes_by_default: true,
                 ..call(
                     (SymbolId(0), "Widget", Some("Widget")),
                     9,
-                    (false, false, false, false, 0),
+                    (false, false, false, false, false, 0),
                 )
             },
         ]
@@ -670,6 +668,7 @@ mod tests {
                 calls_a_value: false,
                 sends_a_message: false,
                 initializes_by_default: false,
+                made_by_a_container: false,
                 arguments: 0,
             };
             let (mut written, mut expected) = (Vec::new(), Vec::new());
