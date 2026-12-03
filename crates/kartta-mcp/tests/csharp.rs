@@ -1535,3 +1535,113 @@ fn a_call_on_a_contravariant_interface_rules_out_no_class_whose_argument_names_s
         ])]
     );
 }
+
+const REGISTRATIONS: &[(&str, &str)] = &[
+    (
+        "Fx/Services.cs",
+        concat!(
+            "namespace Fx;\n\npublic interface IStore { void Save(); }\n\n",
+            "public class Store : IStore\n{\n",
+            "    public Store() { }\n",
+            "    public Store(IClock clock) { }\n",
+            "    public void Save() { }\n",
+            "}\n\npublic class Clock\n{\n",
+            "    public Clock(IStore store) { }\n",
+            "}\n\npublic class Cache\n{\n",
+            "    public Cache(IStore store) { }\n",
+            "}\n\npublic class Setup\n{\n",
+            "    public void Register(IServiceCollection services)\n    {\n",
+            "        services.AddScoped<IStore, Store>();\n",
+            "        services.AddSingleton(typeof(Clock));\n",
+            "        services.AddSingleton<Cache>(provider => null);\n",
+            "    }\n}\n",
+        ),
+    ),
+    (
+        "Fx/More.cs",
+        concat!(
+            "namespace Fx;\n\npublic class Dual(IStore store)\n{\n",
+            "    public Dual() : this(null) { }\n",
+            "}\n\npublic class More\n{\n",
+            "    public void Register(IServiceCollection services) => services.AddTransient<Dual>();\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn a_registration_the_container_constructs_from_reaches_every_constructor_of_its_class() {
+    let answers = answers(
+        REGISTRATIONS,
+        &[
+            ("find_callees", json!({"name": "Fx.Setup.Register"})),
+            ("find_unused", json!({})),
+            ("find_callees", json!({"name": "Fx.More.Register"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.Setup.Register" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Register" qn="Fx.Setup.Register" loc="Fx/Services.cs:24-29" "#,
+                    r#"total="5" unexpanded="5" unresolved="3">"#,
+                ),
+                r#"<ref name="Store" qn="Fx.Store" loc="Fx/Services.cs:5-10" role="consumer" hops="1" at="26"/>"#,
+                concat!(
+                    r#"<ref name="Store" qn="Fx.Store.Store" loc="Fx/Services.cs:7" role="consumer" "#,
+                    r#"confidence="likely" hops="1" at="26"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Store" qn="Fx.Store.Store" loc="Fx/Services.cs:8" role="consumer" "#,
+                    r#"confidence="likely" hops="1" at="26"/>"#,
+                ),
+                r#"<ref name="Clock" qn="Fx.Clock" loc="Fx/Services.cs:12-15" role="consumer" hops="1" at="27"/>"#,
+                r#"<ref name="Clock" qn="Fx.Clock.Clock" loc="Fx/Services.cs:14" role="consumer" hops="1" at="27"/>"#,
+                r#"<unresolved name="AddScoped" receiver="IServiceCollection" at="26" miss="undefined"/>"#,
+                r#"<unresolved name="AddSingleton" receiver="IServiceCollection" at="27" miss="undefined"/>"#,
+                r#"<unresolved name="AddSingleton" receiver="IServiceCollection" at="28" miss="undefined"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<unused total="4" exported="4" live="4">"#,
+                r#"<unjudged unobservable="7" dispatched="1"/>"#,
+                concat!(
+                    r#"<symbol name="Register" qn="Fx.More.Register" kind="method" lang="csharp" loc="Fx/More.cs:10" "#,
+                    r#"exported="true"/>"#,
+                ),
+                concat!(
+                    r#"<symbol name="Save" qn="Fx.IStore.Save" kind="method" lang="csharp" loc="Fx/Services.cs:3" "#,
+                    r#"exported="true"/>"#,
+                ),
+                concat!(
+                    r#"<symbol name="Cache" qn="Fx.Cache.Cache" kind="method" lang="csharp" loc="Fx/Services.cs:19" "#,
+                    r#"exported="true" name_used_elsewhere="true"/>"#,
+                ),
+                concat!(
+                    r#"<symbol name="Register" qn="Fx.Setup.Register" kind="method" lang="csharp" "#,
+                    r#"loc="Fx/Services.cs:24-29" exported="true"/>"#,
+                ),
+                "</unused>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.More.Register" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Register" qn="Fx.More.Register" loc="Fx/More.cs:10" total="2" "#,
+                    r#"unexpanded="2" unresolved="1">"#,
+                ),
+                r#"<ref name="Dual" qn="Fx.Dual" loc="Fx/More.cs:3-6" role="consumer" hops="1" at="10"/>"#,
+                concat!(
+                    r#"<ref name="Dual" qn="Fx.Dual.Dual" loc="Fx/More.cs:5" role="consumer" confidence="likely" "#,
+                    r#"hops="1" at="10"/>"#,
+                ),
+                r#"<unresolved name="AddTransient" receiver="IServiceCollection" at="10" miss="undefined"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}

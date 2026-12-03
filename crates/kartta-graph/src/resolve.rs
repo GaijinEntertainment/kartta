@@ -59,6 +59,7 @@ pub(crate) struct Call {
     pub(crate) calls_a_value: bool,
     pub(crate) sends_a_message: bool,
     pub(crate) initializes_by_default: bool,
+    pub(crate) made_by_a_container: bool,
     pub(crate) arguments: u8,
     pub(crate) local: Option<SymbolAt>,
     pub(crate) line: u32,
@@ -81,6 +82,7 @@ impl Call {
             calls_a_value: false,
             sends_a_message: false,
             initializes_by_default: false,
+            made_by_a_container: false,
             arguments: 0,
             local: None,
             line: 0,
@@ -233,6 +235,7 @@ impl<'g> Cascade<'g> {
                     calls_a_value: call.calls_a_value(),
                     sends_a_message: call.sends_a_message(),
                     initializes_by_default: call.initializes_by_default(),
+                    made_by_a_container: call.is_made_by_a_container(),
                     arguments: call.arguments(),
                     local: None,
                     line: call.line(),
@@ -254,6 +257,7 @@ impl<'g> Cascade<'g> {
                     calls_a_value: false,
                     sends_a_message: false,
                     initializes_by_default: false,
+                    made_by_a_container: false,
                     arguments: 0,
                     local: Some(SymbolAt::new(site.file, call.local)),
                     line: call.line,
@@ -985,12 +989,14 @@ impl<'g> Cascade<'g> {
     // `overload-resolution.md`:114 and :389, by the arguments' types, which no call records, so several that take the
     // call's count of arguments tie as overloads do; a Kotlin or C# primary constructor is one of them, Kotlin
     // specification `declarations.md`:181 and C# standard `classes.md`:6054, and no symbol of its own
+    // constraint: a container runs the constructor with the most parameters it can satisfy, which no call writes,
+    // Microsoft.Extensions.DependencyInjection `CallSiteFactory.cs`:560-626 at v10.0.1, so every constructor ties
     // shortcut: a primary constructor whose one parameter is an array of any count reads as none, the default counts;
     // the measured trees declare 3 such, none in a class with another constructor
     /// The constructors a construction of `bound`, a class or a struct, runs: those of the class that take the call's
-    /// count of arguments, at the tier that bound the class, or at the include tier at most where several do, its
-    /// primary constructor among them, which the class stands for. A construction passes no object, whatever receiver
-    /// spells the class.
+    /// count of arguments, or every one where a container makes the call, at the tier that bound the class, or at the
+    /// include tier at most where several do, its primary constructor among them, which the class stands for. A
+    /// construction passes no object, whatever receiver spells the class.
     fn constructors_run(&self, call: &Call, (class, confidence): Bound) -> (Vec<SymbolAt>, u8) {
         let symbol = self.graph.sym(class);
         if !matches!(symbol.kind, SymbolKind::Class | SymbolKind::Struct) {
@@ -1000,15 +1006,17 @@ impl<'g> Cascade<'g> {
             .filter(|&at| {
                 let constructor = self.graph.sym(at);
                 self.is_constructor(constructor)
-                    && (constructor.fewest_arguments()..=constructor.most_arguments)
-                        .contains(&call.arguments)
+                    && (call.made_by_a_container
+                        || (constructor.fewest_arguments()..=constructor.most_arguments)
+                            .contains(&call.arguments))
                     && self.class_of(at).is_some_and(|owner| {
                         self.graph.sym(owner).qualified_name == symbol.qualified_name
                     })
             })
             .collect();
         let counts = (symbol.fewest_arguments(), symbol.most_arguments);
-        let primary = counts != (0, u8::MAX) && (counts.0..=counts.1).contains(&call.arguments);
+        let primary = counts != (0, u8::MAX)
+            && (call.made_by_a_container || (counts.0..=counts.1).contains(&call.arguments));
         let tier = if run.len() + usize::from(primary) > 1 {
             confidence.min(confidence::INCLUDE)
         } else {

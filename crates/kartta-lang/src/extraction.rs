@@ -246,6 +246,10 @@ pub struct CallRef {
     /// call on such an object names its class, so the call constructs no class that narrows the overrides its caller
     /// reaches through a parent. False for every other call.
     pub initializes_by_default: bool,
+    /// Whether a container makes the call in the caller's stead, as a dependency-injection container constructs the
+    /// class a registration names: the call passes whatever arguments the callee takes, so it reaches every
+    /// constructor of the class it binds. False for every other call.
+    pub made_by_a_container: bool,
     /// How many arguments the call passes at least, the object of a member call among them, where the language counts
     /// them, or `0`. A call binds no definition that takes fewer ([`Symbol::most_arguments`](crate::Symbol)), and a
     /// count past `0` binds none that requires more ([`Symbol::fewest_arguments`](crate::Symbol)), so such a count
@@ -257,9 +261,10 @@ pub struct CallRef {
 
 impl CallRef {
     /// A call of `callee` from `site_of` on `line`, with [`binds_apart`](Self::binds_apart),
-    /// [`calls_a_method`](Self::calls_a_method), [`calls_a_value`](Self::calls_a_value) and
-    /// [`sends_a_message`](Self::sends_a_message) and [`initializes_by_default`](Self::initializes_by_default) false
-    /// and [`arguments`](Self::arguments) 0. Set the fields that apply.
+    /// [`calls_a_method`](Self::calls_a_method), [`calls_a_value`](Self::calls_a_value),
+    /// [`sends_a_message`](Self::sends_a_message), [`initializes_by_default`](Self::initializes_by_default) and
+    /// [`made_by_a_container`](Self::made_by_a_container) false and [`arguments`](Self::arguments) 0. Set the fields
+    /// that apply.
     #[inline]
     #[must_use]
     pub const fn new(
@@ -278,6 +283,7 @@ impl CallRef {
             calls_a_value: false,
             sends_a_message: false,
             initializes_by_default: false,
+            made_by_a_container: false,
             arguments: 0,
         }
     }
@@ -653,6 +659,7 @@ pub struct FoldedDeclaration {
 ///     calls_a_value: false,
 ///     sends_a_message: false,
 ///     initializes_by_default: false,
+///     made_by_a_container: false,
 ///     arguments: 0,
 /// };
 /// ```
