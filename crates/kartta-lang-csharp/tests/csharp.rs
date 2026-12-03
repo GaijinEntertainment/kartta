@@ -200,6 +200,28 @@ fn a_method_counts_the_arguments_its_parameters_take() {
 }
 
 #[test]
+fn a_type_counts_the_arguments_its_primary_constructor_takes() {
+    let raw = extract(concat!(
+        "namespace Fx;\n\n",
+        "public class Opt(int a, int b = 0, params int[] rest) { }\n",
+        "public class Empty() { }\n",
+        "public class Explicit { public Explicit(int x) { } }\n",
+        "public record Point(int X, int Y);\n",
+        "public delegate void Handler(int x);\n",
+    ));
+    let counts = |qualified| {
+        let symbol = symbol(&raw.symbols, qualified);
+        (symbol.fewest_arguments, symbol.most_arguments)
+    };
+
+    assert_eq!(counts("Fx.Opt"), (1, u8::MAX));
+    assert_eq!(counts("Fx.Empty"), (0, 0));
+    assert_eq!(counts("Fx.Explicit"), (0, u8::MAX));
+    assert_eq!(counts("Fx.Point"), (2, 2));
+    assert_eq!(counts("Fx.Handler"), (0, u8::MAX));
+}
+
+#[test]
 fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
     let raw = extract(SAMPLE);
     let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();

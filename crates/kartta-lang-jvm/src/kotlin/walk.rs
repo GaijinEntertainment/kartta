@@ -236,6 +236,13 @@ impl Walk<'_> {
         symbol.owner = owner;
         symbol.exported = exported(node);
         symbol.signature = signature_before(node, body_of(node), self.source);
+        if let Some(parameters) = child_nodes(node)
+            .filter(|part| part.kind() == "primary_constructor")
+            .flat_map(named_child_nodes)
+            .find(|part| part.kind() == "class_parameters")
+        {
+            (symbol.fewest_arguments, symbol.most_arguments) = class_parameter_counts(parameters);
+        }
         let id = self.raw.push_symbol(symbol);
         self.open_site(node, id);
         self.names.declare_type(&name, &qualified);
@@ -600,6 +607,30 @@ fn parameter_counts(parameters: Node<'_>) -> (u8, u8) {
             }
             "=" => required = required.saturating_sub(1),
             _ => {}
+        }
+    }
+    (required, if variable { u8::MAX } else { all })
+}
+
+// constraint: a primary constructor's parameters take variable arguments and default values as a function's do, Kotlin
+// specification declarations.md:188
+/// The fewest and the most arguments a primary constructor's parameters take, as [`parameter_counts`] reads a
+/// function's.
+fn class_parameter_counts(parameters: Node<'_>) -> (u8, u8) {
+    let (mut required, mut all, mut variable) = (0_u8, 0_u8, false);
+    for parameter in named_child_nodes(parameters).filter(|part| part.kind() == "class_parameter") {
+        if child_nodes(parameter)
+            .filter(|part| part.kind() == "modifiers")
+            .flat_map(child_nodes)
+            .flat_map(child_nodes)
+            .any(|token| token.kind() == "vararg")
+        {
+            variable = true;
+            continue;
+        }
+        all = all.saturating_add(1);
+        if !child_nodes(parameter).any(|part| part.kind() == "=") {
+            required = required.saturating_add(1);
         }
     }
     (required, if variable { u8::MAX } else { all })

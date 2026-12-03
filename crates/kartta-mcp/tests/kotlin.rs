@@ -770,3 +770,60 @@ fn a_call_on_a_value_of_a_type_an_on_demand_import_supplies_binds_the_extension_
         ])]
     );
 }
+
+#[test]
+fn a_construction_reaches_a_secondary_constructor_tied_with_the_primary_one_below_certain() {
+    let answers = answers(
+        &[(
+            "fx/Store.kt",
+            concat!(
+                "package fx\n\nclass Copyable(val data: Int) {\n",
+                "    constructor(cause: Throwable) : this(42)\n",
+                "}\n\nclass Sized(val width: Int, val height: Int) {\n",
+                "    constructor(side: Int) : this(side, side)\n",
+                "    constructor(a: Int, b: Int, c: Int) : this(a, b)\n",
+                "}\n\nfun copy(): Copyable = Copyable(239)\n",
+                "fun square(): Sized = Sized(1)\n",
+                "fun box(): Sized = Sized(1, 2, 3)\n",
+            ),
+        )],
+        &[
+            ("find_callees", json!({"name": "fx.copy"})),
+            ("find_callees", json!({"name": "fx.square"})),
+            ("find_callees", json!({"name": "fx.box"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="fx.copy" total="1">"#,
+                r#"<match lang="jvm" of="copy" qn="fx.copy" loc="fx/Store.kt:12" total="2" unexpanded="2">"#,
+                r#"<ref name="Copyable" qn="fx.Copyable" loc="fx/Store.kt:3-5" role="consumer" hops="1" at="12"/>"#,
+                concat!(
+                    r#"<ref name="Copyable" qn="fx.Copyable.Copyable" loc="fx/Store.kt:4" role="consumer" "#,
+                    r#"confidence="likely" hops="1" at="12"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="fx.square" total="1">"#,
+                r#"<match lang="jvm" of="square" qn="fx.square" loc="fx/Store.kt:13" total="2" unexpanded="2">"#,
+                r#"<ref name="Sized" qn="fx.Sized" loc="fx/Store.kt:7-10" role="consumer" hops="1" at="13"/>"#,
+                r#"<ref name="Sized" qn="fx.Sized.Sized" loc="fx/Store.kt:8" role="consumer" hops="1" at="13"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="fx.box" total="1">"#,
+                r#"<match lang="jvm" of="box" qn="fx.box" loc="fx/Store.kt:14" total="2" unexpanded="2">"#,
+                r#"<ref name="Sized" qn="fx.Sized" loc="fx/Store.kt:7-10" role="consumer" hops="1" at="14"/>"#,
+                r#"<ref name="Sized" qn="fx.Sized.Sized" loc="fx/Store.kt:9" role="consumer" hops="1" at="14"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}

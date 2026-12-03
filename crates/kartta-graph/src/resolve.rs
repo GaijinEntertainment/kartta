@@ -428,7 +428,8 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: the object a member call passes fills a method's implicit parameter, which its counts leave out, and
-    // nothing of a namespace, whatever a bare call of its name passes the macro it holds
+    // nothing of a namespace, whatever a bare call of its name passes the macro it holds; a class's counts are those of
+    // its primary constructor, one of the constructors a construction may run
     const fn arguments_taken(call: &Call, symbol: &StoredSymbol) -> (u8, u8) {
         match (call.receiver.is_some(), symbol.kind) {
             (true, SymbolKind::Method) => (
@@ -436,6 +437,7 @@ impl<'g> Cascade<'g> {
                 symbol.most_arguments.saturating_add(1),
             ),
             (true, SymbolKind::Namespace) => (0, 0),
+            (_, SymbolKind::Class | SymbolKind::Struct) => (0, u8::MAX),
             _ => (symbol.fewest_arguments(), symbol.most_arguments),
         }
     }
@@ -940,10 +942,14 @@ impl<'g> Cascade<'g> {
     // constraint: a construction runs the constructor of its class that overload resolution picks among those its
     // arguments apply to, C# standard `expressions.md`:3169, javac `Resolve.java`:2929 and Kotlin specification
     // `overload-resolution.md`:114 and :389, by the arguments' types, which no call records, so several that take the
-    // call's count of arguments tie as overloads do
+    // call's count of arguments tie as overloads do; a Kotlin or C# primary constructor is one of them, Kotlin
+    // specification `declarations.md`:181 and C# standard `classes.md`:6054, and no symbol of its own
+    // shortcut: a primary constructor whose one parameter is an array of any count reads as none, the default counts;
+    // the measured trees declare 3 such, none in a class with another constructor
     /// The constructors a construction of `bound`, a class or a struct, runs: those of the class that take the call's
-    /// count of arguments, at the tier that bound the class, or at the include tier at most where several do. A
-    /// construction passes no object, whatever receiver spells the class.
+    /// count of arguments, at the tier that bound the class, or at the include tier at most where several do, its
+    /// primary constructor among them, which the class stands for. A construction passes no object, whatever receiver
+    /// spells the class.
     fn constructors_run(&self, call: &Call, (class, confidence): Bound) -> (Vec<SymbolAt>, u8) {
         let symbol = self.graph.sym(class);
         if !matches!(symbol.kind, SymbolKind::Class | SymbolKind::Struct) {
@@ -960,7 +966,9 @@ impl<'g> Cascade<'g> {
                     })
             })
             .collect();
-        let tier = if run.len() > 1 {
+        let counts = (symbol.fewest_arguments(), symbol.most_arguments);
+        let primary = counts != (0, u8::MAX) && (counts.0..=counts.1).contains(&call.arguments);
+        let tier = if run.len() + usize::from(primary) > 1 {
             confidence.min(confidence::INCLUDE)
         } else {
             confidence
