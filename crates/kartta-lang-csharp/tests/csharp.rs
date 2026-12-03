@@ -763,7 +763,7 @@ fn a_call_names_its_receiver_s_class_where_the_file_declares_it() {
             ("GetUser", None, 0),
             ("Delete", Some("User"), 1),
             ("Go", Some("->inherited"), 1),
-            ("CompareTo", Some("int"), 2),
+            ("CompareTo", Some("Int32"), 2),
             ("Clone", Some("Array"), 1),
             ("Widget", None, 1),
         ]
@@ -879,7 +879,7 @@ fn a_member_calls_on_a_primary_constructor_parameter_through_the_type_it_declare
         [
             ("Report", Some("IStore")),
             ("Save", Some("IStore")),
-            ("Trim", Some("string")),
+            ("Trim", Some("String")),
             ("Get", Some("Cache")),
             ("Cache", None),
             ("Get", Some("Cache")),
@@ -1025,6 +1025,8 @@ fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_r
         "    public static void Warn<T>(this Fx.Logging.ILogger<T> logger) { }\n",
         "    public static int Plain(int x) => x;\n",
         "    public static int Names(this IEnumerable<string> names) => 0;\n",
+        "    public static T Echo<T>(this T value) => value;\n",
+        "    public static T Head<T, U>(this T? list) where U : class where T : class, IList<U> => list;\n",
         "}\n",
     ));
     let parents = |qualified| symbol(&raw.symbols, qualified).parents.clone();
@@ -1037,14 +1039,18 @@ fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_r
             parents("Fx.E.Warn"),
             parents("Fx.E.Plain"),
             parents("Fx.E.Names"),
+            parents("Fx.E.Echo"),
+            parents("Fx.E.Head"),
         ],
         [
-            vec!["int".to_owned()],
+            vec!["Int32".to_owned()],
             vec!["Array".to_owned()],
             vec!["ILogger`1".to_owned()],
             vec!["Fx.Logging.ILogger`1".to_owned()],
             Vec::new(),
             vec!["IEnumerable`1".to_owned()],
+            vec!["Object".to_owned()],
+            vec!["T".to_owned()],
         ]
     );
 }

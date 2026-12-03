@@ -100,13 +100,14 @@
 use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
-    Implements, InheritedMembers, Language, MemberCalls, OwnMembers, RawExtraction,
+    Implements, InheritedMembers, Language, LibraryTypes, MemberCalls, OwnMembers, RawExtraction,
     ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, TypeParts,
 };
 
 use crate::resolve::Namespaces;
 
 mod arguments;
+mod library;
 mod overrides;
 mod resolve;
 mod walk;
@@ -123,6 +124,10 @@ const CONVENTIONS: Conventions = {
     // constraint: a call on a value whose type has no applicable method of its name calls an extension method whose
     // first parameter takes the value, the nearest scope's first, C# standard `expressions.md`:2438-2465
     conventions.member_calls = MemberCalls::MembersOrTypedExtensions(ExtensionCallers(every_file));
+    // constraint: a lookup of a method on a value or a type finds the methods its type declares and inherits, those of
+    // `object` among them, C# standard `expressions.md` 12.5.1, and an extension method takes a value that converts to
+    // its `this` parameter's type, 12.8.10.3; the .NET library declares its types outside every repository
+    conventions.library_types = Some(LibraryTypes::new("Object", library::LIBRARY_TYPES));
     // constraint: the class of a value the extraction cannot name, a call's result or a library's object, is most
     // often declared far from the call, so the nearest namesake of its method is most often not the one it runs
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;

@@ -150,6 +150,68 @@ const FILES: &[(&str, &str)] = &[
             "}\n",
         ),
     ),
+    (
+        "Fx/Limits.cs",
+        concat!(
+            "using System.Collections.Generic;\n",
+            "\n",
+            "namespace Fx;\n",
+            "\n",
+            "public static class Seq\n",
+            "{\n",
+            "    public static int Total(this IEnumerable<int> xs) => 0;\n",
+            "\n",
+            "    public static string Shout(this String s) => s;\n",
+            "\n",
+            "    public static T Echo<T>(this T value) => value;\n",
+            "\n",
+            "    public static int IndexOf(this string s, char c) => 0;\n",
+            "\n",
+            "    public static bool Empty<T>(this IEnumerable<T> xs) => false;\n",
+            "\n",
+            "    public static string Trim(this string s, int start, int length) => s;\n",
+            "\n",
+            "    public static int Pick(this IEnumerable<int> xs) => 0;\n",
+            "\n",
+            "    public static int Pick(this int[] xs) => 1;\n",
+            "\n",
+            "    public static bool Contains(this IEnumerable<string> xs, string x, StringComparison c) => false;\n",
+            "\n",
+            "    public static Exception GetBaseException(this IOException e) => e;\n",
+            "}\n",
+            "\n",
+            "public class L\n",
+            "{\n",
+            "    public void OnList(List<int> xs) { xs.Total(); }\n",
+            "\n",
+            "    public void OnArray(int[] xs) { xs.Total(); }\n",
+            "\n",
+            "    public void OnString(string s) { s.Shout(); }\n",
+            "\n",
+            "    public void OnAnyValue(TimeSpan span) { span.Echo(); }\n",
+            "\n",
+            "    public void OnOwnMethod(string s) { s.IndexOf('x'); }\n",
+            "\n",
+            "    public void ThroughTheType() { Array.Empty<int>(); }\n",
+            "\n",
+            "    public void OnOtherParameters(string s) { s.Trim(0, 1); }\n",
+            "\n",
+            "    public void OnTheOwnType(int[] xs) { xs.Pick(); }\n",
+            "\n",
+            "    public void OnAConvertedType(List<int> ys) { ys.Pick(); }\n",
+            "\n",
+            "    public void OnAConvertedValue(List<string> xs) { xs.Contains(\"x\", StringComparison.Ordinal); }\n",
+            "\n",
+            "    public void OnACountItTakes(string s) { s.Contains(\"x\", StringComparison.Ordinal); }\n",
+            "\n",
+            "    public void OnAnInheritedMethod(FileNotFoundException e) { e.GetBaseException(); }\n",
+            "\n",
+            "    public void Spelled(IEnumerable<int> xs, String s) { xs.Total(); s.Shout(); }\n",
+            "\n",
+            "    public void OnANarrowedValue(object o) { if (o is List<int> ys && o.Total() > 0) { } }\n",
+            "}\n",
+        ),
+    ),
 ];
 
 fn build() -> (TempDir, Engine) {
@@ -283,5 +345,117 @@ fn a_method_of_the_value_s_class_binds_a_call_ahead_of_an_extension_method_of_it
     assert_eq!(
         callees(&engine, "Fx/U.cs", "Fx.U.OnOwnMember"),
         [("Fx.W.Own", confidence::RECEIVER)]
+    );
+}
+
+#[test]
+fn an_extension_method_binds_a_call_on_a_value_of_a_library_type_that_converts_to_its_parameter_s_type()
+ {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        [
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnList"),
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnArray"),
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnString"),
+            callees(&engine, "Fx/Limits.cs", "Fx.L.Spelled"),
+        ],
+        [
+            vec![("Fx.Seq.Total", confidence::SAME_FILE)],
+            vec![("Fx.Seq.Total", confidence::SAME_FILE)],
+            vec![("Fx.Seq.Shout", confidence::SAME_FILE)],
+            vec![
+                ("Fx.Seq.Total", confidence::SAME_FILE),
+                ("Fx.Seq.Shout", confidence::SAME_FILE)
+            ],
+        ]
+    );
+}
+
+#[test]
+fn an_extension_method_of_an_unconstrained_type_parameter_binds_a_call_on_a_value_of_any_type() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callees(&engine, "Fx/Limits.cs", "Fx.L.OnAnyValue"),
+        [("Fx.Seq.Echo", confidence::SAME_FILE)]
+    );
+}
+
+#[test]
+fn a_method_of_the_library_type_that_takes_as_many_arguments_answers_ahead_of_an_extension_of_a_type_it_converts_to()
+ {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        [
+            callees(&engine, "Fx/Limits.cs", "Fx.L.ThroughTheType"),
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnACountItTakes"),
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnAConvertedValue"),
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnAnInheritedMethod"),
+        ],
+        [
+            Vec::new(),
+            Vec::new(),
+            vec![("Fx.Seq.Contains", confidence::SAME_FILE)],
+            Vec::new(),
+        ]
+    );
+}
+
+#[test]
+fn an_extension_method_of_the_value_s_own_type_binds_whatever_methods_the_library_type_declares() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        [
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnOwnMethod"),
+            callees(&engine, "Fx/Limits.cs", "Fx.L.OnOtherParameters"),
+        ],
+        [
+            vec![("Fx.Seq.IndexOf", confidence::SAME_FILE)],
+            vec![("Fx.Seq.Trim", confidence::SAME_FILE)],
+        ]
+    );
+}
+
+#[test]
+fn a_call_binds_the_extension_method_of_the_value_s_own_type_ahead_of_one_of_a_type_it_converts_to()
+{
+    let (_tree, engine) = build();
+    let (_, graph) = engine.graph_of("Fx/Limits.cs").expect("C# claims the file");
+    let bound = |caller| {
+        let callees = graph
+            .callees(caller, Limits::new(1))
+            .expect("the name is defined");
+        callees
+            .reached
+            .iter()
+            .map(|reached| {
+                (
+                    reached.symbol.qualified_name,
+                    reached.symbol.line,
+                    reached.confidence,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        [bound("Fx.L.OnTheOwnType"), bound("Fx.L.OnAConvertedType")],
+        [
+            vec![("Fx.Seq.Pick", 21, confidence::INCLUDE)],
+            vec![("Fx.Seq.Pick", 19, confidence::INCLUDE)],
+        ]
+    );
+}
+
+#[test]
+fn a_value_a_type_test_narrows_to_a_library_type_binds_an_extension_of_a_type_it_converts_to() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callees(&engine, "Fx/Limits.cs", "Fx.L.OnANarrowedValue"),
+        [("Fx.Seq.Total", confidence::SAME_FILE)]
     );
 }
