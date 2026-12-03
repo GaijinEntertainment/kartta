@@ -313,6 +313,7 @@ lost, and what would reopen it.
 - [3.242 Narrow a C# call on a generic type by the type arguments its receiver declares](/design-docs/adr/3.242-csharp-type-arguments.md)
 - [3.243 Bind a C# extension method by the type its value is written with](/design-docs/adr/3.243-csharp-extension-methods.md)
 - [3.245 Read a class a container registration names as constructed](/design-docs/adr/3.245-container-registrations.md)
+- [3.248 Read a C# or Java call's receiver as the type `this` or a type test gives its value](/design-docs/adr/3.248-narrowed-receivers.md)
 
 ## crates/kartta-languages
 
