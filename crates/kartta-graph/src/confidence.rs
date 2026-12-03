@@ -49,7 +49,8 @@ pub const SAME_FILE: u8 = 80;
 /// Under [`kartta_lang::MemberCalls::MembersOrExtensions`], a member call that no member of its receiver's type answers
 /// binds here an extension function of that type that a file of the caller's package declares: `s.shout()` binds `fun
 /// String.shout()`. An extension the caller's own file declares binds at [`SAME_FILE`], one a file it includes at
-/// [`INCLUDE`], and one of any type on a value whose type the extraction cannot name at [`FIRST_PARTY`].
+/// [`INCLUDE`], the first of several that one file declares at [`INCLUDE`] at most, and one of any type on a value
+/// whose type the extraction cannot name at [`FIRST_PARTY`].
 pub const PACKAGE: u8 = 75;
 /// The one file of those the caller's file includes that defines the name binds.
 ///

@@ -61,6 +61,8 @@ fn files() -> Vec<Extraction> {
             extension("p", "solo", 4, "p.C"),
             extension("p", "dup", 5, "p.C"),
             function("p", "plain", 6),
+            extension("p", "twin", 7, "p.C"),
+            extension("p", "twin", 8, "p.C"),
         ],
         Vec::new(),
     );
@@ -112,6 +114,7 @@ fn files() -> Vec<Extraction> {
             on(".p.C", "probe", 4),
             on(".p.C", "plain", 4),
             on(".p.C", "wrong", 4),
+            on(".p.C", "twin", 4),
             on_its_own,
         ],
     );
@@ -165,7 +168,11 @@ fn a_member_call_binds_the_nearest_extension_of_its_receiver_s_type_its_file_see
     );
     assert_eq!(
         callees_of(&graph, "p.near"),
-        [("lib.x:p.ext".to_owned(), 75)]
+        [
+            ("lib.x:p.ext".to_owned(), 75),
+            ("lib.x:p.twin".to_owned(), 70)
+        ],
+        "of two overloads one file offers, the first, below certain"
     );
     assert_eq!(
         callees_of(&graph, "p.F.go"),
