@@ -385,7 +385,7 @@ impl Walk<'_> {
             .map_or((0, 0), |parameters| {
                 parameter_counts(parameters, this_type.is_some())
             });
-        let extended = this_type.and_then(|ty| self.value_type(ty));
+        let extended = this_type.and_then(|ty| self.value_class(ty));
         let id = self.raw.push_symbol(symbol);
         if let Some(extended) = extended {
             self.parents.push((id, vec![extended]));

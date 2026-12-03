@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 use super::Walk;
 use super::names::Spelled;
+use crate::arguments;
 
 impl Walk<'_> {
     /// Records what `node`, inside a symbol's declaration, calls, uses or declares as a local; whether the walk goes on
@@ -540,15 +541,25 @@ impl Walk<'_> {
     // constraint: a value of a predefined type is of the struct or the class its keyword stands for, and an array of
     // one deriving from `System.Array`, C# standard `types.md` 8.2.5 and `arrays.md` 17.2.2, which no file of the
     // repository declares
-    /// The class a value declared with the type `node` is of, as a receiver names it: the type
-    /// [`Self::type_written`] reads, else a predefined type's keyword, `string`, and `Array` for an array.
+    /// The class a value declared with the type `node` is of, as a receiver names it: its
+    /// [`Self::value_class`], followed by the arguments [`arguments::written`] spells where the type writes them.
     pub(super) fn value_type(&self, node: Node<'_>) -> Option<String> {
+        Some(
+            self.value_class(node)?
+                + &arguments::written(node, self.source, &|name| self.names.aliased(name))
+                    .unwrap_or_default(),
+        )
+    }
+
+    /// The class a value declared with the type `node` is of, without its type arguments: the type
+    /// [`Self::type_written`] reads, else a predefined type's keyword, `string`, and `Array` for an array.
+    pub(super) fn value_class(&self, node: Node<'_>) -> Option<String> {
         match node.kind() {
             "predefined_type" => Some(text(node, self.source)),
             "array_type" => Some("Array".to_owned()),
             "nullable_type" => node
                 .child_by_field_name("type")
-                .and_then(|ty| self.value_type(ty)),
+                .and_then(|ty| self.value_class(ty)),
             _ => self.type_written(node),
         }
     }

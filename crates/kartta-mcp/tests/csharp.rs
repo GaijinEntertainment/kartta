@@ -1345,3 +1345,92 @@ fn a_generic_type_is_apart_from_the_type_of_its_name_with_another_count_of_type_
         ]
     );
 }
+
+#[test]
+fn a_call_on_a_generic_interface_reaches_no_class_that_gives_it_other_type_arguments() {
+    let answers = answers(
+        &[
+            (
+                "P/IPerformer.cs",
+                "namespace P;\npublic interface IPerformer<TSpec> { void Perform(); }\n",
+            ),
+            (
+                "P/Specs.cs",
+                "namespace P;\npublic class Item { }\npublic class Flag { }\n",
+            ),
+            (
+                "P/ItemPerformer.cs",
+                "namespace P;\npublic class ItemPerformer : IPerformer<Item> { public void Perform() { } }\n",
+            ),
+            (
+                "P/FlagPerformer.cs",
+                "namespace P;\npublic class FlagPerformer : IPerformer<Flag> { public void Perform() { } }\n",
+            ),
+            (
+                "P/Both.cs",
+                "namespace P;\npublic class Both : IPerformer<Flag>, IPerformer<Item> { public void Perform() { } }\n",
+            ),
+            (
+                "P/Use.cs",
+                "namespace P;\npublic class Runner\n{\n    void Run(IPerformer<Item> items) => items.Perform();\n}\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "P.Runner.Run"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="P.Runner.Run" total="1">"#,
+            r#"<match lang="csharp" of="Run" qn="P.Runner.Run" loc="P/Use.cs:4" total="3" unexpanded="3">"#,
+            concat!(
+                r#"<ref name="Perform" qn="P.IPerformer`1.Perform" loc="P/IPerformer.cs:2" role="consumer" hops="1" "#,
+                r#"at="4"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Perform" qn="P.Both.Perform" loc="P/Both.cs:2" role="consumer" "#,
+                r#"through="P.IPerformer`1.Perform" hops="1" at="4"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Perform" qn="P.ItemPerformer.Perform" loc="P/ItemPerformer.cs:2" role="consumer" "#,
+                r#"through="P.IPerformer`1.Perform" hops="1" at="4"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_a_value_of_a_constructed_type_binds_the_extension_method_of_its_generic_type() {
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n"),
+            (
+                "Ext/NameExtensions.cs",
+                "using System.Collections.Generic;\nnamespace Fx.Ext;\npublic static class NameExtensions\n{\n\
+                 public static IEnumerable<string> DistinctNames(this IEnumerable<string> names) => names;\n}\n",
+            ),
+            (
+                "Use/Music.cs",
+                "using System.Collections.Generic;\nusing Fx.Ext;\nnamespace Fx.Use;\npublic class Music\n{\n\
+                 public void Mix(IEnumerable<string> genres) => genres.DistinctNames();\n}\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "Fx.Use.Music.Mix"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="Fx.Use.Music.Mix" total="1">"#,
+            r#"<match lang="csharp" of="Mix" qn="Fx.Use.Music.Mix" loc="Use/Music.cs:6" total="1" unexpanded="1">"#,
+            concat!(
+                r#"<ref name="DistinctNames" qn="Fx.Ext.NameExtensions.DistinctNames" loc="Ext/NameExtensions.cs:5" "#,
+                r#"role="consumer" confidence="likely" hops="1" at="6"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}

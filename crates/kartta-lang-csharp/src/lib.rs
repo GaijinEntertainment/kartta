@@ -63,9 +63,12 @@
 //! its `this` parameter's value as an argument, and a method of its name beside it that extends no type and takes the
 //! call binds ahead of it. A call bound to a method reaches each method of a class below
 //! that overrides or implements it, one whose parameters take the same types, a name that reads as a type parameter of
-//! the base, `T` or `T` and a word, `TKey`, taking any type. A call of a local, of a field or a property of a type
-//! around the call, which holds a delegate, or of a local function, and `nameof`, record no call. A type names a class
-//! by its last name, `User` for `Fx.Models.User`, a using alias by the type it stands for.
+//! the base, `T` or `T` and a word, `TKey`, taking any type. A call written on a value of a generic type declared
+//! with its type arguments, `IBox<Item>`, reaches no method of a class whose base types give that type other
+//! arguments at a type parameter declared without `in` or `out`, a nullable value type's argument read as its
+//! underlying type, `bool?` as `Boolean`. A call of a local, of a field or a property of a type around the call, which
+//! holds a delegate, or of a local function, and `nameof`, record no call. A type names a class by its last name,
+//! `User` for `Fx.Models.User`, a using alias by the type it stands for.
 //!
 //! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
 //! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,
@@ -102,6 +105,7 @@ use kartta_lang::{
 
 use crate::resolve::Namespaces;
 
+mod arguments;
 mod overrides;
 mod resolve;
 mod walk;
@@ -128,7 +132,7 @@ const CONVENTIONS: Conventions = {
     conventions.bare_receivers = BareReceivers::Classes(&["base", "this"]);
     // constraint: a class or a struct is a subtype of an interface only through the base types its declarations name,
     // C# standard `classes.md` 15.2.4 and `interfaces.md` 19.2.4
-    conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(writes_no_arguments));
+    conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(arguments::rule_out));
     conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
     // constraint: overload resolution keeps the applicable candidates and picks the best by the conversions of the
     // arguments' types, C# standard `expressions.md` 12.6.4
@@ -195,11 +199,6 @@ impl Language for CSharp {
 /// Admits a call of an extension method in every C# file.
 const fn every_file(_path: &str) -> bool {
     true
-}
-
-/// Rules out no class by type arguments: a receiver writes none, since the walk names a type by its last name alone.
-const fn writes_no_arguments(_generic: &str, _writer: &str, _written: &str) -> bool {
-    false
 }
 
 // constraint: a conditional's directives make no tokens, nor does a section the build does not select, C# standard
