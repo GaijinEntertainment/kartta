@@ -50,6 +50,18 @@ fn on(receiver: &str, callee: &str, line: u32) -> CallRef {
     call
 }
 
+/// A call of `callee` on `receiver` from the third symbol of its file.
+fn on_the_third(receiver: &str, callee: &str, line: u32) -> CallRef {
+    let mut call = CallRef::new(
+        SymbolId(3),
+        callee.to_owned(),
+        Some(receiver.to_owned()),
+        line,
+    );
+    call.arguments = 1;
+    call
+}
+
 fn files() -> Vec<Extraction> {
     let library = file(
         "lib.x",
@@ -86,12 +98,15 @@ fn files() -> Vec<Extraction> {
             function("q", "run", 1),
             extension("q", "ext", 9, "q.Other"),
             extension("q", "solo", 10, "p.C"),
+            function("q", "unrooted", 11),
         ],
         vec![
             on(".p.D", "ext", 2),
             on("", "solo", 3),
             on(".p.Gone", "ext", 4),
             on("super", "ext", 5),
+            on_the_third("D", "ext", 12),
+            on_the_third("Gone", "ext", 13),
         ],
     );
     importing.includes = vec![kartta_lang::IncludeRef::new("lib.x".to_owned())];
@@ -177,6 +192,14 @@ fn a_member_call_binds_the_nearest_extension_of_its_receiver_s_type_its_file_see
     assert_eq!(
         callees_of(&graph, "p.F.go"),
         [("lib.x:p.ext".to_owned(), 75)]
+    );
+    assert_eq!(
+        callees_of(&graph, "q.unrooted"),
+        [
+            ("lib.x:p.ext".to_owned(), 70),
+            ("use.x:q.ext".to_owned(), 15)
+        ],
+        "a receiver no import roots takes the class of its name, and one of a type the graph does not hold any"
     );
     assert_eq!(
         callees_of(&graph, "r.far"),

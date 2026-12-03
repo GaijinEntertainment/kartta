@@ -38,6 +38,8 @@ impl Cascade<'_> {
     /// includes at [`confidence::INCLUDE`], and nothing where files of that nearness offer several; of several that
     /// one file offers, the first, at [`confidence::INCLUDE`] at most, as a call binds tied overloads. A receiver whose
     /// type the call shows takes one that extends that type or a type above it; any other, one of any type, as a guess.
+    /// A receiver no import roots, `Job` where an on-demand import supplies `Job`, shows the one class of that name its
+    /// file sees or the graph holds, and where no extension of that class answers, binds as a value of no named type.
     /// A call in a file whose path [`ExtensionCallers`] refuses binds none.
     pub(crate) fn extension(&self, call: &Call) -> Option<Bound> {
         let MemberCalls::MembersOrExtensions(ExtensionCallers(calls_extensions)) =
@@ -53,6 +55,19 @@ impl Cascade<'_> {
             return None;
         }
         let receiving = self.receiving(call, receiver);
+        // constraint: a receiver no import roots finds its class by the last name alone, and the types above a class
+        // the graph does not hold are unknown, so no extension of the class so found answering does not show that no
+        // extension answers
+        let unrooted = !receiver.starts_with(QUALIFIER_SEPARATORS) && !self.is_own_type(receiver);
+        self.extension_on(call, receiving).or_else(|| {
+            (unrooted && receiving.is_some())
+                .then(|| self.extension_on(call, None))
+                .flatten()
+        })
+    }
+
+    /// The extension function `call` binds on a value of `receiving`, or of a type it does not show.
+    fn extension_on(&self, call: &Call, receiving: Option<Receiving<'_>>) -> Option<Bound> {
         let test = self.graph.flags(call.caller_at()).is_test();
         let seen = self.named(call.callee).iter().filter_map(|&at| {
             let symbol = self.graph.sym(at);
@@ -97,17 +112,47 @@ impl Cascade<'_> {
     }
 
     /// The type of the value the receiver spells: the caller's own class for its own type's receiver, and the class a
-    /// receiver written from the root names, or that class's last name where the graph does not hold it; `None` for a
-    /// value whose type the extraction cannot name.
+    /// receiver written from the root names, or that class's last name where the graph does not hold it or the receiver
+    /// is written as an on-demand import may supply it; `None` for a value whose type the extraction cannot name.
     fn receiving<'r>(&self, call: &Call, receiver: &'r str) -> Option<Receiving<'r>> {
-        if (self.conventions.own_type_receivers).is_some_and(|own| own.contains(&receiver)) {
+        if self.is_own_type(receiver) {
             return self.class_of(call.caller_at()).map(Receiving::Class);
         }
-        let rooted = receiver.strip_prefix(QUALIFIER_SEPARATORS)?;
+        let Some(rooted) = receiver.strip_prefix(QUALIFIER_SEPARATORS) else {
+            let name = last_type_name(receiver)?;
+            return self.type_named(call.file, name);
+        };
         Some(self.class_from_the_root(call, call.receiver?).map_or_else(
             || Receiving::Named(rooted.rsplit('.').next().unwrap_or(rooted)),
             Receiving::Class,
         ))
+    }
+
+    fn is_own_type(&self, receiver: &str) -> bool {
+        (self.conventions.own_type_receivers).is_some_and(|own| own.contains(&receiver))
+    }
+
+    /// The type a receiver of the last name `name` that no import roots is a value of: the one class of that name
+    /// `file` sees, in itself, its package or a file it includes, else the one the graph holds, else, where the graph
+    /// holds none, the name; `None` where several classes of it may be meant.
+    fn type_named<'r>(&self, file: u32, name: &'r str) -> Option<Receiving<'r>> {
+        let held = || {
+            let named = self
+                .graph
+                .strings
+                .get(name)
+                .map_or(&[][..], |name| self.named(name));
+            named
+                .iter()
+                .copied()
+                .filter(|&at| derives(self.graph.sym(at).kind))
+        };
+        if held().next().is_none() {
+            return Some(Receiving::Named(name));
+        }
+        only(held().filter(|&at| self.extension_seen_from(file, at).is_some()))
+            .or_else(|| only(held()))
+            .map(Receiving::Class)
     }
 
     /// Whether a value of `receiving` is of the type `extended` names from the root: of that class, or of a class that
@@ -149,6 +194,20 @@ impl Cascade<'_> {
                 .then_some(confidence::INCLUDE)
         }
     }
+}
+
+/// The one item of `items`, or `None` for none or several.
+fn only(mut items: impl Iterator<Item = SymbolAt>) -> Option<SymbolAt> {
+    let one = items.next()?;
+    items.next().is_none().then_some(one)
+}
+
+/// The last name of the type a receiver written as an on-demand import may supply it spells, `Job` of `Job`; `None` for
+/// a value whose type the extraction cannot name, which spells nothing, and for a field it names alone.
+fn last_type_name(receiver: &str) -> Option<&str> {
+    let written = &receiver[..receiver.find('<').unwrap_or(receiver.len())];
+    let last = written.rsplit('.').next().unwrap_or(written);
+    (!last.is_empty() && !receiver.starts_with("->")).then_some(last)
 }
 
 // constraint: the receiver an extension function is called on fills its receiver parameter, which its counts leave

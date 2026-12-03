@@ -714,3 +714,59 @@ fn a_call_on_a_value_of_a_type_the_walk_cannot_name_binds_the_first_extension_it
         ])]
     );
 }
+
+#[test]
+fn a_call_on_a_value_of_a_type_an_on_demand_import_supplies_binds_the_extension_of_that_type() {
+    let answers = answers(
+        &[
+            (
+                "p/a.kt",
+                concat!(
+                    "package p\n",
+                    "\n",
+                    "interface A\n",
+                    "\n",
+                    "interface B\n",
+                    "\n",
+                    "fun A.go() {}\n",
+                    "\n",
+                    "fun B.go() {}\n",
+                    "\n",
+                    "class C : B\n",
+                ),
+            ),
+            (
+                "q/use.kt",
+                concat!(
+                    "package q\n",
+                    "\n",
+                    "import p.*\n",
+                    "\n",
+                    "fun use() {\n",
+                    "    val c = C()\n",
+                    "    c.go()\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_callees", json!({"name": "q.use"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="q.use" total="1">"#,
+            r#"<match lang="jvm" of="use" qn="q.use" loc="q/use.kt:5-8" total="2" unexpanded="2">"#,
+            concat!(
+                r#"<ref name="go" qn="p.go" loc="p/a.kt:9" role="consumer" confidence="likely" hops="1" "#,
+                r#"at="7"/>"#,
+            ),
+            concat!(
+                r#"<ref name="C" qn="p.C" loc="p/a.kt:11" role="consumer" confidence="likely" hops="1" "#,
+                r#"at="6"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
