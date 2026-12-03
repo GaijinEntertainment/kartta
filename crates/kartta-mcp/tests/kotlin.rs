@@ -604,3 +604,31 @@ fn a_bare_name_in_a_class_reaches_its_superclass_s_companion_and_not_an_interfac
         ]
     );
 }
+
+#[test]
+fn a_construction_reaches_the_secondary_constructor_that_takes_its_count_of_arguments() {
+    let answers = answers(
+        &[(
+            "fx/Store.kt",
+            concat!(
+                "package fx\n\nclass Store {\n",
+                "    constructor() {}\n",
+                "    constructor(size: Int) {}\n",
+                "}\n\nfun make(): Store = Store(1)\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "fx.make"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="fx.make" total="1">"#,
+            r#"<match lang="jvm" of="make" qn="fx.make" loc="fx/Store.kt:8" total="2" unexpanded="2">"#,
+            r#"<ref name="Store" qn="fx.Store" loc="fx/Store.kt:3-6" role="consumer" hops="1" at="8"/>"#,
+            r#"<ref name="Store" qn="fx.Store.Store" loc="fx/Store.kt:5" role="consumer" hops="1" at="8"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}

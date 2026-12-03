@@ -598,3 +598,125 @@ fn a_call_through_a_base_reaches_an_override_only_in_the_part_that_names_the_bas
         ])]
     );
 }
+
+const CONSTRUCTIONS: &[(&str, &str)] = &[
+    (
+        "Fx/Store.cs",
+        concat!(
+            "namespace Fx;\n\npublic class Store\n{\n",
+            "    public Store() { }\n",
+            "    public Store(int size) { }\n",
+            "    public Store(string name) { }\n",
+            "}\n\npublic struct Point\n{\n",
+            "    public Point(int x) { }\n",
+            "}\n\npublic class Maker\n{\n",
+            "    public Store Empty() => new Store();\n",
+            "    public Store Sized() => new Store(1);\n",
+            "    public Point Origin() => new Point();\n",
+            "}\n",
+        ),
+    ),
+    (
+        "Gx/Store.cs",
+        "namespace Gx;\n\npublic class Store\n{\n    public Store() { }\n}\n",
+    ),
+];
+
+#[test]
+fn a_construction_reaches_the_constructors_of_its_class_that_take_its_count_of_arguments() {
+    let answers = answers(
+        CONSTRUCTIONS,
+        &[
+            ("find_callees", json!({"name": "Fx.Maker.Empty"})),
+            ("find_callees", json!({"name": "Fx.Maker.Sized"})),
+            ("find_callees", json!({"name": "Fx.Maker.Origin"})),
+            (
+                "find_callers",
+                json!({"name": "Fx.Store.Store", "path_prefix": "Fx/Store.cs", "line": 6}),
+            ),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.Maker.Empty" total="1">"#,
+                r#"<match lang="csharp" of="Empty" qn="Fx.Maker.Empty" loc="Fx/Store.cs:17" total="2" unexpanded="2">"#,
+                r#"<ref name="Store" qn="Fx.Store" loc="Fx/Store.cs:3-8" role="consumer" hops="1" at="17"/>"#,
+                r#"<ref name="Store" qn="Fx.Store.Store" loc="Fx/Store.cs:5" role="consumer" hops="1" at="17"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Maker.Sized" total="1">"#,
+                r#"<match lang="csharp" of="Sized" qn="Fx.Maker.Sized" loc="Fx/Store.cs:18" total="3" unexpanded="3">"#,
+                r#"<ref name="Store" qn="Fx.Store" loc="Fx/Store.cs:3-8" role="consumer" hops="1" at="18"/>"#,
+                concat!(
+                    r#"<ref name="Store" qn="Fx.Store.Store" loc="Fx/Store.cs:6" role="consumer" confidence="likely" "#,
+                    r#"hops="1" at="18"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Store" qn="Fx.Store.Store" loc="Fx/Store.cs:7" role="consumer" confidence="likely" "#,
+                    r#"hops="1" at="18"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Maker.Origin" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Origin" qn="Fx.Maker.Origin" loc="Fx/Store.cs:19" total="1" "#,
+                    r#"unexpanded="1">"#,
+                ),
+                r#"<ref name="Point" qn="Fx.Point" loc="Fx/Store.cs:10-13" role="consumer" hops="1" at="19"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callers of="Fx.Store.Store" total="1">"#,
+                r#"<match lang="csharp" of="Store" qn="Fx.Store.Store" loc="Fx/Store.cs:6" total="1" consumers="1">"#,
+                concat!(
+                    r#"<ref name="Sized" qn="Fx.Maker.Sized" loc="Fx/Store.cs:18" role="consumer" "#,
+                    r#"confidence="likely" hops="1" at="18"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_constructor_a_construction_reaches_is_not_unused_and_a_namesake_class_s_constructor_is() {
+    let answers = answers(CONSTRUCTIONS, &[("find_unused", json!({}))]);
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<unused total="5" exported="5" live="3">"#,
+            r#"<unjudged unobservable="4"/>"#,
+            concat!(
+                r#"<symbol name="Point" qn="Fx.Point.Point" kind="method" lang="csharp" loc="Fx/Store.cs:12" "#,
+                r#"exported="true" name_used_elsewhere="true"/>"#,
+            ),
+            concat!(
+                r#"<symbol name="Empty" qn="Fx.Maker.Empty" kind="method" lang="csharp" loc="Fx/Store.cs:17" "#,
+                r#"exported="true"/>"#,
+            ),
+            concat!(
+                r#"<symbol name="Sized" qn="Fx.Maker.Sized" kind="method" lang="csharp" loc="Fx/Store.cs:18" "#,
+                r#"exported="true"/>"#,
+            ),
+            concat!(
+                r#"<symbol name="Origin" qn="Fx.Maker.Origin" kind="method" lang="csharp" loc="Fx/Store.cs:19" "#,
+                r#"exported="true"/>"#,
+            ),
+            concat!(
+                r#"<symbol name="Store" qn="Gx.Store.Store" kind="method" lang="csharp" loc="Gx/Store.cs:5" "#,
+                r#"exported="true" name_used_elsewhere="true"/>"#,
+            ),
+            "</unused>",
+        ]),]
+    );
+}
