@@ -1013,8 +1013,8 @@ impl<'g> Calls<'g> {
     }
 
     // constraint: a call bound to a method a parent of a method's owner declares runs whichever implementation the
-    // value holds, but one from inside the parent's hierarchy runs only its own class's or a base's own, and one from
-    // the method itself is no caller of it
+    // value holds, but one from inside the parent's hierarchy on its own value runs only its own class's or a base's
+    // own, and one from the method itself is no caller of it
     /// The callers that reach `target` only through a method a parent of its owner declares, each once, at its most
     /// confident call of the most confident such method, a caller whose call binds `target` itself not among them.
     fn dispatched_callers(&mut self, target: SymbolAt) -> Vec<Edge> {
