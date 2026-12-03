@@ -8,6 +8,17 @@ use crate::resolve::{Bound, Call, Cascade, derives};
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
 
+/// What the nearest file to offer an extension function of a call's name offers beside the first.
+#[derive(Clone, Copy)]
+enum Tie {
+    /// Nothing.
+    Alone,
+    /// Overloads in its own file, told apart by types no call records.
+    Overloads,
+    /// One in another file of that nearness.
+    Apart,
+}
+
 /// The type a member call's receiver is a value of, as far as the call shows it.
 #[derive(Clone, Copy)]
 enum Receiving<'g> {
@@ -24,7 +35,8 @@ impl Cascade<'_> {
     /// The extension function a member call binds under [`MemberCalls::MembersOrExtensions`] where no member of its
     /// receiver's type answers it: of the functions of its name that extend a type, the one the caller's file sees
     /// nearest, its own file's at [`confidence::SAME_FILE`], its package's at [`confidence::PACKAGE`] or a file it
-    /// includes at [`confidence::INCLUDE`], and nothing where files of that nearness offer several. A receiver whose
+    /// includes at [`confidence::INCLUDE`], and nothing where files of that nearness offer several; of several that
+    /// one file offers, the first, at [`confidence::INCLUDE`] at most, as a call binds tied overloads. A receiver whose
     /// type the call shows takes one that extends that type or a type above it; any other, one of any type, as a guess.
     /// A call in a file whose path [`ExtensionCallers`] refuses binds none.
     pub(crate) fn extension(&self, call: &Call) -> Option<Bound> {
@@ -59,19 +71,29 @@ impl Cascade<'_> {
             .flatten()
             .map(|tier| (tier, at))
         });
-        let mut nearest: Option<(u8, SymbolAt, bool)> = None;
+        let mut nearest: Option<(u8, SymbolAt, Tie)> = None;
         for (tier, at) in seen {
             nearest = match nearest {
-                Some((best, first, tied)) if tier <= best => {
-                    Some((best, first, tied || (tier == best && at.file != first.file)))
-                }
-                _ => Some((tier, at, false)),
+                Some((best, first, Tie::Alone | Tie::Overloads)) if tier == best => Some((
+                    best,
+                    first,
+                    if at.file == first.file {
+                        Tie::Overloads
+                    } else {
+                        Tie::Apart
+                    },
+                )),
+                Some(nearer) if tier <= nearer.0 => Some(nearer),
+                _ => Some((tier, at, Tie::Alone)),
             };
         }
-        let (tier, at, false) = nearest? else {
-            return None;
-        };
-        Some((at, receiving.map_or(confidence::FIRST_PARTY, |_| tier)))
+        let (tier, at, tie) = nearest?;
+        let tier = receiving.map_or(confidence::FIRST_PARTY, |_| tier);
+        match tie {
+            Tie::Alone => Some((at, tier)),
+            Tie::Overloads => Some((at, tier.min(confidence::INCLUDE))),
+            Tie::Apart => None,
+        }
     }
 
     /// The type of the value the receiver spells: the caller's own class for its own type's receiver, and the class a

@@ -632,3 +632,85 @@ fn a_construction_reaches_the_secondary_constructor_that_takes_its_count_of_argu
         ])]
     );
 }
+
+#[test]
+fn a_call_that_extension_overloads_of_one_type_take_binds_the_first_as_likely() {
+    let answers = answers(
+        &[(
+            "p/call.kt",
+            concat!(
+                "package p\n",
+                "\n",
+                "interface Call<T>\n",
+                "\n",
+                "fun <T : Any> Call<T>.await(): T = TODO()\n",
+                "\n",
+                "fun <T : Any> Call<T?>.await(): T? = TODO()\n",
+                "\n",
+                "fun use(c: Call<String?>) {\n",
+                "    c.await()\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "p.use"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.use" total="1">"#,
+            r#"<match lang="jvm" of="use" qn="p.use" loc="p/call.kt:9-11" total="1" unexpanded="1">"#,
+            concat!(
+                r#"<ref name="await" qn="p.await" loc="p/call.kt:5" role="consumer" confidence="likely" hops="1" "#,
+                r#"at="10"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_a_value_of_a_type_the_walk_cannot_name_binds_the_first_extension_its_file_offers_as_a_guess()
+ {
+    let answers = answers(
+        &[(
+            "p/a.kt",
+            concat!(
+                "package p\n",
+                "\n",
+                "interface A\n",
+                "\n",
+                "interface B\n",
+                "\n",
+                "fun A.go() {}\n",
+                "\n",
+                "fun B.go() {}\n",
+                "\n",
+                "fun make(): B = TODO()\n",
+                "\n",
+                "fun use(b: B) {\n",
+                "    make().go()\n",
+                "    b.go()\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "p.use"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.use" total="1">"#,
+            r#"<match lang="jvm" of="use" qn="p.use" loc="p/a.kt:13-16" total="3" unexpanded="3">"#,
+            concat!(
+                r#"<ref name="go" qn="p.go" loc="p/a.kt:7" role="consumer" confidence="guess" hops="1" "#,
+                r#"at="14"/>"#,
+            ),
+            r#"<ref name="go" qn="p.go" loc="p/a.kt:9" role="consumer" hops="1" at="15"/>"#,
+            r#"<ref name="make" qn="p.make" loc="p/a.kt:11" role="consumer" hops="1" at="14"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
