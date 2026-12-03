@@ -6,7 +6,7 @@
 )]
 
 use kartta_lang::{
-    Access, Extraction, Language, MemoryRepository, RawExtraction, Symbol, SymbolKind,
+    Access, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol, SymbolKind,
 };
 use kartta_lang_csharp::CSharp;
 
@@ -1229,6 +1229,78 @@ fn a_registration_the_container_constructs_from_records_a_construction_a_contain
             ("KeyedSelf", 14),
             ("Box`1", 20),
             ("Pair`2", 21),
+        ]
+    );
+}
+
+#[test]
+fn a_type_test_and_a_local_set_to_this_narrow_the_receiver_they_give_a_value() {
+    let raw = extract(concat!(
+        "namespace Fx;\n\npublic class Reader : IInfo\n{\n",
+        "    private ISource _held;\n",
+        "    public bool Has() => true;\n",
+        "    public void Raise(ISource source)\n    {\n",
+        "        IInfo info = this;\n",
+        "        info.Has();\n",
+        "        if (source is TextSource && source.Read()) { }\n",
+        "        if (source != null && source is TextSource && source.Read()) { }\n",
+        "        if (_held is TextSource && _held.Read()) { }\n",
+        "        source.Read();\n",
+        "        if (source.Read() && source is TextSource) { }\n",
+        "        if (source is TextSource || source.Read()) { }\n",
+        "        if (source is not TextSource && source.Read()) { }\n",
+        "        if ((source is TextSource) && source.Read()) { }\n",
+        "        if (source is TextSource && source.Open) { }\n",
+        "        if (source is TextSource text && source.Read()) { }\n",
+        "        if (_held is TextSource && Any(_held => _held.Read())) { }\n",
+        "        var own = this;\n",
+        "        own.Has();\n",
+        "        bool flag = info.Flag && own.Flag;\n",
+        "        info?.Has();\n",
+        "        info = null;\n",
+        "        info.Has();\n",
+        "        if (source is TextSource && (source = null) == null && source.Read()) { }\n",
+        "    }\n}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref(), call.line))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Has", Some("Reader"), 10),
+            ("Read", Some("TextSource"), 11),
+            ("Read", Some("TextSource"), 12),
+            ("Read", Some("TextSource"), 13),
+            ("Read", Some("ISource"), 14),
+            ("Read", Some("ISource"), 15),
+            ("Read", Some("ISource"), 16),
+            ("Read", Some("ISource"), 17),
+            ("Read", Some("TextSource"), 18),
+            ("Read", Some("TextSource"), 20),
+            ("Any", None, 21),
+            ("Read", Some(""), 21),
+            ("Has", Some("Reader"), 23),
+            ("Has", Some("Reader"), 25),
+            ("Has", Some("IInfo"), 27),
+            ("Read", Some("ISource"), 28),
+        ]
+    );
+    let open = raw.uses.iter().find(|site| site.name == "Open");
+    assert_eq!(
+        open.map(|site| &site.receiver),
+        Some(&Receiver::Path("ISource".to_owned()))
+    );
+    let flags: Vec<&Receiver> = (raw.uses.iter())
+        .filter(|site| site.name == "Flag")
+        .map(|site| &site.receiver)
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            &Receiver::Path("IInfo".to_owned()),
+            &Receiver::Path("Reader".to_owned())
         ]
     );
 }
