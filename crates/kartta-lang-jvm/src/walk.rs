@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use kartta_lang::tree::{
     child_nodes, line, named_child_nodes, preorder, signature, text, uncommented,
@@ -40,6 +41,8 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         names: Names::default(),
         locals: HashMap::new(),
         scopes: Vec::new(),
+        narrowed: Vec::new(),
+        chained: HashSet::new(),
         pending: Vec::new(),
         declarators: Vec::new(),
         parents: Vec::new(),
@@ -65,6 +68,10 @@ struct OpenType {
 /// the walk restores as it leaves the scope.
 type Scope = (usize, String, Option<Option<String>>);
 
+/// A simple name a type test narrows: the bytes it holds over, the name, the type it narrows the name to, and the count
+/// of scopes open at the test, past which a local of the name shadows it.
+type Narrowed = (Range<usize>, String, String, usize);
+
 struct Walk<'s> {
     source: &'s [u8],
     flags: SymbolFlags,
@@ -77,6 +84,11 @@ struct Walk<'s> {
     locals: HashMap<String, Option<String>>,
     /// The locals whose scope is open, innermost last.
     scopes: Vec<Scope>,
+    /// The simple names a type test narrows, innermost last.
+    narrowed: Vec<Narrowed>,
+    /// The `&&` expressions inside a chain whose type tests the walk read at the chain's head, by their node ids, until
+    /// the walk reaches each.
+    chained: HashSet<usize>,
     pending: Vec<Pending>,
     /// The fields of the field declaration the walk is in whose declarators it has not reached yet, by the byte each
     /// declarator starts at.
@@ -103,6 +115,13 @@ impl Walk<'_> {
                     None => self.locals.remove(&name),
                 };
             }
+        }
+        while self
+            .narrowed
+            .last()
+            .is_some_and(|(over, ..)| over.end <= start)
+        {
+            self.narrowed.pop();
         }
 
         match node.kind() {

@@ -806,3 +806,51 @@ fn a_receiver_keeps_the_type_arguments_its_declaration_names_alike_in_any_scope(
         Some(&Receiver::Path("Box".to_owned()))
     );
 }
+
+#[test]
+fn a_type_test_narrows_the_receiver_it_names_on_the_right_of_its_and() {
+    let raw = extract(concat!(
+        "package fx;\n",
+        "\n",
+        "class Reader {\n",
+        "    Source held;\n",
+        "    void f(Source source) {\n",
+        "        if (source instanceof TextSource && source.read()) {}\n",
+        "        if (source != null && source instanceof TextSource\n",
+        "            && source.read()) {}\n",
+        "        if (held instanceof TextSource && held.read()) {}\n",
+        "        source.read();\n",
+        "        if (source.read() && source instanceof TextSource) {}\n",
+        "        if (source instanceof TextSource || source.read()) {}\n",
+        "        if (source instanceof TextSource && source.open) {}\n",
+        "        if (held instanceof TextSource && any(held -> held.read())) {}\n",
+        "        if ((source instanceof TextSource) && source.read()) {}\n",
+        "        if (source instanceof TextSource && (source = null) == null && source.read()) {}\n",
+        "    }\n",
+        "}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref(), call.line))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("read", Some(".fx.TextSource"), 6),
+            ("read", Some(".fx.TextSource"), 8),
+            ("read", Some(".fx.TextSource"), 9),
+            ("read", Some(".fx.Source"), 10),
+            ("read", Some(".fx.Source"), 11),
+            ("read", Some(".fx.Source"), 12),
+            ("any", None, 14),
+            ("read", Some(""), 14),
+            ("read", Some(".fx.TextSource"), 15),
+            ("read", Some(".fx.Source"), 16),
+        ]
+    );
+    let open = raw.uses.iter().find(|site| site.name == "open");
+    assert_eq!(
+        open.map(|site| &site.receiver),
+        Some(&Receiver::Path("Source".to_owned()))
+    );
+}
