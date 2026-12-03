@@ -175,9 +175,12 @@ impl Cascade<'_> {
             .map(Receiving::Class)
     }
 
+    // constraint: a library's generic type may derive from the type of its name with no type parameters, as
+    // `Task<TResult>` derives from `Task`, and the graph holds no library type's bases
     /// Whether a value of `receiving` is of the type `extended` names from the root: of that class, or of a class that
     /// derives from it. A class the graph holds under that name is told apart from its namesakes; any other type, and a
-    /// receiver of a type the graph does not hold, compare by the last name.
+    /// receiver of a type the graph does not hold, compare by the last name, and a receiver's generic type the graph
+    /// does not hold also by that name without its count of type parameters, `` Task`1 `` as `Task`.
     fn conforms(&self, receiving: Receiving<'_>, extended: Str) -> bool {
         if let Receiving::Class(class) = receiving {
             let mut held = (self.qualified_as(extended))
@@ -191,7 +194,7 @@ impl Cascade<'_> {
         let extended = strings.resolve(extended);
         let extended = extended.rsplit('.').next().unwrap_or(extended);
         match receiving {
-            Receiving::Named(name) => name == extended,
+            Receiving::Named(name) => name == extended || name.split('`').next() == Some(extended),
             Receiving::Class(class) => {
                 strings.resolve(self.graph.sym(class).name) == extended
                     || strings
