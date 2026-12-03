@@ -307,6 +307,7 @@ lost, and what would reopen it.
 - [3.233 Extract the script of a Vue single-file component into the jsts family](/design-docs/adr/3.233-vue-script-extraction.md)
 - [3.235 Record a C++ object declaration with an initializer as a call of its class's constructor](/design-docs/adr/3.235-cpp-object-declaration-calls.md)
 - [3.236 Read a TypeScript or JavaScript file as a module where TypeScript binds it as one](/design-docs/adr/3.236-jsts-module-files.md)
+- [3.239 Match a C# method to the parent or interface method of its signature](/design-docs/adr/3.239-csharp-signature-match.md)
 
 ## crates/kartta-languages
 
