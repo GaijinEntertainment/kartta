@@ -15,10 +15,12 @@
 //! interface and an enum an enum; a property, an event, a field and a constant are fields, and a record's positional
 //! parameter is a field too, since it declares a public property. A constructor is a method named as its class, a
 //! finalizer one named `~` and its class, an operator one named `operator` and its operator or its target type, and
-//! an indexer one named `this`. Each part of a `partial` type is a symbol of the type's one qualified name. A member is
-//! exported when it is `public` or `protected`, declared in an interface and not `private`, an enum member, or an
-//! explicit implementation of an interface's member; a top-level type when it is `public`. A declaration inside a body
-//! of code, a local function among them, makes no symbol. A declaration that a branch of `#if`, `#elif` or `#else`
+//! an indexer one named `this`. Each part of a `partial` type is a symbol of the type's one qualified name. A generic
+//! type's name ends in a backtick and its count of type parameters, ``Fx.Box`1`` for `Box<T>`, as its documentation ID
+//! writes it, and so does each name of a type written with type arguments, so `Box` and `Box<T>` are two types. A
+//! member is exported when it is `public` or `protected`, declared in an interface and not `private`, an enum member,
+//! or an explicit implementation of an interface's member; a top-level type when it is `public`. A declaration inside a
+//! body of code, a local function among them, makes no symbol. A declaration that a branch of `#if`, `#elif` or `#else`
 //! holds is declared where the conditional stands, whichever branch holds it. A file is read with its `#if`, `#elif`,
 //! `#else` and `#endif` lines blanked, so that a construct the branches split, as a method head in each before one
 //! body, parses as the code of every branch at once, and a conditional's symbols are no uses; a directive line that
@@ -53,7 +55,7 @@
 //! receiver neither declares nor inherits bind only the one method of their name, as a guess where the caller shares
 //! that name, or the one method of the name the files its using directives import declare, which is how an extension
 //! method of an imported namespace binds. A value of a predefined type, `string` or `int`, or of an array is of a class
-//! outside the repository, `string`, `int` or `Array`, as a library's object is of its class's last name, `ILogger`
+//! outside the repository, `string`, `int` or `Array`, as a library's object is of its class's last name, ``ILogger`1``
 //! for `ILogger<T>`. A call no member answers on a value of a class outside the repository binds the extension method
 //! of its name whose `this` parameter's type names that class, the nearest the file sees, its own, its namespace's or
 //! one its using directives include: `s.Twice()` binds `Twice(this string s)`, and `s.StartsWith(p)` binds no

@@ -155,6 +155,9 @@ impl Walk<'_> {
                 self.identifier_spelled(object.start_byte(), &text(object, self.source))
             }
             "predefined_type" => Spelled::Type(text(object, self.source)),
+            "generic_name" => self
+                .type_written(object)
+                .map_or(Spelled::Value, Spelled::Type),
             "member_access_expression" => self.access_spelled(object),
             _ => self
                 .expression_type(object)
@@ -343,10 +346,11 @@ impl Walk<'_> {
         };
         let name = self.names.type_named(&name);
         let name = super::last_name(&name);
-        let class = if name.ends_with("Attribute") {
+        let simple = name.split('`').next().unwrap_or(name);
+        let class = if simple.ends_with("Attribute") {
             name.to_owned()
         } else {
-            format!("{name}Attribute")
+            format!("{simple}Attribute{}", &name[simple.len()..])
         };
         let site = UseRef::new(
             self.site(),
@@ -366,7 +370,7 @@ impl Walk<'_> {
         }
         if let Some(top) = type_written_at(node) {
             if names_a_type_use(top) {
-                self.type_named(node, Access::Type);
+                self.type_named(node, parent, Access::Type);
             }
             return;
         }
@@ -394,6 +398,7 @@ impl Walk<'_> {
             }
             return;
         }
+        let name = super::with_arity(name, type_arguments_of(parent));
         let object = parent.kind() == "member_access_expression"
             && parent.child_by_field_name("expression") == Some(node);
         let access = if object && starts_upper(&name) {
@@ -410,11 +415,12 @@ impl Walk<'_> {
         self.push_use(site, access, None);
     }
 
-    fn type_named(&mut self, node: Node<'_>, access: Access) {
+    fn type_named(&mut self, node: Node<'_>, parent: Node<'_>, access: Access) {
         let name = text(node, self.source);
         if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return;
         }
+        let name = super::with_arity(name, type_arguments_of(parent));
         let name = super::last_name(&self.names.type_named(&name)).to_owned();
         let site = UseRef::new(
             self.site(),
@@ -503,14 +509,18 @@ impl Walk<'_> {
         self.scopes.push((end, name, outer));
     }
 
-    /// The type `node` writes, without its type arguments, nullability and array ranks, `Fx.Models.User` for
-    /// `Fx.Models.User<T>[]?`, or `None` for a predefined type, a tuple, a pointer and `var`.
+    /// The type `node` writes, with the count of its type arguments but without them, its nullability and array
+    /// ranks, ``Fx.Models.User`1`` for `Fx.Models.User<T>[]?`, or `None` for a predefined type, a tuple, a pointer and
+    /// `var`.
     pub(super) fn type_written(&self, node: Node<'_>) -> Option<String> {
         match node.kind() {
             "identifier" => Some(text(node, self.source)),
-            "generic_name" => named_child_nodes(node)
-                .find(|part| part.kind() == "identifier")
-                .map(|name| text(name, self.source)),
+            "generic_name" => {
+                let mut parts = named_child_nodes(node);
+                let name = parts.find(|part| part.kind() == "identifier")?;
+                let arguments = parts.find(|part| part.kind() == "type_argument_list");
+                Some(super::with_arity(text(name, self.source), arguments))
+            }
             "qualified_name" => {
                 let parts: Vec<String> = named_child_nodes(node)
                     .filter_map(|part| self.type_written(part))
@@ -578,6 +588,14 @@ impl Walk<'_> {
         };
         self.pending.push((at, is_use, owners, spelled));
     }
+}
+
+/// The type argument list of `parent` where it is the generic name an identifier starts, `<int>` of `Box<int>`.
+fn type_arguments_of(parent: Node<'_>) -> Option<Node<'_>> {
+    if parent.kind() != "generic_name" {
+        return None;
+    }
+    named_child_nodes(parent).find(|part| part.kind() == "type_argument_list")
 }
 
 /// The name a call's or an access's `name` writes, without its type arguments.

@@ -927,3 +927,196 @@ fn a_call_on_a_primary_constructor_parameter_binds_through_its_type_in_another_p
         ]
     );
 }
+
+const ARITIES: &[(&str, &str)] = &[
+    (
+        "Fx/Performer.cs",
+        concat!(
+            "namespace Fx;\n",
+            "\n",
+            "public interface IPerformer<in TSpec>\n",
+            "{\n",
+            "    int Perform(TSpec spec);\n",
+            "}\n",
+            "\n",
+            "public interface IPerformer\n",
+            "{\n",
+            "    int Perform(object spec);\n",
+            "}\n",
+        ),
+    ),
+    (
+        "Fx/Coin.cs",
+        "namespace Fx;\n\npublic class Coin : IPerformer<string>\n{\n    public int Perform(string spec) => 1;\n}\n",
+    ),
+    (
+        "Fx/Wrapper.cs",
+        concat!(
+            "namespace Fx;\n",
+            "\n",
+            "public class Wrapper<T> : IPerformer\n",
+            "{\n",
+            "    private readonly IPerformer<T> _inner;\n",
+            "\n",
+            "    public int Perform(object spec) => _inner.Perform((T)spec);\n",
+            "}\n",
+        ),
+    ),
+    (
+        "Fx/Desk.cs",
+        concat!(
+            "using System.Collections.Generic;\n",
+            "\n",
+            "namespace Fx;\n",
+            "\n",
+            "public class Desk\n",
+            "{\n",
+            "    private readonly IPerformer _performer;\n",
+            "    private readonly List<int> _done;\n",
+            "\n",
+            "    public int Run()\n",
+            "    {\n",
+            "        _done.Add(1);\n",
+            "        return _performer.Perform(\"a\");\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "public class Bag\n",
+            "{\n",
+            "    public void Add(int item) { }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "Fx/Pad.cs",
+        concat!(
+            "using System.Threading.Tasks;\n",
+            "\n",
+            "namespace Fx;\n",
+            "\n",
+            "public static class Notes\n",
+            "{\n",
+            "    public static void Note<T>(this IPerformer<T> performer, string text) { }\n",
+            "    public static bool Done(this Task task) => true;\n",
+            "}\n",
+            "\n",
+            "public class Pad\n",
+            "{\n",
+            "    private readonly IPerformer<int> _typed;\n",
+            "    private readonly IPerformer _plain;\n",
+            "    private readonly Task<int> _job;\n",
+            "\n",
+            "    public void Write()\n",
+            "    {\n",
+            "        _typed.Note(\"a\");\n",
+            "        _plain.Note(\"b\");\n",
+            "        _job.Done();\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn an_extension_binds_on_a_value_of_the_generic_type_it_extends_and_not_on_the_type_of_its_name() {
+    let answers = answers(
+        ARITIES,
+        &[("find_callees", json!({"name": "Fx.Pad.Write"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="Fx.Pad.Write" total="1">"#,
+            r#"<match lang="csharp" of="Write" qn="Fx.Pad.Write" loc="Fx/Pad.cs:17-22" total="2" unexpanded="2">"#,
+            r#"<ref name="Note" qn="Fx.Notes.Note" loc="Fx/Pad.cs:7" role="consumer" hops="1" at="19"/>"#,
+            r#"<ref name="Done" qn="Fx.Notes.Done" loc="Fx/Pad.cs:8" role="consumer" hops="1" at="21"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_generic_type_is_apart_from_the_type_of_its_name_with_another_count_of_type_parameters() {
+    let answers = answers(
+        ARITIES,
+        &[
+            ("find_implementations", json!({"name": "Fx.IPerformer"})),
+            ("find_implementations", json!({"name": "Fx.IPerformer`1"})),
+            ("find_callees", json!({"name": "Fx.Desk.Run"})),
+            ("find_callers", json!({"name": "Fx.Coin.Perform"})),
+            ("find_callers", json!({"name": "Fx.Wrapper.Perform"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<implementations of="Fx.IPerformer" total="1">"#,
+                r#"<type name="Wrapper`1" qn="Fx.Wrapper`1" lang="csharp" loc="Fx/Wrapper.cs:3-8"/>"#,
+                "</implementations>",
+            ]),
+            lines(&[
+                r#"<implementations of="Fx.IPerformer`1" total="1">"#,
+                r#"<type name="Coin" qn="Fx.Coin" lang="csharp" loc="Fx/Coin.cs:3-6"/>"#,
+                "</implementations>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Desk.Run" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Run" qn="Fx.Desk.Run" loc="Fx/Desk.cs:10-14" total="2" "#,
+                    r#"unexpanded="2" unresolved="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="Perform" qn="Fx.IPerformer.Perform" loc="Fx/Performer.cs:10" role="consumer" "#,
+                    r#"hops="1" at="13"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Perform" qn="Fx.Wrapper`1.Perform" loc="Fx/Wrapper.cs:7" role="consumer" "#,
+                    r#"through="Fx.IPerformer.Perform" hops="1" at="13"/>"#,
+                ),
+                r#"<unresolved name="Add" receiver="List`1" at="12" miss="not_admitted"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callers of="Fx.Coin.Perform" total="1">"#,
+                r#"<match lang="csharp" of="Perform" qn="Fx.Coin.Perform" loc="Fx/Coin.cs:5" total="2" consumers="2">"#,
+                concat!(
+                    r#"<ref name="Perform" qn="Fx.Wrapper`1.Perform" loc="Fx/Wrapper.cs:7" role="consumer" "#,
+                    r#"through="Fx.IPerformer`1.Perform" hops="1" at="7"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Run" qn="Fx.Desk.Run" loc="Fx/Desk.cs:10-14" role="consumer" "#,
+                    r#"through="Fx.IPerformer.Perform" hops="2" at="13"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="Fx.Wrapper.Perform" total="0">"#,
+                "no symbol matches - did you mean:",
+                concat!(
+                    r#"<suggestion name="Perform" qn="Fx.Wrapper`1.Perform" kind="method" lang="csharp" "#,
+                    r#"loc="Fx/Wrapper.cs:7"/>"#,
+                ),
+                concat!(
+                    r#"<suggestion name="Wrapper`1" qn="Fx.Wrapper`1" kind="class" lang="csharp" "#,
+                    r#"loc="Fx/Wrapper.cs:3-8"/>"#,
+                ),
+                concat!(
+                    r#"<suggestion name="_inner" qn="Fx.Wrapper`1._inner" kind="field" lang="csharp" "#,
+                    r#"loc="Fx/Wrapper.cs:5"/>"#,
+                ),
+                r#"<suggestion name="Perform" qn="Fx.Coin.Perform" kind="method" lang="csharp" loc="Fx/Coin.cs:5"/>"#,
+                concat!(
+                    r#"<suggestion name="Perform" qn="Fx.IPerformer.Perform" kind="method" lang="csharp" "#,
+                    r#"loc="Fx/Performer.cs:10"/>"#,
+                ),
+                "</callers>",
+            ]),
+        ]
+    );
+}
