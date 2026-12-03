@@ -629,7 +629,9 @@ impl<'g> Cascade<'g> {
         })
     }
 
-    // constraint: a type is seen from a file that declares it, or from the one file of those it includes that does
+    // constraint: a type is seen from a file that declares it, else from the one file of those it includes that does,
+    // else from the one file of the directories it dot-imports, where a language binds the file's own namespace, whose
+    // types a C# name reaches with no using directive, C# standard `basic-concepts.md`:1007-1013
     fn type_seen_from(
         &self,
         file: u32,
@@ -644,9 +646,24 @@ impl<'g> Cascade<'g> {
             .iter()
             .filter_map(|&included| self.types_named(included, written).find(|&ty| in_scope(ty)));
         match (declared.next(), declared.next()) {
+            (Some(ty), None) => return Some(ty),
+            (Some(_), Some(_)) => return None,
+            (None, _) => {}
+        }
+        let dirs = self.dot_imported_dirs(file);
+        let mut dot_imported = self.last_named(written).iter().copied().filter(|&ty| {
+            dirs.contains(&self.graph.file(ty.file).dir)
+                && self.is_type_spelled(ty, written)
+                && in_scope(ty)
+        });
+        match (dot_imported.next(), dot_imported.next()) {
             (Some(ty), None) => Some(ty),
             _ => None,
         }
+    }
+
+    fn is_type_spelled(&self, ty: SymbolAt, written: Str) -> bool {
+        derives(self.graph.sym(ty).kind) && self.spells_chain(ty, written)
     }
 
     fn types_named(&self, file: u32, written: Str) -> impl Iterator<Item = SymbolAt> + '_ {
@@ -654,7 +671,7 @@ impl<'g> Cascade<'g> {
             .in_file(self.last_named(written), file)
             .iter()
             .copied()
-            .filter(move |&ty| derives(self.graph.sym(ty).kind) && self.spells_chain(ty, written))
+            .filter(move |&ty| self.is_type_spelled(ty, written))
     }
 
     /// The innermost function around `child` that holds a definition local to it whose qualified name ends with the
