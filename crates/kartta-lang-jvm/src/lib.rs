@@ -147,7 +147,10 @@ const CONVENTIONS: Conventions = {
     // constraint: a class type is a subtype of another only through the supertype of that class its declarations
     // name, javac `Types.java`:1185-1192 (`asSuper`), and Kotlin subtyping is nominal, Kotlin specification
     // `type-system.md`:107
-    conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(arguments::rule_out));
+    conventions.declared_types =
+        DeclaredTypes::Nominal(TypeArguments(|declared, writer, arguments, _| {
+            arguments::rule_out(declared, writer, arguments)
+        }));
     conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
     conventions.includers = Some(
         "the files whose import names a type this file declares, or a static member of one, and those whose \

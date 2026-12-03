@@ -64,11 +64,12 @@
 //! call binds ahead of it. A call bound to a method reaches each method of a class below
 //! that overrides or implements it, one whose parameters take the same types, a name that reads as a type parameter of
 //! the base, `T` or `T` and a word, `TKey`, taking any type. A call written on a value of a generic type declared
-//! with its type arguments, `IBox<Item>`, reaches no method of a class whose base types give that type other
-//! arguments at a type parameter declared without `in` or `out`, a nullable value type's argument read as its
-//! underlying type, `bool?` as `Boolean`. A call of a local, of a field or a property of a type around the call, which
-//! holds a delegate, or of a local function, and `nameof`, record no call. A type names a class by its last name,
-//! `User` for `Fx.Models.User`, a using alias by the type it stands for.
+//! with its type arguments, `IBox<Item>`, reaches no method of a class whose base types give that type another
+//! argument: at a type parameter declared `out`, a type of the repository that is not the receiver's argument or below
+//! it, at one declared `in`, one that the receiver's argument is not and is not below, and at any other, another type;
+//! a nullable value type's argument reads as its underlying type, `bool?` as `Boolean`. A call of a local, of a field
+//! or a property of a type around the call, which holds a delegate, or of a local function, and `nameof`, record no
+//! call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the type it stands for.
 //!
 //! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
 //! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,
