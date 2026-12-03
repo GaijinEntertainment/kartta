@@ -1733,14 +1733,15 @@ impl Cascade<'_> {
     // private one stays behind in that parent, and the read names no slot of it (`zend_get_property_offset`,
     // `Zend/zend_object_handlers.c`), while a trait's is copied into the class that uses it
     // (`zend_do_traits_property_binding`, `Zend/zend_inheritance.c`), which a trait it uses in turn hands on
-    /// The class that the value type of the field `name` names, of the nearest type at or above the caller's class that
-    /// declares one, where the caller's class reads that field.
+    // constraint: a type declared in parts has the members of every part, a private one included, C# standard
+    // `classes.md`:991
+    /// The class that the value type of the field `name` names, of the nearest type at or above the caller's class, any
+    /// of its parts among them, that declares one, where the caller's class reads that field.
     pub(crate) fn class_of_an_inherited_field(&self, call: &Call, name: &str) -> Option<Str> {
         let named = self.named(self.graph.strings.get(name)?);
         let class = self.class_of(call.caller_at())?;
-        let mut walked: HashSet<SymbolAt, FixedState> = HashSet::default();
-        walked.insert(class);
-        let mut level = vec![class];
+        let mut level: Vec<SymbolAt> = self.parts(class).collect();
+        let mut walked: HashSet<SymbolAt, FixedState> = level.iter().copied().collect();
         let mut copied = level.clone();
         while !level.is_empty() {
             let declared = level
