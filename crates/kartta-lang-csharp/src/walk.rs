@@ -303,8 +303,7 @@ impl Walk<'_> {
         if node.kind() != "delegate_declaration"
             && let Some(parameters) = parameters
         {
-            (symbol.fewest_arguments, symbol.most_arguments) =
-                parameter_counts(parameters, self.source);
+            (symbol.fewest_arguments, symbol.most_arguments) = parameter_counts(parameters, false);
         }
         let id = self.raw.push_symbol(symbol);
         self.open_site(node, id);
@@ -366,12 +365,17 @@ impl Walk<'_> {
         symbol.owner = Some(owner_name);
         symbol.exported = exported;
         symbol.signature = self.signature(node);
-        (symbol.fewest_arguments, symbol.most_arguments) = node
-            .child_by_field_name("parameters")
+        let parameters = node.child_by_field_name("parameters");
+        let this_type = parameters.and_then(|parameters| extended_type(parameters, self.source));
+        (symbol.fewest_arguments, symbol.most_arguments) = parameters
             .map_or((0, 0), |parameters| {
-                parameter_counts(parameters, self.source)
+                parameter_counts(parameters, this_type.is_some())
             });
+        let extended = this_type.and_then(|ty| self.value_type(ty));
         let id = self.raw.push_symbol(symbol);
+        if let Some(extended) = extended {
+            self.parents.push((id, vec![extended]));
+        }
         self.open_site(node, id);
     }
 
@@ -579,24 +583,34 @@ fn has_modifier(node: Node<'_>, modifier: &str) -> bool {
         .any(|child| child_nodes(child).any(|word| word.kind() == modifier))
 }
 
+// constraint: the `this` modifier on the first parameter of a method makes it an extension method of that parameter's
+// type, C# standard `classes.md`:3476, which a call on a value of the type may call, `expressions.md`:2438-2465
+/// The type of the parameter that the parameters `parameters` make an extension method extend, or `None` for those of
+/// any other method.
+fn extended_type<'t>(parameters: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    named_child_nodes(parameters)
+        .find(|part| part.kind() == "parameter")
+        .filter(|first| {
+            child_nodes(*first)
+                .any(|child| child.kind() == "modifier" && &source[child.byte_range()] == b"this")
+        })
+        .and_then(|first| first.child_by_field_name("type"))
+}
+
 // constraint: a parameter with a default value is optional, a `params` parameter takes any number of arguments, and an
 // extension method's `this` parameter takes the object of a call written on a value, which the graph counts beside a
 // method's parameters, C# standard `classes.md` 15.6.2 and 15.6.10; a call written on the extension's class passes
 // that object as an argument, and such a call is the rarer
-/// The fewest and the most arguments a call passes the parameters `parameters` declare.
-fn parameter_counts(parameters: Node<'_>, source: &[u8]) -> (u8, u8) {
-    let (mut required, mut optional, mut variable, mut extension) = (0_u8, 0_u8, false, false);
+/// The fewest and the most arguments a call passes the parameters `parameters` declare, those of an extension method
+/// where `extension` holds.
+fn parameter_counts(parameters: Node<'_>, extension: bool) -> (u8, u8) {
+    let (mut required, mut optional, mut variable) = (0_u8, 0_u8, false);
     for part in child_nodes(parameters) {
         match part.kind() {
             "parameter" if child_nodes(part).any(|child| child.kind() == "=") => {
                 optional = optional.saturating_add(1);
             }
-            "parameter" => {
-                extension |= child_nodes(part).any(|child| {
-                    child.kind() == "modifier" && &source[child.byte_range()] == b"this"
-                });
-                required = required.saturating_add(1);
-            }
+            "parameter" => required = required.saturating_add(1),
             "params" => variable = true,
             _ => {}
         }

@@ -946,3 +946,35 @@ fn invoking_a_delegate_field_or_property_of_the_class_records_no_call() {
 
     assert_eq!(callees, ["Stop", "Stop"]);
 }
+#[test]
+fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_receiver_names_it() {
+    let raw = extract(concat!(
+        "namespace Fx;\n",
+        "public static class E\n",
+        "{\n",
+        "    public static int Twice(this int x) => x;\n",
+        "    public static int Count(this string[]? a) => 0;\n",
+        "    public static void Note<T>(this ILogger<T> logger, string text) { }\n",
+        "    public static void Warn<T>(this Fx.Logging.ILogger<T> logger) { }\n",
+        "    public static int Plain(int x) => x;\n",
+        "}\n",
+    ));
+    let parents = |qualified| symbol(&raw.symbols, qualified).parents.clone();
+
+    assert_eq!(
+        [
+            parents("Fx.E.Twice"),
+            parents("Fx.E.Count"),
+            parents("Fx.E.Note"),
+            parents("Fx.E.Warn"),
+            parents("Fx.E.Plain"),
+        ],
+        [
+            vec!["int".to_owned()],
+            vec!["Array".to_owned()],
+            vec!["ILogger".to_owned()],
+            vec!["Fx.Logging.ILogger".to_owned()],
+            Vec::new(),
+        ]
+    );
+}
