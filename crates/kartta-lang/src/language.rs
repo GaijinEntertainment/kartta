@@ -598,6 +598,12 @@ pub enum MemberCalls {
     /// as a Kotlin extension function's does, and that the caller's file sees, the nearest first; only in a file
     /// [`ExtensionCallers`] names.
     MembersOrExtensions(ExtensionCallers),
+    /// As [`MemberCalls::MembersOrExtensions`], where a method whose first parent names the type it extends, as a C#
+    /// extension method's does, is one too, a receiver names its value's type as the file writes it, by its last name,
+    /// and a call on a value the extraction cannot type, the empty receiver, takes no extension: a C# extension method
+    /// is found through the type of the value it is called on, which a namesake instance method of that type outside
+    /// the graph answers first.
+    MembersOrTypedExtensions(ExtensionCallers),
     /// A free function only through a receiver that names a module, a name whose last segment starts in lower case, as
     /// the receiver of a Rust path call `walk::run()` does, and then as [`MemberCalls::NearbyFreeFunctions`] takes one,
     /// but for the caller's own file, where it takes only the item whose qualified name ends with the receiver,

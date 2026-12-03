@@ -50,7 +50,9 @@ pub const SAME_FILE: u8 = 80;
 /// binds here an extension function of that type that a file of the caller's package declares: `s.shout()` binds `fun
 /// String.shout()`. An extension the caller's own file declares binds at [`SAME_FILE`], one a file it includes at
 /// [`INCLUDE`], the first of several that one file declares at [`INCLUDE`] at most, and one of any type on a value
-/// whose type the extraction cannot name at [`FIRST_PARTY`].
+/// whose type the extraction cannot name at [`FIRST_PARTY`]. Under
+/// [`kartta_lang::MemberCalls::MembersOrTypedExtensions`] the same holds of an extension method, `s.Twice()` binding
+/// `Twice(this string s)`, and a value whose type the extraction cannot name binds none.
 pub const PACKAGE: u8 = 75;
 /// The one file of those the caller's file includes that defines the name binds.
 ///
@@ -70,8 +72,9 @@ pub const PACKAGE: u8 = 75;
 /// definition holds another definition of that qualified name that takes the call's count of arguments too:
 /// `F("s")` binds `F(int)` here beside `F(string)`. A call of no arguments that such a tier bound to a definition
 /// requiring some binds instead the one of those definitions that takes none, at that tier, or the first of several
-/// here. A construction there reaches here each constructor of its class that takes its count of arguments, where
-/// several do.
+/// here, and a call that passes an extension method's value as an argument binds here the first definition beside it
+/// that extends no type: `Sync.Run(make)` binds `Run(Func<Task<T>> make)` beside `Run(this Task<T> task)`. A
+/// construction there reaches here each constructor of its class that takes its count of arguments, where several do.
 pub const INCLUDE: u8 = 70;
 /// A re-export chain from an included file binds the definition it renames.
 pub const RE_EXPORT: u8 = 65;

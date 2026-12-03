@@ -354,13 +354,40 @@ impl<'g> Cascade<'g> {
             && self.is_of_the_call_s_form(call, symbol.kind)
             && !self.names_a_type(call, symbol)
             && self.answers_the_send(call, symbol)
-            && Self::takes_the_arguments(call, symbol)
+            && self.takes_its_arguments(call, at, symbol)
             && self.binds_if_made(symbol.kind, symbol.flags)
             && (file.locals.is_empty()
                 || file.holder(at.index).is_none_or(|holder| {
                     (symbol.owner.is_some() && SymbolAt::new(at.file, holder) == scope)
                         || (self.reaches_escaped_locals(call) && !is_value(symbol.kind))
                 }))
+    }
+
+    // constraint: an extension method is a static method whose first parameter takes the value a call on a value is
+    // written on, C# standard `classes.md`:3507, so a call written on no value, bare or through a class, which no
+    // value of the extension's own class can be (`classes.md`:151), passes that parameter among its arguments
+    /// Whether `call` passes the extension method at `at` the parameter a receiver fills as one of its arguments.
+    fn passes_the_extended(&self, call: &Call, at: SymbolAt) -> bool {
+        let symbol = self.graph.sym(at);
+        matches!(
+            self.conventions.member_calls,
+            MemberCalls::MembersOrTypedExtensions(_)
+        ) && symbol.kind == SymbolKind::Method
+            && call
+                .receiver
+                .is_none_or(|receiver| Some(receiver) == symbol.owner)
+            && !self.graph.file(at.file).parents_of(at.index).is_empty()
+    }
+
+    /// Whether `call` takes `symbol`, at `at`, by its count of arguments, the one that fills an extension method's
+    /// extended parameter left out where the call passes it as an argument.
+    fn takes_its_arguments(&self, call: &Call, at: SymbolAt, symbol: &StoredSymbol) -> bool {
+        if !self.passes_the_extended(call, at) {
+            return Self::takes_the_arguments(call, symbol);
+        }
+        (call.arguments.checked_sub(1)).is_some_and(|arguments| {
+            Self::takes_the_arguments(&Call { arguments, ..*call }, symbol)
+        })
     }
 
     const fn reaches_escaped_locals(&self, call: &Call) -> bool {
@@ -895,12 +922,15 @@ impl<'g> Cascade<'g> {
     // constraint: overloads of a name in one file differ in their parameters' types, which pick the one a call runs and
     // which a call does not record, so the first that takes the call's count is no likelier than another that does; a
     // count of none passes no argument, so it picks the overload that requires none
+    /// `bound`, or the overload beside it that `call` binds instead, below the tier of a tie where another takes its
+    /// count: the one that requires no argument for a count of none, and a method that extends no type ahead of an
+    /// extension method to which the call passes the extended value as an argument.
     fn below_a_tied_overload(&self, call: &Call, (at, confidence): Bound) -> Bound {
         if !matches!(self.conventions.twins, Twins::Overloads) {
             return (at, confidence);
         }
         let symbol = self.graph.sym(at);
-        let mut taking = (self
+        let taking = (self
             .graph
             .in_file(self.named(symbol.name), at.file)
             .iter()
@@ -911,10 +941,17 @@ impl<'g> Cascade<'g> {
                 && self.is_candidate(call, other)
                 && Self::arguments_taken(call, self.graph.sym(other)).0 <= call.arguments
         });
+        let tied = confidence.min(confidence::INCLUDE);
+        if self.passes_the_extended(call, at)
+            && let Some(plain) =
+                (taking.clone()).find(|&other| !self.passes_the_extended(call, other))
+        {
+            return (plain, tied);
+        }
+        let mut taking = taking;
         let Some(first) = taking.next() else {
             return (at, confidence);
         };
-        let tied = confidence.min(confidence::INCLUDE);
         if Self::arguments_taken(call, symbol).0 <= call.arguments {
             (at, tied)
         } else if taking.next().is_none() {
