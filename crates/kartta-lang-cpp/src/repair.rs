@@ -2847,7 +2847,16 @@ int g_count;
             .iter()
             .map(|call| (call.callee.as_str(), call.line))
             .collect();
-        assert_eq!(calls, [("setup", 7), ("Mutex", 8)]);
+        assert_eq!(
+            calls,
+            [
+                ("setup", 7),
+                ("Mutex", 8),
+                ("Mutex", 9),
+                ("Mutex", 9),
+                ("Mutex", 13)
+            ]
+        );
     }
 
     #[test]

@@ -1458,7 +1458,8 @@ impl<'g> Calls<'g> {
             )
     }
 
-    /// The classes and structs `body`'s calls bind, as [`Calls::constructed`] reads them from its call pairs.
+    /// The classes and structs `body`'s calls bind, as [`Calls::constructed`] reads them from its call pairs, but for
+    /// a call that initializes an object by default: a call on that object names its class.
     fn constructed_by(&self, body: SymbolAt) -> Rc<[Vec<SymbolAt>]> {
         derived(&self.constructed, body, || self.find_constructed_by(body))
     }
@@ -1467,6 +1468,9 @@ impl<'g> Calls<'g> {
         let mut callees: Vec<SymbolAt> = Vec::new();
         for site in self.call_sites(body) {
             let call = self.cascade.call(site);
+            if call.initializes_by_default {
+                continue;
+            }
             let Ok(bound) = self.cascade.resolve_call(&call) else {
                 continue;
             };
@@ -1554,8 +1558,7 @@ impl<'g> Calls<'g> {
         for edge in direct.iter().filter(is_a_method) {
             self.find_implementations(edge.far);
         }
-        let constructed =
-            LazyCell::new(|| self.constructed(direct.iter().map(|edge| edge.far).collect()));
+        let constructed = LazyCell::new(|| self.constructed_by(body));
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
         for edge in direct.iter().filter(is_a_method) {
             let parent = edge.far;
