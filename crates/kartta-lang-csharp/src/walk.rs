@@ -599,8 +599,8 @@ fn extended_type<'t>(parameters: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
 
 // constraint: a parameter with a default value is optional, a `params` parameter takes any number of arguments, and an
 // extension method's `this` parameter takes the object of a call written on a value, which the graph counts beside a
-// method's parameters, C# standard `classes.md` 15.6.2 and 15.6.10; a call written on the extension's class passes
-// that object as an argument, and such a call is the rarer
+// method's parameters, C# standard `classes.md` 15.6.2 and 15.6.10; a call written on no value passes that object as an
+// argument, which the graph counts back from the extension's parent
 /// The fewest and the most arguments a call passes the parameters `parameters` declare, those of an extension method
 /// where `extension` holds.
 fn parameter_counts(parameters: Node<'_>, extension: bool) -> (u8, u8) {
