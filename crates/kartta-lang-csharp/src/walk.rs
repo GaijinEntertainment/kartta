@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, text, uncommented};
 use kartta_lang::{
@@ -37,6 +38,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtrac
         declarators: Vec::new(),
         parents: Vec::new(),
         raw: RawExtraction::default(),
+        initializer: 0..0,
     };
     preorder(tree.root_node(), |node| walk.visit(node));
     names::finish(walk.raw, &walk.names, walk.parents, walk.pending)
@@ -56,6 +58,10 @@ struct OpenType {
     /// The simple name of the class it derives from, the first type its base list names.
     base: Option<String>,
     members_public: bool,
+    /// Its primary constructor's parameters, each with the type it declares where the walk can name it.
+    parameters: Vec<(String, Option<String>)>,
+    /// Whether it is a record, whose primary constructor's parameters are its properties too.
+    record: bool,
 }
 
 /// A local whose scope is open: the byte its scope ends at, its name, and what the name was bound to before, which
@@ -83,6 +89,8 @@ struct Walk<'s> {
     /// file.
     parents: Vec<(SymbolId, Vec<String>)>,
     raw: RawExtraction,
+    /// The bytes of the member initializer the walk is in, or last was in.
+    initializer: Range<usize>,
 }
 
 impl Walk<'_> {
@@ -177,6 +185,7 @@ impl Walk<'_> {
         if let Some(at) = self.declarators.iter().position(|&(at, _)| at == start) {
             let (_, id) = self.declarators.swap_remove(at);
             self.sites.push((declarator.end_byte(), id));
+            self.initializer = declarator.byte_range();
         }
     }
 
@@ -331,6 +340,8 @@ impl Walk<'_> {
             name,
             base,
             members_public: kind == SymbolKind::Interface,
+            parameters: Vec::new(),
+            record: node.kind() == "record_declaration",
         });
         self.primary_parameters(node, parameters);
     }
@@ -404,6 +415,28 @@ impl Walk<'_> {
         symbol.signature = self.signature(node);
         let id = self.raw.push_symbol(symbol);
         self.open_site(node, id);
+        if let Some(value) = node
+            .child_by_field_name("value")
+            .filter(|value| value.kind() != "arrow_expression_clause")
+        {
+            self.initializer = value.byte_range();
+        }
+    }
+
+    // constraint: an initializer of a field, a property or an event reads a primary constructor's parameter ahead of a
+    // member of its name, C# standard `classes.md`:6114; outside a record the parameter is no member, so a read of its
+    // name there records no use
+    /// The type the primary constructor of the innermost type declares its parameter `name` as, where the byte `at` is
+    /// in a member initializer of that type and the type's constructor declares one; `Some(None)` where the walk cannot
+    /// name its type.
+    fn initializer_parameter(&self, at: usize, name: &str) -> Option<&Option<String>> {
+        if !self.initializer.contains(&at) {
+            return None;
+        }
+        let open = self.types.last()?;
+        open.parameters
+            .iter()
+            .find_map(|(parameter, written)| (parameter == name).then_some(written))
     }
 
     fn fields(&mut self, node: Node<'_>) {
@@ -473,8 +506,6 @@ impl Walk<'_> {
     // shadow them, C# standard `classes.md`:6106-6114, so a member reads one through the type it declares as it reads
     // a field, and a member of its name declared after it takes its place; a record's positional parameters are its
     // public properties too, Roslyn `SynthesizedRecordPropertySymbol.cs`:32
-    // shortcut: a member initializer reads the parameter even where a member shares its name, and the walk reads the
-    // member there; the measured trees write no such pair (#1673)
     fn primary_parameters(&mut self, node: Node<'_>, parameters: Option<Node<'_>>) {
         let Some(parameters) = parameters else {
             return;
@@ -491,11 +522,14 @@ impl Walk<'_> {
             else {
                 continue;
             };
-            if let Some(written) = parameter
+            let written = parameter
                 .child_by_field_name("type")
-                .and_then(|ty| self.value_type(ty))
-            {
-                self.names.declare_field(&qualifier, &name, &written);
+                .and_then(|ty| self.value_type(ty));
+            if let Some(written) = &written {
+                self.names.declare_field(&qualifier, &name, written);
+            }
+            if let Some(open) = self.types.last_mut() {
+                open.parameters.push((name.clone(), written));
             }
             if !record {
                 continue;
