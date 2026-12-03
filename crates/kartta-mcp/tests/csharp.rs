@@ -364,6 +364,81 @@ fn a_call_on_a_value_of_a_sub_interface_reaches_a_method_a_class_inherits_beside
     );
 }
 
+#[test]
+fn a_call_on_a_field_typed_as_the_interface_its_class_implements_reaches_every_implementation() {
+    let answers = answers(
+        &[
+            (
+                "P/IStore.cs",
+                "namespace P;\npublic interface IStore { string Get(string k); }\n",
+            ),
+            (
+                "P/DiskStore.cs",
+                "namespace P;\npublic class DiskStore : IStore { public string Get(string k) => k; }\n",
+            ),
+            (
+                "P/MemoryStore.cs",
+                "namespace P;\npublic class MemoryStore : IStore { public string Get(string k) => k; }\n",
+            ),
+            (
+                "P/CachedStore.cs",
+                concat!(
+                    "namespace P;\n",
+                    "public class CachedStore : IStore\n",
+                    "{\n",
+                    "    private readonly IStore _inner;\n",
+                    "    public CachedStore(IStore inner) { _inner = inner; }\n",
+                    "    public string Get(string k) => _inner.Get(k);\n",
+                    "    public string Fresh(string k) { var m = new MemoryStore(); return _inner.Get(k); }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "P.DiskStore.Get"})),
+            ("find_callees", json!({"name": "P.CachedStore.Get"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="P.DiskStore.Get" total="1">"#,
+                r#"<match lang="csharp" of="Get" qn="P.DiskStore.Get" loc="P/DiskStore.cs:2" total="2" consumers="2">"#,
+                concat!(
+                    r#"<ref name="Get" qn="P.CachedStore.Get" loc="P/CachedStore.cs:6" role="consumer" "#,
+                    r#"through="P.IStore.Get" hops="1" at="6"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Fresh" qn="P.CachedStore.Fresh" loc="P/CachedStore.cs:7" role="consumer" "#,
+                    r#"through="P.IStore.Get" hops="1" at="7"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callees of="P.CachedStore.Get" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Get" qn="P.CachedStore.Get" loc="P/CachedStore.cs:6" total="3" "#,
+                    r#"unexpanded="3">"#,
+                ),
+                r#"<ref name="Get" qn="P.IStore.Get" loc="P/IStore.cs:2" role="consumer" hops="1" at="6"/>"#,
+                concat!(
+                    r#"<ref name="Get" qn="P.DiskStore.Get" loc="P/DiskStore.cs:2" role="consumer" "#,
+                    r#"through="P.IStore.Get" hops="1" at="6"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Get" qn="P.MemoryStore.Get" loc="P/MemoryStore.cs:2" role="consumer" "#,
+                    r#"through="P.IStore.Get" hops="1" at="6"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
 const TOKENS: &[(&str, &str)] = &[
     (
         "src/Fx.Linq/Token.cs",

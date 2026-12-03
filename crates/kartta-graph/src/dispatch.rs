@@ -11,8 +11,8 @@ use crate::scope::fields_spelled;
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
 
-/// The type a call's receiver names where it rules classes out of those whose methods the call may run, as
-/// [`declared_class`] reads it.
+/// The type a call's receiver names where the call runs on a value of it, as [`declared_class`] reads it: it rules
+/// out the classes whose methods no such value runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Declared {
     pub(crate) class: SymbolAt,
@@ -31,14 +31,15 @@ pub(crate) struct Dispatching {
 
 impl Dispatching {
     /// Whether a call from `caller` bound to `parent` may run the method. From a class that `parent`'s type is or is
-    /// above, as the parents read for implementors or the member walk reach it, the call runs on that class's own
-    /// value, or on its base's own member, so it runs the method only where the method's owner is that class or below
-    /// it. From anywhere else it may run on a value of any implementor, unless the caller constructs a class that
+    /// above, as the parents read for implementors or the member walk reach it, a call with no `declared` type runs on
+    /// that class's own value, or on its base's own member, so it runs the method only where the method's owner is that
+    /// class or below it, and a call on a value of a `declared` type runs it wherever that type admits.
+    /// From anywhere else it may run on a value of any implementor, unless the caller constructs a class that
     /// `parent`'s type is or is above: then it runs the method only where the method's owner is one of those classes
     /// or above it. `constructed` lists each class the caller constructs, first, with the types above it. Before all
-    /// of these, a call on a value of `declared`, a class below `parent`'s type as [`declared_class`] reads it, runs
-    /// the method only where the method's owner is that class or below it, or, for an interface, where a class below
-    /// the owner is, as [`inherited_below`] reads it, and no type from the owner up gives that class other type
+    /// of these, a call on a value of `declared`, `parent`'s type or a class below it as [`declared_class`] reads it,
+    /// runs the method only where the method's owner is that class or below it, or, for an interface, where a class
+    /// below the owner is, as [`inherited_below`] reads it, and no type from the owner up gives that class other type
     /// arguments than the receiver does, as the language's [`TypeArguments`] reads them.
     pub(crate) fn may_run<'g>(
         &self,
@@ -68,7 +69,7 @@ impl Dispatching {
                     || types.ancestors(class, caller.file).contains(&above)
                     || cascade.is_above(above, class)
             }) {
-                return false;
+                return declared.is_some();
             }
         }
         let (Some(base), Some(owner)) = (base, lineage.last()) else {
@@ -81,12 +82,11 @@ impl Dispatching {
     }
 }
 
-/// The class or struct `call`'s receiver names, as the resolver reads it, where it sits below the class of `method`,
-/// the method the call binds, as the parents read for implementors or the member walk reach it: a value of a class is
-/// one of that class or of a class below it. Under [`DeclaredTypes::Nominal`] an interface counts as a class does, and
-/// a receiver that writes type arguments counts at the method's own class too. None for a receiver of the method's own
-/// class that writes none, another interface or a type the graph does not hold, and for a call that spells no
-/// receiver. A C++ receiver that reads fields names the class its last field is declared as.
+/// The type `call`'s receiver names, as the resolver reads it, where it is the class of `method`, the method the call
+/// binds, or a class or struct below it, as the parents read for implementors or the member walk reach it: a value of a
+/// class is one of that class or of a class below it. Under [`DeclaredTypes::Nominal`] an interface below it counts as
+/// a class does. None for another interface, a type the graph does not hold, and a call that spells no receiver. A C++
+/// receiver that reads fields names the class its last field is declared as.
 pub(crate) fn declared_class(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     call: &Call,
@@ -105,23 +105,24 @@ pub(crate) fn declared_class(
         receiver = cascade.class_of_fields(call, chain)?.0;
     }
     let class = (cascade.class_from_the_root(call, receiver))
-        .or_else(|| cascade.receiver_class(call, receiver))
-        .filter(|&class| match graph.sym(class).kind {
-            SymbolKind::Class | SymbolKind::Struct => true,
-            SymbolKind::Interface => matches!(
-                cascade.conventions.declared_types,
-                DeclaredTypes::Nominal(_)
-            ),
-            _ => false,
-        })?;
+        .or_else(|| cascade.receiver_class(call, receiver))?;
     let base = cascade.class_of(method)?;
-    let arguments = call.type_arguments;
-    (if class == base {
-        arguments.is_some()
-    } else {
-        types.ancestors(class, class.file).contains(&base) || cascade.is_above(base, class)
+    let counts_below = match graph.sym(class).kind {
+        SymbolKind::Class | SymbolKind::Struct => true,
+        SymbolKind::Interface => matches!(
+            cascade.conventions.declared_types,
+            DeclaredTypes::Nominal(_)
+        ),
+        _ => false,
+    };
+    (class == base
+        || counts_below
+            && (types.ancestors(class, class.file).contains(&base)
+                || cascade.is_above(base, class)))
+    .then_some(Declared {
+        class,
+        arguments: call.type_arguments,
     })
-    .then_some(Declared { class, arguments })
 }
 
 /// Whether a type of `lineage` names `declared`'s class among its parents with other type arguments than the
