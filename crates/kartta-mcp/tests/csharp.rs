@@ -857,3 +857,34 @@ fn a_constructor_a_construction_reaches_is_not_unused_and_a_namesake_class_s_con
         ]),]
     );
 }
+
+const INJECTED: &[(&str, &str)] = &[
+    (
+        "Fx/IFoo.cs",
+        "namespace Fx;\n\npublic interface IFoo { void Run(); }\n",
+    ),
+    (
+        "Fx/Q.cs",
+        "namespace Fx;\n\npublic partial class Q\n{\n    private readonly IFoo _foo = null;\n}\n",
+    ),
+    (
+        "Fx/Q.Other.cs",
+        "namespace Fx;\n\npublic partial class Q\n{\n    public void Go() => _foo.Run();\n}\n",
+    ),
+];
+
+#[test]
+fn a_call_on_a_field_binds_through_the_type_another_part_of_its_class_declares_it_as() {
+    let answers = answers(INJECTED, &[("find_callees", json!({"name": "Fx.Q.Go"}))]);
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="Fx.Q.Go" total="1">"#,
+            r#"<match lang="csharp" of="Go" qn="Fx.Q.Go" loc="Fx/Q.Other.cs:5" total="1" unexpanded="1">"#,
+            r#"<ref name="Run" qn="Fx.IFoo.Run" loc="Fx/IFoo.cs:3" role="consumer" hops="1" at="5"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
