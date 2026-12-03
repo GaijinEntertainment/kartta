@@ -53,8 +53,13 @@
 //! receiver neither declares nor inherits bind only the one method of their name, as a guess where the caller shares
 //! that name, or the one method of the name the files its using directives import declare, which is how an extension
 //! method of an imported namespace binds. A value of a predefined type, `string` or `int`, or of an array is of a class
-//! outside the repository, so a call on one binds nothing, an extension method's included, and so does an extension
-//! method called through its class, `Strings.Twice(s)`. A call bound to a method reaches each method of a class below
+//! outside the repository, `string`, `int` or `Array`, as a library's object is of its class's last name, `ILogger`
+//! for `ILogger<T>`. A call no member answers on a value of a class outside the repository binds the extension method
+//! of its name whose `this` parameter's type names that class, the nearest the file sees, its own, its namespace's or
+//! one its using directives include: `s.Twice()` binds `Twice(this string s)`, and `s.StartsWith(p)` binds no
+//! method of the repository. An extension method called through its class, `Strings.Twice(s)`, or bare in it, takes
+//! its `this` parameter's value as an argument, and a method of its name beside it that extends no type and takes the
+//! call binds ahead of it. A call bound to a method reaches each method of a class below
 //! that overrides or implements it, one whose parameters take the same types, a name that reads as a type parameter of
 //! the base, `T` or `T` and a word, `TKey`, taking any type. A call of a local, of a field or a property of a type
 //! around the call, which holds a delegate, or of a local function, and `nameof`, record no call. A type names a class
@@ -88,9 +93,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, Implements,
-    InheritedMembers, Language, MemberCalls, OwnMembers, RawExtraction, ReceiverMembers, Receivers,
-    Repository, Resolver, SameMethod, Twins, TypeArguments, TypeParts,
+    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
+    Implements, InheritedMembers, Language, MemberCalls, OwnMembers, RawExtraction,
+    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, TypeParts,
 };
 
 use crate::resolve::Namespaces;
@@ -108,7 +113,9 @@ const CONVENTIONS: Conventions = {
     // constraint: an invocation names a method group, C# standard `expressions.md` 12.8.10.2, and a delegate a local
     // holds records no call
     conventions.values_are_call_targets = false;
-    conventions.member_calls = MemberCalls::Members;
+    // constraint: a call on a value whose type has no applicable method of its name calls an extension method whose
+    // first parameter takes the value, the nearest scope's first, C# standard `expressions.md`:2438-2465
+    conventions.member_calls = MemberCalls::MembersOrTypedExtensions(ExtensionCallers(every_file));
     // constraint: the class of a value the extraction cannot name, a call's result or a library's object, is most
     // often declared far from the call, so the nearest namesake of its method is most often not the one it runs
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
@@ -181,6 +188,11 @@ impl Language for CSharp {
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
         Box::new(Namespaces)
     }
+}
+
+/// Admits a call of an extension method in every C# file.
+const fn every_file(_path: &str) -> bool {
+    true
 }
 
 /// Rules out no class by type arguments: a receiver writes none, since the walk names a type by its last name alone.
