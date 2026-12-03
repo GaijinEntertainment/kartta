@@ -324,9 +324,7 @@ impl Walk<'_> {
             base,
             members_public: kind == SymbolKind::Interface,
         });
-        if node.kind() == "record_declaration" {
-            self.record_parameters(node);
-        }
+        self.primary_parameters(node);
     }
 
     // constraint: a constructor is named as its class, and a finalizer as its class after a `~`, C# standard
@@ -458,9 +456,13 @@ impl Walk<'_> {
         self.open_site(node, id);
     }
 
-    // constraint: a record's positional parameters are its public properties, Roslyn
-    // `SynthesizedRecordPropertySymbol.cs`:32
-    fn record_parameters(&mut self, node: Node<'_>) {
+    // constraint: a primary constructor's parameters are in scope throughout its type's body, where the type's members
+    // shadow them, C# standard `classes.md`:6106-6114, so a member reads one through the type it declares as it reads
+    // a field, and a member of its name declared after it takes its place; a record's positional parameters are its
+    // public properties too, Roslyn `SynthesizedRecordPropertySymbol.cs`:32
+    // shortcut: a member initializer reads the parameter even where a member shares its name, and the walk reads the
+    // member there; the measured trees write no such pair (#1673)
+    fn primary_parameters(&mut self, node: Node<'_>) {
         let Some(parameters) = named_child_nodes(node).find(|part| part.kind() == "parameter_list")
         else {
             return;
@@ -468,7 +470,8 @@ impl Walk<'_> {
         let Some(owner) = self.types.last() else {
             return;
         };
-        let (qualifier, owner_name) = (owner.qualified.clone(), owner.name.clone());
+        let record = node.kind() == "record_declaration";
+        let (qualifier, owner_name) = (owner.qualified.clone(), record.then(|| owner.name.clone()));
         for parameter in named_child_nodes(parameters).filter(|part| part.kind() == "parameter") {
             let Some(name) = parameter
                 .child_by_field_name("name")
@@ -482,9 +485,12 @@ impl Walk<'_> {
             {
                 self.names.declare_field(&qualifier, &name, &written);
             }
+            if !record {
+                continue;
+            }
             let mut symbol = self.symbol(parameter, &name, SymbolKind::Field);
             symbol.qualified_name = format!("{qualifier}.{name}");
-            symbol.owner = Some(owner_name.clone());
+            symbol.owner.clone_from(&owner_name);
             symbol.exported = true;
             symbol.signature = Some(text(parameter, self.source));
             self.raw.push_symbol(symbol);
