@@ -2,11 +2,13 @@
 //! its specializations, which share one qualified name.
 //!
 //! - Of a template and its specializations, a spelling's template arguments pick, scope by scope from its class
-//!   outward: the explicit specialization whose head takes the same arguments one for one, whatever spaces they hold,
-//!   else a partial specialization whose head takes them as written, else the primary template, which a spelling
-//!   without arguments names too. Beside a partial specialization, whose pattern may take other arguments, a
-//!   declaration's arguments that name only the primary pick none. A constrained partial specialization whose
-//!   arguments are its own parameters, `requires is_void_v<T> class Expected<T, E>`, is picked by no spelling.
+//!   outward: the explicit specialization whose head takes the same arguments one for one, else a partial
+//!   specialization whose head takes them as written, else the primary template, which a spelling without arguments
+//!   names too. Two arguments are the same whatever spaces they hold, and where one names a class through the scope
+//!   the head is declared in and the other leaves it out, `ns::Item` and `Item` in a head inside `namespace ns`.
+//!   Beside a partial specialization, whose pattern may take other arguments, a declaration's arguments that name only
+//!   the primary pick none. A constrained partial specialization whose arguments are its own parameters,
+//!   `requires is_void_v<T> class Expected<T, E>`, is picked by no spelling.
 //! - The choosers run in this order: a declaration's template arguments; the class the use's function defines, or whose
 //!   body holds the use; the own class, the member's class; the arguments that the scope of a member defined outside
 //!   its class writes, `void Box<bool>::flip()`, which name its own class even beside a partial specialization.
@@ -404,8 +406,11 @@ impl<'g> Cascade<'g> {
                 (Some(_), None) => rank = Rank::Primary,
                 (None, None) => {}
                 (Some(written), Some(head))
-                    if same_arguments(written, head.taken) && !head.takes_only_its_parameters() => {
-                }
+                    if same_arguments(
+                        written,
+                        head.taken,
+                        self.graph.enclosing_scope(at, "::").unwrap_or(""),
+                    ) && !head.takes_only_its_parameters() => {}
                 _ => return (Rank::Other, own),
             }
             level = self.class_of(at);
@@ -575,17 +580,60 @@ impl Nesting {
 // constraint: the graph holds no primary template's head, so a spelling that leaves trailing arguments to their
 // defaults, `BsonType<const char *>`, cannot be told to name the specialization `BsonType<const char *, void>`
 /// Whether the arguments a spelling writes are the ones a specialization's head takes, one for one, whatever spaces
-/// each is written with.
-fn same_arguments(written: &str, taken: &str) -> bool {
+/// each is written with and whether it names a class through `scope`, the scope the head is declared in.
+fn same_arguments(written: &str, taken: &str, scope: &str) -> bool {
     let mut taken = split_list(taken);
-    split_list(written).all(|one| taken.next().is_some_and(|other| same_spelling(one, other)))
-        && taken.next().is_none()
+    split_list(written).all(|one| {
+        taken
+            .next()
+            .is_some_and(|other| unscoped(one, scope).eq(unscoped(other, scope)))
+    }) && taken.next().is_none()
 }
 
-fn same_spelling(left: &str, right: &str) -> bool {
-    left.bytes()
-        .filter(|byte| !byte.is_ascii_whitespace())
-        .eq(right.bytes().filter(|byte| !byte.is_ascii_whitespace()))
+// constraint: a head's argument names a class by an unqualified search from the scope the head is declared in, which
+// finds a class that scope declares before one outside it (C++ draft `source/basic.tex:2017`, [basic.lookup.unqual]),
+// so `Item` in a head inside `namespace ns` names the class `ns::Item` names, and at global scope the one `::Item`
+// names
+/// The bytes of a template argument without its spaces, and without `scope::` where it starts a name, `::scope::`
+/// included, or `::` where `scope` is the global one.
+fn unscoped<'a>(argument: &'a str, scope: &'a str) -> impl Iterator<Item = u8> + 'a {
+    let bytes = argument.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let &byte = bytes.get(at)?;
+            let starts = !at
+                .checked_sub(1)
+                .and_then(|before| bytes.get(before))
+                .is_some_and(|&before| {
+                    before == b':' || before == b'_' || before.is_ascii_alphanumeric()
+                });
+            if starts && let Some(skip) = scope_prefix(&bytes[at..], scope) {
+                at += skip;
+                continue;
+            }
+            at += 1;
+            if !byte.is_ascii_whitespace() {
+                return Some(byte);
+            }
+        }
+    })
+}
+
+/// The length of the scope `scope` that `rest` starts with, its `::` after it and the spaces around each `::`
+/// included; `None` where it starts with no such prefix.
+fn scope_prefix(rest: &[u8], scope: &str) -> Option<usize> {
+    let mut after = rest
+        .strip_prefix(b"::")
+        .map_or(rest, <[u8]>::trim_ascii_start);
+    for segment in scope.split("::").filter(|segment| !segment.is_empty()) {
+        after = after
+            .strip_prefix(segment.as_bytes())?
+            .trim_ascii_start()
+            .strip_prefix(b"::")?
+            .trim_ascii_start();
+    }
+    (after.len() < rest.len()).then(|| rest.len() - after.len())
 }
 
 /// How far into the scope around a use the scope reaches that holds a class of `qualified` name under the spelling
@@ -687,10 +735,30 @@ mod tests {
 
     #[test]
     fn a_spelling_takes_a_head_s_arguments_one_for_one_whatever_its_spaces() {
-        assert!(same_arguments(" Map<int, char> ", "Map<int,char>"));
-        assert!(same_arguments("", ""));
-        assert!(!same_arguments("const char *", "const char *, void"));
-        assert!(!same_arguments("bool, double", "bool"));
-        assert!(!same_arguments("int, char", "int, void"));
+        assert!(same_arguments(" Map<int, char> ", "Map<int,char>", ""));
+        assert!(same_arguments("", "", ""));
+        assert!(!same_arguments("const char *", "const char *, void", ""));
+        assert!(!same_arguments("bool, double", "bool", ""));
+        assert!(!same_arguments("int, char", "int, void", ""));
+    }
+
+    #[test]
+    fn a_spelling_takes_a_head_s_argument_whether_it_names_a_class_through_the_head_s_scope() {
+        assert!(same_arguments("ns::Item", "Item", "ns"));
+        assert!(same_arguments("::ns::Item", "ns::Item", "ns"));
+        assert!(same_arguments(
+            "const a::b::Item *, Vec<a::b::Id>",
+            "const Item *, Vec<Id>",
+            "a::b"
+        ));
+        assert!(same_arguments("::Item", "Item", ""));
+        assert!(same_arguments(":: a :: b :: Item", "Item", "a::b"));
+        assert!(!same_arguments("other::Item", "Item", "ns"));
+        assert!(!same_arguments("a::Item", "Item", "a::b"));
+        assert!(!same_arguments("x::ns::Item", "Item", "ns"));
+        assert!(!same_arguments("a::ns::Item", "a::Item", "ns"));
+        assert!(!same_arguments("a::bc", "ab::c", ""));
+        assert!(!same_arguments("nsx::Item", "Item", "ns"));
+        assert!(!same_arguments("::Item", "Item", "ns"));
     }
 }
