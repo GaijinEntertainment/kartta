@@ -889,6 +889,45 @@ fn a_member_calls_on_a_primary_constructor_parameter_through_the_type_it_declare
 }
 
 #[test]
+fn an_initializer_reads_a_primary_constructor_parameter_ahead_of_a_member_of_its_name() {
+    let raw = extract(
+        "namespace Fx;\n\npublic class C(IFoo foo) : Base(foo.Make())\n{\n\
+         private readonly Bar foo = foo.Make();\n\
+         public Bar Held { get; } = foo.Make();\n\
+         public Bar Read => foo.Make();\n\
+         public event Handler Changed = foo.Handler();\n\
+         public Bar Run() => foo.Make();\n}\n\n\
+         public record R(IFoo Foo)\n{\n    public Bar Foo { get; } = Foo.Make();\n}\n",
+    );
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+    let reads: Vec<&str> = raw
+        .uses
+        .iter()
+        .filter(|site| site.name.eq_ignore_ascii_case("foo"))
+        .map(|site| raw.symbols[site.site_of.0 as usize].qualified_name.as_str())
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Base", None),
+            ("Make", Some("IFoo")),
+            ("Make", Some("IFoo")),
+            ("Make", Some("IFoo")),
+            ("Make", Some("Bar")),
+            ("Handler", Some("IFoo")),
+            ("Make", Some("Bar")),
+            ("Make", Some("IFoo")),
+        ]
+    );
+    assert_eq!(reads, ["Fx.C.Read", "Fx.C.Run", "Fx.R.Foo"]);
+}
+
+#[test]
 fn a_var_local_takes_the_type_its_initializer_writes() {
     let raw = extract(
         "namespace Fx;\n\npublic class Runner\n{\n    public void Run(IServiceProvider provider, object item)\n    {\n\

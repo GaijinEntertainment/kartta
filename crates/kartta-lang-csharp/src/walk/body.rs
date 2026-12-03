@@ -151,7 +151,9 @@ impl Walk<'_> {
         match object.kind() {
             "this" => Spelled::This,
             "base" => Spelled::Base,
-            "identifier" => self.identifier_spelled(&text(object, self.source)),
+            "identifier" => {
+                self.identifier_spelled(object.start_byte(), &text(object, self.source))
+            }
             "predefined_type" => Spelled::Type(text(object, self.source)),
             "member_access_expression" => self.access_spelled(object),
             _ => self
@@ -206,8 +208,12 @@ impl Walk<'_> {
             .flatten()
     }
 
-    fn identifier_spelled(&self, name: &str) -> Spelled {
-        match self.locals.get(name) {
+    fn identifier_spelled(&self, at: usize, name: &str) -> Spelled {
+        match self
+            .locals
+            .get(name)
+            .or_else(|| self.initializer_parameter(at, name))
+        {
             Some(Some(ty)) => Spelled::Type(ty.clone()),
             Some(None) => Spelled::Value,
             None if starts_upper(name) => Spelled::Named(name.to_owned()),
@@ -365,7 +371,12 @@ impl Walk<'_> {
             return;
         }
         let name = text(node, self.source);
-        if self.locals.contains_key(&name) {
+        if self.locals.contains_key(&name)
+            || self.types.last().is_some_and(|open| !open.record)
+                && self
+                    .initializer_parameter(node.start_byte(), &name)
+                    .is_some()
+        {
             return;
         }
         if let Some(creation) = initialized_by(node, parent) {
