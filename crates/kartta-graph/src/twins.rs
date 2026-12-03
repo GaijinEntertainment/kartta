@@ -184,6 +184,39 @@ impl<'g> Cascade<'g> {
         Some(self.namesake((site, arguments), first, &in_site_file(site, held)))
     }
 
+    // constraint: C++ declares a template's primary before its partial specializations, and a specialization is
+    // reachable from each use it serves (C++ draft `source/templates.tex:3795`, [temp.spec.partial.general], and
+    // `:7450`, [temp.expl.spec]), so a header that declares one specialization puts it nearer the file than the primary
+    // and the others, which the file reaches all the same; the nearer members stay first, the ones bound where the
+    // spelling picks none
+    /// `tier`, the members of `owned` nearest `file`, followed by the other members of `owned` that `file` reaches
+    /// whose class shares its qualified name with a class of `tier`: a template's other specializations, or another
+    /// copy of one class.
+    pub(crate) fn with_specializations<'o>(
+        &self,
+        file: u32,
+        tier: Cow<'o, [SymbolAt]>,
+        owned: &'o [SymbolAt],
+    ) -> Cow<'o, [SymbolAt]> {
+        if tier.is_empty() || tier.len() == owned.len() {
+            return tier;
+        }
+        let name = |at: SymbolAt| {
+            self.class_holding(at)
+                .map(|class| self.graph.sym(class).qualified_name)
+        };
+        let deeper = kept(owned, |&at| {
+            !tier.contains(&at)
+                && name(at)
+                    .is_some_and(|deeper| tier.iter().any(|&near| name(near) == Some(deeper)))
+                && self.reaches(file, at.file)
+        });
+        if deeper.is_empty() {
+            return tier;
+        }
+        tier.iter().chain(deeper.iter()).copied().collect()
+    }
+
     /// The class a member belongs to, or a class itself; `None` for a type that holds no members, an alias.
     fn class_holding(&self, at: SymbolAt) -> Option<SymbolAt> {
         let kind = self.graph.sym(at).kind;

@@ -1697,6 +1697,114 @@ fn a_cpp_operand_s_template_arguments_bind_the_specialization_they_name_else_the
     );
 }
 
+#[test]
+fn a_cpp_operand_s_arguments_pick_a_specialization_its_file_reaches_at_any_depth() {
+    let mut user = including(
+        "use.cpp",
+        &["bool_box.h"],
+        vec![
+            member_call(0, "Box<int>", "fill", 2),
+            member_call(1, "Box<bool>", "fill", 3),
+            member_call(2, "Box<int>", "Box", 4),
+            member_call(3, "Box<int>", "clear", 5),
+        ],
+    );
+    user.symbols = vec![
+        function("ints", 2),
+        function("flags", 3),
+        function("built", 4),
+        function("cleared", 5),
+    ];
+    let mut flags = specialized("Box", "template <> struct Box<bool> : Flags", 1, 4);
+    flags.parents = vec!["Flags".to_owned()];
+    let mut bool_box = file(
+        "bool_box.h",
+        vec![
+            flags,
+            member("Box", "fill", SymbolKind::Method, 2),
+            member("Box", "Box", SymbolKind::Method, 3),
+            class_in("", "Flags", 5, 7),
+            member("Flags", "clear", SymbolKind::Method, 6),
+        ],
+        Vec::new(),
+    );
+    bool_box.includes = vec![IncludeRef::new("box.h".to_owned())];
+    let files = [
+        file(
+            "box.h",
+            vec![
+                derived_in("", "Box", (1, 4), &["Base"]),
+                member("Box", "fill", SymbolKind::Method, 2),
+                member("Box", "Box", SymbolKind::Method, 3),
+                class_in("", "Base", 5, 7),
+                member("Base", "clear", SymbolKind::Method, 6),
+            ],
+            Vec::new(),
+        ),
+        bool_box,
+        file(
+            "other.h",
+            vec![
+                specialized("Box", "template <> struct Box<int>", 1, 3),
+                member("Box", "fill", SymbolKind::Method, 2),
+            ],
+            Vec::new(),
+        ),
+        user,
+    ];
+
+    let graph = graph_of(cpp(), &files);
+
+    assert_eq!(
+        callees(&graph, "ints"),
+        ["box.h:2@85"],
+        "the primary template a deeper include declares, not the specialization of other arguments nearer the file, \
+         nor the one of the arguments written that the file does not reach"
+    );
+    assert_eq!(callees(&graph, "flags"), ["bool_box.h:2@85"]);
+    assert_eq!(
+        callees(&graph, "built"),
+        ["box.h:3@85"],
+        "a construction binds the constructor of the class its arguments name"
+    );
+    assert_eq!(
+        callees(&graph, "cleared"),
+        ["box.h:6@85"],
+        "a member the class does not declare binds in the bases of the class the arguments name"
+    );
+}
+
+#[test]
+fn a_cpp_operand_s_arguments_that_name_no_class_bind_the_specialization_nearest_its_file() {
+    let mut user = including(
+        "use.cpp",
+        &["bool_cell.h"],
+        vec![member_call(0, "Cell<int>", "fill", 2)],
+    );
+    user.symbols = vec![function("ints", 2)];
+    let cell = |path: &str, head: &str| {
+        file(
+            path,
+            vec![
+                specialized("Cell", head, 1, 3),
+                member("Cell", "fill", SymbolKind::Method, 2),
+            ],
+            Vec::new(),
+        )
+    };
+    let mut bool_cell = cell("bool_cell.h", "template <> struct Cell<bool>");
+    bool_cell.includes = vec![IncludeRef::new("char_cell.h".to_owned())];
+    let files = [
+        bool_cell,
+        cell("char_cell.h", "template <> struct Cell<char>"),
+        user,
+    ];
+
+    let graph = graph_of(cpp(), &files);
+
+    assert_eq!(callees(&graph, "ints"), ["bool_cell.h:2@85"]);
+}
+
 fn derived_in(scope: &str, name: &str, (line, end_line): (u32, u32), parents: &[&str]) -> Symbol {
     let mut symbol = class_in(scope, name, line, end_line);
     symbol.parents = parents.iter().map(|&parent| parent.to_owned()).collect();
