@@ -69,7 +69,8 @@ pub const PACKAGE: u8 = 75;
 /// definition holds another definition of that qualified name that takes the call's count of arguments too:
 /// `F("s")` binds `F(int)` here beside `F(string)`. A call of no arguments that such a tier bound to a definition
 /// requiring some binds instead the one of those definitions that takes none, at that tier, or the first of several
-/// here.
+/// here. A construction there reaches here each constructor of its class that takes its count of arguments, where
+/// several do.
 pub const INCLUDE: u8 = 70;
 /// A re-export chain from an included file binds the definition it renames.
 pub const RE_EXPORT: u8 = 65;

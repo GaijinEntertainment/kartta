@@ -1387,7 +1387,12 @@ impl<'g> Calls<'g> {
                     .flatten(),
                 ..Edge::new(call.caller_at(), confidence, call.line)
             };
-            for twin in self.cascade.twins(&call, (callee, confidence)) {
+            let (twins, tier) = self.cascade.twins(&call, (callee, confidence));
+            for twin in twins {
+                let edge = Edge {
+                    confidence: tier,
+                    ..edge
+                };
                 keep_stronger(&mut strongest, (twin, call.caller_at()), edge);
             }
             keep_stronger(&mut strongest, (callable, call.caller_at()), edge);
@@ -1428,8 +1433,13 @@ impl<'g> Calls<'g> {
                 declared,
                 ..Edge::new(far, confidence, call.line)
             };
-            for twin in self.cascade.twins(&call, (callee, confidence)) {
-                keep_stronger(&mut strongest, twin, edge(twin));
+            let (twins, tier) = self.cascade.twins(&call, (callee, confidence));
+            for twin in twins {
+                let edge = Edge {
+                    confidence: tier,
+                    ..edge(twin)
+                };
+                keep_stronger(&mut strongest, twin, edge);
             }
             keep_stronger(&mut strongest, callable, edge(callable));
         }
@@ -1461,7 +1471,7 @@ impl<'g> Calls<'g> {
                 continue;
             };
             callees.push(self.cascade.canonical(bound.0));
-            callees.extend(self.cascade.twins(&call, bound));
+            callees.extend(self.cascade.twins(&call, bound).0);
         }
         self.constructed(callees)
     }

@@ -933,3 +933,50 @@ fn a_call_bound_to_a_private_method_reaches_no_namesake_below_it_and_one_bound_t
         ])]
     );
 }
+
+#[test]
+fn a_construction_reaches_the_constructor_of_its_class_that_takes_its_count_of_arguments() {
+    let answers = answers(
+        &[
+            (
+                "fx/A.java",
+                "package fx;\n\npublic class A {\n    public A() {}\n    public A(int x) {}\n}\n",
+            ),
+            (
+                "fx/B.java",
+                concat!(
+                    "package fx;\n\npublic class B {\n",
+                    "    A plain() { return new A(); }\n",
+                    "    A qualified() { return new fx.A(1); }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "fx.B.plain"})),
+            ("find_callees", json!({"name": "fx.B.qualified"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="fx.B.plain" total="1">"#,
+                r#"<match lang="jvm" of="plain" qn="fx.B.plain" loc="fx/B.java:4" total="2" unexpanded="2">"#,
+                r#"<ref name="A" qn="fx.A" loc="fx/A.java:3-6" role="consumer" hops="1" at="4"/>"#,
+                r#"<ref name="A" qn="fx.A.A" loc="fx/A.java:4" role="consumer" hops="1" at="4"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="fx.B.qualified" total="1">"#,
+                r#"<match lang="jvm" of="qualified" qn="fx.B.qualified" loc="fx/B.java:5" total="2" unexpanded="2">"#,
+                r#"<ref name="A" qn="fx.A" loc="fx/A.java:3-6" role="consumer" hops="1" at="5"/>"#,
+                r#"<ref name="A" qn="fx.A.A" loc="fx/A.java:5" role="consumer" hops="1" at="5"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
