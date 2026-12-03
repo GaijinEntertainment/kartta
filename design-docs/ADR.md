@@ -310,6 +310,7 @@ lost, and what would reopen it.
 - [3.236 Read a TypeScript or JavaScript file as a module where TypeScript binds it as one](/design-docs/adr/3.236-jsts-module-files.md)
 - [3.239 Match a C# method to the parent or interface method of its signature](/design-docs/adr/3.239-csharp-signature-match.md)
 - [3.240 Keep a C# generic type apart from the types of its name with another count of type parameters](/design-docs/adr/3.240-csharp-generic-arity.md)
+- [3.242 Narrow a C# call on a generic type by the type arguments its receiver declares](/design-docs/adr/3.242-csharp-type-arguments.md)
 - [3.243 Bind a C# extension method by the type its value is written with](/design-docs/adr/3.243-csharp-extension-methods.md)
 
 ## crates/kartta-languages
