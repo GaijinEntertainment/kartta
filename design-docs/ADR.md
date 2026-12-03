@@ -202,6 +202,7 @@ lost, and what would reopen it.
 - [3.228 Bind a Rust library method's call on an untyped value only as a guess](/design-docs/adr/3.228-rust-library-method-calls.md)
 - [3.231 Bind a call below certain where several overloads of its callee take its argument count](/design-docs/adr/3.231-overload-ties.md)
 - [3.237 Reach the constructors a C#, Java or Kotlin construction runs](/design-docs/adr/3.237-construction-constructors.md)
+- [3.238 Choose the extension function a Kotlin call on a value binds by its receiver's class, a tie below certain](/design-docs/adr/3.238-extension-candidates.md)
 
 ## crates/kartta-lang
 
