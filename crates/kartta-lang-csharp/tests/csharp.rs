@@ -1024,6 +1024,7 @@ fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_r
         "    public static void Note<T>(this ILogger<T> logger, string text) { }\n",
         "    public static void Warn<T>(this Fx.Logging.ILogger<T> logger) { }\n",
         "    public static int Plain(int x) => x;\n",
+        "    public static int Names(this IEnumerable<string> names) => 0;\n",
         "}\n",
     ));
     let parents = |qualified| symbol(&raw.symbols, qualified).parents.clone();
@@ -1035,6 +1036,7 @@ fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_r
             parents("Fx.E.Note"),
             parents("Fx.E.Warn"),
             parents("Fx.E.Plain"),
+            parents("Fx.E.Names"),
         ],
         [
             vec!["int".to_owned()],
@@ -1042,6 +1044,7 @@ fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_r
             vec!["ILogger`1".to_owned()],
             vec!["Fx.Logging.ILogger`1".to_owned()],
             Vec::new(),
+            vec!["IEnumerable`1".to_owned()],
         ]
     );
 }
@@ -1103,7 +1106,7 @@ fn a_generic_type_and_each_type_written_with_type_arguments_carry_the_count_of_i
         calls,
         [
             ("Store`1", Some("base"), 2),
-            ("Put", Some("IMap`2"), 2),
+            ("Put", Some("IMap`2<Int32,?>"), 2),
             ("Box`1", None, 0),
             ("Clear", Some("Cache`1"), 1),
         ]
@@ -1116,5 +1119,72 @@ fn a_generic_type_and_each_type_written_with_type_arguments_carry_the_count_of_i
         raw.uses
             .iter()
             .any(|site| site.name == "Cache`1" && site.access == Access::Read)
+    );
+}
+
+#[test]
+fn a_receiver_declared_with_a_generic_type_keeps_the_type_arguments_it_writes() {
+    let raw = extract(
+        "namespace Fx;\n\npublic class Runner<TItem>\n{\n    private readonly IBox<Item> _items;\n\
+         public IBox<global::Fx.Item?> Shown { get; }\n\n\
+         public void Run(IBox<string> names, IBox<TItem> own, IPair<int[], Item> pair, Fx.IBox<Item>? maybe)\n\
+         {\n        IBox<List<Item>> lists = null;\n        var located = provider.GetService<IBox<bool>>();\n\
+         _items.Get();\n        Shown.Get();\n        names.Get();\n        own.Get();\n        pair.Get();\n\
+         maybe.Get();\n        lists.Get();\n        located.Get();\n        _items.Count = 1;\n    }\n}\n",
+    );
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .filter(|&(callee, _)| callee == "Get")
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Get", Some("IBox`1<Item>")),
+            ("Get", Some("IBox`1<Item>")),
+            ("Get", Some("IBox`1<String>")),
+            ("Get", Some("IBox`1")),
+            ("Get", Some("IPair`2<?,Item>")),
+            ("Get", Some("IBox`1<Item>")),
+            ("Get", Some("IBox`1<List<Item>>")),
+            ("Get", Some("IBox`1<Boolean>")),
+        ]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "Fx.Runner`1._items").value_types,
+        ["IBox`1"]
+    );
+    let count = raw.uses.iter().find(|site| site.name == "Count");
+    assert_eq!(
+        count.map(|site| format!("{:?}", site.receiver)),
+        Some("Path(\"IBox`1\")".to_owned())
+    );
+}
+
+#[test]
+fn a_receiver_s_type_argument_written_through_a_using_alias_is_the_type_it_stands_for() {
+    let raw = extract(
+        "using Pick = Fx.Models.Item;\nusing Picks = System.Collections.Generic.List<Fx.Models.Item>;\n\
+         using Names = IBox<string>;\nusing Items = Fx.Models.IBox<Fx.Models.Item>;\n\n\
+         namespace Fx;\n\npublic class Runner\n{\n\
+         public void Run(IBox<Pick> one, IBox<Picks> many, Names names, Items items)\n    {\n\
+         one.Get();\n        many.Get();\n        names.Get();\n        items.Get();\n    }\n}\n",
+    );
+    let receivers: Vec<Option<&str>> = raw
+        .calls
+        .iter()
+        .map(|call| call.receiver.as_deref())
+        .collect();
+
+    assert_eq!(
+        receivers,
+        [
+            Some("IBox`1<Item>"),
+            Some("IBox`1<List<Item>>"),
+            Some("IBox`1<String>"),
+            Some("IBox`1<Item>")
+        ]
     );
 }

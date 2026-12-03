@@ -75,7 +75,7 @@ fn skip_type_arguments<'t>(tokens: &mut impl Iterator<Item = &'t str>) {
 /// The names and the punctuation of a type as a signature reads it: without spaces, the nullable `?`, and the
 /// namespace or the alias that qualifies a name, `System.` or `global::`, and a predefined type's keyword read as the
 /// `System` type it stands for.
-fn tokens(text: &str) -> std::iter::Peekable<impl Iterator<Item = &str>> {
+pub(crate) fn tokens(text: &str) -> std::iter::Peekable<impl Iterator<Item = &str>> {
     let mut rest = text;
     std::iter::from_fn(move || {
         loop {
@@ -129,7 +129,7 @@ fn system_type(name: &str) -> &str {
     }
 }
 
-fn is_type_parameter(name: &str) -> bool {
+pub(crate) fn is_type_parameter(name: &str) -> bool {
     let mut rest = name.chars().skip(1);
     name.starts_with('T')
         && match (rest.next(), rest.next()) {
@@ -248,7 +248,7 @@ fn closer(text: &str) -> Option<usize> {
 }
 
 /// The parts of `list` its top-level commas part.
-fn top_level(list: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn top_level(list: &str) -> impl Iterator<Item = &str> {
     let mut depth = 0_usize;
     list.split(move |c: char| {
         match c {

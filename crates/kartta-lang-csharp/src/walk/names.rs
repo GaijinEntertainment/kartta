@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::fmt::Write;
 
 use kartta_lang::{Access, RawExtraction, Receiver, SymbolId, SymbolKind};
 
 use super::last_name;
+use crate::overrides::{tokens, top_level};
 
 /// What the expression a call or a member access is written on spells of its type, before the walk has seen the
 /// whole file.
@@ -42,6 +44,11 @@ impl Names {
         self.aliases.insert(alias.to_owned(), target.to_owned());
     }
 
+    /// The type or namespace the using alias `alias` stands for, as written.
+    pub(crate) fn aliased(&self, alias: &str) -> Option<&str> {
+        self.aliases.get(alias).map(String::as_str)
+    }
+
     pub(crate) fn declare_field(&mut self, owner: &str, name: &str, written: &str) {
         self.fields
             .entry(owner.to_owned())
@@ -66,13 +73,25 @@ impl Names {
         }
     }
 
-    /// The class a receiver names for the type `written`: its last name, the owner name of its members, that of the
-    /// type an alias stands for where `written` is the alias alone.
+    /// The class a receiver names for the type `written`: its last name, the owner name of its members, followed by the
+    /// type arguments `written` ends in; where `written` is an alias, the type the alias stands for, with the count of
+    /// its type arguments after a backtick as ADR 3.240 names a generic type, its arguments each read as [`tokens`]
+    /// reads a type.
     fn receiver(&self, written: &str) -> String {
-        self.aliases
-            .get(written)
-            .map_or_else(|| last_name(written), |target| last_name(target))
-            .to_owned()
+        let (written, arguments) = written.split_at(written.find('<').unwrap_or(written.len()));
+        let Some(target) = self.aliases.get(written) else {
+            return last_name(written).to_owned() + arguments;
+        };
+        let (class, arguments) = target.split_at(target.find('<').unwrap_or(target.len()));
+        let mut receiver = last_name(class).to_owned();
+        if let Some(inner) = arguments
+            .strip_prefix('<')
+            .and_then(|rest| rest.strip_suffix('>'))
+        {
+            let _ = write!(receiver, "`{}", top_level(inner).count());
+        }
+        receiver.extend(tokens(arguments));
+        receiver
     }
 }
 
@@ -139,13 +158,14 @@ pub(crate) fn finish(
             continue;
         };
         if let Some(written) = names.declared_field(owner, name) {
-            symbol.value_types = vec![names.receiver(written)];
+            symbol.value_types = vec![without_arguments(names.receiver(written))];
         }
     }
     for (at, is_use, owners, spelled) in pending {
         let receiver = Declared { raw: &raw, names }.receiver(is_use, &owners, spelled);
         if is_use {
-            raw.uses[at].receiver = Receiver::Path(receiver.unwrap_or_default());
+            raw.uses[at].receiver =
+                Receiver::Path(receiver.map(without_arguments).unwrap_or_default());
         } else {
             raw.calls[at].receiver = Some(receiver.unwrap_or_default());
         }
@@ -177,6 +197,12 @@ pub(crate) fn finish(
             )
     });
     raw
+}
+
+/// The class `receiver` names, without the type arguments it ends in.
+fn without_arguments(mut receiver: String) -> String {
+    receiver.truncate(receiver.find('<').unwrap_or(receiver.len()));
+    receiver
 }
 
 /// Whether a type around the symbol `qualified` declares a field or a property `name`.
