@@ -19,6 +19,17 @@ enum Tie {
     Apart,
 }
 
+impl Tie {
+    /// What a file of the same nearness offers beside the first once it offers one more, in the first's own file where
+    /// `same_file` holds.
+    const fn with(self, same_file: bool) -> Self {
+        match self {
+            Self::Alone | Self::Overloads if same_file => Self::Overloads,
+            _ => Self::Apart,
+        }
+    }
+}
+
 /// The type a member call's receiver is a value of, as far as the call shows it.
 #[derive(Clone, Copy)]
 enum Receiving<'g> {
@@ -42,7 +53,9 @@ impl Cascade<'_> {
     /// file sees or the graph holds, and where no extension of that class answers, binds as a value of no named type.
     /// Under [`MemberCalls::MembersOrTypedExtensions`] a method whose first parent names the type it extends is one of
     /// them too, a receiver names its value's type as the file writes it, and a value whose type the extraction cannot
-    /// name, or one no extension of its type answers, binds none.
+    /// name, or one no extension of its type answers, binds none. Where [`kartta_lang::Conventions::library_types`]
+    /// lists the value's type, an extension of a type it converts to answers too, the fewest conversions away first,
+    /// unless a method of the type takes as many arguments as the call passes.
     /// A call in a file whose path [`ExtensionCallers`] refuses binds none.
     pub(crate) fn extension(&self, call: &Call) -> Option<Bound> {
         let (typed, calls_extensions) = match self.conventions.member_calls {
@@ -81,7 +94,7 @@ impl Cascade<'_> {
         methods: bool,
     ) -> Option<Bound> {
         let test = self.graph.flags(call.caller_at()).is_test();
-        let seen = self.named(call.callee).iter().filter_map(|&at| {
+        let candidates = self.named(call.callee).iter().filter_map(|&at| {
             let symbol = self.graph.sym(at);
             let extended = self
                 .graph
@@ -89,32 +102,41 @@ impl Cascade<'_> {
                 .parents_of(at.index)
                 .first()?
                 .written;
-            (((symbol.kind == SymbolKind::Function && symbol.owner.is_none())
+            ((symbol.kind == SymbolKind::Function && symbol.owner.is_none())
                 || (methods && symbol.kind == SymbolKind::Method))
-                && (test || !symbol.flags.is_test())
-                && takes_the_arguments(call, symbol)
-                && receiving.is_none_or(|receiving| self.conforms(receiving, extended)))
-            .then(|| self.extension_seen_from(call.file, at))
-            .flatten()
-            .map(|tier| (tier, at))
-        });
-        let mut nearest: Option<(u8, SymbolAt, Tie)> = None;
-        for (tier, at) in seen {
-            nearest = match nearest {
-                Some((best, first, Tie::Alone | Tie::Overloads)) if tier == best => Some((
-                    best,
-                    first,
-                    if at.file == first.file {
-                        Tie::Overloads
-                    } else {
-                        Tie::Apart
-                    },
-                )),
-                Some(nearer) if tier <= nearer.0 => Some(nearer),
-                _ => Some((tier, at, Tie::Alone)),
+                .then_some(())?;
+            ((test || !symbol.flags.is_test()) && takes_the_arguments(call, symbol))
+                .then_some(())?;
+            let distance = match receiving {
+                Some(receiving) => self.conforms(receiving, extended, at.file)?,
+                None => 0,
             };
+            Some((at, distance))
+        });
+        let mut taken = None;
+        let seen = candidates.filter_map(|(at, distance)| {
+            let shadowed = distance > 0
+                && *taken.get_or_insert_with(|| {
+                    receiving.is_some_and(|receiving| self.library_takes(call, receiving))
+                });
+            (!shadowed).then_some(())?;
+            Some((self.extension_seen_from(call.file, at)?, distance, at))
+        });
+        let mut nearest: Option<(u8, u8, SymbolAt, Tie)> = None;
+        for (tier, distance, at) in seen {
+            nearest = Some(match nearest {
+                Some((best, near, first, tie)) if (tier, distance) == (best, near) => {
+                    (best, near, first, tie.with(at.file == first.file))
+                }
+                Some(kept @ (best, near, ..))
+                    if tier < best || (tier == best && distance > near) =>
+                {
+                    kept
+                }
+                _ => (tier, distance, at, Tie::Alone),
+            });
         }
-        let (tier, at, tie) = nearest?;
+        let (tier, _, at, tie) = nearest?;
         let tier = receiving.map_or(confidence::FIRST_PARTY, |_| tier);
         match tie {
             Tie::Alone => Some((at, tier)),
@@ -177,31 +199,125 @@ impl Cascade<'_> {
 
     // constraint: a library's generic type may derive from the type of its name with no type parameters, as
     // `Task<TResult>` derives from `Task`, and the graph holds no library type's bases
-    /// Whether a value of `receiving` is of the type `extended` names from the root: of that class, or of a class that
-    /// derives from it. A class the graph holds under that name is told apart from its namesakes; any other type, and a
-    /// receiver of a type the graph does not hold, compare by the last name, and a receiver's generic type the graph
-    /// does not hold also by that name without its count of type parameters, `` Task`1 `` as `Task`.
-    fn conforms(&self, receiving: Receiving<'_>, extended: Str) -> bool {
+    // constraint: of the extension methods one scope offers, a call binds the one whose `this` parameter's type the
+    // value converts to best, its own type ahead of a type it converts to and that type ahead of the types above it, C#
+    // standard `expressions.md` 12.6.4.5 and 12.6.4.7
+    // constraint: a type of its name that the extension's namespace declares or imports hides a library type, C#
+    // standard `basic-concepts.md` 7.7.1
+    /// How far a value of `receiving` is from the type `extended` names from the root, `None` where it is not of it: 0
+    /// for that class, a class that derives from it, or a type the graph does not hold of its last name, a generic one
+    /// also by that name without its count of type parameters, `` Task`1 `` as `Task`; the count of conversions
+    /// that take a library type there, as [`kartta_lang::Conventions::library_types`] lists them; and the most for the
+    /// top type, which every value converts to. The conversions and the top type count only where `file`, which writes
+    /// the extension, sees no type of the last name, and a class the graph holds under that name is told apart from its
+    /// namesakes.
+    fn conforms(&self, receiving: Receiving<'_>, extended: Str, file: u32) -> Option<u8> {
+        let strings = &self.graph.strings;
+        let written = strings.resolve(extended);
+        let last = written.rsplit('.').next().unwrap_or(written);
+        let listed = || !self.sees_type(file, last);
+        if (self.conventions.library_types).is_some_and(|library| library.top == last) && listed() {
+            return Some(u8::MAX);
+        }
         if let Receiving::Class(class) = receiving {
             let mut held = (self.qualified_as(extended))
                 .filter(|&at| derives(self.graph.sym(at).kind))
                 .peekable();
             if held.peek().is_some() {
-                return held.any(|ty| ty == class) || self.has_located_ancestor(class, extended);
+                return (held.any(|ty| ty == class) || self.has_located_ancestor(class, extended))
+                    .then_some(0);
             }
         }
-        let strings = &self.graph.strings;
-        let extended = strings.resolve(extended);
-        let extended = extended.rsplit('.').next().unwrap_or(extended);
+        let extended = last;
         match receiving {
-            Receiving::Named(name) => name == extended || name.split('`').next() == Some(extended),
-            Receiving::Class(class) => {
-                strings.resolve(self.graph.sym(class).name) == extended
-                    || strings
-                        .get(extended)
-                        .is_some_and(|extended| self.has_ancestor(class, extended))
+            Receiving::Named(name) => (name == extended
+                || name.split('`').next() == Some(extended))
+            .then_some(0)
+            .or_else(|| {
+                listed()
+                    .then(|| self.library_converts(name, extended))
+                    .flatten()
+            }),
+            Receiving::Class(class) => (strings.resolve(self.graph.sym(class).name) == extended
+                || strings
+                    .get(extended)
+                    .is_some_and(|extended| self.has_ancestor(class, extended)))
+            .then_some(0),
+        }
+    }
+
+    /// Whether `file` sees a type of the name `name` the graph holds, in itself, its package or a file it includes.
+    fn sees_type(&self, file: u32, name: &str) -> bool {
+        (self.graph.strings.get(name)).is_some_and(|name| {
+            (self.named(name).iter()).any(|&at| {
+                derives(self.graph.sym(at).kind) && self.extension_seen_from(file, at).is_some()
+            })
+        })
+    }
+
+    // constraint: a call binds an extension method only where no method the value's type declares or inherits, those of
+    // `object` among them, takes it, C# standard `expressions.md` 12.5.1 and 12.8.10.2; the table lists one version of
+    // the library, and an extension of the value's own type that repeats a method of it stands in for that method on a
+    // target whose library lacks it, so the methods answer ahead of an extension found through a conversion alone; C#
+    // applies a static method only to a call through its type and an extension only to one on a value, `expressions.md`
+    // 12.6.4.2, and a call does not record which of them its receiver names, so a static method answers as well
+    /// Whether a method of the called name that the library type the receiver is a value of or names declares or
+    /// inherits, or the top type declares, takes as many arguments as `call` passes, as
+    /// [`kartta_lang::Conventions::library_types`] lists them.
+    fn library_takes(&self, call: &Call, receiving: Receiving<'_>) -> bool {
+        let Some(library) = self.conventions.library_types else {
+            return false;
+        };
+        let name = self.graph.strings.resolve(call.callee);
+        let passed = call.arguments.saturating_sub(1);
+        let mut pending = vec![library.top];
+        if let Receiving::Named(named) = receiving {
+            pending.push(named);
+        }
+        let mut seen = Vec::new();
+        while let Some(held) = pending.pop() {
+            let Some(ty) = library.get(held).filter(|_| !seen.contains(&held)) else {
+                continue;
+            };
+            seen.push(held);
+            let first = ty.methods.partition_point(|&(method, ..)| method < name);
+            if ty.methods[first..]
+                .iter()
+                .take_while(|&&(method, ..)| method == name)
+                .any(|&(_, fewest, most)| (fewest..=most).contains(&passed))
+            {
+                return true;
+            }
+            pending.extend_from_slice(ty.inherits);
+        }
+        false
+    }
+
+    /// How many conversions take a value of the library type `name` to the type of the last name `extended`, through
+    /// the types it inherits and converts to, as [`kartta_lang::Conventions::library_types`] lists them; `None` where
+    /// none do.
+    fn library_converts(&self, name: &str, extended: &str) -> Option<u8> {
+        let library = self.conventions.library_types?;
+        let mut layer = vec![name];
+        let mut seen = vec![name];
+        for distance in 1..=u8::MAX {
+            let above: Vec<&str> = (layer.iter())
+                .filter_map(|&held| library.get(held))
+                .flat_map(|ty| ty.inherits.iter().chain(ty.converts_to).copied())
+                .collect();
+            if above.contains(&extended) {
+                return Some(distance);
+            }
+            layer = above
+                .into_iter()
+                .filter(|&ty| !seen.contains(&ty))
+                .collect();
+            seen.extend_from_slice(&layer);
+            if layer.is_empty() {
+                return None;
             }
         }
+        None
     }
 
     /// How near `file` sees the function at `at`: in itself, in another file of its package, or in a file it includes.

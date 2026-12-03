@@ -280,6 +280,11 @@ pub struct Conventions {
     /// where a type implements an interface without naming it: the library may call such a method on a value of the
     /// type, so a dead-code query counts a type's method of one as dispatched. Empty where a language names none.
     pub library_interface_methods: &'static [&'static str],
+    /// The types of the standard library that the repository's code holds values of, which no file of the repository
+    /// declares: a call on a value of one, or through one, that the type's own method takes binds no extension method,
+    /// and one it takes none of binds an extension method of a type the value converts to. `None` where a language
+    /// names none.
+    pub library_types: Option<LibraryTypes>,
     /// The character that ends the name of the method an attribute write calls, Ruby's `=` in `f=`, where the language
     /// names one so. A call of such a method on a value whose type the graph does not follow, `x.f = 1`, binds only as
     /// a guess, because many types declare a writer of one name. `None` where a language names none.
@@ -379,6 +384,7 @@ impl Conventions {
         runtime_methods: &[],
         library_methods: &[],
         library_interface_methods: &[],
+        library_types: None,
         setter_suffix: None,
         included_runtime_members: IncludedRuntimeMembers::Any,
         untyped_owners: UntypedOwners::Types,
@@ -741,6 +747,74 @@ pub enum DeclaredTypes {
 /// ask [`IsBelow`] how two types the arguments name relate.
 #[derive(Debug, Clone, Copy)]
 pub struct TypeArguments(pub fn(&str, &str, &str, &IsBelow<'_>) -> bool);
+
+/// The types of a language's standard library that the graph holds no declaration of, as
+/// [`Conventions::library_types`] names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct LibraryTypes {
+    /// The type every value converts to and every type inherits the methods of, C#'s `Object`; its methods count where
+    /// [`Self::types`] lists it.
+    pub top: &'static str,
+    /// Each type, in ascending order of [`LibraryType::name`].
+    pub types: &'static [LibraryType],
+}
+
+/// A type of a language's standard library: the types it inherits the methods of, the other types a value of it
+/// converts to, and its methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct LibraryType {
+    /// The name a receiver names the type by: its last name, with its count of type parameters after a backtick where
+    /// it declares some, `` List`1 ``.
+    pub name: &'static str,
+    /// The types whose methods it inherits: a class's base class, an interface's base interfaces, by their names.
+    pub inherits: &'static [&'static str],
+    /// The other types a value of it converts to by a conversion an extension method's receiver takes: the interfaces a
+    /// class or a struct implements, and the conversions the language gives the type.
+    pub converts_to: &'static [&'static str],
+    /// The methods it declares, static ones included, in ascending order of name: each overload's name and the fewest
+    /// and the most arguments it takes, not counting the value it is called on, `u8::MAX` for any number, one entry
+    /// for overloads of the same counts.
+    pub methods: &'static [(&'static str, u8, u8)],
+}
+
+impl LibraryTypes {
+    /// The library of the top type `top` and the types `types`, in ascending order of their names.
+    #[must_use]
+    pub const fn new(top: &'static str, types: &'static [LibraryType]) -> Self {
+        Self { top, types }
+    }
+
+    /// The type named `name`.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&'static LibraryType> {
+        let types = self.types;
+        types
+            .binary_search_by(|ty| ty.name.cmp(name))
+            .ok()
+            .map(|at| &types[at])
+    }
+}
+
+impl LibraryType {
+    /// The type `name`, which inherits the methods of `inherits`, converts to `converts_to` and declares `methods`,
+    /// each as its field writes it.
+    #[must_use]
+    pub const fn new(
+        name: &'static str,
+        inherits: &'static [&'static str],
+        converts_to: &'static [&'static str],
+        methods: &'static [(&'static str, u8, u8)],
+    ) -> Self {
+        Self {
+            name,
+            inherits,
+            converts_to,
+            methods,
+        }
+    }
+}
 
 /// Says whether the type one name names is the type another names or a type below it.
 ///

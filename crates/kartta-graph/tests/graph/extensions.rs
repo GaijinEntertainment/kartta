@@ -2,8 +2,8 @@
 
 use kartta_graph::{Graph, Limits};
 use kartta_lang::{
-    BareReceivers, CallRef, CallsOnValues, Conventions, ExtensionCallers, Extraction, MemberCalls,
-    ParentSpelling, Symbol, SymbolFlags, SymbolId, SymbolKind, Twins,
+    BareReceivers, CallRef, CallsOnValues, Conventions, ExtensionCallers, Extraction, LibraryType,
+    LibraryTypes, MemberCalls, ParentSpelling, Symbol, SymbolFlags, SymbolId, SymbolKind, Twins,
 };
 
 use crate::go_code::{callees_of, file, function};
@@ -387,4 +387,138 @@ fn a_call_on_a_named_type_that_one_file_s_extension_overloads_take_binds_the_fir
         .collect();
 
     assert_eq!(bound, [(10, 70)]);
+}
+
+/// A library whose `Box` converts to `IBox`, which inherits `ISeq`, whose `Jar` inherits `Box`, and whose `Box` and
+/// `Cup` declare a `Run` taking one argument.
+const LIBRARY: LibraryTypes = LibraryTypes::new(
+    "Obj",
+    &[
+        LibraryType::new("Box", &["Obj"], &["IBox"], &[("Run", 1, 1)]),
+        LibraryType::new("Cup", &["Obj"], &[], &[("Run", 1, 1)]),
+        LibraryType::new("IBox", &["ISeq"], &[], &[]),
+        LibraryType::new("ISeq", &[], &[], &[]),
+        LibraryType::new("Jar", &["Box"], &[], &[]),
+        LibraryType::new("Obj", &[], &[], &[]),
+    ],
+);
+
+#[test]
+fn a_library_type_s_value_binds_its_own_type_s_extension_else_the_nearest_one_no_method_answers() {
+    let mut conventions = typed_conventions(MemberCalls::MembersOrTypedExtensions(
+        ExtensionCallers(every_file),
+    ));
+    conventions.library_types = Some(LIBRARY);
+    let extensions = file(
+        "seq.x",
+        "p",
+        vec![
+            class("p.Seq", [1, 9], &[]),
+            extension_method("p.Seq", Some("ISeq"), 2, 0),
+            extension_method("p.Seq", Some("IBox"), 3, 0),
+            extension_method("p.Seq", Some("IBox"), 4, 1),
+            extension_method("p.Seq", Some("Obj"), 5, 0),
+            extension_method("p.Seq", Some("Cup"), 6, 1),
+        ],
+        Vec::new(),
+    );
+    let callers = [
+        "onBox",
+        "onBoxWithArgument",
+        "onStamp",
+        "onCup",
+        "onJar",
+        "onJarBare",
+    ];
+    let use_file = file(
+        "use.x",
+        "p",
+        callers
+            .iter()
+            .zip(1..)
+            .map(|(&name, line)| function("p", name, line))
+            .collect(),
+        vec![
+            from(0, Some("Box"), 1),
+            from(1, Some("Box"), 2),
+            from(2, Some("Stamp"), 1),
+            from(3, Some("Cup"), 2),
+            from(4, Some("Jar"), 2),
+            from(5, Some("Jar"), 1),
+        ],
+    );
+    let graph = graph_of(conventions, &[extensions, use_file]);
+    let lines = |caller| {
+        let walk = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is held");
+        walk.reached
+            .iter()
+            .map(|reached| reached.symbol.line)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        [
+            lines("p.onBox"),
+            lines("p.onBoxWithArgument"),
+            lines("p.onStamp"),
+            lines("p.onCup"),
+            lines("p.onJar"),
+            lines("p.onJarBare")
+        ],
+        [vec![3], Vec::new(), vec![5], vec![6], Vec::new(), vec![3]]
+    );
+}
+
+#[test]
+fn a_type_the_extension_s_file_sees_under_a_library_type_s_name_takes_no_value_through_the_library()
+{
+    let mut conventions = typed_conventions(MemberCalls::MembersOrTypedExtensions(
+        ExtensionCallers(every_file),
+    ));
+    conventions.library_types = Some(LIBRARY);
+    let extensions = file(
+        "seq.x",
+        "p",
+        vec![
+            class("p.Obj", [1, 1], &[]),
+            class("p.Pail", [3, 3], &[]),
+            class("p.Seq", [4, 9], &[]),
+            extension_method("p.Seq", Some("Obj"), 5, 0),
+            extension_method("p.Seq", Some("ISeq"), 6, 0),
+        ],
+        Vec::new(),
+    );
+    let elsewhere = file("q.x", "q", vec![class("q.ISeq", [1, 1], &[])], Vec::new());
+    let callers = ["onObj", "onPail", "onBox"];
+    let use_file = file(
+        "use.x",
+        "p",
+        callers
+            .iter()
+            .zip(1..)
+            .map(|(&name, line)| function("p", name, line))
+            .collect(),
+        vec![
+            from(0, Some("Obj"), 1),
+            from(1, Some("Pail"), 1),
+            from(2, Some("Box"), 1),
+        ],
+    );
+    let graph = graph_of(conventions, &[extensions, elsewhere, use_file]);
+    let lines = |caller| {
+        let walk = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is held");
+        walk.reached
+            .iter()
+            .map(|reached| reached.symbol.line)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        [lines("p.onObj"), lines("p.onPail"), lines("p.onBox")],
+        [vec![5], Vec::new(), vec![6]]
+    );
 }
