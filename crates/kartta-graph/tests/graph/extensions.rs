@@ -1,9 +1,9 @@
 //! A member call that no member answers, bound to an extension function of its receiver's type that its file sees.
 
-use kartta_graph::Graph;
+use kartta_graph::{Graph, Limits};
 use kartta_lang::{
-    CallRef, Conventions, ExtensionCallers, Extraction, MemberCalls, ParentSpelling, Symbol,
-    SymbolFlags, SymbolId, SymbolKind,
+    BareReceivers, CallRef, CallsOnValues, Conventions, ExtensionCallers, Extraction, MemberCalls,
+    ParentSpelling, Symbol, SymbolFlags, SymbolId, SymbolKind, Twins,
 };
 
 use crate::go_code::{callees_of, file, function};
@@ -219,4 +219,172 @@ fn a_member_call_binds_no_extension_where_member_calls_take_members_alone() {
 
     assert_eq!(callees_of(&graph, "q.run"), Vec::<(String, u8)>::new());
     assert_eq!(callees_of(&graph, "p.near"), Vec::<(String, u8)>::new());
+}
+
+/// Conventions as C#'s: a receiver names its value's class by its last name, as a parent is written.
+fn typed_conventions(member_calls: MemberCalls) -> Conventions {
+    let mut conventions = Conventions::default();
+    conventions.member_calls = member_calls;
+    conventions.own_type_receivers = Some(&["this"]);
+    conventions.base_receivers = &["base"];
+    conventions.bare_receivers = BareReceivers::Classes(&["base", "this"]);
+    conventions.calls_on_values = CallsOnValues::NoNearestGuess;
+    conventions.twins = Twins::Overloads;
+    conventions
+}
+
+const fn every_file(_path: &str) -> bool {
+    true
+}
+
+fn extension_method(class: &str, extended: Option<&str>, line: u32, arguments: u8) -> Symbol {
+    let mut symbol = method(class, "Run", line);
+    symbol.exported = true;
+    symbol.parents = extended.map(str::to_owned).into_iter().collect();
+    (symbol.fewest_arguments, symbol.most_arguments) = (arguments, arguments);
+    symbol
+}
+
+fn from(caller: u32, receiver: Option<&str>, arguments: u8) -> CallRef {
+    let mut call = CallRef::new(
+        SymbolId(caller),
+        "Run".to_owned(),
+        receiver.map(str::to_owned),
+        10 + caller,
+    );
+    call.arguments = arguments;
+    call
+}
+
+/// A static class of extension methods named `Run`, the one of `string` taking one argument beside its value, and
+/// a caller per shape of call in the class's package.
+fn typed_files() -> Vec<Extraction> {
+    let mut sync = file(
+        "sync.x",
+        "p",
+        vec![
+            class("p.Sync", [1, 9], &[]),
+            extension_method("p.Sync", Some("string"), 2, 1),
+            extension_method("p.Sync", Some("Task"), 3, 0),
+            extension_method("p.Sync", None, 4, 1),
+            method("p.Sync", "Bare", 5),
+            class("p.JobA", [10, 10], &[]),
+            extension_method("p.JobA", Some("Job"), 10, 0),
+            class("p.JobB", [11, 11], &[]),
+            extension_method("p.JobB", Some("Job"), 11, 0),
+        ],
+        vec![{
+            let mut bare = CallRef::new(SymbolId(4), "Run".to_owned(), None, 5);
+            bare.arguments = 2;
+            bare
+        }],
+    );
+    sync.symbols[0].exported = true;
+    let callers = ["onTask", "onInt", "untyped", "throughClass", "onJob"];
+    let use_file = file(
+        "use.x",
+        "p",
+        callers
+            .iter()
+            .zip(1..)
+            .map(|(&name, line)| function("p", name, line))
+            .collect(),
+        vec![
+            from(0, Some("Task"), 1),
+            from(1, Some("int"), 1),
+            from(2, Some(""), 1),
+            from(3, Some("Sync"), 3),
+            from(4, Some("Job"), 1),
+        ],
+    );
+    let mut far = file(
+        "far.x",
+        "q",
+        vec![function("q", "tied", 1), function("q", "none", 2)],
+        vec![from(0, Some("Sync"), 2), from(1, Some("Sync"), 0)],
+    );
+    far.includes = vec![kartta_lang::IncludeRef::new("sync.x".to_owned())];
+    let namesake = file(
+        "other.x",
+        "r",
+        vec![class("r.Other", [1, 3], &[]), method("r.Other", "Run", 2)],
+        Vec::new(),
+    );
+    vec![sync, use_file, far, namesake]
+}
+
+#[test]
+fn a_call_on_a_named_type_binds_the_extension_method_whose_parent_spells_it_and_an_untyped_value_none()
+ {
+    let graph = graph_of(
+        typed_conventions(MemberCalls::MembersOrTypedExtensions(ExtensionCallers(
+            every_file,
+        ))),
+        &typed_files(),
+    );
+
+    assert_eq!(
+        [
+            callees_of(&graph, "p.onTask"),
+            callees_of(&graph, "p.onInt"),
+            callees_of(&graph, "p.untyped"),
+        ],
+        [
+            vec![("sync.x:p.Sync.Run".to_owned(), 75)],
+            Vec::new(),
+            Vec::new()
+        ]
+    );
+}
+
+#[test]
+fn a_call_through_the_class_or_bare_passes_the_extended_value_and_binds_a_plain_overload_ahead_of_an_extension()
+ {
+    let graph = graph_of(
+        typed_conventions(MemberCalls::MembersOrTypedExtensions(ExtensionCallers(
+            every_file,
+        ))),
+        &typed_files(),
+    );
+
+    let lines = |caller| {
+        let walk = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is held");
+        walk.reached
+            .iter()
+            .map(|reached| (reached.symbol.line, reached.confidence))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        [
+            lines("p.throughClass"),
+            lines("p.Sync.Bare"),
+            lines("q.tied"),
+            lines("q.none")
+        ],
+        [vec![(2, 85)], vec![(2, 80)], vec![(4, 70)], vec![(4, 85)]]
+    );
+}
+
+#[test]
+fn a_call_on_a_named_type_that_one_file_s_extension_overloads_take_binds_the_first_below_certain() {
+    let graph = graph_of(
+        typed_conventions(MemberCalls::MembersOrTypedExtensions(ExtensionCallers(
+            every_file,
+        ))),
+        &typed_files(),
+    );
+
+    let walk = graph
+        .callees("p.onJob", Limits::new(1))
+        .expect("the caller is held");
+    let bound: Vec<(u32, u8)> = walk
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.line, reached.confidence))
+        .collect();
+
+    assert_eq!(bound, [(10, 70)]);
 }

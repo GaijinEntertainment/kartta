@@ -912,7 +912,9 @@ impl Cascade<'_> {
     fn takes_a_member_alone(&self, call: &Call) -> bool {
         match self.conventions.member_calls {
             MemberCalls::NearbyFreeFunctionsUnlessTyped => self.receiver_names_a_type(call),
-            MemberCalls::Members | MemberCalls::MembersOrExtensions(_) => true,
+            MemberCalls::Members
+            | MemberCalls::MembersOrExtensions(_)
+            | MemberCalls::MembersOrTypedExtensions(_) => true,
             MemberCalls::ModulePaths => !self.receiver_names_a_module(call),
             _ => false,
         }
