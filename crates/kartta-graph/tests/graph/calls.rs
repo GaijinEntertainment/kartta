@@ -1805,6 +1805,71 @@ fn a_cpp_operand_s_arguments_that_name_no_class_bind_the_specialization_nearest_
     assert_eq!(callees(&graph, "ints"), ["bool_cell.h:2@85"]);
 }
 
+#[test]
+fn a_cpp_operand_s_argument_spelled_with_the_scope_a_specialization_s_head_leaves_out_picks_it() {
+    let mut user = including(
+        "use.cpp",
+        &["near.h"],
+        vec![
+            member_call(0, "Box<ns::Item>", "fill", 2),
+            member_call(1, "Box<::ns::Item>", "fill", 3),
+            member_call(2, "Box<Item>", "fill", 4),
+            member_call(3, "Box<other::Item>", "fill", 5),
+        ],
+    );
+    user.symbols = vec![
+        namespaced("ns", "scoped", 2),
+        namespaced("ns", "rooted", 3),
+        namespaced("ns", "bare", 4),
+        namespaced("ns", "elsewhere", 5),
+    ];
+    let head = |head: &str, line| {
+        let mut symbol = class_in("ns", "Box", line, line + 2);
+        symbol.signature = Some(head.to_owned());
+        symbol
+    };
+    let mut near = file(
+        "near.h",
+        vec![
+            head("template <> struct Box<Id>", 1),
+            member("Box", "fill", SymbolKind::Method, 2),
+        ],
+        Vec::new(),
+    );
+    near.includes = vec![IncludeRef::new("box.h".to_owned())];
+    let files = [
+        file(
+            "box.h",
+            vec![
+                class_in("ns", "Box", 1, 3),
+                member("Box", "fill", SymbolKind::Method, 2),
+                head("template <typename T> struct Box<T *>", 4),
+                member("Box", "fill", SymbolKind::Method, 5),
+                head("template <> struct Box<Item>", 7),
+                member("Box", "fill", SymbolKind::Method, 8),
+            ],
+            Vec::new(),
+        ),
+        near,
+        user,
+    ];
+
+    let graph = graph_of(cpp(), &files);
+
+    assert_eq!(
+        callees(&graph, "scoped"),
+        ["box.h:8@85"],
+        "`ns::Item` is the `Item` the head looks up from `ns`"
+    );
+    assert_eq!(callees(&graph, "rooted"), ["box.h:8@85"]);
+    assert_eq!(callees(&graph, "bare"), ["box.h:8@85"]);
+    assert_eq!(
+        callees(&graph, "elsewhere"),
+        ["near.h:2@85"],
+        "a scope the head's own does not start with names another class, and the nearest namesake binds"
+    );
+}
+
 fn derived_in(scope: &str, name: &str, (line, end_line): (u32, u32), parents: &[&str]) -> Symbol {
     let mut symbol = class_in(scope, name, line, end_line);
     symbol.parents = parents.iter().map(|&parent| parent.to_owned()).collect();
