@@ -980,3 +980,49 @@ fn a_construction_reaches_the_constructor_of_its_class_that_takes_its_count_of_a
         ]
     );
 }
+
+#[test]
+fn a_read_of_a_field_a_receiver_s_class_inherits_from_a_base_in_another_file_of_its_package_binds_the_base_s()
+ {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/Base.java",
+                "package fx;\n\npublic class Base {\n    public int count;\n}\n",
+            ),
+            (
+                "src/main/java/fx/Sub.java",
+                "package fx;\n\npublic class Sub extends Base {\n}\n",
+            ),
+            (
+                "src/main/java/fx/User.java",
+                concat!(
+                    "package fx;\n",
+                    "\n",
+                    "public class User {\n",
+                    "    int check(Sub sub) {\n",
+                    "        return sub.count;\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[("find_references", json!({"name": "fx.Base.count"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<references of="fx.Base.count" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="count" qn="fx.Base.count" loc="src/main/java/fx/Base.java:4" kind="field" "#,
+                r#"total="1" files="1" reads="1">"#,
+            ),
+            r#"<file path="src/main/java/fx/User.java" total="1">"#,
+            r#"<ref name="check" qn="fx.User.check" lines="4-6" role="consumer" site="read" at="5"/>"#,
+            "</file>",
+            "</match>",
+            "</references>",
+        ])]
+    );
+}

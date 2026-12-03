@@ -1645,3 +1645,79 @@ fn a_registration_the_container_constructs_from_reaches_every_constructor_of_its
         ]
     );
 }
+
+#[test]
+fn a_read_of_a_member_a_receiver_s_class_inherits_from_a_base_in_another_file_of_its_namespace_binds_the_base_s()
+ {
+    let answers = answers(
+        &[
+            (
+                "Fx/Base3.cs",
+                concat!(
+                    "namespace Fx;\n",
+                    "\n",
+                    "public class Base3\n",
+                    "{\n",
+                    "    public int Count;\n",
+                    "    public bool Flag { get; set; }\n",
+                    "    public void Run() { }\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "Fx/Sub3.cs",
+                "namespace Fx;\n\npublic class Sub3 : Base3\n{\n}\n",
+            ),
+            (
+                "Fx/User3.cs",
+                concat!(
+                    "namespace Fx;\n",
+                    "\n",
+                    "public class User3\n",
+                    "{\n",
+                    "    public int Check(Sub3 sub)\n",
+                    "    {\n",
+                    "        sub.Run();\n",
+                    "        var f = sub.Flag;\n",
+                    "        return sub.Count;\n",
+                    "    }\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_references", json!({"name": "Fx.Base3.Count"})),
+            ("find_references", json!({"name": "Fx.Base3.Flag"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<references of="Fx.Base3.Count" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Count" qn="Fx.Base3.Count" loc="Fx/Base3.cs:5" kind="field" "#,
+                    r#"total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="Fx/User3.cs" total="1">"#,
+                r#"<ref name="Check" qn="Fx.User3.Check" lines="5-10" role="consumer" site="read" at="9"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="Fx.Base3.Flag" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Flag" qn="Fx.Base3.Flag" loc="Fx/Base3.cs:6" kind="field" "#,
+                    r#"total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="Fx/User3.cs" total="1">"#,
+                r#"<ref name="Check" qn="Fx.User3.Check" lines="5-10" role="consumer" site="read" at="8"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+        ]
+    );
+}

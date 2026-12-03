@@ -196,6 +196,64 @@ fn a_receiver_that_names_an_owner_binds_its_member_where_the_file_or_one_include
     );
 }
 
+fn in_dir_scope(mut extraction: Extraction, dir: &str) -> Extraction {
+    extraction.bindings = vec![ImportBinding::new(
+        Some(".".to_owned()),
+        Some(dir.to_owned()),
+        String::new(),
+    )];
+    extraction
+}
+
+#[test]
+fn a_receiver_s_class_and_its_base_in_a_directory_the_file_dot_imports_bind_the_base_s_member() {
+    let base = file(
+        "fx/base.cs",
+        vec![
+            class("Base", [1, 5], &[]),
+            member("Base", "count", SymbolKind::Field, 2),
+        ],
+        &[],
+    );
+    let sub = in_dir_scope(
+        file("fx/sub.cs", vec![class("Sub", [1, 3], &["Base"])], &[]),
+        "fx",
+    );
+    let [twin1, twin2] = ["fx/twin1.cs", "fx/twin2.cs"].map(|path| {
+        in_dir_scope(
+            file(path, vec![class("Twin", [1, 3], &["Base"])], &[]),
+            "fx",
+        )
+    });
+    let apart = file(
+        "other/apart.cs",
+        vec![class("Apart", [1, 3], &["Base"])],
+        &[],
+    );
+    let mut user = in_dir_scope(
+        file(
+            "fx/user.cs",
+            vec![free("Check", SymbolKind::Function, [1, 9])],
+            &["other/apart.cs"],
+        ),
+        "fx",
+    );
+    user.uses = vec![
+        using(0, "count", Receiver::Path("Sub".to_owned()), 3),
+        using(0, "count", Receiver::Path("Apart".to_owned()), 4),
+        using(0, "count", Receiver::Path("Twin".to_owned()), 5),
+    ];
+
+    let graph = graph(script(), &[base, sub, twin1, twin2, apart, user]);
+
+    assert_eq!(
+        sites_of(&graph, "Base.count"),
+        (vec![("Check".to_owned(), 3, 80)], 1),
+        "a class and its base in the directory a file dot-imports are seen from it, and two classes of its name there \
+         name none; a base no directory or include of the subclass's file holds may be another class of its name"
+    );
+}
+
 #[test]
 fn a_member_of_a_value_of_no_known_type_binds_the_file_s_one_field_only_where_the_language_says_so()
 {
