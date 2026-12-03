@@ -96,8 +96,10 @@ fn module(path: &str, package: &str, dependencies: &Arc<str>) -> Extraction {
 
 #[test]
 fn a_graph_counts_every_byte_its_files_and_queries_left_allocated() {
+    // constraint: a spawned pool thread still allocates and frees after `install` returns, so this thread is the pool
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
+        .use_current_thread()
         .build()
         .expect("one thread");
     let mut warm = Graph::new(Conventions::default());
