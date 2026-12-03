@@ -404,12 +404,41 @@ impl Walk<'_> {
             .map_or((0, 0), |parameters| {
                 parameter_counts(parameters, this_type.is_some())
             });
-        let extended = this_type.and_then(|ty| self.value_class(ty));
+        let extended = this_type.and_then(|ty| self.extended_class(node, ty));
         let id = self.raw.push_symbol(symbol);
         if let Some(extended) = extended {
             self.parents.push((id, vec![extended]));
         }
         self.open_site(node, id);
+    }
+
+    // constraint: a call infers the type a type parameter of a generic method takes, and every type converts to
+    // `object`, C# standard `expressions.md` 12.6.3 and `conversions.md` 10.2.8 and 10.2.9, so a type parameter no
+    // constraint clause names takes any value
+    /// The class a value converts to that the extension method `method` takes for its `this` parameter of the type
+    /// `ty`: its [`Self::value_class`], or `Object` for a type parameter of `method` that no constraint clause of
+    /// `method` names.
+    fn extended_class(&self, method: Node<'_>, ty: Node<'_>) -> Option<String> {
+        let bare = match ty.kind() {
+            "nullable_type" => ty.child_by_field_name("type")?,
+            _ => ty,
+        };
+        let name = &self.source[bare.byte_range()];
+        let names_it = |node: Node<'_>| self.source[node.byte_range()] == *name;
+        let unconstrained = bare.kind() == "identifier"
+            && (method.child_by_field_name("type_parameters")).is_some_and(|list| {
+                named_child_nodes(list)
+                    .filter_map(|parameter| parameter.child_by_field_name("name"))
+                    .any(names_it)
+            })
+            && !named_child_nodes(method)
+                .filter(|part| part.kind() == "type_parameter_constraints_clause")
+                .any(|clause| named_child_nodes(clause).next().is_some_and(names_it));
+        if unconstrained {
+            Some("Object".to_owned())
+        } else {
+            self.value_class(ty)
+        }
     }
 
     fn property(&mut self, node: Node<'_>) {

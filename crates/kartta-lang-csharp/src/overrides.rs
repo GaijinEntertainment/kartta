@@ -106,7 +106,7 @@ pub(crate) fn tokens(text: &str) -> std::iter::Peekable<impl Iterator<Item = &st
 // constraint: a predefined type's keyword is an alias of its `System` type, and `object` and `dynamic` are one type
 // in a signature, C# standard `types.md` 8.2.3, 8.2.5 and 8.3.5, `basic-concepts.md` 7.5 and `conversions.md` 10.2.2
 /// The name of the `System` type that the keyword `name` stands for, `Int32` for `int`, or `name` where it is none.
-fn system_type(name: &str) -> &str {
+pub(crate) fn system_type(name: &str) -> &str {
     match name {
         "object" | "dynamic" => "Object",
         "string" => "String",

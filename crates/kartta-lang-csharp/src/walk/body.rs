@@ -7,6 +7,7 @@ use tree_sitter::Node;
 use super::Walk;
 use super::names::Spelled;
 use crate::arguments;
+use crate::overrides::system_type;
 
 impl Walk<'_> {
     /// Records what `node`, inside a symbol's declaration, calls, uses or declares as a local; whether the walk goes on
@@ -714,10 +715,13 @@ impl Walk<'_> {
     }
 
     /// The class a value declared with the type `node` is of, without its type arguments: the type
-    /// [`Self::type_written`] reads, else a predefined type's keyword, `string`, and `Array` for an array.
+    /// [`Self::type_written`] reads, else the `System` type a predefined type's keyword stands for, `String` for
+    /// `string`, and `Array` for an array.
     pub(super) fn value_class(&self, node: Node<'_>) -> Option<String> {
         match node.kind() {
-            "predefined_type" => Some(text(node, self.source)),
+            "predefined_type" => std::str::from_utf8(&self.source[node.byte_range()])
+                .ok()
+                .map(|keyword| system_type(keyword).to_owned()),
             "array_type" => Some("Array".to_owned()),
             "nullable_type" => node
                 .child_by_field_name("type")
