@@ -312,6 +312,7 @@ lost, and what would reopen it.
 - [3.240 Keep a C# generic type apart from the types of its name with another count of type parameters](/design-docs/adr/3.240-csharp-generic-arity.md)
 - [3.242 Narrow a C# call on a generic type by the type arguments its receiver declares](/design-docs/adr/3.242-csharp-type-arguments.md)
 - [3.243 Bind a C# extension method by the type its value is written with](/design-docs/adr/3.243-csharp-extension-methods.md)
+- [3.245 Read a class a container registration names as constructed](/design-docs/adr/3.245-container-registrations.md)
 
 ## crates/kartta-languages
 
