@@ -836,6 +836,37 @@ fn a_base_class_written_with_arguments_after_a_primary_constructor_calls_its_con
 }
 
 #[test]
+fn a_member_calls_on_a_primary_constructor_parameter_through_the_type_it_declares() {
+    let raw = extract(
+        "namespace Fx;\n\npublic class Runner(IStore store, Func<int> next, string name)\n{\n\
+         private readonly IReport _report = store.Report();\n\n\
+         public void Run()\n    {\n        store.Save(name);\n        next();\n        name.Trim();\n    }\n\n\
+         public void Local(Cache store) => store.Get();\n}\n\n\
+         public class Holder(IStore store)\n{\n    private readonly Cache store = new Cache(store);\n\n\
+         public void Run() => store.Get();\n}\n\n\
+         public struct Pair(IStore store)\n{\n    public void Save() => store.Save();\n}\n",
+    );
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Report", Some("IStore")),
+            ("Save", Some("IStore")),
+            ("Trim", Some("string")),
+            ("Get", Some("Cache")),
+            ("Cache", None),
+            ("Get", Some("Cache")),
+            ("Save", Some("IStore")),
+        ]
+    );
+}
+
+#[test]
 fn invoking_a_delegate_field_or_property_of_the_class_records_no_call() {
     let raw = extract(
         "namespace Fx;\n\npublic class C\n{\n    private Action _done;\n    public Func<int> Next { get; }\n\n\

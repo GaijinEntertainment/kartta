@@ -44,7 +44,8 @@
 //! A method invocation is a call of its method's name, an object creation, `new User()`, and a base class written with
 //! arguments after a primary constructor one of the class it names, and `base(...)` and `this(...)` one of a
 //! constructor of the base class or of the caller's own class. A call written on a type, `Strings.Join(a)`, or on a
-//! local, a parameter, a field or a property the file declares with its type, `user.Save()`, binds a member of that
+//! local, a parameter, a primary constructor's parameter, a field or a property the file declares with its type,
+//! `user.Save()`, binds a member of that
 //! type or one it inherits; one written on `this` or `base` a member of the caller's class or of its base, and one on a
 //! field or a property of another name, written in lower case or after `_`, a member of the type a base class declares
 //! it as. A capitalized name that no local and no member of a type of the file takes reads as a type, an inherited
