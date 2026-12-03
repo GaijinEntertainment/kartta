@@ -349,11 +349,21 @@ impl Types<'_> {
         })
     }
 
+    /// The types that name `ty`, or another part of its type as [`TypeParts::OneType`](kartta_lang::TypeParts::OneType)
+    /// makes one, as a parent: one that names several parts is listed once for each.
     pub(crate) fn implementors_of(&self, ty: SymbolAt) -> Vec<SymbolAt> {
+        let mut parts: Vec<SymbolAt> = self.cascade.parts(ty).skip(1).collect();
+        if !parts.is_empty() {
+            parts.push(ty);
+        }
         let mut implementors = Vec::new();
         let asked = Namesakes {
             name: self.graph.sym(ty).name,
-            types: std::slice::from_ref(&ty),
+            types: if parts.is_empty() {
+                std::slice::from_ref(&ty)
+            } else {
+                &parts
+            },
         };
         self.implementors_among(asked, &mut |_, implementor| implementors.push(implementor));
         implementors
@@ -649,7 +659,9 @@ impl Types<'_> {
 
     /// The types `ty` implements, extends or includes, transitively, each once and `ty` not among them, nearest first:
     /// those its written parents name, read as [`Graph::implementations`] reads a parent, and those an assertion in the
-    /// file at `asserting` names for it, as a Rust impl apart from its type does.
+    /// file at `asserting` names for it, as a Rust impl apart from its type does. Under
+    /// [`TypeParts::OneType`](kartta_lang::TypeParts::OneType) the parents of a type are those every part of it
+    /// writes, each type found stands with every part of it, and no part of `ty` is among them.
     pub(crate) fn ancestors(&self, ty: SymbolAt, asserting: u32) -> Rc<[SymbolAt]> {
         derived(&self.ancestors, (ty, asserting), || {
             self.walk_ancestors(ty, asserting).into()
@@ -657,9 +669,13 @@ impl Types<'_> {
     }
 
     fn walk_ancestors(&self, ty: SymbolAt, asserting: u32) -> Vec<SymbolAt> {
-        let parents_of = |at: SymbolAt| self.named_by_parents(at).into_iter().flatten();
-        let mut walked = vec![ty];
-        let mut level: Vec<SymbolAt> = parents_of(ty).collect();
+        let parents_of = |at: SymbolAt| {
+            (self.named_by_parents(at).into_iter().flatten())
+                .flat_map(|parent| self.cascade.parts(parent))
+        };
+        let mut walked: Vec<SymbolAt> = self.cascade.parts(ty).collect();
+        let own = walked.len();
+        let mut level: Vec<SymbolAt> = walked.iter().flat_map(|&part| parents_of(part)).collect();
         level.extend(self.asserted_for(asserting, ty));
         while !level.is_empty() {
             level.retain(|at| !walked.contains(at));
@@ -668,7 +684,7 @@ impl Types<'_> {
             walked.extend_from_slice(&level);
             level = level.iter().flat_map(|&at| parents_of(at)).collect();
         }
-        walked.remove(0);
+        walked.drain(..own);
         walked
     }
 

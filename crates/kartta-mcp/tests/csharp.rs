@@ -643,10 +643,8 @@ const NODES: &[(&str, &str)] = &[
     ),
 ];
 
-// constraint: the override a part naming no base declares is out of the dispatch's reach, a limit ADR 3.218 accepts
-// and #1666 takes; a unit that reads every part for the dispatch changes this answer
 #[test]
-fn a_call_through_a_base_reaches_an_override_only_in_the_part_that_names_the_base() {
+fn a_call_through_a_base_reaches_an_override_in_a_part_that_names_no_base() {
     let answers = answers(
         NODES,
         &[("find_callees", json!({"name": "Fx.Tree.Walk.Show"}))],
@@ -657,8 +655,8 @@ fn a_call_through_a_base_reaches_an_override_only_in_the_part_that_names_the_bas
         [lines(&[
             r#"<callees of="Fx.Tree.Walk.Show" total="1">"#,
             concat!(
-                r#"<match lang="csharp" of="Show" qn="Fx.Tree.Walk.Show" loc="src/Fx.Tree/Walk.cs:5" total="2" "#,
-                r#"unexpanded="2">"#,
+                r#"<match lang="csharp" of="Show" qn="Fx.Tree.Walk.Show" loc="src/Fx.Tree/Walk.cs:5" total="3" "#,
+                r#"unexpanded="3">"#,
             ),
             concat!(
                 r#"<ref name="Name" qn="Fx.Tree.Node.Name" loc="src/Fx.Tree/Node.cs:5" role="consumer" hops="1" "#,
@@ -668,8 +666,235 @@ fn a_call_through_a_base_reaches_an_override_only_in_the_part_that_names_the_bas
                 r#"<ref name="Name" qn="Fx.Tree.Leaf.Name" loc="src/Fx.Tree/Leaf.cs:5" role="consumer" "#,
                 r#"through="Fx.Tree.Node.Name" hops="1" at="5"/>"#,
             ),
+            concat!(
+                r#"<ref name="Name" qn="Fx.Tree.Twig.Name" loc="src/Fx.Tree/Twig.Async.cs:5" role="consumer" "#,
+                r#"through="Fx.Tree.Node.Name" hops="1" at="5"/>"#,
+            ),
             "</match>",
             "</callees>",
+        ])]
+    );
+}
+
+const REPOSITORY: &[(&str, &str)] = &[
+    (
+        "src/Fx.Store/IRepo.cs",
+        "namespace Fx.Store;\n\npublic interface IRepo\n{\n    int Count();\n    int Sum();\n}\n",
+    ),
+    (
+        "src/Fx.Store/Repo.cs",
+        "namespace Fx.Store;\n\npublic partial class Repo : IRepo\n{\n    public int Count() => 1;\n}\n",
+    ),
+    (
+        "src/Fx.Store/Repo.Query.cs",
+        concat!(
+            "namespace Fx.Store;\n",
+            "\n",
+            "public partial class Repo\n",
+            "{\n",
+            "    public int Sum() => 2;\n",
+            "}\n",
+            "\n",
+            "public class Near : Repo { }\n",
+        ),
+    ),
+    (
+        "src/Fx.Store/User.cs",
+        concat!(
+            "namespace Fx.Store;\n",
+            "\n",
+            "public class User\n",
+            "{\n",
+            "    private readonly IRepo repo;\n",
+            "\n",
+            "    public int Total() => repo.Count() + repo.Sum();\n",
+            "\n",
+            "    public int Fresh()\n",
+            "    {\n",
+            "        IRepo made = new Repo();\n",
+            "        return made.Count() + made.Sum();\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn a_call_through_an_interface_reaches_the_methods_of_every_part_of_its_implementor() {
+    let answers = answers(
+        REPOSITORY,
+        &[
+            ("find_callees", json!({"name": "Fx.Store.User.Total"})),
+            ("find_callees", json!({"name": "Fx.Store.User.Fresh"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.Store.User.Total" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Total" qn="Fx.Store.User.Total" loc="src/Fx.Store/User.cs:7" "#,
+                    r#"total="4" unexpanded="4">"#,
+                ),
+                concat!(
+                    r#"<ref name="Count" qn="Fx.Store.IRepo.Count" loc="src/Fx.Store/IRepo.cs:5" role="consumer" "#,
+                    r#"hops="1" at="7"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Sum" qn="Fx.Store.IRepo.Sum" loc="src/Fx.Store/IRepo.cs:6" role="consumer" "#,
+                    r#"hops="1" at="7"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Sum" qn="Fx.Store.Repo.Sum" loc="src/Fx.Store/Repo.Query.cs:5" role="consumer" "#,
+                    r#"through="Fx.Store.IRepo.Sum" hops="1" at="7"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Count" qn="Fx.Store.Repo.Count" loc="src/Fx.Store/Repo.cs:5" role="consumer" "#,
+                    r#"through="Fx.Store.IRepo.Count" hops="1" at="7"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Store.User.Fresh" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Fresh" qn="Fx.Store.User.Fresh" loc="src/Fx.Store/User.cs:9-13" "#,
+                    r#"total="5" unexpanded="5">"#,
+                ),
+                concat!(
+                    r#"<ref name="Count" qn="Fx.Store.IRepo.Count" loc="src/Fx.Store/IRepo.cs:5" role="consumer" "#,
+                    r#"hops="1" at="12"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Sum" qn="Fx.Store.IRepo.Sum" loc="src/Fx.Store/IRepo.cs:6" role="consumer" "#,
+                    r#"hops="1" at="12"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Repo" qn="Fx.Store.Repo" loc="src/Fx.Store/Repo.Query.cs:3-6" role="consumer" "#,
+                    r#"hops="1" at="11"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Sum" qn="Fx.Store.Repo.Sum" loc="src/Fx.Store/Repo.Query.cs:5" role="consumer" "#,
+                    r#"through="Fx.Store.IRepo.Sum" hops="1" at="12"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Count" qn="Fx.Store.Repo.Count" loc="src/Fx.Store/Repo.cs:5" role="consumer" "#,
+                    r#"through="Fx.Store.IRepo.Count" hops="1" at="12"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_part_that_names_no_interface_is_called_through_it_and_a_type_naming_that_part_implements_it() {
+    let answers = answers(
+        REPOSITORY,
+        &[
+            ("find_callers", json!({"name": "Fx.Store.Repo.Sum"})),
+            ("find_implementations", json!({"name": "Fx.Store.IRepo"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="Fx.Store.Repo.Sum" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Sum" qn="Fx.Store.Repo.Sum" loc="src/Fx.Store/Repo.Query.cs:5" "#,
+                    r#"total="2" consumers="2">"#,
+                ),
+                concat!(
+                    r#"<ref name="Total" qn="Fx.Store.User.Total" loc="src/Fx.Store/User.cs:7" role="consumer" "#,
+                    r#"through="Fx.Store.IRepo.Sum" hops="1" at="7"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Fresh" qn="Fx.Store.User.Fresh" loc="src/Fx.Store/User.cs:9-13" role="consumer" "#,
+                    r#"through="Fx.Store.IRepo.Sum" hops="1" at="12"/>"#,
+                ),
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<implementations of="Fx.Store.IRepo" total="2">"#,
+                r#"<type name="Repo" qn="Fx.Store.Repo" lang="csharp" loc="src/Fx.Store/Repo.cs:3-6"/>"#,
+                r#"<type name="Near" qn="Fx.Store.Near" lang="csharp" loc="src/Fx.Store/Repo.Query.cs:8" depth="2"/>"#,
+                "</implementations>",
+            ]),
+        ]
+    );
+}
+
+const STOCK: &[(&str, &str)] = &[
+    (
+        "src/Fx.Shop/Stock.cs",
+        "namespace Fx.Shop;\n\npublic partial class Stock\n{\n    public virtual int Count() => 1;\n}\n",
+    ),
+    (
+        "src/Fx.Shop/Stock.Extra.cs",
+        concat!(
+            "namespace Fx.Shop;\n",
+            "\n",
+            "public partial class Stock\n",
+            "{\n",
+            "    public virtual int Sum() => 2;\n",
+            "}\n",
+            "\n",
+            "public class Shelf : Stock\n",
+            "{\n",
+            "    public override int Count() => 3;\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Shop/Audit.cs",
+        concat!(
+            "namespace Fx.Shop;\n",
+            "\n",
+            "public class Audit : Stock\n",
+            "{\n",
+            "    private readonly Stock inner;\n",
+            "\n",
+            "    public int Both() => inner.Count();\n",
+            "}\n",
+        ),
+    ),
+    (
+        "src/Fx.Shop/Clerk.cs",
+        "namespace Fx.Shop;\n\npublic class Clerk\n{\n    public int Tally(Stock stock) => stock.Count();\n}\n",
+    ),
+];
+
+#[test]
+fn a_call_on_a_value_of_a_partial_class_reaches_an_override_below_a_part_other_than_the_method_s() {
+    let answers = answers(
+        STOCK,
+        &[("find_callers", json!({"name": "Fx.Shop.Shelf.Count"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callers of="Fx.Shop.Shelf.Count" total="1">"#,
+            concat!(
+                r#"<match lang="csharp" of="Count" qn="Fx.Shop.Shelf.Count" loc="src/Fx.Shop/Stock.Extra.cs:10" "#,
+                r#"total="2" consumers="2">"#,
+            ),
+            concat!(
+                r#"<ref name="Both" qn="Fx.Shop.Audit.Both" loc="src/Fx.Shop/Audit.cs:7" role="consumer" "#,
+                r#"through="Fx.Shop.Stock.Count" hops="1" at="7"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Tally" qn="Fx.Shop.Clerk.Tally" loc="src/Fx.Shop/Clerk.cs:5" role="consumer" "#,
+                r#"through="Fx.Shop.Stock.Count" hops="1" at="5"/>"#,
+            ),
+            "</match>",
+            "</callers>",
         ])]
     );
 }
