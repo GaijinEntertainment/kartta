@@ -13,14 +13,16 @@ assigned to a variable are symbols, qualified by the namespace in effect: `App\S
 `App\Service::greet` for its method, whose owner is `Service`. An anonymous class is a class named by the callable that
 creates it and the variable or property it is assigned to, `{testRun·job}`, which owns its members. A class takes the
 class it extends, the interfaces it implements and the traits it `use`s as parents. A member is exported unless it is
-`private`. A call records its receiver: the variable of a member call, or the anonymous class the caller assigned to
-that variable, the scope of a static call, by the name PHP compiles a qualified one to, and the empty receiver where
-that is an expression. A construction of a named class, however spelled, calls that class and `__construct` on the name
-PHP compiles it to, and binds the class and the constructor it holds or inherits, or nothing for a class outside the
-tree; one of an anonymous class calls that class. A static call's scope written as a bare name other than `self`,
-`static` and `parent` names a class, so a static call on a class the graph does not hold, `Mockery::mock()`, binds only
-through the file's `use` imports and includes, never a namesake method found by its name alone; a variable or an
-expression scope is not read so.
+`private`.
+
+A call records its receiver: the variable of a member call, or the anonymous class the caller assigned to that variable,
+the scope of a static call, by the name PHP compiles a qualified one to, and the empty receiver where that is an
+expression. A construction of a named class, however spelled, calls that class and `__construct` on the name PHP
+compiles it to, and binds the class and the constructor it holds or inherits, or nothing for a class outside the tree;
+one of an anonymous class calls that class. A static call's scope written as a bare name other than `self`, `static` and
+`parent` names a class, so a static call on a class the graph does not hold, `Mockery::mock()`, binds only through the
+file's `use` imports and includes, never a namesake method found by its name alone; a variable or an expression scope is
+not read so.
 
 A callable named by a string or an array is a use of what it names: a string in the callable argument of a builtin or
 a WordPress hook that takes one, `usort($a, 'cmp')` or `add_action('init', 'boot')`, and an array of a class and a
@@ -31,11 +33,12 @@ is the file's own. A bare use binds the function its own file declares.
 ## Resolution
 
 An `include` or `require` whose path folds to a constant, from strings, `__DIR__`, `__FILE__`, `.` and `dirname`,
-includes the file it names. A `use` includes the file that the PSR-4 autoload of the repository's `composer.json`
-files maps it to, or else, for a `use function` or a `use const`, the file it maps the namespace to; any other `use` is
-an import as written. A file whose name ends in `Test.php`, or one under `test` or `tests` in any case, is test code; a
-`*.generated.php` or `*_pb.php` file, or one whose leading comments carry `@generated` or `DO NOT EDIT`, is generated
-code.
+includes the file it names. A `use` includes the file that the PSR-4 autoload of the repository's `composer.json` files
+maps it to, or else, for a `use function` or a `use const`, the file it maps the namespace to; any other `use` is an
+import as written.
+
+A file whose name ends in `Test.php`, or one under `test` or `tests` in any case, is test code; a `*.generated.php` or
+`*_pb.php` file, or one whose leading comments carry `@generated` or `DO NOT EDIT`, is generated code.
 
 ## Fingerprint
 
