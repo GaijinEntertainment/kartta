@@ -87,26 +87,27 @@ repositories; every query names the root it asks about, and `index_stats` withou
 
 ## On real repositories
 
-Figures of the 0.1.0 server on Kubernetes at `ce9710e5` and Linux at `7cd8495c0`, on an Apple M5 Max at 8 threads:
+Figures of the 0.6.0 server on Kubernetes at `ce9710e5` and Linux at `7cd8495c0`, on an Apple M5 Max at 8 threads:
 
 | | Kubernetes | Linux |
 | --- | --- | --- |
 | Files | 32,100 | 97,373 |
-| Symbols | 531,108 | 2,178,038 |
-| Calls | 1,218,816 | 4,597,846 |
-| First build | 3.5-4.2 s | 26.1-27.2 s |
-| Build over a warm cache | 1.4 s | 4.4-4.9 s |
-| Peak memory of the first build | 677 MB | 1,776 MB |
-| Resident memory of the idle server | 392 MB | 1,498 MB |
+| Symbols | 540,732 | 2,183,727 |
+| Calls | 1,218,816 | 4,648,492 |
+| First build | 3.2-3.9 s | 23.7-26.0 s |
+| Build over a warm cache | 0.9 s | 3.8 s |
+| Peak memory of the first build | 625-640 MB | 1,753-1,784 MB |
+| Resident memory of the idle server | 422-427 MB | 1,587-1,603 MB |
 
 Queries, each the median of three:
 
-- The uses of `PodSpec` in Kubernetes, counted at 3,387 in 615 files with the first 100 listed: 3.5 ms.
-- The call chain from `Kubelet.Run` to `Kubelet.SyncPod`, 6 hops: 0.8 ms.
-- What an edit of `pkg/kubelet/kubelet.go` reaches, 326 symbols: 235 ms.
-- The files that include `include/linux/sched.h`, 20,988: 1 ms.
-- The callers of `kfree` in Linux, two hops: 162-167 ms.
-- A `grep` of the whole Linux tree for `spin_lock_irqsave`, 15,892 lines in 3,439 files: 58 ms.
+- The uses of `PodSpec` in Kubernetes, counted at 3,387 in 615 files with the first 100 listed: 3.4-4.0 ms.
+- The call chain from `Kubelet.Run` to `Kubelet.SyncPod`, 5 hops: 0.7-0.9 ms.
+- What an edit of `pkg/kubelet/kubelet.go` reaches, 326 symbols: 98-102 ms.
+- The files that include `include/linux/sched.h` within three hops, 33,469 with the first 200 listed: 2.6-2.9 ms.
+- The callers of `kfree` in Linux at two hops, which a node cap stops at 499 direct callers with 27,906 turned
+  away: 114 ms.
+- A `grep` of the whole Linux tree for `spin_lock_irqsave`, 15,892 lines in 3,439 files: 34-35 ms.
 
 ## Beside a language server
 
