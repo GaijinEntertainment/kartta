@@ -1870,6 +1870,101 @@ fn a_cpp_operand_s_argument_spelled_with_the_scope_a_specialization_s_head_leave
     );
 }
 
+#[test]
+fn a_scoped_callee_s_template_arguments_pick_a_specialization_and_leave_a_function_its_name() {
+    let mut user = including(
+        "use.cpp",
+        &["vec.h"],
+        vec![
+            call(0, "ns::vec<1>", 2),
+            call(1, "ns::vec<2>", 3),
+            call(2, "ns::bit_cast<float>", 4),
+            call(2, "std::make_unique<Foo>", 5),
+            call(3, "detail::vec<1>", 6),
+            call(4, "std::less<int>", 7),
+            call(5, "ns::fref<void()>", 8),
+        ],
+    );
+    user.symbols = vec![
+        function("one", 2),
+        function("two", 3),
+        function("cast", 4),
+        namespaced("ns", "inner", 6),
+        function("compare", 7),
+        function("bind", 8),
+    ];
+    let headed = |scope, name, line, head: &str| {
+        let mut symbol = class_in(scope, name, line, line + 1);
+        symbol.signature = Some(head.to_owned());
+        symbol
+    };
+    let specialization = |scope, line| headed(scope, "vec", line, "template <> struct vec<1>");
+    let files = [
+        file(
+            "vec.h",
+            vec![
+                class_in("ns", "vec", 1, 2),
+                specialization("ns", 3),
+                namespaced("ns", "bit_cast", 5),
+                class_in("ns::detail", "vec", 7, 8),
+                specialization("ns::detail", 9),
+                headed("std", "less", 11, "template <> struct less<Tag>"),
+                headed("ns", "fref", 13, "template <typename R> struct fref<R()>"),
+            ],
+            Vec::new(),
+        ),
+        user,
+    ];
+
+    let graph = graph_of(cpp(), &files);
+
+    assert_eq!(callees(&graph, "one"), ["vec.h:3@90"]);
+    assert_eq!(callees(&graph, "two"), ["vec.h:1@90"]);
+    assert_eq!(
+        callees(&graph, "ns::inner"),
+        ["vec.h:9@88"],
+        "a callee written inside its enclosing namespace picks too"
+    );
+    assert_eq!(
+        callees(&graph, "compare"),
+        Vec::<String>::new(),
+        "arguments no explicit specialization takes name a class the graph does not hold"
+    );
+    assert_eq!(
+        callees(&graph, "bind"),
+        ["vec.h:13@90"],
+        "a partial specialization's pattern may take arguments it does not spell"
+    );
+    assert_eq!(callers(&graph, "ns::bit_cast"), ["use.cpp:4@90"]);
+    let walk = (graph.callees("cast", Limits::new(1).with_unbound(1))).expect("cast is defined");
+    let listed: Vec<&str> = walk.unbound.iter().map(|call| call.callee).collect();
+    assert_eq!(
+        listed,
+        ["std::make_unique<Foo>"],
+        "an unbound callee keeps its arguments"
+    );
+}
+
+#[test]
+fn a_scoped_construction_whose_arguments_pick_no_one_class_binds_the_copy_its_file_includes() {
+    let mut user = including(
+        "use.cpp",
+        &["b/helper.h"],
+        vec![call(0, "internal::Helper<int>", 2)],
+    );
+    user.symbols = vec![namespaced("base", "bind", 2)];
+    let copy = || vec![class_in("base::internal", "Helper", 1, 2)];
+    let files = [
+        file("a/helper.h", copy(), Vec::new()),
+        file("b/helper.h", copy(), Vec::new()),
+        user,
+    ];
+
+    let graph = graph_of(cpp(), &files);
+
+    assert_eq!(callees(&graph, "base::bind"), ["b/helper.h:1@88"]);
+}
+
 fn derived_in(scope: &str, name: &str, (line, end_line): (u32, u32), parents: &[&str]) -> Symbol {
     let mut symbol = class_in(scope, name, line, end_line);
     symbol.parents = parents.iter().map(|&parent| parent.to_owned()).collect();

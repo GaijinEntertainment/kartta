@@ -47,6 +47,8 @@ pub(crate) struct Call {
     pub(crate) file: u32,
     pub(crate) caller: u32,
     pub(crate) callee: Str,
+    /// The callee as written where its last name takes template arguments, which `callee` leaves out.
+    pub(crate) written_callee: Option<Str>,
     pub(crate) receiver: Option<Str>,
     /// The receiver as written, under [`DeclaredTypes::Nominal`] where it ends in the type arguments of its type, which
     /// `receiver` leaves out.
@@ -72,6 +74,7 @@ impl Call {
             file: site.file,
             caller: site.index,
             callee,
+            written_callee: None,
             receiver: None,
             type_arguments: None,
             written_from_root: false,
@@ -220,10 +223,12 @@ impl<'g> Cascade<'g> {
             Entry::Call(index) => {
                 let call = file.calls[index as usize];
                 let (receiver, type_arguments) = self.without_type_arguments(call.receiver);
+                let unargued = self.graph.unargued_callee(call.callee);
                 self.with_returned_receiver(Call {
                     file: site.file,
                     caller: call.caller(),
-                    callee: call.callee,
+                    callee: unargued.unwrap_or(call.callee),
+                    written_callee: unargued.map(|_| call.callee),
                     receiver,
                     type_arguments,
                     written_from_root: call.is_written_from_root(),
@@ -247,6 +252,7 @@ impl<'g> Cascade<'g> {
                     file: site.file,
                     caller: call.caller,
                     callee: file.symbols[call.local as usize].name,
+                    written_callee: None,
                     receiver: None,
                     type_arguments: None,
                     written_from_root: false,
@@ -1434,7 +1440,9 @@ impl<'g> Cascade<'g> {
         }
 
         if let Some(at) = self.written_inside_an_enclosing_scope(call) {
-            return Ok((at, confidence::QUALIFIED_TAIL));
+            return (self.written_specialization(call, at))
+                .map(|at| (at, confidence::QUALIFIED_TAIL))
+                .ok_or(Miss::Undefined);
         }
         if self
             .graph
@@ -1445,7 +1453,9 @@ impl<'g> Cascade<'g> {
         {
             let symbol = self.graph.sym(at);
             if self.is_candidate(call, at) && symbol.qualified_name != symbol.name {
-                return Ok((at, confidence::QUALIFIED));
+                return (self.written_specialization(call, at))
+                    .map(|at| (at, confidence::QUALIFIED))
+                    .ok_or(Miss::Undefined);
             }
         }
         if let Some((scope, tail)) = self.trailing_pair(call.callee)
@@ -2799,6 +2809,33 @@ impl<'g> Cascade<'g> {
         };
         self.twin(caller, &written, &tier)
             .map_or(first, Twin::member)
+    }
+
+    // constraint: a class template and its specializations share one qualified name, and a construction written with
+    // template arguments constructs the specialization those arguments pick, else the primary template, C++ draft
+    // `source/expressions.tex:4222` [expr.type.conv] and `source/templates.tex:3944` [temp.spec.partial.match]
+    /// The class of a template and its specializations that the template arguments of `call`'s callee pick, as a
+    /// receiver's pick among them, where `at` is one of those classes and the arguments pick one; else `at`. `None`
+    /// where every class of the name is an explicit specialization and the arguments pick none of them.
+    fn written_specialization(&self, call: &Call, at: SymbolAt) -> Option<SymbolAt> {
+        let Some(written) = call.written_callee else {
+            return Some(at);
+        };
+        let class = self.graph.sym(at);
+        if !derives(class.kind) {
+            return Some(at);
+        }
+        let tier: Vec<SymbolAt> = (self.qualified_as(class.qualified_name))
+            .filter(|&other| derives(self.graph.sym(other).kind) && self.is_candidate(call, other))
+            .collect();
+        let written = self.graph.strings.resolve(written);
+        if self.names_no_class_held(written, &tier) {
+            return None;
+        }
+        if tier.len() < 2 {
+            return Some(at);
+        }
+        Some(self.picked_by_arguments(written, &tier).unwrap_or(at))
     }
 
     // constraint: a member nested in a class can keep the class's whole qualified name, `ns::Widget::Kind`, which a

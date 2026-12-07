@@ -17,6 +17,7 @@ use crate::stored::{
     UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
 };
 use crate::strings::{Str, Strings};
+use crate::twins::without_own_arguments;
 
 pub(crate) const QUALIFIER_SEPARATORS: [char; 5] = ['.', ':', '\\', '#', '/'];
 
@@ -576,7 +577,8 @@ impl Graph {
     }
 
     pub(crate) fn listing_key(&self, name: Str) -> Option<Str> {
-        qualified_tail(self.strings.resolve(name)).map_or(Some(name), |last| self.strings.get(last))
+        let unargued = self.unargued_name(self.strings.resolve(name));
+        qualified_tail(unargued).map_or(Some(name), |last| self.strings.get(last))
     }
 
     pub(crate) fn uses(&self, name: Str) -> impl Iterator<Item = UseAt> + '_ {
@@ -898,6 +900,25 @@ impl Graph {
             .flatten()
     }
 
+    /// `written` without the template arguments its last name takes, where the language joins scopes with a separator,
+    /// as the qualified name of a definition leaves them out; `written` itself elsewhere.
+    fn unargued_name<'a>(&self, written: &'a str) -> &'a str {
+        if self.conventions.scope_separator.is_some() {
+            without_own_arguments(written)
+        } else {
+            written
+        }
+    }
+
+    /// What `callee` names without the template arguments its last name takes, where it takes some.
+    pub(crate) fn unargued_callee(&self, callee: Str) -> Option<Str> {
+        let written = self.strings.resolve(callee);
+        let name = self.unargued_name(written);
+        (name.len() < written.len())
+            .then(|| self.strings.get(name))
+            .flatten()
+    }
+
     /// The owner a receiver on a class spells before the language's class member separator, empty where it names
     /// none, and `None` for a receiver on anything else.
     pub(crate) fn class_named<'a>(&self, receiver: &'a str) -> Option<&'a str> {
@@ -961,6 +982,10 @@ impl Graph {
             .map(|call| {
                 let rooted = self.written_from_root(&call.callee);
                 let callee = rooted.unwrap_or(&call.callee);
+                let name = self.unargued_name(callee);
+                if name.len() < callee.len() {
+                    self.strings.intern(name);
+                }
                 let receiver = call.receiver.as_deref();
                 let class = receiver.and_then(|receiver| self.class_named(receiver));
                 if return_paths
@@ -1217,7 +1242,7 @@ impl Graph {
     }
 
     fn intern_listing_key(&mut self, written: Str) -> Str {
-        let Some(last) = qualified_tail(self.strings.resolve(written)) else {
+        let Some(last) = qualified_tail(self.unargued_name(self.strings.resolve(written))) else {
             return written;
         };
         if let Some(key) = self.strings.get(last) {
