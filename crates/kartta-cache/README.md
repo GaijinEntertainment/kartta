@@ -18,17 +18,17 @@ on macOS, three million lookups that way took 47–49s against 0.05s in one mapp
 
 A published pack is never written again. The writer stages it under a temporary name, syncs it, and hard-links it under
 a name derived from its index, which creates the name only where none exists, so a pack appears whole or not at all and
-is never replaced under a reader. Processes read and publish in one directory with no lock; a store keeps the packs it
-mapped for its life and sees later ones when opened again. Every entry carries a 64-bit check over its key and payload,
-verified on each lookup, so damage on disk escapes it only with a chance of 2^-64: a damaged entry is passed over and
-another pack's sound copy answers, or the lookup misses. The check guards against damage, not against a process that
-can write the directory.
+is never replaced under a reader. The store's directory must allow hard links. Processes read and publish in one
+directory with no lock; a store keeps the packs it mapped for its life and sees later ones when opened again. Every
+entry carries a 64-bit check over its key and payload, verified on each lookup, so damage on disk escapes it only with
+a chance of 2^-64: a damaged entry is passed over and another pack's sound copy answers, or the lookup misses. The
+check guards against damage, not against a process that can write the directory.
 
-The store's directory must allow hard links. Each publish of entries adds a pack, unless the same pack is already in
-place, and `Store::merge` keeps their number bounded: past eight it merges every pack but the largest while the largest
-holds more entries than all of them together, every pack otherwise, and removes what it merged; a store that mapped a
-removed pack keeps answering from it, and one that opens during a merge lists the directory again when a listed pack
-has gone. The caller decides when to merge.
+Each publish of entries adds a pack, unless the same pack is already in place, and `Store::merge` keeps their number
+bounded: past eight it merges every pack but the largest while the largest holds more entries than all of them
+together, every pack otherwise, and removes what it merged; a store that mapped a removed pack keeps answering from it,
+and one that opens during a merge lists the directory again when a listed pack has gone. The caller decides when to
+merge.
 
 ## Expiry
 
