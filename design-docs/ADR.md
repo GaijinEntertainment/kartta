@@ -205,6 +205,7 @@ lost, and what would reopen it.
 - [3.238 Choose the extension function a Kotlin call on a value binds by its receiver's class, a tie below certain](/design-docs/adr/3.238-extension-candidates.md)
 - [3.244 Read the parents of every part of a type for dispatch](/design-docs/adr/3.244-type-parts-dispatch.md)
 - [3.249 Read a C++ scoped callee's own template arguments](/design-docs/adr/3.249-cpp-scoped-callee-template-arguments.md)
+- [3.250 Bind a call into the standard library's namespace only where the caller reaches the definition](/design-docs/adr/3.250-library-namespace-calls.md)
 
 ## crates/kartta-lang
 
