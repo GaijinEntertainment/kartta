@@ -46,7 +46,8 @@ clients, the library and the bindings are under [Install](#install).
 
 ## What an agent gets
 
-The MCP server gives an agent 19 tools. Each one answers a question the agent would otherwise answer by reading files:
+The MCP server gives an agent 19 tools, and each answers a question the agent would otherwise answer by reading
+files:
 
 | The agent asks | Tool |
 | --- | --- |
@@ -70,21 +71,19 @@ The MCP server gives an agent 19 tools. Each one answers a question the agent wo
 `index_root` builds the index of a repository, `index_stats` shows what it holds, and `refresh` reads again what
 changed where the operating system reports no changes.
 
-- **Questions go by name.** The agent names a symbol, bare or qualified, and needs no file, line or column to ask. A
-  name that nothing defines answers the closest names that exist.
-- **Answers are small.** A caller or a use is one record with its file and lines, so the agent reads a list of sites
-  and not the files around them.
-- **A weak answer is marked.** A call the graph bound through the module layout or by its name alone says so, and the
-  agent can ask for the certain ones only.
-- **The index follows the tree.** By default it takes in each edit as the operating system reports it, so an answer
-  describes the code as it is and not as it was when the session began. On Kubernetes, a caller in a new file was
-  listed 56 ms to 1.4 s after the write, over five writes.
-- **Structure and text come from one index.** The same server answers path search, globs and regular expressions, so
-  the agent needs no second tool for the lines a graph does not hold.
-- **Vendored code answers too.** A dependency committed to the tree is in the graph with the rest, and ranks after the
-  repository's own code.
-- **One server holds several repositories.** Every query names the root it asks about, and `index_stats` without a
-  root lists them all.
+An agent asks by name. It names a symbol, bare or qualified, and needs no file, line or column; a name that nothing
+defines answers the closest names that exist. What comes back is small: a caller or a use is one record with its file
+and lines, so a list of sites is all the agent has to read. Where the graph bound a call through the module layout or
+by its name alone, the record says so, and the agent can ask for the certain ones only.
+
+By default the index takes in each edit as the operating system reports it, so an answer describes the code as it is
+and not as it was when the session began. On Kubernetes, a caller in a new file was listed 56 ms to 1.4 s after the
+write, over five writes.
+
+Structure and text come from one index: the same server answers path search, globs and regular expressions, so the
+agent needs no second tool for the lines a graph does not hold. Vendored code answers too: a dependency committed to
+the tree is in the graph with the rest, and ranks after the repository's own code. One server holds several
+repositories; every query names the root it asks about, and `index_stats` without a root lists them all.
 
 ## On real repositories
 
@@ -113,30 +112,30 @@ Queries, each the median of three:
 
 A language server is the more precise of the two: a compiler stands behind it, and it knows types, generics and
 overloads. kartta reads the source without building it, so its graph is an approximation, and it marks the answers it
-is less sure of. What kartta adds is breadth:
+is less sure of.
 
-- **One process for every language.** A language server answers one language. A repository of Go, shell, Python and C++
-  needs four of them, and kartta answers all four through the same tools from one index.
-- **Nothing to set up in the project.** kartta needs the files alone: no dependencies fetched, no compilation database,
-  no toolchain of the project's language.
-- **Languages without a server.** A language is a crate with any parser behind it, so a language nobody wrote a server
-  for can still have a graph.
-- **Questions an agent asks.** A language server answers about a position in an open file, as an editor needs. kartta
-  answers about a name, across the repository.
+What kartta adds is breadth. A language server answers one language, so a repository of Go, shell, Python and C++
+needs four of them, and kartta answers all four through the same tools from one index. It needs the files alone,
+with no dependencies fetched, no compilation database and no toolchain of the project's language. Because a language is
+a crate with any parser behind it, a language nobody wrote a server for can still have a graph. And where a language
+server answers about a position in an open file, as an editor needs, kartta answers about a name, across the
+repository.
 
 The two work together: kartta for structure and search, a language server for the exact type under a position.
 
 ## What kartta does not do
 
-- **Languages it does not ship:** Swift, Scala and Dart among them. A file of such a language is still found by
-  path and by `grep`.
-- **No framework awareness.** It follows no HTTP route to its handler, no dependency injection and no event emitter.
-- **No edge between two graphs,** such as a call through FFI.
-- **Calls it cannot bind yet:** a Go type that satisfies an interface through a method an embedded field promotes, a Go
-  call on a field of function type to a function literal or to a function another package assigns to the field, and a C
-  or C++ call inside a body that a function-like macro heads.
-- **No edit, rename or semantic search tools.** kartta answers questions about code and changes none of it.
-- **The index lives in memory.** A new server builds it again over its cache, in the time the table above gives.
+- It ships no Swift, Scala or Dart, among other languages. A file of such a language is still found by path and by
+  `grep`.
+- It knows no framework. It follows no HTTP route to its handler and no event emitter, and of dependency injection it
+  reads only a C# `AddSingleton`, `AddScoped` or `AddTransient` registration that names its implementation by type, as
+  a construction of that class. A registration by factory or by instance records nothing.
+- No answer crosses from one graph into another, such as a call through FFI.
+- Some calls it cannot bind yet: a Go type that satisfies an interface through a method an embedded field promotes, a
+  Go call on a field of function type to a function literal or to a function another package assigns to the field, and
+  a C or C++ call inside a body that a function-like macro heads.
+- It has no edit, rename or semantic search tools. kartta answers questions about code and changes none of it.
+- Its index lives in memory. A new server builds it again over its cache, in the time the table above gives.
 
 ## Install
 
@@ -147,8 +146,8 @@ cargo install --locked kartta-mcp
 claude mcp add --scope user kartta -- kartta-mcp
 ```
 
-Any other client launches it from `{ "command": "kartta-mcp", "args": [] }`. The toolchain the build needs, the tools
-and the settings are in [the crate's README](crates/kartta-mcp/README.md).
+Any other client launches it from `{ "command": "kartta-mcp", "args": [] }`. For the toolchain the build needs, the
+tools and the settings, see [the crate's README](crates/kartta-mcp/README.md).
 
 The engine in a Rust program, with every language kartta ships:
 
@@ -187,7 +186,7 @@ A release ships every channel for the same targets, and no artifact for a target
 ## Status
 
 A release is one cut of every artifact at one version. No surface is frozen, so a later release
-may change the MCP server's tools, the C ABI and every crate's API. Each release's notes are on its GitHub release.
+may change the MCP server's tools, the C ABI and every crate's API. Notes for each release are on its GitHub release.
 
 ## Documentation
 
