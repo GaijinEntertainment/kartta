@@ -7543,3 +7543,44 @@ fn a_call_qualified_by_a_required_module_binds_that_module_s_function_over_its_f
         "the module a qualifier names is the file that declares it, so the file's own module stays its own"
     );
 }
+
+#[test]
+fn a_cpp_call_into_the_library_namespace_binds_only_a_declaration_its_file_reaches() {
+    let mut min = function("min", 3);
+    min.qualified_name = "std::min".to_owned();
+    let mut draw = function("draw", 4);
+    draw.qualified_name = "gui::draw".to_owned();
+    let files = [
+        calling_member("vec.cpp", "bounds", &["helper.h"], call(0, "std::min", 2)),
+        calling_member(
+            "other.cpp",
+            "clamp",
+            &["unrelated.h"],
+            call(0, "std::min", 2),
+        ),
+        calling_member(
+            "app.cpp",
+            "paint",
+            &["unrelated.h"],
+            call(0, "gui::draw", 2),
+        ),
+        file("helper.h", vec![min, draw], Vec::new()),
+        file("unrelated.h", vec![function("unrelated", 1)], Vec::new()),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(callees(&graph, "bounds"), ["helper.h:3@90"]);
+    assert_eq!(
+        callees(&graph, "clamp"),
+        [""; 0],
+        "a library's own `std` overload in a file the caller's file does not reach is not the one it calls"
+    );
+    assert_eq!(
+        callees(&graph, "paint"),
+        ["helper.h:4@90"],
+        "a name outside the library namespace binds whatever file holds it"
+    );
+}
