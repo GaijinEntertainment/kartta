@@ -14,7 +14,8 @@ pub enum Miss {
     /// The receiver names an import of a directory the graph holds, whose code outside its tests exports no callable of
     /// the name.
     NotExported,
-    /// No definition the graph holds has the name as the call writes it: a builtin, or code outside the graph.
+    /// No definition the graph holds has the name as the call writes it, or the one a qualified name in the language's
+    /// library namespace binds is in a file the caller's file does not reach: a builtin, or code outside the graph.
     Undefined,
     /// Definitions of the name exist, and the call can bind none of them: a field, a value where calls bind no value,
     /// a definition local to another body, a member of an owner the call does not reach, a member of another class

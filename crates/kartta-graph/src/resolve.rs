@@ -1451,12 +1451,11 @@ impl<'g> Cascade<'g> {
             && let Some(at) = self.qualified(call.callee)
         {
             let symbol = self.graph.sym(at);
-            let bound = (self.is_candidate(call, at) && symbol.qualified_name != symbol.name)
-                .then(|| self.written_specialization(call, at));
-            if let Some(bound) = bound
-                && self.declared_in_reach(call, bound.unwrap_or(at))
-            {
-                return bound.map(|at| (at, confidence::QUALIFIED));
+            if self.is_candidate(call, at) && symbol.qualified_name != symbol.name {
+                let bound = self.written_specialization(call, at)?;
+                return (self.declared_in_reach(call, bound))
+                    .then_some((bound, confidence::QUALIFIED))
+                    .ok_or(Miss::Undefined);
             }
         }
         if let Some((scope, tail)) = self.trailing_pair(call.callee)
