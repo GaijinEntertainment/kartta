@@ -73,6 +73,7 @@ pub mod fingerprint;
 mod language;
 mod memory;
 pub mod path;
+pub mod scalar;
 mod symbol;
 #[cfg(feature = "tree-sitter")]
 pub mod tree;
@@ -89,8 +90,8 @@ pub use crate::language::{
     Exports, ExtensionCallers, Implements, IncludeReach, IncludedRuntimeMembers, InheritedMembers,
     IsBelow, Language, LibraryType, LibraryTypes, LocalFunctions, MemberCalls, NamedMemberCalls,
     NamespaceCalls, OwnMembers, ParentSpelling, ReceiverMembers, Receivers, Recursion, Repository,
-    Resolver, SameMethod, Twins, TypeArguments, TypeParts, TypeUses, UnlistedReceivers,
-    UntypedMembers, UntypedOwners, ValueUses,
+    Resolver, SameMethod, ScalarOverloads, Twins, TypeArguments, TypeParts, TypeUses,
+    UnlistedReceivers, UntypedMembers, UntypedOwners, ValueUses,
 };
 pub use crate::memory::MemoryRepository;
 pub use crate::symbol::{FILE_SCOPE, Symbol, SymbolFlags, SymbolId, SymbolKind};

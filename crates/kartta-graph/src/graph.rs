@@ -14,7 +14,7 @@ use crate::resolve::derives;
 use crate::stored::{
     Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
     StoredCallable, StoredFile, StoredLocalCall, StoredReExport, StoredSymbol, StoredUse, SymbolAt,
-    UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
+    TypeTexts, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
 };
 use crate::strings::{Str, Strings};
 use crate::twins::without_own_arguments;
@@ -826,6 +826,13 @@ impl Graph {
             .iter()
             .map(|symbol| self.store_symbol(symbol))
             .collect();
+        let (calls, argument_types) = self.store_calls(extraction);
+        let parameter_types = (extraction.symbols.iter().enumerate())
+            .filter_map(|(at, symbol)| {
+                let types = symbol.parameter_types.as_deref()?;
+                Some((u32::try_from(at).ok()?, self.strings.intern(types)))
+            })
+            .collect();
 
         StoredFile {
             path,
@@ -840,7 +847,9 @@ impl Graph {
             locals: locals(extraction),
             callables: self.store_callables(extraction),
             folded: folded(extraction),
-            calls: self.store_calls(extraction),
+            calls,
+            argument_types,
+            parameter_types,
             file_scope_names: self.store_file_scope_names(extraction),
             local_calls: local_calls(extraction),
             uses: self.store_uses(extraction),
@@ -971,14 +980,15 @@ impl Graph {
 
     // constraint: a stored call keeps its caller in the bits its marks leave, so a call inside a definition past the
     // `StoredCall::CALLERS`th of its file is not kept
-    fn store_calls(&mut self, extraction: &Extraction) -> Box<[StoredCall]> {
+    fn store_calls(&mut self, extraction: &Extraction) -> (Box<[StoredCall]>, TypeTexts) {
         let return_paths = self.conventions.receivers == Receivers::ReturnPaths;
         let inherited_fields = self.conventions.receivers == Receivers::InheritedFields;
         let typed = matches!(self.conventions.declared_types, DeclaredTypes::Nominal(_));
-        let mut calls: Vec<StoredCall> = extraction
-            .calls
-            .iter()
+        let mut written: Vec<_> = (extraction.calls.iter())
             .filter(|call| holds(extraction, call.site_of) && call.site_of.0 < StoredCall::CALLERS)
+            .collect();
+        written.sort_by_key(|call| call.site_of.0);
+        let calls = (written.iter())
             .map(|call| {
                 let rooted = self.written_from_root(&call.callee);
                 let callee = rooted.unwrap_or(&call.callee);
@@ -1040,8 +1050,13 @@ impl Graph {
                 stored
             })
             .collect();
-        calls.sort_by_key(|call| call.caller());
-        calls.into_boxed_slice()
+        let argument_types = (written.iter().enumerate())
+            .filter_map(|(at, call)| {
+                let arguments = call.argument_types.as_deref()?;
+                Some((u32::try_from(at).ok()?, self.strings.intern(arguments)))
+            })
+            .collect();
+        (calls, argument_types)
     }
 
     fn store_file_scope_names(&mut self, extraction: &Extraction) -> Box<[Str]> {

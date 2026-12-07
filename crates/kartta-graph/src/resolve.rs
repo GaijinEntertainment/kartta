@@ -63,6 +63,9 @@ pub(crate) struct Call {
     pub(crate) initializes_by_default: bool,
     pub(crate) made_by_a_container: bool,
     pub(crate) arguments: u8,
+    /// The scalar types of a bare call's arguments and the namespaces it looks its name up in, as
+    /// [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the extraction read every argument's type.
+    pub(crate) argument_types: Option<Str>,
     pub(crate) local: Option<SymbolAt>,
     pub(crate) line: u32,
 }
@@ -87,6 +90,7 @@ impl Call {
             initializes_by_default: false,
             made_by_a_container: false,
             arguments: 0,
+            argument_types: None,
             local: None,
             line: 0,
         }
@@ -242,6 +246,7 @@ impl<'g> Cascade<'g> {
                     initializes_by_default: call.initializes_by_default(),
                     made_by_a_container: call.is_made_by_a_container(),
                     arguments: call.arguments(),
+                    argument_types: file.argument_types(index),
                     local: None,
                     line: call.line(),
                 })
@@ -265,6 +270,7 @@ impl<'g> Cascade<'g> {
                     initializes_by_default: false,
                     made_by_a_container: false,
                     arguments: 0,
+                    argument_types: None,
                     local: Some(SymbolAt::new(site.file, call.local)),
                     line: call.line,
                 }
@@ -1887,6 +1893,10 @@ impl<'g> Cascade<'g> {
                 .or_else(|| {
                     self.resolve_by_proximity(call, candidates, reach)
                         .filter(|&(at, _)| self.can_bind_by_name(call, at))
+                })
+                .or_else(|| {
+                    self.exact_scalar_overload(call)
+                        .map(|at| (at, confidence::INCLUDE))
                 })
                 .ok_or(Miss::Ambiguous),
         }

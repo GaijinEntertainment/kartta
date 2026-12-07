@@ -9,7 +9,7 @@ use memmap2::Mmap;
 use crate::key::{self, ContentHash, Namespace};
 
 pub(crate) const MAGIC: [u8; 8] = *b"KARTPACK";
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 3;
 pub(crate) const EXTENSION: &str = "pack";
 
 pub(crate) const FOOTER_LEN: usize = 40;

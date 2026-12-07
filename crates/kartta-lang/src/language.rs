@@ -366,6 +366,8 @@ pub struct Conventions {
     pub declared_types: DeclaredTypes,
     /// Whether the types of one qualified name are parts of one type.
     pub type_parts: TypeParts,
+    /// What a bare call that the cascade leaves ambiguous binds by the builtin arithmetic types of its arguments.
+    pub scalar_overloads: ScalarOverloads,
 }
 
 impl Conventions {
@@ -417,6 +419,7 @@ impl Conventions {
         exports: Exports::Recorded,
         declared_types: DeclaredTypes::Classes,
         type_parts: TypeParts::Apart,
+        scalar_overloads: ScalarOverloads::Unread,
     };
 }
 
@@ -449,6 +452,18 @@ pub enum TypeParts {
     /// They are parts of one type, as C#'s `partial` declarations are: the parents of every part are the type's, and
     /// a member any part holds is the type's own.
     OneType,
+}
+
+/// What a bare call that the cascade leaves ambiguous binds by the builtin arithmetic types of its arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ScalarOverloads {
+    /// Nothing: the extraction records no such types, or the language picks no overload by them.
+    #[default]
+    Unread,
+    /// The one free function of its name that each argument matches exactly, a non-template ahead of a template, where
+    /// every argument's type is one the extraction records.
+    Exact,
 }
 
 /// How the extraction writes each entry of `Symbol::parents`.
