@@ -13,9 +13,9 @@ assigned outside every function, bare or behind `export`, `declare`, `readonly` 
 is a variable symbol; an assignment that prefixes a command, `LANG=C sort`, or one inside a function is none. Bash has
 no namespaces, so the qualified name of a symbol is its name.
 
-Every command is a call of its name from the function around it. A subshell, a loop or a command substitution opens no
-scope. A command outside every function is a call from file scope, before the script's first definition too. A command
-binds a function or an alias of its name and never a variable. The handler of `trap cleanup EXIT` and the completer of
+Every command is a call of its name from the function around it; a subshell, a loop or a command substitution opens no
+scope. Outside every function, a command is a call from file scope, before the script's first definition too. It binds a
+function or an alias of its name and never a variable. The handler of `trap cleanup EXIT` and the completer of
 `complete -F _tool tool`, named as one word, are uses of them.
 
 ## Resolution

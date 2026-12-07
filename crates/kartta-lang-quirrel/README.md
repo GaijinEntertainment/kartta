@@ -7,14 +7,14 @@ whose extension is `nut`, in any case.
 
 ## What a file extracts to
 
-Every named function, class, enum, enum member and constant is a symbol, and so is a function, a lambda or a class
-bound to a name: a function value takes the name its callers use, from a table slot, a `let` or `local`, or the target
-of an `=` or `<-`. A member of a named or bound class is a method of the class, and `gui.Widget.build <- function() {}`
-is a method of `gui.Widget`. A data slot with a plain name, of a class or of a table a file-scope `let` or `local`
-binds, is a field, and a function such a table declares, `let t = { function f() {} }`, is a method of it; a function a
-slot of that table binds, `{ f = @() 1 }`, stays a free function, as an importer calls it by its bare name. A function
-value with no binding and no name of its own is no symbol: its calls and uses belong to the function around it, or to
-the file at its top level.
+Every named function, class, enum, enum member and constant is a symbol, and so is a function, a lambda or a class bound
+to a name: a function value takes the name its callers use, from a table slot, a `let` or `local`, or the target of an
+`=` or `<-`. A member of a named or bound class is a method of the class, and `gui.Widget.build <- function() {}` is a
+method of `gui.Widget`. A data slot with a plain name, of a class or of a table a file-scope `let` or `local` binds, is
+a field, and a function such a table declares, `let t = { function f() {} }`, is a method of it; a function a slot of
+that table binds, `{ f = @() 1 }`, stays a free function, as an importer calls it by its bare name. With no binding and
+no name of its own, a function value is no symbol: its calls and uses belong to the function around it, or to the file
+at its top level.
 
 A call records its callee and, for a member call, the whole receiver expression as written, except that `this.slot`
 gives way to the name the slot's value is built from where every write its owner's body makes settles on one name the
@@ -35,14 +35,15 @@ keep the module that a `from` import or a destructured `require` takes a name fr
 Every `import`, `from ... import`, and `require("spec")` or `require_optional("spec")` with one string literal names a
 module: an include of the file it resolves to, or an import kept as written when it names no file. A script resolves
 through the nearest `.sqconfig` in its directory or above it: `%name/rest` below the directory the file mounts as
-`name`, any other `.nut` specifier beside the script or below the first base path that holds it. A script that no
-`.sqconfig` governs resolves `%root/rest` and slashed or `.nut` specifiers under its nearest directory that holds them.
+`name`, any other `.nut` specifier beside the script or below the first base path that holds it. Where no `.sqconfig`
+governs a script, it resolves `%root/rest` and slashed or `.nut` specifiers under its nearest directory that holds them.
 A bare name is a native module. Under a `.sqconfig`, a path that names no file takes the one file that differs from it
 only in ASCII letter case, as the game's vromfs does; a mount's name, a specifier's `.nut` suffix, and every match
-without a `.sqconfig`, keep letter case. A file under a `test`, `tests` or `testData` directory in any case, the last
-where the Quirrel compiler keeps its test scripts, or named `*_test.nut` or `test_*.nut`, is test code; a file named
-`*.gen.*` or `*_gen.*`, or whose leading comments carry `@generated`, `DO NOT EDIT` or `Code generated`, is generated
-code.
+without a `.sqconfig`, keep letter case.
+
+A file under a `test`, `tests` or `testData` directory in any case, the last where the Quirrel compiler keeps its test
+scripts, or named `*_test.nut` or `test_*.nut`, is test code; a file named `*.gen.*` or `*_gen.*`, or whose leading
+comments carry `@generated`, `DO NOT EDIT` or `Code generated`, is generated code.
 
 ## Fingerprint
 
