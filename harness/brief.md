@@ -215,7 +215,7 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   `cfg(target_os)` paths, the watch backends, filesystem stamps. For those, at the tip:
   `docker run --rm --cpus N -v <worktree>:/src:ro -v <own-target>:/target -w /src -e CARGO_TARGET_DIR=/target
   -e CARGO_BUILD_JOBS=N -e RUST_TEST_THREADS=N -e RAYON_NUM_THREADS=N
-  kartta-linux-gates:1.100.0 sh -c 'cargo clippy --locked --workspace --all-targets --all-features -- -D warnings &&
+  kartta-linux-gates:1.100.1 sh -c 'cargo clippy --locked --workspace --all-targets --all-features -- -D warnings &&
   cargo test --locked --workspace --all-features'`. The image carries the pinned toolchain; if it is missing, build it
   with the command in `harness/linux-gates.Dockerfile`. Windows is checked by CI alone, so name in the report what a
   Windows path does and why you expect it to pass.
