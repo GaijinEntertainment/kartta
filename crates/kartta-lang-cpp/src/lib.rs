@@ -302,6 +302,7 @@ const CONVENTIONS: Conventions = {
     conventions.inherited_members = InheritedMembers::Found;
     conventions.values_are_call_targets = false;
     conventions.scope_separator = Some("::");
+    conventions.library_namespace = Some("std");
     conventions.include_reach = IncludeReach::Transitive;
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
     conventions.value_uses = ValueUses::Included;

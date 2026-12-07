@@ -285,6 +285,11 @@ pub struct Conventions {
     /// and one it takes none of binds an extension method of a type the value converts to. `None` where a language
     /// names none.
     pub library_types: Option<LibraryTypes>,
+    /// The namespace of the standard library, C++'s `std`, which a program declares in only to specialize the
+    /// library's templates: a definition of a qualified name in it that the graph holds is another library's own, and a
+    /// call of that name binds it only where the caller's file reaches a declaration of the name. `None` where a
+    /// language names none.
+    pub library_namespace: Option<&'static str>,
     /// The character that ends the name of the method an attribute write calls, Ruby's `=` in `f=`, where the language
     /// names one so. A call of such a method on a value whose type the graph does not follow, `x.f = 1`, binds only as
     /// a guess, because many types declare a writer of one name. `None` where a language names none.
@@ -385,6 +390,7 @@ impl Conventions {
         library_methods: &[],
         library_interface_methods: &[],
         library_types: None,
+        library_namespace: None,
         setter_suffix: None,
         included_runtime_members: IncludedRuntimeMembers::Any,
         untyped_owners: UntypedOwners::Types,
