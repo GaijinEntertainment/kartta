@@ -42,10 +42,11 @@ value, a call's result among them, and one of a method the class of its receiver
 the one method of their name, as a guess where the caller shares that name, or the one method of the name the files its
 using directives import declare, which is how an extension method of an imported namespace binds. A value of a
 predefined type, `string` or `int`, or of an array is of a class outside the repository, so a call on one binds nothing,
-an extension method's included, and so does an extension method called through its class, `Strings.Twice(s)`. A call
-bound to a method reaches each method of a class below that overrides or implements it, one whose parameters take the
-same types, a name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, taking any type. A call of
-a local, of a field or a property of a type around the call, which holds a delegate, or of a local function, and
+an extension method's included, and so does an extension method called through its class, `Strings.Twice(s)`.
+
+A call bound to a method reaches each method of a class below that overrides or implements it, one whose parameters take
+the same types, a name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, taking any type. A
+call of a local, of a field or a property of a type around the call, which holds a delegate, or of a local function, and
 `nameof`, record no call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the type
 it stands for.
 
