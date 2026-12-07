@@ -1965,6 +1965,66 @@ fn a_scoped_construction_whose_arguments_pick_no_one_class_binds_the_copy_its_fi
     assert_eq!(callees(&graph, "base::bind"), ["b/helper.h:1@88"]);
 }
 
+#[test]
+fn a_scoped_construction_binds_no_explicit_specialization_of_other_arguments() {
+    let mut user = including(
+        "use.cpp",
+        &["var.h"],
+        vec![
+            call(0, "ns::Var<Handle *>", 2),
+            call(1, "ns::Var<Array>", 3),
+            call(2, "ns::Only<int>", 4),
+        ],
+    );
+    user.symbols = vec![
+        function("read", 2),
+        function("array", 3),
+        function("only", 4),
+    ];
+    let headed = |name, line, head: &str| {
+        let mut symbol = class_in("ns", name, line, line + 1);
+        symbol.signature = Some(head.to_owned());
+        symbol
+    };
+    let files = [
+        file(
+            "var.h",
+            vec![
+                headed("Var", 1, "template <> struct Var<Array>"),
+                class_in("ns", "Var", 3, 4),
+                headed("Var", 5, "template <typename T> struct Var<T *>"),
+                headed("Only", 7, "template <> struct Only<Tag>"),
+            ],
+            Vec::new(),
+        ),
+        user,
+    ];
+
+    let graph = graph_of(cpp(), &files);
+    let misses = |caller: &str| -> Vec<Miss> {
+        let walk =
+            (graph.callees(caller, Limits::new(1).with_unbound(1))).expect("the caller is defined");
+        walk.unbound.iter().map(|call| call.miss).collect()
+    };
+
+    assert_eq!(
+        callees(&graph, "read"),
+        Vec::<String>::new(),
+        "an explicit specialization serves only the arguments its head names"
+    );
+    assert_eq!(
+        misses("read"),
+        [Miss::Ambiguous],
+        "the primary or the partial specialization beside it may take the arguments"
+    );
+    assert_eq!(callees(&graph, "array"), ["var.h:1@90"]);
+    assert_eq!(
+        misses("only"),
+        [Miss::Undefined],
+        "with every class an explicit specialization of other arguments, the class is one the graph does not hold"
+    );
+}
+
 fn derived_in(scope: &str, name: &str, (line, end_line): (u32, u32), parents: &[&str]) -> Symbol {
     let mut symbol = class_in(scope, name, line, end_line);
     symbol.parents = parents.iter().map(|&parent| parent.to_owned()).collect();
