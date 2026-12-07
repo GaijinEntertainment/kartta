@@ -7,6 +7,11 @@ use super::{child_nodes, exported_symbol};
 use crate::{BRACKET_INCLUDE, QUOTED_INCLUDE};
 
 pub(super) fn function_base_name(node: Node<'_>, source: &[u8]) -> String {
+    sanitize_name(&text(base_name(node), source))
+}
+
+/// The name a function's name ends in, past its template arguments and a `template` keyword: `f` of `template f<int>`.
+fn base_name(node: Node<'_>) -> Node<'_> {
     let mut node = node;
     loop {
         let inner = match node.kind() {
@@ -15,7 +20,7 @@ pub(super) fn function_base_name(node: Node<'_>, source: &[u8]) -> String {
             _ => None,
         };
         let Some(inner) = inner else {
-            return sanitize_name(&text(node, source));
+            return node;
         };
         node = inner;
     }
@@ -146,9 +151,16 @@ fn scoped_callee(function: Node<'_>, source: &[u8]) -> Option<String> {
     while terminal.kind() == "qualified_identifier" {
         terminal = terminal.child_by_field_name("name")?;
     }
-    let mut callee =
-        String::from_utf8_lossy(&source[function.start_byte()..terminal.start_byte()]).into_owned();
-    callee.push_str(&function_base_name(terminal, source));
+    let mut callee = String::with_capacity(function.byte_range().len());
+    callee.push_str(&String::from_utf8_lossy(
+        &source[function.start_byte()..terminal.start_byte()],
+    ));
+    let name = String::from_utf8_lossy(&source[base_name(terminal).byte_range()]);
+    if name.contains(char::is_whitespace) {
+        callee.push_str(&sanitize_name(&name));
+    } else {
+        callee.push_str(&name);
+    }
     if terminal != function
         && let Some(arguments) = template_arguments(terminal)
     {
