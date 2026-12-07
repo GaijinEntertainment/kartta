@@ -46,7 +46,8 @@ The resolver reads the repository's file names as the module index, because a mo
 stem: a relative `include`, or a relative `require` that ends in `.das` or `.das_project`, names that path from the
 importer; another relative `require` names the `.das` file of its module name under the importer's directory; a dotted
 or slashed specifier names the first file it reaches under the importer's directories, then the one file whose path ends
-with it, then the one file named for its last component; and a bare name names the one file named for it. A specifier
+with it, then the one whose path ends with what follows its first component, then the one file named for its last
+component; and a bare name names the one file named for it. A specifier
 two files could satisfy names neither, and every match is case-sensitive.
 
 A file under a `test` or `tests` directory in any case, or named `*_test.das` or `test_*.das`, is test code; a file
