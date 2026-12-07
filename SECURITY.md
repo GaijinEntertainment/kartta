@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report a vulnerability in kartta privately, through GitHub's private vulnerability reporting on this repository: open
+Report a vulnerability in kartta through GitHub's private vulnerability reporting on this repository: open
 the repository's security tab and choose **Report a vulnerability**, as GitHub's
 [Privately reporting a security vulnerability](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately)
 describes. The report stays private between you and the maintainers.

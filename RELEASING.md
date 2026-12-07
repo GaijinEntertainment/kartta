@@ -12,15 +12,15 @@ One version `X.Y.Z` goes out once, in lockstep, on every channel
 
 ## What cannot be undone
 
-- **Tags.** The ruleset `protect-release-tags` refuses to delete, move or update a `v*` or `bindings/go/v*` tag, and
-  has no bypass actor. A tag names its commit for good.
-- **crates.io.** A version can never be overwritten, and its code cannot be deleted. A yank stops new resolutions from
+- A tag names its commit for good. The ruleset `protect-release-tags` refuses to delete, move or update a `v*` or
+  `bindings/go/v*` tag, and has no bypass actor.
+- A crates.io version can never be overwritten, and its code cannot be deleted. A yank stops new resolutions from
   picking it, and a `Cargo.lock` that holds it still builds (Cargo's `publishing.md` and `cargo-yank.md`).
-- **npm.** A name and version can never be reused, even after an unpublish (npm's `npm-unpublish.md`). A deprecation
+- An npm name and version can never be reused, even after an unpublish (npm's `npm-unpublish.md`). A deprecation
   warns whoever installs it (`npm-deprecate.md`).
-- **Go.** A version is an immutable snapshot, and a proxy keeps serving it. A later version's `go.mod` retracts it
+- A Go version is an immutable snapshot, and a proxy keeps serving it. A later version's `go.mod` retracts it
   (the Go modules reference, "retract directive").
-- **Re-runs.** A re-run builds the same commit and ref as the run it repeats, up to 30 days after it (GitHub's
+- A re-run builds the same commit and ref as the run it repeats, up to 30 days after it (GitHub's
   "Re-running workflows and jobs"). A re-run of failed jobs also re-runs the jobs that depend on them.
 
 So a re-run can finish a cut whose tree is right, and nothing can change what `X.Y.Z` holds. **A fix that needs a new
@@ -57,7 +57,7 @@ commit is a lockstep `X.Y.(Z+1)` of every artifact**, cut from the start below, 
 
 5. Once both branches finish, run the install checks from the registries on every target:
    `gh workflow run verify-release.yml --ref vX.Y.Z -f version=X.Y.Z`. A check that fails on what the release published
-   is a defect in it, below.
+   is a defect in it: see "A defect in a published release" below.
 
 ## When a cut fails
 
@@ -127,8 +127,8 @@ A version without the defect stays as it is: a yank or a deprecation is for the 
 
 ## The settings a cut relies on
 
-The maintainer sets these when the repository goes public (#144), before the first tag, except the npm publishers,
-which go in within the 2 days before it. Before each cut, read back the settings a `gh api` line below names. The two
+The maintainer set these when the repository went public (#144), before the first tag, except the npm publishers,
+which went in within the 2 days before it. Before each cut, read back the settings a `gh api` line below names. The two
 publisher items are read only for a cut that adds a crate or an npm package, which first takes its `0.0.0` and its
 publisher: a publisher a release has used stays in place.
 
