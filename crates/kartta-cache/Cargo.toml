@@ -15,7 +15,7 @@ categories = ["caching", "filesystem"]
 workspace = true
 
 [dependencies]
-blake3 = "1.8.8"
+blake3 = "1.8.9"
 memmap2 = "0.9.12"
 
 [dev-dependencies]
