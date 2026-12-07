@@ -46,22 +46,23 @@ includes the type's `.kt` file where no `.java` one declares it.
 
 ## Calls and uses
 
-A method invocation is a call of its method's name, a class instance creation, `new User()`, one of the class it
-names, and `super(...)` and `this(...)` one of a constructor of the base class and of the caller's own class. A
-call written on a type, `Strings.join(a)`, on a local, a parameter or a field the file declares with its type,
-`user.save()`, or a bare call of a name a single-static import takes from a type, `join(a)`, binds a member of
-that type or one it inherits, and one written on `this` or `super` a member of the caller's class or of its base.
-A call on a field a base class declares `public` or `protected` in another file binds through the type that field is
-declared as, except through `super` where the caller's class declares a field of that name, which hides the base's
-and leaves the call no class. A call on a type outside the repository binds nothing, and one on any other value, a
-call's result among them, binds only the one method of its name, as a guess where the caller shares that name, and
-none where several classes declare it. A name that single-static imports take from two types records no call, since
-the arguments' types pick the method. A call bound to a method reaches each method of a class below that overrides it:
-one neither `private` nor `static`, marked `override` in Kotlin, whose parameters take the same types by their simple
-names, a Kotlin name of a Java class read as the Java one, a Kotlin primitive type as a Java primitive or its box and a
-Kotlin function type as `FunctionN` of its count of parameters, a receiver counted. A parent's type named with no lower
-case letter reads as a type variable of its class and takes a type of as many array dimensions or more, but no Java
-primitive type of as many, and a type variable a method declares reads as its erasure, its first bound or `Object`.
+A method invocation is a call of its method's name, a class instance creation, `new User()`, one of the class it names,
+and `super(...)` and `this(...)` one of a constructor of the base class and of the caller's own class. A call written on
+a type, `Strings.join(a)`, on a local, a parameter or a field the file declares with its type, `user.save()`, or a bare
+call of a name a single-static import takes from a type, `join(a)`, binds a member of that type or one it inherits, and
+one written on `this` or `super` a member of the caller's class or of its base. A call on a field a base class declares
+`public` or `protected` in another file binds through the type that field is declared as, except through `super` where
+the caller's class declares a field of that name, which hides the base's and leaves the call no class. A call on a type
+outside the repository binds nothing, and one on any other value, a call's result among them, binds only the one method
+of its name, as a guess where the caller shares that name, and none where several classes declare it. A name that
+single-static imports take from two types records no call, since the arguments' types pick the method.
+
+A call bound to a method reaches each method of a class below that overrides it: one neither `private` nor `static`,
+marked `override` in Kotlin, whose parameters take the same types by their simple names, a Kotlin name of a Java class
+read as the Java one, a Kotlin primitive type as a Java primitive or its box and a Kotlin function type as `FunctionN`
+of its count of parameters, a receiver counted. A parent's type named with no lower case letter reads as a type variable
+of its class and takes a type of as many array dimensions or more, but no Java primitive type of as many, and a type
+variable a method declares reads as its erasure, its first bound or `Object`.
 
 A field read or written by its bare name, through `this` or `super`, or on a value whose type the file names, and a
 type named in a declaration, a cast, an `instanceof`, a class literal or an annotation, are uses. A use binds by its

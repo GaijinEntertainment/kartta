@@ -20,16 +20,17 @@ and `api.TestRun.tests.name`. An embedded type is a parent of the type that embe
 
 A call records its callee and, for a member call, its receiver as a type path: the type of the operand's value, as far
 as the file's declarations spell it. `s.client.Do()` in `func f(s *Server)` records `Server.client`, and `w.draw()` in
-`func (w *Widget) run()` records `Widget`; the graph follows the path through the value types each definition records,
-a field's type or a function's results, to the method the call reaches. A name outside a call — a
-type in a signature, a field, a conversion, a package-level value or function — is a use of what it names, unless a
-local binding covers it. A member taken on a value without a call, `s.client` or the method value `w.draw`, is a use
-whose receiver is the same type path, and so is each key of a struct literal, `Config{Timeout: 5}`, and each element of
-one without keys whose struct the file declares, `Config{5, 3}`; a literal of an anonymous struct assigned to no name
-keeps none. A key of a map, slice or array literal whose type is written so or declared so in the file reads the value
-it names, and so does an unexported key of another package's type; a key of a sibling file's type, or an exported key
-of another package's, writes a field. Each use is marked a read, a write — the left side of `=`, a struct literal's key
-or element — or an update, `+=` or `++`.
+`func (w *Widget) run()` records `Widget`; the graph follows the path through the value types each definition records, a
+field's type or a function's results, to the method the call reaches.
+
+A name outside a call — a type in a signature, a field, a conversion, a package-level value or function — is a use of
+what it names, unless a local binding covers it. A member taken on a value without a call, `s.client` or the method
+value `w.draw`, is a use whose receiver is the same type path, and so is each key of a struct literal,
+`Config{Timeout: 5}`, and each element of one without keys whose struct the file declares, `Config{5, 3}`; a literal of
+an anonymous struct assigned to no name keeps none. A key of a map, slice or array literal whose type is written so or
+declared so in the file reads the value it names, and so does an unexported key of another package's type; a key of a
+sibling file's type, or an exported key of another package's, writes a field. Each use is marked a read, a write — the
+left side of `=`, a struct literal's key or element — or an update, `+=` or `++`.
 
 ## Resolution
 
