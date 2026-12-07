@@ -35,8 +35,8 @@ is no substitute: its `-lunwind` fails on Alpine, where gcc brings the unwinder.
 - Null params with a zero length, empty text, text of whitespace alone and the JSON `null` all read as `{}`.
 - A method refuses a field it does not know with `invalid_params`, and any JSON that is neither an object nor `null`.
 - An answer may gain a field in any release. A consumer ignores the keys it does not know.
-- An integer fits an unsigned 64-bit value; a param a line or a depth fits 32 bits, `min_confidence` 8 bits, and `score`
-  of a [`FuzzyMatchView`](#fuzzymatchview) is a signed 32-bit value.
+- An integer fits an unsigned 64-bit value; a param that is a line or a depth fits 32 bits, `min_confidence` 8 bits, and
+  `score` of a [`FuzzyMatchView`](#fuzzymatchview) is a signed 32-bit value.
 - A path is relative to the root and uses `/`, except the `path` of a [`StoredError`](#storederror), which is the path
   as the system spells it, and `content_cache` and the `dir` of a [`ContentIndex`](#contentindex), which reach the
   system as the caller wrote them.
@@ -49,11 +49,11 @@ is no substitute: its `-lunwind` fails on Alpine, where gcc brings the unwinder.
   uses, and `type_uses_unrecorded` and `data_uses_unrecorded` name where it records none of a kind.
 - `version` needs no build. Every other method but `build` and `cancel` asks what the last finished build made, and
   answers `not_built` or `building` when there is none. `fuzzy`, `glob`, `grep`, `list` and `stats` also answer from the
-  index a build a cancel stopped left, and name it in `stopped_build`, [`StoppedView`](#stoppedview).
-- `build`, `grep` and `refresh` take an `id` of the caller's choosing, 0 among them, which `cancel` stops them by. A
-  binding over the wire gives each call it runs a `binding_id` as well, so that its own cancels never meet its callers'
-  ids. `cancel` with neither stops every call in flight. Each of these methods blocks its calling thread until it
-  answers.
+  index left by a build a cancel stopped, and name it in `stopped_build`, [`StoppedView`](#stoppedview).
+- `build`, `grep` and `refresh` take an `id` of the caller's choosing, 0 among them, which `cancel` stops them by. Each
+  of the three blocks its calling thread until it answers. A binding over the wire gives each call it runs a
+  `binding_id` as well, so that its own cancels never meet its callers' ids. `cancel` with neither stops every build,
+  grep and refresh in flight.
 
 ## Surface
 
@@ -65,9 +65,9 @@ is no substitute: its `-lunwind` fails on Alpine, where gcc brings the unwinder.
   [`Segment`](#segment). What a change to a range of a file's lines reaches.
 - `build`: params [`BuildParams`](#buildparams), answer [`StatsAnswer`](#statsanswer). Walks the tree once and builds
   the file index and every graph. Builds run one at a time, and each drops the engine the handle held before it walks. A
-  build that fails leaves the handle with no engine. A build a cancel stops leaves the index of what it reached, unless
-  it reached nothing, and no engine. A build that finished before its cancel landed answers `build_cancelled` and leaves
-  its engine.
+  build that fails leaves the handle with no engine. A build a cancel stops leaves no engine, and leaves the index of
+  what it reached unless it reached nothing. A build that finished before its cancel landed answers `build_cancelled`
+  and leaves its engine.
 - `call_path`: params [`CallPathParams`](#callpathparams), answer [`Matches`](#matches) of [`CallPath`](#callpath). A
   chain of calls between two symbols.
 - `callees`: params [`WalkParams`](#walkparams), answer [`Matches`](#matches) of [`Walk`](#walk). What a symbol calls.
@@ -137,8 +137,8 @@ its family, and a family names one graph.
 ### Bounds
 
 - `ABI_VERSION`: 1. What `kartta_abi_version` returns, and `abi` of [`About`](#about).
-- `CANCELLED_AHEAD_LIMIT`: 1,024. The named cancels that stopped nothing a handle remembers, per kind of call and per
-  name, for a call that has not entered yet; a further one forgets the oldest.
+- `CANCELLED_AHEAD_LIMIT`: 1,024. The cancels a handle remembers that named a call and stopped nothing, per kind of call
+  and per name, for a call that has not entered yet; a further one forgets the oldest.
 - `ERRORS_LISTED`: 20. The failures a [`Listed`](#listed) lists.
 - `UNMATCHED_LISTED`: 5. The definitions an [`Unmatched`](#unmatched) lists.
 
@@ -161,8 +161,8 @@ Also what `kartta_open` writes to its error out-parameter.
 
 ### ErrorCode
 
-- `build_cancelled`: A cancel stopped the build, whose index the file queries answer from when it holds an entry, or
-  that the cancel came too late to stop.
+- `build_cancelled`: A cancel stopped the build, or came too late to stop it. The file queries answer from a stopped
+  build's index when it holds an entry.
 - `build_failed`: The build stopped on a failure, which leaves no index.
 - `building`: A build is in flight; ask again once it finishes.
 - `internal`: The engine panicked, `kartta_call` could not start its thread, or an answer could not be encoded. The
@@ -217,8 +217,8 @@ and no cache.
 - `content_index` ([`ContentIndex`](#contentindex), optional): Builds a trigram index of file content, kept where it
   says. Absent builds none.
 - `content_cache` (string, optional): A directory per-file data is shared through across builds.
-- `content_cache_ttl_secs` (integer, optional): Seconds after the build that computed it began that a cache entry
-  expires. Absent or 0 is a week.
+- `content_cache_ttl_secs` (integer, optional): How long a cache entry lasts, in seconds from the start of the build
+  that computed it. Absent or 0 is a week.
 - `stamps` (boolean, optional): Keeps the time each file the build reads last changed, so that a refresh reads again
   only the files that changed since and those a change reaches. It holds memory for as long as the index lives. Absent
   is false, unless `watch` is set, which keeps stamps. `watch` with `stamps` false answers `invalid_params` and
@@ -250,8 +250,8 @@ An object whose `storage` key names where the index lives.
 
 ### CancelParams
 
-Naming no call stops every build in flight, running or waiting its turn, every grep and every refresh in flight. A call
-that enters afterwards runs: to stop a call that may not have entered, name it.
+Naming no call stops every build in flight, whether it runs or waits its turn, and every grep and every refresh in
+flight. A call that enters afterwards runs: to stop a call that may not have entered, name it.
 
 - `build` (integer, optional): The id of the build to stop.
 - `grep` (integer, optional): The id of the grep to stop.
@@ -477,9 +477,9 @@ How a site touches a symbol. A call reads it.
 
 ### StoppedView
 
-A cancel stopped the last build, so the handle holds its index and no graph, and an answer that carries this lacks what
-that index lacks: a path it does not name may exist. The next build replaces it. It answers no refresh and follows
-nothing.
+A cancel stopped the last build, so the handle holds that build's index and no graph. An answer that carries this object
+lacks what the index lacks: a path the answer does not name may exist. The index answers no refresh and follows nothing,
+and the next build replaces it.
 
 - `entries` (integer, always): The entries the index holds. Which ones depends on where the walk's threads stood.
 - `unvisited` (integer, always): The entries the walk listed and the cancel turned away: a floor on what the index
@@ -529,8 +529,8 @@ The fields of [`Stats`](#stats), and:
 - `files_without_symbols` (integer, always): The files it holds with no definition: their language found none, or could
   not parse them.
 - `symbols` (integer, always): The definitions it holds.
-- `kinds` (object, always): The definitions of each [`SymbolKind`](#symbolkind), keyed by its label, every kind the
-  graph holds none of left out.
+- `kinds` (object, always): The definitions of each [`SymbolKind`](#symbolkind), keyed by its label, leaving out every
+  kind the graph holds none of.
 - `calls` (integer, always): The calls written by name inside a definition.
 - `local_calls` (integer, always): The calls of a definition local to the caller's body.
 - `uses` (integer, always): The uses of a name outside a call inside a definition: the four counts below together.
@@ -552,23 +552,23 @@ The fields of [`Stats`](#stats), and:
 
 What the content cache did for the build and every refresh since, added up. Each count only grows for the life of the
 engine, so a host that reads it now and again derives rates from the differences. A build that replaces the engine
-starts it again, and a refresh that fails adds what its store did all the same.
+starts the counts again, and a refresh that fails adds what its store did all the same.
 
 - `unopened` (integer, always): The build and refreshes that could not open the cache directory, and so shared
   nothing; each also listed a `cache` failure.
 - `hits` (integer, always): The lookups a sound entry answered.
 - `hit_bytes` (integer, always): The payload bytes those lookups lent.
-- `misses` (integer, always): The lookups no entry answered. A lookup whose key only an entry of another producer or
-  format holds counts here, since the cache keys each producer and format apart.
-- `damaged` (integer, always): The lookups whose key only entries hold whose payload lies outside their pack or fails
-  its check, answered as misses.
+- `misses` (integer, always): The lookups no entry answered. A lookup whose key is held only by an entry of another
+  producer or format counts here, since the cache keys each producer and format apart.
+- `damaged` (integer, always): The lookups whose key is held only by entries whose payload lies outside their pack or
+  fails its check, answered as misses.
 - `published` (integer, always): The entries the build and refreshes published.
 - `published_bytes` (integer, always): Their payload bytes.
 - `unpublished` (integer, always): The entries the build and refreshes computed and could not publish, because a
   write into the directory failed.
 - `merged` (integer, always): The packs the merges merged.
 - `expired` (integer, always): The entries past their time to live the merges removed.
-- `orphans` (integer, always): The temporary files of writers that never published that the merges removed.
+- `orphans` (integer, always): The temporary files the merges removed, left by writers that never published.
 - `unreadable` (integer, always): The files with the pack extension the cache could not read, of another format or
   damaged, that the merges removed.
 - `unremoved` (integer, always): The files the merges meant to remove and could not, which stay in the directory.
@@ -596,8 +596,8 @@ The failures a build or a refresh collected rather than stopped on.
   When false, the index takes a change in only through `refresh` or another build.
 - `reason` (string, optional): Why the watch a build asked for is off: it could not start, or it stopped. Absent while
   the watch follows the tree, and when the build asked for no watch.
-- `restarts` (integer, optional): The watchers started over a refresh of the whole tree, because the one before dropped
-  changes, stopped, met the inotify limit, or saw the root deleted or moved. Absent when none was.
+- `restarts` (integer, optional): How many times a new watcher was started over a refresh of the whole tree, because the
+  one before dropped changes, stopped, met the inotify limit, or saw the root deleted or moved. Absent when none was.
 
 ### RefreshAnswer
 
@@ -633,9 +633,9 @@ The failures a build or a refresh collected rather than stopped on.
 The answer of a query about one file, with the fields of the answer named beside the method when `held` is true.
 
 - `file` (string, always): The file asked about.
-- `graph` (string, optional): The graph of the language that claims the file, absent when none does or when `missing`
-  or `directory` is present. Present beside a `held` of false, that graph holds no record of the file, and a `special`
-  or a `symlink` beside it says why.
+- `graph` (string, optional): The graph of the language that claims the file, absent when none does or when `missing` or
+  `directory` is present. When `graph` is present beside a `held` of false, that graph holds no record of the file, and
+  a `special` or a `symlink` beside it says why.
 - `held` (boolean, always): Whether that graph holds the file.
 - `missing` (boolean, optional): Present, and true, when the index holds no such path.
 - `directory` (boolean, optional): Present, and true, when the index holds the path as a directory: pass one of its
@@ -644,8 +644,9 @@ The answer of a query about one file, with the fields of the answer named beside
   which [`ListedView`](#listedview)'s `kind` names `other`: no graph holds it, whatever its name.
 - `symlink` ([`SymlinkView`](#symlinkview), optional): Present when the index holds the path as a symlink, which no
   graph holds whatever it points at: pass its `path` instead.
-- `declined` ([`DeclinedView`](#declinedview), optional): The language that leaves the held file out of its graph, a
-  file of its kind it does not claim. A held file with no `graph` and no `declined` is one no language claims.
+- `declined` ([`DeclinedView`](#declinedview), optional): The language that leaves a file the index holds out of its
+  graph, a file of its kind it does not claim. A file the index holds with no `graph` and no `declined` is one no
+  language claims.
 
 ### SymlinkView
 
@@ -675,8 +676,8 @@ The answer of a query over the graphs.
 - `from_read_as` (string, optional): The reading of `from` of a `call_path`, each end read on its own.
 - `to_read_as` (string, optional): The reading of `to` of a `call_path`.
 - `unmatched` ([`Unmatched`](#unmatched), optional): Why `matches` is empty when the name, or its reading, names
-  definitions of the kinds the method selects and picks none of them, names definitions none of which is of such a
-  kind, or names no definition while names one edit from it do.
+  definitions of the kinds the method selects and picks none of them, names definitions none of which is of such a kind,
+  or names no definition while names that are one edit from it do.
 - `from_unmatched` ([`Unmatched`](#unmatched), optional): The same for `from` of a `call_path`.
 - `to_unmatched` ([`Unmatched`](#unmatched), optional): The same for `to` of a `call_path`.
 
@@ -726,12 +727,12 @@ A symbol a name also selects that the answer passed over.
 - `depth` (integer, always): How many calls away it is.
 - `confidence` (integer, always): How sure the resolution of the call is, 0 to 100.
 - `line` (integer, always): The line of the call.
-- `through` ([`Definition`](#definition), optional): The method the call binds where it reaches the called method only
-  through it, in a walk over callers or over callees: a method of the same name that an interface, a trait or a base
-  class of the called method's owner declares, so the call runs whichever implementation the value holds. In either
-  walk, it is also the field of function type a Go call calls where it reaches the function only as a value the
-  caller's package assigns to that field, so the call runs whichever function the field holds. Absent for a call that
-  binds the reached symbol itself.
+- `through` ([`Definition`](#definition), optional): The method the call binds, where the call reaches the called method
+  only through that method, in a walk over callers or over callees: a method of the same name that an interface, a trait
+  or a base class of the called method's owner declares, so the call runs whichever implementation the value holds. In
+  either walk, `through` is also the field of function type a Go call calls, where the call reaches the function only as
+  a value the caller's package assigns to that field, so the call runs whichever function the field holds. Absent for a
+  call that binds the reached symbol itself.
 
 ### CallersView
 
@@ -806,9 +807,9 @@ The fields of [`References`](#references), and:
   a type where code names it as one: an empty `sites` then does not show that nothing uses the type.
 - `data_uses_unrecorded` (boolean, optional): Present, and true, when `symbol` is a field, a variable or a constant of a
   kind whose reads and writes its graph records nowhere, or a variable, a constant, a function or a type local to a
-  function body, whose reads and writes, a function's uses as a value and a type's uses as a type or a value among them,
-  no graph records: `sites` then hold only uses that spell the name as something else, such as a call, never one of its
-  reads or writes, so an empty `sites` does not show that nothing uses it.
+  function body. No graph records the reads and writes of such a local, a function's uses as a value and a type's uses
+  as a type or a value among them. `sites` then hold only uses that spell the name as something else, such as a call,
+  never one of its reads or writes, so an empty `sites` does not show that nothing uses it.
 
 ### References
 
@@ -823,8 +824,8 @@ The fields of [`References`](#references), and:
 - `ambiguous` (integer, always): The calls of the symbol's name that bound no definition because several definitions of
   the name may be meant, and the uses of a member's name on a value whose type the graph could not follow.
 - `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses the symbol's name
-  and sees the symbol, in path order. They are no sites: the graph keeps no line for them and not how they touch the
-  symbol, so neither `limit` nor `access` bounds them. Absent when none.
+  and sees the symbol, in path order. They are no sites: the graph keeps no line for them and no record of how they
+  touch the symbol, so neither `limit` nor `access` bounds them. Absent when none.
 
 ### Reference
 
@@ -982,10 +983,10 @@ The fields of [`Change`](#change), and why no graph holds each region `unheld_re
 - `directory_regions` (integer, always): The regions whose path the index holds as a directory: pass its files
   instead, which `list` lists.
 - `special_regions` (integer, always): The regions whose path the index holds as a socket, a fifo or a device node.
-- `unclaimed_regions` (integer, always): The regions of held files that no language claims or declines.
-- `declined` (array of [`DeclinedRegionsView`](#declinedregionsview), always): The regions of held files that a
-  language leaves out of its graph, per language and reason, in the order the regions first name them. The rest of
-  `unheld_regions` are regions of held files that the graph claiming them holds no record of.
+- `unclaimed_regions` (integer, always): The regions of files the index holds that no language claims or declines.
+- `declined` (array of [`DeclinedRegionsView`](#declinedregionsview), always): The regions of files the index holds that
+  a language leaves out of its graph, per language and reason, in the order the regions first name them. The rest of
+  `unheld_regions` are regions of files the index holds that the graph claiming them holds no record of.
 
 ### DeclinedRegionsView
 
@@ -1065,16 +1066,16 @@ Each definition counts once, under the first reason that holds for it.
 - `entry` (integer, always): Entry points, which run with no call that spells their name.
 - `vendored` (integer, always): Vendored code.
 - `unobservable` (integer, always): Of a kind that no call and no use the language records shows to be used.
-- `uncertain` (integer, always): Definitions that a call or a use of their name may reach which binds no definition, or
-  binds one only by proximity.
+- `uncertain` (integer, always): Definitions that may be reached by a call or a use of their name which binds no
+  definition, or binds one only by proximity.
 - `dispatched` (integer, always): Methods a call through another type may reach.
 - `reflected` (integer, always): Definitions the language's runtime reads or writes by their name, through reflection.
 
 ### Resolution
 
 - `sites` (integer, always): The call sites resolved.
-- `bound` (array of [`Bound`](#bound), always): The sites that bound a definition, the surest first, every confidence no
-  site bound at left out.
+- `bound` (array of [`Bound`](#bound), always): The sites that bound a definition, the surest first, leaving out every
+  confidence no site bound at.
 - `edges` (integer, always): The pairs of a caller and the definition it calls, each pair once.
 - `misses` ([`Misses`](#misses), always): The sites that bound none, by reason.
 - `unbound` (array of [`Unbound`](#unbound), always): Sites that bound none, in path order, at most the limit.
@@ -1239,8 +1240,8 @@ Each value is the engine's label. From `cancelled` on, a failure stops the call,
 
 ### Narrowing
 
-Each value is the engine's label, decided once per search. Every value but `narrowed` reads every candidate it cannot
-settle unopened, and answers `ruled_out` 0.
+Each value is the engine's label, decided once per search. Under every value but `narrowed`, the search reads every
+candidate it cannot settle unopened, and answers `ruled_out` 0.
 
 - `narrowed`: The content index ruled out each candidate missing a trigram every match must contain, none at all
   where every candidate holds them.
@@ -1293,8 +1294,8 @@ The highest band whose rule holds answers.
 - `several`: Several definitions under the path prefix end with the name and it picks none of them.
 - `outside_prefix`: The name names definitions outside the path prefix, none under it, or one that the selector looks
   at.
-- `off_line`: It names definitions under the path prefix that start off the line and at most one on it, these counting
-  and listing those outside the prefix too.
+- `off_line`: It names definitions under the path prefix that start off the line and at most one on it; `total` and
+  `listed` hold those outside the prefix too.
 - `one_edit`: It names no definition of any kind, and these are named one edit from it.
 - `other_kind`: It names definitions and none is of a kind the method selects: these are every one of them, wherever
   it lies. Only `references` and `implementations` refuse a kind, so only they carry it.
