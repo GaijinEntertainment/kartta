@@ -3,10 +3,10 @@
 Every language the kartta code graph ships, as one set to build an engine with, or a selection of them by name.
 
 kartta's engine names no language of its own: `Engine::build` takes the languages to build with, each a value
-implementing `kartta_lang::Language`, and kartta's own twenty-four live in eighteen language crates,
-`kartta-lang-jsts` holding four and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives
-every one of them, and `select(names)` gives the ones a list names, for a consumer that takes the list from its own
-caller, so neither has to name those crates.
+implementing `kartta_lang::Language`. kartta's own twenty-four live in eighteen language crates, `kartta-lang-jsts`
+holding four and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives every one of them,
+and `select(names)` gives the ones a list names, for a consumer that takes the list from its own caller, so a consumer
+of either function names none of those crates.
 
 | Name         | Crate                 | Files                                                                    |
 |--------------|-----------------------|--------------------------------------------------------------------------|
@@ -39,21 +39,21 @@ caller, so neither has to name those crates.
 
 ## Order
 
-Each language claims its files by extension, and Jam its `jamfile`s by name too, in any case, and no two claim the same
-file. The engine hands a file to the first language that claims it, so the order decides only the order the engine lists
-the graphs and counts of the languages in, and that a consumer's own language put after them gets only the files none of
-them claims.
+Each language claims its files by extension, and Jam its `jamfile`s by name too, both in any letter case. No two claim
+the same file. The engine hands a file to the first language that claims it, so the order decides only the order the
+engine lists the graphs and counts of the languages in, and that a consumer's own language put after them gets only the
+files none of them claims.
 
 ## Selection
 
 `select` takes the names as `NAMES` spells them, exactly, and gives their languages in the order of `NAMES`, each once
 however often it is named. A name that is not one of `NAMES` fails the whole selection with `UnknownLanguages`, whose
-message names every such name and lists `NAMES`. No name selects no language, which builds an engine that indexes
-the tree and holds no graph.
+message names every such name and lists `NAMES`. An empty list of names selects no language, which builds an engine that
+indexes the tree and holds no graph.
 
 TypeScript, TSX, JavaScript and Vue are four languages of one family, `jsts`, and each is selected by its own name.
 Naming `typescript` without `tsx` builds the `.ts`, `.mts` and `.cts` files into the family's graph and leaves the
-`.tsx` files out of every graph: the index still holds them, but nothing they define is in a graph, so a call from a
+`.tsx` files out of every graph. The index still holds them, but nothing they define is in a graph, so a call from a
 `.ts` file into a component of one binds to nothing and counts as unresolved. Naming any other part of the family leaves
 the rest out the same way.
 

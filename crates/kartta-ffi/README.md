@@ -9,8 +9,9 @@ builds on the `Kartta` type of the rlib.
 
 [`WIRE.md`](WIRE.md) is the reference for a C consumer: the link command of each target, then every method, field,
 default, error code and enumerated value.
-A file in [`tests/golden`](tests/golden) pins each method: a request on the fixture tree beside it, and the answer it
-gets.
+
+A file in [`tests/golden`](tests/golden) pins each method: a request on the fixture tree beside that directory, and the
+answer the request gets.
 
 ```c
 KarttaString error;
