@@ -25,12 +25,11 @@ assert_eq!(index.size("src/main.rs"), Some(12)); // read now, kept
 - **Paths are forward-slash and root-relative on every platform.** Windows is a first-class target, so no surface
   returns an OS-native separator where a path names an entry. Two surfaces are native instead, because both point at a
   place on disk rather than at an entry: `Index::root`, which an entry's path is joined onto to open it, and
-  `BuildError::native_path`, which tells an operator where to go and look. One form for identity, the other for access.
+  `BuildError::native_path`, which tells an operator where to go and look.
 - **A symlink is reported, never read through.** Its content is either already indexed under the target's own path or is
   not the repository's at all, so following one would either duplicate a file under a second path or read outside the
   tree. It is never descended and never stat'd through — a dangling link and a live one are indistinguishable to every
-  query here, so the syscall that tells them apart would buy nothing. Indexed is therefore not the same as readable, by
-  rule rather than by accident.
+  query here, so the syscall that tells them apart would buy nothing. Indexed is therefore not the same as readable.
   The rule covers the tree as walked, not a writer changing it underneath: a directory replaced by a symlink before
   the walk lists it is descended through, and on Windows a file replaced by a symlink before a later read is read
   through.
@@ -58,9 +57,9 @@ built-in names are not binary by construction. `svg` is XML, listed because in p
 data, so an SVG reports binary without being read. `dag` is Dagor's binary format and also names the text workflow
 files of the Condor job scheduler, so a tree that holds those states a set of its own.
 
-`BuildOptions::binary_extensions` sets which extensions decide. The default is the built-in set; a caller adds its own
-asset formats to it by union, or states a whole set of its own. An extension no file carries is not an error, because
-most of the built-in set is absent from any one tree.
+`BuildOptions::binary_extensions` sets which extensions decide. It defaults to the built-in set; a caller adds its own
+asset formats to that set by union, or states a whole set of its own. An extension no file carries is not an error,
+because most of the built-in set is absent from any one tree.
 
 ## Ignore rules
 
@@ -70,7 +69,7 @@ git's own rules stop at a repository boundary — its contents are still indexed
 tree rather than a git index.
 
 `BuildOptions::pruned_names` names what else is never indexed and never descended: the clutter an editor or the
-operating system leaves in a tree. The default is `.idea`, `.vscode`, `.fleet` and `.DS_Store`; a caller adds its own
+operating system leaves in a tree. It defaults to `.idea`, `.vscode`, `.fleet` and `.DS_Store`; a caller adds its own
 names to that set by union, or states a `PrunedNames` of its own, which prunes nothing beyond `.git` when empty. An
 entry so named is pruned at any depth and whatever its kind, before any ignore rule is
 consulted, so no negation brings it back and `IgnoreSources::None` keeps it out too. While ignore rules apply,
@@ -87,7 +86,7 @@ the tree — `$GIT_DIR/info/exclude`, `core.excludesFile`, the XDG fallback — 
 that up: the same tree then indexes differently on a laptop and in CI. That is git's behaviour and sometimes what a
 caller wants, but never something to switch on by accident, which is why it is an enumerated field rather than a flag.
 
-The guarantee is over the tree on disk, never over a commit. A build reads the working tree and not git's index, so two
+The guarantee is over the tree on disk, never over a commit: a build reads the working tree and not git's index, so two
 checkouts of one commit index differently whenever their untracked, unignored content differs.
 
 An ignore file that is a symlink pointing out of the tree is refused and reported rather than followed — otherwise a
@@ -107,7 +106,7 @@ crate, and `git ls-files` is the one that does not.
 `Index::build` returns a `BuildOutcome`: the index plus the failures the build survived. Only an unlistable root and an
 unstartable thread pool are fatal. `Index::build_with` takes a cancel token too, and a cancellation is returned rather
 than survived, as `BuildError::Stopped`, whose `Stopped` hands back the index of whichever entries the threads reached
-and counts those it turned away. Each surviving kind costs something different, and the difference is the point:
+and counts those it turned away. Each surviving kind costs something different:
 
 - An unreadable directory costs its whole subtree, and an entry whose type will not resolve costs that entry.
 - An unreadable `.gitignore` costs its rules, so the index *holds* what that file would have hidden.
@@ -133,10 +132,10 @@ for the same reason. Matching ignores case, which is this crate's choice and not
 the filesystem does with case, a different question from what a search should do with it.
 
 A ranking answers how many paths matched beside the ones it returns, so ten paths read as ten of however many matched.
-A limit keeps the best of every match it scores, so the count is a tally of that work. An empty query is not counted:
-it matches every path in index order, so under a limit it stops there without reading the rest, and without one it
-returns every match. A glob counts its matches as well: under a limit it reads on past the last path it returns and
-matches the filter against every path left, on the index's threads.
+Under a limit it keeps the best of every match it scores, so the count is a tally of that work. An empty query is not
+counted: it matches every path in index order, so under a limit it stops there without reading the rest, and without
+one it returns every match. A glob counts its matches as well: under a limit it reads on past the last path it returns
+and matches the filter against every path left, on the index's threads.
 
 `glob` and `fuzzy` take an exclusion beside the `Filter` that selects, as a listing and a content search do: a matched
 directory is removed with everything beneath it before a limit sees it, so a capped answer stays exact. A ranking skips
