@@ -8,6 +8,96 @@ use crate::{EXTENSIONS, QUOTED_INCLUDE};
 
 const HEADER_EXTENSIONS: [&str; 6] = ["", ".h", ".hpp", ".c", ".cpp", ".cc"];
 
+/// The headers POSIX.1-2024 specifies, ISO C's among them, sorted.
+const POSIX_HEADERS: [&str; 86] = [
+    "aio.h",
+    "arpa/inet.h",
+    "assert.h",
+    "complex.h",
+    "cpio.h",
+    "ctype.h",
+    "devctl.h",
+    "dirent.h",
+    "dlfcn.h",
+    "endian.h",
+    "errno.h",
+    "fcntl.h",
+    "fenv.h",
+    "float.h",
+    "fmtmsg.h",
+    "fnmatch.h",
+    "ftw.h",
+    "glob.h",
+    "grp.h",
+    "iconv.h",
+    "inttypes.h",
+    "iso646.h",
+    "langinfo.h",
+    "libgen.h",
+    "libintl.h",
+    "limits.h",
+    "locale.h",
+    "math.h",
+    "monetary.h",
+    "mqueue.h",
+    "ndbm.h",
+    "net/if.h",
+    "netdb.h",
+    "netinet/in.h",
+    "netinet/tcp.h",
+    "nl_types.h",
+    "poll.h",
+    "pthread.h",
+    "pwd.h",
+    "regex.h",
+    "sched.h",
+    "search.h",
+    "semaphore.h",
+    "setjmp.h",
+    "signal.h",
+    "spawn.h",
+    "stdalign.h",
+    "stdarg.h",
+    "stdatomic.h",
+    "stdbool.h",
+    "stddef.h",
+    "stdint.h",
+    "stdio.h",
+    "stdlib.h",
+    "stdnoreturn.h",
+    "string.h",
+    "strings.h",
+    "sys/ipc.h",
+    "sys/mman.h",
+    "sys/msg.h",
+    "sys/resource.h",
+    "sys/select.h",
+    "sys/sem.h",
+    "sys/shm.h",
+    "sys/socket.h",
+    "sys/stat.h",
+    "sys/statvfs.h",
+    "sys/time.h",
+    "sys/times.h",
+    "sys/types.h",
+    "sys/uio.h",
+    "sys/un.h",
+    "sys/utsname.h",
+    "sys/wait.h",
+    "syslog.h",
+    "tar.h",
+    "termios.h",
+    "tgmath.h",
+    "threads.h",
+    "time.h",
+    "uchar.h",
+    "unistd.h",
+    "utmpx.h",
+    "wchar.h",
+    "wctype.h",
+    "wordexp.h",
+];
+
 pub(crate) struct CppResolver;
 
 impl Resolver for CppResolver {
@@ -95,6 +185,23 @@ impl<'r> Includes<'r> {
         })
     }
 
+    // constraint: a header POSIX specifies comes with the toolchain or the system, and a tree's copy of one is a
+    // stand-in for a system that lacks it, a Windows `win32/netinet/tcp.h`, or a C library's own, which a build reads
+    // only through an include directory it sets for that project, so an angle include of one names the copy whose root
+    // holds the including file or sits beside it, the deepest root first, and otherwise none; a bare name's root is
+    // its copy's own directory, which an angle include does not search, so `<time.h>` names none
+    fn system_stand_in(&self, spec: &str, path: &str) -> Option<String> {
+        if !spec.contains('/') {
+            return None;
+        }
+        let candidates: Vec<String> = self.repository.files_named(base(spec)).collect();
+        sole_highest(
+            copies(&candidates, spec)
+                .filter(|(root, _)| path.starts_with(root) || sits_beside(root, path))
+                .map(|(root, candidate)| (root.len(), candidate)),
+        )
+    }
+
     fn probe(&self, stem: &str) -> Option<String> {
         HEADER_EXTENSIONS
             .iter()
@@ -118,10 +225,13 @@ impl Includes<'_> {
 
         for directive in directives {
             let quoted = directive.form == QUOTED_INCLUDE;
-            match self
-                .include(&directive.spec, quoted, path)
-                .or_else(|| self.in_another_case(&directive.spec, quoted, path))
-            {
+            let target = if !quoted && is_posix_header(&directive.spec) {
+                self.system_stand_in(&directive.spec, path)
+            } else {
+                self.include(&directive.spec, quoted, path)
+                    .or_else(|| self.in_another_case(&directive.spec, quoted, path))
+            };
+            match target {
                 Some(target) => extraction.includes.push(IncludeRef::new(target)),
                 None => extraction.imports.push(ImportRef::new(
                     directive.spec,
@@ -140,6 +250,10 @@ impl Includes<'_> {
 
         extraction
     }
+}
+
+fn is_posix_header(spec: &str) -> bool {
+    POSIX_HEADERS.binary_search(&spec).is_ok()
 }
 
 fn is_c_source(path: &str) -> bool {
@@ -529,6 +643,47 @@ mod tests {
             ["widget.h", "core/CONFIG.h", "boost/tuple/tuple.hpp"],
             "two files that differ only in case name none, and one of the name alone none"
         );
+    }
+
+    #[test]
+    fn an_angle_include_of_a_posix_header_names_only_a_stand_in_beside_or_holding_the_includer() {
+        let files = [
+            "libs/queue/win32/netinet/tcp.h",
+            "libs/queue/win32/unistd.h",
+            "libs/queue/queue.c",
+            "libs/curl/lib/socket.c",
+            "libc/include/sys/types.h",
+            "libc/src/misc/uname.c",
+            "proj/net/netinet/tcp.h",
+        ];
+        let angled = b"#include <netinet/tcp.h>\n#include <unistd.h>\n#include <sys/types.h>\nvoid run() {}\n";
+        let quoted = b"#include \"netinet/tcp.h\"\nvoid run() {}\n";
+        let other_case = b"#include <UNISTD.H>\nvoid run() {}\n";
+
+        let beside = resolved(angled, "libs/queue/queue.c", &files);
+        let apart = resolved(angled, "libs/curl/lib/socket.c", &files);
+        let libc = resolved(angled, "libc/src/misc/uname.c", &files);
+        let in_another_case = resolved(other_case, "libs/curl/lib/socket.c", &files);
+        let quoted_apart = resolved(quoted, "proj/net/conn.c", &files);
+
+        assert_eq!(targets(&beside), ["libs/queue/win32/netinet/tcp.h"]);
+        assert_eq!(
+            modules(&beside),
+            ["unistd.h", "sys/types.h"],
+            "a bare name's root is a directory an angle include does not search"
+        );
+        assert_eq!(
+            modules(&apart),
+            ["netinet/tcp.h", "unistd.h", "sys/types.h"],
+            "another project's build reads the system's header"
+        );
+        assert_eq!(targets(&libc), ["libc/include/sys/types.h"]);
+        assert_eq!(
+            targets(&in_another_case),
+            ["libs/queue/win32/unistd.h"],
+            "a specifier POSIX does not spell is no system header"
+        );
+        assert_eq!(targets(&quoted_apart), ["proj/net/netinet/tcp.h"]);
     }
 
     #[test]
