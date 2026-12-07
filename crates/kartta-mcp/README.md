@@ -39,8 +39,8 @@ without a root lists every root the process holds. A `ROOT` argument, or `KARTTA
 until it finishes, `index_stats` answers that it is building and every other query of that root answers an error saying
 so. The process holds the indexes of up to `KARTTA_MAX_ROOTS` roots and builds one at a time: an `index_root` of
 another root keeps the others, and past the bound drops a root whose build failed, else the least recently asked root
-that is not building. A call naming a root the process holds no index of answers an error that names the roots it
-holds.
+that is not building. When a call names a root the process holds no index of, it answers an error that names the roots
+it holds.
 
 A built index follows its tree through the operating system's change notifications, from a watch started before the
 build walked the tree, and refreshes itself from each change, those made while it was built included. `index_stats` says
@@ -54,8 +54,8 @@ An answer is an XML-like envelope written for a model: one root element named fo
 one record per line, and an attribute such as `truncated="true"` only where it applies. The path searches answer plain
 paths instead, one per line; a path holding a control character, or opening with a quote or a parenthesis, is quoted
 and escaped as an attribute value is, and so is such a `path: error` record in the `<failures>` of `grep`, so no record
-reads as the closing line in parentheses of a list that was cut. An answer that a cap, a depth limit or a filter cut
-says how much it left out.
+reads as the closing line in parentheses of a list that was cut. Where a cap, a depth limit or a filter cut an answer,
+it says how much it left out.
 
 | Variable | Effect |
 | --- | --- |
@@ -69,8 +69,8 @@ says how much it left out.
 | `KARTTA_MAX_ROOTS` | how many roots the server holds an index of at once; 4 by default |
 | `KARTTA_UPDATE_CHECK` | `off`, `0`, `false` or `no`: ask for no newer release; on by default, and off when `CI` is set |
 
-A server whose environment sets neither keeps a cache and a trigram index, because every session pays for its build and
-an agent greps many times in one:
+A server whose environment sets neither `KARTTA_CACHE_DIR` nor `KARTTA_GREP_INDEX` keeps a cache and a trigram index,
+because every session pays for its build and an agent greps many times in one:
 
 - **The cache** is `kartta` under `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows, and `$XDG_CACHE_HOME` or
   `~/.cache` elsewhere. Each build hashes the files it reads and keeps what it computed for them, shared by every

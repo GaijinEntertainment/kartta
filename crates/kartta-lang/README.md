@@ -22,8 +22,9 @@ language or of this crate never reads an old one's. A language crate's build scr
 `kartta_lang::fingerprint::set_source_id`, which hands the crate its name, version and a digest of its `Cargo.toml`, of
 the versions the build's `Cargo.lock` resolves for its `[dependencies]` and of the files under its `src` as
 `SOURCE_ID`, so the fingerprint follows the crate's code with no version kept by hand, and a lock-only bump of the
-grammar or of tree-sitter invalidates what a cache holds. A build that finds no lock, as a registry dependency built
-into a target directory outside the consumer's workspace can, follows its manifest's version requirements alone.
+grammar or of tree-sitter invalidates what a cache holds. Where a build finds no lock, as a registry dependency
+built into a target directory outside the consumer's workspace can, it follows its manifest's version requirements
+alone.
 
 ## Call conventions
 
@@ -43,7 +44,7 @@ extraction records it.
 
 A tool that generates a file says so in the comments that open it, with a marker such as `@generated` or `DO NOT EDIT`.
 A language states its markers and the comment forms of its header as a `Banner`, and flags the symbols of a file the
-banner opens as generated code. A marker inside a backtick span is a mention, and one below the first code is no
+banner opens as generated code. Inside a backtick span a marker is a mention, and below the first code it is no
 banner. `Banner::opens` also carries a code fence, as the example of a doc comment opens one, across the comments of
 the header, while `Banner::marks` reads one comment on its own.
 
