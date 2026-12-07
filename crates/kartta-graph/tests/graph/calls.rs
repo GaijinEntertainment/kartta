@@ -7607,6 +7607,11 @@ fn a_cpp_library_call_binds_no_declaration_its_file_does_not_reach_beside_one_it
     let graph = graph_of(conventions, &files);
 
     assert_eq!(callees(&graph, "clamp"), [""; 0]);
+    assert_eq!(
+        graph.resolution(0).misses.undefined,
+        1,
+        "a call the gate turns away calls the standard library's own, outside the graph"
+    );
 }
 
 #[test]

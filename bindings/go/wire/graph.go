@@ -558,7 +558,8 @@ type Unbound struct {
 	Receiver *string `json:"receiver,omitempty"`
 	// Miss is why the call bound none: "external_import" when it names an import of a module outside the repository;
 	// "not_exported" when its receiver names an import of a directory the graph holds, which exports no callable of the
-	// name; "undefined" when no definition the graph holds has the name as the call writes it, as a builtin;
+	// name; "undefined" when no definition the graph holds has the name as the call writes it, or the one a qualified
+	// name in the language's library namespace binds is in a file the caller's file does not reach, as a builtin;
 	// "not_admitted" when definitions of the name exist and the call can bind none of them; "past_bound" when the graph
 	// stopped reading the receiver at a bound, so nothing is known of what the call reaches; or "ambiguous" when several
 	// definitions of the name may be meant, and neither scope nor nearness picks one.

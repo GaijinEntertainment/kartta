@@ -1233,7 +1233,9 @@ Each value is the engine's label. From `cancelled` on, a failure stops the call,
 
 - `external_import`: The call names an import of a module outside the repository, code the graph does not hold.
 - `not_exported`: The receiver names an import of a directory the graph holds, which exports no callable of the name.
-- `undefined`: No definition the graph holds has the name as the call writes it: a builtin, or code outside the graph.
+- `undefined`: No definition the graph holds has the name as the call writes it, or the one a qualified name in the
+  language's library namespace binds is in a file the caller's file does not reach: a builtin, or code outside the
+  graph.
 - `not_admitted`: Definitions of the name exist, and the call can bind none of them.
 - `past_bound`: The graph stopped reading the receiver at a bound, so nothing is known of what the call reaches.
 - `ambiguous`: Several definitions of the name may be meant, and neither scope nor nearness picks one.
