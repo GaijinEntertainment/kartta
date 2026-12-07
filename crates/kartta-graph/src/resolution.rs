@@ -114,7 +114,9 @@ impl<'g> Unbound<'g> {
         Self {
             caller: graph.definition_at(call.caller_at()),
             line: call.line,
-            callee: graph.strings.resolve(call.callee),
+            callee: graph
+                .strings
+                .resolve(call.written_callee.unwrap_or(call.callee)),
             receiver: call
                 .receiver
                 .map(|receiver| graph.strings.resolve(receiver)),

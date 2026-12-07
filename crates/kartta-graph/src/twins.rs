@@ -418,6 +418,36 @@ impl<'g> Cascade<'g> {
         (rank, partial_class.unwrap_or(false))
     }
 
+    /// The one class of `classes`, of one qualified name, that the template arguments `written` spells pick.
+    pub(crate) fn picked_by_arguments(
+        &self,
+        written: &str,
+        classes: &[SymbolAt],
+    ) -> Option<SymbolAt> {
+        let held: Vec<(SymbolAt, SymbolAt)> = classes.iter().map(|&class| (class, class)).collect();
+        match self.specialization((written, Spelled::Receiver), &held)? {
+            Twin::Member(class) => Some(class),
+            Twin::Namesake(_) | Twin::Unnamed(_) => None,
+        }
+    }
+
+    // constraint: an explicit specialization serves only the arguments its head names, where a partial specialization's
+    // pattern may take arguments it does not spell, C++ draft `source/templates.tex:7275` [temp.expl.spec]
+    /// Whether the template arguments `written` spells name none of `classes`, of one qualified name, each of them an
+    /// explicit specialization, so the class they name is one the graph does not hold.
+    pub(crate) fn names_no_class_held(&self, written: &str, classes: &[SymbolAt]) -> bool {
+        let arguments = arguments(written);
+        let strings = &self.graph.strings;
+        classes.iter().all(|&class| {
+            let symbol = self.graph.sym(class);
+            let head = symbol
+                .signature
+                .and_then(|head| Head::read(strings.resolve(head), strings.resolve(symbol.name)));
+            head.is_some_and(|head| !head.is_partial())
+                && self.rank(class, &arguments).0 == Rank::Other
+        })
+    }
+
     /// The class a member defined outside its class names as its scope, with the template arguments its signature
     /// writes, `Box<bool>` of `void Box<bool>::flip()`, where `written` is that class's bare name.
     fn own_scope(&self, body: SymbolAt, written: &str) -> Option<&'g str> {
@@ -528,6 +558,26 @@ pub(crate) fn unargued(written: &str) -> &str {
         .rfind(|&&(start, end)| segment_arguments(&written[start..end]).is_some())
         .map_or(0, |&(_, end)| end + 2);
     &written[begin.min(end)..end]
+}
+
+/// A callee's spelling without the template arguments its last name takes, `ns::get` of `ns::get<std::string>` and
+/// `Box<int>::create` of `Box<int>::create<char>`, the spelling itself where that name takes none or an operator's
+/// name holds the `<`, as `ns::operator<=>` and a conversion's `operator std::vector<T>` do.
+pub(crate) fn without_own_arguments(written: &str) -> &str {
+    if !written.ends_with('>') {
+        return written;
+    }
+    let spans = segments(written);
+    let Some(&(start, end)) = spans.last() else {
+        return written;
+    };
+    let operator = spans
+        .iter()
+        .any(|&(start, end)| written[start..end].starts_with("operator"));
+    match written[start..end].find('<') {
+        Some(open) if !operator => &written[..start + open],
+        _ => written,
+    }
 }
 
 /// The template arguments a receiver's spelling writes at each of its scopes, its class's first and the outermost
@@ -686,6 +736,39 @@ mod tests {
                 "ns::Box",
                 "Inner",
                 "b::C"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_callee_s_own_arguments_are_those_its_last_name_takes() {
+        let names: Vec<&str> = [
+            "ns::get<std::string>",
+            "a::b::make<int, 2>",
+            "Box<int>::create<char>",
+            "Box<int>::create",
+            "ns::Less<(1 > 2)>",
+            "ns::operator<=>",
+            "ns::operator->",
+            "VectorView::operator std::vector<T>",
+            "plain",
+        ]
+        .into_iter()
+        .map(without_own_arguments)
+        .collect();
+
+        assert_eq!(
+            names,
+            [
+                "ns::get",
+                "a::b::make",
+                "Box<int>::create",
+                "Box<int>::create",
+                "ns::Less",
+                "ns::operator<=>",
+                "ns::operator->",
+                "VectorView::operator std::vector<T>",
+                "plain"
             ]
         );
     }
