@@ -1441,8 +1441,7 @@ impl<'g> Cascade<'g> {
 
         if let Some(at) = self.written_inside_an_enclosing_scope(call) {
             return (self.written_specialization(call, at))
-                .map(|at| (at, confidence::QUALIFIED_TAIL))
-                .ok_or(Miss::Undefined);
+                .map(|at| (at, confidence::QUALIFIED_TAIL));
         }
         if self
             .graph
@@ -1454,8 +1453,7 @@ impl<'g> Cascade<'g> {
             let symbol = self.graph.sym(at);
             if self.is_candidate(call, at) && symbol.qualified_name != symbol.name {
                 return (self.written_specialization(call, at))
-                    .map(|at| (at, confidence::QUALIFIED))
-                    .ok_or(Miss::Undefined);
+                    .map(|at| (at, confidence::QUALIFIED));
             }
         }
         if let Some((scope, tail)) = self.trailing_pair(call.callee)
@@ -2815,27 +2813,35 @@ impl<'g> Cascade<'g> {
     // template arguments constructs the specialization those arguments pick, else the primary template, C++ draft
     // `source/expressions.tex:4222` [expr.type.conv] and `source/templates.tex:3944` [temp.spec.partial.match]
     /// The class of a template and its specializations that the template arguments of `call`'s callee pick, as a
-    /// receiver's pick among them, where `at` is one of those classes and the arguments pick one; else `at`. `None`
-    /// where every class of the name is an explicit specialization and the arguments pick none of them.
-    fn written_specialization(&self, call: &Call, at: SymbolAt) -> Option<SymbolAt> {
+    /// receiver's pick among them, where `at` is one of those classes and the arguments pick one; else `at`, unless it
+    /// is an explicit specialization of other arguments. Then [`Miss::Undefined`] where every class of the name is
+    /// one, so the class the call constructs is one the graph does not hold, and [`Miss::Ambiguous`] where a primary
+    /// template or a partial specialization of the name may take the arguments.
+    fn written_specialization(&self, call: &Call, at: SymbolAt) -> Result<SymbolAt, Miss> {
         let Some(written) = call.written_callee else {
-            return Some(at);
+            return Ok(at);
         };
         let class = self.graph.sym(at);
         if !derives(class.kind) {
-            return Some(at);
+            return Ok(at);
         }
         let tier: Vec<SymbolAt> = (self.qualified_as(class.qualified_name))
             .filter(|&other| derives(self.graph.sym(other).kind) && self.is_candidate(call, other))
             .collect();
         let written = self.graph.strings.resolve(written);
-        if self.names_no_class_held(written, &tier) {
-            return None;
+        if tier.len() > 1
+            && let Some(picked) = self.picked_by_arguments(written, &tier)
+        {
+            return Ok(picked);
         }
-        if tier.len() < 2 {
-            return Some(at);
+        if !self.names_no_class_held(written, &[at]) {
+            return Ok(at);
         }
-        Some(self.picked_by_arguments(written, &tier).unwrap_or(at))
+        Err(if self.names_no_class_held(written, &tier) {
+            Miss::Undefined
+        } else {
+            Miss::Ambiguous
+        })
     }
 
     // constraint: a member nested in a class can keep the class's whole qualified name, `ns::Widget::Kind`, which a
