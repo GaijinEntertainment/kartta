@@ -12,7 +12,7 @@ the code. Nothing in a key names a path or a tree, so identical contents share o
 A process gathers the entries it computed in a `PackWriter` and publishes them together as one pack: payloads, an index
 sorted by key, and a footer. `Store::open` maps every pack in the directory and `Store::get` binary-searches their
 indexes, so a lookup opens no file and copies no byte. A store of one file per entry spends its time opening files —
-on macOS, three million lookups that way took 47–49s against 0.05s in one mapped index.
+on macOS, three million lookups that way took 47–64 s against 0.054 s in one mapped index.
 
 ## Sharing without coordination
 
