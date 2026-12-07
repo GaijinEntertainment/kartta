@@ -268,8 +268,8 @@ mod walk;
 use kartta_lang::tree::parse;
 use kartta_lang::{
     CallsOnValues, Conventions, DocComments, Implements, IncludeReach, InheritedMembers, Language,
-    NamedMemberCalls, OwnMembers, RawExtraction, Repository, Resolver, SameMethod, TypeUses,
-    UntypedMembers, ValueUses,
+    NamedMemberCalls, OwnMembers, RawExtraction, Repository, Resolver, SameMethod, ScalarOverloads,
+    TypeUses, UntypedMembers, ValueUses,
 };
 
 const EXTENSIONS: [&str; 10] = [
@@ -303,6 +303,7 @@ const CONVENTIONS: Conventions = {
     conventions.values_are_call_targets = false;
     conventions.scope_separator = Some("::");
     conventions.library_namespace = Some("std");
+    conventions.scalar_overloads = ScalarOverloads::Exact;
     conventions.include_reach = IncludeReach::Transitive;
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
     conventions.value_uses = ValueUses::Included;

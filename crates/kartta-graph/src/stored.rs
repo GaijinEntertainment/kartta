@@ -58,6 +58,9 @@ impl Site {
     }
 }
 
+/// Texts of a file's calls or symbols, by their stored index, sorted.
+pub(crate) type TypeTexts = Box<[(u32, Str)]>;
+
 #[derive(Debug)]
 pub(crate) struct StoredFile {
     pub(crate) path: Str,
@@ -73,6 +76,10 @@ pub(crate) struct StoredFile {
     // constraint: both sorted by caller, in source order within one, so `calls_by` and `local_calls_by` find a body's
     // calls without a scan
     pub(crate) calls: Box<[StoredCall]>,
+    // constraint: the scalar types of the calls and of the free functions that record them, by index, sorted, so a
+    // stored call and a stored symbol keep their sizes
+    pub(crate) argument_types: TypeTexts,
+    pub(crate) parameter_types: TypeTexts,
     // constraint: the listing keys of the calls and the names of the uses made at file scope, sorted and once each;
     // they have no symbol to resolve from, so they are kept as names the file spells and not as sites
     pub(crate) file_scope_names: Box<[Str]>,
@@ -100,6 +107,8 @@ impl StoredFile {
             callables,
             folded,
             calls,
+            argument_types,
+            parameter_types,
             file_scope_names,
             local_calls,
             uses,
@@ -116,6 +125,8 @@ impl StoredFile {
             + size_of_val(&**callables)
             + size_of_val(&**folded)
             + size_of_val(&**calls)
+            + size_of_val(&**argument_types)
+            + size_of_val(&**parameter_types)
             + size_of_val(&**file_scope_names)
             + size_of_val(&**local_calls)
             + size_of_val(&**uses)
@@ -124,6 +135,14 @@ impl StoredFile {
             + size_of_val(&**bindings)
             + size_of_val(&**assertions)
             + words.get().map_or(0, WordSet::allocated_bytes)
+    }
+
+    pub(crate) fn argument_types(&self, call: u32) -> Option<Str> {
+        of_symbol(&self.argument_types, call, |&(at, _)| at).map(|&(_, types)| types)
+    }
+
+    pub(crate) fn parameter_types(&self, index: u32) -> Option<Str> {
+        of_symbol(&self.parameter_types, index, |&(at, _)| at).map(|&(_, types)| types)
     }
 
     pub(crate) fn holder(&self, index: u32) -> Option<u32> {

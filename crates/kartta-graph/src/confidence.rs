@@ -75,6 +75,11 @@ pub const PACKAGE: u8 = 75;
 /// here, and a call that passes an extension method's value as an argument binds here the first definition beside it
 /// that extends no type: `Sync.Run(make)` binds `Run(Func<Task<T>> make)` beside `Run(this Task<T> task)`. A
 /// construction there reaches here each constructor of its class that takes its count of arguments, where several do.
+///
+/// Under [`ScalarOverloads::Exact`](kartta_lang::ScalarOverloads::Exact), a bare call that the tiers above leave
+/// ambiguous binds here the one free function of its name, of the files its file reaches and the namespaces it looks
+/// the name up in, that its arguments, each of a builtin arithmetic type, match exactly, a non-template ahead of a
+/// template: `lo(x, 1.f)` with a `float x` binds `float lo(float, float)` beside `int lo(int, int)`.
 pub const INCLUDE: u8 = 70;
 /// A re-export chain from an included file binds the definition it renames.
 pub const RE_EXPORT: u8 = 65;

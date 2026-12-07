@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use kartta_lang::scalar::Scalar;
 use kartta_lang::tree::text;
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
@@ -22,12 +23,22 @@ struct Local<'s> {
     end: usize,
     holds: Holds<'s>,
     elements: Elements<'s>,
+    scalar: Option<Scalar>,
     shadows: Option<usize>,
 }
 
 /// The class an element of a declared name holds, by how many pointers down from the name it lies: one for `.` on the
 /// element, two for `->`.
 type Elements<'s> = [Option<&'s str>; 2];
+
+/// What a declared name holds, the classes its elements hold, and the builtin arithmetic type it has, if any.
+type Held<'s> = (Holds<'s>, Elements<'s>, Option<Scalar>);
+
+/// The class a declaration's type spells, the class its first template argument names with how many pointers down,
+/// and the builtin arithmetic type it names, if any.
+type Spelled<'s> = (Option<&'s str>, Option<(&'s str, usize)>, Option<Scalar>);
+
+const UNKNOWN: Held<'static> = (Holds::Unknown, [None; 2], None);
 
 /// What a declared name holds, as far as its declaration spells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,15 +52,24 @@ enum Holds<'s> {
 }
 
 impl<'s> Locals<'s> {
-    fn declare(&mut self, name: &'s str, end: usize, (holds, elements): (Holds<'s>, Elements<'s>)) {
+    fn declare(&mut self, name: &'s str, end: usize, (holds, elements, scalar): Held<'s>) {
         let shadows = self.latest.insert(name, self.declared.len());
         self.declared.push(Local {
             name,
             end,
             holds,
             elements,
+            scalar,
             shadows,
         });
+    }
+
+    /// The builtin arithmetic type the latest declaration of `name` gives it, where it declares a value or a reference
+    /// of one.
+    pub(super) fn scalar(&self, name: &str) -> Option<Scalar> {
+        self.latest
+            .get(name)
+            .and_then(|&index| self.declared[index].scalar)
     }
 
     pub(super) fn close(&mut self, start: usize) {
@@ -198,9 +218,11 @@ impl<'s, 't> Replayer<'s, 't> {
         let reached = owner
             .and(written)
             .and_then(|written| self.pointee_named(written));
+        let scalar = written.and_then(|written| self.declared_scalar(written));
         let mut cursor = declaration.walk();
         for declarator in declaration.children_by_field_name("declarator", &mut cursor) {
-            self.declare_names(declarator, (owner, reached), end);
+            let scalar = scalar.filter(|_| holds_its_type(declarator));
+            self.declare_names(declarator, (owner, reached, scalar), end);
         }
     }
 
@@ -209,7 +231,7 @@ impl<'s, 't> Replayer<'s, 't> {
     fn declare_names(
         &mut self,
         declarator: Node<'_>,
-        (owner, reached): (Option<&'s str>, Option<(&'s str, usize)>),
+        (owner, reached, scalar): Spelled<'s>,
         end: usize,
     ) {
         let (mut declarator, mut owner) = (declarator, owner);
@@ -221,7 +243,7 @@ impl<'s, 't> Replayer<'s, 't> {
                     (None, _) => Holds::Unknown,
                 };
                 let elements = elements_of(owner, declarator, reached);
-                return self.declare_name(name, end, (holds, elements));
+                return self.declare_name(name, end, (holds, elements, scalar));
             }
             let inner = match declarator.kind() {
                 "structured_binding_declarator" => {
@@ -244,7 +266,7 @@ impl<'s, 't> Replayer<'s, 't> {
         }
     }
 
-    fn declare_name(&mut self, name: Node<'_>, end: usize, held: (Holds<'s>, Elements<'s>)) {
+    fn declare_name(&mut self, name: Node<'_>, end: usize, held: Held<'s>) {
         if let Some(name) = self.borrowed(name) {
             self.locals.declare(name, end, held);
         }
@@ -257,7 +279,7 @@ impl<'s, 't> Replayer<'s, 't> {
             .named_children(&mut cursor)
             .filter_map(|name| borrowed(source, name));
         for name in names {
-            self.locals.declare(name, end, (Holds::Unknown, [None; 2]));
+            self.locals.declare(name, end, UNKNOWN);
         }
     }
 
@@ -270,8 +292,7 @@ impl<'s, 't> Replayer<'s, 't> {
         if let (Some(lambda), Some(name)) = (lambda, capture.child_by_field_name("left"))
             && let Some(name) = self.borrowed(name)
         {
-            self.locals
-                .declare(name, lambda.end_byte(), (Holds::Unknown, [None; 2]));
+            self.locals.declare(name, lambda.end_byte(), UNKNOWN);
         }
     }
 
@@ -767,6 +788,25 @@ fn elements_of<'s>(
         }
     }
     elements
+}
+
+/// Whether a declarator names a value of the declaration's type or a reference to one, as `x`, `x = 1` and `&x` do,
+/// and not a pointer, an array or a function.
+fn holds_its_type(mut declarator: Node<'_>) -> bool {
+    loop {
+        declarator = match declarator.kind() {
+            "identifier" => return true,
+            "init_declarator" => match declarator.child_by_field_name("declarator") {
+                Some(inner) => inner,
+                None => return false,
+            },
+            "reference_declarator" => match declarator.named_child(0) {
+                Some(inner) => inner,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
 }
 
 fn borrowed<'s>(source: &'s [u8], node: Node<'_>) -> Option<&'s str> {

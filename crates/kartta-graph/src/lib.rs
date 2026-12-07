@@ -58,6 +58,7 @@ mod implementations;
 mod members;
 mod one_edit;
 mod order;
+mod overloads;
 mod resolution;
 mod resolve;
 mod scope;

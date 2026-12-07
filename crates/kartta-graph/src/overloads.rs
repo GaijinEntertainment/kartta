@@ -1,0 +1,165 @@
+//! The overload a C++ bare call's builtin arithmetic arguments match exactly, among the namesakes its file reaches.
+
+use kartta_lang::scalar::{Parameter, Scalar, ScalarCall, parse_parameters};
+use kartta_lang::{CallableRole, ScalarOverloads, SymbolKind};
+
+use crate::resolve::{Call, Cascade};
+use crate::stored::SymbolAt;
+use crate::strings::Str;
+
+/// How a function's parameters take a call's arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// Each argument's type is its parameter's, a template's parameter deduced alike for each: a template's when it
+    /// deduces one.
+    Exact { template: bool },
+    /// The function may take the arguments through a conversion, or cannot take them.
+    Worse,
+    /// A parameter's type is one the graph cannot tell from an exact match.
+    Unknown,
+}
+
+impl Cascade<'_> {
+    // constraint: an exact match of every argument outranks a conversion of any, and a non-template outranks a
+    // template's specialization that matches as well (C++ draft `source/overloading.tex`:1876, :1923 and :3022,
+    // `n5054` at `45b03900`), so of the free functions a bare call sees by its name, one that takes each argument's
+    // builtin type as it is answers the call where no other does; a member of the caller's class or of a base hides
+    // them all, and a type the graph cannot tell from a builtin, a type of the name in scope, or a second exact match
+    // leaves the call ambiguous
+    /// The function that an ambiguous bare call's arguments, each of a builtin arithmetic type, match exactly among
+    /// the free functions of its name in the files its file reaches and the namespaces it looks its name up in.
+    pub(crate) fn exact_scalar_overload(&self, call: &Call) -> Option<SymbolAt> {
+        if self.conventions.scalar_overloads != ScalarOverloads::Exact || call.receiver.is_some() {
+            return None;
+        }
+        let scalar_call = ScalarCall::parse(self.graph.strings.resolve(call.argument_types?))?;
+        let caller_file = self.graph.file(call.file);
+        let caller_owner =
+            (caller_file.symbols.get(call.caller as usize)).and_then(|caller| caller.owner);
+        let mut exact: [Vec<(SymbolAt, Str, Str)>; 2] = [Vec::new(), Vec::new()];
+        for &at in self.named(call.callee) {
+            if at.file != call.file && !self.reaches(call.file, at.file) {
+                continue;
+            }
+            let symbol = self.graph.sym(at);
+            if symbol.owner.is_some_and(|owner| {
+                caller_owner.is_some_and(|own| self.owner_derives_from(own, owner))
+            }) {
+                return None;
+            }
+            if symbol.owner.is_some() {
+                continue;
+            }
+            let qualified = self.graph.strings.resolve(symbol.qualified_name);
+            let namespace = qualified.rsplit_once("::").map_or("", |(scope, _)| scope);
+            if !scalar_call.sees(namespace) {
+                continue;
+            }
+            if symbol.kind != SymbolKind::Function {
+                return None;
+            }
+            let types = self.graph.file(at.file).parameter_types(at.index)?;
+            let parameters = parse_parameters(self.graph.strings.resolve(types))?;
+            match self.fit(&scalar_call.arguments, &parameters) {
+                Fit::Exact { template } => {
+                    exact[usize::from(template)].push((at, symbol.qualified_name, types));
+                }
+                Fit::Worse => {}
+                Fit::Unknown => return None,
+            }
+        }
+        exact
+            .into_iter()
+            .find(|found| !found.is_empty())
+            .and_then(|found| self.one_function(&found))
+    }
+
+    // constraint: the graph holds no system header, so an include of one may reach a project's stand-in of the same
+    // path, and two definitions of one signature in files apart are as likely each a stand-in for a function the graph
+    // does not hold, as `close(int)` in a Windows shim and in a client library are, as one function's branches
+    /// The one function `found` holds: its one entry, or where every entry has the same qualified name and parameters,
+    /// the first that only declares it, as a prototype beside each platform's definition does.
+    fn one_function(&self, found: &[(SymbolAt, Str, Str)]) -> Option<SymbolAt> {
+        let &(only, qualified, types) = found.first()?;
+        if found.len() == 1 {
+            return Some(only);
+        }
+        if found.iter().any(|&(_, other_qualified, other_types)| {
+            (other_qualified, other_types) != (qualified, types)
+        }) {
+            return None;
+        }
+        found.iter().map(|&(at, _, _)| at).find(|&at| {
+            (self.graph.file(at.file).callable(at.index))
+                .is_some_and(|callable| callable.role == CallableRole::Declaration)
+        })
+    }
+
+    fn fit(&self, arguments: &[Scalar], parameters: &[(Parameter<'_>, bool)]) -> Fit {
+        let Some(trailing) = parameters.get(arguments.len()..) else {
+            return Fit::Worse;
+        };
+        if trailing.iter().any(|&(_, defaulted)| !defaulted) {
+            return Fit::Worse;
+        }
+        if trailing
+            .iter()
+            .any(|&(parameter, _)| matches!(parameter, Parameter::Template(_)))
+        {
+            return Fit::Unknown;
+        }
+        let mut exact = true;
+        let mut template = false;
+        for (&argument, &(parameter, _)) in arguments.iter().zip(parameters) {
+            match parameter {
+                Parameter::Scalar(scalar) => exact &= scalar == argument,
+                Parameter::Template(_) => template = true,
+                Parameter::Named(name) if self.names_only_classes(name) => exact = false,
+                Parameter::Named(_) | Parameter::Unknown => return Fit::Unknown,
+            }
+        }
+        if exact && deduces_alike(arguments, parameters) {
+            Fit::Exact { template }
+        } else {
+            Fit::Worse
+        }
+    }
+
+    /// Whether every definition of the type `written` names by its last name is a class, a struct or an enum, none of
+    /// which a builtin arithmetic argument matches exactly; an alias, a macro or a type the graph does not hold may
+    /// name a builtin.
+    fn names_only_classes(&self, written: &str) -> bool {
+        let last = written.rsplit("::").next().unwrap_or(written);
+        let Some(name) = self.graph.strings.get(last) else {
+            return false;
+        };
+        let named = self.named(name);
+        named.iter().any(|&at| self.graph.sym(at).kind.is_type())
+            && named.iter().all(|&at| {
+                let kind = self.graph.sym(at).kind;
+                !kind.is_type()
+                    || matches!(
+                        kind,
+                        SymbolKind::Class | SymbolKind::Struct | SymbolKind::Enum
+                    )
+            })
+    }
+}
+
+/// Whether each template parameter that several arguments deduce is deduced as one type by all of them; where it is
+/// not, deduction fails and the template takes no such call.
+fn deduces_alike(arguments: &[Scalar], parameters: &[(Parameter<'_>, bool)]) -> bool {
+    let deduced = || {
+        arguments.iter().zip(parameters).filter_map(
+            |(&argument, &(parameter, _))| match parameter {
+                Parameter::Template(index) => Some((index, argument)),
+                _ => None,
+            },
+        )
+    };
+    deduced().all(|(index, argument)| {
+        deduced()
+            .find(|&(other, _)| other == index)
+            .is_some_and(|(_, first)| first == argument)
+    })
+}

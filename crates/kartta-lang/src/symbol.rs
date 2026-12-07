@@ -348,6 +348,10 @@ pub struct Symbol {
     /// language counts them; `0` where it does not. A call that counts its arguments and passes fewer
     /// ([`CallRef::arguments`](crate::CallRef)) does not bind the definition.
     pub fewest_arguments: u8,
+    /// The type of each parameter of a function that no class owns, as
+    /// [`parse_parameters`](crate::scalar::parse_parameters) reads them, where the language records them; `None`
+    /// elsewhere.
+    pub parameter_types: Option<String>,
 }
 
 impl Symbol {
@@ -371,6 +375,7 @@ impl Symbol {
             flags: SymbolFlags::empty(),
             most_arguments: u8::MAX,
             fewest_arguments: 0,
+            parameter_types: None,
         }
     }
 }

@@ -2,6 +2,7 @@ mod data;
 mod declarator;
 mod identity;
 mod name;
+mod scalars;
 mod sites;
 
 use std::collections::{HashMap, HashSet};
@@ -46,6 +47,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], objc_copy: bool) -> RawExtrac
 
     replayer.flush_prototypes();
     replayer.free_namespace_members();
+    replayer.keep_free_parameter_types();
     replayer.drop_constructions_of_c();
     replayer.raw
 }
@@ -407,8 +409,20 @@ impl<'s, 't> Replayer<'s, 't> {
         if is_macro_invocation(node, &symbol) {
             let split = split_return_type(node, self.source)?;
             symbol.signature = signature_from(split.start_byte(), node, self.source);
+        } else if self.classes.is_empty() {
+            symbol.parameter_types = self.parameter_types(node);
         }
         Some(symbol)
+    }
+
+    /// Drops the parameter types of every function a class owns once the walk has told an out-of-line definition's
+    /// namespace from its class, since only a call of a function no class owns reads them.
+    fn keep_free_parameter_types(&mut self) {
+        for symbol in &mut self.raw.symbols {
+            if symbol.owner.is_some() || symbol.kind != SymbolKind::Function {
+                symbol.parameter_types = None;
+            }
+        }
     }
 
     fn open_class(&mut self, node: Node<'_>) {
@@ -561,12 +575,18 @@ impl<'s, 't> Replayer<'s, 't> {
             _ => receiver,
         });
 
+        let argument_types = (receiver.is_none()
+            && node.kind() == "call_expression"
+            && is_simple_identifier(&callee))
+        .then(|| self.argument_types(node))
+        .flatten();
         let mut call = CallRef::new(
             self.caller(),
             callee,
             receiver,
             line(node.start_position().row),
         );
+        call.argument_types = argument_types;
         call.calls_a_method = call.receiver.is_some() && node.kind() == "call_expression";
         call.initializes_by_default = constructs_in_cpp_alone(node);
         self.raw.calls.push(call);

@@ -63,6 +63,12 @@ impl RawExtraction {
         });
         writer.seq(&self.directives, Writer::directive);
         writer.seq(&self.entry_candidates, |writer, &id| writer.id(id));
+        writer.typed(
+            self.symbols
+                .iter()
+                .map(|symbol| symbol.parameter_types.as_deref()),
+        );
+        writer.typed(self.calls.iter().map(|call| call.argument_types.as_deref()));
     }
 
     /// The extraction [`RawExtraction::encode`] wrote into `bytes`, or `None` when `bytes` is not exactly one such
@@ -76,7 +82,7 @@ impl RawExtraction {
     }
 
     fn read(reader: &mut Reader<'_>) -> Read<Self> {
-        Ok(Self {
+        let mut raw = Self {
             symbols: reader.seq(Reader::symbol)?,
             callables: reader.seq(Reader::callable)?,
             folded_declarations: reader.seq(|reader| {
@@ -104,7 +110,14 @@ impl RawExtraction {
                 .seq(|reader| Ok(ImplementsAssertion::new(reader.text()?, reader.text()?)))?,
             directives: reader.seq(Reader::directive)?,
             entry_candidates: reader.seq(Reader::id)?,
-        })
+        };
+        for (at, types) in reader.typed()? {
+            raw.symbols.get_mut(at).ok_or(Malformed)?.parameter_types = Some(types);
+        }
+        for (at, types) in reader.typed()? {
+            raw.calls.get_mut(at).ok_or(Malformed)?.argument_types = Some(types);
+        }
+        Ok(raw)
     }
 }
 
@@ -165,6 +178,20 @@ impl Writer<'_> {
                 self.text(text);
             }
             None => self.0.push(0),
+        }
+    }
+
+    // constraint: the types ride after every other record, keyed by their record's position, so a record that carries
+    // none is written as before they existed
+    fn typed<'i>(&mut self, texts: impl Iterator<Item = Option<&'i str>> + Clone) {
+        let held: Vec<(usize, &str)> = texts
+            .enumerate()
+            .filter_map(|(at, text)| Some((at, text?)))
+            .collect();
+        let written = self.len(held.len());
+        for &(at, text) in &held[..written] {
+            self.uint(u32::try_from(at).unwrap_or(u32::MAX));
+            self.text(text);
         }
     }
 
@@ -339,6 +366,10 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn typed(&mut self) -> Read<Vec<(usize, String)>> {
+        self.seq(|reader| Ok((reader.len()?, reader.text()?)))
+    }
+
     fn seq<T>(&mut self, mut each: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec<T>> {
         let len = self.len()?;
         let remaining = self.bytes.len() - self.at;
@@ -426,6 +457,7 @@ impl<'a> Reader<'a> {
             initializes_by_default: marks & INITIALIZES_BY_DEFAULT != 0,
             made_by_a_container: marks & MADE_BY_A_CONTAINER != 0,
             arguments,
+            argument_types: None,
         })
     }
 
@@ -567,6 +599,7 @@ mod tests {
                 initializes_by_default: false,
                 made_by_a_container: container,
                 arguments,
+                argument_types: None,
             };
         vec![
             call(
@@ -670,6 +703,7 @@ mod tests {
                 initializes_by_default: false,
                 made_by_a_container: false,
                 arguments: 0,
+                argument_types: None,
             };
             let (mut written, mut expected) = (Vec::new(), Vec::new());
             Writer(&mut written).call(&call);
