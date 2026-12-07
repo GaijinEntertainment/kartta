@@ -1451,12 +1451,12 @@ impl<'g> Cascade<'g> {
             && let Some(at) = self.qualified(call.callee)
         {
             let symbol = self.graph.sym(at);
-            if self.is_candidate(call, at)
-                && symbol.qualified_name != symbol.name
-                && self.declared_in_reach(call, symbol.qualified_name)
+            let bound = (self.is_candidate(call, at) && symbol.qualified_name != symbol.name)
+                .then(|| self.written_specialization(call, at));
+            if let Some(bound) = bound
+                && self.declared_in_reach(call, bound.unwrap_or(at))
             {
-                return (self.written_specialization(call, at))
-                    .map(|at| (at, confidence::QUALIFIED));
+                return bound.map(|at| (at, confidence::QUALIFIED));
             }
         }
         if let Some((scope, tail)) = self.trailing_pair(call.callee)
@@ -2767,25 +2767,24 @@ impl<'g> Cascade<'g> {
             .find_map(|&included| walk.follow(included, call.callee))
     }
 
-    // constraint: a program adds to `namespace std` only specializations of the library's templates (C++ draft
-    // `source/lib-intro.tex`, [namespace.std]), and the graph holds no standard library, so a `std` name only a file
-    // the caller's file does not reach declares, as a library's own `std::min` overloads, is not the one the call
-    // names; the gate stays on the library namespace, since an include the graph does not resolve hides other names'
-    // headers
-    /// Whether a qualified name outside the language's library namespace, or one the caller's file reaches a file that
-    /// declares it.
-    fn declared_in_reach(&self, call: &Call, qualified: Str) -> bool {
+    // constraint: a qualified call finds only the declarations that precede it in its translation unit (C++ draft
+    // `source/basic.tex:1743`, [basic.lookup.general]), and a specialization serves only a use its declaration is
+    // reachable from (`source/templates.tex:7451`, [temp.expl.spec]), so a definition in `std` the caller's file does
+    // not reach is not the callee, which is the standard library the build compiles against; the gate stays on the
+    // library namespace, since an include the graph does not resolve hides other names' headers
+    /// Whether `at` is outside the language's library namespace, or in a file the caller's file reaches.
+    fn declared_in_reach(&self, call: &Call, at: SymbolAt) -> bool {
         let Some(library) = self.conventions.library_namespace else {
             return true;
         };
         let separator = self.conventions.scope_separator.unwrap_or("::");
-        let in_library = (self.graph.strings.resolve(qualified))
-            .strip_prefix(library)
-            .is_some_and(|rest| rest.starts_with(separator));
-        !in_library
-            || self
-                .qualified_as(qualified)
-                .any(|at| self.reaches(call.file, at.file))
+        let qualified = self
+            .graph
+            .strings
+            .resolve(self.graph.sym(at).qualified_name);
+        let in_library =
+            (qualified.strip_prefix(library)).is_some_and(|rest| rest.starts_with(separator));
+        !in_library || self.reaches(call.file, at.file)
     }
 
     /// The last two names a callee spells, `Widget::draw` of `b::Widget::draw`, with the scope written before the

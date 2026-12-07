@@ -7584,3 +7584,83 @@ fn a_cpp_call_into_the_library_namespace_binds_only_a_declaration_its_file_reach
         "a name outside the library namespace binds whatever file holds it"
     );
 }
+
+#[test]
+fn a_cpp_library_call_binds_no_declaration_its_file_does_not_reach_beside_one_it_does() {
+    let mut first = function("min", 3);
+    first.qualified_name = "std::min".to_owned();
+    let mut second = function("min", 5);
+    second.qualified_name = "std::min".to_owned();
+    let files = [
+        file("a/first.h", vec![first], Vec::new()),
+        file("b/second.h", vec![second], Vec::new()),
+        calling_member(
+            "c/use.cpp",
+            "clamp",
+            &["b/second.h"],
+            call(0, "std::min", 2),
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(callees(&graph, "clamp"), [""; 0]);
+}
+
+#[test]
+fn a_cpp_library_class_binds_the_picked_specialization_only_where_its_file_reaches_it() {
+    let specialization = |line, head: &str| {
+        let mut symbol = class_in("std", "hash", line, line + 1);
+        symbol.signature = Some(head.to_owned());
+        symbol
+    };
+    let files = [
+        file(
+            "a/first.h",
+            vec![specialization(3, "template <> struct hash<A>")],
+            Vec::new(),
+        ),
+        file(
+            "b/second.h",
+            vec![specialization(5, "template <> struct hash<B>")],
+            Vec::new(),
+        ),
+        calling_member(
+            "c/own.cpp",
+            "own",
+            &["b/second.h"],
+            call(0, "std::hash<B>", 2),
+        ),
+        calling_member(
+            "c/other.cpp",
+            "other",
+            &["a/first.h"],
+            call(0, "std::hash<B>", 2),
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(callees(&graph, "own"), ["b/second.h:5@90"]);
+    assert_eq!(callees(&graph, "other"), [""; 0]);
+}
+
+#[test]
+fn a_cpp_namespace_that_only_starts_with_the_library_s_name_is_outside_it() {
+    let mut min = function("min", 3);
+    min.qualified_name = "stdext::min".to_owned();
+    let files = [
+        file("ext.h", vec![min], Vec::new()),
+        calling_member("use.cpp", "clamp", &[], call(0, "stdext::min", 2)),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(callees(&graph, "clamp"), ["ext.h:3@90"]);
+}
