@@ -4108,6 +4108,13 @@ void F() {
     }
 
     #[test]
+    fn a_scoped_operator_call_s_name_keeps_one_space_between_its_words() {
+        let raw = extract(b"void f() {\n  ns::operator  ==(a, b);\n}\n");
+
+        assert_eq!(callees(&raw), ["ns::operator =="]);
+    }
+
+    #[test]
     fn templated_casts_emit_no_calls() {
         let raw = extract(
             br"
