@@ -1,11 +1,11 @@
 //! The bytes a graph says it holds, against what a counting allocator saw it keep.
 //!
-//! One test in a binary of its own: the allocator counts every thread of the process, so no other test may run beside
-//! it.
+//! The allocator counts each thread on its own, and the graph does all its work on the test thread, so an allocation
+//! another thread makes while the test runs, the test harness's own included, never reaches the count.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kartta_graph::{Graph, Limits};
 use kartta_lang::{
@@ -15,25 +15,31 @@ use kartta_lang::{
 
 struct Counting;
 
-static LIVE: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static LIVE: Cell<usize> = const { Cell::new(0) };
+}
+
+// constraint: a thread frees blocks another thread allocated, so its own count runs below zero and wraps
+fn count(added: usize, freed: usize) {
+    LIVE.set(LIVE.get().wrapping_add(added).wrapping_sub(freed));
+}
 
 // SAFETY: every call forwards to the system allocator with the layout it was given, and only counts beside it.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+        count(layout.size(), 0);
         // SAFETY: the caller's contract for `alloc` is the system allocator's.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        count(0, layout.size());
         // SAFETY: the caller's contract for `dealloc` is the system allocator's.
         unsafe { System.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-        LIVE.fetch_add(new_size, Ordering::Relaxed);
+        count(new_size, layout.size());
         // SAFETY: the caller's contract for `realloc` is the system allocator's.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -96,7 +102,7 @@ fn module(path: &str, package: &str, dependencies: &Arc<str>) -> Extraction {
 
 #[test]
 fn a_graph_counts_every_byte_its_files_and_queries_left_allocated() {
-    // constraint: a spawned pool thread still allocates and frees after `install` returns, so this thread is the pool
+    // constraint: only this thread is counted, so it is the pool and the search's work runs on it
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .use_current_thread()
@@ -106,7 +112,7 @@ fn a_graph_counts_every_byte_its_files_and_queries_left_allocated() {
     warm.insert(&module("warm/w.go", "warm", &Arc::from("warm")));
     pool.install(|| drop(warm.search("server serve", 5)));
     drop(warm);
-    let before = LIVE.load(Ordering::Relaxed);
+    let before = LIVE.get();
     let mut graph = Graph::new(Conventions::default());
     let shared: Arc<str> = Arc::from("net\nio");
     for at in 0..40 {
@@ -126,7 +132,7 @@ fn a_graph_counts_every_byte_its_files_and_queries_left_allocated() {
     let callers = graph.callers("Close", Limits::new(2));
     drop(callers);
 
-    let held = LIVE.load(Ordering::Relaxed) - before;
+    let held = LIVE.get().wrapping_sub(before);
 
     assert_eq!(graph.allocated_bytes(), held);
 }
