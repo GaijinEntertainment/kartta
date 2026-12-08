@@ -15,7 +15,7 @@ use crate::resolve::{
 use crate::scope::{Shape, fields_spelled};
 use crate::stored::SymbolAt;
 use crate::strings::Str;
-use crate::twins::{Twin, kept};
+use crate::twins::{Twin, kept, unargued};
 
 /// What the bases of a type hold under a name, searched in the order they are written, each before the next.
 enum Inherited {
@@ -108,7 +108,13 @@ impl<'g> Cascade<'g> {
         name: Str,
     ) -> Option<Result<Bound, UseMiss>> {
         let strings = &self.graph.strings;
-        let owned = match self.graph.class_named(strings.resolve(path)) {
+        let spelled = strings.resolve(path);
+        if let Some(element) = spelled.strip_suffix("[]")
+            && fields_spelled(spelled).is_none()
+        {
+            return self.member_of_element(site, element, name);
+        }
+        let owned = match self.graph.class_named(spelled) {
             Some(class) => match strings.get(class) {
                 Some(class) => (class, true),
                 None => return Some(Err(UseMiss::Elsewhere)),
@@ -201,6 +207,33 @@ impl<'g> Cascade<'g> {
         let named = self.data_named(name);
         self.member_of_owner(site, (owner, Some(&spelled), false), (name, &named, None))
             .filter(Result::is_ok)
+    }
+
+    // constraint: C++ and HLSL read `E1[E2]` on a pointer or an array as the element it holds, whose member is
+    // looked up in that class; a class whose name a macro spells holds no member the graph sees, so where the
+    // element's class gives the use no member, the use is left to the tiers that read no type, as a chain's is, while
+    // namesake classes the lookup cannot tell apart keep it ambiguous, since those tiers bind another class's field
+    /// The member of the class an element of a local or a parameter holds, spelled as the element's path spells it, or
+    /// `None` where that class gives the use no member.
+    fn member_of_element(
+        &self,
+        site: SymbolAt,
+        element: &'g str,
+        name: Str,
+    ) -> Option<Result<Bound, UseMiss>> {
+        let class = unargued(element);
+        let bare = match self.conventions.scope_separator {
+            Some(separator) => class.rsplit(separator).next()?,
+            None => class,
+        };
+        let owner = self.graph.strings.get(bare)?;
+        let found = if self.conventions.include_reach == IncludeReach::Transitive {
+            let named = self.data_named(name);
+            self.member_of_owner(site, (owner, Some(element), false), (name, &named, None))?
+        } else {
+            self.owner_member(site, (owner, false), name)
+        };
+        (!matches!(found, Err(UseMiss::Elsewhere))).then_some(found)
     }
 
     fn member_of_owner(

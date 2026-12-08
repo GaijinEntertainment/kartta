@@ -829,6 +829,114 @@ fn a_member_of_the_own_receiver_binds_the_own_class_s_field_the_file_sees() {
 }
 
 #[test]
+fn a_use_on_an_element_binds_its_class_s_field_and_else_binds_as_on_a_value_of_no_class() {
+    let header = file(
+        "inc/track.h",
+        vec![
+            class("Tracking", [1, 3], &[]),
+            field("Tracking", "mLayer", 2),
+            class("Body", [4, 6], &[]),
+            field("Body", "mLayer", 5),
+        ],
+        &[],
+    );
+    let user = with_uses(
+        file(
+            "src/user.cpp",
+            vec![
+                free("sort", SymbolKind::Function, [1, 5]),
+                class("Only", [6, 8], &[]),
+                field("Only", "count", 7),
+                free("Value", SymbolKind::Macro, [9, 9]),
+            ],
+            &["inc/track.h"],
+        ),
+        0,
+        &[
+            ("mLayer", path("Tracking[]"), 2),
+            ("mLayer", path("ns::Tracking[]"), 3),
+            ("count", path("Unseen[]"), 4),
+            ("count", path("Value[]"), 5),
+        ],
+    );
+
+    let graph = graph(cpp(), &[header, user]);
+
+    assert_eq!(lines_of(&graph, "Tracking::mLayer"), [(2, 85), (3, 85)]);
+    assert_eq!(lines_of(&graph, "Body::mLayer"), []);
+    assert_eq!(lines_of(&graph, "Only::count"), [(4, 80), (5, 80)]);
+}
+
+#[test]
+fn a_use_on_an_element_of_namesake_classes_binds_no_field_of_another_class() {
+    let namesake = |path: &str, scope: &str| {
+        let mut cell = class("Cell", [1, 3], &[]);
+        cell.qualified_name = format!("{scope}::Cell");
+        let mut x = field("Cell", "x", 2);
+        x.qualified_name = format!("{scope}::Cell::x");
+        file(path, vec![cell, x], &[])
+    };
+    let user = with_uses(
+        file(
+            "src/user.cpp",
+            vec![
+                free("sort", SymbolKind::Function, [1, 5]),
+                class("Only", [6, 8], &[]),
+                field("Only", "x", 7),
+            ],
+            &["inc/a.h", "inc/b.h"],
+        ),
+        0,
+        &[("x", path("Cell[]"), 2)],
+    );
+
+    let graph = graph(
+        cpp(),
+        &[namesake("inc/a.h", "a"), namesake("inc/b.h", "b"), user],
+    );
+
+    assert_eq!(lines_of(&graph, "Only::x"), []);
+    assert_eq!(ambiguous(&graph, "Only::x"), 1);
+}
+
+#[test]
+fn a_use_on_an_element_binds_its_class_s_field_where_includes_reach_one_file_too() {
+    let header = file(
+        "inc/vertex.hlsl",
+        vec![
+            free("VsOutput", SymbolKind::Struct, [1, 3]),
+            member("VsOutput", "pos", SymbolKind::Field, 2),
+            free("Other", SymbolKind::Struct, [4, 6]),
+            member("Other", "pos", SymbolKind::Field, 5),
+        ],
+        &[],
+    );
+    let mut shader = file(
+        "src/shader.hlsl",
+        vec![
+            free("main", SymbolKind::Function, [1, 5]),
+            free("Only", SymbolKind::Struct, [6, 8]),
+            member("Only", "count", SymbolKind::Field, 7),
+            free("Value", SymbolKind::Macro, [9, 9]),
+        ],
+        &["inc/vertex.hlsl"],
+    );
+    shader.uses = vec![
+        using(0, "pos", path("VsOutput[]"), 2),
+        using(0, "count", path("Unseen[]"), 3),
+        using(0, "count", path("Value[]"), 4),
+    ];
+    let mut conventions = Conventions::default();
+    conventions.include_reach = IncludeReach::Script;
+
+    let graph = graph(conventions, &[header, shader]);
+
+    assert_eq!(lines_of(&graph, "VsOutput.pos"), [(2, 85)]);
+    assert_eq!(lines_of(&graph, "Other.pos"), []);
+    assert_eq!(lines_of(&graph, "Only.count"), [(3, 80), (4, 80)]);
+}
+
+#[test]
 fn a_class_the_file_neither_includes_nor_reaches_binds_none_of_its_fields() {
     let user = with_uses(
         file(
