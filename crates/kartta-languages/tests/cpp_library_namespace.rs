@@ -32,6 +32,12 @@ const APPLICATION: &str = "#include <algorithm>
 int smaller(int a, int b) { return std::min(a, b); }
 ";
 
+const ARITHMETIC_USER: &str = "#include <algorithm>
+#include \"../vendor/meshlib/helper.h\"
+
+int smallest(int a, int b) { return std::min(a, b); }
+";
+
 const COMPAT_HEADER: &str = "#pragma once
 
 namespace std
@@ -103,6 +109,7 @@ fn build() -> (TempDir, Engine) {
     let files = [
         ("vendor/meshlib/helper.h", LIBRARY_HEADER),
         ("app/main.cpp", APPLICATION),
+        ("app/user.cpp", ARITHMETIC_USER),
         ("vendor/compat/compat.h", COMPAT_HEADER),
         ("app/compat.cpp", COMPAT_USER),
         ("vendor/netlib/errors.h", ERRORS_HEADER),
@@ -182,4 +189,19 @@ fn a_std_call_binds_an_overload_that_takes_a_program_s_own_type() {
         .collect();
 
     assert_eq!(callees, [("std::make_error_code", confidence::QUALIFIED)]);
+}
+
+#[test]
+fn a_std_call_of_arithmetic_arguments_binds_no_overload_whose_class_takes_none() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine
+        .graph_of("app/user.cpp")
+        .expect("C++ claims the file");
+
+    let smallest = graph
+        .callees("smallest", Limits::new(1))
+        .expect("smallest is defined");
+
+    assert!(smallest.reached.is_empty(), "{:?}", smallest.reached);
+    assert_eq!(smallest.unresolved, 1);
 }

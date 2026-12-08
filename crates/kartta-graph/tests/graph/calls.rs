@@ -4,8 +4,9 @@ use kartta_graph::{Candidate, Graph, Limits, Miss, Selector, SiteQuery, Walk};
 use kartta_lang::{
     BareReceivers, CallRef, Callable, CallableRole, CallsOnValues, Conventions, Extraction,
     FILE_SCOPE, ImportBinding, IncludeReach, IncludeRef, IncludedRuntimeMembers, InheritedMembers,
-    LocalCall, MemberCalls, NamespaceCalls, OwnMembers, RawReExport, ReExport, Receiver, Symbol,
-    SymbolFlags, SymbolId, SymbolKind, UnlistedReceivers, UntypedOwners, UseRef,
+    LocalCall, MemberCalls, NamespaceCalls, OwnMembers, RawReExport, ReExport, Receiver,
+    ScalarOverloads, Symbol, SymbolFlags, SymbolId, SymbolKind, UnlistedReceivers, UntypedOwners,
+    UseRef,
 };
 
 use crate::{call, function, graph, graph_of};
@@ -7642,6 +7643,69 @@ fn a_cpp_library_function_binds_only_where_a_parameter_names_a_type_outside_the_
         callees(&graph, "run"),
         ["compat.h:5@90"],
         "a definition in `std` that names no type of the program's own stands in for the library's name"
+    );
+    assert_eq!(graph.resolution(0).misses.undefined, 5);
+}
+
+#[test]
+fn a_cpp_library_function_binds_no_call_of_arithmetic_arguments_its_parameters_cannot_take() {
+    let library_function = |name: &str, line, parameters: &str| {
+        let mut symbol = function(name, line);
+        symbol.qualified_name = format!("std::{name}");
+        symbol.parameter_types = Some(parameters.to_owned());
+        symbol
+    };
+    let mut flag = Symbol::new("Flag", SymbolKind::Enum, 10, 10);
+    flag.qualified_name = "Flag".to_owned();
+    let mut constructor = member("Fixed", "Fixed", SymbolKind::Method, 13);
+    constructor.end_line = 13;
+    let mut global_lo = function("lo", 15);
+    global_lo.parameter_types = Some("i,i".to_owned());
+    let typed = |callee: &str, types: &str| {
+        let mut call = call(0, callee, 2);
+        call.argument_types = Some(types.to_owned());
+        call
+    };
+    let files = [
+        file(
+            "compat.h",
+            vec![
+                library_function("to_flag", 3, "@Flag"),
+                library_function("max", 4, "@Fixed,@Fixed"),
+                library_function("min", 5, "@Grid,=@Grid"),
+                library_function("clamp", 6, "@Fixed,@Fixed"),
+                library_function("put", 7, "@Fixed,@Fixed"),
+                class_in("", "Grid", 8, 9),
+                flag,
+                class_in("", "Fixed", 12, 14),
+                constructor,
+                global_lo,
+            ],
+            Vec::new(),
+        ),
+        including(
+            "use.cpp",
+            &["compat.h"],
+            vec![
+                typed("std::to_flag", "i"),
+                typed("std::max", "ii"),
+                typed("std::min", "ii"),
+                typed("std::clamp", "iii"),
+                typed("std::put", "i"),
+                typed("std::lo", "ii"),
+            ],
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+    conventions.scalar_overloads = ScalarOverloads::Exact;
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(
+        callees(&graph, "run"),
+        ["compat.h:4@90"],
+        "only a converting constructor makes a class of an arithmetic value, and an enumeration takes none"
     );
     assert_eq!(graph.resolution(0).misses.undefined, 5);
 }

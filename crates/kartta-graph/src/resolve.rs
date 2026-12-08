@@ -2815,7 +2815,7 @@ impl<'g> Cascade<'g> {
         parameters.is_some_and(|parameters| {
             parameters.iter().any(|&(parameter, _)| {
                 matches!(parameter, Parameter::Named(written) if self.names_a_program_type(written))
-            })
+            }) && self.may_take_scalar_arguments(call, &parameters)
         })
     }
 
