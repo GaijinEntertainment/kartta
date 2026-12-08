@@ -170,6 +170,7 @@ impl<'w> Words<'w> {
 /// each after a `;`: an enclosing namespace or a scope of the caller's own name, which also opens every namespace that
 /// holds it, or after a `=`, a namespace a `using namespace` before the call names, which opens that one alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ScalarCall<'t> {
     /// The type of each argument, in order.
     pub arguments: Vec<Scalar>,
@@ -266,6 +267,7 @@ fn shared_depth(a: &str, b: &str) -> usize {
 
 /// One parameter of a function, as [`parse_parameters`] reads a [`Symbol::parameter_types`](crate::Symbol) text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Parameter<'t> {
     /// A builtin arithmetic type, by value or by `const` reference.
     Scalar(Scalar),

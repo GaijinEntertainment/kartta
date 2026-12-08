@@ -133,7 +133,7 @@ impl Cascade<'_> {
                 Parameter::Scalar(scalar) => exact &= scalar == argument,
                 Parameter::Template(_) => template = true,
                 Parameter::Named(name) if self.names_only_classes(name) => exact = false,
-                Parameter::Named(_) | Parameter::Unknown => return Fit::Unknown,
+                _ => return Fit::Unknown,
             }
         }
         if exact && deduces_alike(arguments, parameters) {
