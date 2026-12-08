@@ -6,8 +6,11 @@ Prints each line of text that names a private tree: read from the files or, with
 <range> and the lines its diff adds. A line is a hit when it holds a word of `leak.words`, a path or a directory a
 private tree holds outside what it publishes, a file name only the closed part of a private tree holds, or, inside
 backticks, an identifier of six or more characters with a capital letter that only a private tree declares (a Go
-top-level `func` or `type`, or a TypeScript `export` declaration). Exit 1 on any hit. Run it over every issue, PR text,
-commit message, ADR and test before it leaves the machine.
+top-level `func` or `type`, or a TypeScript `export` declaration). Exit 1 on any hit. A closing line on stderr counts
+the lines read and the private trees checked, `clean: ...` or `flagged: <hits> of ...`, so a clean run tells itself
+apart from one that checked nothing. A private tree whose `path` is not a directory stops the check and `leak lexicon`
+before any text is read, since neither can see that tree's names. Run it over every issue, PR text, commit message,
+ADR and test before it leaves the machine.
 
 The private trees are the configuration's trees with `private = true`; each one's keys (`public_prefixes`,
 `third_party`, `closed_dirs`, `closed_vendor`, `subroots`) say which of its paths are published.
@@ -46,6 +49,16 @@ def leak(key, default):
 
 def private_trees():
     return [tree for tree in harnesscfg.trees() if tree["private"]]
+
+
+def checked_trees():
+    """Each private tree, once its path is a directory: a tree the check cannot read would let its names through."""
+    specs = private_trees()
+    for spec in specs:
+        if not os.path.isdir(spec['path']):
+            harnesscfg.fail(f"private tree `{spec['name']}` has no directory at {spec['path']}, so the leak check "
+                            f"cannot see its names: mount or clone it, or remove it from {harnesscfg.config_path()}")
+    return [Tree(spec) for spec in specs]
 
 
 class Tree:
@@ -199,13 +212,14 @@ def main():
     if '--help' in sys.argv[1:] or '-h' in sys.argv[1:]:
         print(__doc__)
         sys.exit(0)
+    if not sys.argv[1:]:
+        print(__doc__)
+        sys.exit(2)
+    trees = checked_trees()
     if sys.argv[1:] == ['--rebuild']:
         lexicon(rebuild=True)
         print('lexicon rebuilt')
         sys.exit(0)
-    if not sys.argv[1:]:
-        print(__doc__)
-        sys.exit(2)
     if sys.argv[1] == '--git':
         if len(sys.argv) != 4:
             sys.exit(__doc__)
@@ -219,7 +233,6 @@ def main():
     lex = lexicon()
     listed = leak('words', [])
     words = re.compile(r'\b(' + '|'.join(map(re.escape, listed)) + r')\b', re.I) if listed else None
-    trees = [Tree(spec) for spec in private_trees() if os.path.isdir(spec['path'])]
     allow_paths = set(leak('allow_paths', []))
     allowed = set(os.environ.get('LEAK_ALLOW', '').lower().split())
     bad = 0
@@ -229,6 +242,9 @@ def main():
             if found:
                 bad += 1
                 print(f'{label}:{n}: {" | ".join(sorted(set(found)))[:150]}')
+    read = sum(len(lines) for _, lines in sources)
+    checked = f"{read} line{'s' * (read != 1)} read, {len(trees)} private tree{'s' * (len(trees) != 1)} checked"
+    print(f'flagged: {bad} of {checked}' if bad else f'clean: {checked}', file=sys.stderr)
     sys.exit(1 if bad else 0)
 
 
