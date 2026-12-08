@@ -1066,3 +1066,50 @@ fn a_call_on_a_name_a_type_test_narrows_reaches_only_the_tested_class() {
         ])]
     );
 }
+
+#[test]
+fn a_read_through_a_class_of_the_package_another_source_set_declares_binds_its_member() {
+    let answers = answers(
+        &[
+            (
+                "src/main/java/fx/Base.java",
+                "package fx;\n\npublic class Base {\n    public int count;\n}\n",
+            ),
+            (
+                "src/test/java/fx/Far.java",
+                concat!(
+                    "package fx;\n\npublic class Far extends Base {\n}\n\nclass FarUse {\n",
+                    "    int read(Far far) { return far.count; }\n}\n",
+                ),
+            ),
+            (
+                "src/test/java/fx/NearUse.java",
+                "package fx;\n\nclass NearUse {\n    int read(Base base) { return base.count; }\n}\n",
+            ),
+            (
+                "src/test/java/fx/app/Apart.java",
+                "package fx.app;\n\nclass Apart {\n    int read(Base base) { return base.count; }\n}\n",
+            ),
+        ],
+        &[("find_references", json!({"name": "fx.Base.count"}))],
+    );
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<references of="fx.Base.count" total="1">"#,
+            concat!(
+                r#"<match lang="jvm" of="count" qn="fx.Base.count" loc="src/main/java/fx/Base.java:4" "#,
+                r#"kind="field" total="2" files="2" reads="2">"#,
+            ),
+            r#"<file path="src/test/java/fx/Far.java" total="1">"#,
+            r#"<ref name="read" qn="fx.FarUse.read" lines="7" role="test" site="read" at="7"/>"#,
+            "</file>",
+            r#"<file path="src/test/java/fx/NearUse.java" total="1">"#,
+            r#"<ref name="read" qn="fx.NearUse.read" lines="4" role="test" site="read" at="4"/>"#,
+            "</file>",
+            "</match>",
+            "</references>",
+        ]),],
+        "a package holds the classes of every source set that declares it, and no enclosing package's class is seen"
+    );
+}

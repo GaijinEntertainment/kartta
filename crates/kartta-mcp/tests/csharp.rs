@@ -1978,3 +1978,160 @@ fn a_call_on_a_value_of_a_sub_interface_reaches_no_method_a_class_hides_where_it
         ]
     );
 }
+
+#[test]
+fn a_read_through_a_base_another_directory_of_the_namespace_declares_binds_the_base_s_member() {
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            (
+                "Model/Base.cs",
+                "namespace Fx;\n\npublic class Base\n{\n    public int Count;\n}\n",
+            ),
+            (
+                "Model/Near.cs",
+                concat!(
+                    "namespace Fx;\n\npublic class Near : Base\n{\n}\n\npublic class NearUse\n{\n",
+                    "    public int Read(Near near) { return near.Count; }\n}\n",
+                ),
+            ),
+            (
+                "App/Far.cs",
+                concat!(
+                    "namespace Fx;\n\npublic class Far : Base\n{\n}\n\npublic class FarUse\n{\n",
+                    "    public int Read(Far far) { return far.Count; }\n}\n",
+                ),
+            ),
+        ],
+        &[("find_references", json!({"name": "Fx.Base.Count"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<references of="Fx.Base.Count" total="1">"#,
+            concat!(
+                r#"<match lang="csharp" of="Count" qn="Fx.Base.Count" loc="Model/Base.cs:5" kind="field" "#,
+                r#"total="2" files="2" reads="2">"#,
+            ),
+            r#"<file path="App/Far.cs" total="1">"#,
+            r#"<ref name="Read" qn="Fx.FarUse.Read" lines="9" role="consumer" site="read" at="9"/>"#,
+            "</file>",
+            r#"<file path="Model/Near.cs" total="1">"#,
+            r#"<ref name="Read" qn="Fx.NearUse.Read" lines="9" role="consumer" site="read" at="9"/>"#,
+            "</file>",
+            "</match>",
+            "</references>",
+        ])],
+        "a namespace holds the types of every directory that declares it"
+    );
+}
+
+#[test]
+fn a_read_through_a_base_binds_the_innermost_enclosing_namespace_s_type_and_no_sibling_namespace_s()
+{
+    let root = |namespace: &str| {
+        format!(
+            "namespace {namespace};\n\npublic class Root\n{{\n    public bool Flag {{ get; set; }}\n}}\n"
+        )
+    };
+    let episode = concat!(
+        "namespace Fx.Entities.Tv;\n\npublic class Episode : Root\n{\n}\n\npublic class Use\n{\n",
+        "    public bool Read(Episode episode) { return episode.Flag; }\n}\n",
+    );
+    let (outer, inner, sibling) = (root("Fx"), root("Fx.Entities"), root("Fx.Entities.Movies"));
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            ("Root.cs", &outer),
+            ("Entities/Root.cs", &inner),
+            ("Entities/Movies/Root.cs", &sibling),
+            ("Entities/Tv/Episode.cs", episode),
+        ],
+        &[
+            "Fx.Entities.Root.Flag",
+            "Fx.Root.Flag",
+            "Fx.Entities.Movies.Root.Flag",
+        ]
+        .map(|name| ("find_references", json!({ "name": name }))),
+    );
+    let unread = |name: &str, path: &str| {
+        lines(&[
+            &format!(r#"<references of="{name}" total="1">"#),
+            &format!(
+                "{}{}{}",
+                format_args!(
+                    r#"<match lang="csharp" of="Flag" qn="{name}" loc="{path}:5" kind="field" total="0">"#
+                ),
+                "no recorded site - resolved calls can omit dynamic or unresolved ones, and uses other than calls \
+                 are recorded only where the graph records them, so this does not show that nothing uses the symbol",
+                "</match>",
+            ),
+            "</references>",
+        ])
+    };
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<references of="Fx.Entities.Root.Flag" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Flag" qn="Fx.Entities.Root.Flag" loc="Entities/Root.cs:5" "#,
+                    r#"kind="field" total="1" files="1" reads="1">"#,
+                ),
+                r#"<file path="Entities/Tv/Episode.cs" total="1">"#,
+                r#"<ref name="Read" qn="Fx.Entities.Tv.Use.Read" lines="9" role="consumer" site="read" at="9"/>"#,
+                "</file>",
+                "</match>",
+                "</references>",
+            ]),
+            unread("Fx.Root.Flag", "Root.cs"),
+            unread("Fx.Entities.Movies.Root.Flag", "Entities/Movies/Root.cs"),
+        ],
+        "the innermost enclosing namespace that holds the type is the one read, and a sibling namespace is no \
+         enclosing one"
+    );
+}
+
+#[test]
+fn a_read_through_a_base_two_files_of_the_namespace_declare_binds_the_one_in_its_directory() {
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            (
+                "Model/Base.cs",
+                "namespace Fx;\n\npublic class Base\n{\n    public int Count;\n}\n",
+            ),
+            (
+                "Copy/Base.cs",
+                "namespace Fx;\n\npublic class Base\n{\n    public int Count;\n}\n",
+            ),
+            (
+                "Model/Near.cs",
+                concat!(
+                    "namespace Fx;\n\npublic class Near : Base\n{\n}\n\npublic class NearUse\n{\n",
+                    "    public int Read(Near near) { return near.Count; }\n}\n",
+                ),
+            ),
+        ],
+        &[("find_references", json!({"name": "Fx.Base.Count"}))],
+    );
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<references of="Fx.Base.Count" total="1">"#,
+            concat!(
+                r#"<match lang="csharp" of="Count" qn="Fx.Base.Count" loc="Model/Base.cs:5" kind="field" "#,
+                r#"total="1" files="1" reads="1" passed_over="1">"#,
+            ),
+            r#"<file path="Model/Near.cs" total="1">"#,
+            r#"<ref name="Read" qn="Fx.NearUse.Read" lines="9" role="consumer" site="read" at="9"/>"#,
+            "</file>",
+            r#"<candidate name="Count" qn="Fx.Base.Count" kind="field" loc="Copy/Base.cs:5" sites="0"/>"#,
+            "</match>",
+            "</references>",
+        ]),],
+        "of two types of one qualified name, the one in a directory the file dot-imports"
+    );
+}

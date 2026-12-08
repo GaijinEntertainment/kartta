@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::HashSet;
-use kartta_lang::{IncludeReach, SymbolKind};
+use kartta_lang::{IncludeReach, NamespaceTypes, SymbolKind};
 
 use crate::candidates::{Candidates, INDEXED_FROM};
 use crate::confidence;
+use crate::extensions::only;
 use crate::resolve::{
     Bound, Call, Cascade, THROUGH_INCLUDES_MAX_DEFINITIONS, UseMiss, derived, derives,
 };
@@ -151,7 +152,7 @@ impl<'g> Cascade<'g> {
             (None, _) => {}
         }
         let ty = self
-            .type_seen_from(site.file, owner, |_| true)
+            .type_seen_from(site, owner, |_| true)
             .ok_or(UseMiss::Elsewhere)?;
         if let Some(at) = self.declared_by(ty, name) {
             return Ok((at, confidence::RECEIVER));
@@ -566,7 +567,7 @@ impl<'g> Cascade<'g> {
         for parent in self.graph.file(ty.file).parents_of(ty.index) {
             let innermost = self.parent_scope(ty, parent.written);
             let in_scope = |at: SymbolAt| self.in_local_scope(innermost, at);
-            let Some(base) = self.type_seen_from(ty.file, parent.written, in_scope) else {
+            let Some(base) = self.type_seen_from(ty, parent.written, in_scope) else {
                 return Inherited::Unknown;
             };
             if !searched.insert(base) {
@@ -629,15 +630,16 @@ impl<'g> Cascade<'g> {
         })
     }
 
-    // constraint: a type is seen from a file that declares it, else from the one file of those it includes that does,
-    // else from the one file of the directories it dot-imports, where a language binds the file's own namespace, whose
-    // types a C# name reaches with no using directive, C# standard `basic-concepts.md`:1007-1013
+    // constraint: a type is seen from `scope`'s file where it declares it, else from the one file of those it includes
+    // that does, else as the one type of the innermost namespace around `scope` that the language's `NamespaceTypes`
+    // reads by qualified name, else from the one file of the directories it dot-imports
     fn type_seen_from(
         &self,
-        file: u32,
+        scope: SymbolAt,
         written: Str,
         in_scope: impl Fn(SymbolAt) -> bool,
     ) -> Option<SymbolAt> {
+        let file = scope.file;
         if let Some(ty) = self.types_named(file, written).find(|&ty| in_scope(ty)) {
             return Some(ty);
         }
@@ -650,16 +652,51 @@ impl<'g> Cascade<'g> {
             (Some(_), Some(_)) => return None,
             (None, _) => {}
         }
-        let dirs = self.dot_imported_dirs(file);
-        let mut dot_imported = self.last_named(written).iter().copied().filter(|&ty| {
-            dirs.contains(&self.graph.file(ty.file).dir)
-                && self.is_type_spelled(ty, written)
-                && in_scope(ty)
-        });
-        match (dot_imported.next(), dot_imported.next()) {
-            (Some(ty), None) => Some(ty),
-            _ => None,
+        let dirs = OnceCell::new();
+        let dot_imported = |&ty: &SymbolAt| {
+            (dirs.get_or_init(|| self.dot_imported_dirs(file)))
+                .contains(&self.graph.file(ty.file).dir)
+        };
+        let named = (self.last_named(written).iter().copied())
+            .filter(|&ty| self.is_type_spelled(ty, written) && in_scope(ty));
+        let depth = |ty| self.namespace_depth(scope, ty, written);
+        if self.conventions.namespace_types != NamespaceTypes::Directories
+            && let Some(innermost) = named.clone().filter_map(depth).max()
+        {
+            let held = named.filter(|&ty| depth(ty) == Some(innermost));
+            return only(held.clone()).or_else(|| only(held.filter(dot_imported)));
         }
+        only(named.filter(dot_imported))
+    }
+
+    /// The length of the namespace around `scope` that holds `ty` as `written` names it, its qualified name that
+    /// namespace's joined to `written`, where the language's [`NamespaceTypes`] lets `scope` see it.
+    fn namespace_depth(&self, scope: SymbolAt, ty: SymbolAt, written: Str) -> Option<usize> {
+        let separator = self.conventions.owner_chain_separator.unwrap_or(".");
+        let strings = &self.graph.strings;
+        let written = strings.resolve(written);
+        let namespace = match strings
+            .resolve(self.graph.sym(ty).qualified_name)
+            .strip_suffix(written)?
+        {
+            "" => "",
+            head => head.strip_suffix(separator)?,
+        };
+        let around = self
+            .graph
+            .enclosing_scope(scope, separator)
+            .unwrap_or_default();
+        let encloses = namespace.is_empty()
+            || (around.strip_prefix(namespace))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator));
+        let floor = match self.conventions.namespace_types {
+            NamespaceTypes::Enclosing => 0,
+            NamespaceTypes::Package => (self.graph.file(scope.file).package)
+                .map_or(0, |package| strings.resolve(package).len()),
+            _ => return None,
+        };
+        let from_root = namespace.is_empty() && written.contains(separator);
+        (encloses && (namespace.len() >= floor || from_root)).then_some(namespace.len())
     }
 
     fn is_type_spelled(&self, ty: SymbolAt, written: Str) -> bool {

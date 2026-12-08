@@ -100,8 +100,9 @@
 use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
-    Implements, InheritedMembers, Language, LibraryTypes, MemberCalls, OwnMembers, RawExtraction,
-    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, TypeParts,
+    Implements, InheritedMembers, Language, LibraryTypes, MemberCalls, NamespaceTypes, OwnMembers,
+    RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins,
+    TypeArguments, TypeParts,
 };
 
 use crate::resolve::Namespaces;
@@ -152,6 +153,10 @@ const CONVENTIONS: Conventions = {
     // constraint: the declarations of a partial type make one type, whose base types and members are those of every
     // part, C# standard `classes.md`:240, 396 and 991
     conventions.type_parts = TypeParts::OneType;
+    // constraint: a namespace holds the types of every file that declares it, wherever the file sits, C# standard
+    // `basic-concepts.md`:156, and a type name is looked up in the namespace it occurs in, then in each enclosing one
+    // up to the global namespace, :1007
+    conventions.namespace_types = NamespaceTypes::Enclosing;
     conventions.includers = Some(
         "the files whose using directive names the namespace of this file's directory, and those whose static or \
          alias using directive names a type of this file's name",

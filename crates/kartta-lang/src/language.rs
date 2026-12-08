@@ -244,6 +244,9 @@ pub struct Conventions {
     /// Whether a package is the files of one directory that declare it, as a Go package is: they see each other's
     /// package-level symbols with no import, and an import names the directory.
     pub directory_packages: bool,
+    /// Which namespaces around a type name hand it their types by qualified name, wherever the files that declare
+    /// those types sit.
+    pub namespace_types: NamespaceTypes,
     /// How far through its includes a file's calls bind the names they define.
     pub include_reach: IncludeReach,
     /// The files the language records as including a file, as a phrase an answer can quote after "counts", where a
@@ -384,6 +387,7 @@ impl Conventions {
         scope_separator: None,
         parent_spelling: ParentSpelling::Written,
         directory_packages: false,
+        namespace_types: NamespaceTypes::Directories,
         include_reach: IncludeReach::Direct,
         includers: None,
         foreign_includers: None,
@@ -477,6 +481,25 @@ pub enum ParentSpelling {
     /// name, and the graph holds none where that name is a type outside the tree, whatever namesake a file reaches. A
     /// receiver that starts with a separator reads the same way.
     FromRoot,
+}
+
+/// Which namespaces around a type name hand it their types by qualified name, wherever their files sit.
+///
+/// Of the types of the name the graph holds, the name reaches the one whose qualified name is the innermost such
+/// namespace joined to the name as written, several of one such name told apart by the directories the file
+/// dot-imports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum NamespaceTypes {
+    /// None: a namespace's types are those of the directories the file dot-imports.
+    #[default]
+    Directories,
+    /// The file's own package and the types around the name inside it, as a Java or Kotlin package spans every file
+    /// that declares it and no package encloses another; a name qualified from the root names its type.
+    Package,
+    /// The namespace and the types around the name, then each namespace enclosing them, up to the global one, as C#
+    /// looks a name up.
+    Enclosing,
 }
 
 /// What a member call on a class the graph holds, named by the receiver or one of
