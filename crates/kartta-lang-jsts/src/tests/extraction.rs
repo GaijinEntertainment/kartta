@@ -525,6 +525,29 @@ fn hoc_wrapped_arrows_are_functions_named_by_the_binding() {
 }
 
 #[test]
+fn a_use_memo_value_is_what_its_callback_returns() {
+    let extraction = extracted(
+        "src/page.tsx",
+        r"
+export function Page() {
+    const items = useMemo(() => build(), []);
+    const onPick = useCallback(() => pick(), []);
+    const onPage = useMemo(() => (page) => turn(page), []);
+    return items;
+}
+",
+    );
+
+    assert_eq!(symbol(&extraction, "items").kind, SymbolKind::Constant);
+    assert_eq!(symbol(&extraction, "items").signature, None);
+    assert_eq!(caller_of(&extraction, "build").name, "Page");
+    assert_eq!(symbol(&extraction, "onPick").kind, SymbolKind::Function);
+    assert_eq!(caller_of(&extraction, "pick").name, "onPick");
+    assert_eq!(symbol(&extraction, "onPage").kind, SymbolKind::Function);
+    assert_eq!(caller_of(&extraction, "turn").name, "onPage");
+}
+
+#[test]
 fn object_property_arrows_are_named_functions() {
     let extraction = values();
 

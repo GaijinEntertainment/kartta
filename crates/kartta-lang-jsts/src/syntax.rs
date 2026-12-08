@@ -10,14 +10,7 @@ const FUNCTION_KINDS: [&str; 4] = [
     "generator_function",
 ];
 
-const HOC_WRAPPERS: [&str; 6] = [
-    "memo",
-    "forwardRef",
-    "useCallback",
-    "useMemo",
-    "observer",
-    "debounce",
-];
+const HOC_WRAPPERS: [&str; 5] = ["memo", "forwardRef", "useCallback", "observer", "debounce"];
 
 const QUOTES: [char; 3] = ['"', '\'', '`'];
 
@@ -77,11 +70,14 @@ pub(crate) fn function_value<'t>(value: Node<'t>, source: &[u8]) -> Option<Node<
         "member_expression" => function.child_by_field_name("property")?,
         _ => return None,
     };
-    if !HOC_WRAPPERS.contains(&text(wrapper, source).as_str()) {
-        return None;
+    let passed_function = || {
+        child_nodes(value.child_by_field_name("arguments")?).find(|argument| is_function(*argument))
+    };
+    match text(wrapper, source).as_str() {
+        "useMemo" => function_value(passed_function()?.child_by_field_name("body")?, source),
+        name if HOC_WRAPPERS.contains(&name) => passed_function(),
+        _ => None,
     }
-
-    child_nodes(value.child_by_field_name("arguments")?).find(|argument| is_function(*argument))
 }
 
 pub(crate) fn type_name(name: Node<'_>, source: &[u8]) -> String {
