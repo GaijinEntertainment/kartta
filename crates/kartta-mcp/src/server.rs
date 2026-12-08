@@ -1397,9 +1397,9 @@ impl Server {
                        per language a <match> with its callers as <ref/> records nearest first, consumer and entry \
                        code ahead of test and generated code within a hop, and counts them by role. file_scope= counts \
                        the files whose top level calls or uses the symbol, listed with no line. A match with no \
-                       callers says why: entry point, dead code, or dynamic dispatch for a callable, find_references \
-                       for a field, grep for an enum variant. Calls through an interface may be missed - check \
-                       find_implementations of the interface too."
+                       callers says why: entry point, dead code, or dynamic dispatch for a callable, or that its \
+                       graph records no use of it as a value, find_references for a field, grep for an enum variant. \
+                       Calls through an interface may be missed - check find_implementations of the interface too."
     )]
     async fn find_callers(
         &self,
