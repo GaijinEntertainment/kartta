@@ -410,7 +410,9 @@ impl<'s, 't> Replayer<'s, 't> {
         if is_macro_invocation(node, &symbol) {
             let split = split_return_type(node, self.source)?;
             symbol.signature = signature_from(split.start_byte(), node, self.source);
-        } else if self.classes.is_empty() {
+        } else if self.classes.is_empty()
+            && (symbol.owner.as_deref()).is_none_or(|owner| self.namespace_names.contains(owner))
+        {
             symbol.parameter_types = self.parameter_types(node);
         }
         Some(symbol)

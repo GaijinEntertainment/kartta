@@ -93,50 +93,74 @@ impl Scalar {
     /// set aside; `None` for any other spelling.
     #[must_use]
     pub fn of_words(written: &str) -> Option<Self> {
-        let words: Vec<&str> = written
-            .split_whitespace()
-            .filter(|word| !matches!(*word, "const" | "volatile" | "signed"))
-            .collect();
-        let signed = written.split_whitespace().any(|word| word == "signed");
-        let unsigned = words.contains(&"unsigned");
-        let rest: Vec<&str> = words
-            .iter()
-            .copied()
-            .filter(|&word| word != "unsigned" && word != "int")
-            .collect();
-        let has_int = words.contains(&"int");
-        let scalar = match (unsigned, rest.as_slice()) {
-            (false, ["bool"]) if !has_int && !signed => Self::Bool,
-            (false, ["char"]) if !has_int => {
-                if signed {
-                    Self::SignedChar
-                } else {
-                    Self::Char
-                }
-            }
-            (true, ["char"]) if !has_int => Self::UnsignedChar,
-            (false, ["short"]) => Self::Short,
-            (true, ["short"]) => Self::UnsignedShort,
-            (false, []) if has_int || signed => Self::Int,
-            (true, []) => Self::Unsigned,
-            (false, ["long"]) => Self::Long,
-            (true, ["long"]) => Self::UnsignedLong,
-            (false, ["long", "long"]) => Self::LongLong,
-            (true, ["long", "long"]) => Self::UnsignedLongLong,
-            (false, ["float"]) if !has_int && !signed => Self::Float,
-            (false, ["double"]) if !has_int && !signed => Self::Double,
-            (false, ["long", "double"] | ["double", "long"]) if !has_int && !signed => {
-                Self::LongDouble
-            }
-            (false, [name]) if !has_int && !signed => {
+        let Words {
+            named,
+            longs,
+            signed,
+            unsigned,
+            int,
+        } = Words::read(written)?;
+        let plain = !int && !signed && !unsigned;
+        let scalar = match (named, longs) {
+            (None, 0) if unsigned => Self::Unsigned,
+            (None, 0) if int || signed => Self::Int,
+            (None, 1) if unsigned => Self::UnsignedLong,
+            (None, 1) => Self::Long,
+            (None, 2) if unsigned => Self::UnsignedLongLong,
+            (None, 2) => Self::LongLong,
+            (Some("short"), 0) if unsigned => Self::UnsignedShort,
+            (Some("short"), 0) => Self::Short,
+            (Some("char"), 0) if unsigned && !int => Self::UnsignedChar,
+            (Some("char"), 0) if signed && !int => Self::SignedChar,
+            (Some("char"), 0) if !int => Self::Char,
+            (Some("bool"), 0) if plain => Self::Bool,
+            (Some("float"), 0) if plain => Self::Float,
+            (Some("double"), 0) if plain => Self::Double,
+            (Some("double"), 1) if plain => Self::LongDouble,
+            (Some(name), 0) if plain => {
                 return FIXED_WIDTH
                     .iter()
-                    .find(|&&(spelled, _)| spelled == *name)
+                    .find(|&&(spelled, _)| spelled == name)
                     .map(|&(_, scalar)| scalar);
             }
             _ => return None,
         };
         Some(scalar)
+    }
+}
+
+/// The words of a declaration's builtin arithmetic type: the one that is no sign, size or `int`, and how many of each
+/// of those it holds.
+struct Words<'w> {
+    named: Option<&'w str>,
+    longs: u8,
+    signed: bool,
+    unsigned: bool,
+    int: bool,
+}
+
+impl<'w> Words<'w> {
+    /// Counts `written`'s words, `const` and `volatile` set aside; `None` where it holds two that are none of them.
+    fn read(written: &'w str) -> Option<Self> {
+        let mut words = Self {
+            named: None,
+            longs: 0,
+            signed: false,
+            unsigned: false,
+            int: false,
+        };
+        for word in written.split_whitespace() {
+            match word {
+                "const" | "volatile" => {}
+                "signed" => words.signed = true,
+                "unsigned" => words.unsigned = true,
+                "int" => words.int = true,
+                "long" => words.longs = words.longs.saturating_add(1),
+                _ if words.named.is_none() => words.named = Some(word),
+                _ => return None,
+            }
+        }
+        Some(words)
     }
 }
 
