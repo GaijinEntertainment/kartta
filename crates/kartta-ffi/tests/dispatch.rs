@@ -678,6 +678,31 @@ fn a_build_answers_what_the_cache_it_named_did_and_a_later_build_counts_afresh()
 }
 
 #[test]
+fn a_build_that_leaves_its_cache_merge_answers_so_and_its_refresh_leaves_it_too() {
+    let tree = tree();
+    let cache = tempfile::tempdir().expect("a cache directory");
+    let kartta = open(tree.path());
+    let params = json!({
+        "languages": ["go"],
+        "content_cache": cache.path(),
+        "content_cache_skip_merge": true,
+        "stamps": true,
+    });
+
+    let built = ok(&kartta, "build", &params)["content_cache"].clone();
+    ok(&kartta, "refresh", &Value::Null);
+
+    assert_eq!(
+        (&built["skipped_merges"], &built["merged"]),
+        (&json!(1), &json!(0))
+    );
+    assert_eq!(
+        ok(&kartta, "stats", &Value::Null)["content_cache"]["skipped_merges"],
+        2
+    );
+}
+
+#[test]
 fn a_build_of_no_language_and_no_content_index_still_answers_the_cache_it_named() {
     let tree = tree();
     let cache = tempfile::tempdir().expect("a cache directory");

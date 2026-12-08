@@ -310,3 +310,28 @@ func Test_Kartta(t *testing.T) {
 		}
 	})
 }
+
+func Test_ContentCacheSkipMerge(t *testing.T) {
+	tests := []struct {
+		name string
+		give bool
+		want uint64
+	}{
+		{name: "a build told to leave the merge counts it", give: true, want: 1},
+		{name: "a build left to the default merges", give: false, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			k := open(t, tree(t))
+
+			stats, err := k.Build(t.Context(), wire.BuildOptions{ContentCache: t.TempDir(), ContentCacheSkipMerge: tt.give})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if stats.ContentCache == nil || stats.ContentCache.SkippedMerges != tt.want {
+				t.Errorf("ContentCache = %+v, want SkippedMerges %d", stats.ContentCache, tt.want)
+			}
+		})
+	}
+}

@@ -178,6 +178,20 @@ test('a build keeps the graphs of a content index it cannot store and says why',
 	expect(stats.errors.listed.map((failure) => failure.kind)).toStrictEqual(['content_index']);
 });
 
+test('a build told to leave the merge of its cache counts it, and one left to the default merges', async () => {
+	const kartta = open();
+	const cache = mkdtempSync(path.join(tmpdir(), 'kartta-node-cache-'));
+	onTestFinished(() => {
+		rmSync(cache, {recursive: true, force: true});
+	});
+
+	const skipped = await kartta.build({content_cache: cache, content_cache_skip_merge: true});
+	const merged = await kartta.build({content_cache: cache});
+
+	expect(skipped.content_cache?.skipped_merges).toBe(1);
+	expect(merged.content_cache?.skipped_merges).toBe(0);
+});
+
 test('a method the library does not answer rejects with unknown_method', async () => {
 	const kartta = open();
 

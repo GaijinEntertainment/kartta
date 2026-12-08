@@ -29,6 +29,7 @@ pub(crate) struct BuildParams {
     content_index: Option<ContentIndex>,
     content_cache: Option<PathBuf>,
     content_cache_ttl_secs: u64,
+    content_cache_skip_merge: bool,
     stamps: Option<bool>,
     pub(crate) watch: bool,
 }
@@ -92,6 +93,7 @@ impl BuildParams {
         });
         options.content_cache.clone_from(&self.content_cache);
         options.content_cache_ttl = Duration::from_secs(self.content_cache_ttl_secs);
+        options.content_cache_skip_merge = self.content_cache_skip_merge;
         options.stamps = self.stamps.unwrap_or(self.watch);
         if self.watch {
             Engine::check_watched(&options).map_err(|error| {
@@ -396,6 +398,7 @@ impl ContentIndexView {
 #[derive(Debug, Serialize)]
 struct ContentCacheView {
     unopened: u64,
+    skipped_merges: u64,
     hits: u64,
     hit_bytes: u64,
     misses: u64,
@@ -416,6 +419,7 @@ impl ContentCacheView {
             let counts = stats.counts();
             Self {
                 unopened: stats.unopened(),
+                skipped_merges: stats.skipped_merges(),
                 hits: counts.hits,
                 hit_bytes: counts.hit_bytes,
                 misses: counts.misses,
@@ -451,6 +455,12 @@ mod tests {
             Duration::from_hours(1)
         );
         assert_eq!(options("{}").content_cache_ttl, Duration::ZERO);
+    }
+
+    #[test]
+    fn a_build_leaves_its_cache_merge_to_another_build_only_when_asked() {
+        assert!(options(r#"{ "content_cache_skip_merge": true }"#).content_cache_skip_merge);
+        assert!(!options("{}").content_cache_skip_merge);
     }
 
     #[test]
