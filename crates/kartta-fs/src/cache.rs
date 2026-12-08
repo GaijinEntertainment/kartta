@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use kartta_cache::{ContentHash, Counts, DEFAULT_TTL, Merged, Namespace, PackWriter, Store};
 
-use crate::build::BuildError;
+use crate::build::{BuildError, BuildOptions};
 use crate::trigram::{self, Trigrams};
 use crate::{into_inner, lock};
 
@@ -15,6 +15,7 @@ use crate::{into_inner, lock};
 pub struct ContentCacheStats {
     counts: Counts,
     unopened: u64,
+    skipped_merges: u64,
 }
 
 impl ContentCacheStats {
@@ -33,6 +34,15 @@ impl ContentCacheStats {
         self.unopened
     }
 
+    /// How many of the build and the refreshes since published and then left the merge to another build, as
+    /// [`BuildOptions::content_cache_skip_merge`] asks. Their merges counted nothing in [`ContentCacheStats::counts`],
+    /// so a `merged` of zero beside a count here says a merge did not run, not that the directory held nothing to
+    /// merge.
+    #[must_use]
+    pub const fn skipped_merges(&self) -> u64 {
+        self.skipped_merges
+    }
+
     pub(crate) fn of_unopened() -> Self {
         Self {
             unopened: 1,
@@ -45,6 +55,7 @@ impl ContentCacheStats {
             let total = total.get_or_insert_default();
             total.counts += walk.counts;
             total.unopened += walk.unopened;
+            total.skipped_merges += walk.skipped_merges;
         }
     }
 }
@@ -54,18 +65,21 @@ pub(crate) struct SharedCache {
     store: Store,
     writer: PackWriter,
     ttl: Duration,
+    skip_merge: bool,
     trigrams: Namespace,
     failure: Mutex<Option<io::Error>>,
 }
 
 impl SharedCache {
-    pub(crate) fn open(dir: &Path, ttl: Duration) -> Result<Self, BuildError> {
+    pub(crate) fn open(dir: &Path, options: &BuildOptions) -> Result<Self, BuildError> {
         let store = Store::open(dir).map_err(|source| cache_error(dir, source))?;
+        let ttl = options.content_cache_ttl;
 
         Ok(Self {
             writer: store.writer(),
             store,
             ttl: if ttl.is_zero() { DEFAULT_TTL } else { ttl },
+            skip_merge: options.content_cache_skip_merge,
             trigrams: trigram_namespace(),
             failure: Mutex::new(None),
         })
@@ -112,7 +126,7 @@ impl SharedCache {
 
         ContentCacheStats {
             counts: store.counts(),
-            unopened: 0,
+            ..ContentCacheStats::default()
         }
     }
 
@@ -121,6 +135,7 @@ impl SharedCache {
             store,
             writer,
             ttl,
+            skip_merge,
             failure,
             ..
         } = self;
@@ -136,19 +151,24 @@ impl SharedCache {
         let mut counts = store.counts();
         drop(store);
         let merged = published.and_then(|_| {
+            if skip_merge {
+                return Ok(None);
+            }
             let merging = Store::open(&dir)?;
             let merged = merging.merge(ttl);
             counts += merging.counts();
-            merged
+            merged.map(Some)
         });
+        let skipped_merges = u64::from(matches!(merged, Ok(None)));
         let error = merged
-            .map_or_else(Some, |merged| unremoved(&merged))
+            .map_or_else(Some, |merged| merged.as_ref().and_then(unremoved))
             .map(|source| cache_error(&dir, source));
 
         (
             ContentCacheStats {
                 counts,
                 unopened: 0,
+                skipped_merges,
             },
             error,
         )
@@ -188,7 +208,7 @@ fn cache_error(dir: &Path, source: io::Error) -> BuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BuildOptions, Case, ContentIndexStorage, GrepOptions, Index, Patterns};
+    use crate::{Case, ContentIndexStorage, GrepOptions, Index, Patterns};
 
     fn plant_trigrams(cache: &Path, content: &[u8], of_text: &[u8]) {
         let mut planted = Trigrams::new();

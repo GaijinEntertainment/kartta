@@ -135,6 +135,73 @@ fn a_build_that_publishes_nothing_still_merges_a_store_past_eight_packs() {
     assert_eq!(packs_and_entries(cache.path()), (1, packs));
 }
 
+fn publish_elsewhere(cache: &Path, packs: u64) {
+    let namespace = Namespace::new("elsewhere", b"1");
+    for at in 0..packs {
+        let writer = Store::open(cache).expect("open").writer();
+        let content = format!("published elsewhere {at}");
+        writer
+            .insert(
+                &namespace,
+                &ContentHash::of(content.as_bytes()),
+                content.as_bytes(),
+            )
+            .expect("insert");
+        writer.publish().expect("publish");
+    }
+}
+
+fn skipping_merges(cache: &Path) -> BuildOptions {
+    let mut options = cached(cache);
+    options.content_cache_skip_merge = true;
+    options
+}
+
+#[test]
+fn a_build_that_skips_the_merge_leaves_a_store_past_eight_packs_as_it_was_plus_its_own_pack() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    publish_elsewhere(cache.path(), 9);
+    let root = tree(&[("a.txt", "alpha\n")]);
+
+    let index = build(root.path(), &skipping_merges(cache.path())).index;
+
+    assert_eq!(packs_and_entries(cache.path()), (10, 10));
+    let stats = cache_stats(&index);
+    assert_eq!((stats.skipped_merges(), stats.counts().merged), (1, 0));
+}
+
+#[test]
+fn a_build_that_skips_the_merge_removes_nothing_older_than_its_time_to_live() {
+    let root = tree(&[("a.txt", "alpha\n")]);
+    let cache = tempfile::tempdir().expect("cache dir");
+    let pack = plant_unreadable_pack(cache.path(), "two days old", 2 * DAY);
+    let mut options = skipping_merges(cache.path());
+    options.content_cache_ttl = DAY;
+
+    build(root.path(), &options);
+
+    assert!(pack.exists());
+}
+
+#[test]
+fn a_refresh_of_a_build_that_skips_the_merge_skips_it_too() {
+    let root = tree(&[("a.txt", "alpha\n")]);
+    let cache = tempfile::tempdir().expect("cache dir");
+    let mut options = skipping_merges(cache.path());
+    options.content_cache_ttl = DAY;
+    options.stamps = true;
+    let mut index = build(root.path(), &options).index;
+    let pack = plant_unreadable_pack(cache.path(), "two days old", 2 * DAY);
+    publish_elsewhere(cache.path(), 9);
+
+    let refreshed = index.refresh(None, None).expect("refresh");
+
+    assert_eq!(refreshed.errors.len(), 0, "{:?}", refreshed.errors);
+    assert!(pack.exists());
+    assert_eq!(packs_and_entries(cache.path()), (10, 10));
+    assert_eq!(cache_stats(&index).skipped_merges(), 2);
+}
+
 #[test]
 fn a_refresh_shares_the_files_it_reads_through_the_same_store() {
     let cache = tempfile::tempdir().expect("cache dir");
@@ -544,6 +611,10 @@ fn the_build_that_merges_the_store_counts_the_packs_it_merged() {
 
     let index = build(empty.path(), &cached(cache.path())).index;
 
-    let counts = cache_stats(&index).counts();
-    assert_eq!((counts.merged, counts.unremoved), (9, 0));
+    let stats = cache_stats(&index);
+    let counts = stats.counts();
+    assert_eq!(
+        (counts.merged, counts.unremoved, stats.skipped_merges()),
+        (9, 0, 0)
+    );
 }

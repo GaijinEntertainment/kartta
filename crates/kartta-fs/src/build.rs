@@ -118,7 +118,8 @@ pub struct BuildOptions {
     /// visitor, that computes differently keeps entries of its own. A file whose trigrams the store holds is not
     /// scanned. The build computes the rest and publishes them, with what the visitor cached, into the directory as one
     /// pack once its walk is done, then merges the directory's packs when they pass eight and removes the entries older
-    /// than [`BuildOptions::content_cache_ttl`]; a refresh does the same for the files it reads.
+    /// than [`BuildOptions::content_cache_ttl`], unless [`BuildOptions::content_cache_skip_merge`] leaves the merge to
+    /// another build; a refresh does the same for the files it reads.
     ///
     /// The cache is a trade. Each file the build reads for the content index or a visitor is hashed, and a file only
     /// the content index reads that runs past one 64 KiB chunk is read twice when the store lacks it — once to hash it,
@@ -138,7 +139,7 @@ pub struct BuildOptions {
     /// computed it began. Zero, the default, is [`kartta_cache::DEFAULT_TTL`], a week, and never "expire everything":
     /// zero is what an unset number decodes to, and that reading would empty a cache other builds share.
     ///
-    /// The merge every build ends with expires what is older. A build that finds an entry does not renew it, so an
+    /// The merge a build ends with expires what is older. A build that finds an entry does not renew it, so an
     /// entry every build finds is computed again at most once per time to live; a shorter one holds the directory
     /// closer to what the trees sharing it contain, and recomputes more often. A pack that holds expired entries is
     /// rewritten without them once they make up half of its payload bytes, and until then they are still found. The
@@ -146,6 +147,20 @@ pub struct BuildOptions {
     /// write and no writer holds their lock, and the packs of another cache format once both the time to live and an
     /// hour have passed since their last write.
     pub content_cache_ttl: Duration,
+    /// Whether the build leaves the merge of [`BuildOptions::content_cache`] to another build. `false`, the default,
+    /// ends the build with the merge that folds the directory's packs, expires its entries and removes the files killed
+    /// writers and older formats left.
+    ///
+    /// With `true` the build still takes entries from the store and publishes what it computed, and does none of the
+    /// merge's work; a refresh of its index does the same. A host that runs many builds over one directory at once sets
+    /// it on every build but those it picks to keep the directory, so that merges of the same packs do not run side by
+    /// side.
+    /// A directory that only such builds use grows without bound: each build that computed an entry the directory
+    /// lacked adds a pack, nothing expires, and a lookup that misses searches every pack.
+    ///
+    /// [`ContentCacheStats::skipped_merges`](crate::ContentCacheStats::skipped_merges) counts the walks that left
+    /// their merge.
+    pub content_cache_skip_merge: bool,
     /// Whether the index keeps a stamp of each file the build reads — the time it last changed, eight bytes a file — so
     /// that [`Index::refresh`](crate::Index::refresh) reads again only the files that changed since. `false`, the
     /// default, keeps none, and a refresh then reads every wanted file again, as the build did.

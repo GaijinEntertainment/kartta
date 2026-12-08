@@ -104,6 +104,7 @@ pub struct Index {
     content_failure: Option<Box<str>>,
     content_cache: Option<PathBuf>,
     content_cache_ttl: Duration,
+    content_cache_skip_merge: bool,
     cache_stats: Option<ContentCacheStats>,
     content: ContentIndexes,
     pool: Option<Arc<ThreadPool>>,
@@ -260,6 +261,7 @@ impl Index {
             content_index: self.content_storage.clone(),
             content_cache: self.content_cache.clone(),
             content_cache_ttl: self.content_cache_ttl,
+            content_cache_skip_merge: self.content_cache_skip_merge,
             stamps: self.content_stamps.is_some(),
         }
     }
@@ -507,6 +509,7 @@ impl Index {
             content_storage,
             content_cache,
             content_cache_ttl,
+            content_cache_skip_merge,
             pool,
         } = base;
         let mut suffixes_len = 0;
@@ -569,6 +572,7 @@ impl Index {
             content_failure: None,
             content_cache,
             content_cache_ttl,
+            content_cache_skip_merge,
             cache_stats: None,
             content: ContentIndexes::default(),
             pool,
@@ -588,7 +592,8 @@ impl Index {
     }
 
     /// What the content cache did for this index: the lookups, the publish and the merge of its build and of every
-    /// refresh since, added up, and how many of them found that the directory would not open. `None` when the build
+    /// refresh since, added up, how many of them found that the directory would not open, and how many left their merge
+    /// to another build, as [`BuildOptions::content_cache_skip_merge`] asks. `None` when the build
     /// named no [`BuildOptions::content_cache`], or had neither a visitor nor a content index it could create, so no
     /// walk opened the directory.
     ///
@@ -1198,6 +1203,7 @@ struct Base {
     content_storage: Option<ContentIndexStorage>,
     content_cache: Option<PathBuf>,
     content_cache_ttl: Duration,
+    content_cache_skip_merge: bool,
     pool: Option<Arc<ThreadPool>>,
 }
 
@@ -1211,6 +1217,7 @@ impl Base {
             content_storage: options.content_index.clone(),
             content_cache: options.content_cache.clone(),
             content_cache_ttl: options.content_cache_ttl,
+            content_cache_skip_merge: options.content_cache_skip_merge,
             pool,
         }
     }
@@ -1524,7 +1531,7 @@ fn indexing<'a>(
         .content_cache
         .as_deref()
         .filter(|_| reads)
-        .map(|dir| SharedCache::open(dir, options.content_cache_ttl))
+        .map(|dir| SharedCache::open(dir, options))
         .transpose();
     let (cache, unopened) = match opened {
         Ok(cache) => (cache, None),
@@ -1951,6 +1958,7 @@ mod tests {
             content_failure: None,
             content_cache: None,
             content_cache_ttl: Duration::ZERO,
+            content_cache_skip_merge: false,
             cache_stats: None,
             content: ContentIndexes::default(),
             pool: None,
