@@ -219,6 +219,13 @@ and no cache.
 - `content_cache` (string, optional): A directory per-file data is shared through across builds.
 - `content_cache_ttl_secs` (integer, optional): How long a cache entry lasts, in seconds from the start of the build
   that computed it. Absent or 0 is a week.
+- `content_cache_skip_merge` (boolean, optional): Leaves the merge of `content_cache` to another build: the build still
+  takes entries from the cache and publishes what it computed, and neither folds the directory's packs, nor expires its
+  entries, nor removes the files killed writers and older formats left; a `refresh` of its engine does the same. For a
+  host that runs many builds over one directory at once and picks the builds that keep it. A directory that only such
+  builds use grows without bound: each that computed an entry the directory lacked adds a pack, nothing expires, and a
+  lookup that misses searches every pack.
+  False when absent, which ends the build with the merge.
 - `stamps` (boolean, optional): Keeps the time each file the build reads last changed, so that a refresh reads again
   only the files that changed since and those a change reaches. It holds memory for as long as the index lives. Absent
   is false, unless `watch` is set, which keeps stamps. `watch` with `stamps` false answers `invalid_params` and
@@ -556,6 +563,9 @@ starts the counts again, and a refresh that fails adds what its store did all th
 
 - `unopened` (integer, always): The build and refreshes that could not open the cache directory, and so shared
   nothing; each also listed a `cache` failure.
+- `skipped_merges` (integer, always): The build and refreshes that published and left the merge to another build, as
+  `content_cache_skip_merge` asks. Beside it, a `merged` of 0 says that no merge ran, not that the directory held
+  nothing to merge.
 - `hits` (integer, always): The lookups a sound entry answered.
 - `hit_bytes` (integer, always): The payload bytes those lookups lent.
 - `misses` (integer, always): The lookups no entry answered. A lookup whose key is held only by an entry of another

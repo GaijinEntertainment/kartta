@@ -27,6 +27,13 @@ type BuildOptions struct {
 	ContentCache string `json:"content_cache,omitempty"`
 	// ContentCacheTTLSecs is the seconds after the build that computed it began that a cache entry expires; 0 is a week.
 	ContentCacheTTLSecs uint64 `json:"content_cache_ttl_secs,omitempty"`
+	// ContentCacheSkipMerge leaves the merge of ContentCache to another build: the build still takes entries from the
+	// cache and publishes what it computed, and neither folds the directory's packs, nor expires its entries, nor
+	// removes the files killed writers and older formats left; a Refresh of its engine does the same. It serves a host
+	// that runs many builds over one directory at once and picks the builds that keep it. A directory that only such
+	// builds use grows without bound: each that computed an entry the directory lacked adds a pack, nothing expires, and
+	// a lookup that misses searches every pack.
+	ContentCacheSkipMerge bool `json:"content_cache_skip_merge,omitempty"`
 	// Stamps keeps the time each file the build reads last changed, so that a refresh reads again only the files that
 	// changed since and those a change reaches. It holds memory for as long as the index lives: eight bytes a file for
 	// its time, and what each file's resolution asked of the tree, most of it, 32 MiB over a tree of 182,714 entries.
@@ -235,6 +242,10 @@ type ContentIndexStats struct {
 type ContentCacheStats struct {
 	// Unopened counts the build and refreshes that could not open the cache directory, and so shared nothing.
 	Unopened uint64 `json:"unopened"`
+	// SkippedMerges counts the build and refreshes that published and left the merge to another build, as
+	// BuildOptions.ContentCacheSkipMerge asks. Beside it, a Merged of 0 says that no merge ran, not that the directory
+	// held nothing to merge.
+	SkippedMerges uint64 `json:"skipped_merges"`
 	// Hits counts the lookups a sound entry answered, and HitBytes the payload bytes they lent.
 	Hits     uint64 `json:"hits"`
 	HitBytes uint64 `json:"hit_bytes"`

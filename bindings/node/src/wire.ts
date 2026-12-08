@@ -91,6 +91,15 @@ export type BuildParams = {
 	/** Seconds after the build that computed it began that a cache entry expires; absent or 0 is a week. */
 	content_cache_ttl_secs?: number;
 	/**
+	 * Leaves the merge of `content_cache` to another build: the build still takes entries from the cache and publishes
+	 * what it computed, and neither folds the directory's packs, nor expires its entries, nor removes the files killed
+	 * writers and older formats left; a `refresh` of its engine does the same. It serves a host that runs many builds
+	 * over one directory at once and picks the builds that keep it. A directory that only such builds use grows without
+	 * bound: each that computed an entry the directory lacked adds a pack, nothing expires, and a lookup that misses
+	 * searches every pack. Absent is false.
+	 */
+	content_cache_skip_merge?: boolean;
+	/**
 	 * Keeps the time each file the build reads last changed, so that a refresh reads again only the files that changed
 	 * since and those a change reaches. It holds memory for as long as the index lives: eight bytes a file for its time,
 	 * and what each file's resolution asked of the tree, most of it, 32 MiB over a tree of 182,714 entries. On unix the
@@ -358,6 +367,11 @@ export type ContentIndexStats = {
 export type ContentCacheStats = {
 	/** The build and refreshes that could not open the cache directory, and so shared nothing. */
 	unopened: number;
+	/**
+	 * The build and refreshes that published and left the merge to another build, as `content_cache_skip_merge` asks.
+	 * Beside it, a `merged` of 0 says that no merge ran, not that the directory held nothing to merge.
+	 */
+	skipped_merges: number;
 	/** The lookups a sound entry answered. */
 	hits: number;
 	/** The payload bytes those lookups lent. */
