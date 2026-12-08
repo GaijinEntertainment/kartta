@@ -65,6 +65,25 @@ class LeakCheck(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(done.stdout, '')
 
+    def test_the_closing_line_counts_the_lines_trees_and_hits(self):
+        self.configure()
+        flagged = self.check('The handler sits in closed/secret.', 'Nothing else.')
+        self.assertEqual(flagged.stderr, 'flagged: 1 of 2 lines read, 1 private tree checked\n')
+        done = self.check('The handler sits in pub/open.', 'Nothing else.')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout, '')
+        self.assertEqual(done.stderr, 'clean: 2 lines read, 1 private tree checked\n')
+
+    def test_a_missing_tree_fails_before_any_text_is_read(self):
+        self.configure(path=str(self.root / 'unmounted'))
+        for args in (['--rebuild'], [str(self.root / 'absent.md')]):
+            done = self.run_check(*args)
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            self.assertEqual(done.stdout, '')
+            self.assertIn('private tree `engine`', done.stderr)
+            self.assertIn(str(self.root / 'unmounted'), done.stderr)
+            self.assertNotIn('Traceback', done.stderr)
+
 
 def main():
     if '--help' in sys.argv[1:] or '-h' in sys.argv[1:]:
