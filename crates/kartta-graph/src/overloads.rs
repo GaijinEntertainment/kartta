@@ -69,6 +69,9 @@ impl Cascade<'_> {
         let caller_file = self.graph.file(call.file);
         let caller_owner =
             (caller_file.symbols.get(call.caller as usize)).and_then(|caller| caller.owner);
+        if caller_owner.is_some_and(|own| self.derives_from_a_type_not_held(own)) {
+            return None;
+        }
         let mut found = Vec::new();
         for &at in self.named(call.callee) {
             if at.file != call.file && !self.reaches(call.file, at.file) {
