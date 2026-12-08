@@ -3956,6 +3956,220 @@ fn a_walk_the_node_cap_stops_counts_what_it_turned_away_and_cuts_no_list() {
     );
 }
 
+/// The answers to `calls` over a Go package whose walks reach past the 500-symbol cap one call from where they start:
+/// `Root` has 10 callers that each have 60, `Top` calls 10 functions that each call 60, and the variable `Shared` on
+/// line 5 is read by 10 functions that each have 60 callers.
+fn answers_over_a_fan_two_calls_deep(calls: &[(&str, Value)]) -> Vec<String> {
+    let mut lib = String::from("package lib\n\nfunc Root() {}\n\nvar Shared = 1\n\nfunc Top() {\n");
+    for at in 0..10 {
+        writeln!(lib, "\tt{at:02}()").expect("a string takes the text");
+    }
+    lib.push_str("}\n");
+    for at in 0..10 {
+        write!(
+            lib,
+            "\nfunc m{at:02}() {{\n\tRoot()\n}}\n\nfunc u{at:02}() {{\n\t_ = Shared\n}}\n\nfunc t{at:02}() {{\n"
+        )
+        .expect("a string takes the text");
+        for leaf in 0..60 {
+            writeln!(lib, "\tl{at:02}x{leaf:02}()").expect("a string takes the text");
+        }
+        lib.push_str("}\n");
+        for leaf in 0..60 {
+            write!(
+                lib,
+                "\nfunc c{at:02}x{leaf:02}() {{\n\tm{at:02}()\n}}\n\nfunc v{at:02}x{leaf:02}() {{\n\tu{at:02}()\n}}\n\n\
+                 func l{at:02}x{leaf:02}() {{}}\n"
+            )
+            .expect("a string takes the text");
+        }
+    }
+    answers_over(
+        &[
+            ("go.mod", "module example.com/lib\n\ngo 1.22\n"),
+            ("lib.go", &lib),
+        ],
+        calls,
+    )
+}
+
+#[test]
+fn a_walk_the_node_cap_stopped_past_the_first_hop_names_the_hops_that_list_it_whole_and_the_call_past_them()
+ {
+    let root = json!({"regions": [{"file": "lib.go", "start_line": 3, "end_line": 3}]});
+    let shared = json!({"regions": [{"file": "lib.go", "start_line": 5, "end_line": 5}]});
+    let answers = answers_over_a_fan_two_calls_deep(&[
+        ("find_callers", json!({"name": "Root"})),
+        ("find_callers", json!({"name": "Root", "hops": 1})),
+        ("find_callees", json!({"name": "Top", "hops": 2})),
+        ("find_callees", json!({"name": "Top"})),
+        (
+            "impact_of_edit",
+            json!({"file": "lib.go", "start_line": 3, "end_line": 3}),
+        ),
+        (
+            "impact_of_edit",
+            json!({"file": "lib.go", "start_line": 5, "end_line": 5}),
+        ),
+        ("impact_of_change", root),
+        ("impact_of_change", shared),
+    ]);
+
+    let up_callers = "a fixed cap cut this walk at hop 2 - the same call with hops 1 and limit 499 lists every \
+                      caller up to hop 1, and find_callers of each hop-1 caller the rest";
+    let down_callees = "a fixed cap cut this walk at hop 2 - the same call with hops 1 lists every callee up to hop \
+                        1, and find_callees of each hop-1 callee the rest";
+    let way = |noun: &str, file: &str, line: u32, users: bool| {
+        let way = if users {
+            format!(
+                "find_references of this {noun} with path_prefix {file} and line {line} lists its users by file \
+                 within its own caps, and find_callers of each user the callers past them"
+            )
+        } else {
+            format!(
+                "find_callers of this {noun} with path_prefix {file}, line {line}, hops 1 and limit 499 lists every \
+                 caller up to hop 1, and of each hop-1 caller the rest"
+            )
+        };
+        format!("a fixed cap cut this walk at hop 2 - {way}")
+    };
+    let ends = [
+        (0, format!("{LIMIT_CUT}\n{up_callers}\n</match>")),
+        (2, format!("{down_callees}\n</match>")),
+        (
+            4,
+            format!(
+                "</callers>\n{}\n</symbol>",
+                way("symbol", "this file", 3, false)
+            ),
+        ),
+        (
+            5,
+            format!(
+                "</users>\n{}\n</symbol>",
+                way("symbol", "this file", 5, true)
+            ),
+        ),
+        (
+            6,
+            format!("</callers>\n{}\n</seed>", way("seed", "its file", 3, false)),
+        ),
+        (
+            7,
+            format!("</users>\n{}\n</seed>", way("seed", "its file", 5, true)),
+        ),
+    ];
+    for (at, end) in ends {
+        assert!(answers[at].contains(&end), "{end}\n---\n{}", answers[at]);
+    }
+    for at in [1, 3] {
+        assert!(
+            !answers[at].contains("a fixed cap cut this walk"),
+            "a walk the cap did not stop names no way past it: {}",
+            answers[at]
+        );
+    }
+}
+
+/// The answers to `calls` over a Go package whose walks reach past the 500-symbol cap at their first call: `helper`
+/// has 503 callers, the variable `Hot` on line 5 is read by 503 functions, and `wide` calls 503 functions.
+fn answers_over_a_fan_one_call_deep(calls: &[(&str, Value)]) -> Vec<String> {
+    let mut lib = String::from("package lib\n\nfunc helper() {}\n\nvar Hot = 1\n\nfunc wide() {\n");
+    for at in 0..503 {
+        writeln!(lib, "\tw{at:03}()").expect("a string takes the text");
+    }
+    lib.push_str("}\n");
+    for at in 0..503 {
+        write!(
+            lib,
+            "\nfunc c{at:03}() {{\n\thelper()\n}}\n\nfunc u{at:03}() {{\n\t_ = Hot\n}}\n\nfunc w{at:03}() {{}}\n"
+        )
+        .expect("a string takes the text");
+    }
+    answers_over(
+        &[
+            ("go.mod", "module example.com/lib\n\ngo 1.22\n"),
+            ("lib.go", &lib),
+        ],
+        calls,
+    )
+}
+
+#[test]
+fn a_walk_the_node_cap_stopped_at_the_first_hop_names_the_call_that_lists_the_rest_or_that_none_does()
+ {
+    let answers = answers_over_a_fan_one_call_deep(&[
+        ("find_callers", json!({"name": "helper"})),
+        ("find_callees", json!({"name": "wide"})),
+        (
+            "impact_of_edit",
+            json!({"file": "lib.go", "start_line": 3, "end_line": 3}),
+        ),
+        (
+            "impact_of_edit",
+            json!({"file": "lib.go", "start_line": 5, "end_line": 5}),
+        ),
+        (
+            "impact_of_change",
+            json!({"regions": [{"file": "lib.go", "start_line": 3, "end_line": 3}]}),
+        ),
+        (
+            "impact_of_change",
+            json!({"regions": [{"file": "lib.go", "start_line": 5, "end_line": 5}]}),
+        ),
+    ]);
+
+    let cut = "a fixed cap cut this walk at hop 1";
+    let calls = |noun: &str, file: &str| {
+        format!(
+            "{cut} - find_references of this {noun} with path_prefix {file} and line 3 counts every call that \
+             binds it and lists them by file within its own caps"
+        )
+    };
+    let users = |noun: &str, file: &str| {
+        format!(
+            "{cut} - find_references of this {noun} with path_prefix {file} and line 5 counts its users and lists \
+             them by file within its own caps"
+        )
+    };
+    let ends = [
+        (
+            0,
+            format!(
+                "{LIMIT_CUT}\n{cut} - no parameter lists the rest, and find_references of this symbol with \
+                 path_prefix its file and line 3 counts every call that binds it and lists them by file within its \
+                 own caps\n</match>"
+            ),
+        ),
+        (
+            1,
+            format!(
+                "{cut} - no parameter lists the rest, and read_definitions of this symbol with path_prefix its file \
+                 and line 7 reads the body that calls them\n</match>"
+            ),
+        ),
+        (
+            2,
+            format!("</callers>\n{}\n</symbol>", calls("symbol", "this file")),
+        ),
+        (
+            3,
+            format!("</users>\n{}\n</symbol>", users("symbol", "this file")),
+        ),
+        (
+            4,
+            format!("</caller_dirs>\n{}\n</seed>", calls("seed", "its file")),
+        ),
+        (
+            5,
+            format!("</user_dirs>\n{}\n</seed>", users("seed", "its file")),
+        ),
+    ];
+    for (at, end) in ends {
+        assert!(answers[at].contains(&end), "{end}\n---\n{}", answers[at]);
+    }
+}
+
 #[test]
 fn find_callers_spends_its_limit_on_the_callers_its_role_keeps() {
     let answers = answers_over(
