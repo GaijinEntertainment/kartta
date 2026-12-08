@@ -110,9 +110,6 @@ const CHANGE_LISTED: usize = 20;
 /// How many direct callers or users of a changed symbol `impact_of_change` lists before it counts them by directory.
 const CHANGE_CONSUMERS: usize = 30;
 
-/// How many changed symbols, and how many hotspots, `impact_of_change` reads from the engine.
-const CHANGE_RANKED: usize = 300;
-
 /// How many of the other symbols a name selects a symbol tool lists.
 const CANDIDATES: usize = 5;
 
@@ -1347,8 +1344,8 @@ impl Server {
             let limits = Limits::new(IMPACT_DEPTH).with_max_symbols(IMPACT_MAX_SYMBOLS);
             let query = ChangeQuery::new(limits)
                 .with_consumer_limit(CHANGE_CONSUMERS)
-                .with_seed_limit(CHANGE_RANKED)
-                .with_hotspot_limit(CHANGE_RANKED);
+                .with_seed_limit(limit)
+                .with_hotspot_limit(limit);
             let change = indexed.engine.analyze_change(&regions, query);
             let unbuilt = Unbuilt::of(&indexed.engine, &regions, &change);
             Ok(render::change(regions.len(), &change, &unbuilt, limit))

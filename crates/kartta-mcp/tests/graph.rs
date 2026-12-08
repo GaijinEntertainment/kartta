@@ -4171,6 +4171,46 @@ fn a_walk_the_node_cap_stopped_at_the_first_hop_names_the_call_that_lists_the_re
 }
 
 #[test]
+fn impact_of_change_lists_as_many_seeds_and_hotspots_as_its_limit_asks_for() {
+    let mut app = String::from("package app\n\nfunc A() {}\n\nfunc B() {}\n");
+    for at in 0..301 {
+        write!(app, "\nfunc X{at:03}() {{\n\tA()\n\tB()\n}}\n").expect("a string takes the text");
+    }
+    let whole = json!([{"file": "app.go"}]);
+    let answers = answers_over(
+        &[
+            ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+            ("app.go", &app),
+        ],
+        &[
+            ("impact_of_change", json!({"regions": whole, "limit": 400})),
+            ("impact_of_change", json!({"regions": whole, "limit": 20})),
+        ],
+    );
+
+    let (all, cut) = (&answers[0], &answers[1]);
+    assert!(
+        all.contains(r#"<seeds total="303">"#) && all.contains(r#"<hotspots total="301">"#),
+        "{all}"
+    );
+    assert_eq!(
+        [
+            all.matches("<seed ").count(),
+            all.matches("<hotspot ").count()
+        ],
+        [303, 301],
+        "{all}"
+    );
+    assert!(!all.contains("cut this list"), "{all}");
+    assert!(
+        cut.contains(r#"<seeds total="303" shown="20" truncated="true">"#)
+            && cut.contains(r#"<hotspots total="301" shown="20" truncated="true">"#)
+            && cut.matches(LIMIT_CUT).count() == 2,
+        "{cut}"
+    );
+}
+
+#[test]
 fn find_callers_spends_its_limit_on_the_callers_its_role_keeps() {
     let answers = answers_over(
         &[

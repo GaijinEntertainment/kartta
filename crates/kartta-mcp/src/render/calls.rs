@@ -1056,23 +1056,12 @@ pub(crate) fn change(
         }
         return element.children(iter::once(NO_SYMBOLS.to_owned()).chain(reasons));
     }
-    let limit_cut = |listed: usize| (listed > limit).then(|| LIMIT_CUT.to_owned());
-    let seeds = listed_of(
-        "seeds",
-        change.seeds.len().min(limit),
-        change.changed_symbols,
-    )
-    .children((change.seeds.iter().take(limit).map(seed)).chain(limit_cut(change.seeds.len())));
+    let limit_cut = |total: usize| (total > limit).then(|| LIMIT_CUT.to_owned());
+    let seeds = listed_of("seeds", change.seeds.len(), change.changed_symbols)
+        .children((change.seeds.iter().map(seed)).chain(limit_cut(change.changed_symbols)));
     let hotspots = (change.total_hotspots > 0).then(|| {
-        listed_of(
-            "hotspots",
-            change.hotspots.len().min(limit),
-            change.total_hotspots,
-        )
-        .children(
-            (change.hotspots.iter().take(limit).map(hotspot))
-                .chain(limit_cut(change.hotspots.len())),
-        )
+        listed_of("hotspots", change.hotspots.len(), change.total_hotspots)
+            .children((change.hotspots.iter().map(hotspot)).chain(limit_cut(change.total_hotspots)))
     });
     element.children(iter::once(seeds).chain(hotspots).chain(reasons))
 }
