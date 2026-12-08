@@ -148,6 +148,10 @@ pub struct Walk<'g> {
     /// [`below_confidence`](Self::below_confidence) instead. A symbol the walk reaches further out that calls itself
     /// is listed once, as every symbol is.
     pub self_call: Option<SelfCall>,
+    /// Whether the root is a variable, a constant, a function or a type local to the body that declares it, as
+    /// [`References::local_value`] says: no use binds such a value, so a walk over its callers reaches only the calls
+    /// of it from inside that body, and none of its uses as a value.
+    pub local_value: bool,
 }
 
 /// A call of a symbol from its own body: a recursion, or a call of another definition of its name that bound the
@@ -572,8 +576,6 @@ impl Graph {
         } else {
             0
         };
-        let kind = self.sym(root).kind;
-
         Some(References {
             symbol: self.definition_at(root),
             passed_over,
@@ -593,13 +595,18 @@ impl Graph {
             counts,
             file_scope,
             ambiguous: ambiguous_uses + calls.ambiguous_calls(root),
-            local_value: (kind.is_type()
-                || matches!(
-                    kind,
-                    SymbolKind::Variable | SymbolKind::Constant | SymbolKind::Function
-                ))
-                && self.file(root.file).holder(root.index).is_some(),
+            local_value: self.is_local_value(root),
         })
+    }
+
+    fn is_local_value(&self, at: SymbolAt) -> bool {
+        let kind = self.sym(at).kind;
+        (kind.is_type()
+            || matches!(
+                kind,
+                SymbolKind::Variable | SymbolKind::Constant | SymbolKind::Function
+            ))
+            && self.file(at.file).holder(at.index).is_some()
     }
 
     /// The shortest chain of calls from the symbol `from` selects to the one `to` selects, within `limits`, or `None`
@@ -1707,6 +1714,7 @@ impl<'g> Calls<'g> {
                 confidence: edge.confidence,
                 line: edge.line,
             }),
+            local_value: graph.is_local_value(root),
         }
     }
 

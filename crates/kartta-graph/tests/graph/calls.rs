@@ -5687,6 +5687,50 @@ fn references_of_a_body_s_local_value_say_that_no_use_binds_it() {
 }
 
 #[test]
+fn a_walk_from_a_body_s_local_function_says_that_no_use_binds_it() {
+    let mut body = file(
+        "src/load.ts",
+        vec![
+            function("load", 1),
+            function("parse", 2),
+            Symbol::new("Reader", SymbolKind::Class, 3, 4),
+            member("Reader", "next", SymbolKind::Method, 4),
+        ],
+        Vec::new(),
+    );
+    body.local_symbols = vec![SymbolId(1), SymbolId(2), SymbolId(3)];
+    body.uses = vec![bare_use(SymbolId(0), "parse", 5)];
+
+    let graph = graph(&[body]);
+
+    let callers = |name: &str| {
+        graph
+            .callers(name, Limits::new(1))
+            .expect("the name is defined")
+    };
+    let parse = callers("parse");
+    assert!(parse.local_value, "a local function is a value");
+    assert!(
+        parse.reached.is_empty(),
+        "a local function's use as a value binds nothing"
+    );
+    assert!(
+        (graph.callees("parse", Limits::new(1)))
+            .expect("parse is defined")
+            .local_value,
+        "a walk over callees starts from the same root"
+    );
+    assert!(
+        !callers("next").local_value,
+        "a local type's method is no value"
+    );
+    assert!(
+        !callers("load").local_value,
+        "a module's function is no local"
+    );
+}
+
+#[test]
 fn references_count_what_the_floor_and_the_limit_cut() {
     let mut defining = file(
         "a.go",
