@@ -147,6 +147,10 @@ pub struct Seed<'g> {
     pub unexpanded: usize,
     /// The callers the confidence floor left out, counted at each symbol the walk expanded that they call.
     pub below_confidence: usize,
+    /// For a function or a method whose walk reaches no caller, the recorded uses that read it as a value outside a
+    /// call, at the confidence floor or above, as [`Walk::value_reads`](crate::Walk::value_reads) counts them: code
+    /// may call it through any of them, and `reach` does not count them. 0 otherwise.
+    pub value_reads: usize,
 }
 
 /// What a change reaches: the symbols it touches, the callers they reach together, and where their reaches meet.
@@ -340,6 +344,11 @@ impl<'g> Analysis<'g> {
             (consumers(graph, &direct, floor), Vec::new())
         };
         let symbol = graph.sym(at);
+        let value_reads = if reach == 0 {
+            self.calls.value_reads(canonical, floor)
+        } else {
+            0
+        };
 
         Seed {
             symbol: graph.definition_at(at),
@@ -355,6 +364,7 @@ impl<'g> Analysis<'g> {
             whole_depth: left_out.whole_depth,
             unexpanded: left_out.unexpanded,
             below_confidence: left_out.below_confidence,
+            value_reads,
         }
     }
 }

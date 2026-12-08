@@ -397,6 +397,68 @@ fn a_function_has_no_users_however_its_name_is_read() {
 }
 
 #[test]
+fn a_function_no_caller_reaches_counts_its_reads_as_a_value_and_one_a_caller_reaches_none() {
+    let mut run = File::new("lib/run.c")
+        .function("run", (1, 2))
+        .function("step", (3, 4));
+    (run.extraction.symbols).push(Symbol::new("Options", SymbolKind::Struct, 5, 6));
+    let graph = graph_reading_included_values(vec![
+        run,
+        File::new("app/main.c")
+            .includes("lib/run.c")
+            .function("main", (1, 4))
+            .uses(0, "run", (2, Access::Read))
+            .uses(0, "run", (3, Access::Write))
+            .uses(0, "step", (3, Access::Read))
+            .uses(0, "Options", (3, Access::Read))
+            .calls(0, "step", 4),
+    ]);
+
+    let segment = graph
+        .analyze_segment("lib/run.c", 1..=6, Limits::new(3))
+        .expect("held");
+    let change = graph.analyze_change(&[Region::new("lib/run.c", 1..=6)], Limits::new(3));
+    let counted = |name: &str| {
+        let symbol = (segment.symbols.iter())
+            .find(|symbol| symbol.definition.name == name)
+            .expect("the segment holds it");
+        let seed = (change.seeds.iter())
+            .find(|seed| seed.symbol.name == name)
+            .expect("the change holds it");
+        let walk = graph.callers(name, Limits::new(1)).expect("defined");
+        [
+            symbol.blast.reach,
+            symbol.value_reads,
+            seed.value_reads,
+            walk.value_reads,
+        ]
+    };
+
+    assert_eq!(
+        counted("run"),
+        [0, 1, 1, 1],
+        "no caller reaches run, and main reads it once and assigns it once"
+    );
+    assert_eq!(
+        counted("Options"),
+        [0, 0, 0, 0],
+        "no call reaches the struct main reads, and a struct is no function"
+    );
+    assert_eq!(
+        counted("step"),
+        [1, 0, 0, 0],
+        "main calls step, so its reads go uncounted"
+    );
+    assert_eq!(
+        (graph.callers("run", Limits::new(1).with_min_confidence(100)))
+            .expect("defined")
+            .value_reads,
+        0,
+        "no read passes a floor above every tier"
+    );
+}
+
+#[test]
 fn a_function_that_calls_itself_is_its_own_direct_caller_and_no_symbol_its_blast_reaches() {
     let graph = graph(vec![
         File::new("lib/walk.c")

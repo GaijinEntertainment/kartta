@@ -164,6 +164,10 @@ pub struct SegmentSymbol<'g> {
     pub unresolved: usize,
     /// The reach of a change to it.
     pub blast: Blast,
+    /// For a function or a method whose blast reaches no caller, the recorded uses that read it as a value outside a
+    /// call, at the confidence floor or above, as [`Walk::value_reads`](crate::Walk::value_reads) counts them: code
+    /// may call it through any of them, and the blast does not follow them. 0 otherwise.
+    pub value_reads: usize,
 }
 
 /// The symbols a range of lines in one file overlaps, and the files that file includes and is included by.
@@ -316,6 +320,12 @@ impl<'g> Analysis<'g> {
         let unresolved_before = self.calls.unresolved();
         let outgoing = self.calls.callees_of(root);
         let unresolved = self.calls.unresolved() - unresolved_before;
+        let blast = self.blast(at, root, includers);
+        let value_reads = if blast.reach == 0 {
+            self.calls.value_reads(root, floor)
+        } else {
+            0
+        };
 
         SegmentSymbol {
             definition: self.graph.definition_at(at),
@@ -324,7 +334,8 @@ impl<'g> Analysis<'g> {
             ambiguous: self.calls.ambiguous_calls(root),
             callees: DirectCalls::of(self.graph, &outgoing, floor, call_limit),
             unresolved,
-            blast: self.blast(at, root, includers),
+            blast,
+            value_reads,
         }
     }
 
