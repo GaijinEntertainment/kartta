@@ -64,8 +64,9 @@ pub(crate) struct Call {
     pub(crate) initializes_by_default: bool,
     pub(crate) made_by_a_container: bool,
     pub(crate) arguments: u8,
-    /// The scalar types of a bare call's arguments and the namespaces it looks its name up in, as
-    /// [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the extraction read every argument's type.
+    /// The scalar types of the arguments of a bare call or of a call through the library namespace, and the namespaces
+    /// a bare call looks its name up in, as [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the
+    /// extraction read every argument's type.
     pub(crate) argument_types: Option<Str>,
     pub(crate) local: Option<SymbolAt>,
     pub(crate) line: u32,

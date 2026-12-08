@@ -584,11 +584,14 @@ impl<'s, 't> Replayer<'s, 't> {
             _ => receiver,
         });
 
-        let argument_types = (receiver.is_none()
-            && node.kind() == "call_expression"
-            && is_simple_identifier(&callee))
-        .then(|| self.argument_types(node))
-        .flatten();
+        let argument_types = (receiver.is_none() && node.kind() == "call_expression")
+            .then(|| {
+                let bare = is_simple_identifier(&callee);
+                (bare || names_the_library(&callee))
+                    .then(|| self.argument_types(node, bare))
+                    .flatten()
+            })
+            .flatten();
         let mut call = CallRef::new(
             self.caller(),
             callee,
@@ -1220,6 +1223,14 @@ fn takes_lone_type_names(declarator: Node<'_>) -> bool {
                     .child_by_field_name("type")
                     .is_some_and(|written| written.kind() == "type_identifier")
         })
+}
+
+/// Whether `callee` names a function through the language's library namespace, `std::min` or `::std::min`.
+fn names_the_library(callee: &str) -> bool {
+    crate::CONVENTIONS.library_namespace.is_some_and(|library| {
+        (callee.trim_start_matches("::").strip_prefix(library))
+            .is_some_and(|rest| rest.starts_with("::"))
+    })
 }
 
 // constraint: the language calls a constructor for each object it makes, of which only a `new` expression, a
