@@ -11,6 +11,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from 'node:fs';
+import {createRequire} from 'node:module';
 import {createServer, type Socket} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import {promisify} from 'node:util';
 import {afterAll, beforeAll, beforeEach, expect, onTestFailed, onTestFinished, test, vi} from 'vite-plus/test';
 
 import {Kartta, KarttaError, type Stats} from '../src/kartta.ts';
+import {target} from '../src/target.ts';
 
 /**
  * The steps the running test reached, each at the milliseconds since it started, printed when it fails. A step that
@@ -433,9 +435,91 @@ test('a signal aborted before the refresh rejects with its reason', async () => 
 	await expect(kartta.refresh({}, {signal: AbortSignal.abort(reason)})).rejects.toBe(reason);
 });
 
-test('close right after a refresh call cancels it, entered or not, a closed error its cause', async () => {
+/** The addon's handle, as far as a test holds its calls back. */
+type AddonHandle = {
+	refresh: (this: AddonHandle, params: string) => Promise<Uint8Array>;
+	cancel: (this: AddonHandle, params: string) => Uint8Array;
+};
+
+/** The prototype every handle of the addon the package loads calls through. */
+function addonHandle(): AddonHandle {
+	// SAFETY: crates/kartta-node exports its handle's class as `Handle`, and the package loads this same file first.
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+	const addon = createRequire(import.meta.url)(`../kartta.${target()}.node`) as {Handle: {prototype: AddonHandle}};
+	return addon.Handle.prototype;
+}
+
+/** Runs `then` once the addon's next cancel has reached the library. */
+function afterTheNextCancel(handle: AddonHandle, then: () => void): void {
+	const {cancel} = handle;
+	const spy = vi.spyOn(handle, 'cancel').mockImplementationOnce(function (this: AddonHandle, params) {
+		const answer = cancel.call(this, params);
+		then();
+		return answer;
+	});
+	onTestFinished(() => {
+		spy.mockRestore();
+	});
+}
+
+/**
+ * Sends the next refresh the addon is asked for into the library only once the addon's next cancel has reached it, as
+ * when the scheduler holds the refresh's thread back that long.
+ */
+function refreshEnteringAfterTheNextCancel(): void {
+	const handle = addonHandle();
+	const {refresh} = handle;
+	let enter = (): void => {};
+	const spy = vi.spyOn(handle, 'refresh').mockImplementationOnce(async function (this: AddonHandle, params) {
+		return new Promise((resolve) => {
+			enter = () => {
+				resolve(refresh.call(this, params));
+			};
+		});
+	});
+	onTestFinished(() => {
+		spy.mockRestore();
+	});
+	afterTheNextCancel(handle, () => {
+		enter();
+	});
+}
+
+/**
+ * Holds the library's answer to the next refresh the addon is asked for back from the package until the addon's next
+ * cancel has reached the library, as when the event loop hands the answer over only after it; settles once the library
+ * has answered.
+ */
+async function refreshAnswerHeldPastTheNextCancel(): Promise<Uint8Array> {
+	const handle = addonHandle();
+	const {refresh} = handle;
+	let answered = (_answer: Promise<Uint8Array>): void => {};
+	const library = new Promise<Uint8Array>((resolve) => {
+		answered = resolve;
+	});
+	let handOver = (): void => {};
+	const spy = vi.spyOn(handle, 'refresh').mockImplementationOnce(async function (this: AddonHandle, params) {
+		const answer = refresh.call(this, params);
+		answered(answer);
+		return new Promise((resolve) => {
+			handOver = () => {
+				resolve(answer);
+			};
+		});
+	});
+	onTestFinished(() => {
+		spy.mockRestore();
+	});
+	afterTheNextCancel(handle, () => {
+		handOver();
+	});
+	return library;
+}
+
+test('close cancels a refresh that enters the library after it, a closed error its cause', async () => {
 	const {kartta, root} = await stamped();
-	grow(root, stoppedGrowth);
+	grow(root, 1);
+	refreshEnteringAfterTheNextCancel();
 
 	const refreshed = kartta.refresh();
 	kartta.close();
@@ -446,14 +530,27 @@ test('close right after a refresh call cancels it, entered or not, a closed erro
 	expect(outcome).toHaveProperty('cause.code', 'closed');
 });
 
-test('close right after a refresh through call cancels it too', async () => {
+test('close cancels a refresh through call that enters the library after it too', async () => {
 	const {kartta, root} = await stamped();
-	grow(root, stoppedGrowth);
+	grow(root, 1);
+	refreshEnteringAfterTheNextCancel();
 
 	const refreshed = kartta.call('refresh', {id: 7});
 	kartta.close();
 
-	expect(await settled(refreshed)).toMatchObject({code: 'refresh_cancelled'});
+	expect(await settled(refreshed)).toMatchObject({code: 'refresh_cancelled', cause: {code: 'closed'}});
+});
+
+test('a refresh the library answered before close answers what it changed', async () => {
+	const {kartta, root} = await stamped();
+	grow(root, 1);
+	const answered = refreshAnswerHeldPastTheNextCancel();
+
+	const refreshed = kartta.call('refresh', {id: 7});
+	await answered;
+	kartta.close();
+
+	expect(await refreshed).toMatchObject({walked: 1, tree: true, added: 1});
 });
 
 test('cancel with no id stops the refresh that entered, and leaves the index', async () => {
