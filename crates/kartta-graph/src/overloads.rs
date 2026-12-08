@@ -95,6 +95,57 @@ impl Cascade<'_> {
         Some(found)
     }
 
+    // constraint: a function is viable only where each argument converts to its parameter (C++ draft
+    // `source/overloading.tex:1835`, [over.match.viable]); no standard conversion makes an enumeration of an
+    // arithmetic value (`source/expressions.tex:999`, [conv.integral]), and only a converting constructor makes a class
+    // of one (`source/overloading.tex:1064`, [over.match.copy])
+    /// Whether a function of `parameters` may take a call whose arguments' builtin arithmetic types it records: not
+    /// where it takes another count of them, or where an argument meets a parameter of an enumeration or of a class
+    /// the graph holds no constructor of; it may where the call records none.
+    pub(crate) fn may_take_scalar_arguments(
+        &self,
+        call: &Call,
+        parameters: &[(Parameter<'_>, bool)],
+    ) -> bool {
+        let Some(scalar_call) = (call.argument_types)
+            .and_then(|types| ScalarCall::parse(self.graph.strings.resolve(types)))
+        else {
+            return true;
+        };
+        let count = scalar_call.arguments.len();
+        let Some(trailing) = parameters.get(count..) else {
+            return false;
+        };
+        trailing.iter().all(|&(_, defaulted)| defaulted)
+            && parameters.iter().take(count).all(|&(parameter, _)| {
+                !matches!(parameter, Parameter::Named(written) if self.takes_no_arithmetic_value(written))
+            })
+    }
+
+    /// Whether the graph holds a type of the last name `written` spells, and each such type is an enumeration, or a
+    /// class or a struct of no constructor the graph holds.
+    fn takes_no_arithmetic_value(&self, written: &str) -> bool {
+        let last = written.rsplit("::").next().unwrap_or(written);
+        let Some(name) = self.graph.strings.get(last) else {
+            return false;
+        };
+        let named = self.named(name);
+        let constructed = named
+            .iter()
+            .any(|&at| self.is_a_constructor(self.graph.sym(at)));
+        let mut types = named
+            .iter()
+            .map(|&at| self.graph.sym(at).kind)
+            .filter(|kind| kind.is_type())
+            .peekable();
+        types.peek().is_some()
+            && types.all(|kind| match kind {
+                SymbolKind::Enum => true,
+                SymbolKind::Class | SymbolKind::Struct => !constructed,
+                _ => false,
+            })
+    }
+
     // constraint: the graph holds no system header, so an include of one may reach a project's stand-in of the same
     // path, and two definitions of one signature in files apart are as likely each a stand-in for a function the graph
     // does not hold, as `close(int)` in a Windows shim and in a client library are, as one function's branches
