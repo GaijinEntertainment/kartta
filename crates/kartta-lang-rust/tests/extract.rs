@@ -1193,6 +1193,80 @@ fn a_method_call_on_a_local_records_the_type_its_struct_literal_names() {
 }
 
 #[test]
+fn a_method_call_on_a_local_records_the_type_of_the_field_its_struct_pattern_binds() {
+    let raw = extract(
+        b"struct Writer;\n\
+          struct Pack { writer: Writer, reader: crate::io::Reader, maybe: Option<Writer> }\n\
+          struct Held<T> { t: T }\n\
+          mod inner {\n\
+          \x20   pub struct Hidden { pub w: super::Writer }\n\
+          \x20   fn nested(p: super::Pack) {\n\
+          \x20       let Pack { writer, .. } = p;\n\
+          \x20       writer.l();\n\
+          \x20   }\n\
+          }\n\
+          impl Pack {\n\
+          \x20   fn parts(self, p: Pack) {\n\
+          \x20       let Self { writer, .. } = self;\n\
+          \x20       writer.a();\n\
+          \x20       let Pack { reader: r, .. } = p;\n\
+          \x20       r.b();\n\
+          \x20       let Pack { ref writer, .. } = p;\n\
+          \x20       writer.c();\n\
+          \x20       let Pack { reader: ref mut r, .. } = p;\n\
+          \x20       r.d();\n\
+          \x20       let Pack { mut writer, .. } = p;\n\
+          \x20       writer.e();\n\
+          \x20       let Outside { inner, .. } = o;\n\
+          \x20       inner.f();\n\
+          \x20       let Held { t } = h;\n\
+          \x20       t.g();\n\
+          \x20       let Hidden { w } = x;\n\
+          \x20       w.h();\n\
+          \x20       {\n\
+          \x20           use other::Pack;\n\
+          \x20           let Pack { writer, .. } = q;\n\
+          \x20           writer.i();\n\
+          \x20       }\n\
+          \x20       let Pack { writer: (w, _), .. } = p;\n\
+          \x20       w.j();\n\
+          \x20       struct Local { l: Writer }\n\
+          \x20       {\n\
+          \x20           let Local { l } = y;\n\
+          \x20           l.k();\n\
+          \x20       }\n\
+          \x20       let Pack { maybe, .. } = p;\n\
+          \x20       maybe.unwrap().m();\n\
+          \x20       maybe?.n();\n\
+          \x20   }\n\
+          }\n",
+    );
+
+    assert_eq!(
+        (raw.calls.iter())
+            .filter(|call| call.callee.len() == 1)
+            .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("l", Some(".writer")),
+            ("a", Some("Writer")),
+            ("b", Some("Reader")),
+            ("c", Some("Writer")),
+            ("d", Some("Reader")),
+            ("e", Some("Writer")),
+            ("f", Some(".inner")),
+            ("g", Some(".t")),
+            ("h", Some(".w")),
+            ("i", Some(".writer")),
+            ("j", Some(".w")),
+            ("k", Some("Writer")),
+            ("m", Some("Writer")),
+            ("n", Some("Writer")),
+        ]
+    );
+}
+
+#[test]
 fn a_method_call_on_a_chain_records_the_type_the_chain_constructs_or_unwraps() {
     let raw = extract(
         b"use crate::Held;\nstruct Sink;\n\
