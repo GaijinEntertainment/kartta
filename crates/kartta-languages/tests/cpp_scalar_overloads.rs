@@ -12,7 +12,7 @@ use std::fs;
 use kartta::{BuildOptions, Engine, Limits, confidence};
 use tempfile::TempDir;
 
-const FILES: [(&str, &str); 14] = [
+const FILES: [(&str, &str); 23] = [
     (
         "float.h",
         "#pragma once\ninline float lo(float a, float b) { return a < b ? a : b; }\n",
@@ -77,6 +77,39 @@ inline float splat(float a) { return a + 0.f; }
 ",
     ),
     (
+        "three.h",
+        "#pragma once\ninline float lo(float a, float b, float c) { return c; }\n",
+    ),
+    (
+        "unreached.h",
+        "#pragma once\ninline int lo(int a, int b) { return b; }\n",
+    ),
+    (
+        "pad_int.h",
+        "#pragma once\ninline int pad(int a, int b = 0) { return a + b; }\n",
+    ),
+    (
+        "pad_float.h",
+        "#pragma once\ninline float pad(float a) { return a; }\n",
+    ),
+    (
+        "mid.h",
+        "#pragma once\ninline float mid(float a, float b) { return a; }\n",
+    ),
+    (
+        "mid_wide.h",
+        "#pragma once\ninline float mid(float a, float b, int c = 0) { return b; }\n",
+    ),
+    (
+        "span_int.h",
+        "#pragma once\ninline int span(int a) { return a; }\n",
+    ),
+    (
+        "span_float.h",
+        "#pragma once\ninline float span(float a) { return a; }\n",
+    ),
+    ("span_value.h", "#pragma once\nint span = 0;\n"),
+    (
         "main.cpp",
         "#include \"float.h\"
 #include \"int.h\"
@@ -91,6 +124,14 @@ inline float splat(float a) { return a + 0.f; }
 #include \"vec.h\"
 #include \"vec_sse.h\"
 #include \"vec_neon.h\"
+#include \"three.h\"
+#include \"pad_int.h\"
+#include \"pad_float.h\"
+#include \"mid.h\"
+#include \"mid_wide.h\"
+#include \"span_int.h\"
+#include \"span_float.h\"
+#include \"span_value.h\"
 
 float floats(float a, float b) { return lo(a, b); }
 int ints() { return lo(1, 2); }
@@ -101,6 +142,9 @@ float aliased(float a, float b) { return hi(a, b); }
 struct Derived : Base { int inherited() { return lo(1, 2); } };
 int shut_down(int fd) { return shut(fd); }
 float splatted(float a) { return splat(a); }
+int padded() { return pad(1); }
+float middle(float a, float b) { return mid(a, b); }
+int spanned() { return span(1); }
 ",
     ),
 ];
@@ -183,4 +227,42 @@ fn a_call_binds_the_declaration_beside_the_definitions_of_one_signature_and_no_d
         [("vec.h".to_owned(), confidence::INCLUDE)]
     );
     assert_eq!(callees(&engine, "shut_down"), []);
+}
+
+#[test]
+fn a_call_binds_an_overload_only_where_each_parameter_past_its_arguments_has_a_default() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callees(&engine, "padded"),
+        [("pad_int.h".to_owned(), confidence::INCLUDE)]
+    );
+    assert_eq!(
+        callees(&engine, "floats"),
+        [("float.h".to_owned(), confidence::INCLUDE)]
+    );
+}
+
+#[test]
+fn a_call_binds_no_overload_where_two_that_differ_match_exactly() {
+    let (_tree, engine) = build();
+
+    assert_eq!(callees(&engine, "middle"), []);
+}
+
+#[test]
+fn a_call_binds_no_overload_where_a_namesake_it_finds_is_no_function() {
+    let (_tree, engine) = build();
+
+    assert_eq!(callees(&engine, "spanned"), []);
+}
+
+#[test]
+fn a_call_binds_no_overload_of_a_file_its_file_does_not_reach() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callees(&engine, "ints"),
+        [("int.h".to_owned(), confidence::INCLUDE)]
+    );
 }

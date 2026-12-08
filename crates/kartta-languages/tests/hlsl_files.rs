@@ -516,3 +516,21 @@ fn a_bare_call_of_an_overload_keeps_the_first_overload_of_its_file() {
         (graph(&engine, "a.hlsl").callees(first, Limits::new(1))).expect("the name is defined");
     assert_ne!(walk.self_call, None);
 }
+
+#[test]
+fn an_hlsl_call_binds_no_overload_by_its_scalar_arguments() {
+    let (_tree, engine) = build(&[
+        (
+            "lo_float.hlsli",
+            "float lo(float a, float b) { return a; }\n",
+        ),
+        ("lo_int.hlsli", "int lo(int a, int b) { return a; }\n"),
+        (
+            "pick.hlsl",
+            "#include \"lo_float.hlsli\"\n#include \"lo_int.hlsli\"\nnamespace scope {}\n\
+             float pick(float a, float b) { return lo(a, b); }\n",
+        ),
+    ]);
+
+    assert_eq!(callee_names(graph(&engine, "pick.hlsl"), "pick"), []);
+}
