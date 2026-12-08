@@ -1,7 +1,7 @@
 //! What a C++ object declared with an initializer in parentheses or braces calls: its class's constructor, else the
 //! class, where a `new` of the class calls the class. An object declared with no initializer calls them too, and
 //! narrows no call through a parent. A braced construction, `T{...}`, calls what `T(...)` calls. A construction of an
-//! enumeration or of an alias of no class calls nothing.
+//! enumeration or of an alias of no class calls nothing, and a call in a C source binds no type.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -217,10 +217,44 @@ void crate_declared() { Crate c; }
 void value_declared() { Value v; }
 ";
 
+const C_TYPES: &str = "struct thing { int x; };
+struct stat { int size; };
+int stat(const char *path, struct stat *out) { return out->size; }
+union pick { int a; };
+enum mode { ON };
+typedef struct thing thing_t;
+";
+
+const C_CALLS: &str = "#include \"../inc/thing.h\"
+int use(void) { return thing(1); }
+int stat_of(const char *p) { struct stat s; return stat(p, &s); }
+int others(void) { pick(1); mode(1); thing_t(1); return 0; }
+int declared(void) { thing_t t = {1}; return t.x; }
+";
+
+const C_HEADER: &str = "#include \"thing.h\"
+static inline int in_header(void) { return thing(2).x; }
+";
+
+const CPP_OF_C_SYNTAX: &str = "#include \"../inc/thing.h\"
+int use_cpp() { return thing(1).x; }
+";
+
+const C_FILES: [(&str, &str); 4] = [
+    ("inc/thing.h", C_TYPES),
+    ("inc/inline.h", C_HEADER),
+    ("src/use.c", C_CALLS),
+    ("src/use.cpp", CPP_OF_C_SYNTAX),
+];
+
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
     for (path, source) in files {
-        fs::write(tree.path().join(path), source).expect("the file is written");
+        let path = tree.path().join(path);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).expect("the directory is made");
+        }
+        fs::write(path, source).expect("the file is written");
     }
     let languages = kartta_languages::select(&["cpp"]).expect("every name is known");
     let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
@@ -375,4 +409,84 @@ fn a_member_its_class_initializes_with_braces_calls_the_constructor_from_its_fil
         .map(|scope| scope.file)
         .collect();
     assert_eq!(files, ["a.cpp"]);
+}
+
+#[test]
+fn a_call_in_a_c_source_binds_no_type_where_a_header_or_a_cpp_source_constructs_it() {
+    let (_tree, engine) = build(&C_FILES);
+
+    let bound = |path, caller| {
+        let (_, graph) = engine.graph_of(path).expect("a language claims the file");
+        let callees = graph
+            .callees(caller, Limits::new(1))
+            .expect("the name is defined");
+        (callees.reached.iter())
+            .map(|reached| format!("{}:{}", reached.symbol.file, reached.symbol.line))
+            .collect::<Vec<_>>()
+    };
+    let bound = [
+        bound("src/use.c", "use"),
+        bound("src/use.c", "others"),
+        bound("src/use.c", "stat_of"),
+        bound("inc/inline.h", "in_header"),
+        bound("src/use.cpp", "use_cpp"),
+    ];
+    assert_eq!(
+        bound,
+        [
+            &[][..],
+            &[],
+            &["inc/thing.h:3"],
+            &["inc/thing.h:1"],
+            &["inc/thing.h:1"],
+        ]
+    );
+    let (_, graph) = engine
+        .graph_of("src/use.c")
+        .expect("a language claims the file");
+    let callers = graph
+        .callers("thing", Limits::new(1))
+        .expect("the name is defined");
+    let mut callers: Vec<&str> = (callers.reached.iter())
+        .map(|reached| reached.symbol.qualified_name)
+        .collect();
+    callers.sort_unstable();
+    assert_eq!(callers, ["in_header", "use_cpp"]);
+    let counts = |caller| {
+        let walk = graph
+            .callees(caller, Limits::new(1))
+            .expect("the name is defined");
+        (walk.reached.len(), walk.unresolved)
+    };
+    assert_eq!((counts("use"), counts("declared")), ((0, 1), (0, 0)));
+}
+
+#[test]
+fn a_call_in_a_c_source_binds_no_type_among_as_many_namesakes_as_the_graph_indexes() {
+    let header: String = (0..64)
+        .map(|at| format!("struct holder{at} {{ int item; }};\n"))
+        .chain(["struct item { int x; };\n".to_owned()])
+        .collect();
+    let (_tree, engine) = build(&[
+        ("inc/items.h", &header),
+        (
+            "src/use.c",
+            "#include \"../inc/items.h\"\nint use(void) { return item(1); }\n",
+        ),
+        (
+            "src/a_use.cpp",
+            "#include \"../inc/items.h\"\nint use_cpp() { return item(1).x; }\n",
+        ),
+    ]);
+
+    let (_, graph) = engine
+        .graph_of("src/use.c")
+        .expect("a language claims the file");
+    let callers = graph
+        .callers("item", Limits::new(1))
+        .expect("the name is defined");
+    let callers: Vec<&str> = (callers.reached.iter())
+        .map(|reached| reached.symbol.qualified_name)
+        .collect();
+    assert_eq!(callers, ["use_cpp"]);
 }

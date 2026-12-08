@@ -1088,6 +1088,9 @@ impl Graph {
                 if call.made_by_a_container {
                     stored = stored.by_a_container();
                 }
+                if extraction.calls_name_no_type {
+                    stored = stored.naming_no_type();
+                }
                 stored
             })
             .collect();

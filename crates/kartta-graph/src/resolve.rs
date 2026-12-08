@@ -63,6 +63,7 @@ pub(crate) struct Call {
     pub(crate) sends_a_message: bool,
     pub(crate) initializes_by_default: bool,
     pub(crate) made_by_a_container: bool,
+    pub(crate) names_no_type: bool,
     pub(crate) arguments: u8,
     /// The scalar types of the arguments of a bare call or of a call through the library namespace, and the namespaces
     /// a bare call looks its name up in, as [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the
@@ -91,6 +92,7 @@ impl Call {
             sends_a_message: false,
             initializes_by_default: false,
             made_by_a_container: false,
+            names_no_type: false,
             arguments: 0,
             argument_types: None,
             local: None,
@@ -102,10 +104,11 @@ impl Call {
         SymbolAt::new(self.file, self.caller)
     }
 
-    const fn form(&self) -> (bool, bool, u8, bool, bool) {
+    const fn form(&self) -> (bool, bool, bool, u8, bool, bool) {
         (
             self.binds_apart,
             self.calls_a_method,
+            self.names_no_type,
             self.arguments,
             self.arguments != 0 && self.receiver.is_some(),
             self.sends_a_message,
@@ -142,7 +145,7 @@ pub(crate) type Derived<K, V> = RefCell<HashMap<K, V, FixedState>>;
 
 // constraint: the call targets of one name, of the call's form, a call apart, a method call or neither, with the
 // arguments it passes, and among those the ones the caller's package binds by name where it is gated, else every one
-type CandidatesKey = (Str, (bool, bool, u8, bool, bool), Option<Str>);
+type CandidatesKey = (Str, (bool, bool, bool, u8, bool, bool), Option<Str>);
 
 pub(crate) fn derived<K: Eq + Hash, V: Clone>(
     cache: &Derived<K, V>,
@@ -247,6 +250,7 @@ impl<'g> Cascade<'g> {
                     sends_a_message: call.sends_a_message(),
                     initializes_by_default: call.initializes_by_default(),
                     made_by_a_container: call.is_made_by_a_container(),
+                    names_no_type: call.names_no_type(),
                     arguments: call.arguments(),
                     argument_types: file.argument_types(index),
                     local: None,
@@ -271,6 +275,7 @@ impl<'g> Cascade<'g> {
                     sends_a_message: false,
                     initializes_by_default: false,
                     made_by_a_container: false,
+                    names_no_type: false,
                     arguments: 0,
                     argument_types: None,
                     local: Some(SymbolAt::new(site.file, call.local)),
@@ -432,9 +437,13 @@ impl<'g> Cascade<'g> {
             && !(call.calls_a_method && is_value(kind))
     }
 
-    // constraint: a method call names a member, never a type or the constructor that stands for one
+    // constraint: a method call names a member, never a type or the constructor that stands for one; C has no
+    // constructor, looks a called name up apart from a tag, and writes a typedef's name in no expression (clang
+    // llvmorg-21.1.8 `lib/Sema/SemaLookup.cpp`:223-225, `lib/AST/DeclBase.cpp`:936-938,
+    // `lib/Parse/ParseExpr.cpp`:1325)
     fn names_a_type(&self, call: &Call, symbol: &StoredSymbol) -> bool {
-        call.calls_a_method && (symbol.kind.is_type() || self.is_constructor(symbol))
+        (call.calls_a_method || call.names_no_type)
+            && (symbol.kind.is_type() || self.is_constructor(symbol))
     }
 
     // constraint: a message send runs the method of its selector that the receiver's class, a category of it or a
@@ -885,8 +894,12 @@ impl<'g> Cascade<'g> {
     }
 
     /// The definition `call` binds, or `None` for a construction of a type no constructor makes, which calls nothing
-    /// and is none of the calls that bound nothing.
+    /// and is none of the calls that bound nothing: a construction of a file whose calls name no type, recorded on the
+    /// type it spells with no method mark, among them.
     pub(crate) fn resolve_call(&self, call: &Call) -> Result<Option<Bound>, Miss> {
+        if call.names_no_type && call.receiver.is_some() && !call.calls_a_method {
+            return Ok(None);
+        }
         let bound = self.bind_call(call)?;
         Ok((!self.constructs_no_class(bound.0)).then_some(bound))
     }
