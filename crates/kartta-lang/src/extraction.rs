@@ -188,6 +188,10 @@ pub struct Extraction {
     /// ECMAScript module holds the rest in an environment of its own; `false` where files share their top-level names,
     /// as scripts share the global one, and for a language that marks no exports.
     pub exports_only: bool,
+    /// Whether no call of the file names a type, as none of C does, which looks a called name up apart from a struct's,
+    /// a union's or an enumeration's tag and has no constructor: a call of the file binds no type and no constructor.
+    /// `false` where a call may construct the type it names, as C++'s `T(1)` does.
+    pub calls_name_no_type: bool,
 }
 
 impl Extraction {

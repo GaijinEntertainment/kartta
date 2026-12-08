@@ -224,6 +224,7 @@ impl Includes<'_> {
         extraction.flag_symbols(path_flags);
         if is_c_source(path) {
             export_c_constants(&mut extraction);
+            extraction.calls_name_no_type = true;
         }
 
         for directive in directives {
