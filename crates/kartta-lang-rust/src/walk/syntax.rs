@@ -89,12 +89,39 @@ pub(super) fn targets_an_item(implementation: Node<'_>, source: &[u8]) -> bool {
     let Some(base) = implementation.child_by_field_name("type").map(type_base) else {
         return false;
     };
+    base.kind() != "primitive_type" && !is_own_type_parameter(implementation, base, source)
+}
+
+// constraint: `&`, `&mut`, `Box` and `Pin` cover no type (the Reference, `glossary.md`, "Fundamental type
+// constructors"), so an impl for one of them over its own type parameter is a blanket impl, as one for the bare
+// parameter is (`glossary.md`, "Blanket implementation"); a slice, a pointer or another generic type covers it
+pub(super) fn is_blanket(implementation: Node<'_>, source: &[u8]) -> bool {
+    let mut target = implementation.child_by_field_name("type");
+    while let Some(wrapper) = target {
+        target = match wrapper.kind() {
+            "reference_type" => wrapper.child_by_field_name("type"),
+            "generic_type" if is_fundamental(wrapper, source) => wrapper
+                .child_by_field_name("type_arguments")
+                .and_then(|arguments| arguments.named_child(0)),
+            _ => return is_own_type_parameter(implementation, wrapper, source),
+        };
+    }
+    false
+}
+
+fn is_fundamental(generic: Node<'_>, source: &[u8]) -> bool {
+    generic
+        .child_by_field_name("type")
+        .is_some_and(|base| matches!(text(base, source).rsplit("::").next(), Some("Box" | "Pin")))
+}
+
+fn is_own_type_parameter(implementation: Node<'_>, ty: Node<'_>, source: &[u8]) -> bool {
     let parameters = implementation.child_by_field_name("type_parameters");
-    base.kind() != "primitive_type"
-        && !(parameters.into_iter().flat_map(named_child_nodes))
+    ty.kind() == "type_identifier"
+        && (parameters.into_iter().flat_map(named_child_nodes))
             .filter(|parameter| parameter.kind() == "type_parameter")
             .filter_map(|parameter| parameter.child_by_field_name("name"))
-            .any(|name| name.utf8_text(source).ok() == base.utf8_text(source).ok())
+            .any(|name| name.utf8_text(source).ok() == ty.utf8_text(source).ok())
 }
 
 // constraint: a generic type reduces to its base and a reference, pointer or array to its element, so `&[T]` names

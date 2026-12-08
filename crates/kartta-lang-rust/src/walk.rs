@@ -12,8 +12,8 @@ use self::attributes::{
 };
 use self::blocks::{BlockCall, BlockItem};
 use self::syntax::{
-    constructed_type, impl_type_name, is_attributable_item, is_exported, named_child_of_kind,
-    symbol, targets_an_item, type_base,
+    constructed_type, impl_type_name, is_attributable_item, is_blanket, is_exported,
+    named_child_of_kind, symbol, targets_an_item, type_base,
 };
 
 const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"])
@@ -128,6 +128,7 @@ struct Emitter<'a> {
     globs: Vec<usize>,
     written_paths: Vec<imports::WrittenPath>,
     pending_parents: Vec<(String, String)>,
+    pending_blankets: Vec<(String, u32, Option<String>)>,
     generated: bool,
     test_scopes: Vec<usize>,
     block_items: HashMap<String, Vec<BlockItem>>,
@@ -164,6 +165,7 @@ impl<'a> Emitter<'a> {
             globs: Vec::new(),
             written_paths: Vec::new(),
             pending_parents: Vec::new(),
+            pending_blankets: Vec::new(),
             generated: BANNER.opens(source),
             test_scopes: Vec::new(),
             block_items: HashMap::new(),
@@ -304,10 +306,16 @@ impl Emitter<'_> {
         };
         let (name, impl_owner) = self.impl_target(written);
 
-        if let Some(trait_node) = node.child_by_field_name("trait")
-            && targets_an_item(node, self.source)
-        {
-            self.queue_parent(&name, text(type_base(trait_node), self.source), impl_owner);
+        if let Some(trait_node) = node.child_by_field_name("trait") {
+            let trait_name = text(type_base(trait_node), self.source);
+            if is_blanket(node, self.source) {
+                let at = line(node.start_position().row);
+                let chain = self.modules.last().map(|module| module.chain.clone());
+                self.pending_blankets.push((trait_name.clone(), at, chain));
+            }
+            if targets_an_item(node, self.source) {
+                self.queue_parent(&name, trait_name, impl_owner);
+            }
         }
         self.types.push(TypeScope {
             end: node.end_byte(),
