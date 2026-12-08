@@ -57,7 +57,7 @@ pub struct Search<'g> {
     /// The distinct words of the query past the first eight, which the search did not look for.
     pub dropped_words: usize,
     /// When the fill-up ran, the definitions it found before the limit; `None` when it did not run, because the word
-    /// matches filled the limit or the limit is 0.
+    /// matches filled the limit, the limit is 0, or [`Graph::search_words`] answered.
     pub fuzzy_total: Option<usize>,
 }
 
@@ -93,6 +93,18 @@ impl Graph {
     /// qualified name, of every definition the graph holds.
     #[must_use]
     pub fn search(&self, query: &str, limit: usize) -> Search<'_> {
+        self.searched(query, limit, true)
+    }
+
+    /// What [`Graph::search`] finds by the words and the exact name, ranked and counted as it ranks and counts them,
+    /// without the fill-up, so `fuzzy_total` is `None`: a caller that lists fill-up hits only for a query no word
+    /// matches asks this first, and spends no read of every name on an answer that would drop them.
+    #[must_use]
+    pub fn search_words(&self, query: &str, limit: usize) -> Search<'_> {
+        self.searched(query, limit, false)
+    }
+
+    fn searched(&self, query: &str, limit: usize, fills: bool) -> Search<'_> {
         let asked = Asked::new(query);
         let (mut scored, holders) = self.scored(query, &asked);
 
@@ -105,7 +117,7 @@ impl Graph {
             .collect();
         let total = scored.len();
         let named = scored.iter().filter(|(_, held)| held.named).count();
-        let filled = (total < limit).then(|| self.fill(query, &scored, limit));
+        let filled = (fills && total < limit).then(|| self.fill(query, &scored, limit));
         let fuzzy_total = filled.map(|(found, matched)| {
             scored.extend(found);
             matched
