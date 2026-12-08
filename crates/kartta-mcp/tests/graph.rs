@@ -3231,6 +3231,144 @@ fn find_callers_says_that_no_use_of_a_body_s_local_function_as_a_value_is_record
     );
 }
 
+/// The answers to `calls` over JavaScript functions passed as a value, called, and neither, a JavaScript function read
+/// twice in its own file and called from another below `certain`, and a Python function passed as a value whose name a
+/// bare call that binds none also calls.
+fn answers_over_functions_read_as_values(calls: &[(&str, Value)]) -> Vec<String> {
+    answers_over(
+        &[
+            (
+                "m.js",
+                "function handler() { return 1; }\nfunction called() { return 2; }\n\
+                 function lonely() { return 3; }\nexport function outer(run) {\n  called();\n  \
+                 return run(handler);\n}\n",
+            ),
+            ("a.py", "def helper():\n    return 1\n"),
+            ("b.py", "def helper():\n    return 2\n"),
+            ("c.py", "def go():\n    return helper()\n"),
+            (
+                "d.py",
+                "import a\n\n\ndef take(run):\n    return run(a.helper)\n",
+            ),
+            (
+                "t.js",
+                "export function tick() {\n  return 1;\n}\n\nexport function hold(schedule) {\n  \
+                 schedule(tick);\n  return [tick];\n}\n",
+            ),
+            ("u.js", "export function now() {\n  return tick();\n}\n"),
+        ],
+        calls,
+    )
+}
+
+/// What a function no caller reaches answers beside its one recorded use as a value.
+const HELD_AS_A_VALUE: &str =
+    "find_references lists 1 recorded use of it as a value, through which code may call it";
+
+#[test]
+fn find_callers_names_the_recorded_uses_of_a_function_as_a_value() {
+    let answers = answers_over_functions_read_as_values(&[
+        ("find_callers", json!({"name": "handler"})),
+        ("find_callers", json!({"name": "called"})),
+        ("find_callers", json!({"name": "lonely"})),
+        (
+            "find_callers",
+            json!({"name": "helper", "path_prefix": "a.py"}),
+        ),
+        (
+            "find_callers",
+            json!({"name": "tick", "min_confidence": "certain"}),
+        ),
+    ]);
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="handler" total="1">"#,
+                &format!(
+                    r#"<match lang="jsts" of="handler" loc="m.js:1" total="0">no callers - {HELD_AS_A_VALUE}</match>"#
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="called" total="1">"#,
+                r#"<match lang="jsts" of="called" loc="m.js:2" total="1" consumers="1">"#,
+                r#"<ref name="outer" loc="m.js:4-7" role="consumer" hops="1" at="5"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="lonely" total="1">"#,
+                concat!(
+                    r#"<match lang="jsts" of="lonely" loc="m.js:3" total="0">"#,
+                    "no callers - entry point, dead code, or dynamic dispatch</match>",
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="helper" total="1">"#,
+                &format!(
+                    "<match lang=\"python\" of=\"helper\" qn=\"a.helper\" loc=\"a.py:1-2\" total=\"0\" \
+                     ambiguous=\"1\">no call binds it - ambiguous counts the calls of its name that bound none \
+                     because several definitions of the name may be meant, and any of them may call this function; \
+                     grep finds them, and {HELD_AS_A_VALUE}</match>"
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="tick" total="1">"#,
+                concat!(
+                    r#"<match lang="jsts" of="tick" loc="t.js:1-3" total="0" below_confidence="1">no callers at "#,
+                    r#"this confidence floor - 1 caller binds below it, and min_confidence "any" lists it; "#,
+                    "find_references lists 2 recorded uses of it as a value, through which code may call it</match>",
+                ),
+                "</callers>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn the_impact_tools_name_the_recorded_uses_of_a_function_no_caller_reaches_as_a_value() {
+    let answers = answers_over_functions_read_as_values(&[
+        (
+            "impact_of_edit",
+            json!({"file": "m.js", "start_line": 1, "end_line": 3}),
+        ),
+        (
+            "impact_of_change",
+            json!({"regions": [{"file": "m.js", "start_line": 1, "end_line": 1}]}),
+        ),
+    ]);
+
+    let reach_is_callers = |noun: &str, file: &str| {
+        format!(
+            "reach=0 counts callers alone - find_references of this {noun} with path_prefix {file} and line 1 lists \
+             1 recorded use of it as a value, through which code may call it"
+        )
+    };
+    assert!(
+        answers[0].contains(&format!(
+            "reach_band=\"low\" sig=\"function handler()\">\n{}\n</symbol>",
+            reach_is_callers("symbol", "this file")
+        )),
+        "{}",
+        answers[0]
+    );
+    assert_eq!(
+        answers[0].matches("reach=0 counts callers alone").count(),
+        1,
+        "neither a function a call reaches nor one nothing reads names its uses as a value: {}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains(&reach_is_callers("seed", "its file")),
+        "{}",
+        answers[1]
+    );
+}
+
 #[test]
 fn find_references_says_that_no_use_of_a_function_s_local_type_is_recorded() {
     let answers = answers_over(

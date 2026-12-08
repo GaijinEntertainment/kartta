@@ -871,8 +871,8 @@ fn segment_symbol(
 ) -> String {
     let definition = &symbol.definition;
     let blast = &symbol.blast;
+    let picked = ("symbol", "this file", definition.line);
     let stopped = blast.truncated.then(|| {
-        let picked = ("symbol", "this file", definition.line);
         reach_cut(
             picked,
             blast.whole_depth,
@@ -880,6 +880,7 @@ fn segment_symbol(
             blast.reach,
         )
     });
+    let held = (symbol.value_reads > 0).then(|| unwalked_values(picked, symbol.value_reads));
     named("symbol", definition)
         .attr("kind", kind(definition.kind))
         .attr("lines", lines(definition))
@@ -897,7 +898,8 @@ fn segment_symbol(
         .children(
             (lists.into_iter())
                 .map(|list| direct(list, shown))
-                .chain(stopped),
+                .chain(stopped)
+                .chain(held),
         )
 }
 
@@ -978,6 +980,23 @@ fn reach_cut(picked: (&str, &str, u32), whole: u32, users: bool, reach: usize) -
         ),
     };
     walk_cut(whole, &rest)
+}
+
+/// The last line of a function's or a method's zero reach beside the `reads` recorded uses of it as a value, which
+/// the walk does not follow. `picked` names the symbol as a call picks it, by a noun, its file and its line.
+fn unwalked_values(picked: (&str, &str, u32), reads: usize) -> String {
+    let (noun, file, line) = picked;
+    format!(
+        "reach=0 counts callers alone - find_references of this {noun} with path_prefix {file} and line {line} lists \
+         {}",
+        values_held(reads)
+    )
+}
+
+/// The `reads` recorded uses of a function or a method as a value, through which code may call it.
+fn values_held(reads: usize) -> String {
+    let uses = if reads == 1 { "use" } else { "uses" };
+    format!("{reads} recorded {uses} of it as a value, through which code may call it")
 }
 
 /// A list of files in path order: every one counted, the first `listed` of them listed.
@@ -1114,10 +1133,11 @@ fn seed(seed: &Seed<'_>) -> String {
                 .chain(cut(seed.consumers.len())),
         )
     });
-    let stopped = seed.truncated.then(|| {
-        let picked = ("seed", "its file", symbol.line);
-        reach_cut(picked, seed.whole_depth, seed.user_count > 0, seed.reach)
-    });
+    let picked = ("seed", "its file", symbol.line);
+    let stopped = seed
+        .truncated
+        .then(|| reach_cut(picked, seed.whole_depth, seed.user_count > 0, seed.reach));
+    let held = (seed.value_reads > 0).then(|| unwalked_values(picked, seed.value_reads));
     let dirs = (!seed.consumer_dirs.is_empty()).then(|| {
         listed_of(
             dirs_tag,
@@ -1137,7 +1157,7 @@ fn seed(seed: &Seed<'_>) -> String {
                 .chain(cut(seed.consumer_dirs.len())),
         )
     });
-    element.children(callers.into_iter().chain(dirs).chain(stopped))
+    element.children(callers.into_iter().chain(dirs).chain(stopped).chain(held))
 }
 
 /// A symbol two or more changed symbols reach: how many, and how near the nearest.
@@ -1586,7 +1606,8 @@ fn self_call(call: SelfCall) -> String {
 
 /// Why the root of a walk may have no callers: the callers the confidence floor dropped, else, for a function its
 /// extraction lists as a local, that the graph of `family` records none of its uses as a value, else the ambiguous
-/// calls of its name that may call it, else what it is; a root that calls itself has no caller but itself.
+/// calls of its name that may call it, else what it is; its recorded uses as a value take the place of what it is and
+/// follow the other reasons. A root that calls itself has no caller but itself.
 fn no_callers(family: &str, walk: &Walk<'_>) -> String {
     let Walk {
         ambiguous,
@@ -1600,13 +1621,19 @@ fn no_callers(family: &str, walk: &Walk<'_>) -> String {
     } else {
         "no callers"
     };
+    let held = (walk.value_reads > 0)
+        .then(|| format!("find_references lists {}", values_held(walk.value_reads)));
     if below_confidence > 0 {
-        return below_the_floor(
+        let floor = below_the_floor(
             none,
             below_confidence,
             ("caller binds", "callers bind"),
             "min_confidence \"any\" lists",
         );
+        return match held {
+            Some(held) => format!("{floor}; {held}"),
+            None => floor,
+        };
     }
     // constraint: a TS/JS object literal's function is a local wherever the literal stands, module level included, so
     // the answer names no place for it
@@ -1619,7 +1646,9 @@ fn no_callers(family: &str, walk: &Walk<'_>) -> String {
     let label = of.label();
     let kind = kind(of);
     if ambiguous > 0 {
-        let otherwise = if matches!(label, "func" | "method" | "macro") {
+        let otherwise = if let Some(held) = &held {
+            held
+        } else if matches!(label, "func" | "method" | "macro") {
             "if none of them calls it, it is an entry point, dead code, or reached by dynamic dispatch"
         } else {
             "find_references lists its recorded uses"
@@ -1633,6 +1662,9 @@ fn no_callers(family: &str, walk: &Walk<'_>) -> String {
             "{binds} - ambiguous counts the calls of its name that bound none because several definitions of the name \
              may be meant, and any of them may call this {kind}; grep finds them, and {otherwise}"
         );
+    }
+    if let Some(held) = held {
+        return format!("{none} - {held}");
     }
     match label {
         "func" | "method" | "macro" => format!("{none} - entry point, dead code, or dynamic dispatch"),
