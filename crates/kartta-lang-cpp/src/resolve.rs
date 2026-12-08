@@ -687,6 +687,54 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_include_of_a_posix_header_takes_the_rules_of_every_other_header() {
+        let files = ["proj/lib/net/netinet/tcp.h", "proj/app/main.c"];
+        let source = b"#include \"netinet/tcp.h\"\n#include <netinet/tcp.h>\nvoid run() {}\n";
+
+        let extraction = resolved(source, "proj/app/main.c", &files);
+
+        assert_eq!(targets(&extraction), ["proj/lib/net/netinet/tcp.h"]);
+        assert_eq!(modules(&extraction), ["netinet/tcp.h"]);
+    }
+
+    #[test]
+    fn an_angle_include_of_a_posix_header_names_no_copy_at_the_top_of_the_tree() {
+        let files = ["sys/types.h", "libs/curl/lib/socket.c"];
+
+        let extraction = resolved(
+            b"#include <sys/types.h>\nvoid run() {}\n",
+            "libs/curl/lib/socket.c",
+            &files,
+        );
+
+        assert_eq!(modules(&extraction), ["sys/types.h"]);
+    }
+
+    #[test]
+    fn a_system_float_header_names_no_vendored_file_and_a_quoted_one_its_neighbour() {
+        let files = [
+            "src/a.cpp",
+            "vendor/flac/include/private/float.h",
+            "vendor/flac/include/private/lpc.c",
+        ];
+
+        let angled = resolved(b"#include <float.h>\nvoid run() {}\n", "src/a.cpp", &files);
+        let quoted = resolved(
+            b"#include \"float.h\"\nvoid run() {}\n",
+            "vendor/flac/include/private/lpc.c",
+            &files,
+        );
+
+        assert_eq!(modules(&angled), ["float.h"]);
+        assert_eq!(targets(&quoted), ["vendor/flac/include/private/float.h"]);
+    }
+
+    #[test]
+    fn the_posix_headers_are_sorted_for_their_binary_search() {
+        assert!(POSIX_HEADERS.is_sorted());
+    }
+
+    #[test]
     fn exact_include_match_beats_earlier_suffix_match() {
         let extraction = resolved(
             b"#include \"widget/utils.h\"\nvoid run() {}\n",
