@@ -3279,6 +3279,7 @@ fn find_callers_names_the_recorded_uses_of_a_function_as_a_value() {
             "find_callers",
             json!({"name": "tick", "min_confidence": "certain"}),
         ),
+        ("find_callers", json!({"name": "tick"})),
     ]);
 
     assert_eq!(
@@ -3323,6 +3324,17 @@ fn find_callers_names_the_recorded_uses_of_a_function_as_a_value() {
                     r#"this confidence floor - 1 caller binds below it, and min_confidence "any" lists it; "#,
                     "find_references lists 2 recorded uses of it as a value, through which code may call it</match>",
                 ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="tick" total="1">"#,
+                r#"<match lang="jsts" of="tick" loc="t.js:1-3" total="1" consumers="1">"#,
+                r#"<ref name="now" loc="u.js:1-3" role="consumer" confidence="likely" hops="1" at="2"/>"#,
+                concat!(
+                    "total counts callers alone - find_references of this symbol with path_prefix its file and line 1 ",
+                    "lists 2 recorded uses of it as a value, through which code may call it",
+                ),
+                "</match>",
                 "</callers>",
             ]),
         ]

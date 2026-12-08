@@ -1329,6 +1329,8 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
             .close()
     });
     let cut = (kept.len() > listed).then(|| LIMIT_CUT.to_owned());
+    let held = (walk.value_reads > 0)
+        .then(|| unwalked_values("total", ("symbol", "its file", root.line), walk.value_reads));
     let stopped = stopped_walk(
         walk,
         ("find_callers", "caller"),
@@ -1347,6 +1349,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
             .chain(refs)
             .chain(cut)
             .chain(stopped)
+            .chain(held)
             .chain(file_scope)
             .chain(passed_over),
     )
