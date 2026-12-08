@@ -280,6 +280,17 @@ fn a_call_binds_no_overload_of_a_file_its_file_does_not_reach() {
 }
 
 #[test]
+fn a_call_inside_a_namespace_binds_only_among_the_overloads_that_namespace_declares() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callees(&engine, "other::nearer"),
+        [("other.h".to_owned(), confidence::INCLUDE)]
+    );
+    assert_eq!(callees(&engine, "other::hidden"), []);
+}
+
+#[test]
 fn a_call_in_a_file_that_reads_as_c_binds_no_overload() {
     let (_tree, engine) = build();
 

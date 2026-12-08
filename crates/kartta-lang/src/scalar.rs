@@ -196,19 +196,48 @@ impl<'t> ScalarCall<'t> {
         text
     }
 
-    /// Whether a function of the namespace `namespace`, empty for the global one, is in scope for the call by its name
-    /// alone.
+    /// The depth, in namespaces below the global one, of the scope in which an unqualified search from the call
+    /// finds a function of the namespace `namespace`, empty for the global one; `None` where the call does not find it
+    /// by its name alone. A namespace a `using namespace` opens is found as if it were declared in the nearest
+    /// namespace that holds both it and the call.
     #[must_use]
-    pub fn sees(&self, namespace: &str) -> bool {
-        namespace.is_empty()
-            || self.used.contains(&namespace)
-            || self.enclosing.iter().any(|&scope| {
-                scope == namespace
-                    || scope
-                        .strip_prefix(namespace)
-                        .is_some_and(|rest| rest.starts_with("::"))
-            })
+    pub fn found_at(&self, namespace: &str) -> Option<usize> {
+        if namespace.is_empty() {
+            return Some(0);
+        }
+        if self
+            .enclosing
+            .iter()
+            .any(|&scope| is_within(scope, namespace))
+        {
+            return Some(depth(namespace));
+        }
+        self.used.contains(&namespace).then(|| {
+            (self.enclosing.iter())
+                .map(|&scope| shared_depth(scope, namespace))
+                .max()
+                .unwrap_or(0)
+        })
     }
+}
+
+/// Whether `scope` is the namespace `outer` or lies inside it.
+fn is_within(scope: &str, outer: &str) -> bool {
+    scope
+        .strip_prefix(outer)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+}
+
+fn depth(namespace: &str) -> usize {
+    namespace.split("::").count()
+}
+
+/// The depth of the innermost namespace that holds both `a` and `b`.
+fn shared_depth(a: &str, b: &str) -> usize {
+    a.split("::")
+        .zip(b.split("::"))
+        .take_while(|(left, right)| left == right)
+        .count()
 }
 
 /// One parameter of a function, as [`parse_parameters`] reads a [`Symbol::parameter_types`](crate::Symbol) text.
@@ -303,19 +332,20 @@ mod tests {
     }
 
     #[test]
-    fn a_call_s_text_reads_back_and_sees_its_namespaces() {
-        let text = ScalarCall::write(&[Scalar::Float, Scalar::Int], &["a::b"], &["eastl"]);
+    fn a_call_s_text_reads_back_and_finds_each_namespace_at_its_depth() {
+        let text = ScalarCall::write(&[Scalar::Float, Scalar::Int], &["a::b"], &["eastl", "a::c"]);
         let call = ScalarCall::parse(&text).unwrap_or_else(|| panic!("{text}"));
         assert_eq!(call.arguments, [Scalar::Float, Scalar::Int]);
-        for (namespace, seen) in [
-            ("", true),
-            ("a", true),
-            ("a::b", true),
-            ("a::b::c", false),
-            ("eastl", true),
-            ("ab", false),
+        for (namespace, found) in [
+            ("", Some(0)),
+            ("a", Some(1)),
+            ("a::b", Some(2)),
+            ("a::b::c", None),
+            ("eastl", Some(0)),
+            ("a::c", Some(1)),
+            ("ab", None),
         ] {
-            assert_eq!(call.sees(namespace), seen, "{namespace}");
+            assert_eq!(call.found_at(namespace), found, "{namespace}");
         }
     }
 
