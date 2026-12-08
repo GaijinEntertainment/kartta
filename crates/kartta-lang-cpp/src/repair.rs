@@ -67,12 +67,14 @@ pub(crate) fn for_parse(source: &[u8]) -> Option<Vec<u8>> {
             b'_' if is_call_modifier(source, at, &mut modifier_line) => {
                 Some((at, at + word_len(&source[at..])))
             }
-            b'c' | b's' | b'u' if is_class_key(source, at) => head_macros(source, at)
-                .or_else(|| keyed_head(source, at))
-                .map(|[before, after]| {
-                    repaired.blank(before);
-                    (after.start, after.end)
-                }),
+            b'c' | b's' | b'u' if is_class_key(source, at) => {
+                head_macros(class_head(&mut repaired, at), at)
+                    .or_else(|| keyed_head(source, at))
+                    .map(|[before, after]| {
+                        repaired.blank(before);
+                        (after.start, after.end)
+                    })
+            }
             _ if at == 0 || source[at - 1] == b'\n' => lone_macro_line(source, at, &mut macro_run)
                 .or_else(|| {
                     macro_before_a_constructor(&source[at..])
@@ -564,6 +566,87 @@ fn head_macros(source: &[u8], key: usize) -> Option<[Range<usize>; 2]> {
         (None, Some(after)) => Some([after.start..after.start, after]),
         (Some(before), Some(after)) => Some([before, after]),
     }
+}
+
+/// The bytes the class head at `key` reads in: the copy with its conditionals' directives and later branches blanked,
+/// or the source where it holds no conditional.
+fn class_head<'r>(repaired: &'r mut Repaired<'_>, key: usize) -> &'r [u8] {
+    let source = repaired.source;
+    let Some(untaken) = head_conditionals(source, key) else {
+        return source;
+    };
+    for lines in untaken {
+        repaired.blank(lines);
+    }
+    repaired.copy.as_deref().unwrap_or(source)
+}
+
+// constraint: the grammar reads a conditional's branches as runs of whole declarations, so a directive inside a class
+// head, `class` `#if defined(A)` `alignas(16)` `#endif` `Wide {` or `struct S` `#if A` `: base` `#endif` `{`, ends
+// the head before the directive and reads the body as a block of statements: the class is lost, and its members read
+// as free functions. The preprocessor leaves one branch of each conditional, and the head with each first branch taken
+// is whole. Outside its groups a head writes words, `:` and `,` alone: a `(` after a word that is neither a macro
+// nor an attribute the grammar reads opens a function's parameters, `struct foo make(void)`, an unmatched `)` or `>`
+// closes a list the key stands in, a `;` ends a declaration, and any other byte, the `.` or `*/` of a comment that
+// names a class, ends a key that heads nothing
+/// The directive lines and the later branches of the conditionals in the class head at `key`, where the head goes on
+/// to a body and each of its conditionals opens and closes inside it.
+fn head_conditionals(source: &[u8], key: usize) -> Option<Vec<Range<usize>>> {
+    let mut untaken = Vec::new();
+    let mut branches = FirstBranches::default();
+    let mut later_from = 0;
+    let mut depth = 0usize;
+    let mut at = key + word_len(&source[key..]);
+    while let Some(&byte) = source.get(at) {
+        if source[at - 1] == b'\n'
+            && let Some(directive) = directive_at(source, at)
+        {
+            if directive == Directive::Other
+                || (directive != Directive::Opens && branches.later.is_empty())
+            {
+                return None;
+            }
+            let end = directive_end(source, at);
+            let was_untaken = branches.untaken > 0;
+            branches.read(directive);
+            match (was_untaken, branches.untaken > 0) {
+                (false, true) => later_from = at,
+                (true, false) => untaken.push(later_from..end),
+                (false, false) => untaken.push(at..end),
+                (true, true) => {}
+            }
+            at = end;
+            continue;
+        }
+        let len = opaque_len(source, at);
+        if len == 1 {
+            match byte {
+                b'{' => {
+                    return (!untaken.is_empty() && branches.later.is_empty()).then_some(untaken);
+                }
+                b'(' if depth == 0 && !annotates_a_head(&source[..at]) => return None,
+                b'(' | b'<' | b'[' => depth += 1,
+                b')' | b'>' | b']' => depth = depth.checked_sub(1)?,
+                b';' => return None,
+                _ if depth > 0 || is_word_byte(byte) || byte.is_ascii_whitespace() => {}
+                b':' | b',' => {}
+                _ => return None,
+            }
+        }
+        at += len;
+    }
+    None
+}
+
+/// Whether the word `before` ends with is a macro or an attribute the grammar reads, which a class head writes with
+/// arguments.
+fn annotates_a_head(before: &[u8]) -> bool {
+    let word = before
+        .trim_ascii_end()
+        .rsplit(|byte| !is_word_byte(*byte))
+        .next()
+        .unwrap_or_default();
+    is_macro_name(word) || HEAD_ATTRIBUTES.contains(&word)
 }
 
 // constraint: an alignment macro that takes the class key as its argument, Bullet's `ATTRIBUTE_ALIGNED16(class)
@@ -4536,5 +4619,140 @@ void h(int a)
         let repaired = for_parse(SOURCE).expect("a keyword named as a variable");
 
         assert_eq!(&repaired[26..31], b"_lass");
+    }
+
+    #[test]
+    fn a_conditional_before_a_class_name_is_read_with_each_first_branch_taken() {
+        const SOURCE: &[u8] = br"class
+#if defined(HAVE_WIDE)
+    alignas(16)
+#endif
+        Wide {
+ public:
+  Wide() = default;
+  int low() const;
+};
+
+class
+#ifndef DOXYGEN // a note
+	EXPORT_WORKAROUND alignas(max(A, B))
+#endif
+	Body : public NonCopyable
+{
+	int id() const;
+};
+
+template <typename T, typename H>
+class
+#ifdef _MSC_VER
+__declspec(empty_bases)
+#endif
+table : public H, private T
+{
+	int size();
+};
+
+class
+#if A
+  EXPORT_A
+#else
+#  ifdef B
+  EXPORT_B
+#  endif
+#endif
+  Two {
+  int run();
+};
+";
+
+        assert_eq!(
+            symbol_lines(SOURCE),
+            [
+                ("Wide".to_owned(), 1, 9),
+                ("Wide::Wide".to_owned(), 7, 7),
+                ("Wide::low".to_owned(), 8, 8),
+                ("Body".to_owned(), 11, 18),
+                ("Body::id".to_owned(), 17, 17),
+                ("table".to_owned(), 21, 28),
+                ("table::size".to_owned(), 27, 27),
+                ("Two".to_owned(), 30, 40),
+                ("Two::run".to_owned(), 39, 39),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_conditional_after_a_class_name_is_read_with_each_first_branch_taken() {
+        const SOURCE: &[u8] = br"struct bad_loop
+#if USE_STDEXCEPT
+  : std::runtime_error
+#endif
+{
+  bad_loop();
+};
+
+template <class T>
+class impl
+#if defined(M) && (M >= 1900)
+	// a comment
+	: public base<T>
+#endif
+{
+	int get();
+};
+
+class Pick
+#if A
+  : public First
+#elif B
+  : public Second
+#else
+  : public Third
+#endif
+{
+  int run();
+};
+
+void after() {}
+";
+
+        assert_eq!(
+            symbol_lines(SOURCE),
+            [
+                ("bad_loop".to_owned(), 1, 7),
+                ("bad_loop::bad_loop".to_owned(), 6, 6),
+                ("impl".to_owned(), 10, 17),
+                ("impl::get".to_owned(), 16, 16),
+                ("Pick".to_owned(), 19, 29),
+                ("Pick::run".to_owned(), 28, 28),
+                ("after".to_owned(), 31, 31),
+            ]
+        );
+        let raw = Cpp::new().extract(SOURCE);
+        let pick = raw.symbols.iter().find(|symbol| symbol.name == "Pick");
+        assert_eq!(
+            pick.map(|symbol| symbol.parents.as_slice()),
+            Some(&["First".to_owned()][..])
+        );
+    }
+
+    #[test]
+    fn a_conditional_after_a_class_key_outside_a_class_head_stays_as_written() {
+        for source in [
+            "void f(struct foo *p,\n#if X\n  int y\n#endif\n) {}\n",
+            "template <class T\n#if X\n, class U\n#endif\n> struct S {};\n",
+            "struct foo make(void)\n#if A\n__attribute__((cold))\n#endif\n{ return x; }\n",
+            "struct foo bar\n#if A\n__attribute__((aligned(8)))\n#endif\n= { 1 };\n",
+            "struct fwd;\n#if A\n#endif\nnamespace n {}\n",
+            "#if A\nstruct C\n#else\nstruct C : B\n#endif\n{};\n",
+            "class D\n#if A\n#define E 1\n: base\n#endif\n{};\n",
+            "class F\n#if A\n{\n#endif\n};\n",
+            "// the base class.\n#if A\n#endif\nnamespace n {}\n",
+            "/* a base class */\n#if A\n#endif\nnamespace n {}\n",
+            "// (union of flags << 16)\nint x;\n#if A\n#endif\nnamespace n {}\n",
+        ] {
+            assert_eq!(for_parse(source.as_bytes()), None, "{source}");
+        }
+        assert_eq!(head_conditionals(b"class Plain : public Base {};", 0), None);
     }
 }
