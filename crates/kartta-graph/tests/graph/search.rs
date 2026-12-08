@@ -509,6 +509,22 @@ fn a_fill_up_hit_follows_the_word_hits_and_counts_only_itself() {
 }
 
 #[test]
+fn a_word_ending_a_name_is_found_beside_an_asked_word_of_the_same_first_letter() {
+    let graph = graph(&[file(
+        "a/x.go",
+        vec![
+            symbol("fooRegion", "app.fooRegion", 1),
+            symbol("other", "app.other", 2),
+        ],
+    )]);
+
+    let found = graph.search("rate region", 10);
+
+    assert_eq!(names(&found), ["app.fooRegion"]);
+    assert_eq!((found.total, found.named), (1, 1));
+}
+
+#[test]
 fn a_name_with_a_combining_mark_is_found_by_either_spelling() {
     let graph = graph(&[file(
         "a.go",
