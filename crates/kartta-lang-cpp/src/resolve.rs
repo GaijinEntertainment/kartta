@@ -188,18 +188,21 @@ impl<'r> Includes<'r> {
     // constraint: a header POSIX specifies comes with the toolchain or the system, and a tree's copy of one is a
     // stand-in for a system that lacks it, a Windows `win32/netinet/tcp.h`, or a C library's own, which a build reads
     // only through an include directory it sets for that project, so an angle include of one names the copy whose root
-    // holds the including file or sits beside it, the deepest root first, and otherwise none; a bare name's root is
-    // its copy's own directory, which an angle include does not search, so `<time.h>` names none
+    // holds the including file, the deepest where roots nest, else the copy whose root sits beside it in the deepest
+    // directory, and none where two sit as deep; a bare name's root is its copy's own directory, which an angle include
+    // does not search, so `<time.h>` names none
     fn system_stand_in(&self, spec: &str, path: &str) -> Option<String> {
         if !spec.contains('/') {
             return None;
         }
         let candidates: Vec<String> = self.repository.files_named(base(spec)).collect();
-        sole_highest(
-            copies(&candidates, spec)
-                .filter(|(root, _)| path.starts_with(root) || sits_beside(root, path))
-                .map(|(root, candidate)| (root.len(), candidate)),
-        )
+        enclosing_copy(&candidates, spec, path).or_else(|| {
+            sole_highest(
+                copies(&candidates, spec)
+                    .filter(|(root, _)| sits_beside(root, path))
+                    .map(|(root, candidate)| (root.matches('/').count(), candidate)),
+            )
+        })
     }
 
     fn probe(&self, stem: &str) -> Option<String> {
@@ -684,6 +687,44 @@ mod tests {
             "a specifier POSIX does not spell is no system header"
         );
         assert_eq!(targets(&quoted_apart), ["proj/net/netinet/tcp.h"]);
+    }
+
+    #[test]
+    fn an_angle_posix_include_names_the_copy_holding_the_includer_before_one_beside_it() {
+        let files = [
+            "compat/android/sys/mman.h",
+            "compat/linux/sys/mman.h",
+            "compat/linux/sys/mman_memfd_create.cc",
+        ];
+
+        let extraction = resolved(
+            b"#include <sys/mman.h>\nvoid run() {}\n",
+            "compat/linux/sys/mman_memfd_create.cc",
+            &files,
+        );
+
+        assert_eq!(targets(&extraction), ["compat/linux/sys/mman.h"]);
+    }
+
+    #[test]
+    fn an_angle_posix_include_names_the_deepest_copy_beside_it_and_none_of_two_as_deep() {
+        let source = b"#include <sys/mman.h>\nvoid run() {}\n";
+        let nested = [
+            "compat/android/sys/mman.h",
+            "compat/linux/inc/sys/mman.h",
+            "compat/linux/src/memfd.cc",
+        ];
+        let siblings = [
+            "compat/android/sys/mman.h",
+            "compat/linux/sys/mman.h",
+            "compat/util.cc",
+        ];
+
+        let deeper = resolved(source, "compat/linux/src/memfd.cc", &nested);
+        let tied = resolved(source, "compat/util.cc", &siblings);
+
+        assert_eq!(targets(&deeper), ["compat/linux/inc/sys/mman.h"]);
+        assert_eq!(modules(&tied), ["sys/mman.h"]);
     }
 
     #[test]
