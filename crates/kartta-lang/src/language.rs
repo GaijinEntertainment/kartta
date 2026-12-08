@@ -371,6 +371,8 @@ pub struct Conventions {
     pub type_parts: TypeParts,
     /// What a bare call that the cascade leaves ambiguous binds by the builtin arithmetic types of its arguments.
     pub scalar_overloads: ScalarOverloads,
+    /// Which types a call that binds a type constructs.
+    pub type_constructions: TypeConstructions,
 }
 
 impl Conventions {
@@ -424,6 +426,7 @@ impl Conventions {
         declared_types: DeclaredTypes::Classes,
         type_parts: TypeParts::Apart,
         scalar_overloads: ScalarOverloads::Unread,
+        type_constructions: TypeConstructions::AnyType,
     };
 }
 
@@ -468,6 +471,19 @@ pub enum ScalarOverloads {
     /// The one free function of its name that each argument matches exactly, a non-template ahead of a template, where
     /// every argument's type is one the extraction records.
     Exact,
+}
+
+/// Which types a call that binds a type constructs, so that a call bound to another type binds nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TypeConstructions {
+    /// Every type: a call binds whatever type it names.
+    #[default]
+    AnyType,
+    /// A class or a struct, which a constructor initializes: a call bound to an enumeration, or to an alias whose
+    /// [value type](crate::Symbol::value_types) is one empty path or names only such types, makes a value that no call
+    /// initializes: it binds nothing and is none of the calls that bound nothing.
+    ClassesOnly,
 }
 
 /// How the extraction writes each entry of `Symbol::parents`.

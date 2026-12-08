@@ -320,7 +320,9 @@ pub struct Symbol {
     /// for a function none of whose results has a path, since an absent result reads as an empty path does. Where
     /// receivers are [`Receivers::Owners`](crate::Receivers::Owners), a field's is the owner its declaration names,
     /// spelled as a receiver names one, after a `*` where the field holds a pointer to a value of it, and for a value
-    /// of a class template, after a `*`, the owner its first template argument names, which its `operator->` reaches.
+    /// of a class template, after a `*`, the owner its first template argument names, which its `operator->` reaches;
+    /// an alias of a type that is no class records one empty path, which
+    /// [`TypeConstructions::ClassesOnly`](crate::TypeConstructions::ClassesOnly) reads.
     /// Where they are [`Receivers::ReturnPaths`](crate::Receivers::ReturnPaths), a function's is the owner its return
     /// type names, after a `?` where an `Option`, a `Result` or a `Promise` holds it. Where they are
     /// [`Receivers::TypePaths`](crate::Receivers::TypePaths), a type defined over a named type records that type after

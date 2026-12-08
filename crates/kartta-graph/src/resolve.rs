@@ -10,7 +10,7 @@ use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
     ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions,
     MemberCalls, NamespaceCalls, OwnMembers, Receivers, Recursion, SymbolFlags, SymbolKind, Twins,
-    UntypedMembers, ValueUses, path,
+    TypeConstructions, UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -21,7 +21,7 @@ use crate::resolution::Miss;
 use crate::scope::{Ancestors, OwnerMember, Reach, Scoped, Shape, is_value};
 use crate::stored::{Entry, Site, StoredSymbol, SymbolAt, UseReceiver};
 use crate::strings::Str;
-use crate::twins::{Twin, heads_a_specialization, written_scope};
+use crate::twins::{Twin, heads_a_specialization, kept, written_scope};
 use crate::typed::{Typed, Value};
 
 pub(crate) const THROUGH_INCLUDES_MAX_DEFINITIONS: usize = 32;
@@ -884,7 +884,14 @@ impl<'g> Cascade<'g> {
             && self.graph.sym(at).kind == SymbolKind::Namespace
     }
 
-    pub(crate) fn resolve_call(&self, call: &Call) -> Result<Bound, Miss> {
+    /// The definition `call` binds, or `None` for a construction of a type no constructor makes, which calls nothing
+    /// and is none of the calls that bound nothing.
+    pub(crate) fn resolve_call(&self, call: &Call) -> Result<Option<Bound>, Miss> {
+        let bound = self.bind_call(call)?;
+        Ok((!self.constructs_no_class(bound.0)).then_some(bound))
+    }
+
+    fn bind_call(&self, call: &Call) -> Result<Bound, Miss> {
         let through;
         let constant = self.constant_value(call);
         let call = match constant {
@@ -923,7 +930,7 @@ impl<'g> Cascade<'g> {
             && let bound @ Ok(_) = self
                 .written
                 .get_or_init(|| Box::new(Self::of(self.graph, true)))
-                .resolve_call(call)
+                .bind_call(call)
         {
             return bound;
         }
@@ -939,6 +946,94 @@ impl<'g> Cascade<'g> {
                 }
             })
             .map(|bound| self.below_a_tied_overload(call, bound))
+    }
+
+    // constraint: a constructor initializes an object of a class alone, and an object of another type, default-,
+    // list- or direct-initialized or made by a type conversion, is initialized by no call (C++ draft
+    // `source/declarations.tex:5147`-`:5167`, [dcl.init.general], `:6694`, [dcl.init.list], and
+    // `source/expressions.tex:4251`, [expr.type.conv]); a typedef names the type it aliases and no new one
+    // (`source/declarations.tex:772`, [dcl.typedef])
+    /// Whether `at`, the definition a call binds, is a type no constructor makes under
+    /// [`TypeConstructions::ClassesOnly`]: an enumeration, or an alias of no class.
+    fn constructs_no_class(&self, at: SymbolAt) -> bool {
+        self.conventions.type_constructions == TypeConstructions::ClassesOnly
+            && self.names_no_class(at, &mut Vec::new())
+    }
+
+    /// Whether the type at `at` is an enumeration, or an alias whose value type is one empty path or names only types
+    /// of these two; an alias in `passed`, the chain of aliases that led to it, is neither.
+    fn names_no_class(&self, at: SymbolAt, passed: &mut Vec<SymbolAt>) -> bool {
+        match self.graph.sym(at).kind {
+            SymbolKind::Enum => true,
+            SymbolKind::TypeAlias if !passed.contains(&at) => {
+                passed.push(at);
+                let no_class = self.alias_names_no_class(at, passed);
+                passed.pop();
+                no_class
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the value type of the alias at `at` is one empty path or names only enumerations and aliases of no
+    /// class, `passed` holding the chain of aliases that led to it.
+    fn alias_names_no_class(&self, at: SymbolAt, passed: &mut Vec<SymbolAt>) -> bool {
+        let strings = &self.graph.strings;
+        let Some(types) = self.graph.file(at.file).value_types(at.index) else {
+            return false;
+        };
+        let written = strings.resolve(types);
+        if written.is_empty() {
+            return true;
+        }
+        let last = written
+            .rsplit(QUALIFIER_SEPARATORS)
+            .next()
+            .unwrap_or(written);
+        let Some(name) = strings.get(last) else {
+            return false;
+        };
+        let named = self.spelled_types(at, written, self.named(name));
+        !named.is_empty() && named.iter().all(|&at| self.names_no_class(at, passed))
+    }
+
+    // constraint: an unqualified name is looked up in the scope around its use, then in each scope around that, and a
+    // qualified one in the scope it names (C++ draft `source/basic.tex:2005`, [basic.lookup.unqual], and `:2386`,
+    // [basic.lookup.qual.general]), so a namesake of another namespace is no type the spelling names; an alias is
+    // declared after its type is read (`:1271`, [basic.scope.pdecl]), so the alias is no type its own spelling names
+    /// The types of `named` other than the alias at `alias` that `written`, its value type, names: those of the
+    /// qualified name it spells from the nearest scope around the alias that holds one, else every such type.
+    fn spelled_types<'n>(
+        &self,
+        alias: SymbolAt,
+        written: &str,
+        named: &'n [SymbolAt],
+    ) -> Cow<'n, [SymbolAt]> {
+        let is_type = |at: &SymbolAt| self.graph.sym(*at).kind.is_type();
+        let (rooted, written) = written
+            .strip_prefix("::")
+            .map_or((false, written), |rest| (true, rest));
+        let mut scope = if rooted {
+            ""
+        } else {
+            self.graph.enclosing_scope(alias, "::").unwrap_or("")
+        };
+        loop {
+            let spelled = kept(named, |at| {
+                let qualified = self
+                    .graph
+                    .strings
+                    .resolve(self.graph.sym(*at).qualified_name);
+                *at != alias && is_type(at) && spelled_in(qualified, written, scope)
+            });
+            if !spelled.is_empty() {
+                return spelled;
+            }
+            if scope.is_empty() {
+                return kept(named, |at| *at != alias && is_type(at));
+            }
+            scope = scope.rsplit_once("::").map_or("", |(outer, _)| outer);
+        }
     }
 
     // constraint: overloads of a name in one file differ in their parameters' types, which pick the one a call runs and
@@ -3464,4 +3559,11 @@ pub(crate) const fn derives(kind: SymbolKind) -> bool {
         kind,
         SymbolKind::Class | SymbolKind::Struct | SymbolKind::Interface | SymbolKind::Trait
     )
+}
+
+/// Whether `qualified` is the name `written` spells from `scope`, `scope::written`, or `written` from the global scope.
+fn spelled_in(qualified: &str, written: &str, scope: &str) -> bool {
+    qualified.strip_suffix(written).is_some_and(|head| {
+        head.strip_suffix("::") == Some(scope) || head.is_empty() && scope.is_empty()
+    })
 }

@@ -90,8 +90,9 @@ pub use crate::language::{
     Exports, ExtensionCallers, Implements, IncludeReach, IncludedRuntimeMembers, InheritedMembers,
     IsBelow, Language, LibraryType, LibraryTypes, LocalFunctions, MemberCalls, NamedMemberCalls,
     NamespaceCalls, NamespaceTypes, OwnMembers, ParentSpelling, ReceiverMembers, Receivers,
-    Recursion, Repository, Resolver, SameMethod, ScalarOverloads, Twins, TypeArguments, TypeParts,
-    TypeUses, UnlistedReceivers, UntypedMembers, UntypedOwners, ValueUses,
+    Recursion, Repository, Resolver, SameMethod, ScalarOverloads, Twins, TypeArguments,
+    TypeConstructions, TypeParts, TypeUses, UnlistedReceivers, UntypedMembers, UntypedOwners,
+    ValueUses,
 };
 pub use crate::memory::MemoryRepository;
 pub use crate::symbol::{FILE_SCOPE, Symbol, SymbolFlags, SymbolId, SymbolKind};

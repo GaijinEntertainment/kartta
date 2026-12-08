@@ -1368,7 +1368,9 @@ impl<'g> Calls<'g> {
         let mut strongest: HashMap<(SymbolAt, SymbolAt), Edge, FixedState> = HashMap::default();
         for site in self.sites_of_name(name) {
             let call = self.cascade.call(site);
-            let resolved = self.cascade.resolve_call(&call);
+            let Some(resolved) = self.cascade.resolve_call(&call).transpose() else {
+                continue;
+            };
             let bound = resolved.ok();
             let through_a_value = call
                 .receiver
@@ -1424,7 +1426,8 @@ impl<'g> Calls<'g> {
         for site in self.call_sites(body) {
             let call = self.cascade.call(site);
             let (callee, confidence) = match self.cascade.resolve_call(&call) {
-                Ok(bound) => bound,
+                Ok(Some(bound)) => bound,
+                Ok(None) => continue,
                 Err(miss) => {
                     (self.through_a_field(site, &call, miss).into_iter())
                         .for_each(|edge| keep_stronger(&mut strongest, edge.far, edge));
@@ -1483,7 +1486,7 @@ impl<'g> Calls<'g> {
             if call.initializes_by_default {
                 continue;
             }
-            let Ok(bound) = self.cascade.resolve_call(&call) else {
+            let Ok(Some(bound)) = self.cascade.resolve_call(&call) else {
                 continue;
             };
             callees.push(self.cascade.canonical(bound.0));
