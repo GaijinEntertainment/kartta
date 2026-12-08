@@ -37,6 +37,8 @@ pub(crate) enum ErrorCode {
     InvalidGlob,
     /// A grep pattern does not compile.
     InvalidPattern,
+    /// `merge_cache` could not create or list the cache directory, or write or publish the merged pack.
+    CacheFailed,
     /// `list` cannot list the path, by the [`label`](kartta::ListError::label) of why.
     Listing(&'static str),
     /// The engine panicked, `kartta_call` could not start its thread, or an answer could not be encoded. After a call
@@ -62,6 +64,7 @@ impl ErrorCode {
             Self::RefreshCancelled => "refresh_cancelled",
             Self::InvalidGlob => "invalid_glob",
             Self::InvalidPattern => "invalid_pattern",
+            Self::CacheFailed => "cache_failed",
             Self::Listing(label) => label,
             Self::Internal => "internal",
         }

@@ -11,6 +11,7 @@ export type Methods = {
 	build: {params: BuildParams; answer: Stats};
 	refresh: {params: RefreshParams; answer: Refresh};
 	cancel: {params: CancelParams; answer: CancelAnswer};
+	merge_cache: {params: MergeCacheParams; answer: MergeCacheAnswer};
 	stats: {params: NoParams; answer: Stats};
 	version: {params: NoParams; answer: Version};
 	resolution: {params: ResolutionParams; answer: Matches<Resolution>};
@@ -52,6 +53,7 @@ export type Code =
 	| 'refresh_cancelled'
 	| 'invalid_glob'
 	| 'invalid_pattern'
+	| 'cache_failed'
 	| 'not_found'
 	| 'not_a_directory'
 	| 'internal'
@@ -238,6 +240,31 @@ export type CancelAnswer = {
 	 * had already opened its last file answers whole, with `cancelled` false, and a refresh past its walk finishes.
 	 */
 	stopped: boolean;
+};
+
+/** The params of `merge_cache`. */
+export type MergeCacheParams = {
+	/**
+	 * The directory to merge, as `content_cache` of a build names it. One that does not exist is created, and its merge
+	 * counts nothing.
+	 */
+	content_cache: string;
+	/** Seconds after the build that computed it began that a cache entry expires; absent or 0 is a week, as for a build. */
+	content_cache_ttl_secs?: number;
+};
+
+/** The answer of `merge_cache`: what one merge did, each count as {@link ContentCacheStats} counts a build's merges. */
+export type MergeCacheAnswer = {
+	/** The packs merged: 0 while the directory holds eight or fewer and none holds enough expired entries to rewrite. */
+	merged: number;
+	/** The entries past their time to live the merge removed. */
+	expired: number;
+	/** The temporary files the merge removed, left by writers that never published. */
+	orphans: number;
+	/** The files with the pack extension the cache could not read, of another format or damaged, that the merge removed. */
+	unreadable: number;
+	/** The files the merge meant to remove and could not, which stay in the directory. */
+	unremoved: number;
 };
 
 /** The answer of `build` and `stats`. */

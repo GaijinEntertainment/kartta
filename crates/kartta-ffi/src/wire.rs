@@ -1,4 +1,5 @@
 mod build;
+mod cache;
 pub(crate) mod files;
 pub(crate) mod graph;
 pub(crate) mod params;
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use self::build::{
     BuildParams, By, CancelAnswer, CancelParams, StatsAnswer, StoppedView, StoredErrors,
 };
+pub(crate) use self::cache::MergeCacheParams;
 pub(crate) use self::refresh::{RefreshAnswer, RefreshParams};
 use crate::error::{Error, ErrorCode, INTERNAL_ENCODE_FAILURE};
 

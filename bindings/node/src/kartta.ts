@@ -33,6 +33,8 @@ import type {
 	ListParams,
 	Listing,
 	Matches,
+	MergeCacheAnswer,
+	MergeCacheParams,
 	Methods,
 	Outline,
 	OutlineParams,
@@ -165,6 +167,17 @@ export class Kartta {
 	 */
 	async cancel(params: CancelParams = {}): Promise<CancelAnswer> {
 		return this.#ask('cancel', params);
+	}
+
+	/**
+	 * Merges the content cache directory `params` names with no build, as a build that names the directory merges it at
+	 * its end: it folds the packs once they pass eight, expires the entries, and removes the files killed writers and
+	 * older formats left. It reads neither the tree nor the index, so any handle reaches it, one opened on the directory
+	 * itself included, and it runs beside every other call. A directory that cannot be merged rejects with
+	 * `cache_failed`.
+	 */
+	async mergeCache(params: MergeCacheParams): Promise<MergeCacheAnswer> {
+		return this.#ask('merge_cache', params);
 	}
 
 	async #tracked(method: Tracked, params: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {

@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use kartta_ffi::Kartta;
 use serde_json::{Value, json};
@@ -735,6 +735,113 @@ fn a_cache_that_cannot_be_opened_answers_as_unopened_and_no_cache_answers_nothin
     assert_eq!(unopened["content_cache"]["hits"], 0);
     assert_eq!(unopened["errors"]["total"], 1);
     assert_eq!(uncached.get("content_cache"), None);
+}
+
+/// Builds `tree` over `cache` once for each of `builds` contents of `main.go`, each build leaving the merge, so each
+/// publishes a pack of its own; answers the entries they published.
+fn packs_left_unmerged(tree: &Path, cache: &Path, builds: u32) -> u64 {
+    let kartta = open(tree);
+    let params = json!({
+        "languages": ["go"],
+        "content_cache": cache,
+        "content_cache_skip_merge": true,
+    });
+    (0..builds)
+        .map(|build| {
+            fs::write(
+                tree.join("main.go"),
+                format!("package main\n\nfunc main() {{\n\trun({build})\n}}\n"),
+            )
+            .expect("main.go");
+            let built = ok(&kartta, "build", &params);
+            built["content_cache"]["published"]
+                .as_u64()
+                .expect("a count")
+        })
+        .sum()
+}
+
+/// Writes a file at `path` last written at `written`, as a writer killed then or a pack of an older format leaves.
+fn left_behind(path: &Path, written: SystemTime) {
+    fs::write(path, b"left behind").expect("a file the merge sweeps");
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(written))
+        .expect("its age");
+}
+
+#[test]
+fn a_handle_that_never_built_merges_expires_and_sweeps_a_cache_and_answers_what_it_did() {
+    let tree = tree();
+    let cache = tempfile::tempdir().expect("a cache directory");
+    let published = packs_left_unmerged(tree.path(), cache.path(), 9);
+    let eight_days_ago = SystemTime::now() - Duration::from_hours(8 * 24);
+    left_behind(&cache.path().join(".tmp-1-2-3"), eight_days_ago);
+    left_behind(&cache.path().join("of another format.pack"), eight_days_ago);
+    thread::sleep(Duration::from_millis(2_100));
+    let kartta = open(cache.path());
+
+    let kept = ok(
+        &kartta,
+        "merge_cache",
+        &json!({ "content_cache": cache.path() }),
+    );
+    let expired = ok(
+        &kartta,
+        "merge_cache",
+        &json!({ "content_cache": cache.path(), "content_cache_ttl_secs": 1 }),
+    );
+
+    assert_eq!(
+        kept,
+        json!({ "merged": 9, "expired": 0, "orphans": 1, "unreadable": 1, "unremoved": 0 })
+    );
+    assert_eq!(
+        expired,
+        json!({ "merged": 1, "expired": published, "orphans": 0, "unreadable": 0, "unremoved": 0 })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_the_cache_merge_cannot_remove_stays_and_is_counted() {
+    let cache = tempfile::tempdir().expect("a cache directory");
+    let unremovable = cache.path().join(".tmp-a-directory");
+    fs::create_dir(&unremovable).expect("a directory named as a writer's temporary file");
+    fs::File::open(&unremovable)
+        .and_then(|directory| directory.set_modified(SystemTime::now() - Duration::from_hours(2)))
+        .expect("its age");
+
+    let merged = ok(
+        &open(cache.path()),
+        "merge_cache",
+        &json!({ "content_cache": cache.path() }),
+    );
+
+    assert_eq!(
+        (&merged["orphans"], &merged["unremoved"]),
+        (&json!(0), &json!(1))
+    );
+    assert!(unremovable.exists());
+}
+
+#[test]
+fn a_cache_merge_names_the_directory_it_could_not_merge_and_refuses_no_directory() {
+    let tree = tree();
+    let not_a_directory = tempfile::NamedTempFile::new().expect("a temporary file");
+    let kartta = open(tree.path());
+
+    let failed = call(
+        &kartta,
+        "merge_cache",
+        &json!({ "content_cache": not_a_directory.path() }),
+    );
+
+    assert_eq!(failed["err"]["code"], "cache_failed", "{failed}");
+    let named = not_a_directory.path().to_str().expect("a UTF-8 path");
+    assert!(mentions(&failed["err"], named), "{failed}");
+    assert_eq!(code(&kartta, "merge_cache", &json!({})), "invalid_params");
 }
 
 #[test]
