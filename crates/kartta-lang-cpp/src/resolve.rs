@@ -189,20 +189,20 @@ impl<'r> Includes<'r> {
     // stand-in for a system that lacks it, a Windows `win32/netinet/tcp.h`, or a C library's own, which a build reads
     // only through an include directory it sets for that project, so an angle include of one names the copy whose root
     // holds the including file, the deepest where roots nest, else the copy whose root sits beside it in the deepest
-    // directory, and none where two sit as deep; a bare name's root is its copy's own directory, which an angle include
-    // does not search, so `<time.h>` names none
+    // directory, and none where two sit as deep; an angle include searches only the directories a build sets, never
+    // the including file's, so a bare name's copy is read only where a build sets its directory for the files under it,
+    // as crashpad's Windows build sets `compat/win`, and one beside the includer is not
     fn system_stand_in(&self, spec: &str, path: &str) -> Option<String> {
-        if !spec.contains('/') {
-            return None;
-        }
         let candidates: Vec<String> = self.repository.files_named(base(spec)).collect();
-        enclosing_copy(&candidates, spec, path).or_else(|| {
-            sole_highest(
-                copies(&candidates, spec)
-                    .filter(|(root, _)| sits_beside(root, path))
-                    .map(|(root, candidate)| (root.matches('/').count(), candidate)),
-            )
-        })
+        let enclosing = enclosing_copy(&candidates, spec, path);
+        if enclosing.is_some() || !spec.contains('/') {
+            return enclosing;
+        }
+        sole_highest(
+            copies(&candidates, spec)
+                .filter(|(root, _)| sits_beside(root, path))
+                .map(|(root, candidate)| (root.matches('/').count(), candidate)),
+        )
     }
 
     fn probe(&self, stem: &str) -> Option<String> {
@@ -725,6 +725,26 @@ mod tests {
 
         assert_eq!(targets(&deeper), ["compat/linux/inc/sys/mman.h"]);
         assert_eq!(modules(&tied), ["sys/mman.h"]);
+    }
+
+    #[test]
+    fn an_angle_include_of_a_bare_posix_name_names_only_the_copy_whose_directory_holds_the_includer()
+     {
+        let files = [
+            "compat/win/time.h",
+            "compat/win/time.cc",
+            "compat/win/strings/strings.cc",
+            "compat/util.cc",
+        ];
+        let source = b"#include <time.h>\nvoid run() {}\n";
+
+        let inside = resolved(source, "compat/win/time.cc", &files);
+        let below = resolved(source, "compat/win/strings/strings.cc", &files);
+        let beside = resolved(source, "compat/util.cc", &files);
+
+        assert_eq!(targets(&inside), ["compat/win/time.h"]);
+        assert_eq!(targets(&below), ["compat/win/time.h"]);
+        assert_eq!(modules(&beside), ["time.h"]);
     }
 
     #[test]
