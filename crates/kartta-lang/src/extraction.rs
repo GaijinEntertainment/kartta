@@ -33,6 +33,8 @@ pub struct RawExtraction {
     pub package: Option<String>,
     /// Compile-time implements assertions the file states.
     pub assertions: Vec<ImplementsAssertion>,
+    /// The blanket impls the file states; empty for a language without them.
+    pub blanket_impls: Vec<BlanketImpl>,
     /// The file's imports and includes, in source order, for the resolver to replay, and whatever else of the file only
     /// its resolver reads.
     pub directives: Vec<RawDirective>,
@@ -66,6 +68,7 @@ impl RawExtraction {
             re_exports,
             package,
             assertions,
+            blanket_impls,
             directives,
             entry_candidates: _,
         } = self;
@@ -82,6 +85,7 @@ impl RawExtraction {
             re_exports: re_exports.into_iter().map(ReExport::from).collect(),
             package,
             assertions,
+            blanket_impls,
             ..Extraction::default()
         };
         (extraction, directives)
@@ -169,6 +173,8 @@ pub struct Extraction {
     pub dependencies: Option<Arc<str>>,
     /// Compile-time implements assertions the file states.
     pub assertions: Vec<ImplementsAssertion>,
+    /// The blanket impls the file states, each trait read as an assertion's interface is.
+    pub blanket_impls: Vec<BlanketImpl>,
     /// Files of `includes` that this file pulls in as test-only modules. A file is test code, with every symbol in
     /// it, when every file that includes it lists it here or is such a file itself; one that a production file
     /// includes is not. Under [`IncludeReach::Transitive`](crate::IncludeReach) it must also include a test file
@@ -548,6 +554,31 @@ impl ImplementsAssertion {
             interface,
             type_file: None,
             interface_file: None,
+        }
+    }
+}
+
+/// An implementation of a trait for every type its bounds admit, as Rust's `impl<T: Display> Tr for T`, which names
+/// no implementing type.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct BlanketImpl {
+    /// The trait as written: `Tr` or `crate::a::Tr`.
+    pub interface: String,
+    /// The root-relative path of the file `interface` is read from, where it is not the implementing file.
+    pub interface_file: Option<String>,
+    /// The one-based line the impl starts on.
+    pub line: u32,
+}
+
+impl BlanketImpl {
+    /// A blanket impl of `interface` at `line`, the trait read from the implementing file.
+    #[must_use]
+    pub const fn new(interface: String, line: u32) -> Self {
+        Self {
+            interface,
+            interface_file: None,
+            line,
         }
     }
 }
