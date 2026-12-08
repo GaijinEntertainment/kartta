@@ -190,8 +190,8 @@ jobs:
       - run: cargo check --locked --workspace --exclude kartta-node --all-features
 
   # The evaluation harness under harness/: every Python and shell file it tracks parses, its router reads the example
-  # configuration, its language table holds every language the crates ship, and the leak check passes its self-test,
-  # so a broken tool shows here rather than on the next machine that runs it (ADR 4.85).
+  # configuration, its language table holds every language the crates ship, and the leak check and the families check
+  # pass their self-tests, so a broken tool shows here rather than on the next machine that runs it (ADR 4.85).
   harness:
     runs-on: ubuntu-24.04
     steps:
@@ -222,6 +222,8 @@ jobs:
         run: harness/harness config languages
       - name: the leak check flags what throwaway private trees hold and passes what they publish
         run: harness/harness leak selftest
+      - name: the families check dumps every family whose crate builds from a differing crate
+        run: harness/harness dump selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race
