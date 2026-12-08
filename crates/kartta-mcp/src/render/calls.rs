@@ -871,6 +871,15 @@ fn segment_symbol(
 ) -> String {
     let definition = &symbol.definition;
     let blast = &symbol.blast;
+    let stopped = blast.truncated.then(|| {
+        let picked = ("symbol", "this file", definition.line);
+        reach_cut(
+            picked,
+            blast.whole_depth,
+            symbol.users.total > 0,
+            blast.reach,
+        )
+    });
     named("symbol", definition)
         .attr("kind", kind(definition.kind))
         .attr("lines", lines(definition))
@@ -885,7 +894,90 @@ fn segment_symbol(
         .count("unexpanded", blast.unexpanded)
         .count("unresolved", symbol.unresolved)
         .optional("sig", definition.signature.map(flat))
-        .children(lists.into_iter().map(|list| direct(list, shown)))
+        .children(
+            (lists.into_iter())
+                .map(|list| direct(list, shown))
+                .chain(stopped),
+        )
+}
+
+/// The last line of a walk the symbol cap stopped after it reached every symbol `whole` calls away: `rest`, what lists
+/// the symbols past them, or that nothing does.
+fn walk_cut(whole: u32, rest: &str) -> String {
+    format!("a fixed cap cut this walk at hop {} - {rest}", whole + 1)
+}
+
+/// The last line of a `find_callers` or a `find_callees` walk the symbol cap stopped: past the first hop, the `hops`
+/// that lists every symbol it reached up to where it stopped, and `find`, the tool, of each symbol there for the rest,
+/// `what` naming the symbols, with `limit` the records that call needs where a limit bounds its listing; at the
+/// first, what `at_root` answers.
+fn stopped_walk(
+    walk: &Walk<'_>,
+    (find, what): (&str, &str),
+    limit: Option<usize>,
+    at_root: impl FnOnce() -> String,
+) -> Option<String> {
+    walk.truncated.then(|| match walk.whole_depth {
+        0 => walk_cut(0, &at_root()),
+        whole => {
+            let limit = limit.map_or_else(String::new, |limit| format!(" and limit {limit}"));
+            walk_cut(
+                whole,
+                &format!(
+                    "the same call with hops {whole}{limit} lists every {what} up to hop {whole}, and {find} of each \
+                     hop-{whole} {what} the rest"
+                ),
+            )
+        }
+    })
+}
+
+/// What lists the callers past a `find_callers` walk the symbol cap stopped at its first hop, from a root on `line`
+/// of its file.
+fn callers_stopped_at_root(line: u32) -> String {
+    format!(
+        "no parameter lists the rest, and find_references of this symbol with path_prefix its file and line {line} \
+         counts every call that binds it and lists them by file within its own caps"
+    )
+}
+
+/// What reaches the callees past a `find_callees` walk the symbol cap stopped at its first hop, from a root on `line`
+/// of its file: the body that makes every call.
+fn callees_stopped_at_root(line: u32) -> String {
+    format!(
+        "no parameter lists the rest, and read_definitions of this symbol with path_prefix its file and line {line} \
+         reads the body that calls them"
+    )
+}
+
+/// The last line of a walk over a changed symbol's callers, or a field's, a variable's or a constant's `users` first,
+/// that the symbol cap stopped after it reached every symbol `whole` calls away. `picked` names the symbol as a call
+/// picks it, by a noun, its file and its line. Past the first hop `find_callers` at that depth, with a limit of the
+/// `reach` it counted, lists every caller reached and goes on from each; at the first, `find_references` lists the
+/// calls or the users.
+fn reach_cut(picked: (&str, &str, u32), whole: u32, users: bool, reach: usize) -> String {
+    let (noun, file, line) = picked;
+    let references =
+        || format!("find_references of this {noun} with path_prefix {file} and line {line}");
+    let rest = match (users, whole) {
+        (true, 0) => format!(
+            "{} counts its users and lists them by file within its own caps",
+            references()
+        ),
+        (true, _) => format!(
+            "{} lists its users by file within its own caps, and find_callers of each user the callers past them",
+            references()
+        ),
+        (false, 0) => format!(
+            "{} counts every call that binds it and lists them by file within its own caps",
+            references()
+        ),
+        (false, whole) => format!(
+            "find_callers of this {noun} with path_prefix {file}, line {line}, hops {whole} and limit {reach} lists \
+             every caller up to hop {whole}, and of each hop-{whole} caller the rest"
+        ),
+    };
+    walk_cut(whole, &rest)
 }
 
 /// A list of files in path order: every one counted, the first `listed` of them listed.
@@ -1033,6 +1125,10 @@ fn seed(seed: &Seed<'_>) -> String {
                 .chain(cut(seed.consumers.len())),
         )
     });
+    let stopped = seed.truncated.then(|| {
+        let picked = ("seed", "its file", symbol.line);
+        reach_cut(picked, seed.whole_depth, seed.user_count > 0, seed.reach)
+    });
     let dirs = (!seed.consumer_dirs.is_empty()).then(|| {
         listed_of(
             dirs_tag,
@@ -1052,7 +1148,7 @@ fn seed(seed: &Seed<'_>) -> String {
                 .chain(cut(seed.consumer_dirs.len())),
         )
     });
-    element.children(callers.into_iter().chain(dirs))
+    element.children(callers.into_iter().chain(dirs).chain(stopped))
 }
 
 /// A symbol two or more changed symbols reach: how many, and how near the nearest.
@@ -1221,6 +1317,12 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
             .close()
     });
     let cut = (kept.len() > listed).then(|| LIMIT_CUT.to_owned());
+    let stopped = stopped_walk(
+        walk,
+        ("find_callers", "caller"),
+        Some(walk.reached.len()),
+        || callers_stopped_at_root(walk.root.line),
+    );
     let file_scope = ask
         .role
         .is_none()
@@ -1232,6 +1334,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
             .into_iter()
             .chain(refs)
             .chain(cut)
+            .chain(stopped)
             .chain(file_scope)
             .chain(passed_over),
     )
@@ -1346,6 +1449,9 @@ fn callee_match(
         .map(|(_, record)| record)
         .collect();
     let cut = through_cut(&through, shown);
+    let stopped = stopped_walk(walk, ("find_callees", "callee"), None, || {
+        callees_stopped_at_root(walk.root.line)
+    });
     let listed = (kept.len() < walk.reached.len()).then_some(kept.len());
     let element = match_of(family, root)
         .attr("total", walk.reached.len())
@@ -1398,6 +1504,7 @@ fn callee_match(
             .into_iter()
             .chain(kept)
             .chain(cut)
+            .chain(stopped)
             .chain(unbound)
             .chain(passed_over),
     )
