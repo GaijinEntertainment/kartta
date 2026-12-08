@@ -21,40 +21,24 @@ enum Fit {
 
 impl Cascade<'_> {
     // constraint: an exact match of every argument outranks a conversion of any, and a non-template outranks a
-    // template's specialization that matches as well (C++ draft `source/overloading.tex`:1876, :1923 and :3022,
-    // `n5054` at `45b03900`), so of the free functions a bare call sees by its name, one that takes each argument's
-    // builtin type as it is answers the call where no other does; a member of the caller's class or of a base hides
-    // them all, and a type the graph cannot tell from a builtin, a type of the name in scope, or a second exact match
-    // leaves the call ambiguous
-    /// The function that an ambiguous bare call's arguments, each of a builtin arithmetic type, match exactly among
-    /// the free functions of its name in the files its file reaches and the namespaces it looks its name up in.
+    // template's specialization that matches as well (C++ draft `source/overloading.tex`:1876, :1923 and :3022, at
+    // `d4d6f381`), so of the free functions a bare call finds by its name, one that takes each argument's builtin type
+    // as it is answers the call where no other does; a member of the caller's class or of a base hides them all, an
+    // unqualified search stops at the nearest namespace that declares the name (`source/basic.tex`:2027), and a type
+    // the graph cannot tell from a builtin, a namesake that is no function, or a second exact match leaves the call
+    // ambiguous
+    /// The function that an ambiguous bare call's arguments, each of a builtin arithmetic type, match exactly among the
+    /// free functions of its name in the files its file reaches and the nearest namespace the call finds its name in.
     pub(crate) fn exact_scalar_overload(&self, call: &Call) -> Option<SymbolAt> {
         if self.conventions.scalar_overloads != ScalarOverloads::Exact || call.receiver.is_some() {
             return None;
         }
         let scalar_call = ScalarCall::parse(self.graph.strings.resolve(call.argument_types?))?;
-        let caller_file = self.graph.file(call.file);
-        let caller_owner =
-            (caller_file.symbols.get(call.caller as usize)).and_then(|caller| caller.owner);
+        let found = self.found_free_functions(call, &scalar_call)?;
+        let nearest = found.iter().map(|&(_, depth)| depth).max()?;
         let mut exact: [Vec<(SymbolAt, Str, Str)>; 2] = [Vec::new(), Vec::new()];
-        for &at in self.named(call.callee) {
-            if at.file != call.file && !self.reaches(call.file, at.file) {
-                continue;
-            }
+        for (at, _) in found.into_iter().filter(|&(_, depth)| depth == nearest) {
             let symbol = self.graph.sym(at);
-            if symbol.owner.is_some_and(|owner| {
-                caller_owner.is_some_and(|own| self.owner_derives_from(own, owner))
-            }) {
-                return None;
-            }
-            if symbol.owner.is_some() {
-                continue;
-            }
-            let qualified = self.graph.strings.resolve(symbol.qualified_name);
-            let namespace = qualified.rsplit_once("::").map_or("", |(scope, _)| scope);
-            if !scalar_call.sees(namespace) {
-                continue;
-            }
             if symbol.kind != SymbolKind::Function {
                 return None;
             }
@@ -72,6 +56,40 @@ impl Cascade<'_> {
             .into_iter()
             .find(|found| !found.is_empty())
             .and_then(|found| self.one_function(&found))
+    }
+
+    /// The definitions of a bare call's name that no class owns, in the files its file reaches, each with the depth of
+    /// the namespace an unqualified search from the call finds it in; `None` where a member of the caller's class or
+    /// of a base has the name.
+    fn found_free_functions(
+        &self,
+        call: &Call,
+        scalar_call: &ScalarCall<'_>,
+    ) -> Option<Vec<(SymbolAt, usize)>> {
+        let caller_file = self.graph.file(call.file);
+        let caller_owner =
+            (caller_file.symbols.get(call.caller as usize)).and_then(|caller| caller.owner);
+        let mut found = Vec::new();
+        for &at in self.named(call.callee) {
+            if at.file != call.file && !self.reaches(call.file, at.file) {
+                continue;
+            }
+            let symbol = self.graph.sym(at);
+            if symbol.owner.is_some_and(|owner| {
+                caller_owner.is_some_and(|own| self.owner_derives_from(own, owner))
+            }) {
+                return None;
+            }
+            if symbol.owner.is_some() {
+                continue;
+            }
+            let qualified = self.graph.strings.resolve(symbol.qualified_name);
+            let namespace = qualified.rsplit_once("::").map_or("", |(scope, _)| scope);
+            if let Some(depth) = scalar_call.found_at(namespace) {
+                found.push((at, depth));
+            }
+        }
+        Some(found)
     }
 
     // constraint: the graph holds no system header, so an include of one may reach a project's stand-in of the same
