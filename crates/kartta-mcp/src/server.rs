@@ -763,12 +763,20 @@ impl Server {
         self.answer(&p.root, move |indexed| {
             let limit = p.limit.map_or(SYMBOLS, NonZeroUsize::get);
             let searched = selected(indexed, p.languages.as_deref());
-            let searches: Vec<(&str, Search<'_>)> = searched
+            // constraint: fill-up hits answer only a query no graph holds a keyword match for, so each graph reads
+            // every name for them only then, and no fill-up hit takes a keyword match's place under the limit
+            let mut searches: Vec<(&str, Search<'_>)> = searched
                 .iter()
-                .map(|&(family, graph)| (family, graph.search(&p.query, limit)))
+                .map(|&(family, graph)| (family, graph.search_words(&p.query, limit)))
                 .collect();
             let keyword: usize = searches.iter().map(|(_, search)| search.total).sum();
             let fuzzy = keyword == 0;
+            if fuzzy {
+                searches = searched
+                    .iter()
+                    .map(|&(family, graph)| (family, graph.search(&p.query, limit)))
+                    .collect();
+            }
             let matched = if fuzzy {
                 searches
                     .iter()
@@ -808,7 +816,6 @@ impl Server {
             let mut hits: Vec<(&str, Hit<'_>)> = searches
                 .into_iter()
                 .flat_map(|(family, search)| search.hits.into_iter().map(move |hit| (family, hit)))
-                .filter(|(_, hit)| hit.fuzzy == fuzzy)
                 .collect();
             let listed = hits.len();
             hits.retain(|&(family, hit)| !suggested.contains(&(family, hit.definition)));
