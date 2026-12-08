@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::extraction::{
-    Access, CallRef, Callable, CallableRole, FoldedDeclaration, ImplementsAssertion, LocalCall,
-    RawDirective, RawExtraction, RawReExport, Receiver, UseRef,
+    Access, BlanketImpl, CallRef, Callable, CallableRole, FoldedDeclaration, ImplementsAssertion,
+    LocalCall, RawDirective, RawExtraction, RawReExport, Receiver, UseRef,
 };
 use crate::symbol::{Symbol, SymbolFlags, SymbolId, SymbolKind};
 
@@ -61,6 +61,10 @@ impl RawExtraction {
             writer.text(&assertion.type_name);
             writer.text(&assertion.interface);
         });
+        writer.seq(&self.blanket_impls, |writer, blanket| {
+            writer.text(&blanket.interface);
+            writer.uint(blanket.line);
+        });
         writer.seq(&self.directives, Writer::directive);
         writer.seq(&self.entry_candidates, |writer, &id| writer.id(id));
         writer.typed(
@@ -108,6 +112,8 @@ impl RawExtraction {
             package: reader.optional()?,
             assertions: reader
                 .seq(|reader| Ok(ImplementsAssertion::new(reader.text()?, reader.text()?)))?,
+            blanket_impls: reader
+                .seq(|reader| Ok(BlanketImpl::new(reader.text()?, reader.uint()?)))?,
             directives: reader.seq(Reader::directive)?,
             entry_candidates: reader.seq(Reader::id)?,
         };
@@ -578,6 +584,7 @@ mod tests {
                 type_file: None,
                 interface_file: None,
             }],
+            blanket_impls: vec![BlanketImpl::new("crate::a::Tr".to_owned(), 7)],
             directives: vec![RawDirective {
                 form: 2,
                 spec: "example.com/app/lib".to_owned(),
