@@ -24,6 +24,8 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   fixture is not, because it can copy a private name. `leak.allow_files`, `allow_paths` and `allow_names` let plain
   nouns through, and `LEAK_ALLOW` holds words to let through for one run.
 - It reads code outside backticks as prose and cannot see a private fact in plain words: read what it passes.
+- `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
+  configuration of its own, and checks its exit status and output.
 
 ## Landing
 
