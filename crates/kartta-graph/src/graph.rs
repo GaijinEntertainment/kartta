@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::{Ordering, Reverse};
 use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
@@ -18,7 +19,7 @@ use crate::stored::{
     TypeTexts, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
 };
 use crate::strings::{Str, Strings};
-use crate::twins::without_own_arguments;
+use crate::twins::{without_arguments, without_own_arguments};
 
 pub(crate) const QUALIFIER_SEPARATORS: [char; 5] = ['.', ':', '\\', '#', '/'];
 
@@ -920,13 +921,23 @@ impl Graph {
         }
     }
 
-    /// What `callee` names without the template arguments its last name takes, where it takes some.
+    /// What `callee` names without the template arguments its names take, where one takes some.
     pub(crate) fn unargued_callee(&self, callee: Str) -> Option<Str> {
         let written = self.strings.resolve(callee);
-        let name = self.unargued_name(written);
+        let name = self.qualified_spelling(written);
         (name.len() < written.len())
-            .then(|| self.strings.get(name))
+            .then(|| self.strings.get(&name))
             .flatten()
+    }
+
+    /// `written` without the template arguments its names take, where the language joins scopes with a separator, as
+    /// the qualified name of a definition leaves them out; `written` itself elsewhere.
+    fn qualified_spelling<'a>(&self, written: &'a str) -> Cow<'a, str> {
+        if self.conventions.scope_separator.is_some() {
+            without_arguments(written)
+        } else {
+            Cow::Borrowed(written)
+        }
     }
 
     /// The owner a receiver on a class spells before the language's class member separator, empty where it names
@@ -993,9 +1004,9 @@ impl Graph {
             .map(|call| {
                 let rooted = self.written_from_root(&call.callee);
                 let callee = rooted.unwrap_or(&call.callee);
-                let name = self.unargued_name(callee);
+                let name = self.qualified_spelling(callee);
                 if name.len() < callee.len() {
-                    self.strings.intern(name);
+                    self.strings.intern(&name);
                 }
                 let receiver = call.receiver.as_deref();
                 let class = receiver.and_then(|receiver| self.class_named(receiver));

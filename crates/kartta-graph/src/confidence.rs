@@ -80,6 +80,10 @@ pub const PACKAGE: u8 = 75;
 /// ambiguous binds here the one free function of its name, of the files its file reaches and the namespaces it looks
 /// the name up in, that its arguments, each of a builtin arithmetic type, match exactly, a non-template ahead of a
 /// template: `lo(x, 1.f)` with a `float x` binds `float lo(float, float)` beside `int lo(int, int)`.
+///
+/// A C++ callee written through a scope with template arguments, `Box<int>::make(1)`, binds here at most the member of
+/// the class those arguments pick where that class holds another member of the name, an overload the call may run
+/// instead.
 pub const INCLUDE: u8 = 70;
 /// A re-export chain from an included file binds the definition it renames.
 pub const RE_EXPORT: u8 = 65;

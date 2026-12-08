@@ -15,6 +15,7 @@
 
 use std::borrow::Cow;
 
+use crate::resolution::Miss;
 use crate::resolve::{Cascade, derives};
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
@@ -431,6 +432,48 @@ impl<'g> Cascade<'g> {
         }
     }
 
+    // constraint: a qualified name is looked up in the class its scope names, C++ draft `source/basic.tex:2461`
+    // [basic.lookup.qual.general], and a scope written with template arguments names the specialization they pick, else
+    // the primary template, `source/templates.tex:3944` [temp.spec.partial.match]; where the arguments pick no class
+    // the graph holds, as a pattern, an alias or a dependent argument leaves them, the class the call reaches is
+    // unknown
+    /// Of `members`, the one of the class that the scope `written` names, picked by its template arguments as a
+    /// receiver's pick it, and whether that class holds another of `members`, an overload the call may mean instead.
+    /// Where they pick none: [`Miss::Undefined`] where the scope names a class of another scope than the members', or
+    /// where each class it may mean is an explicit specialization of other arguments, else [`Miss::Ambiguous`].
+    pub(crate) fn member_of_the_specialization(
+        &self,
+        site: SymbolAt,
+        written: &str,
+        members: &[SymbolAt],
+    ) -> Result<(SymbolAt, bool), Miss> {
+        let classes: Vec<(SymbolAt, SymbolAt)> = members
+            .iter()
+            .filter_map(|&at| Some((at, self.class_holding(at)?)))
+            .collect();
+        let class = unargued(written);
+        let named = self.named_by(site, class, &classes);
+        let separator = self.conventions.scope_separator.unwrap_or("::");
+        if named.is_empty() && class.contains(separator) {
+            return Err(Miss::Undefined);
+        }
+        let held = in_site_file(site, if named.is_empty() { classes } else { named });
+        if let Some(twin) = self.specialization((written, Spelled::Receiver), &held) {
+            let member = twin.member();
+            let picked = self.class_holding(member);
+            let overloaded = held.iter().any(|&(other, of)| {
+                Some(of) == picked && self.canonical(other) != self.canonical(member)
+            });
+            return Ok((member, overloaded));
+        }
+        let classes: Vec<SymbolAt> = held.iter().map(|&(_, class)| class).collect();
+        Err(if self.names_no_class_held(written, &classes) {
+            Miss::Undefined
+        } else {
+            Miss::Ambiguous
+        })
+    }
+
     // constraint: an explicit specialization serves only the arguments its head names, where a partial specialization's
     // pattern may take arguments it does not spell, C++ draft `source/templates.tex:7275` [temp.expl.spec]
     /// Whether the template arguments `written` spells name none of `classes`, of one qualified name, each of them an
@@ -578,6 +621,45 @@ pub(crate) fn without_own_arguments(written: &str) -> &str {
         Some(open) if !operator => &written[..start + open],
         _ => written,
     }
+}
+
+/// A callee's spelling as the qualified name of what it calls: without the template arguments of its last name, as
+/// [`without_own_arguments`] reads them, nor those of each scope before it, `ns::Box::create` of
+/// `ns::Box<int>::create<char>`. The scopes from an operator's name on stay as written.
+pub(crate) fn without_arguments(written: &str) -> Cow<'_, str> {
+    let own = without_own_arguments(written);
+    if !own.contains('<') {
+        return Cow::Borrowed(own);
+    }
+    let spans = segments(own);
+    let scopes = spans.split_last().map_or(&[][..], |(_, scopes)| scopes);
+    let scopes = scopes
+        .iter()
+        .take_while(|&&(start, end)| !own[start..end].starts_with("operator"));
+    if !scopes
+        .clone()
+        .any(|&(start, end)| own[start..end].contains('<'))
+    {
+        return Cow::Borrowed(own);
+    }
+    let mut name = String::with_capacity(own.len());
+    let mut rest = 0;
+    for &(start, end) in scopes {
+        let scope = &own[start..end];
+        name.push_str(scope.find('<').map_or(scope, |open| &scope[..open]));
+        name.push_str("::");
+        rest = end + 2;
+    }
+    name.push_str(&own[rest..]);
+    Cow::Owned(name)
+}
+
+/// The scopes a callee's spelling writes before its last name, with the template arguments each takes: `ns::Box<int>`
+/// of `ns::Box<int>::create<char>`; `None` for a spelling of one name.
+pub(crate) fn written_scope(written: &str) -> Option<&str> {
+    let own = without_own_arguments(written);
+    let &(start, _) = segments(own).last()?;
+    own.get(..start.checked_sub(2)?)
 }
 
 /// The template arguments a receiver's spelling writes at each of its scopes, its class's first and the outermost
@@ -771,6 +853,44 @@ mod tests {
                 "plain"
             ]
         );
+    }
+
+    #[test]
+    fn a_callee_is_looked_up_without_the_arguments_of_any_of_its_names() {
+        let names: Vec<Cow<'_, str>> = [
+            "ns::Outer<int>::make",
+            "Outer<ns::X<int>>::Inner::make<char>",
+            "a::B<C>::operator<",
+            "Box<int>::operator std::vector<T>",
+            "ns::get<std::string>",
+            "plain",
+        ]
+        .into_iter()
+        .map(without_arguments)
+        .collect();
+
+        assert_eq!(
+            names,
+            [
+                "ns::Outer::make",
+                "Outer::Inner::make",
+                "a::B::operator<",
+                "Box::operator std::vector<T>",
+                "ns::get",
+                "plain"
+            ]
+        );
+        std::assert_matches!(without_arguments("ns::get<int>"), Cow::Borrowed(_));
+    }
+
+    #[test]
+    fn a_callee_s_written_scope_keeps_its_arguments_and_leaves_the_last_name_s() {
+        assert_eq!(
+            written_scope("ns::Outer<int>::make<char>"),
+            Some("ns::Outer<int>")
+        );
+        assert_eq!(written_scope("Outer<a::B>::make"), Some("Outer<a::B>"));
+        assert_eq!(written_scope("make<int>"), None);
     }
 
     #[test]

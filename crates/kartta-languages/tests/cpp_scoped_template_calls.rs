@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Limits};
+use kartta::{BuildOptions, Engine, Limits, Miss};
 use tempfile::TempDir;
 
 const SCOPED: &str = "namespace ns
@@ -37,6 +37,46 @@ template <> struct less<char> { bool operator()(char a, char b) const { return a
 }
 void compare() { lib::less<int>(); }
 void compare_chars() { lib::less<char>(); }
+namespace ns
+{
+template <class T> struct Outer { static void make() {} struct Inner { static void make() {} }; };
+template <> struct Outer<char> { static void make() {} };
+struct Plain { static void make() {} };
+void inside() { Outer<int>::make(); }
+void inside_specialized() { Outer<char>::make(); }
+}
+namespace other
+{
+template <class T> struct Outer { static void make() {} };
+}
+void through_a_template() { ns::Outer<int>::make(); }
+void through_a_specialization() { ns::Outer<char>::make(); }
+void through_another_namespace() { other::Outer<int>::make(); }
+void through_a_class() { ns::Plain::make(); }
+void through_a_nested_class() { ns::Outer<ns::Plain>::Inner::make(); }
+namespace sel
+{
+template <class T> struct Box;
+template <> struct Box<char> { static void make() {} };
+template <class T> struct Box<T *> { static void make() {} };
+template <class T> struct Only;
+template <> struct Only<char> { static void make() {} };
+template <class T> struct Two { static void make() {} static void make(int) {} };
+}
+namespace eastl
+{
+template <class T> struct numeric_limits { static T max() { return T(); } };
+}
+void picks_none() { sel::Box<int>::make(); }
+void names_no_class_held() { sel::Only<int>::make(); }
+void names_another_scope() { std::numeric_limits<long>::max(); }
+void overloaded() { sel::Two<int>::make(1); }
+namespace tpl
+{
+template <class R> struct Invoke { template <class... A> static void call(A...) {} };
+template <> struct Invoke<void> { template <class... A> static void call(A...) {} };
+}
+void member_template() { tpl::Invoke<void>::call<int>(1); }
 ";
 
 fn build() -> (TempDir, Engine) {
@@ -88,4 +128,101 @@ fn a_scoped_construction_of_a_class_the_graph_does_not_hold_binds_no_specializat
 
     assert_eq!(callees(&engine, "compare"), Vec::<String>::new());
     assert_eq!(callees(&engine, "compare_chars"), ["lib::less:23"]);
+}
+
+#[test]
+fn a_call_through_a_scope_with_template_arguments_binds_the_member_of_the_class_they_pick() {
+    let (_tree, engine) = build();
+
+    for (caller, expected) in [
+        ("through_a_template", "Outer::make:29"),
+        ("through_a_specialization", "Outer::make:30"),
+        ("through_another_namespace", "Outer::make:37"),
+        ("ns::inside", "Outer::make:29"),
+        ("ns::inside_specialized", "Outer::make:30"),
+        ("through_a_nested_class", "Inner::make:29"),
+        ("through_a_class", "Plain::make:31"),
+        ("member_template", "Invoke::call:64"),
+    ] {
+        assert_eq!(callees(&engine, caller), [expected], "{caller}");
+    }
+}
+
+fn bound(engine: &Engine, name: &str) -> (Vec<(String, u8)>, Vec<Miss>) {
+    let (_, graph) = engine
+        .graph_of("a.cpp")
+        .expect("a language claims the file");
+    let walk = graph
+        .callees(name, Limits::new(1).with_unbound(1))
+        .expect("the name is defined");
+    let reached = (walk.reached.iter())
+        .map(|reached| {
+            let symbol = &reached.symbol;
+            (
+                format!("{}:{}", symbol.qualified_name, symbol.line),
+                reached.confidence,
+            )
+        })
+        .collect();
+    (reached, walk.unbound.iter().map(|call| call.miss).collect())
+}
+
+#[test]
+fn a_call_through_a_scope_whose_arguments_pick_no_class_binds_nothing() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        bound(&engine, "picks_none"),
+        (Vec::new(), vec![Miss::Ambiguous]),
+        "a partial specialization's pattern may take the arguments"
+    );
+    assert_eq!(
+        bound(&engine, "names_no_class_held"),
+        (Vec::new(), vec![Miss::Undefined]),
+        "every class of the name is an explicit specialization of other arguments"
+    );
+    assert_eq!(
+        bound(&engine, "names_another_scope"),
+        (Vec::new(), vec![Miss::Undefined]),
+        "the scope names a class of no scope the graph holds"
+    );
+}
+
+#[test]
+fn a_member_a_scope_s_arguments_pick_among_overloads_binds_at_the_include_tier() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        bound(&engine, "overloaded"),
+        (vec![("Two::make:51".to_owned(), 70)], Vec::new())
+    );
+}
+
+#[test]
+fn a_member_declared_in_its_class_and_defined_in_another_file_is_no_overload() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    for (name, text) in [
+        (
+            "out.h",
+            "namespace sel\n{\ntemplate <class T> struct Out { static void make(); };\n}\n#include \"out.inl\"\n",
+        ),
+        (
+            "out.inl",
+            "namespace sel\n{\ntemplate <class T> void Out<T>::make() {}\n}\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"out.h\"\nvoid defined_outside() { sel::Out<int>::make(); }\n",
+        ),
+    ] {
+        fs::write(tree.path().join(name), text).expect("the file is written");
+    }
+    let languages = kartta_languages::select(&["cpp"]).expect("every name is known");
+    let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
+        .expect("the tree builds");
+
+    assert_eq!(
+        bound(&outcome.engine, "defined_outside"),
+        (vec![("Out::make:3".to_owned(), 88)], Vec::new())
+    );
 }
