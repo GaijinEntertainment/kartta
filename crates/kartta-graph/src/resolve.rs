@@ -20,7 +20,7 @@ use crate::resolution::Miss;
 use crate::scope::{Ancestors, OwnerMember, Reach, Scoped, Shape, is_value};
 use crate::stored::{Entry, Site, StoredSymbol, SymbolAt, UseReceiver};
 use crate::strings::Str;
-use crate::twins::Twin;
+use crate::twins::{Twin, written_scope};
 use crate::typed::{Typed, Value};
 
 pub(crate) const THROUGH_INCLUDES_MAX_DEFINITIONS: usize = 32;
@@ -1446,8 +1446,7 @@ impl<'g> Cascade<'g> {
         }
 
         if let Some(at) = self.written_inside_an_enclosing_scope(call) {
-            return (self.written_specialization(call, at))
-                .map(|at| (at, confidence::QUALIFIED_TAIL));
+            return self.written_specialization(call, (at, confidence::QUALIFIED_TAIL));
         }
         if self
             .graph
@@ -1458,9 +1457,10 @@ impl<'g> Cascade<'g> {
         {
             let symbol = self.graph.sym(at);
             if self.is_candidate(call, at) && symbol.qualified_name != symbol.name {
-                let bound = self.written_specialization(call, at)?;
+                let (bound, confidence) =
+                    self.written_specialization(call, (at, confidence::QUALIFIED))?;
                 return (self.declared_in_reach(call, bound))
-                    .then_some((bound, confidence::QUALIFIED))
+                    .then_some((bound, confidence))
                     .ok_or(Miss::Undefined);
             }
         }
@@ -1468,8 +1468,11 @@ impl<'g> Cascade<'g> {
             && let Some(at) = self.qualified(tail)
             && self.is_candidate(call, at)
         {
-            let at = self.member_of_the_written_class(call, (scope, tail), at);
-            return Ok((at, confidence::QUALIFIED_TAIL));
+            return self.member_of_the_written_class(
+                call,
+                (scope, tail),
+                (at, confidence::QUALIFIED_TAIL),
+            );
         }
         if let Some(at) = self.nested_in_written_owner(call) {
             return Ok((at, confidence::QUALIFIED_TAIL));
@@ -2814,48 +2817,83 @@ impl<'g> Cascade<'g> {
     // share it, and the scope written before the member names the class C++ looks up from the scopes around the call
     // outward; the first in path order stands where that scope names none of them, and where the graph locates no
     // class of the first, as for an out-of-line definition no declaration links to, whose class may be the one named
-    /// Of the members `tail` qualifies, the one of the class `scope` names, else `first`.
+    // constraint: the C++ extraction records no parameter count for a definition, so of overloads in one class the
+    // graph binds the first, which a call of another count does not run
+    /// Of the members `tail` qualifies, the one of the class `scope` names, else `first`, at `tier`; where the
+    /// callee's scopes are written with template arguments, the one of the class they pick, at the include tier at most
+    /// where that class holds another member of the name, else a miss.
     fn member_of_the_written_class(
         &self,
         call: &Call,
         (scope, tail): (&str, Str),
-        first: SymbolAt,
-    ) -> SymbolAt {
+        (first, tier): Bound,
+    ) -> Result<Bound, Miss> {
         let caller = call.caller_at();
-        let mut found = self
-            .qualified_as(tail)
-            .filter(|&at| self.is_candidate(call, at));
-        let (Some(one), Some(two)) = (found.next(), found.next()) else {
-            return first;
-        };
-        if self.class_of(first).is_none() {
-            return first;
-        }
-        let mut tier: Vec<SymbolAt> = [one, two].into_iter().chain(found).collect();
-        tier.sort_by_key(|&at| self.graph.order_of(at));
-        let written = match self.conventions.scope_separator {
+        let argued = (call.written_callee)
+            .and_then(|written| written_scope(self.graph.strings.resolve(written)))
+            .filter(|scope| scope.contains('<'));
+        let rooted = |scope| match self.conventions.scope_separator {
             Some(separator) if call.written_from_root => Cow::Owned(format!("{separator}{scope}")),
             _ => Cow::Borrowed(scope),
         };
-        self.twin(caller, &written, &tier)
-            .map_or(first, Twin::member)
+        let mut found = self
+            .qualified_as(tail)
+            .filter(|&at| self.is_candidate(call, at));
+        if let Some(argued) = argued {
+            let mut members: Vec<SymbolAt> = found.collect();
+            members.sort_by_key(|&at| self.graph.order_of(at));
+            let (member, overloaded) =
+                self.member_of_the_specialization(caller, &rooted(argued), &members)?;
+            return Ok((
+                member,
+                if overloaded {
+                    tier.min(confidence::INCLUDE)
+                } else {
+                    tier
+                },
+            ));
+        }
+        let (Some(one), Some(two)) = (found.next(), found.next()) else {
+            return Ok((first, tier));
+        };
+        if self.class_of(first).is_none() {
+            return Ok((first, tier));
+        }
+        let mut members: Vec<SymbolAt> = [one, two].into_iter().chain(found).collect();
+        members.sort_by_key(|&at| self.graph.order_of(at));
+        Ok((
+            self.twin(caller, &rooted(scope), &members)
+                .map_or(first, Twin::member),
+            tier,
+        ))
     }
 
     // constraint: a class template and its specializations share one qualified name, and a construction written with
     // template arguments constructs the specialization those arguments pick, else the primary template, C++ draft
     // `source/expressions.tex:4222` [expr.type.conv] and `source/templates.tex:3944` [temp.spec.partial.match]
+    // constraint: a qualified name's lookup context is the class its preceding scope nominates, C++ draft
+    // `source/basic.tex:2461` [basic.lookup.qual.general], so a scope written with template arguments names the
+    // specialization they pick
     /// The class of a template and its specializations that the template arguments of `call`'s callee pick, as a
     /// receiver's pick among them, where `at` is one of those classes and the arguments pick one; else `at`, unless it
     /// is an explicit specialization of other arguments. Then [`Miss::Undefined`] where every class of the name is
     /// one, so the class the call constructs is one the graph does not hold, and [`Miss::Ambiguous`] where a primary
-    /// template or a partial specialization of the name may take the arguments.
-    fn written_specialization(&self, call: &Call, at: SymbolAt) -> Result<SymbolAt, Miss> {
+    /// template or a partial specialization of the name may take the arguments. Where `at` is a member and the
+    /// callee's scopes take arguments, the member of the class those scopes name.
+    fn written_specialization(&self, call: &Call, (at, confidence): Bound) -> Result<Bound, Miss> {
         let Some(written) = call.written_callee else {
-            return Ok(at);
+            return Ok((at, confidence));
         };
         let class = self.graph.sym(at);
         if !derives(class.kind) {
-            return Ok(at);
+            return match written_scope(self.graph.strings.resolve(written)) {
+                Some(scope) if scope.contains('<') => self.member_of_the_written_class(
+                    call,
+                    (scope, class.qualified_name),
+                    (at, confidence),
+                ),
+                _ => Ok((at, confidence)),
+            };
         }
         let tier: Vec<SymbolAt> = (self.qualified_as(class.qualified_name))
             .filter(|&other| derives(self.graph.sym(other).kind) && self.is_candidate(call, other))
@@ -2864,10 +2902,10 @@ impl<'g> Cascade<'g> {
         if tier.len() > 1
             && let Some(picked) = self.picked_by_arguments(written, &tier)
         {
-            return Ok(picked);
+            return Ok((picked, confidence));
         }
         if !self.names_no_class_held(written, &[at]) {
-            return Ok(at);
+            return Ok((at, confidence));
         }
         Err(if self.names_no_class_held(written, &tier) {
             Miss::Undefined
