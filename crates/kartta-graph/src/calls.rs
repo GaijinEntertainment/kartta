@@ -116,6 +116,9 @@ pub struct Walk<'g> {
     pub truncated: bool,
     /// The symbols the cap turned away at the symbol where it stopped the walk.
     pub turned_away: usize,
+    /// How many calls from the root the walk reached every symbol within its limits: the limits' depth, or where the
+    /// cap stopped the walk, the depth of the symbol whose calls it was taking, whose own were all reached.
+    pub whole_depth: u32,
     /// The symbols reached whose own calls the walk did not follow: those at the depth bound, the root itself at a
     /// depth of 0, and those the cap left.
     pub unexpanded: usize,
@@ -416,6 +419,7 @@ impl Edge {
 pub(crate) struct LeftOut {
     pub(crate) truncated: bool,
     pub(crate) turned_away: usize,
+    pub(crate) whole_depth: u32,
     pub(crate) unexpanded: usize,
     pub(crate) below_confidence: usize,
     pub(crate) self_call: Option<Edge>,
@@ -1689,6 +1693,7 @@ impl<'g> Calls<'g> {
             reached,
             truncated: left_out.truncated,
             turned_away: left_out.turned_away,
+            whole_depth: left_out.whole_depth,
             unexpanded: left_out.unexpanded,
             below_confidence: left_out.below_confidence + usize::from(dropped),
             unresolved: self.unresolved,
@@ -1717,6 +1722,7 @@ impl<'g> Calls<'g> {
             let edges = edges_of(self, self.cascade.canonical(current));
             state.take(&edges, depth + 1, &mut visit);
             if state.left_out.truncated {
+                state.left_out.whole_depth = depth;
                 state.left_out.unexpanded += state.queue.len();
                 break;
             }
@@ -1806,7 +1812,10 @@ impl WalkState {
         Self {
             root,
             limits,
-            left_out: LeftOut::default(),
+            left_out: LeftOut {
+                whole_depth: limits.depth,
+                ..LeftOut::default()
+            },
             visited,
             queue: VecDeque::from([root]),
         }
