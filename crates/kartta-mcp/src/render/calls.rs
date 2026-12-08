@@ -1287,12 +1287,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
     let passed_over = candidates(&walk.candidates, "callers", walk.passed_over, family);
     let itself = walk.self_call.map(self_call);
     if walk.reached.is_empty() && walk.file_scope.is_empty() {
-        let text = no_callers(
-            root.kind,
-            walk.ambiguous,
-            walk.below_confidence,
-            itself.is_some(),
-        );
+        let text = no_callers(family, walk);
         return noted(
             element,
             &text,
@@ -1589,9 +1584,17 @@ fn self_call(call: SelfCall) -> String {
         .close()
 }
 
-/// Why a symbol may have no callers: the `below_confidence` callers the confidence floor dropped, else the `ambiguous`
-/// calls of its name that may call it, else what it is; a symbol that calls `itself` has no caller but itself.
-fn no_callers(of: SymbolKind, ambiguous: usize, below_confidence: usize, itself: bool) -> String {
+/// Why the root of a walk may have no callers: the callers the confidence floor dropped, else, for a function its
+/// extraction lists as a local, that the graph of `family` records none of its uses as a value, else the ambiguous
+/// calls of its name that may call it, else what it is; a root that calls itself has no caller but itself.
+fn no_callers(family: &str, walk: &Walk<'_>) -> String {
+    let Walk {
+        ambiguous,
+        below_confidence,
+        ..
+    } = *walk;
+    let of = walk.root.kind;
+    let itself = walk.self_call.is_some();
     let none = if itself {
         "no callers but itself"
     } else {
@@ -1603,6 +1606,14 @@ fn no_callers(of: SymbolKind, ambiguous: usize, below_confidence: usize, itself:
             below_confidence,
             ("caller binds", "callers bind"),
             "min_confidence \"any\" lists",
+        );
+    }
+    // constraint: a TS/JS object literal's function is a local wherever the literal stands, module level included, so
+    // the answer names no place for it
+    if walk.local_value && of == SymbolKind::Function {
+        return format!(
+            "{none} - the {family} graph records no use as a value of this function, so this does not show that \
+             nothing uses it; grep finds where code names it"
         );
     }
     let label = of.label();

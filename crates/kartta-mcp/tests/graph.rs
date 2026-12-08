@@ -3125,6 +3125,112 @@ fn find_references_says_that_no_use_of_a_function_s_local_function_as_a_value_is
     );
 }
 
+/// The answers to `calls` over a function local to a body in each language that lists one, a local function a
+/// sibling calls, a module's function, a body's class and a function of a module-level object literal.
+fn answers_over_body_local_functions(calls: &[(&str, Value)]) -> Vec<String> {
+    answers_over(
+        &[
+            (
+                "l.js",
+                "export function outer(run) {\n  function helper() { return 1; }\n  return run(helper);\n}\n\n\
+                 export function caller() {\n  function used() { return 2; }\n  return used();\n}\n\n\
+                 export function lonely() { return 3; }\n\n\
+                 export const route = make({\n  loader: async () => 1,\n});\n",
+            ),
+            (
+                "m.py",
+                "def outer(run):\n    class Box:\n        pass\n\n    def helper():\n        return 1\n    \
+                 return run(helper)\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub fn outer(run: fn(fn(u32) -> u32) -> u32) -> u32 {\n    fn helper(n: u32) -> u32 {\n        \
+                 if n == 0 { 0 } else { helper(n - 1) }\n    }\n    run(helper)\n}\n",
+            ),
+            (
+                "spec/s_spec.rb",
+                "RSpec.describe \"x\" do\n  let(:helper) { 1 }\nend\n",
+            ),
+        ],
+        calls,
+    )
+}
+
+#[test]
+fn find_callers_says_that_no_use_of_a_body_s_local_function_as_a_value_is_recorded() {
+    let answers = answers_over_body_local_functions(&[
+        ("find_callers", json!({"name": "helper"})),
+        ("find_callers", json!({"name": "used"})),
+        ("find_callers", json!({"name": "lonely"})),
+        ("find_callers", json!({"name": "Box"})),
+        ("find_callers", json!({"name": "loader"})),
+    ]);
+
+    let note = |none: &str, family: &str| {
+        format!(
+            "{none} - the {family} graph records no use as a value of this function, so this does not show that \
+             nothing uses it; grep finds where code names it"
+        )
+    };
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="helper" total="4">"#,
+                &format!(
+                    r#"<match lang="jsts" of="helper" loc="l.js:2" total="0">{}</match>"#,
+                    note("no callers", "jsts")
+                ),
+                r#"<match lang="rust" of="helper" loc="src/lib.rs:2-4" total="0">"#,
+                &note("no callers but itself", "rust"),
+                r#"<self_call at="3"/>"#,
+                "</match>",
+                &format!(
+                    r#"<match lang="python" of="helper" qn="m.helper" loc="m.py:5-6" total="0">{}</match>"#,
+                    note("no callers", "python")
+                ),
+                &format!(
+                    r#"<match lang="ruby" of="helper" loc="spec/s_spec.rb:2" total="0">{}</match>"#,
+                    note("no callers", "ruby")
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="used" total="1">"#,
+                r#"<match lang="jsts" of="used" loc="l.js:7" total="1" consumers="1">"#,
+                r#"<ref name="caller" loc="l.js:6-9" role="consumer" hops="1" at="8"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="lonely" total="1">"#,
+                concat!(
+                    r#"<match lang="jsts" of="lonely" loc="l.js:11" total="0">"#,
+                    "no callers - entry point, dead code, or dynamic dispatch</match>",
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="Box" total="1">"#,
+                concat!(
+                    r#"<match lang="python" of="Box" qn="m.Box" loc="m.py:2-3" total="0">"#,
+                    "no callers - the graph holds no call that names this class; find_references lists its recorded \
+                     uses</match>",
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="loader" total="1">"#,
+                &format!(
+                    r#"<match lang="jsts" of="loader" loc="l.js:14" total="0">{}</match>"#,
+                    note("no callers", "jsts")
+                ),
+                "</callers>",
+            ]),
+        ]
+    );
+}
+
 #[test]
 fn find_references_says_that_no_use_of_a_function_s_local_type_is_recorded() {
     let answers = answers_over(
