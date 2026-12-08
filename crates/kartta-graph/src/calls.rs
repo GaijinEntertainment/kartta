@@ -154,8 +154,8 @@ pub struct Walk<'g> {
     pub local_value: bool,
     /// The recorded uses of a function or a method root that read it as a value outside a call, at the confidence
     /// floor or above, one a line for each way a line reads it, as [`References::counts`] counts reads and updates:
-    /// code may call it through any of them, and none is among [`reached`](Self::reached). Counted only where the
-    /// walk reached no caller, and 0 otherwise.
+    /// code may call it through any of them, and the walk does not follow them. Counted for a walk over callers, and 0
+    /// for a walk over callees.
     pub value_reads: usize,
 }
 
@@ -473,9 +473,7 @@ impl Graph {
         let mut calls = Calls::new(self);
         let root = calls.select(selector, Calls::caller_count)?;
         let mut walk = calls.walk(root, limits, Calls::callers_of);
-        if walk.reached.is_empty() {
-            walk.value_reads = calls.value_reads(root, limits.min_confidence);
-        }
+        walk.value_reads = calls.value_reads(root, limits.min_confidence);
         if calls.cascade.is_call_target(self.sym(root)) {
             let below_confidence;
             (walk.file_scope, below_confidence) =
