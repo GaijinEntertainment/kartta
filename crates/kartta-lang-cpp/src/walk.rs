@@ -181,11 +181,12 @@ impl<'s, 't> Replayer<'s, 't> {
             }
             "alias_declaration" => {
                 if let Some(name) = node.child_by_field_name("name") {
-                    let aliased = node
-                        .child_by_field_name("type")
-                        .filter(|written| written.child_by_field_name("declarator").is_none())
-                        .and_then(|written| written.child_by_field_name("type"));
-                    self.push_type_alias(text(name, self.source), node, aliased);
+                    let written = node.child_by_field_name("type");
+                    let plain = written
+                        .is_some_and(|written| written.child_by_field_name("declarator").is_none());
+                    let aliased = written.and_then(|written| written.child_by_field_name("type"));
+                    let value_type = self.alias_value_type(aliased, plain);
+                    self.push_type_alias(text(name, self.source), node, value_type);
                 }
             }
             "type_definition" => {
@@ -196,8 +197,8 @@ impl<'s, 't> Replayer<'s, 't> {
                     .filter_map(|declarator| Some((alias_declarator_name(declarator)?, declarator)))
                     .filter(|&(name, plain)| !defines_class_tag(aliased, name, plain, self.source));
                 for (name, declarator) in names {
-                    let plain = aliased.filter(|_| name == declarator);
-                    self.push_type_alias(text(name, self.source), node, plain);
+                    let value_type = self.alias_value_type(aliased, name == declarator);
+                    self.push_type_alias(text(name, self.source), node, value_type);
                 }
             }
             "template_declaration" => {
@@ -471,15 +472,10 @@ impl<'s, 't> Replayer<'s, 't> {
         self.push_symbol(symbol);
     }
 
-    /// Records the type alias `name`, whose value type is the class `aliased` names; an alias of a pointer or a
-    /// reference records none.
-    fn push_type_alias(&mut self, name: String, node: Node<'_>, aliased: Option<Node<'_>>) {
+    /// Records the type alias `name` of `value_type`.
+    fn push_type_alias(&mut self, name: String, node: Node<'_>, value_type: Option<String>) {
         let mut symbol = exported_symbol(name, SymbolKind::TypeAlias, node);
-        symbol.value_types.extend(
-            aliased
-                .and_then(|written| self.aliased_class(written))
-                .map(str::to_owned),
-        );
+        symbol.value_types.extend(value_type);
         self.nest_in_class(&mut symbol, node);
         self.apply_linkage(&mut symbol, node);
         self.apply_flags(&mut symbol);
@@ -673,6 +669,22 @@ impl<'s, 't> Replayer<'s, 't> {
         };
         Some((type_base_name(class, self.source), receiver))
             .filter(|(callee, _)| is_simple_identifier(callee))
+    }
+
+    /// The value type of an alias of `written`, which a declarator that is the alias's name alone leaves `plain`: an
+    /// empty path for an alias of no class, a builtin, an enumeration, or through its declarator a pointer, a
+    /// reference, an array or a function, else the class `written` names.
+    fn alias_value_type(&self, written: Option<Node<'_>>, plain: bool) -> Option<String> {
+        let written = written?;
+        if !plain
+            || matches!(
+                written.kind(),
+                "primitive_type" | "sized_type_specifier" | "enum_specifier"
+            )
+        {
+            return Some(String::new());
+        }
+        self.aliased_class(written).map(str::to_owned)
     }
 
     /// The class an alias of `written` names as its value type, spelled as a receiver spells it; a builtin, an unnamed
@@ -4222,6 +4234,7 @@ template<> struct Traits<int> { int size; };
             .map(|symbol| (symbol.name.as_str(), symbol.value_types.as_slice()))
             .collect();
         let named = |spelled: &str| vec![spelled.to_owned()];
+        let none = named("");
         assert_eq!(
             types,
             [
@@ -4232,12 +4245,40 @@ template<> struct Traits<int> { int size; };
                 ("NodeList", named("List").as_slice()),
                 ("IntBox", named("ns::Box").as_slice()),
                 ("It", &[][..]),
-                ("NodePtr", &[][..]),
+                ("NodePtr", none.as_slice()),
                 ("Plain", named("Node").as_slice()),
                 ("Alias", named("::ns::Lock").as_slice()),
-                ("Ref", &[][..]),
+                ("Ref", none.as_slice()),
                 ("Anon", &[][..]),
-                ("ulong_t", &[][..]),
+                ("ulong_t", none.as_slice()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_type_alias_of_no_class_records_an_empty_value_type() {
+        let raw = extract(
+            b"typedef double Real;\nusing Count = unsigned;\ntypedef int Grid[4];\nusing Handle = Box *;\n\
+              typedef enum { Red } Shade;\ntypedef enum Kind Kinded;\ntypedef Box Crate;\n",
+        );
+
+        let types: Vec<(&str, &[String])> = raw
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::TypeAlias)
+            .map(|symbol| (symbol.name.as_str(), symbol.value_types.as_slice()))
+            .collect();
+        let none = [String::new()];
+        assert_eq!(
+            types,
+            [
+                ("Real", &none[..]),
+                ("Count", &none),
+                ("Grid", &none),
+                ("Handle", &none),
+                ("Shade", &none),
+                ("Kinded", &none),
+                ("Crate", &["Box".to_owned()]),
             ]
         );
     }

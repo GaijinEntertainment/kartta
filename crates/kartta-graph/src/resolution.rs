@@ -247,7 +247,8 @@ impl<'g> Tally<'g> {
             let site = Site::new(slot, entry);
             let call = cascade.call(site);
             match cascade.resolve_call(&call) {
-                Ok((callee, confidence)) => {
+                Ok(None) => {}
+                Ok(Some((callee, confidence))) => {
                     self.bound[usize::from(confidence)] += 1;
                     pairs.push((call.caller, cascade.canonical(callee)));
                     let twins = cascade.twins(&call, (callee, confidence)).0;

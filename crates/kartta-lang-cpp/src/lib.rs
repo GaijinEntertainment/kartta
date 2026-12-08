@@ -16,8 +16,9 @@
 //! which `->` reaches through the template's `operator->`, as `eastl::unique_ptr<Lock>` does, and `[]` through its
 //! `operator[]`, as `Tab<Lock>` does; a field of a builtin type or of a template parameter, and a type behind more than
 //! two pointers, carry none. A type alias of a class carries the class the same way, `List` for `typedef List<Node>
-//! NodeList;`; an alias of a pointer, a reference or a builtin type, of a template parameter, or of a class whose
-//! written scope holds template arguments or starts at a template parameter, `std::vector<T>::iterator` or
+//! NodeList;`; an alias of a builtin type or an enumeration, or through its declarator of a pointer, a reference, an
+//! array or a function, carries one empty path, which names no class; an alias of a template parameter, or of a class
+//! whose written scope holds template arguments or starts at a template parameter, `std::vector<T>::iterator` or
 //! `T::iterator`, carries none. A class's parents are its base
 //! classes as written, without template arguments, but for a parameter of an enclosing template, `: public Compare`,
 //! which names no type. A namespace yields no symbol of its own; it shows in the qualified names of what it holds:
@@ -269,7 +270,7 @@ use kartta_lang::tree::parse;
 use kartta_lang::{
     CallsOnValues, Conventions, DocComments, Implements, IncludeReach, InheritedMembers, Language,
     NamedMemberCalls, OwnMembers, RawExtraction, Repository, Resolver, SameMethod, ScalarOverloads,
-    TypeUses, UntypedMembers, ValueUses,
+    TypeConstructions, TypeUses, UntypedMembers, ValueUses,
 };
 
 const EXTENSIONS: [&str; 10] = [
@@ -304,6 +305,7 @@ const CONVENTIONS: Conventions = {
     conventions.scope_separator = Some("::");
     conventions.library_namespace = Some("std");
     conventions.scalar_overloads = ScalarOverloads::Exact;
+    conventions.type_constructions = TypeConstructions::ClassesOnly;
     conventions.include_reach = IncludeReach::Transitive;
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
     conventions.value_uses = ValueUses::Included;
