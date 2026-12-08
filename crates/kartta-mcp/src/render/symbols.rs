@@ -473,9 +473,10 @@ fn sized_types(
 }
 
 /// The types the answer cannot list, where a root's language lets a type implement it without naming it, and whether a
-/// Go interface is among the roots: a type that holds a method of a Go interface through an embedded field, and a type
+/// Go interface is among the roots: a type that holds a method of a Go interface through an embedded field, a type
 /// that implements a TypeScript interface or a Python protocol, a class whose bases list typing's `Protocol` itself,
-/// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, and subscripted, by its members alone.
+/// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, and subscripted, by its members alone, and a
+/// type a blanket impl of a root gives it, with where each such impl is.
 fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, String)> {
     let go = found
         .iter()
@@ -508,7 +509,18 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, 
             languages.join(" or ")
         )
     });
-    let unlisted: Vec<String> = embedded.into_iter().chain(members).collect();
+    let blankets: Vec<String> = (found.iter())
+        .flat_map(|(_, found)| &found.blanket_impls)
+        .map(|blanket| format!("{}:{}", blanket.file, blanket.line))
+        .collect();
+    let given = (!blankets.is_empty()).then(|| {
+        let impls = if blankets.len() == 1 { "impl" } else { "impls" };
+        format!(
+            "a type that a blanket impl gives it is not listed: the blanket {impls} at {}",
+            blankets.join(", ")
+        )
+    });
+    let unlisted: Vec<String> = embedded.into_iter().chain(members).chain(given).collect();
     (!unlisted.is_empty()).then(|| (go, unlisted.join("; ")))
 }
 

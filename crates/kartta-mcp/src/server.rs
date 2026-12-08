@@ -975,8 +975,9 @@ impl Server {
                        contract changes and you need everything bound to it, or to find the real targets of a \
                        dynamically dispatched call. A Go type that implements an interface by its methods alone is \
                        listed by=\"method_set\". The answer says what it cannot list: a type that holds a Go method \
-                       through an embedded field, or implements a TypeScript interface or a Python Protocol without \
-                       naming it. A name no indexed type has, as a library's io.Reader, lists under outside_graph=true \
+                       through an embedded field, implements a TypeScript interface or a Python Protocol without \
+                       naming it, or takes a Rust trait from a blanket impl, whose place it names. A name no indexed \
+                       type has, as a library's io.Reader, lists under outside_graph=true \
                        the types whose written parents end with it, one hop. A name several types end with lists them \
                        instead."
     )]
