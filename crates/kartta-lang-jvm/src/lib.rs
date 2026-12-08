@@ -107,8 +107,9 @@
 use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
-    Implements, InheritedMembers, Language, MemberCalls, OwnMembers, ParentSpelling, RawExtraction,
-    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, ValueUses,
+    Implements, InheritedMembers, Language, MemberCalls, NamespaceTypes, OwnMembers,
+    ParentSpelling, RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod,
+    Twins, TypeArguments, ValueUses,
 };
 
 pub use crate::kotlin::Kotlin;
@@ -141,6 +142,10 @@ const CONVENTIONS: Conventions = {
     conventions.base_receivers = &["super"];
     conventions.bare_receivers = BareReceivers::Classes(&["super", "this"]);
     conventions.value_uses = ValueUses::Imported;
+    // constraint: a simple type name reaches the types of the file's own package, whichever files declare them, and no
+    // other package's without an import, javac `Resolve.java`:2438 (`findType`) and Kotlin specification
+    // `packages.md`:22-24
+    conventions.namespace_types = NamespaceTypes::Package;
     // constraint: javac picks the most specific applicable method by its parameters' types, `Resolve.java`:1678
     // (`mostSpecific`), and Kotlin the most specific candidate, Kotlin specification `overload-resolution.md`:389
     conventions.twins = Twins::Overloads;

@@ -336,7 +336,7 @@ impl Cascade<'_> {
 }
 
 /// The one item of `items`, or `None` for none or several.
-fn only(mut items: impl Iterator<Item = SymbolAt>) -> Option<SymbolAt> {
+pub(crate) fn only(mut items: impl Iterator<Item = SymbolAt>) -> Option<SymbolAt> {
     let one = items.next()?;
     items.next().is_none().then_some(one)
 }
