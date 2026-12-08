@@ -47,10 +47,10 @@ class LeakCheck(unittest.TestCase):
         text = self.write('text.md', ''.join(line + '\n' for line in lines))
         return self.run_check(str(text))
 
-    def run_check(self, *args):
+    def run_check(self, *args, script=CHECK):
         env = dict(os.environ, HARNESS_CONFIG=str(self.root / 'config.toml'))
         env.pop('LEAK_ALLOW', None)
-        return subprocess.run([sys.executable, str(CHECK), *args], env=env, capture_output=True, text=True,
+        return subprocess.run([sys.executable, str(script), *args], env=env, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL)
 
     def test_a_closed_path_is_flagged(self):
@@ -64,6 +64,40 @@ class LeakCheck(unittest.TestCase):
         done = self.check('The handler sits in pub/open.')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(done.stdout, '')
+
+    def test_a_published_directory_holding_a_closed_one_passes(self):
+        self.write_tree('engine', ['pub/open/platform_internal/hidden.go'])
+        self.configure(closed_dirs='(^|/)[^/]*internal[^/]*/')
+        done = self.check('The handler sits in pub/open.', 'The port sits in pub/open/platform_internal.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:2: pub/open/platform_internal'])
+
+    def test_a_published_directory_holding_only_closed_files_passes(self):
+        self.write_tree('engine', ['pub/ports/platform_internal/port.go'])
+        self.configure(closed_dirs='(^|/)[^/]*internal[^/]*/')
+        done = self.check('The ports sit in pub/ports.', 'One sits in pub/ports/platform_internal.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:2: pub/ports/platform_internal'])
+
+    def test_a_lexicon_built_by_other_code_is_built_again(self):
+        self.configure()
+        self.check('Nothing names a tree here.')
+        lexicon = self.root / 'lexicon.json'
+        built = json.loads(lexicon.read_text())
+        built['dirs'].append('pub/open')
+        lexicon.write_text(json.dumps(built))
+        changed = self.root / 'changed'
+        for name in ('leakcheck.py', 'harnesscfg.py'):
+            self.write(f'changed/{name}', (CHECK.parent / name).read_text() + '\n')
+        done = self.run_check(str(self.write('text.md', 'pub/open\n')), script=changed / 'leakcheck.py')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_directory_above_a_published_prefix_passes(self):
+        self.write_tree('engine', ['src/lib/pub/api.go', 'src/lib/core/core.go'])
+        self.configure(public_prefixes=['src/lib/pub'])
+        done = self.check('The library sits in src/lib.', 'Its core sits in src/lib/core.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:2: src/lib/core'])
 
     def test_the_closing_line_counts_the_lines_trees_and_hits(self):
         self.configure()

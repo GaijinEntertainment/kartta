@@ -30,7 +30,7 @@ work = "~/kartta-work"
 #   repo       the git repository of a tree that is a snapshot outside git (refresh run reads its history)
 #   public_name  how public text may name a private tree, with a count (harness/brief.md); without it, "a private tree"
 # A private tree adds the keys the leak check reads to tell its published part from the rest:
-#   public_prefixes  the paths the tree publishes; everything else is closed
+#   public_prefixes  the paths the tree publishes, with each directory above them; everything else is closed
 #   third_party      top-level directories that hold third-party code ("." for the files at the top); default
 #                    vendor, node_modules, third_party
 #   closed_dirs      a regular expression of directories closed even under a public prefix

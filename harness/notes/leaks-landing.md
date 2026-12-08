@@ -16,17 +16,18 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   source file name longer than eight characters only its closed part holds, or, inside backticks, an identifier of six
   or more characters with a capital letter that only a private tree declares (a Go top-level `func` or `type`, or a
   TypeScript `export` declaration). A path that exists in a private tree on disk, outside what it publishes and its
-  third-party code, is a hit at check time.
+  third-party code, is a hit at check time. A directory that holds a published path, a published prefix's parent
+  included, is published whatever else it holds.
 - A clean run prints `clean: <n> lines read, <m> private trees checked` on stderr, and a run with hits
   `flagged: <hits> of <n> lines read, ...`, so a clean pass tells itself apart from a run that checked nothing; stdout
   holds only the hits. A private tree whose `path` is not a directory stops `leak check` and `leak lexicon` with a
   message naming the tree, before any text is read: the check cannot see that tree's names.
 - The lexicon is built from the private trees into `leak.lexicon` (`<cache>/leak-lexicon.json`) on first use and again
-  whenever the committed tree of a private tree or a public source, or the configuration it reads, differs from the one
-  it was built with; `leak lexicon` builds it by hand, which an uncommitted change or a tree outside git needs. A name
-  the public sources define (the checkout's `crates` and `bindings`, plus `leak.public_sources`) is public; a test
-  fixture is not, because it can copy a private name. `leak.allow_files`, `allow_paths` and `allow_names` let plain
-  nouns through, and `LEAK_ALLOW` holds words to let through for one run.
+  whenever the committed tree of a private tree or a public source, the configuration it reads, or the check's own code
+  differs from the one it was built with; `leak lexicon` builds it by hand, which an uncommitted change or a tree
+  outside git needs. A name the public sources define (the checkout's `crates` and `bindings`, plus
+  `leak.public_sources`) is public; a test fixture is not, because it can copy a private name. `leak.allow_files`,
+  `allow_paths` and `allow_names` let plain nouns through, and `LEAK_ALLOW` holds words to let through for one run.
 - It reads code outside backticks as prose and cannot see a private fact in plain words: read what it passes.
 - `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
   configuration of its own, and checks its exit status and output.
