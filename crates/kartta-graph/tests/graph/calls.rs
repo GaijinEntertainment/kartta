@@ -7548,6 +7548,7 @@ fn a_call_qualified_by_a_required_module_binds_that_module_s_function_over_its_f
 fn a_cpp_call_into_the_library_namespace_binds_only_a_declaration_its_file_reaches() {
     let mut min = function("min", 3);
     min.qualified_name = "std::min".to_owned();
+    min.parameter_types = Some("@Vec3,@Vec3".to_owned());
     let mut draw = function("draw", 4);
     draw.qualified_name = "gui::draw".to_owned();
     let files = [
@@ -7564,7 +7565,11 @@ fn a_cpp_call_into_the_library_namespace_binds_only_a_declaration_its_file_reach
             &["unrelated.h"],
             call(0, "gui::draw", 2),
         ),
-        file("helper.h", vec![min, draw], Vec::new()),
+        file(
+            "helper.h",
+            vec![min, draw, class_in("", "Vec3", 1, 2)],
+            Vec::new(),
+        ),
         file("unrelated.h", vec![function("unrelated", 1)], Vec::new()),
     ];
     let mut conventions = cpp();
@@ -7583,6 +7588,62 @@ fn a_cpp_call_into_the_library_namespace_binds_only_a_declaration_its_file_reach
         ["helper.h:4@90"],
         "a name outside the library namespace binds whatever file holds it"
     );
+}
+
+#[test]
+fn a_cpp_library_function_binds_only_where_a_parameter_names_a_type_outside_the_library() {
+    let library_function = |name: &str, line, parameters: &str| {
+        let mut symbol = function(name, line);
+        symbol.qualified_name = format!("std::{name}");
+        symbol.parameter_types = Some(parameters.to_owned());
+        symbol
+    };
+    let mut string = alias_in("std", "string", 1, &["basic_string"]);
+    string.end_line = 1;
+    let files = [
+        file(
+            "compat.h",
+            vec![
+                string,
+                library_function("to_lower", 3, "@std::string"),
+                library_function("abs", 4, "x"),
+                library_function("swap", 5, "@Grid,@Grid"),
+                library_function("end", 6, "?"),
+                library_function("fill", 7, "@Paint"),
+                library_function("to_value", 11, "@std::Value"),
+                class_in("", "Grid", 8, 9),
+                function("Paint", 10),
+                class_in("app", "Value", 12, 13),
+            ],
+            Vec::new(),
+        ),
+        including(
+            "use.cpp",
+            &["compat.h"],
+            [
+                "std::to_lower",
+                "std::abs",
+                "std::swap",
+                "std::end",
+                "std::fill",
+                "std::to_value",
+            ]
+            .into_iter()
+            .map(|callee| call(0, callee, 2))
+            .collect(),
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(
+        callees(&graph, "run"),
+        ["compat.h:5@90"],
+        "a definition in `std` that names no type of the program's own stands in for the library's name"
+    );
+    assert_eq!(graph.resolution(0).misses.undefined, 5);
 }
 
 #[test]
@@ -7652,6 +7713,106 @@ fn a_cpp_library_class_binds_the_picked_specialization_only_where_its_file_reach
 
     assert_eq!(callees(&graph, "own"), ["b/second.h:5@90"]);
     assert_eq!(callees(&graph, "other"), [""; 0]);
+}
+
+#[test]
+fn a_cpp_library_class_that_specializes_no_template_binds_no_construction() {
+    let mut pool = class_in("std", "thread_pool", 3, 4);
+    pool.signature = Some("class thread_pool : public pool_base".to_owned());
+    let files = [
+        file(
+            "compat.h",
+            vec![pool, class_in("std", "queue", 6, 7)],
+            Vec::new(),
+        ),
+        including(
+            "use.cpp",
+            &["compat.h"],
+            vec![call(0, "std::thread_pool", 2), call(0, "std::queue", 3)],
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(
+        callees(&graph, "run"),
+        [""; 0],
+        "a class in `std` that specializes no template stands in for the library's own"
+    );
+    assert_eq!(graph.resolution(0).misses.undefined, 2);
+}
+
+#[test]
+fn a_cpp_library_function_whose_parameter_is_written_from_the_root_names_that_type_alone() {
+    let library_function = |name: &str, line, parameters: &str| {
+        let mut symbol = function(name, line);
+        symbol.qualified_name = format!("std::{name}");
+        symbol.parameter_types = Some(parameters.to_owned());
+        symbol
+    };
+    let files = [
+        file(
+            "compat.h",
+            vec![
+                library_function("to_value", 3, "@::other::Value"),
+                library_function("to_cell", 4, "@::app::Cell"),
+                class_in("app", "Value", 6, 7),
+                class_in("app", "Cell", 8, 9),
+            ],
+            Vec::new(),
+        ),
+        including(
+            "use.cpp",
+            &["compat.h"],
+            vec![call(0, "std::to_value", 2), call(0, "std::to_cell", 3)],
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(callees(&graph, "run"), ["compat.h:4@90"]);
+}
+
+#[test]
+fn a_cpp_library_function_whose_parameter_names_a_type_of_the_library_namespace_binds_nothing() {
+    let mut to_item = function("to_item", 3);
+    to_item.qualified_name = "std::to_item".to_owned();
+    to_item.parameter_types = Some("@Item".to_owned());
+    let mut to_part = function("to_part", 4);
+    to_part.qualified_name = "std::to_part".to_owned();
+    to_part.parameter_types = Some("@Part".to_owned());
+    let files = [
+        file(
+            "compat.h",
+            vec![
+                to_item,
+                to_part,
+                class_in("std", "Item", 5, 6),
+                class_in("app", "Item", 7, 8),
+                class_in("std::detail", "Part", 9, 10),
+            ],
+            Vec::new(),
+        ),
+        including(
+            "use.cpp",
+            &["compat.h"],
+            vec![call(0, "std::to_item", 2), call(0, "std::to_part", 3)],
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(
+        callees(&graph, "run"),
+        [""; 0],
+        "a name written inside `std` finds the namespace's own type before an outer namesake"
+    );
 }
 
 #[test]

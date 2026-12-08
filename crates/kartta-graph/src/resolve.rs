@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
+use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
     ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions,
@@ -20,7 +21,7 @@ use crate::resolution::Miss;
 use crate::scope::{Ancestors, OwnerMember, Reach, Scoped, Shape, is_value};
 use crate::stored::{Entry, Site, StoredSymbol, SymbolAt, UseReceiver};
 use crate::strings::Str;
-use crate::twins::{Twin, written_scope};
+use crate::twins::{Twin, heads_a_specialization, written_scope};
 use crate::typed::{Typed, Value};
 
 pub(crate) const THROUGH_INCLUDES_MAX_DEFINITIONS: usize = 32;
@@ -1459,7 +1460,7 @@ impl<'g> Cascade<'g> {
             if self.is_candidate(call, at) && symbol.qualified_name != symbol.name {
                 let (bound, confidence) =
                     self.written_specialization(call, (at, confidence::QUALIFIED))?;
-                return (self.declared_in_reach(call, bound))
+                return (self.can_mean(call, bound))
                     .then_some((bound, confidence))
                     .ok_or(Miss::Undefined);
             }
@@ -2784,19 +2785,78 @@ impl<'g> Cascade<'g> {
     // reachable from (`source/templates.tex:7451`, [temp.expl.spec]), so a definition in `std` the caller's file does
     // not reach is not the callee, which is the standard library the build compiles against; the gate stays on the
     // library namespace, since an include the graph does not resolve hides other names' headers
-    /// Whether `at` is outside the language's library namespace, or in a file the caller's file reaches.
-    fn declared_in_reach(&self, call: &Call, at: SymbolAt) -> bool {
-        let Some(library) = self.conventions.library_namespace else {
+    // constraint: a program adds to `std` only a specialization that depends on a type of its own
+    // (`source/lib-intro.tex:3012` and :3019, [namespace.std]), so a definition there that depends on none
+    // redeclares a name of the library, or stands in for it where a library lacks it, and the call means the
+    // library's own
+    /// Whether `call` can mean `at`: `at` is outside the language's library namespace, or in a file the caller's file
+    /// reaches and of the program's own, a class specialization or a function with a parameter of a type the graph
+    /// holds outside that namespace.
+    fn can_mean(&self, call: &Call, at: SymbolAt) -> bool {
+        let symbol = self.graph.sym(at);
+        if (self.in_the_library(self.graph.strings.resolve(symbol.qualified_name))).is_none() {
             return true;
-        };
+        }
+        if !self.reaches(call.file, at.file) {
+            return false;
+        }
+        if derives(symbol.kind) {
+            return symbol.signature.is_some_and(|head| {
+                let strings = &self.graph.strings;
+                heads_a_specialization(strings.resolve(head), strings.resolve(symbol.name))
+            });
+        }
+        let types = (symbol.kind == SymbolKind::Function)
+            .then(|| self.graph.file(at.file).parameter_types(at.index))
+            .flatten();
+        let parameters =
+            types.and_then(|types| parse_parameters(self.graph.strings.resolve(types)));
+        parameters.is_some_and(|parameters| {
+            parameters.iter().any(|&(parameter, _)| {
+                matches!(parameter, Parameter::Named(written) if self.names_a_program_type(written))
+            })
+        })
+    }
+
+    /// What `written` names inside the language's library namespace, `string` of `std::string` or `::std::string`;
+    /// `None` where it spells no name through that namespace.
+    fn in_the_library<'w>(&self, written: &'w str) -> Option<&'w str> {
+        let library = self.conventions.library_namespace?;
         let separator = self.conventions.scope_separator.unwrap_or("::");
-        let qualified = self
-            .graph
-            .strings
-            .resolve(self.graph.sym(at).qualified_name);
-        let in_library =
-            (qualified.strip_prefix(library)).is_some_and(|rest| rest.starts_with(separator));
-        !in_library || self.reaches(call.file, at.file)
+        (written.trim_start_matches(separator).strip_prefix(library))?.strip_prefix(separator)
+    }
+
+    // constraint: a name written relative to its scope inside `std` finds the namespace's own type of that name before
+    // an outer one (C++ draft `source/basic.tex:2027`, [basic.lookup.unqual])
+    /// Whether `written` spells no name through the library namespace, and the graph holds a type outside that
+    /// namespace of the name it spells: of that whole qualified name where it is written from the global namespace,
+    /// else of its last name, where the library namespace holds no type of the name as written.
+    fn names_a_program_type(&self, written: &str) -> bool {
+        if self.in_the_library(written).is_some() {
+            return false;
+        }
+        let separator = self.conventions.scope_separator.unwrap_or("::");
+        if let Some(rooted) = written.strip_prefix(separator) {
+            return self.graph.strings.get(rooted).is_some_and(|qualified| {
+                self.qualified_as(qualified)
+                    .any(|at| self.graph.sym(at).kind.is_type())
+            });
+        }
+        let last = written.rsplit(separator).next().unwrap_or(written);
+        let named = (self.graph.strings.get(last)).map_or(&[][..], |name| self.named(name));
+        let mut held_outside = false;
+        for &at in named {
+            let symbol = self.graph.sym(at);
+            if !symbol.kind.is_type() {
+                continue;
+            }
+            match self.in_the_library(self.graph.strings.resolve(symbol.qualified_name)) {
+                Some(name) if name == written => return false,
+                Some(_) => {}
+                None => held_outside = true,
+            }
+        }
+        held_outside
     }
 
     /// The last two names a callee spells, `Widget::draw` of `b::Widget::draw`, with the scope written before the

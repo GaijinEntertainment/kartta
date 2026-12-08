@@ -654,6 +654,12 @@ pub(crate) fn without_arguments(written: &str) -> Cow<'_, str> {
     Cow::Owned(name)
 }
 
+/// Whether `written`, a class's signature, heads a specialization of the class `name`: it gives `name` template
+/// arguments.
+pub(crate) fn heads_a_specialization(written: &str, name: &str) -> bool {
+    Head::read(written, name).is_some()
+}
+
 /// The scopes a callee's spelling writes before its last name, with the template arguments each takes: `ns::Box<int>`
 /// of `ns::Box<int>::create<char>`; `None` for a spelling of one name.
 pub(crate) fn written_scope(written: &str) -> Option<&str> {
