@@ -29,6 +29,17 @@ pub struct Implementor<'g> {
     pub by_method_set: bool,
 }
 
+/// An impl that gives the type asked about to every type its bounds admit, as Rust's `impl<T: Display> Tr for T`
+/// does, naming no type that implements it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct BlanketImpl<'g> {
+    /// The root-relative path of the file that holds it.
+    pub file: &'g str,
+    /// The one-based line it starts on.
+    pub line: u32,
+}
+
 /// The types that implement, extend or include one type, transitively, and what the query left out.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -49,6 +60,9 @@ pub struct Implementations<'g> {
     /// The implementors at the depth bound whose own implementors the query did not look for, and the type asked
     /// about itself at a depth of 0.
     pub unexpanded: usize,
+    /// The blanket impls of the type asked about, in path order, each trait read as an assertion's interface is: the
+    /// types they give it are none of `found`.
+    pub blanket_impls: Vec<BlanketImpl<'g>>,
 }
 
 impl Graph {
@@ -153,6 +167,7 @@ impl Graph {
             found,
             total,
             unexpanded: level.len(),
+            blanket_impls: types.blanket_impls_of(root),
         })
     }
 
@@ -276,6 +291,24 @@ impl<'g> Types<'g> {
             count,
             self.graph.candidates(ranked, selector.candidate_limit),
         )
+    }
+
+    fn blanket_impls_of(&self, ty: SymbolAt) -> Vec<BlanketImpl<'g>> {
+        let name = Some(self.graph.sym(ty).name);
+        let mut found: Vec<(u32, u32)> = (self.graph.blanket_impls())
+            .filter(|(_, blanket)| self.graph.listing_key(blanket.interface) == name)
+            .filter(|&(slot, blanket)| {
+                self.asserted_name(slot, (blanket.interface, blanket.interface_file)) == Some(ty)
+            })
+            .map(|(slot, blanket)| (slot, blanket.line))
+            .collect();
+        found.sort_unstable_by_key(|&(slot, line)| (self.graph.path_rank(slot), line));
+        (found.into_iter())
+            .map(|(slot, line)| BlanketImpl {
+                file: self.graph.strings.resolve(self.graph.file(slot).path),
+                line,
+            })
+            .collect()
     }
 }
 
