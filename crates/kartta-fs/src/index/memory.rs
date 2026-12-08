@@ -49,6 +49,7 @@ impl Index {
             content_failure,
             content_cache,
             content_cache_ttl: _,
+            content_cache_skip_merge: _,
             cache_stats: _,
             content,
             pool: _,
