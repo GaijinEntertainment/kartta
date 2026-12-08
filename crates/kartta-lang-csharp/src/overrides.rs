@@ -1,5 +1,24 @@
 //! Whether a method overrides or implements a parent's method of its name, read from the two declarations' signatures.
 
+// constraint: only a method declared `override` overrides a class's method, and one of the same signature without it
+// hides the inherited method, C# standard `classes.md`:3092; `override` is a keyword, `lexical-structure.md`:612
+/// Whether the method `method` spells is declared `override` and has the signature of the class's method `parent`
+/// spells, as [`implements`] reads the two.
+pub(crate) fn overrides(method: &str, parent: &str) -> bool {
+    is_declared(method, "override") && implements(method, parent)
+}
+
+/// Whether the declaration `signature` spells carries the modifier `modifier`, a word of its head before its
+/// parameter list and after its attributes.
+fn is_declared(signature: &str, modifier: &str) -> bool {
+    let head = without_attributes(signature);
+    opener(head).is_some_and(|open| {
+        head[..open]
+            .split(|c: char| !is_name_char(c) && c != '@')
+            .any(|word| word == modifier)
+    })
+}
+
 // constraint: a method overrides, or implements, a parent's method of its name only with the same signature: the
 // number of type parameters and the type and passing mode of each parameter, not the return type, the parameter
 // names, the `params`, `scoped` or `this` modifiers or a default value, C# standard `basic-concepts.md` 7.6 and
@@ -8,8 +27,14 @@
 /// type parameters and parameters, each of one passing mode and of one type, a type read without its spaces, its
 /// namespace qualifiers and its nullable `?` and a predefined type's keyword read as its `System` type, `int` as
 /// `Int32`, and a name of the parent's that reads as a type parameter, `T`, or `T` and a word, `TItem`, standing for
-/// any type. A signature this cannot read overrides nothing.
-pub(crate) fn overrides(method: &str, parent: &str) -> bool {
+/// any type, and both or neither declared `static`. A signature this cannot read implements nothing.
+pub(crate) fn implements(method: &str, parent: &str) -> bool {
+    // constraint: a member implements an interface's member only where both or neither are static, Roslyn
+    // `src/Compilers/CSharp/Portable/Symbols/TypeSymbol.cs`:2268, since a static abstract interface member takes a
+    // static implementation; `static` is a keyword, C# standard `lexical-structure.md`:614
+    if is_declared(method, "static") != is_declared(parent, "static") {
+        return false;
+    }
     let (Some((own_arity, own)), Some((parent_arity, parents))) =
         (signature(method), signature(parent))
     else {
@@ -295,22 +320,74 @@ fn top_level_before(text: &str, separator: char) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::overrides;
+    use super::{implements, overrides};
+
+    #[test]
+    fn only_a_method_declared_override_overrides_a_class_s_method_of_its_signature() {
+        let parent = "public virtual void Run(int at)";
+
+        assert!(overrides("public override void Run(int at)", parent));
+        assert!(overrides(
+            "[Note(\"x\")]\nprotected sealed override void Run(Int32 step)",
+            parent
+        ));
+        assert!(!overrides("public override void Run(string at)", parent));
+        assert!(!overrides(
+            "public void @override(int at)",
+            "public virtual void @override(int at)"
+        ));
+        for hiding in [
+            "public void Run(int at)",
+            "public new void Run(int at)",
+            "public new virtual void Run(int at)",
+            "[Note(\"override\")] public void Run(int at)",
+            "void IRunner.Run(int at)",
+        ] {
+            assert!(!overrides(hiding, parent), "{hiding} hides Run");
+            assert!(implements(hiding, parent), "{hiding} has Run's signature");
+        }
+        for hiding in [
+            "public static void Run(int at)",
+            "public new static void Run(int at)",
+        ] {
+            assert!(!overrides(hiding, parent), "{hiding} hides Run");
+        }
+    }
+
+    #[test]
+    fn a_static_method_implements_only_a_static_interface_method() {
+        assert!(!implements(
+            "public static void Go(int at)",
+            "void Go(int at)"
+        ));
+        assert!(!implements(
+            "public void Go(int at)",
+            "static abstract void Go(int at)"
+        ));
+        assert!(implements(
+            "public static void Go(int at)",
+            "static abstract void Go(int at)"
+        ));
+        assert!(implements(
+            "[Fast] static public void Go(int at)",
+            "public static virtual void Go(int at)"
+        ));
+    }
 
     #[test]
     fn a_method_overrides_the_parent_s_method_of_its_parameter_types_and_no_other_overload() {
         let parent_int = "public virtual void WriteValue(int value)";
         let parent_string = "public virtual void WriteValue(string? value)";
 
-        assert!(overrides(
+        assert!(implements(
             "public override void WriteValue(int v)",
             parent_int
         ));
-        assert!(overrides(
+        assert!(implements(
             "[CLSCompliant(false)]\npublic override void WriteValue(string value)",
             parent_string
         ));
-        assert!(!overrides(
+        assert!(!implements(
             "public override void WriteValue(int value)",
             parent_string
         ));
@@ -318,20 +395,20 @@ mod tests {
 
     #[test]
     fn names_defaults_modifiers_and_qualifiers_are_no_part_of_a_signature() {
-        assert!(overrides(
+        assert!(implements(
             "public Task<T> Load<T>(System.IO.Stream input, params object[] rest)",
             "Task<T> Load<U>(Stream stream, object[] values = null)",
         ));
-        assert!(overrides(
+        assert!(implements(
             "void Fx.IReader.Read(ref int at)",
             "void Read(ref int position)"
         ));
-        assert!(!overrides(
+        assert!(!implements(
             "void Read(out int at)",
             "void Read(int position)"
         ));
-        assert!(!overrides("void Read<T>(int at)", "void Read(int at)"));
-        assert!(!overrides(
+        assert!(!implements("void Read<T>(int at)", "void Read(int at)"));
+        assert!(!implements(
             "void Read(Dictionary<string, int> map)",
             "void Read(Dictionary<int, int> map)"
         ));
@@ -339,40 +416,46 @@ mod tests {
 
     #[test]
     fn a_type_parameter_of_the_parent_stands_for_the_type_argument_that_takes_its_place() {
-        assert!(!overrides(
+        assert!(!implements(
             "void Show(Guide guide)",
             "void Show(TVGuide guide)"
         ));
         let parent =
             "protected virtual void Merge(Result<TItemType> source, TItemType[] items, T one)";
 
-        assert!(overrides(
+        assert!(implements(
             "protected override void Merge(Result<Book> source, Book[] items, List<int> one)",
             parent
         ));
-        assert!(!overrides(
+        assert!(!implements(
             "protected override void Merge(Outcome<Book> source, Book[] items, List<int> one)",
             parent
         ));
-        assert!(!overrides("void Take(Tree tree)", "void Take(Track track)"));
+        assert!(!implements(
+            "void Take(Tree tree)",
+            "void Take(Track track)"
+        ));
     }
 
     #[test]
     fn a_predefined_type_s_keyword_is_the_system_type_it_stands_for() {
-        assert!(overrides(
+        assert!(implements(
             "public async Task Drop(string key)",
             "Task Drop(String key)"
         ));
-        assert!(overrides(
+        assert!(implements(
             "public void Note(Int32 count, Single at, ref Point point)",
             "void Note(int count, float at, ref Point point)"
         ));
-        assert!(overrides(
+        assert!(implements(
             "Task<Dictionary<String, Int32>> Load(ICollection<string> ids, System.Boolean all, Object? tag)",
             "Task<Dictionary<string, int>> Load(ICollection<String> ids, bool all, dynamic tag)"
         ));
-        assert!(!overrides("void Take(int value)", "void Take(Int64 value)"));
-        assert!(!overrides(
+        assert!(!implements(
+            "void Take(int value)",
+            "void Take(Int64 value)"
+        ));
+        assert!(!implements(
             "void Take(string value)",
             "void Take(Object value)"
         ));
@@ -397,7 +480,7 @@ mod tests {
             ("decimal", "Decimal"),
         ] {
             assert!(
-                overrides(
+                implements(
                     &format!("void Take({keyword} value)"),
                     &format!("void Take(System.{system} value)")
                 ),
@@ -410,23 +493,23 @@ mod tests {
     fn a_tuple_or_an_array_the_method_returns_is_no_part_of_its_parameters() {
         let parent = "public virtual (int x, int y) Move(int by)";
 
-        assert!(overrides(
+        assert!(implements(
             "public override (int x, int y) Move(int step)",
             parent
         ));
-        assert!(!overrides(
+        assert!(!implements(
             "public new (int x, int y) Move(string by)",
             parent
         ));
-        assert!(!overrides(
+        assert!(!implements(
             "public override byte[] Read(string path)",
             "public virtual byte[] Read(int at)"
         ));
-        assert!(overrides(
+        assert!(implements(
             "public override T[]? Read<T>(int at) where T : new()",
             "public virtual T[]? Read<T>(int index) where T : new()"
         ));
-        assert!(overrides(
+        assert!(implements(
             "public override int this[int at]",
             "public virtual int this[int index]"
         ));

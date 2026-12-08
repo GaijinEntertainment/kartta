@@ -1790,3 +1790,191 @@ fn a_call_on_a_local_set_to_this_or_on_a_name_a_type_test_narrows_reaches_only_t
         ]
     );
 }
+
+const HIDING: &[(&str, &str)] = &[(
+    "Fx/Hide.cs",
+    concat!(
+        "namespace Fx;\n",
+        "\n",
+        "public interface IRun\n",
+        "{\n",
+        "    void Go();\n",
+        "}\n",
+        "\n",
+        "public class Base\n",
+        "{\n",
+        "    public static void Plain() { }\n",
+        "\n",
+        "    public static void Quiet() { }\n",
+        "\n",
+        "    public void Shadowed() { }\n",
+        "\n",
+        "    public virtual void Fresh() { }\n",
+        "\n",
+        "    public virtual void Run() { }\n",
+        "\n",
+        "    public void Go() { }\n",
+        "}\n",
+        "\n",
+        "public class Derived : Base, IRun\n",
+        "{\n",
+        "    public static void Plain() { }\n",
+        "\n",
+        "    public new static void Quiet() { }\n",
+        "\n",
+        "    public new void Shadowed() { }\n",
+        "\n",
+        "    public new virtual void Fresh() { }\n",
+        "\n",
+        "    public override void Run() { }\n",
+        "\n",
+        "    public new void Go() { }\n",
+        "}\n",
+        "\n",
+        "public class Use\n",
+        "{\n",
+        "    public void StaticCall() { Base.Plain(); Base.Quiet(); }\n",
+        "\n",
+        "    public void InstanceNew(Base b) { b.Shadowed(); }\n",
+        "\n",
+        "    public void NewVirtual(Base b) { b.Fresh(); }\n",
+        "\n",
+        "    public void Overridden(Base b) { b.Run(); }\n",
+        "\n",
+        "    public void Implemented(IRun r) { r.Go(); }\n",
+        "}\n",
+    ),
+)];
+
+#[test]
+fn a_call_on_a_base_reaches_only_the_overrides_and_an_interface_call_every_implementation() {
+    let answers = answers(
+        HIDING,
+        &[
+            ("find_callees", json!({"name": "Fx.Use.StaticCall"})),
+            ("find_callees", json!({"name": "Fx.Use.InstanceNew"})),
+            ("find_callees", json!({"name": "Fx.Use.NewVirtual"})),
+            ("find_callees", json!({"name": "Fx.Use.Overridden"})),
+            ("find_callees", json!({"name": "Fx.Use.Implemented"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.Use.StaticCall" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="StaticCall" qn="Fx.Use.StaticCall" loc="Fx/Hide.cs:40" total="2" "#,
+                    r#"unexpanded="2">"#,
+                ),
+                r#"<ref name="Plain" qn="Fx.Base.Plain" loc="Fx/Hide.cs:10" role="consumer" hops="1" at="40"/>"#,
+                r#"<ref name="Quiet" qn="Fx.Base.Quiet" loc="Fx/Hide.cs:12" role="consumer" hops="1" at="40"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Use.InstanceNew" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="InstanceNew" qn="Fx.Use.InstanceNew" loc="Fx/Hide.cs:42" total="1" "#,
+                    r#"unexpanded="1">"#,
+                ),
+                concat!(
+                    r#"<ref name="Shadowed" qn="Fx.Base.Shadowed" loc="Fx/Hide.cs:14" role="consumer" hops="1" "#,
+                    r#"at="42"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Use.NewVirtual" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="NewVirtual" qn="Fx.Use.NewVirtual" loc="Fx/Hide.cs:44" total="1" "#,
+                    r#"unexpanded="1">"#,
+                ),
+                r#"<ref name="Fresh" qn="Fx.Base.Fresh" loc="Fx/Hide.cs:16" role="consumer" hops="1" at="44"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Use.Overridden" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Overridden" qn="Fx.Use.Overridden" loc="Fx/Hide.cs:46" total="2" "#,
+                    r#"unexpanded="2">"#,
+                ),
+                r#"<ref name="Run" qn="Fx.Base.Run" loc="Fx/Hide.cs:18" role="consumer" hops="1" at="46"/>"#,
+                concat!(
+                    r#"<ref name="Run" qn="Fx.Derived.Run" loc="Fx/Hide.cs:33" role="consumer" "#,
+                    r#"through="Fx.Base.Run" hops="1" at="46"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.Use.Implemented" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Implemented" qn="Fx.Use.Implemented" loc="Fx/Hide.cs:48" total="2" "#,
+                    r#"unexpanded="2">"#,
+                ),
+                r#"<ref name="Go" qn="Fx.IRun.Go" loc="Fx/Hide.cs:5" role="consumer" hops="1" at="48"/>"#,
+                concat!(
+                    r#"<ref name="Go" qn="Fx.Derived.Go" loc="Fx/Hide.cs:35" role="consumer" through="Fx.IRun.Go" "#,
+                    r#"hops="1" at="48"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_a_value_of_a_sub_interface_reaches_no_method_a_class_hides_where_it_maps_the_interface()
+ {
+    let answers = answers(
+        &[
+            (
+                "P/I.cs",
+                "namespace P;\npublic interface I { void M(string s); }\n",
+            ),
+            ("P/J.cs", "namespace P;\npublic interface J : I { }\n"),
+            (
+                "P/Base.cs",
+                "namespace P;\npublic class Base : I { public void M(string s) { } }\n",
+            ),
+            (
+                "P/Sub.cs",
+                "namespace P;\npublic class Sub : Base, J { public new void M(string s) { } }\n",
+            ),
+            (
+                "P/A.cs",
+                "namespace P;\npublic class A { void F(J j) { j.M(\"x\"); } }\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "P.Base.M"})),
+            ("find_callers", json!({"name": "P.Sub.M"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="P.Base.M" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="M" qn="P.Base.M" loc="P/Base.cs:2" total="0">"#,
+                    "no callers - entry point, dead code, or dynamic dispatch</match>",
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="P.Sub.M" total="1">"#,
+                r#"<match lang="csharp" of="M" qn="P.Sub.M" loc="P/Sub.cs:2" total="1" consumers="1">"#,
+                r#"<ref name="F" qn="P.A.F" loc="P/A.cs:2" role="consumer" through="P.I.M" hops="1" at="2"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+        ]
+    );
+}

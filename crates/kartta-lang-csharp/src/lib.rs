@@ -139,7 +139,13 @@ const CONVENTIONS: Conventions = {
     // constraint: a class or a struct is a subtype of an interface only through the base types its declarations name,
     // C# standard `classes.md` 15.2.4 and `interfaces.md` 19.2.4
     conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(arguments::rule_out));
-    conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
+    // constraint: a method overrides a class's method only where it is declared `override`, C# standard
+    // `classes.md`:3092, and implements an interface's by its signature and its `static` modifier,
+    // `interfaces.md`:1121-1124 and Roslyn's `TypeSymbol.cs`:2268
+    conventions.implements = Implements::ClassOrInterface {
+        class: SameMethod(overrides::overrides),
+        interface: SameMethod(overrides::implements),
+    };
     // constraint: overload resolution keeps the applicable candidates and picks the best by the conversions of the
     // arguments' types, C# standard `expressions.md` 12.6.4
     conventions.twins = Twins::Overloads;

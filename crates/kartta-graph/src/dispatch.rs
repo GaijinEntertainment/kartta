@@ -207,7 +207,7 @@ fn inherited_below(
     let method = graph.sym(method);
     let overridden_in = |ty: SymbolAt| {
         (graph.named(method.name).iter()).any(|&at| {
-            cascade.class_of(at) == Some(ty) && overrides(cascade, graph.sym(at), method)
+            cascade.class_of(at) == Some(ty) && overrides(cascade, graph.sym(at), (method, true))
         })
     };
     let mut walked = vec![owner];
@@ -294,7 +294,8 @@ pub(crate) fn dispatched_confidence(
 
 /// The methods of `method`'s name that a call may bind and still run `method`: those a type its owner implements,
 /// extends or includes declares, as [`Types::ancestors`] reads them, under [`Implements::Overrides`] those of them it
-/// overrides, or under [`Implements::MethodSets`], those an interface near the owner's package declares whose every
+/// overrides, under [`Implements::ClassOrInterface`] those of a class it overrides and those of an interface it
+/// implements, or under [`Implements::MethodSets`], those an interface near the owner's package declares whose every
 /// method the owner's package gives the owner. Only the methods among `candidates` are looked at, so the methods of the
 /// name a caller leaves out cost nothing. A constructor has none.
 pub(crate) fn parent_methods<'g>(
@@ -348,11 +349,21 @@ pub(crate) fn parent_methods<'g>(
             if lineage.is_empty() {
                 return Dispatching::default();
             }
+            let reads_signatures = matches!(
+                implements,
+                Implements::Overrides(_) | Implements::ClassOrInterface { .. }
+            );
             let parents = candidates
                 .filter(|&at| {
-                    cascade.class_of(at).is_some_and(|ty| lineage.contains(&ty))
-                        && (!matches!(implements, Implements::Overrides(_))
-                            || overrides(cascade, symbol, graph.sym(at)))
+                    cascade.class_of(at).is_some_and(|ty| {
+                        lineage.contains(&ty)
+                            && (!reads_signatures
+                                || overrides(
+                                    cascade,
+                                    symbol,
+                                    (graph.sym(at), graph.sym(ty).kind == SymbolKind::Interface),
+                                ))
+                    })
                 })
                 .collect();
             lineage.push(class);
@@ -372,11 +383,20 @@ pub(crate) fn parent_methods<'g>(
     dispatching
 }
 
-/// Whether `method` overrides `parent`, a method of its name: under [`Implements::Overrides`] where the language's
-/// [`SameMethod`] says so from their signatures, and under any other reading where it takes as many arguments.
-fn overrides(cascade: &Cascade<'_>, method: &StoredSymbol, parent: &StoredSymbol) -> bool {
-    let Implements::Overrides(SameMethod(overrides)) = cascade.conventions.implements else {
-        return method.most_arguments == parent.most_arguments;
+/// Whether `method` overrides `parent`, a method of its name, or implements it where `in_an_interface` says the
+/// method takes the place of `parent` in an interface's mapping: under [`Implements::Overrides`] where the language's
+/// [`SameMethod`] says so from their signatures, under [`Implements::ClassOrInterface`] where the one of the two
+/// it reads says so, and under any other reading where it takes as many arguments.
+fn overrides(
+    cascade: &Cascade<'_>,
+    method: &StoredSymbol,
+    (parent, in_an_interface): (&StoredSymbol, bool),
+) -> bool {
+    let SameMethod(overrides) = match cascade.conventions.implements {
+        Implements::Overrides(same) => same,
+        Implements::ClassOrInterface { interface, .. } if in_an_interface => interface,
+        Implements::ClassOrInterface { class, .. } => class,
+        _ => return method.most_arguments == parent.most_arguments,
     };
     let signature = |symbol: &StoredSymbol| {
         symbol
