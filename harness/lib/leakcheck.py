@@ -13,7 +13,9 @@ tree whose `path` is not a directory stops the check and `leak lexicon` before a
 that tree's names. Run it over every issue, PR text, commit message, ADR and test before it leaves the machine.
 
 The private trees are the configuration's trees with `private = true`; each one's keys (`public_prefixes`,
-`third_party`, `closed_dirs`, `closed_vendor`, `subroots`) say which of its paths are published.
+`third_party`, `closed_dirs`, `closed_vendor`, `subroots`, `public_copy`) say which of its paths are published. Where a
+tree names its `public_copy`, a path under a published prefix is published only when that copy holds it; a file name
+or an identifier keeps the prefix rule. The copy counts as a public source.
 `leak.public_sources` names the public code whose identifiers and file names never count as private, the configured
 checkout's `crates` and `bindings` always among them. The lexicon is built into `leak.lexicon` (default
 `<cache>/leak-lexicon.json`) on first use and again whenever the committed tree of a private tree or a public source,
@@ -53,12 +55,17 @@ def private_trees():
 
 def checked_trees():
     """Each private tree, once its path is a directory: a tree the check cannot read would let its names through."""
-    specs = private_trees()
-    for spec in specs:
-        if not os.path.isdir(spec['path']):
-            harnesscfg.fail(f"private tree `{spec['name']}` has no directory at {spec['path']}, so the leak check "
+    trees = []
+    for spec in private_trees():
+        tree = Tree(spec)
+        if not os.path.isdir(tree.root):
+            harnesscfg.fail(f"private tree `{spec['name']}` has no directory at {tree.root}, so the leak check "
                             f"cannot see its names: mount or clone it, or remove it from {harnesscfg.config_path()}")
-    return [Tree(spec) for spec in specs]
+        if tree.copy is not None and not os.path.isdir(tree.copy):
+            harnesscfg.fail(f"private tree `{spec['name']}` names a public copy with no directory at {tree.copy}, "
+                            f"so the leak check cannot tell what it publishes: clone it, or remove `public_copy`")
+        trees.append(tree)
+    return trees
 
 
 class Tree:
@@ -71,6 +78,7 @@ class Tree:
         self.closed_dir = re.compile(spec["closed_dirs"], re.I) if spec.get("closed_dirs") else None
         self.closed_vendor = set(spec.get("closed_vendor", []))
         self.subroots = spec.get("subroots", [""])
+        self.copy = harnesscfg.expand(spec["public_copy"]) if spec.get("public_copy") else None
 
     def third_party(self, rel):
         parts = rel.split('/')
@@ -84,6 +92,14 @@ class Tree:
         if not any(rel == prefix or rel.startswith(prefix + '/') for prefix in self.public):
             return False
         return not set(rel.split('/')[:-1]) & self.closed_vendor
+
+    def copy_holds(self, rel):
+        """Whether the public copy holds a path, where the tree names one."""
+        return self.copy is None or os.path.exists(os.path.join(self.copy, rel))
+
+    def published_path(self, rel):
+        """Whether a path is published: `published`, and held by the public copy where the tree names one."""
+        return self.published(rel) and self.copy_holds(rel)
 
     def listed(self):
         listed = subprocess.run(['git', '-C', self.root, 'ls-files', '--cached', '--others', '--exclude-standard'],
@@ -101,8 +117,9 @@ class Tree:
         """A path written in text that the tree holds and does not publish, under any of its subroots."""
         for sub in self.subroots:
             rel = f'{sub}/{token}' if sub else token
-            if os.path.exists(os.path.join(self.root, rel)) and not self.published(rel) and not self.third_party(rel) \
-                    and not any(prefix.startswith(rel + '/') for prefix in self.public):
+            if not os.path.exists(os.path.join(self.root, rel)) or self.published_path(rel) or self.third_party(rel):
+                continue
+            if not any(prefix.startswith(rel + '/') for prefix in self.public):
                 return True
         return False
 
@@ -115,8 +132,9 @@ def public_words():
 
 
 def public_sources():
-    return [harnesscfg.kartta() / 'crates', harnesscfg.kartta() / 'bindings'] + \
-        [harnesscfg.expand(path) for path in leak('public_sources', [])]
+    copies = [spec["public_copy"] for spec in private_trees() if spec.get("public_copy")]
+    configured = [harnesscfg.expand(path) for path in leak('public_sources', []) + copies]
+    return list(dict.fromkeys([harnesscfg.kartta() / 'crates', harnesscfg.kartta() / 'bindings'] + configured))
 
 
 def stamps():
@@ -150,23 +168,24 @@ def build_lexicon(path):
         for rel in tree.listed():
             base = os.path.basename(rel)
             third = tree.third_party(rel)
+            published = tree.published(rel)
             if third:
                 third_files.add(base)
-            elif tree.published(rel):
+            elif published and tree.copy_holds(rel):
                 open_files.add(base)
                 add_parents(rel, open_dirs)
             else:
                 paths.add(rel)
                 add_parents(rel, closed_dirs)
-                closed_files.add(base)
-            if rel.endswith(DECLARED) and not tree.published(rel):
+                (open_files if published else closed_files).add(base)
+            if rel.endswith(DECLARED) and not published:
                 try:
                     text = open(os.path.join(tree.root, rel), 'rb').read()
                 except OSError:
                     continue
                 found = {m.group(1).decode() for r in (GO_DECL, TS_DECL) for m in r.finditer(text)}
                 (third_names if third else names).update(found)
-        dirs |= {d for d in closed_dirs - open_dirs if not tree.published(d + '/')}
+        dirs |= {d for d in closed_dirs - open_dirs if not tree.published_path(d + '/')}
     public = public_words()
     allow_files, allow_names = set(leak('allow_files', [])), set(leak('allow_names', []))
     files = {f for f in closed_files - open_files - third_files - allow_files
