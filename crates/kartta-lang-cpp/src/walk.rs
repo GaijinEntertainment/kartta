@@ -1185,13 +1185,15 @@ fn constructs_in_cpp_alone(declarator: Node<'_>) -> bool {
     matches!(declarator.kind(), "identifier" | "qualified_identifier")
 }
 
-/// Whether a node is one only C++ writes: a namespace, a class, a template, an alias, a using-declaration or a name a
-/// scope qualifies with `::`.
+/// Whether a node is one only C++ writes: a namespace, a class with a body or one the grammar reads without an error, a
+/// template, an alias, a using-declaration or a name a scope qualifies with `::`.
 // constraint: the grammar reads C as C++, and around a macro it recovers into a qualified name that holds no `::`
+// constraint: C++ writes a class without a body as its key and a name (C++ draft `source/declarations.tex:1581`,
+// [dcl.type.elab]), while the grammar recovers a C name `class` into one with a missing or misread name
 fn marks_cpp(node: Node<'_>, source: &[u8]) -> bool {
     match node.kind() {
+        "class_specifier" => node.child_by_field_name("body").is_some() || !node.has_error(),
         "namespace_definition"
-        | "class_specifier"
         | "template_declaration"
         | "alias_declaration"
         | "using_declaration" => true,
@@ -2900,6 +2902,33 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
         assert_eq!(
             constructions(&raw),
             [("S", Some("S"), f), ("Lock", Some("Lock"), f)]
+        );
+    }
+
+    #[test]
+    fn a_class_word_the_grammar_reads_with_an_error_and_no_body_marks_no_cpp() {
+        let in_a_directive = extract(
+            b"void f(void) { handle_t handle; }\nparam(use_io, int, 0444);\n\
+              #define DEVICE(id) { .class = NET_CLASS << 8, .data = (id) }\n",
+        );
+        let in_a_literal = extract(
+            b"void f(void) { handle_t handle; }\nparam(timer_class, int, 0644);\n\
+              DESC(timer_class, \"The default timer class.\");\nparam(timer_sclass, int, 0644);\n\
+              DESC(timer_sclass, \"The default timer slave class.\");\nparam(timer_card, int, 0644);\n",
+        );
+        let declared = extract(b"class Widget;\nvoid f(void) { handle_t handle; }\n");
+        let defined = extract(b"class Widget { int a b; };\nvoid f(void) { handle_t handle; }\n");
+
+        let f = id_of(&declared, "f");
+        assert_eq!(constructions(&in_a_directive), []);
+        assert_eq!(constructions(&in_a_literal), []);
+        assert_eq!(
+            constructions(&declared),
+            [("handle_t", Some("handle_t"), f)]
+        );
+        assert_eq!(
+            constructions(&defined),
+            [("handle_t", Some("handle_t"), id_of(&defined, "f"))]
         );
     }
 
