@@ -720,6 +720,15 @@ pub enum Implements {
     /// Those its parents name, and of their methods of its name a method stands for those [`SameMethod`] says it
     /// overrides, as a C++ member overrides only a virtual one of its parameters.
     Overrides(SameMethod),
+    /// Those its parents name, and of their methods of its name a method stands for a class's that `class` says it
+    /// overrides and an interface's that `interface` says it implements, as a C# method overrides a class's method only
+    /// where it is declared `override` and implements an interface's by its signature and its `static` modifier.
+    ClassOrInterface {
+        /// Whether the method overrides a method of a class.
+        class: SameMethod,
+        /// Whether the method implements a method of an interface.
+        interface: SameMethod,
+    },
     /// The traits and interfaces its parents name, as a Rust impl names a trait: a type of another kind that a parent
     /// reaches is a namesake of the trait.
     Traits,
@@ -882,8 +891,9 @@ impl Hash for ExtensionCallers {
 
 /// Says from two [signatures](crate::Symbol::signature) whether a method stands for a parent's method of its name.
 ///
-/// For [`Implements::MethodSets`] it says whether the two have one type, their parameters and results alike, and for
-/// [`Implements::Overrides`] whether the method overrides the parent's.
+/// For [`Implements::MethodSets`] it says whether the two have one type, their parameters and results alike, for
+/// [`Implements::Overrides`] whether the method overrides the parent's, and for [`Implements::ClassOrInterface`]
+/// whether it overrides a class's or implements an interface's, as the field that holds it names.
 #[derive(Debug, Clone, Copy)]
 pub struct SameMethod(pub fn(&str, &str) -> bool);
 
