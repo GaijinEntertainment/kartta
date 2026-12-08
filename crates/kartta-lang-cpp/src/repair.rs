@@ -64,6 +64,7 @@ pub(crate) fn for_parse(source: &[u8]) -> Option<Vec<u8>> {
         }
         let blanked = match source[at] {
             b',' if opens_an_empty_slot(source, at) => Some((at, at + 1)),
+            b'=' if ends_a_cut_argument(source, at) => Some((at, at + 1)),
             b'_' if is_call_modifier(source, at, &mut modifier_line) => {
                 Some((at, at + word_len(&source[at..])))
             }
@@ -284,6 +285,27 @@ fn opens_an_empty_slot(source: &[u8], comma: usize) -> bool {
         .iter()
         .find(|byte| !byte.is_ascii_whitespace())
         .is_some_and(|byte| *byte == b')')
+}
+
+// constraint: the preprocessor takes any balanced run of tokens as a function-like macro's argument, so
+// `IF_ASSERTS(uint8 old = ) flags.fetch_and(1);` compiles, but the grammar reads an argument as an expression whose `=`
+// needs a right operand, and the error's recovery can take the class around the call. `operator=` names a function,
+// and an `=` passed alone, `OP(a, =)`, is an operator the macro writes between its other arguments
+fn ends_a_cut_argument(source: &[u8], assignment: usize) -> bool {
+    if !opens_an_empty_slot(source, assignment) {
+        return false;
+    }
+    let before = source[..assignment].trim_ascii_end();
+    let word = before
+        .iter()
+        .rev()
+        .take_while(|byte| is_word_byte(**byte))
+        .count();
+    match before.last() {
+        Some(b')' | b']') => true,
+        Some(_) => word > 0 && &before[before.len() - word..] != b"operator",
+        None => false,
+    }
 }
 
 const fn is_word_byte(byte: u8) -> bool {
@@ -2215,6 +2237,55 @@ void after_it()
         assert!(
             changed.iter().all(|&at| EMPTY_ARGUMENT_SRC[at] == b','),
             "{changed:?}"
+        );
+    }
+
+    #[test]
+    fn only_an_assignment_that_ends_a_macro_argument_is_blanked() {
+        const SOURCE: &[u8] = b"void f() { CHECKED(int old = ) g(); KEEP(old_val\n  =\n) h(); \
+                                TRACE(a[0] =) k(); ONCE((a) =) m(); }\n\
+                                auto a = &C::operator=); auto b = &C::operator =); EQ(a ==); LE(a <= ); OP(a, =);\n";
+
+        let repaired = for_parse(SOURCE).expect("an argument cut at an assignment");
+
+        let cut: Vec<usize> = ["old = )", "val\n  =", "] =)", ") =)"]
+            .iter()
+            .map(|shape| {
+                let at = SOURCE
+                    .windows(shape.len())
+                    .position(|window| window == shape.as_bytes())
+                    .expect("the shape is in the source");
+                at + shape.find('=').expect("the shape holds the assignment")
+            })
+            .collect();
+        assert_eq!(changed_offsets(&repaired, SOURCE), cut);
+    }
+
+    #[test]
+    fn a_class_whose_member_passes_a_macro_an_argument_cut_at_an_assignment_keeps_its_members() {
+        const SOURCE: &[u8] = b"class Body : public NonCopyable\n{\npublic:\n\
+                                \tinline bool IsActive() const { return mActive; }\n\
+                                \tinline void Validate() { IF_ASSERTS(uint8 old_val = ) \
+                                mFlags.fetch_and(uint8(~uint8(EFlags::Invalidate)), memory_order_relaxed); \
+                                CHECK((old_val & uint8(EFlags::Invalidate)) != 0); }\n\
+                                \tinline int GetID() const { return mID; }\n\tint mID;\n};\n";
+
+        let names: Vec<String> = Cpp::new()
+            .extract(SOURCE)
+            .symbols
+            .into_iter()
+            .map(|symbol| symbol.qualified_name)
+            .collect();
+
+        assert_eq!(
+            names,
+            [
+                "Body",
+                "Body::IsActive",
+                "Body::Validate",
+                "Body::GetID",
+                "Body::mID"
+            ]
         );
     }
 
