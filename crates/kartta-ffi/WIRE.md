@@ -47,7 +47,8 @@ is no substitute: its `-lunwind` fails on Alpine, where gcc brings the unwinder.
   [`DeadCode`](#deadcode)'s `exported`, whose fields say when they are counted: there, absent means not counted.
 - A count holds what the graph records, so 0 does not show that nothing uses a symbol: a language records only some
   uses, and `type_uses_unrecorded` and `data_uses_unrecorded` name where it records none of a kind.
-- `version` needs no build. Every other method but `build` and `cancel` asks what the last finished build made, and
+- `version` and `merge_cache` need no build and read nothing the handle holds. Every other method but `build` and
+  `cancel` asks what the last finished build made, and
   answers `not_built` or `building` when there is none. `fuzzy`, `glob`, `grep`, `list` and `stats` also answer from the
   index left by a build a cancel stopped, and name it in `stopped_build`, [`StoppedView`](#stoppedview).
 - `build`, `grep` and `refresh` take an `id` of the caller's choosing, 0 among them, which `cancel` stops them by. Each
@@ -88,6 +89,11 @@ is no substitute: its `-lunwind` fails on Alpine, where gcc brings the unwinder.
 - `implementations`: params [`ImplementationsParams`](#implementationsparams), answer [`Matches`](#matches) of
   [`Implementations`](#implementations). The types that implement or extend a type.
 - `list`: params [`ListParams`](#listparams), answer [`ListView`](#listview). A directory's entries.
+- `merge_cache`: params [`MergeCacheParams`](#mergecacheparams), answer [`MergeCacheAnswer`](#mergecacheanswer). Merges
+  a content cache directory with no build, as a build that names the directory merges it at its end: folds its packs
+  once they pass eight, expires its entries, and removes the files killed writers and older formats left. It reads
+  neither the handle's tree nor its engine, so any handle reaches it, one opened on the directory itself included, and
+  it runs beside every other call. No cancel stops it.
 - `outline`: params [`OutlineParams`](#outlineparams), answer [`FileView`](#fileview) of
   [`OutlineView`](#outlineview). The definitions of one file.
 - `references`: params [`ReferencesParams`](#referencesparams), answer [`Matches`](#matches) of
@@ -165,6 +171,8 @@ Also what `kartta_open` writes to its error out-parameter.
   build's index when it holds an entry.
 - `build_failed`: The build stopped on a failure, which leaves no index.
 - `building`: A build is in flight; ask again once it finishes.
+- `cache_failed`: `merge_cache` could not create or list the directory, or write or publish the merged pack; the packs
+  it was merging stay in place.
 - `internal`: The engine panicked, `kartta_call` could not start its thread, or an answer could not be encoded. The
   handle stays usable, though a refresh that panicked partway leaves every call that reads the engine answering this
   code, naming `build`, until a build replaces the engine. A `kartta_open` that answers it made no handle.
@@ -271,6 +279,13 @@ An id by one name never stops a call by the other.
 
 - `id` (default): The `id` the call's caller gave it.
 - `binding_id`: The `binding_id` a binding gave it.
+
+### MergeCacheParams
+
+- `content_cache` (string, required): The directory to merge, as `content_cache` of [`BuildParams`](#buildparams) names
+  it. One that does not exist is created, and its merge counts nothing.
+- `content_cache_ttl_secs` (integer, optional): How long a cache entry lasts, in seconds from the start of the build
+  that computed it. Absent or 0 is a week, as for a build.
 
 ### RefreshParams
 
@@ -637,6 +652,18 @@ The failures a build or a refresh collected rather than stopped on.
 - `stopped` (boolean, always): Whether a call in flight was stopped. A named call that has not entered the library
   starts stopped, within `CANCELLED_AHEAD_LIMIT`. A grep that had already opened its last file answers whole, with
   `cancelled` false, and a refresh past its walk finishes.
+
+### MergeCacheAnswer
+
+What one merge did, each count as [`ContentCacheView`](#contentcacheview) counts a build's merges.
+
+- `merged` (integer, always): The packs merged: 0 while the directory holds eight or fewer and none holds enough
+  expired entries to rewrite.
+- `expired` (integer, always): The entries past their time to live the merge removed.
+- `orphans` (integer, always): The temporary files the merge removed, left by writers that never published.
+- `unreadable` (integer, always): The files with the pack extension the cache could not read, of another format or
+  damaged, that the merge removed.
+- `unremoved` (integer, always): The files the merge meant to remove and could not, which stay in the directory.
 
 ### FileView
 

@@ -192,6 +192,25 @@ test('a build told to leave the merge of its cache counts it, and one left to th
 	expect(merged.content_cache?.skipped_merges).toBe(0);
 });
 
+test('a handle opened on a cache directory merges it with no build, and a file is no directory to merge', async () => {
+	const cache = mkdtempSync(path.join(tmpdir(), 'kartta-node-cache-'));
+	onTestFinished(() => {
+		rmSync(cache, {recursive: true, force: true});
+	});
+	await open().build({content_cache: cache, content_cache_skip_merge: true});
+	const kartta = Kartta.open(cache);
+	onTestFinished(() => {
+		kartta.close();
+	});
+	const file = path.join(cache, 'a file');
+	writeFileSync(file, '');
+
+	const merged = await kartta.mergeCache({content_cache: cache});
+
+	expect(merged).toStrictEqual({merged: 0, expired: 0, orphans: 0, unreadable: 0, unremoved: 0});
+	await expect(kartta.mergeCache({content_cache: file})).rejects.toMatchObject({code: 'cache_failed'});
+});
+
 test('a method the library does not answer rejects with unknown_method', async () => {
 	const kartta = open();
 

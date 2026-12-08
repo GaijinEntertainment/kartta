@@ -311,6 +311,37 @@ func Test_Kartta(t *testing.T) {
 	})
 }
 
+func Test_MergeCache(t *testing.T) {
+	t.Run("a handle opened on the cache directory merges it with no build", func(t *testing.T) {
+		cache := t.TempDir()
+		k := open(t, tree(t))
+		if _, err := k.Build(t.Context(), wire.BuildOptions{ContentCache: cache, ContentCacheSkipMerge: true}); err != nil {
+			t.Fatal(err)
+		}
+
+		merged, err := open(t, cache).MergeCache(wire.MergeCacheParams{ContentCache: cache})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if *merged != (wire.MergeCacheAnswer{}) {
+			t.Errorf("MergeCache = %+v, want nothing to merge in one pack", merged)
+		}
+	})
+	t.Run("a path that is no directory answers CacheFailed", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := open(t, tree(t)).MergeCache(wire.MergeCacheParams{ContentCache: file})
+
+		if !errors.Is(err, wire.CacheFailed) {
+			t.Errorf("MergeCache = %v, want wire.CacheFailed", err)
+		}
+	})
+}
+
 func Test_ContentCacheSkipMerge(t *testing.T) {
 	tests := []struct {
 		name string

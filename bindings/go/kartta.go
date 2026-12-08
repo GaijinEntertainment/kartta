@@ -146,6 +146,14 @@ func (k *Kartta) Cancel(params wire.CancelParams) (*wire.CancelAnswer, error) {
 	return ask[wire.CancelAnswer](k, "cancel", params)
 }
 
+// MergeCache merges the content cache directory params name with no build, as a build that names the directory merges
+// it at its end: it folds the packs once they pass eight, expires the entries, and removes the files killed writers and
+// older formats left. It reads neither the tree nor the index, so any handle reaches it, one opened on the directory
+// itself included, and it runs beside every other call. A directory that cannot be merged answers wire.CacheFailed.
+func (k *Kartta) MergeCache(params wire.MergeCacheParams) (*wire.MergeCacheAnswer, error) {
+	return ask[wire.MergeCacheAnswer](k, "merge_cache", params)
+}
+
 // tracked calls method under a binding ID of its own, sending the params named gives that ID, as callTracked does. A
 // ctx done before the call answers its cause alone.
 func tracked[A any](ctx context.Context, k *Kartta, method string, named func(id uint64) any) (*A, error) {

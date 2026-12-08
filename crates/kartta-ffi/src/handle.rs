@@ -12,8 +12,8 @@ use crate::error::{Error, ErrorCode};
 use crate::query::{FILE_QUERIES, QUERIES};
 use crate::wire::files::{GrepParams, GrepView};
 use crate::wire::{
-    self, BuildParams, By, CancelAnswer, CancelParams, NoParams, OpenParams, RefreshParams,
-    StatsAnswer, StoppedView,
+    self, BuildParams, By, CancelAnswer, CancelParams, MergeCacheParams, NoParams, OpenParams,
+    RefreshParams, StatsAnswer, StoppedView,
 };
 
 /// One tree, and the engine its last finished build made of it: what a C handle points to.
@@ -130,6 +130,7 @@ impl Kartta {
             "build" => self.build(&wire::params(params)?),
             "cancel" => wire::ok(&self.cancel(&wire::params(params)?)),
             "grep" => self.grep(&wire::params(params)?),
+            "merge_cache" => wire::ok(&wire::params::<MergeCacheParams>(params)?.merge()?),
             "refresh" => self.refresh(&wire::params(params)?),
             "stats" => {
                 let NoParams {} = wire::params(params)?;
@@ -381,11 +382,19 @@ fn broken() -> Error {
 }
 
 fn methods() -> Vec<&'static str> {
-    let mut methods: Vec<&'static str> = ["build", "cancel", "grep", "refresh", "stats", "version"]
-        .into_iter()
-        .chain(QUERIES.iter().map(|&(name, _)| name))
-        .chain(FILE_QUERIES.iter().map(|&(name, _)| name))
-        .collect();
+    let mut methods: Vec<&'static str> = [
+        "build",
+        "cancel",
+        "grep",
+        "merge_cache",
+        "refresh",
+        "stats",
+        "version",
+    ]
+    .into_iter()
+    .chain(QUERIES.iter().map(|&(name, _)| name))
+    .chain(FILE_QUERIES.iter().map(|&(name, _)| name))
+    .collect();
     methods.sort_unstable();
     methods
 }

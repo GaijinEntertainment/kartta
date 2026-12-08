@@ -1,0 +1,16 @@
+{
+  "answer": {
+    "ok": {
+      "merged": 0,
+      "expired": 0,
+      "orphans": 0,
+      "unreadable": 0,
+      "unremoved": 0
+    }
+  },
+  "method": "merge_cache",
+  "params": {
+    "content_cache": "cache",
+    "content_cache_ttl_secs": 3600
+  }
+}

@@ -62,6 +62,7 @@ import implementationsCandidates from '../../../crates/kartta-ffi/tests/golden/i
 import implementationsMethodSet from '../../../crates/kartta-ffi/tests/golden/implementations-method_set.json' with {type: 'json'};
 import implementationsOtherKind from '../../../crates/kartta-ffi/tests/golden/implementations-other_kind.json' with {type: 'json'};
 import implementations from '../../../crates/kartta-ffi/tests/golden/implementations.json' with {type: 'json'};
+import mergeCache from '../../../crates/kartta-ffi/tests/golden/merge_cache.json' with {type: 'json'};
 import listCollapse from '../../../crates/kartta-ffi/tests/golden/list-collapse.json' with {type: 'json'};
 import listNotADirectory from '../../../crates/kartta-ffi/tests/golden/list-not_a_directory.json' with {type: 'json'};
 import listNotFound from '../../../crates/kartta-ffi/tests/golden/list-not_found.json' with {type: 'json'};
@@ -105,6 +106,7 @@ const goldens = {
 	grep,
 	implementations,
 	list,
+	merge_cache: mergeCache,
 	outline,
 	references,
 	refresh,
@@ -254,6 +256,7 @@ const replays: {[M in keyof Methods]: Replay<M>} = {
 	grep: async (kartta, params) => kartta.grep(params),
 	implementations: async (kartta, params) => kartta.implementations(params),
 	list: async (kartta, params) => kartta.list(params),
+	merge_cache: async (kartta, params) => kartta.mergeCache(params),
 	outline: async (kartta, params) => kartta.outline(params),
 	references: async (kartta, params) => kartta.references(params),
 	refresh: async (kartta, params) => kartta.refresh(params),

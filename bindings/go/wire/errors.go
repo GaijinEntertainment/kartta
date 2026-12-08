@@ -35,6 +35,9 @@ const (
 	InvalidGlob Code = "invalid_glob"
 	// InvalidPattern: a grep pattern does not compile.
 	InvalidPattern Code = "invalid_pattern"
+	// CacheFailed: merge_cache could not create or list the directory, or write or publish the merged pack; the packs
+	// it was merging stay in place.
+	CacheFailed Code = "cache_failed"
 	// NotFound: list names a path the index does not hold.
 	NotFound Code = "not_found"
 	// NotADirectory: list names a path that is not a directory.

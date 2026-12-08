@@ -154,6 +154,7 @@ func Test_golden(t *testing.T) {
 		"stats":           typed(func(k *kartta.Kartta, _ struct{}) (*wire.Stats, error) { return k.Stats() }),
 		"version":         typed(func(k *kartta.Kartta, _ struct{}) (*wire.Version, error) { return k.Version() }),
 		"cancel":          typed((*kartta.Kartta).Cancel),
+		"merge_cache":     typed((*kartta.Kartta).MergeCache),
 		"resolution":      typed((*kartta.Kartta).Resolution),
 		"callers":         typed((*kartta.Kartta).Callers),
 		"callees":         typed((*kartta.Kartta).Callees),
