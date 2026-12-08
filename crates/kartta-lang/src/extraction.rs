@@ -257,7 +257,8 @@ pub struct CallRef {
     /// so a language in which a call of no arguments turns definitions away counts one past the written count on both
     /// sides, as DSHL does.
     pub arguments: u8,
-    /// The builtin arithmetic type of each argument of a bare call, and the namespaces its name is looked up in, as
+    /// The builtin arithmetic type of each argument of a bare call or of a call through the language's library
+    /// namespace, and the namespaces a bare call's name is looked up in, as
     /// [`ScalarCall`](crate::scalar::ScalarCall) writes them, after a
     /// [`READ_AS_C`](crate::scalar::READ_AS_C) where the call's file reads as C, where the language reads every
     /// argument's type; `None` for every other call.

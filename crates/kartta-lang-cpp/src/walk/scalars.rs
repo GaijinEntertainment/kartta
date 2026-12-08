@@ -14,9 +14,10 @@ const MOST_PARAMETERS: usize = 8;
 const LONGEST_LITERAL: usize = 128;
 
 impl Replayer<'_, '_> {
-    /// The [`ScalarCall`] text of a bare call whose every argument reads as a builtin arithmetic type: a literal, a
-    /// cast to one, or a local or a parameter declared as one; `None` for any other call.
-    pub(super) fn argument_types(&self, call: Node<'_>) -> Option<String> {
+    /// The [`ScalarCall`] text of a call whose every argument reads as a builtin arithmetic type: a literal, a cast to
+    /// one, or a local or a parameter declared as one, with the namespaces a `bare` call looks its name up in; `None`
+    /// for any other call.
+    pub(super) fn argument_types(&self, call: Node<'_>, bare: bool) -> Option<String> {
         let arguments = call.child_by_field_name("arguments")?;
         let mut cursor = arguments.walk();
         let mut scalars = [Scalar::Int; MOST_ARGUMENTS];
@@ -29,6 +30,9 @@ impl Replayer<'_, '_> {
             count += 1;
         }
         let scalars = scalars.get(..count).filter(|scalars| !scalars.is_empty())?;
+        if !bare {
+            return Some(ScalarCall::write(scalars, &[], &[]));
+        }
         let (enclosing, used) = self.lookup_scopes();
         let enclosing: Vec<&str> = enclosing.iter().map(String::as_str).collect();
         Some(ScalarCall::write(scalars, &enclosing, &used))
@@ -411,6 +415,23 @@ mod tests {
             ]
         );
         assert_eq!(arguments(&raw, "ns::lo"), [None]);
+    }
+
+    #[test]
+    fn a_call_through_the_library_namespace_records_its_scalar_arguments_and_no_scope() {
+        let raw = extract(
+            "namespace render {\n\
+             void f(int a, Point2 p) {\n\
+               std::min(a, 1);\n\
+               ::std::min(a, 2);\n\
+               std::min(a, p);\n\
+               stdext::min(a, 1);\n\
+             }\n\
+             }\n",
+        );
+        assert_eq!(arguments(&raw, "std::min"), [Some("ii"), None]);
+        assert_eq!(arguments(&raw, "::std::min"), [Some("ii")]);
+        assert_eq!(arguments(&raw, "stdext::min"), [None]);
     }
 
     #[test]
