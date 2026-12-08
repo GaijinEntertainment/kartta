@@ -190,6 +190,10 @@ typedef Real Num;
 typedef Real Num;
 #endif
 typedef Num Value;
+using Word = std::uint16_t;
+typedef __m128 Lane;
+typedef Word Worded;
+using Text = std::string;
 
 void mode_declared() { Mode m; }
 void mode_parenthesized() { Mode m(On); }
@@ -215,6 +219,10 @@ void aparted_declared() { Aparted a; }
 void anon_declared() { Anon a; }
 void crate_declared() { Crate c; }
 void value_declared() { Value v; }
+void word_converted() { auto w = Word(1); }
+void lane_declared() { Lane l; }
+void worded_braced() { auto w = Worded{}; }
+void text_declared() { Text t; }
 ";
 
 const C_TYPES: &str = "struct thing { int x; };
@@ -376,6 +384,9 @@ fn a_construction_of_an_enumeration_or_an_alias_of_no_class_calls_nothing() {
         "wrapped_alias_declared",
         "aparted_declared",
         "value_declared",
+        "word_converted",
+        "lane_declared",
+        "worded_braced",
     ] {
         let callees = graph
             .callees(caller, Limits::new(1))
@@ -393,6 +404,7 @@ fn a_construction_of_an_enumeration_or_an_alias_of_no_class_calls_nothing() {
         ["Level::Level"]
     );
     assert_eq!(callees(&engine, "a.cpp", "loop_declared"), ["Loop"]);
+    assert_eq!(callees(&engine, "a.cpp", "text_declared"), ["Text"]);
 }
 
 #[test]
