@@ -1848,6 +1848,7 @@ impl<'g> Cascade<'g> {
         let call = match self.member_of_a_reached_owner(call, &candidates) {
             OwnerMember::Member(at) => return Ok((at, confidence::RECEIVER)),
             OwnerMember::Ambiguous => return Err(Miss::Ambiguous),
+            OwnerMember::Outside => return Err(Miss::Undefined),
             OwnerMember::Elsewhere => {
                 on_a_value = Call {
                     receiver: self.empty_receiver.or(call.receiver),
@@ -2947,7 +2948,7 @@ impl<'g> Cascade<'g> {
     }
 
     /// Whether `class` is in the language's library namespace and one `call` can mean.
-    fn the_library_holds(&self, call: &Call, class: SymbolAt) -> bool {
+    pub(crate) fn the_library_holds(&self, call: &Call, class: SymbolAt) -> bool {
         let qualified = self
             .graph
             .strings
@@ -3013,7 +3014,7 @@ impl<'g> Cascade<'g> {
         match self.member_of_a_reached_owner(call, &of_the_library) {
             OwnerMember::Member(at) => return Ok((at, confidence::RECEIVER)),
             OwnerMember::Ambiguous => return Err(Miss::Ambiguous),
-            OwnerMember::Elsewhere | OwnerMember::NotDeclared => {}
+            OwnerMember::Elsewhere | OwnerMember::NotDeclared | OwnerMember::Outside => {}
         }
         let classes = kept(&of_the_library.targets, |&at| {
             self.graph.sym(at).kind.is_type()
@@ -3029,7 +3030,7 @@ impl<'g> Cascade<'g> {
 
     /// What `written` names inside the language's library namespace, `string` of `std::string` or `::std::string`;
     /// `None` where it spells no name through that namespace.
-    fn in_the_library<'w>(&self, written: &'w str) -> Option<&'w str> {
+    pub(crate) fn in_the_library<'w>(&self, written: &'w str) -> Option<&'w str> {
         let library = self.conventions.library_namespace?;
         let separator = self.conventions.scope_separator.unwrap_or("::");
         (written.trim_start_matches(separator).strip_prefix(library))?.strip_prefix(separator)

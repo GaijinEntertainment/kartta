@@ -404,7 +404,14 @@ fn a_construction_of_an_enumeration_or_an_alias_of_no_class_calls_nothing() {
         ["Level::Level"]
     );
     assert_eq!(callees(&engine, "a.cpp", "loop_declared"), ["Loop"]);
-    assert_eq!(callees(&engine, "a.cpp", "text_declared"), ["Text"]);
+    let text = graph
+        .callees("text_declared", Limits::new(1))
+        .expect("the name is defined");
+    assert_eq!(
+        (text.reached.len(), text.unresolved),
+        (0, 1),
+        "an alias of a std class constructs the library's class, which the graph does not hold"
+    );
 }
 
 #[test]

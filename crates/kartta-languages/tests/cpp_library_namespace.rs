@@ -190,6 +190,77 @@ template <class T> void dependent_order() { std::less<T> order; }
 void elsewhere() { random::bernoulli_distribution one_in(0.5); }
 ";
 
+const VALUES_HEADER: &str = "#pragma once
+
+struct Tone
+{
+  int pitch;
+};
+
+namespace absl
+{
+template <typename T> class Span
+{
+public:
+  T *begin() const { return ptr_; }
+
+private:
+  T *ptr_;
+};
+} // namespace absl
+
+namespace other
+{
+class string
+{
+public:
+  int size() const { return 0; }
+};
+
+struct Ring
+{
+  int front() const { return 0; }
+};
+
+class deque : public Ring
+{
+};
+} // namespace other
+
+namespace std
+{
+template <class T> struct hash;
+template <> struct hash<Tone>
+{
+  unsigned long seed() const { return 1; }
+};
+} // namespace std
+";
+
+const VALUES_USER: &str = "#include <string>
+#include <vector>
+#include \"../vendor/values/values.h\"
+
+typedef std::vector<int> Ints;
+
+int walk() { std::vector<int> values; return *values.begin(); }
+int sized(const std::string &text) { return text.size(); }
+int fronted(const std::deque<int> &items) { return items.front(); }
+int aliased() { Ints values; return *values.begin(); }
+
+class Holder
+{
+public:
+  int first() { return *items.begin(); }
+
+private:
+  std::vector<int> items;
+};
+
+unsigned long seeded() { std::hash<Tone> hasher; return hasher.seed(); }
+int measured() { other::string text; return text.size(); }
+";
+
 fn build() -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
     let files = [
@@ -202,6 +273,8 @@ fn build() -> (TempDir, Engine) {
         ("app/net.cpp", ERRORS_USER),
         ("vendor/declared/declared.h", DECLARED_HEADER),
         ("app/declared.cpp", DECLARED_USER),
+        ("vendor/values/values.h", VALUES_HEADER),
+        ("app/std_values.cpp", VALUES_USER),
     ];
     for (path, source) in files {
         let path = tree.path().join(path);
@@ -345,5 +418,56 @@ fn an_object_declared_as_a_std_class_constructs_only_a_std_class_s() {
     assert_eq!(
         bound("elsewhere"),
         (vec!["bernoulli_distribution::bernoulli_distribution"], 0)
+    );
+}
+
+#[test]
+fn a_member_call_on_a_value_of_a_std_class_binds_only_a_std_class_s_member() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine
+        .graph_of("app/std_values.cpp")
+        .expect("C++ claims the file");
+    let bound = |caller| {
+        let callees = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is defined");
+        let reached: Vec<_> = (callees.reached.iter())
+            .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+            .collect();
+        (reached, callees.unresolved)
+    };
+
+    assert_eq!(
+        ["walk", "sized", "fronted", "aliased", "Holder::first"].map(bound),
+        [
+            (vec![], 2),
+            (vec![], 1),
+            (vec![], 1),
+            (vec![], 2),
+            (vec![], 1)
+        ],
+        "a namesake class of another namespace, or its base, holds no member of the class `std::` names"
+    );
+    assert_eq!(
+        bound("seeded"),
+        (
+            vec![
+                ("std::hash", confidence::RECEIVER),
+                ("hash::seed", confidence::RECEIVER)
+            ],
+            0
+        ),
+        "a program's specialization in `std` that the file reaches holds the member called"
+    );
+    assert_eq!(
+        bound("measured"),
+        (
+            vec![
+                ("other::string", confidence::INCLUDE),
+                ("string::size", confidence::RECEIVER)
+            ],
+            0
+        ),
+        "a class written outside `std` binds its own member"
     );
 }
