@@ -20,6 +20,7 @@ use tree_sitter::{Node, Tree};
 use self::data::{
     alias_declarator_name, at_namespace_scope, data_declarator, data_signature, defines_class_tag,
     field_declarator, field_owner, field_value_types, has_qualifier, has_storage_class,
+    names_implementation_scalar,
 };
 use self::declarator::{
     function_symbol, is_macro_invocation, is_pure_virtual, line_gap_len, nested_scope,
@@ -672,8 +673,9 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     /// The value type of an alias of `written`, which a declarator that is the alias's name alone leaves `plain`: an
-    /// empty path for an alias of no class, a builtin, an enumeration, or through its declarator a pointer, a
-    /// reference, an array or a function, else the class `written` names.
+    /// empty path for an alias of no class, a builtin, an integer or vector type the implementation declares, an
+    /// enumeration, or through its declarator a pointer, a reference, an array or a function, else the class `written`
+    /// names.
     fn alias_value_type(&self, written: Option<Node<'_>>, plain: bool) -> Option<String> {
         let written = written?;
         if !plain
@@ -681,6 +683,7 @@ impl<'s, 't> Replayer<'s, 't> {
                 written.kind(),
                 "primitive_type" | "sized_type_specifier" | "enum_specifier"
             )
+            || names_implementation_scalar(written, self.source)
         {
             return Some(String::new());
         }
@@ -4279,6 +4282,42 @@ template<> struct Traits<int> { int size; };
                 ("Shade", &none),
                 ("Kinded", &none),
                 ("Crate", &["Box".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_alias_of_an_integer_or_vector_type_the_implementation_declares_records_an_empty_value_type()
+     {
+        let raw = extract(
+            b"using Word = std::uint16_t;\ntypedef ::std::size_t Size;\nusing Fast = std::uint_fast32_t;\n\
+              typedef __m128 Lane;\ntypedef __m256i Wide;\ntypedef __int64 Big;\ntypedef __uint128_t Huge;\n\
+              using Text = std::string;\ntypedef std::max_align_t Aligned;\ntypedef uint8x16_t Bytes;\n\
+              typedef __mm_v2f32 Pair;\nusing Other = lib::uint16_t;\n",
+        );
+
+        let types: Vec<(&str, &[String])> = raw
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::TypeAlias)
+            .map(|symbol| (symbol.name.as_str(), symbol.value_types.as_slice()))
+            .collect();
+        let none = [String::new()];
+        assert_eq!(
+            types,
+            [
+                ("Word", &none[..]),
+                ("Size", &none),
+                ("Fast", &none),
+                ("Lane", &none),
+                ("Wide", &none),
+                ("Big", &none),
+                ("Huge", &none),
+                ("Text", &["std::string".to_owned()]),
+                ("Aligned", &["std::max_align_t".to_owned()]),
+                ("Bytes", &["uint8x16_t".to_owned()]),
+                ("Pair", &["__mm_v2f32".to_owned()]),
+                ("Other", &["lib::uint16_t".to_owned()]),
             ]
         );
     }

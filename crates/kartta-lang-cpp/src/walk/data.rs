@@ -6,6 +6,48 @@ use super::name::type_base_name;
 
 const DATA_SIGNATURE_MAX: usize = 160;
 const POINTERS_A_CALL_READS: &str = "**";
+const STD_SCALARS: [&str; 31] = [
+    "int8_t",
+    "int16_t",
+    "int32_t",
+    "int64_t",
+    "int_fast8_t",
+    "int_fast16_t",
+    "int_fast32_t",
+    "int_fast64_t",
+    "int_least8_t",
+    "int_least16_t",
+    "int_least32_t",
+    "int_least64_t",
+    "intmax_t",
+    "intptr_t",
+    "uint8_t",
+    "uint16_t",
+    "uint32_t",
+    "uint64_t",
+    "uint_fast8_t",
+    "uint_fast16_t",
+    "uint_fast32_t",
+    "uint_fast64_t",
+    "uint_least8_t",
+    "uint_least16_t",
+    "uint_least32_t",
+    "uint_least64_t",
+    "uintmax_t",
+    "uintptr_t",
+    "size_t",
+    "ptrdiff_t",
+    "nullptr_t",
+];
+const RESERVED_SCALARS: [&str; 7] = [
+    "__int8",
+    "__int16",
+    "__int32",
+    "__int64",
+    "__int128",
+    "__int128_t",
+    "__uint128_t",
+];
 
 pub(super) fn has_storage_class(node: Node<'_>, class: &str, source: &[u8]) -> bool {
     has_child_spelled(node, "storage_class_specifier", class, source)
@@ -49,6 +91,35 @@ pub(super) fn defines_class_tag(
             ) && written.child_by_field_name("body").is_some()
                 && written.child_by_field_name("name").is_some_and(spells_name)
         })
+}
+
+// constraint: `<cstdint>` and `<cstddef>` declare these names of `std` as integer types and `nullptr_t` as the type of
+// `nullptr` (C++ draft `source/support.tex:1833`, [cstdint.syn], and `:56`-`:61`, [cstddef.syn]), and a program
+// adds no declaration to `std` (`source/lib-intro.tex:3012`, [namespace.std]); clang declares the reserved names as
+// builtin integer types (clang `lib/AST/ASTContext.cpp:1258`, `include/clang/Basic/TokenKinds.def:750` and `:757`)
+// and `__m128` and its kin as vector types (`lib/Headers/xmmintrin.h:21`), and a name with `__` is the
+// implementation's alone (C++ draft `source/lex.tex:1014`, [lex.name])
+/// Whether `written`, a type the grammar reads as a name, names a type the implementation declares as no class: an
+/// integer type of `std`, `std::uint16_t`, a builtin integer type spelled with a reserved name, `__int64`, or an x86
+/// vector type, `__m128`.
+pub(super) fn names_implementation_scalar(written: Node<'_>, source: &[u8]) -> bool {
+    let Ok(spelled) = str::from_utf8(&source[written.byte_range()]) else {
+        return false;
+    };
+    match written.kind() {
+        "qualified_identifier" => spelled
+            .trim_start_matches("::")
+            .strip_prefix("std::")
+            .is_some_and(|name| STD_SCALARS.contains(&name)),
+        "type_identifier" => RESERVED_SCALARS.contains(&spelled) || is_x86_vector(spelled),
+        _ => false,
+    }
+}
+
+/// Whether `name` spells an x86 vector type, `__m128` or `__m256i`: `__m` and a width.
+fn is_x86_vector(name: &str) -> bool {
+    name.strip_prefix("__m")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 pub(super) fn field_owner(node: Node<'_>, source: &[u8]) -> Option<String> {
