@@ -152,6 +152,11 @@ pub struct Walk<'g> {
     /// [`References::local_value`] says: no use binds such a value, so a walk over its callers reaches only the calls
     /// of it from inside that body, and none of its uses as a value.
     pub local_value: bool,
+    /// The recorded uses of a function or a method root that read it as a value outside a call, at the confidence
+    /// floor or above, one a line for each way a line reads it, as [`References::counts`] counts reads and updates:
+    /// code may call it through any of them, and none is among [`reached`](Self::reached). Counted only where the
+    /// walk reached no caller, and 0 otherwise.
+    pub value_reads: usize,
 }
 
 /// A call of a symbol from its own body: a recursion, or a call of another definition of its name that bound the
@@ -468,6 +473,9 @@ impl Graph {
         let mut calls = Calls::new(self);
         let root = calls.select(selector, Calls::caller_count)?;
         let mut walk = calls.walk(root, limits, Calls::callers_of);
+        if walk.reached.is_empty() {
+            walk.value_reads = calls.value_reads(root, limits.min_confidence);
+        }
         if calls.cascade.is_call_target(self.sym(root)) {
             let below_confidence;
             (walk.file_scope, below_confidence) =
@@ -1359,6 +1367,19 @@ impl<'g> Calls<'g> {
         files
     }
 
+    /// The recorded uses of a function or a method that read it as a value outside a call, at `floor` or above, one a
+    /// line for each way a line reads it; 0 for a symbol of any other kind.
+    pub(crate) fn value_reads(&mut self, target: SymbolAt, floor: u8) -> usize {
+        let symbol = self.graph.sym(target);
+        if !is_function_value(symbol.kind) {
+            return 0;
+        }
+        self.resolve_uses(symbol.name);
+        (listed(&self.uses, &target).iter())
+            .filter(|(edge, access)| access.reads() && edge.confidence >= floor)
+            .count()
+    }
+
     pub(crate) fn caller_edges(&mut self, target: SymbolAt) -> &[Edge] {
         self.resolve_callers(self.graph.sym(target).name);
         listed(&self.callers, &target)
@@ -1715,6 +1736,7 @@ impl<'g> Calls<'g> {
                 line: edge.line,
             }),
             local_value: graph.is_local_value(root),
+            value_reads: 0,
         }
     }
 
