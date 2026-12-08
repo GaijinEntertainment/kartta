@@ -258,6 +258,24 @@ pub fn parse_parameters(text: &str) -> Option<Vec<(Parameter<'_>, bool)>> {
         .collect()
 }
 
+/// The mark that leads a call's [`ScalarCall`] text where its file holds no construct only C++ writes, so it compiles
+/// as C unless its name says it is C++ source.
+pub const READ_AS_C: char = '~';
+
+// constraint: the extensions clang reads as C++ or Objective-C++ whatever the file holds, where `.c` and `.h` are C
+// (`lib/Driver/Types.cpp`:311-365, `llvmorg-21.1.8`)
+const CPP_EXTENSIONS: [&str; 9] = ["cc", "cp", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "mm"];
+
+/// Whether a compiler reads the file at `path` as C++ by its extension alone, whatever the file holds.
+#[must_use]
+pub fn names_cpp_source(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    CPP_EXTENSIONS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(extension))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,7 +12,7 @@ use std::fs;
 use kartta::{BuildOptions, Engine, Limits, confidence};
 use tempfile::TempDir;
 
-const FILES: [(&str, &str); 23] = [
+const FILES: [(&str, &str); 25] = [
     (
         "float.h",
         "#pragma once\ninline float lo(float a, float b) { return a < b ? a : b; }\n",
@@ -110,6 +110,14 @@ inline float splat(float a) { return a + 0.f; }
     ),
     ("span_value.h", "#pragma once\nint span = 0;\n"),
     (
+        "plain.c",
+        "#include \"float.h\"\n#include \"int.h\"\n\nfloat c_floats(float a, float b) { return lo(a, b); }\n",
+    ),
+    (
+        "plain.cpp",
+        "#include \"float.h\"\n#include \"int.h\"\n\nfloat cpp_floats(float a, float b) { return lo(a, b); }\n",
+    ),
+    (
         "main.cpp",
         "#include \"float.h\"
 #include \"int.h\"
@@ -145,6 +153,10 @@ float splatted(float a) { return splat(a); }
 int padded() { return pad(1); }
 float middle(float a, float b) { return mid(a, b); }
 int spanned() { return span(1); }
+namespace other {
+double nearer(double a) { return lo(a, a); }
+float hidden(float a) { return lo(a, a); }
+}
 ",
     ),
 ];
@@ -264,5 +276,22 @@ fn a_call_binds_no_overload_of_a_file_its_file_does_not_reach() {
     assert_eq!(
         callees(&engine, "ints"),
         [("int.h".to_owned(), confidence::INCLUDE)]
+    );
+}
+
+#[test]
+fn a_call_in_a_file_that_reads_as_c_binds_no_overload() {
+    let (_tree, engine) = build();
+
+    assert_eq!(callees(&engine, "c_floats"), []);
+}
+
+#[test]
+fn a_call_in_a_cpp_source_that_reads_as_c_binds_the_overload_its_arguments_match() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callees(&engine, "cpp_floats"),
+        [("float.h".to_owned(), confidence::INCLUDE)]
     );
 }

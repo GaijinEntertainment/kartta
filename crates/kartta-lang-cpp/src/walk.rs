@@ -7,6 +7,7 @@ mod sites;
 
 use std::collections::{HashMap, HashSet};
 
+use kartta_lang::scalar::READ_AS_C;
 use kartta_lang::tree::{
     child_nodes, line, preorder, signature, signature_from, text, uncommented,
 };
@@ -48,7 +49,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], objc_copy: bool) -> RawExtrac
     replayer.flush_prototypes();
     replayer.free_namespace_members();
     replayer.keep_free_parameter_types();
-    replayer.drop_constructions_of_c();
+    replayer.drop_cpp_readings_of_c();
     replayer.raw
 }
 
@@ -592,14 +593,21 @@ impl<'s, 't> Replayer<'s, 't> {
         self.raw.calls.push(call);
     }
 
-    /// Drops the constructions a declaration records that only C++ runs where the file holds nothing that only C++
-    /// writes, since C declares such objects too and runs no constructor, and from the copy of an Objective-C file,
-    /// whose classes and methods the copy writes in C++.
-    fn drop_constructions_of_c(&mut self) {
+    /// Drops what only C++ reads into a file where it holds nothing that only C++ writes, and from the copy of an
+    /// Objective-C file, whose classes and methods the copy writes in C++: the constructions a declaration records,
+    /// since C declares such objects too and runs no constructor. It marks the argument types of the file's bare calls
+    /// with [`READ_AS_C`], since C overloads no function (clang `lib/Sema/SemaDecl.cpp`:1489, `llvmorg-21.1.8`) while a
+    /// C++ source of C's syntax alone compiles as C++.
+    fn drop_cpp_readings_of_c(&mut self) {
         if self.reads_as_cpp && !self.objc_copy {
             return;
         }
-        self.raw.calls.retain(|call| !call.initializes_by_default);
+        self.raw.calls.retain_mut(|call| {
+            if let Some(types) = &mut call.argument_types {
+                types.insert(0, READ_AS_C);
+            }
+            !call.initializes_by_default
+        });
     }
 
     /// Records the construction of each object a declaration names without an initializer, or with one the grammar

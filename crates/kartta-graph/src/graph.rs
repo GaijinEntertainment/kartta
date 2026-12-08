@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
+use kartta_lang::scalar;
 use kartta_lang::{
     Conventions, DeclaredTypes, Extraction, IncludeReach, ParentSpelling, Receiver, Receivers,
     Symbol, SymbolFlags, SymbolId, SymbolKind, path,
@@ -1050,13 +1051,29 @@ impl Graph {
                 stored
             })
             .collect();
-        let argument_types = (written.iter().enumerate())
+        let argument_types = self.store_argument_types(extraction, &written);
+        (calls, argument_types)
+    }
+
+    /// The argument types of a file's stored calls, by their index; a call of a file that reads as C keeps none unless
+    /// the file's name says it is C++ source.
+    fn store_argument_types(
+        &mut self,
+        extraction: &Extraction,
+        written: &[&kartta_lang::CallRef],
+    ) -> TypeTexts {
+        let cpp_source = scalar::names_cpp_source(&extraction.file);
+        (written.iter().enumerate())
             .filter_map(|(at, call)| {
-                let arguments = call.argument_types.as_deref()?;
+                let text = call.argument_types.as_deref()?;
+                let arguments = match text.strip_prefix(scalar::READ_AS_C) {
+                    Some(_) if !cpp_source => return None,
+                    Some(arguments) => arguments,
+                    None => text,
+                };
                 Some((u32::try_from(at).ok()?, self.strings.intern(arguments)))
             })
-            .collect();
-        (calls, argument_types)
+            .collect()
     }
 
     fn store_file_scope_names(&mut self, extraction: &Extraction) -> Box<[Str]> {
