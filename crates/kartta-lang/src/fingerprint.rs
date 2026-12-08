@@ -80,7 +80,7 @@ fn build_lock(out_dir: &Path, manifest_dir: &Path) -> Option<PathBuf> {
         .find(|lock| lock.is_file())
 }
 
-fn head(manifest: &str, resolved: &str) -> u64 {
+const fn head(manifest: &str, resolved: &str) -> u64 {
     let digest = fnv(fnv(OFFSET, manifest.as_bytes()), &[0xff]);
     fnv(fnv(digest, resolved.as_bytes()), &[0xff])
 }
@@ -140,12 +140,14 @@ fn var(name: &str) -> io::Result<OsString> {
 
 pub(crate) const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
-pub(crate) fn fnv(digest: u64, bytes: &[u8]) -> u64 {
+pub(crate) const fn fnv(mut digest: u64, mut bytes: &[u8]) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01b3;
 
-    bytes.iter().fold(digest, |digest, &byte| {
-        (digest ^ u64::from(byte)).wrapping_mul(PRIME)
-    })
+    while let [byte, rest @ ..] = bytes {
+        digest = (digest ^ *byte as u64).wrapping_mul(PRIME);
+        bytes = rest;
+    }
+    digest
 }
 
 fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -166,7 +168,7 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use super::{build_lock, head, resolved_versions};
+    use super::{OFFSET, build_lock, fnv, head, resolved_versions};
 
     fn lock_in(dir: &Path) -> PathBuf {
         fs::create_dir_all(dir).unwrap();
@@ -185,6 +187,20 @@ mod tests {
              [[package]]\nname = \"tree-sitter\"\nversion = \"{runtime}\"\nsource = \"registry\"\n\n\
              [[package]]\nname = \"tree-sitter-cpp\"\nversion = \"{grammar}\"\nchecksum = \"00\"\n"
         )
+    }
+
+    #[test]
+    fn the_digest_is_fnv_1a_whether_compile_time_or_run_time_computes_it() {
+        const AT_COMPILE_TIME: u64 = fnv(OFFSET, b"foobar");
+
+        assert_eq!(
+            AT_COMPILE_TIME, 0x8594_4171_f739_67e8,
+            "the FNV-1a 64 of \"foobar\", which every fingerprint's node-types digest was computed with"
+        );
+        assert_eq!(
+            fnv(OFFSET, std::hint::black_box(b"foobar")),
+            AT_COMPILE_TIME
+        );
     }
 
     #[test]
