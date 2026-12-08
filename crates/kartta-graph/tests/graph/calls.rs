@@ -5220,6 +5220,40 @@ fn the_symbol_cap_reports_what_it_turned_away_and_left_unexpanded() {
 }
 
 #[test]
+fn a_walk_counts_how_many_calls_away_it_reached_every_symbol() {
+    let graph = graph(&[file(
+        "a.go",
+        vec![
+            function("target", 1),
+            function("a", 10),
+            function("b", 20),
+            function("c", 30),
+            function("d", 40),
+        ],
+        vec![
+            call(1, "target", 11),
+            call(2, "target", 21),
+            call(3, "a", 31),
+            call(4, "b", 41),
+        ],
+    )]);
+    let whole_depth = |limits: Limits| {
+        (graph.callers("target", limits))
+            .expect("target is defined")
+            .whole_depth
+    };
+
+    assert_eq!(
+        [
+            whole_depth(Limits::new(3)),
+            whole_depth(Limits::new(3).with_max_symbols(4)),
+            whole_depth(Limits::new(3).with_max_symbols(2)),
+        ],
+        [3, 1, 0]
+    );
+}
+
+#[test]
 fn a_cap_reached_only_by_symbols_already_visited_cuts_nothing() {
     let graph = graph(&[file(
         "a.go",

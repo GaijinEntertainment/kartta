@@ -139,6 +139,9 @@ pub struct Seed<'g> {
     pub truncated: bool,
     /// The callers the cap turned away at the symbol where it stopped the walk.
     pub turned_away: usize,
+    /// How many calls from the symbol the walk reached every caller within its limits, as
+    /// [`Walk::whole_depth`](crate::Walk::whole_depth) counts it.
+    pub whole_depth: u32,
     /// The callers reached whose own callers the walk did not follow: those at the depth bound, the symbol itself at a
     /// depth of 0, and those the cap left.
     pub unexpanded: usize,
@@ -349,6 +352,7 @@ impl<'g> Analysis<'g> {
             consumer_dirs,
             truncated: left_out.truncated,
             turned_away: left_out.turned_away,
+            whole_depth: left_out.whole_depth,
             unexpanded: left_out.unexpanded,
             below_confidence: left_out.below_confidence,
         }
