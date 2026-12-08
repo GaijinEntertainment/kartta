@@ -14,9 +14,10 @@ use kartta_lang::{
 use crate::order::PathOrder;
 use crate::resolve::derives;
 use crate::stored::{
-    Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
-    StoredCallable, StoredFile, StoredLocalCall, StoredReExport, StoredSymbol, StoredUse, SymbolAt,
-    TypeTexts, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
+    Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding,
+    StoredBlanketImpl, StoredCall, StoredCallable, StoredFile, StoredLocalCall, StoredReExport,
+    StoredSymbol, StoredUse, SymbolAt, TypeTexts, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR,
+    ValueTypes,
 };
 use crate::strings::{Str, Strings};
 use crate::twins::{without_arguments, without_own_arguments};
@@ -55,6 +56,8 @@ pub struct Graph {
     build_constraints: HashMap<u32, Str, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a language of modules marks a file so
     exports_only: HashSet<u32, FixedState>,
+    // constraint: by slot and apart from `StoredFile`, as only a Rust file holds one, and few of those
+    blanket_impls: HashMap<u32, Box<[StoredBlanketImpl]>, FixedState>,
     pub(crate) symbols: usize,
 }
 
@@ -272,6 +275,7 @@ impl Graph {
             named_at_file_scope,
             build_constraints,
             exports_only,
+            blanket_impls,
             symbols: _,
         } = self;
         let held_files: usize = files
@@ -305,6 +309,10 @@ impl Graph {
             + lists(named_at_file_scope)
             + build_constraints.allocation_size()
             + exports_only.allocation_size()
+            + blanket_impls.allocation_size()
+            + (blanket_impls.values())
+                .map(|held| size_of_val(&**held))
+                .sum::<usize>()
     }
 
     /// Takes in one file's extraction, replacing whatever the graph held for the same path.
@@ -338,6 +346,10 @@ impl Graph {
         }
         if extraction.exports_only {
             self.exports_only.insert(slot);
+        }
+        if !extraction.blanket_impls.is_empty() {
+            let held = self.store_blanket_impls(extraction);
+            self.blanket_impls.insert(slot, held);
         }
         self.index(slot);
         for target in &extraction.test_includes {
@@ -864,6 +876,23 @@ impl Graph {
         }
     }
 
+    fn store_blanket_impls(&mut self, extraction: &Extraction) -> Box<[StoredBlanketImpl]> {
+        (extraction.blanket_impls.iter())
+            .map(|blanket| StoredBlanketImpl {
+                interface: self.strings.intern(&blanket.interface),
+                interface_file: (blanket.interface_file.as_deref())
+                    .map(|file| self.strings.intern(file)),
+                line: blanket.line,
+            })
+            .collect()
+    }
+
+    /// Each blanket impl the graph holds, with the slot of its file.
+    pub(crate) fn blanket_impls(&self) -> impl Iterator<Item = (u32, &StoredBlanketImpl)> {
+        (self.blanket_impls.iter())
+            .flat_map(|(&slot, held)| held.iter().map(move |blanket| (slot, blanket)))
+    }
+
     fn store_assertions(&mut self, extraction: &Extraction) -> Box<[StoredAssertion]> {
         extraction
             .assertions
@@ -1315,6 +1344,7 @@ impl Graph {
         };
         self.build_constraints.remove(&slot);
         self.exports_only.remove(&slot);
+        self.blanket_impls.remove(&slot);
         for key in parent_keys {
             unlist(&mut self.parented, key, |&held| held != slot);
         }

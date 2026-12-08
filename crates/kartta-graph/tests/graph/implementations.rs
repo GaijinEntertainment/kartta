@@ -2,7 +2,9 @@
 //! depth bound and the limit left out.
 
 use kartta_graph::{Graph, Implementations, Limits, OutsideImplementations, Selector};
-use kartta_lang::{Conventions, Extraction, ImportBinding, Symbol, SymbolKind, ValueUses};
+use kartta_lang::{
+    BlanketImpl, Conventions, Extraction, ImportBinding, Symbol, SymbolKind, ValueUses,
+};
 
 use crate::{file, graph_of as graph, including};
 
@@ -60,6 +62,41 @@ fn hierarchy() -> Graph {
             ),
         ],
     )
+}
+
+fn blanket(path: &str, interface: &str, line: u32) -> Extraction {
+    let mut extraction = file(path, Vec::new());
+    extraction.blanket_impls = vec![BlanketImpl::new(interface.to_owned(), line)];
+    extraction
+}
+
+fn blankets(implementations: &Implementations<'_>) -> Vec<String> {
+    (implementations.blanket_impls.iter())
+        .map(|blanket| format!("{}:{}", blanket.file, blanket.line))
+        .collect()
+}
+
+#[test]
+fn a_type_lists_the_blanket_impls_whose_trait_reaches_it_until_their_file_goes() {
+    let mut graph = graph(
+        Conventions::default(),
+        &[
+            file("a/tr.rs", vec![ty("Tr", "Tr", 1, &[])]),
+            blanket("a/wide.rs", "Tr", 3),
+            blanket("a/more.rs", "Tr", 7),
+            blanket("a/other.rs", "Other", 2),
+            file("b/tr.rs", vec![ty("Tr", "Tr", 1, &[])]),
+            blanket("b/wide.rs", "Tr", 5),
+        ],
+    );
+    let near = |graph: &Graph| {
+        let near = graph.implementations(Selector::new("Tr", Some("a/")), 1, 10);
+        blankets(&near.expect("a type"))
+    };
+
+    assert_eq!(near(&graph), ["a/more.rs:7", "a/wide.rs:3"]);
+    assert!(graph.remove("a/more.rs"));
+    assert_eq!(near(&graph), ["a/wide.rs:3"]);
 }
 
 #[test]

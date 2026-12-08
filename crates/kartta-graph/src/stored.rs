@@ -527,6 +527,13 @@ pub(crate) struct StoredAssertion {
     pub(crate) interface_file: Option<Str>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StoredBlanketImpl {
+    pub(crate) interface: Str,
+    pub(crate) interface_file: Option<Str>,
+    pub(crate) line: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Occurrence {
     pub(crate) at: SymbolAt,
