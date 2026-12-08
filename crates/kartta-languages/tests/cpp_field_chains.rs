@@ -123,6 +123,24 @@ struct HoldsMiddle
 int viaChain(HoldsMiddle h) { return h.middle.f(); }
 ";
 
+const INDEXED: &str = "struct Cell
+{
+\tint mLayer;
+};
+
+struct Other
+{
+\tint mLayer;
+};
+
+struct Grid
+{
+\tCell cells[4];
+};
+
+int viaIndexedField(Grid g, int i) { return g.cells[i].mLayer; }
+";
+
 fn build() -> (TempDir, Engine) {
     build_of(CHAINS)
 }
@@ -217,6 +235,14 @@ fn a_use_through_a_chain_whose_last_class_gives_no_such_field_binds_as_on_a_valu
         users(&engine, "Only::count"),
         ["throughAClassWithoutTheField", "throughAnUnseenClass"]
     );
+}
+
+#[test]
+fn a_use_on_an_element_of_a_field_binds_through_the_field_s_class() {
+    let (_tree, engine) = build_of(INDEXED);
+
+    assert_eq!(users(&engine, "Cell::mLayer"), ["viaIndexedField"]);
+    assert_eq!(users(&engine, "Other::mLayer"), Vec::<String>::new());
 }
 
 #[test]
