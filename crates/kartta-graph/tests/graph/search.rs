@@ -495,6 +495,19 @@ fn the_fill_up_drops_the_query_s_whitespace_and_demotes_generated_code() {
 }
 
 #[test]
+fn a_search_of_the_words_alone_runs_no_fill_up() {
+    let graph = graph(&[file(
+        "a.go",
+        vec![symbol("cfg", "cfg", 1), symbol("configure", "configure", 2)],
+    )]);
+
+    let found = graph.search_words("cfg", 10);
+
+    assert_eq!(names(&found), ["cfg"]);
+    assert_eq!((found.total, found.fuzzy_total), (1, None));
+}
+
+#[test]
 fn a_fill_up_hit_follows_the_word_hits_and_counts_only_itself() {
     let graph = graph(&[file(
         "a.go",

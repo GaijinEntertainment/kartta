@@ -127,9 +127,9 @@ stale when another file changes.
   weighed by the share of the query's words each holds and doubled for those in query order, a name that is the query
   first, generated and vendored code demoted, counting every match, those a name matched rather than a path, the
   query's words no definition holds and those past the eighth. When the words match fewer definitions than the limit,
-  a fill-up adds those whose name or qualified name spells the query in order, and counts them. Each file keeps the
-  distinct words of its definitions and path, gathered by the first search, so building spends nothing on search and a
-  search splits only the names of the files that may hold a word it asks for.
+  a fill-up adds those whose name or qualified name spells the query in order, and counts them; `Graph::search_words`
+  answers without it. Each file keeps the distinct words of its definitions and path, gathered by the first search, so
+  building spends nothing on search and a search splits only the names of the files that may hold a word it asks for.
 - `Graph::callers` and `Graph::callees` — the callers or callees of a callable, to a depth, above a confidence floor and
   under a symbol cap, counting what the cap, the depth bound and the floor left out. Each also gives the callable's
   call of itself, which the symbols reached do not list. The callers also count the calls of the callable's name that
