@@ -108,6 +108,47 @@ class LeakCheck(unittest.TestCase):
         self.assertEqual(done.stdout, '')
         self.assertEqual(done.stderr, 'clean: 2 lines read, 1 private tree checked\n')
 
+    def test_a_public_copy_publishes_only_the_paths_it_holds(self):
+        self.write_tree('engine', ['pub/extra/vendored.go'])
+        copy = self.write_tree('engine-public', ['pub/open/handler.go'])
+        self.configure(public_copy=str(copy))
+        done = self.check('The vendored code sits in pub/extra.', 'The handler sits in pub/open.',
+                          'The file name vendored.go stays open under the prefix.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: pub/extra'])
+
+    def test_a_directory_the_public_copy_holds_passes_with_none_of_its_files(self):
+        self.write_tree('engine', ['pub/lib/old.go'])
+        copy = self.write_tree('engine-public', ['pub/lib/new.go'])
+        self.configure(public_copy=str(copy))
+        done = self.check('The library sits in pub/lib.', 'Its old version is pub/lib/old.go.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:2: pub/lib/old.go'])
+
+    def test_identifiers_keep_the_prefix_rule_and_the_copy_publishes_its_own(self):
+        self.write('engine/pub/extra/vendored.go', 'package extra\n\nfunc VendoredHandler() {}\n')
+        self.write('engine/closed/secret/vault.go', 'package secret\n\nfunc SharedHelper() {}\nfunc VaultSecret() {}\n')
+        copy = self.write_tree('engine-public', ['pub/open/handler.go'])
+        self.write('engine-public/pub/open/shared.go', 'package open\n\nfunc SharedHelper() {}\n')
+        self.configure(public_copy=str(copy))
+        done = self.check('It calls `VendoredHandler`.', 'It calls `SharedHelper`.', 'It calls `VaultSecret`.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:3: VaultSecret'])
+
+    def test_without_a_public_copy_a_published_prefix_publishes_all_it_holds(self):
+        self.write_tree('engine', ['pub/extra/vendored.go'])
+        self.configure()
+        done = self.check('The vendored code sits in pub/extra.')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_missing_public_copy_fails_before_any_text_is_read(self):
+        self.configure(public_copy=str(self.root / 'unpublished'))
+        done = self.run_check(str(self.root / 'absent.md'))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('private tree `engine`', done.stderr)
+        self.assertIn(str(self.root / 'unpublished'), done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
+
     def test_a_missing_tree_fails_before_any_text_is_read(self):
         self.configure(path=str(self.root / 'unmounted'))
         for args in (['--rebuild'], [str(self.root / 'absent.md')]):

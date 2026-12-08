@@ -17,7 +17,9 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   or more characters with a capital letter that only a private tree declares (a Go top-level `func` or `type`, or a
   TypeScript `export` declaration). A path that exists in a private tree on disk, outside what it publishes and its
   third-party code, is a hit at check time. A directory that holds a published path, a published prefix's parent
-  included, is published whatever else it holds.
+  included, is published whatever else it holds. Where a private tree names its `public_copy`, a path under a
+  published prefix is published only when the copy holds it, and the copy counts as a public source; file names and
+  identifiers keep the prefix rule.
 - A clean run prints `clean: <n> lines read, <m> private trees checked` on stderr, and a run with hits
   `flagged: <hits> of <n> lines read, ...`, so a clean pass tells itself apart from a run that checked nothing; stdout
   holds only the hits. A private tree whose `path` is not a directory stops `leak check` and `leak lexicon` with a

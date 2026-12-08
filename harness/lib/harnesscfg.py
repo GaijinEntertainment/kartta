@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "config.example.toml"
 TREE_KEYS = {"name", "url", "rev", "path", "languages", "private", "repo", "public_name", "public_prefixes",
-             "third_party", "closed_dirs", "closed_vendor", "subroots"}
+             "third_party", "closed_dirs", "closed_vendor", "subroots", "public_copy"}
 USAGE = "usage: harness config check | get <dotted.key> | tree <name> [field]"
 _loaded = None
 

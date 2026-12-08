@@ -36,6 +36,8 @@ work = "~/kartta-work"
 #   closed_dirs      a regular expression of directories closed even under a public prefix
 #   closed_vendor    directory names closed even under a public prefix
 #   subroots         directories a path in text may be written relative to, "" for the tree's top
+#   public_copy      the public copy of the tree, laid out as the tree is: a path under a published prefix is published
+#                    only when the copy holds it, and the copy counts as a public source
 #
 # [[trees]]
 # name = "engine"

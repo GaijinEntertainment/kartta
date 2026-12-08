@@ -120,13 +120,14 @@ with the server as its only tool, and grades the tool it picked, its arguments a
 A tree the configuration marks `private` is measured like any other, and outside the machine is named only by its
 `public_name`.
 `leak check` flags each line of a file, or of a git range's messages and added lines, that names one: a configured
-word, a path its closed part holds, a source file name longer than eight characters only that part holds, an
-identifier only it declares (a Go top-level `func` or `type`, or a TypeScript `export` declaration); a closing line on
-stderr counts the lines read and the private trees checked, and a private tree whose `path` is not a directory stops
-the check before it reads any text. `leak lexicon` rebuilds the lexicon from the private trees, and `leak selftest`
-runs the check over throwaway trees and checks what it reports. `land pr` merges a pull request only when the
-configured checkout is on `main`, CI's `ci-ok` passed and the leak check found nothing in the PR's text, messages and
-added lines, then removes the branch and its worktree.
+word, a path its closed part holds (where the tree names its `public_copy`, a path under a published prefix that the
+copy does not hold is closed), a source file name longer than eight characters only that part holds, an identifier
+only it declares (a Go top-level `func` or `type`, or a TypeScript `export` declaration); a closing line on stderr
+counts the lines read and the private trees checked, and a private tree whose `path` is not a directory stops the check
+before it reads any text. `leak lexicon` rebuilds the lexicon from the private trees, and `leak selftest` runs the
+check over throwaway trees and checks what it reports. `land pr` merges a pull request only when the configured
+checkout is on `main`, CI's `ci-ok` passed and the leak check found nothing in the PR's text, messages and added lines,
+then removes the branch and its worktree.
 
 ### Language references and probes: `harness probe`, `harness setup compilers` (`notes/language-references.md`)
 
