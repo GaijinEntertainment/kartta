@@ -838,6 +838,18 @@ impl Cascade<'_> {
                 .is_some_and(|up| up.owners.contains(&owner))
     }
 
+    /// Whether a class `own` names derives from a base the graph holds no type of, whose members the graph cannot see.
+    pub(crate) fn derives_from_a_type_not_held(&self, own: Str) -> bool {
+        self.owner_ancestors(own).is_some_and(|up| {
+            (up.owners.iter()).any(|&base| {
+                !self
+                    .named(base)
+                    .iter()
+                    .any(|&at| self.graph.sym(at).kind.is_type())
+            })
+        })
+    }
+
     fn owner_ancestors(&self, own: Str) -> Option<Rc<Ancestors>> {
         derived(&self.owner_ancestors, own, || {
             match self.conventions.owner_chain_separator {

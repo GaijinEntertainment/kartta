@@ -148,6 +148,7 @@ float mixed(float a) { return lo(a, 1); }
 Point2 points(Point2 p) { return lo(p, p); }
 float aliased(float a, float b) { return hi(a, b); }
 struct Derived : Base { int inherited() { return lo(1, 2); } };
+struct Outside : Unheld { float inside(float a, float b) { return lo(a, b); } };
 int shut_down(int fd) { return shut(fd); }
 float splatted(float a) { return splat(a); }
 int padded() { return pad(1); }
@@ -305,4 +306,11 @@ fn a_call_in_a_cpp_source_that_reads_as_c_binds_the_overload_its_arguments_match
         callees(&engine, "cpp_floats"),
         [("float.h".to_owned(), confidence::INCLUDE)]
     );
+}
+
+#[test]
+fn a_call_in_a_member_binds_no_free_function_where_a_base_is_one_the_graph_does_not_hold() {
+    let (_tree, engine) = build();
+
+    assert_eq!(callees(&engine, "Outside::inside"), []);
 }
