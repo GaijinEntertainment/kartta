@@ -540,7 +540,12 @@ mod tests {
             .with_reflected(true)
             .with_made(true)
             .with_label(true);
-        let free = Symbol::new("ünïcode", SymbolKind::EnumVariant, 1, 1);
+        let mut free = Symbol::new("ünïcode", SymbolKind::EnumVariant, 1, 1);
+        free.parameter_types = Some("f,$0,@Point2,=?".to_owned());
+        let mut calls = every_call_mark();
+        if let Some(call) = calls.last_mut() {
+            call.argument_types = Some("fi|;a::b;=std".to_owned());
+        }
 
         RawExtraction {
             symbols: vec![method, free],
@@ -553,7 +558,7 @@ mod tests {
                 definition: SymbolId(0),
                 line: 2,
             }],
-            calls: every_call_mark(),
+            calls,
             local_calls: vec![LocalCall {
                 site_of: SymbolId(0),
                 local: SymbolId(1),
