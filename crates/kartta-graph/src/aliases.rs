@@ -24,6 +24,22 @@ impl Cascade<'_> {
     /// alias template takes. `None` where no name of the spelling names an alias, where the chain comes back to an
     /// alias it passed, or where it ends at a name no class of the graph has.
     pub(crate) fn through_aliases(&self, call: &Call, written: &str) -> Option<(Str, String)> {
+        self.class_spelled(self.aliased_spelling(call, written)?)
+    }
+
+    /// The class of the graph that `spelled` names by its last name, with `spelled`; `None` where no class has it.
+    pub(crate) fn class_spelled(&self, spelled: String) -> Option<(Str, String)> {
+        let bare = spelled.rsplit(self.conventions.scope_separator?).next()?;
+        let class = self.graph.strings.get(bare)?;
+        self.named(class)
+            .iter()
+            .any(|&at| derives(self.graph.sym(at).kind))
+            .then_some((class, spelled))
+    }
+
+    /// The spelling a receiver's spelling reaches through the type aliases its names name, as
+    /// [`Self::through_aliases`] follows them, whether or not a class of the graph has its last name.
+    pub(crate) fn aliased_spelling(&self, call: &Call, written: &str) -> Option<String> {
         let written = unargued(written);
         let separator = self.conventions.scope_separator?;
         let caller = call.caller_at();
@@ -50,12 +66,7 @@ impl Cascade<'_> {
         let Cow::Owned(spelled) = spelled else {
             return None;
         };
-        let bare = spelled.rsplit(separator).next()?;
-        let class = self.graph.strings.get(bare)?;
-        self.named(class)
-            .iter()
-            .any(|&at| derives(self.graph.sym(at).kind))
-            .then_some((class, spelled))
+        Some(spelled)
     }
 
     // constraint: C++ looks a name up in the class around the use before the namespaces around it, and a name after a

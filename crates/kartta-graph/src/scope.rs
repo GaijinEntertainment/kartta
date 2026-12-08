@@ -46,6 +46,9 @@ pub(crate) enum OwnerMember {
     Elsewhere,
     /// The language has no nested scopes, or the call names no receiver.
     NotDeclared,
+    /// The receiver spells its class through the language's library namespace, and no class there that the call can
+    /// mean holds the member: the callee lies outside the graph.
+    Outside,
 }
 
 #[derive(Debug, Clone)]
@@ -1522,6 +1525,12 @@ impl Cascade<'_> {
         None
     }
 
+    // constraint: a member call's name is looked up in the class of its object expression (C++ draft
+    // `source/basic.tex:2458` and :2481, [basic.lookup.qual.general]; clang `lib/Sema/SemaExprMember.cpp:1290` and
+    // :653, `LookupMemberExpr` and `LookupMemberExprInRecord`), and a class written through `std` is one of `std`
+    // (`lib/Sema/SemaDecl.cpp:332`, `Sema::getTypeName`), so a receiver whose spelling reaches `std` through its
+    // aliases binds only a member of a class there that the call can mean, or of its bases, else nothing: the standard
+    // library the build compiles against is outside the graph
     /// The member of the class of the bare name `class` that the call's file reaches, of namesakes the one `written`
     /// names, where an alias that `written` names stands for the class it names.
     fn member_of_a_reached_class(
@@ -1530,19 +1539,34 @@ impl Cascade<'_> {
         candidates: &Candidates<'_>,
         (class, written): (Str, &str),
     ) -> OwnerMember {
-        let aliased = self.through_aliases(call, written);
+        let reached = self.aliased_spelling(call, written);
+        let library = self
+            .in_the_library(reached.as_deref().unwrap_or(written))
+            .is_some();
+        let aliased = reached.and_then(|spelled| self.class_spelled(spelled));
         let (class, spelled) = aliased
             .as_ref()
             .map_or((class, written), |(aliased, spelled)| {
                 (*aliased, spelled.as_str())
             });
-        let owned = candidates.with_owner(self.graph, class);
+        let named = candidates.with_owner(self.graph, class);
+        let owned = if library {
+            kept(&named, |&at| {
+                self.class_of(at)
+                    .is_some_and(|class| self.the_library_holds(call, class))
+            })
+        } else {
+            Cow::Borrowed(&*named)
+        };
         let tier = self.reached_tier(call.file, &owned);
         let tier = self.with_specializations(call.file, tier, &owned);
         match self.twin(call.caller_at(), spelled, &tier) {
             Some(Twin::Member(at) | Twin::Namesake(at)) => OwnerMember::Member(at),
             Some(Twin::Unnamed(_)) => OwnerMember::Ambiguous,
-            None => self.member_of_a_base(call, candidates, (class, spelled)),
+            None => match self.member_of_a_base(call, candidates, (class, spelled)) {
+                OwnerMember::Elsewhere if library => OwnerMember::Outside,
+                found => found,
+            },
         }
     }
 
@@ -1560,7 +1584,10 @@ impl Cascade<'_> {
         if self.conventions.inherited_members != InheritedMembers::Found {
             return OwnerMember::Elsewhere;
         }
-        let types = kept(self.named(class), |&at| derives(self.graph.sym(at).kind));
+        let library = self.in_the_library(written).is_some();
+        let types = kept(self.named(class), |&at| {
+            derives(self.graph.sym(at).kind) && (!library || self.the_library_holds(call, at))
+        });
         let tier = self.reached_tier(call.file, &types);
         let tier = self.with_specializations(call.file, tier, &types);
         let Some(Twin::Member(ty) | Twin::Namesake(ty)) =
