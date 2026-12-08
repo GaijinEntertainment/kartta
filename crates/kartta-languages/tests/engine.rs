@@ -1951,6 +1951,49 @@ fn a_rust_call_on_a_local_binds_the_method_of_the_type_its_struct_literal_names(
 }
 
 #[test]
+fn a_rust_call_on_a_local_binds_the_method_of_the_field_type_its_struct_pattern_binds() {
+    let tree = tree_of(&[(
+        "src/lib.rs",
+        "pub struct PackWriter;\n\
+         impl PackWriter {\n\
+         \x20   pub fn publish(self) -> u32 {\n\
+         \x20       0\n\
+         \x20   }\n\
+         }\n\
+         pub struct Shared {\n\
+         \x20   writer: PackWriter,\n\
+         \x20   n: u32,\n\
+         }\n\
+         impl Shared {\n\
+         \x20   pub fn publish(self) -> u32 {\n\
+         \x20       let Self { writer, .. } = self;\n\
+         \x20       writer.publish()\n\
+         \x20   }\n\
+         \x20   pub fn through_field(self) -> u32 {\n\
+         \x20       self.writer.publish()\n\
+         \x20   }\n\
+         }\n",
+    )]);
+    let engine = build(&tree, &["rust"]);
+    let (_, graph) = engine
+        .graph_of("src/lib.rs")
+        .expect("a language claims the file");
+    let callers = graph
+        .callers("PackWriter::publish", Limits::new(1))
+        .expect("the name is defined");
+
+    assert_eq!(
+        (callers.reached.iter())
+            .map(|reached| (reached.symbol.name, reached.symbol.line, reached.confidence))
+            .collect::<Vec<_>>(),
+        [
+            ("publish", 12, confidence::RECEIVER),
+            ("through_field", 16, confidence::RECEIVER),
+        ]
+    );
+}
+
+#[test]
 fn a_rust_call_on_a_local_binds_through_the_path_its_struct_literal_names() {
     let tree = tree_of(&[
         ("src/lib.rs", "mod b;\nmod caller;\n"),

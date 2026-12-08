@@ -30,11 +30,13 @@ pub(super) enum Kept {
     Returned(usize),
 }
 
-// constraint: what a binding holds: the path of its type in the source, or, for a `let` of a method call, the place in
-// `returned_locals` of the path the graph reads
+// constraint: what a binding holds: the path of its type in the source, written in its function or, for a field a
+// struct pattern binds, in the struct's declaration; or, for a `let` of a method call, the place in `returned_locals`
+// of the path the graph reads
 #[derive(Clone)]
 pub(super) enum LocalType {
     Written(Range<usize>),
+    Field(Range<usize>),
     Returned(usize),
 }
 
@@ -80,7 +82,21 @@ impl Emitter<'_> {
 
     // constraint: a `let` of a name, `mut` or not, names the type it declares as a parameter does, the type its
     // initializer constructs, or what its method call returns; any other pattern names none
-    pub(super) fn local_type(&mut self, local: Node<'_>) -> Option<LocalType> {
+    pub(super) fn type_locals(
+        &mut self,
+        local: Node<'_>,
+        names: &mut [(&[u8], Option<LocalType>)],
+    ) {
+        if let Some(declared) = self.local_type(local) {
+            for (_, typed) in names {
+                *typed = Some(declared.clone());
+            }
+        } else if let Some(pattern) = local.child_by_field_name("pattern") {
+            self.destructured_types(pattern, names);
+        }
+    }
+
+    fn local_type(&mut self, local: Node<'_>) -> Option<LocalType> {
         plain_name(local.child_by_field_name("pattern")?)?;
         let source = self.source;
         if let Some(declared) = local.child_by_field_name("type") {
@@ -95,6 +111,49 @@ impl Emitter<'_> {
         let returned = self.returned_receiver(held, unwrapped, 0)?;
         self.returned_locals.push(returned);
         Some(LocalType::Returned(self.returned_locals.len() - 1))
+    }
+
+    // constraint: a struct pattern types each name one of its fields binds, `f`, `f: name`, `ref f` or `mut f`, with
+    // the field's declared type, as rustc's `check_struct_pat_fields` does (rustc_hir_typeck/src/pat.rs:2118); its path
+    // is `Self`, the struct beside the impl, or a bare name no `use` of a block around it brings; a longer path, a
+    // nested pattern and a struct another file declares name none
+    fn destructured_types(&self, pattern: Node<'_>, names: &mut [(&[u8], Option<LocalType>)]) {
+        let source = self.source;
+        let Some(path) =
+            (pattern.child_by_field_name("type")).filter(|_| pattern.kind() == "struct_pattern")
+        else {
+            return;
+        };
+        let spelled = &source[path.byte_range()];
+        let structure = if spelled == b"Self" {
+            own_struct(pattern, source)
+        } else {
+            let module = self.modules.last().map(|module| module.end);
+            let shadowed = std::str::from_utf8(spelled)
+                .is_ok_and(|name| self.in_use_scope(name, pattern.start_byte(), module));
+            (!shadowed)
+                .then(|| declared_struct(spelled, pattern, source))
+                .flatten()
+        };
+        let Some(structure) = structure else {
+            return;
+        };
+        for field in named_child_nodes(pattern).filter(|field| field.kind() == "field_pattern") {
+            let Some(name) = field.child_by_field_name("name") else {
+                continue;
+            };
+            let bound = field
+                .child_by_field_name("pattern")
+                .map_or(Some(name), binding_name);
+            let (Some(bound), Some(declared)) = (bound, declared_field(structure, name, source))
+            else {
+                continue;
+            };
+            let bound = &source[bound.byte_range()];
+            if let Some((_, typed)) = names.iter_mut().find(|(name, _)| *name == bound) {
+                *typed = Some(LocalType::Field(declared.byte_range()));
+            }
+        }
     }
 
     // constraint: a method call on a chain names the type the chain holds: the type `T::f()` constructs, read as a
@@ -125,14 +184,17 @@ impl Emitter<'_> {
             return None;
         }
         if held.kind() == "identifier" {
-            let (LocalType::Written(written), local) =
-                self.declared_type(&source[held.byte_range()])?
-            else {
-                return None;
+            let (declared, local) = self.declared_type(&source[held.byte_range()])?;
+            let (written, around) = match declared {
+                LocalType::Written(written) => (written, enclosing_function(chain)?),
+                LocalType::Field(written) => {
+                    let structure = declaring_struct(chain, &written)?;
+                    (written, structure)
+                }
+                LocalType::Returned(_) => return None,
             };
-            let function = enclosing_function(chain)?;
-            let declared = function.descendant_for_byte_range(written.start, written.end)?;
-            let named = held_type(declared, function, source)?;
+            let declared = around.descendant_for_byte_range(written.start, written.end)?;
+            let named = held_type(declared, around, source)?;
             return self.receiver_of(named.byte_range(), local, None);
         }
         let (declared, structure) = field_type(own_field(held)?, source)?;
@@ -221,7 +283,9 @@ impl Emitter<'_> {
     ) -> Option<(String, bool, Option<DeclaredReceiver>)> {
         let (declared, local) = self.declared_type(&self.source[value.byte_range()])?;
         match declared {
-            LocalType::Written(written) => self.receiver_of(written, local, Some(value)),
+            LocalType::Written(written) | LocalType::Field(written) => {
+                self.receiver_of(written, local, Some(value))
+            }
             LocalType::Returned(at) => {
                 let (path, own, declared) = &self.returned_locals[at];
                 let spelled = value_receiver(&self.source[value.byte_range()]);
@@ -364,6 +428,55 @@ fn plain_name(pattern: Node<'_>) -> Option<Node<'_>> {
         "mut_pattern" => named_child_nodes(pattern).find(|inner| inner.kind() == "identifier"),
         _ => None,
     }
+}
+
+fn binding_name(pattern: Node<'_>) -> Option<Node<'_>> {
+    match pattern.kind() {
+        "ref_pattern" => plain_name(pattern.named_child(0)?),
+        _ => plain_name(pattern),
+    }
+}
+
+// constraint: a bare name finds the item the innermost block around it declares, then the module around them, and
+// looks no further, as rustc_resolve's `resolve_ident_in_lexical_scope` does (ident.rs:348, :360)
+fn declared_struct<'t>(name: &[u8], from: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    let mut around = from.parent()?;
+    loop {
+        let module = match around.kind() {
+            "source_file" => true,
+            "declaration_list" => around
+                .parent()
+                .is_some_and(|item| item.kind() == "mod_item"),
+            "block" => false,
+            _ => {
+                around = around.parent()?;
+                continue;
+            }
+        };
+        let mut cursor = around.walk();
+        let found = (around.named_children(&mut cursor))
+            .filter(|item| matches!(item.kind(), "struct_item" | "union_item"))
+            .find(|item| {
+                (item.child_by_field_name("name"))
+                    .is_some_and(|declared| &source[declared.byte_range()] == name)
+            });
+        if found.is_some() || module {
+            return found;
+        }
+        around = around.parent()?;
+    }
+}
+
+fn declaring_struct<'t>(node: Node<'t>, written: &Range<usize>) -> Option<Node<'t>> {
+    let mut around = node;
+    while let Some(up) = around.parent() {
+        around = up;
+    }
+    around = around.descendant_for_byte_range(written.start, written.end)?;
+    while !matches!(around.kind(), "struct_item" | "union_item") {
+        around = around.parent()?;
+    }
+    Some(around)
 }
 
 fn enclosing_function(node: Node<'_>) -> Option<Node<'_>> {

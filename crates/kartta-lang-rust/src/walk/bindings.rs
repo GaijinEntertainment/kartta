@@ -25,8 +25,7 @@ pub(super) struct Region<'a> {
 pub(super) struct PendingBindings<'a> {
     at: usize,
     into: Into,
-    names: Vec<&'a [u8]>,
-    declared: Option<LocalType>,
+    names: Vec<(&'a [u8], Option<LocalType>)>,
 }
 
 pub(super) enum Into {
@@ -72,7 +71,7 @@ impl<'a> Emitter<'a> {
                 let at = node
                     .child_by_field_name("value")
                     .map_or_else(|| node.start_byte(), |value| value.end_byte());
-                self.bind_later(at, Into::Region(self.regions.len() - 1), (names, None));
+                self.bind_later(at, Into::Region(self.regions.len() - 1), names);
             }
             "if_expression" | "while_expression" => {
                 let branch = node
@@ -85,15 +84,15 @@ impl<'a> Emitter<'a> {
             "let_condition" => {
                 let names = self.bound_names(node.child_by_field_name("pattern").into_iter());
                 if let Some(&(_, branch_end)) = self.branches.last() {
-                    self.bind_later(node.end_byte(), Into::Opened(branch_end), (names, None));
+                    self.bind_later(node.end_byte(), Into::Opened(branch_end), names);
                 }
             }
             "block" => self.open_region(node, false, Vec::new()),
             "let_declaration" => {
-                let names = self.bound_names(node.child_by_field_name("pattern").into_iter());
+                let mut names = self.bound_names(node.child_by_field_name("pattern").into_iter());
                 if let Some(region) = self.regions.len().checked_sub(1) {
-                    let declared = self.local_type(node);
-                    self.bind_later(node.end_byte(), Into::Region(region), (names, declared));
+                    self.type_locals(node, &mut names);
+                    self.bind_later(node.end_byte(), Into::Region(region), names);
                 }
             }
             _ => {}
@@ -101,54 +100,44 @@ impl<'a> Emitter<'a> {
     }
 
     fn activate(&mut self, pending: PendingBindings<'a>, start: usize) {
-        let PendingBindings {
-            into,
-            names,
-            declared,
-            ..
-        } = pending;
-        let named = names.into_iter().map(|name| (name, declared.clone()));
+        let PendingBindings { into, names, .. } = pending;
         match into {
             Into::Region(region) => {
                 if let Some(region) = self.regions.get_mut(region) {
-                    region.names.extend(named);
+                    region.names.extend(names);
                 }
             }
             Into::Opened(end) if end > start => self.regions.push(Region {
                 end,
                 function: false,
-                names: named.collect(),
+                names: names.into_iter().collect(),
             }),
             Into::Opened(_) => {}
         }
     }
 
-    fn bind_later(
-        &mut self,
-        at: usize,
-        into: Into,
-        (names, declared): (Vec<&'a [u8]>, Option<LocalType>),
-    ) {
+    fn bind_later(&mut self, at: usize, into: Into, names: Vec<(&'a [u8], Option<LocalType>)>) {
         if !names.is_empty() {
-            self.pending_bindings.push(PendingBindings {
-                at,
-                into,
-                names,
-                declared,
-            });
+            self.pending_bindings
+                .push(PendingBindings { at, into, names });
         }
     }
 
-    fn open_region(&mut self, node: Node<'_>, function: bool, names: Vec<&'a [u8]>) {
+    fn open_region(
+        &mut self,
+        node: Node<'_>,
+        function: bool,
+        names: Vec<(&'a [u8], Option<LocalType>)>,
+    ) {
         self.regions.push(Region {
             end: node.end_byte(),
             function,
-            names: names.into_iter().map(|name| (name, None)).collect(),
+            names: names.into_iter().collect(),
         });
     }
 
     // constraint: a parameter list holds a typed `parameter` around its pattern, or, for a closure, the pattern alone
-    fn parameter_names(&self, parameters: Option<Node<'_>>) -> Vec<&'a [u8]> {
+    fn parameter_names(&self, parameters: Option<Node<'_>>) -> Vec<(&'a [u8], Option<LocalType>)> {
         let patterns = parameters
             .into_iter()
             .flat_map(named_child_nodes)
@@ -162,11 +151,16 @@ impl<'a> Emitter<'a> {
         self.bound_names(patterns.flatten())
     }
 
-    fn bound_names<'t>(&self, patterns: impl Iterator<Item = Node<'t>>) -> Vec<&'a [u8]> {
+    fn bound_names<'t>(
+        &self,
+        patterns: impl Iterator<Item = Node<'t>>,
+    ) -> Vec<(&'a [u8], Option<LocalType>)> {
         let source = self.source;
         let mut names = Vec::new();
         for pattern in patterns {
-            pattern_bindings(pattern, &mut |name| names.push(&source[name.byte_range()]));
+            pattern_bindings(pattern, &mut |name| {
+                names.push((&source[name.byte_range()], None));
+            });
         }
         names
     }
