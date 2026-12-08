@@ -64,6 +64,35 @@ void use(const Config &config, Config *pointer, T &generic, ns::Box<Item> boxed)
 }
 
 #[test]
+fn a_use_on_an_element_of_a_local_names_the_class_the_element_holds_before_a_bracket() {
+    let raw = extract(
+        "void use(int i, Lock *p, Tab<ns::Lock *> tp, Lock held, Lock **grid) {
+    read(p[i].limit, tp[i]->limit, held[i].limit, p[i]->limit, grid[i][0].limit);
+    auto less = [p](int a) { return p[a].limit; };
+}
+",
+    );
+
+    let limits: Vec<Receiver> = named(&raw, "limit")
+        .into_iter()
+        .map(|(receiver, _, _)| receiver)
+        .collect();
+    assert_eq!(
+        limits,
+        [
+            path("Lock[]"),
+            path("ns::Lock[]"),
+            path(""),
+            path(""),
+            path(""),
+            path("Lock[]"),
+        ],
+        "an element holds the class one pointer down for `.` and two for `->`, a lambda's copy of a local the class \
+         the local's element holds, and a second index none"
+    );
+}
+
+#[test]
 fn a_qualified_name_read_without_a_call_uses_its_terminal_on_its_scope_as_written() {
     let raw = extract(
         "void use() {

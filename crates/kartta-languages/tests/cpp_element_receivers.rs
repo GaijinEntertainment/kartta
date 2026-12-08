@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Limits};
+use kartta::{BuildOptions, Engine, Limits, SiteQuery};
 use tempfile::TempDir;
 
 const ELEMENTS: &str = "template <class T>
@@ -45,9 +45,50 @@ void viaParameter(Tab<Obj> &items, int i)
 }
 ";
 
+const USES: &str = "struct Tracking
+{
+\tint mLayer;
+};
+
+struct Body
+{
+\tint mLayer;
+};
+
+struct Only
+{
+\tint count;
+};
+
+void inLambda(Tracking *items, int n)
+{
+\tconst Tracking *tracking = items;
+\tauto less = [tracking](int a, int b) {
+\t\tint left = tracking[a].mLayer;
+\t\treturn left < tracking[b].mLayer;
+\t};
+\tless(0, n);
+}
+
+void direct(Tracking *items, int i)
+{
+\tconst Tracking *tracking = items;
+\tint v = tracking[i].mLayer;
+}
+
+void throughAnUnseenClass(Unseen *items, int i)
+{
+\tint c = items[i].count;
+}
+";
+
 fn build() -> (TempDir, Engine) {
+    build_of(ELEMENTS)
+}
+
+fn build_of(source: &str) -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
-    fs::write(tree.path().join("a.cpp"), ELEMENTS).expect("the file is written");
+    fs::write(tree.path().join("a.cpp"), source).expect("the file is written");
     let languages = kartta_languages::select(&["cpp"]).expect("every name is known");
     let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
         .expect("the tree builds");
@@ -91,4 +132,43 @@ fn a_call_on_an_element_of_a_local_or_a_parameter_binds_the_member_of_the_elemen
         assert_eq!(callees(&engine, caller), expected, "{caller}");
     }
     assert_eq!(callers(&engine, "Other::tick"), Vec::<String>::new());
+}
+
+fn users(engine: &Engine, name: &str) -> Vec<(String, u32)> {
+    let (_, graph) = engine
+        .graph_of("a.cpp")
+        .expect("a language claims the file");
+    let references = graph
+        .references(name, SiteQuery::new(usize::MAX))
+        .expect("the name selects a symbol");
+    let mut sites: Vec<(String, u32)> = (references.sites.iter())
+        .map(|site| (site.site_of.qualified_name.to_owned(), site.line))
+        .collect();
+    sites.sort();
+    sites
+}
+
+#[test]
+fn a_use_on_an_element_of_a_local_or_a_parameter_binds_the_field_of_the_element_s_class() {
+    let (_tree, engine) = build_of(USES);
+
+    assert_eq!(
+        users(&engine, "Tracking::mLayer"),
+        [
+            ("direct".to_owned(), 29),
+            ("inLambda".to_owned(), 20),
+            ("inLambda".to_owned(), 21)
+        ]
+    );
+    assert_eq!(users(&engine, "Body::mLayer"), Vec::<(String, u32)>::new());
+}
+
+#[test]
+fn a_use_on_an_element_whose_class_gives_no_such_field_binds_as_on_a_value_of_no_class() {
+    let (_tree, engine) = build_of(USES);
+
+    assert_eq!(
+        users(&engine, "Only::count"),
+        [("throughAnUnseenClass".to_owned(), 34)]
+    );
 }
