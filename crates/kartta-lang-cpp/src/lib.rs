@@ -118,10 +118,11 @@
 //! name it spells. `x.f` and `x->f` outside a call's callee use `f` on
 //! [`Receiver::Path`](kartta_lang::Receiver::Path): the class as a member call's receiver spells it where `x` is a
 //! local or a parameter declared as a value of it or a reference to it for `.`, or a pointer to it for `->`, with the
-//! links of the fields `x` reads through after it, as a member call's receiver spells them, else empty. `this->f` and a
-//! member a constructor's initializer list sets use `f` on [`Receiver::Own`](kartta_lang::Receiver::Own), a designated
-//! initializer `.f = v` on the path of the type its declaration or compound literal spells, spelled so too. A bare name
-//! that no local,
+//! links of the fields `x` reads through after it, as a member call's receiver spells them, else empty; `x[i].f` and
+//! `x[i]->f` use `f` on the class an element of such a local or parameter holds, as a member call on it spells it,
+//! before a `[]`, `Lock[]`. `this->f` and a member a constructor's initializer list sets use `f` on
+//! [`Receiver::Own`](kartta_lang::Receiver::Own), a designated initializer `.f = v` on the path of the type its
+//! declaration or compound literal spells, spelled so too. A bare name that no local,
 //! parameter, capture or enclosing template parameter declares before it is [`Receiver::Bare`](kartta_lang::Receiver),
 //! a member of the enclosing class or a namespace's value alike, an enumerator or a macro included. A qualified name
 //! that names a value, `Config::kLimit` or `&Widget::draw`, uses its last name on the path of its scope, spelled as a
