@@ -46,6 +46,10 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   - Run a language on the fixture with its installed tool once its version matches the source above, and with a
     pinned container image where the tool is missing or older.
   - A source that does not settle the question goes in the report as unsettled, with what you read.
+- Before you design a fix or a feature in how a language's names, calls or types resolve, read how that language's
+  compiler resolves the construct, in the clone above: the lookup, the overload pick, the conversion, the file's
+  language mode. Model the rule on that algorithm and cite the function you read as a `path:line` in the ADR. The graph
+  reads syntax alone, so state each step of the algorithm it cannot follow as a limit, with its count.
 - Fix the root cause once, where it lives. No refactoring beside it, no new feature.
 - A design choice starts from the one candidate the root cause points to. Build a second only when the first misses
   the proof's bar (about 90% precision, or a cost it cannot carry), or when the issue names alternatives; three
