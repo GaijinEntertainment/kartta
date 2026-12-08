@@ -7680,6 +7680,101 @@ fn find_implementations_lists_a_rust_impl_in_a_file_that_does_not_declare_its_ty
 }
 
 #[test]
+fn find_implementations_of_a_rust_trait_a_blanket_impl_gives_names_where_the_impl_is() {
+    let answers = answers_over(
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            (
+                "src/lib.rs",
+                "use std::fmt::Display;\n\npub trait Tr {}\n\nimpl<T: Display> Tr for T {}\n\n\
+                 pub trait Both {}\n\npub struct Listed;\n\nimpl Both for Listed {}\n\n\
+                 impl<T: Tr> Both for &T {}\n\nimpl<T: Tr + ?Sized> Both for Box<T> {}\n\n\
+                 pub trait Named {}\n\npub struct Plain;\n\nimpl Named for Plain {}\n\n\
+                 impl<T: Named> Named for [T] {}\n",
+            ),
+        ],
+        &[
+            ("find_implementations", json!({"name": "Tr"})),
+            ("find_implementations", json!({"name": "Both"})),
+            ("find_implementations", json!({"name": "Named"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            concat!(
+                r#"<implementations of="Tr" total="0">the symbol is indexed but no type names it as a parent - a "#,
+                "type that a blanket impl gives it is not listed: the blanket impl at src/lib.rs:5</implementations>",
+            )
+            .to_owned(),
+            lines(&[
+                r#"<implementations of="Both" total="1">"#,
+                concat!(
+                    "<note>a type that a blanket impl gives it is not listed: the blanket impls at src/lib.rs:13, ",
+                    "src/lib.rs:15</note>",
+                ),
+                r#"<type name="Listed" lang="rust" loc="src/lib.rs:9"/>"#,
+                "</implementations>",
+            ]),
+            lines(&[
+                r#"<implementations of="Named" total="1">"#,
+                r#"<type name="Plain" lang="rust" loc="src/lib.rs:19"/>"#,
+                "</implementations>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn find_implementations_names_a_rust_blanket_impl_in_another_file_and_not_one_of_a_namesake() {
+    let elsewhere = implementors_of_a_trait_a_third_file_implements(
+        "use crate::tr::Tr;\nuse std::fmt::Display;\n\nimpl<T: Display> Tr for T {}\n",
+    );
+    let namesake = implementors_over_a_third_file(
+        "pub trait Tr {}\n\nimpl<T> Tr for T {}\n",
+        &json!({"name": "Tr", "path_prefix": "src/tr.rs"}),
+    );
+
+    assert!(
+        elsewhere.contains("the blanket impl at src/i.rs:4"),
+        "{elsewhere}"
+    );
+    assert!(!namesake.contains("blanket"), "{namesake}");
+}
+
+#[test]
+fn find_implementations_names_only_the_blanket_impls_of_the_inline_module_whose_trait_is_asked() {
+    let answers = answers_over(
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            (
+                "src/lib.rs",
+                "pub mod a {\n    pub trait Host {}\n\n    impl<T: Host> Host for &mut T {}\n}\n\n\
+                 pub mod b {\n    pub trait Host {}\n\n    impl<T: Host> Host for &mut T {}\n}\n",
+            ),
+        ],
+        &[
+            ("find_implementations", json!({"name": "a::Host"})),
+            ("find_implementations", json!({"name": "b::Host"})),
+        ],
+    );
+
+    assert!(
+        answers[0].contains("the blanket impl at src/lib.rs:4<")
+            && !answers[0].contains("src/lib.rs:10"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains("the blanket impl at src/lib.rs:10<")
+            && !answers[1].contains("src/lib.rs:4<"),
+        "{}",
+        answers[1]
+    );
+}
+
+#[test]
 fn find_implementations_lists_no_type_a_rust_impl_does_not_reach() {
     for implementing in [
         "use crate::tr::Tr;\n\nimpl Tr for u32 {}\n",
