@@ -3330,7 +3330,7 @@ fn find_callers_names_the_recorded_uses_of_a_function_as_a_value() {
 }
 
 #[test]
-fn the_impact_tools_name_the_recorded_uses_of_a_function_no_caller_reaches_as_a_value() {
+fn the_impact_tools_name_the_recorded_uses_of_a_function_as_a_value_beside_its_reach() {
     let answers = answers_over_functions_read_as_values(&[
         (
             "impact_of_edit",
@@ -3340,32 +3340,53 @@ fn the_impact_tools_name_the_recorded_uses_of_a_function_no_caller_reaches_as_a_
             "impact_of_change",
             json!({"regions": [{"file": "m.js", "start_line": 1, "end_line": 1}]}),
         ),
+        (
+            "impact_of_edit",
+            json!({"file": "t.js", "start_line": 1, "end_line": 3}),
+        ),
+        (
+            "impact_of_change",
+            json!({"regions": [{"file": "t.js", "start_line": 1, "end_line": 1}]}),
+        ),
     ]);
 
-    let reach_is_callers = |noun: &str, file: &str| {
+    let reach_is_callers = |reach: usize, noun: &str, file: &str, uses: &str| {
         format!(
-            "reach=0 counts callers alone - find_references of this {noun} with path_prefix {file} and line 1 lists \
-             1 recorded use of it as a value, through which code may call it"
+            "reach={reach} counts callers alone - find_references of this {noun} with path_prefix {file} and line 1 \
+             lists {uses} of it as a value, through which code may call it"
         )
     };
     assert!(
         answers[0].contains(&format!(
             "reach_band=\"low\" sig=\"function handler()\">\n{}\n</symbol>",
-            reach_is_callers("symbol", "this file")
+            reach_is_callers(0, "symbol", "this file", "1 recorded use")
         )),
         "{}",
         answers[0]
     );
     assert_eq!(
-        answers[0].matches("reach=0 counts callers alone").count(),
+        answers[0].matches("counts callers alone").count(),
         1,
-        "neither a function a call reaches nor one nothing reads names its uses as a value: {}",
+        "no function that nothing reads as a value names such uses, whether a call reaches it or not: {}",
         answers[0]
     );
     assert!(
-        answers[1].contains(&reach_is_callers("seed", "its file")),
+        answers[1].contains(&reach_is_callers(0, "seed", "its file", "1 recorded use")),
         "{}",
         answers[1]
+    );
+    assert!(
+        answers[2].contains(&format!(
+            "</callers>\n{}\n</symbol>",
+            reach_is_callers(1, "symbol", "this file", "2 recorded uses")
+        )),
+        "a function a caller reaches names its uses as a value beside its reach: {}",
+        answers[2]
+    );
+    assert!(
+        answers[3].contains(&reach_is_callers(1, "seed", "its file", "2 recorded uses")),
+        "{}",
+        answers[3]
     );
 }
 

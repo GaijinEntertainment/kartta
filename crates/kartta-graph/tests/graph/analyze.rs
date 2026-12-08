@@ -397,7 +397,7 @@ fn a_function_has_no_users_however_its_name_is_read() {
 }
 
 #[test]
-fn a_function_no_caller_reaches_counts_its_reads_as_a_value_and_one_a_caller_reaches_none() {
+fn a_function_counts_its_reads_as_a_value_whether_or_not_a_caller_reaches_it() {
     let mut run = File::new("lib/run.c")
         .function("run", (1, 2))
         .function("step", (3, 4));
@@ -446,8 +446,8 @@ fn a_function_no_caller_reaches_counts_its_reads_as_a_value_and_one_a_caller_rea
     );
     assert_eq!(
         counted("step"),
-        [1, 0, 0, 0],
-        "main calls step, so its reads go uncounted"
+        [1, 1, 1, 1],
+        "main calls step and reads it once, and the call does not hide the read"
     );
     assert_eq!(
         (graph.callers("run", Limits::new(1).with_min_confidence(100)))

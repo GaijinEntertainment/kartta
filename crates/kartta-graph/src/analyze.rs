@@ -164,9 +164,9 @@ pub struct SegmentSymbol<'g> {
     pub unresolved: usize,
     /// The reach of a change to it.
     pub blast: Blast,
-    /// For a function or a method whose blast reaches no caller, the recorded uses that read it as a value outside a
-    /// call, at the confidence floor or above, as [`Walk::value_reads`](crate::Walk::value_reads) counts them: code
-    /// may call it through any of them, and the blast does not follow them. 0 otherwise.
+    /// For a function or a method, the recorded uses that read it as a value outside a call, at the confidence floor
+    /// or above, as [`Walk::value_reads`](crate::Walk::value_reads) counts them: code may call it through any of
+    /// them, and the blast does not follow them. 0 for a symbol of any other kind.
     pub value_reads: usize,
 }
 
@@ -321,11 +321,7 @@ impl<'g> Analysis<'g> {
         let outgoing = self.calls.callees_of(root);
         let unresolved = self.calls.unresolved() - unresolved_before;
         let blast = self.blast(at, root, includers);
-        let value_reads = if blast.reach == 0 {
-            self.calls.value_reads(root, floor)
-        } else {
-            0
-        };
+        let value_reads = self.calls.value_reads(root, floor);
 
         SegmentSymbol {
             definition: self.graph.definition_at(at),
