@@ -323,6 +323,7 @@ lost, and what would reopen it.
 - [3.254 Read a TypeScript or JavaScript wrapper call by what the wrapper returns](/design-docs/adr/3.254-jsts-function-wrappers.md)
 - [3.255 Read a C++ alias of a type the implementation declares as an alias of no class](/design-docs/adr/3.255-cpp-implementation-types.md)
 - [3.256 Type a Rust local from the struct pattern its let destructures](/design-docs/adr/3.256-rust-destructuring.md)
+- [3.257 Blank the assignment that ends a C++ macro argument](/design-docs/adr/3.257-cpp-cut-macro-arguments.md)
 
 ## crates/kartta-languages
 
