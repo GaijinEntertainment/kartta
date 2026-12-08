@@ -1470,14 +1470,15 @@ impl<'g> Cascade<'g> {
             && let Some(at) = self.qualified(tail)
             && self.is_candidate(call, at)
         {
-            return self.member_of_the_written_class(
+            let bound = self.member_of_the_written_class(
                 call,
                 (scope, tail),
                 (at, confidence::QUALIFIED_TAIL),
-            );
+            )?;
+            return self.as_the_library_s(call, bound);
         }
         if let Some(at) = self.nested_in_written_owner(call) {
-            return Ok((at, confidence::QUALIFIED_TAIL));
+            return self.as_the_library_s(call, (at, confidence::QUALIFIED_TAIL));
         }
         if let Some(bound) = self.member_of_the_caller_s_base(call) {
             return bound;
@@ -2817,6 +2818,23 @@ impl<'g> Cascade<'g> {
                 matches!(parameter, Parameter::Named(written) if self.names_a_program_type(written))
             }) && self.may_take_scalar_arguments(call, &parameters)
         })
+    }
+
+    // constraint: a qualified name is looked up in the class or namespace its scope nominates (C++ draft
+    // `source/basic.tex:2461`, [basic.lookup.qual.general]), so a member or a nested type written through `std` and a
+    // class is one of a class in `std`, never of a namesake class in another namespace
+    /// `bound`, a member or a nested type, where `call`'s callee is written outside the language's library namespace,
+    /// or the class that holds it is in that namespace and one `call` can mean; else [`Miss::Undefined`].
+    fn as_the_library_s(&self, call: &Call, bound: Bound) -> Result<Bound, Miss> {
+        let strings = &self.graph.strings;
+        let held = |at: SymbolAt| {
+            (self.in_the_library(strings.resolve(self.graph.sym(at).qualified_name))).is_some()
+                && self.can_mean(call, at)
+        };
+        let outside = self.in_the_library(strings.resolve(call.callee)).is_none();
+        (outside || self.class_of(bound.0).is_some_and(held))
+            .then_some(bound)
+            .ok_or(Miss::Undefined)
     }
 
     /// What `written` names inside the language's library namespace, `string` of `std::string` or `::std::string`;

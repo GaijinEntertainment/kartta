@@ -7894,3 +7894,143 @@ fn a_cpp_namespace_that_only_starts_with_the_library_s_name_is_outside_it() {
 
     assert_eq!(callees(&graph, "clamp"), ["ext.h:3@90"]);
 }
+
+#[test]
+fn a_cpp_member_written_through_the_library_namespace_binds_only_a_reached_specialization_s() {
+    let mut limits = class_in("std", "numeric_limits", 3, 5);
+    limits.signature = Some("template <> struct numeric_limits<Half>".to_owned());
+    let mut versioned = class_in("std::__1", "hash", 3, 5);
+    versioned.signature = Some("template <> struct hash<Half>".to_owned());
+    let files = [
+        file("lib/widget.h", widget_in("std"), Vec::new()),
+        file(
+            "lib/limits.h",
+            vec![
+                class_in("", "Half", 1, 2),
+                limits,
+                member("numeric_limits", "max", SymbolKind::Method, 4),
+            ],
+            Vec::new(),
+        ),
+        file(
+            "lib/hash.h",
+            vec![versioned, nested("std::__1", "hash", "Seed", 4)],
+            Vec::new(),
+        ),
+        calling_member("app/w.cpp", "paint", &[], call(0, "std::Widget::draw", 2)),
+        calling_member(
+            "app/seed.cpp",
+            "seed",
+            &["lib/hash.h", "lib/limits.h"],
+            call(0, "std::hash<Half>::Seed", 2),
+        ),
+        calling_member(
+            "app/near.cpp",
+            "sketch",
+            &["lib/widget.h"],
+            call(0, "std::Widget::draw", 2),
+        ),
+        calling_member(
+            "app/top.cpp",
+            "top",
+            &["lib/limits.h"],
+            call(0, "std::numeric_limits<Half>::max", 2),
+        ),
+        calling_member(
+            "app/far.cpp",
+            "far",
+            &[],
+            call(0, "std::numeric_limits<Half>::max", 2),
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(callees(&graph, "top"), ["lib/limits.h:4@88"]);
+    assert_eq!(
+        callees(&graph, "seed"),
+        ["lib/hash.h:4@88"],
+        "a type nested in a reached specialization is the program's own, as its class is"
+    );
+    assert_eq!(
+        callees(&graph, "far"),
+        [""; 0],
+        "a specialization in a file the caller's file does not reach is not the one it calls"
+    );
+    assert_eq!(
+        callees(&graph, "paint"),
+        [""; 0],
+        "a class in `std` the caller's file does not reach is the library's own"
+    );
+    assert_eq!(
+        callees(&graph, "sketch"),
+        [""; 0],
+        "a class in `std` that specializes no template stands in for the library's own"
+    );
+    assert_eq!(graph.resolution(0).misses.undefined, 3);
+}
+
+#[test]
+fn a_cpp_callee_written_through_the_library_namespace_binds_nothing_another_namespace_holds() {
+    let files = [
+        file(
+            "eastl/chrono.h",
+            vec![
+                class_in("eastl::chrono", "steady_clock", 2, 6),
+                member("steady_clock", "now", SymbolKind::Method, 4),
+                nested("eastl::chrono", "steady_clock", "time_point", 5),
+            ],
+            Vec::new(),
+        ),
+        file(
+            "compat/thread.h",
+            vec![namespaced("this_thread", "yield", 3)],
+            Vec::new(),
+        ),
+        calling_member(
+            "app/clock.cpp",
+            "tick",
+            &["eastl/chrono.h"],
+            call(0, "std::chrono::steady_clock::now", 2),
+        ),
+        calling_member(
+            "app/stamp.cpp",
+            "stamp",
+            &["eastl/chrono.h"],
+            call(0, "std::chrono::steady_clock::time_point", 2),
+        ),
+        calling_member(
+            "app/thread.cpp",
+            "pause",
+            &["compat/thread.h"],
+            call(0, "std::this_thread::yield", 2),
+        ),
+    ];
+    let mut conventions = cpp();
+    conventions.library_namespace = Some("std");
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(
+        callees(&graph, "tick"),
+        [""; 0],
+        "a member of a namesake class of another namespace is not the one the scope names"
+    );
+    assert_eq!(
+        callees(&graph, "stamp"),
+        [""; 0],
+        "a type nested in a namesake class of another namespace is not the one the scope names"
+    );
+    assert_eq!(
+        callees(&graph, "pause"),
+        [""; 0],
+        "a function of another namespace is no member of a class in `std`"
+    );
+    assert_eq!(graph.resolution(0).misses.undefined, 3);
+    let control = graph_of(cpp(), &files);
+    assert_eq!(callees(&control, "tick"), ["eastl/chrono.h:4@88"]);
+    assert_eq!(callees(&control, "stamp"), ["eastl/chrono.h:5@88"]);
+    assert_eq!(callees(&control, "pause"), ["compat/thread.h:3@88"]);
+}
