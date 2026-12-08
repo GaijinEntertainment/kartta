@@ -191,7 +191,7 @@ pub use kartta_walk::CancelToken;
 
 pub use crate::binary::{BinaryExtensions, BinaryExtensionsError};
 pub use crate::build::{BuildError, BuildOptions, IgnoreSources, PathFault};
-pub use crate::cache::ContentCacheStats;
+pub use crate::cache::{ContentCacheStats, merge_content_cache};
 pub use crate::content::{Content, ContentId, ContentVisitor};
 pub use crate::content_index::{ContentIndexStats, ContentIndexStorage};
 pub use crate::entry::{Entry, EntryKind};

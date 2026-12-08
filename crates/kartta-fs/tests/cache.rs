@@ -18,6 +18,7 @@ use kartta_cache::Store;
 use kartta_fs::{
     BuildError, BuildOptions, BuildOutcome, CancelToken, Case, Content, ContentCacheStats,
     ContentHash, ContentIndexStorage, ContentVisitor, GrepOptions, Index, Namespace, Patterns,
+    merge_content_cache,
 };
 
 const DAY: Duration = Duration::from_hours(24);
@@ -384,6 +385,41 @@ fn a_time_to_live_of_zero_is_a_week_and_never_empties_the_store() {
     assert_eq!(options.content_cache_ttl, Duration::ZERO);
     assert!(kept.exists() && !expired.exists());
     assert_eq!(packs_and_entries(cache.path()), (1, 1));
+}
+
+#[test]
+fn a_merge_with_no_build_folds_the_packs_and_reads_a_time_to_live_of_zero_as_a_week() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    publish_elsewhere(cache.path(), 9);
+    let two_days_old = plant_unreadable_pack(cache.path(), "two days old", 2 * DAY);
+    let eight_days_old = plant_unreadable_pack(cache.path(), "eight days old", 8 * DAY);
+
+    let counts = merge_content_cache(cache.path(), Duration::ZERO).expect("merge");
+
+    assert_eq!(
+        (counts.merged, counts.unreadable, counts.expired),
+        (9, 1, 0)
+    );
+    assert!(two_days_old.exists() && !eight_days_old.exists());
+    assert_eq!(packs_and_entries(cache.path()), (1, 9));
+}
+
+#[test]
+fn a_merge_with_no_build_removes_what_is_older_than_the_time_to_live_it_names() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let pack = plant_unreadable_pack(cache.path(), "two days old", 2 * DAY);
+
+    let counts = merge_content_cache(cache.path(), DAY).expect("merge");
+
+    assert_eq!(counts.unreadable, 1);
+    assert!(!pack.exists());
+}
+
+#[test]
+fn a_merge_with_no_build_answers_why_it_could_not_open_the_directory() {
+    let not_a_directory = tempfile::NamedTempFile::new().expect("a file");
+
+    assert!(merge_content_cache(not_a_directory.path(), Duration::ZERO).is_err());
 }
 
 #[test]

@@ -99,7 +99,7 @@ pub use kartta_fs::{
     FuzzyMatch, FuzzyMatches, FuzzyOptions, GlobOptions, GrepOptions, IgnoreSources, Index,
     IndexMemory, Line, LineKind, ListError, ListOptions, Listed, Listing, MatchedFile, Matches,
     PathFault, Paths, PatternError, Patterns, PrunedNames, PrunedNamesError, RefreshOutcome,
-    Stopped,
+    Stopped, merge_content_cache,
 };
 #[cfg(feature = "watch")]
 pub use kartta_fs::{WatchError, Watcher};
