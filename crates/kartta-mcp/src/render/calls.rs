@@ -880,7 +880,13 @@ fn segment_symbol(
             blast.reach,
         )
     });
-    let held = (symbol.value_reads > 0).then(|| unwalked_values(picked, symbol.value_reads));
+    let held = (symbol.value_reads > 0).then(|| {
+        unwalked_values(
+            &format!("reach={}", blast.reach),
+            picked,
+            symbol.value_reads,
+        )
+    });
     named("symbol", definition)
         .attr("kind", kind(definition.kind))
         .attr("lines", lines(definition))
@@ -982,12 +988,13 @@ fn reach_cut(picked: (&str, &str, u32), whole: u32, users: bool, reach: usize) -
     walk_cut(whole, &rest)
 }
 
-/// The last line of a function's or a method's zero reach beside the `reads` recorded uses of it as a value, which
-/// the walk does not follow. `picked` names the symbol as a call picks it, by a noun, its file and its line.
-fn unwalked_values(picked: (&str, &str, u32), reads: usize) -> String {
+/// The last line of a function's or a method's callers beside the `reads` recorded uses of it as a value, which the
+/// walk does not follow: `counted` names the count of the callers, as `reach=2` does. `picked` names the symbol as a
+/// call picks it, by a noun, its file and its line.
+fn unwalked_values(counted: &str, picked: (&str, &str, u32), reads: usize) -> String {
     let (noun, file, line) = picked;
     format!(
-        "reach=0 counts callers alone - find_references of this {noun} with path_prefix {file} and line {line} lists \
+        "{counted} counts callers alone - find_references of this {noun} with path_prefix {file} and line {line} lists \
          {}",
         values_held(reads)
     )
@@ -1137,7 +1144,8 @@ fn seed(seed: &Seed<'_>) -> String {
     let stopped = seed
         .truncated
         .then(|| reach_cut(picked, seed.whole_depth, seed.user_count > 0, seed.reach));
-    let held = (seed.value_reads > 0).then(|| unwalked_values(picked, seed.value_reads));
+    let held = (seed.value_reads > 0)
+        .then(|| unwalked_values(&format!("reach={}", seed.reach), picked, seed.value_reads));
     let dirs = (!seed.consumer_dirs.is_empty()).then(|| {
         listed_of(
             dirs_tag,
