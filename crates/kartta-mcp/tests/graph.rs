@@ -565,6 +565,25 @@ fn find_symbols_answers_fuzzy_hits_only_when_no_keyword_matches_and_counts_them_
 }
 
 #[test]
+fn find_symbols_lists_every_keyword_match_a_limit_leaves_whatever_names_spell_the_query() {
+    let tree = tree(&[(
+        "x.py",
+        "def run_a():\n    pass\n\ndef run_b():\n    pass\n\ndef ruN():\n    pass\n\ndef rUn():\n    pass\n",
+    )]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answer = client.answer("find_symbols", &json!({"query": "run", "limit": 3}));
+
+    assert!(
+        answer.starts_with(r#"<symbols of="run" total="2">"#)
+            && answer.matches("<hit ").count() == 2
+            && !answer.contains(r#"fuzzy="true""#),
+        "{answer}"
+    );
+}
+
+#[test]
 fn find_implementations_lists_at_most_500_across_every_graph() {
     let mut python = String::from("class Base:\n    pass\n");
     let mut typescript = String::from("class Base {}\n");
