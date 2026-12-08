@@ -809,7 +809,7 @@ fn holds_its_type(mut declarator: Node<'_>) -> bool {
     }
 }
 
-fn borrowed<'s>(source: &'s [u8], node: Node<'_>) -> Option<&'s str> {
+pub(super) fn borrowed<'s>(source: &'s [u8], node: Node<'_>) -> Option<&'s str> {
     std::str::from_utf8(&source[node.byte_range()]).ok()
 }
 

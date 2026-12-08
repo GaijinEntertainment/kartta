@@ -1,14 +1,17 @@
+use std::fmt::Write as _;
+
 use kartta_lang::scalar::{Scalar, ScalarCall};
-use kartta_lang::tree::text;
 use tree_sitter::Node;
 
 use super::Replayer;
 use super::declarator::real_function_declarator;
+use super::sites::borrowed;
 
 // constraint: a call of more arguments than this records no types, and a function of more parameters than this
 // records none, so a call that records them binds no function that records none
 const MOST_ARGUMENTS: usize = 4;
 const MOST_PARAMETERS: usize = 8;
+const LONGEST_LITERAL: usize = 128;
 
 impl Replayer<'_, '_> {
     /// The [`ScalarCall`] text of a bare call whose every argument reads as a builtin arithmetic type: a literal, a
@@ -16,20 +19,19 @@ impl Replayer<'_, '_> {
     pub(super) fn argument_types(&self, call: Node<'_>) -> Option<String> {
         let arguments = call.child_by_field_name("arguments")?;
         let mut cursor = arguments.walk();
-        let written: Vec<Node<'_>> = arguments
-            .named_children(&mut cursor)
-            .filter(|argument| argument.kind() != "comment")
-            .collect();
-        if written.is_empty() || written.len() > MOST_ARGUMENTS {
-            return None;
+        let mut scalars = [Scalar::Int; MOST_ARGUMENTS];
+        let mut count = 0;
+        for argument in arguments.named_children(&mut cursor) {
+            if argument.kind() == "comment" {
+                continue;
+            }
+            *scalars.get_mut(count)? = self.argument_scalar(argument)?;
+            count += 1;
         }
-        let scalars = written
-            .into_iter()
-            .map(|argument| self.argument_scalar(argument))
-            .collect::<Option<Vec<_>>>()?;
+        let scalars = scalars.get(..count).filter(|scalars| !scalars.is_empty())?;
         let (enclosing, used) = self.lookup_scopes();
         let enclosing: Vec<&str> = enclosing.iter().map(String::as_str).collect();
-        Some(ScalarCall::write(&scalars, &enclosing, &used))
+        Some(ScalarCall::write(scalars, &enclosing, &used))
     }
 
     /// The builtin arithmetic type a declaration's type names: a keyword, `unsigned int`, or a fixed-width name.
@@ -38,37 +40,36 @@ impl Replayer<'_, '_> {
             written.kind(),
             "primitive_type" | "sized_type_specifier" | "type_identifier"
         )
-        .then(|| Scalar::of_words(&text(written, self.source)))?
+        .then(|| Scalar::of_words(borrowed(self.source, written)?))?
     }
 
     fn argument_scalar(&self, mut argument: Node<'_>) -> Option<Scalar> {
         while argument.kind() == "parenthesized_expression" {
             argument = argument.named_child(0)?;
         }
+        let spelled = |node| borrowed(self.source, node);
         match argument.kind() {
-            "number_literal" => literal_scalar(&text(argument, self.source)),
+            "number_literal" => literal_scalar(spelled(argument)?),
             "true" | "false" => Some(Scalar::Bool),
-            "char_literal" => text(argument, self.source)
-                .starts_with('\'')
-                .then_some(Scalar::Char),
-            "identifier" => self.locals.scalar(&text(argument, self.source)),
+            "char_literal" => spelled(argument)?.starts_with('\'').then_some(Scalar::Char),
+            "identifier" => self.locals.scalar(spelled(argument)?),
             "unary_expression" => {
                 let operator = argument.child_by_field_name("operator")?;
                 let operand = argument.child_by_field_name("argument")?;
                 (matches!(operator.kind(), "-" | "+") && operand.kind() == "number_literal")
-                    .then(|| literal_scalar(&text(operand, self.source)))?
+                    .then(|| literal_scalar(spelled(operand)?))?
             }
             "cast_expression" => written_scalar(argument.child_by_field_name("type")?, self.source),
             "call_expression" => {
                 let function = argument.child_by_field_name("function")?;
                 match function.kind() {
                     "primitive_type" | "sized_type_specifier" => {
-                        Scalar::of_words(&text(function, self.source))
+                        Scalar::of_words(spelled(function)?)
                     }
                     "template_function"
                         if function
                             .child_by_field_name("name")
-                            .is_some_and(|name| text(name, self.source) == "static_cast") =>
+                            .is_some_and(|name| spelled(name) == Some("static_cast")) =>
                     {
                         let written = function.child_by_field_name("arguments")?.named_child(0)?;
                         written_scalar(written, self.source)
@@ -97,9 +98,13 @@ impl Replayer<'_, '_> {
             })
             .map(|(_, used)| used.trim_start_matches("::"))
             .collect();
-        let mut seen = std::collections::HashSet::new();
-        enclosing.retain(|scope| seen.insert(scope.clone()));
-        (enclosing, used)
+        let mut unique: Vec<String> = Vec::with_capacity(enclosing.len());
+        for scope in enclosing {
+            if !unique.contains(&scope) {
+                unique.push(scope);
+            }
+        }
+        (unique, used)
     }
 
     /// The scopes the name of the function at `index` is written in, where the walk stands in the namespace `path`.
@@ -133,7 +138,8 @@ impl Replayer<'_, '_> {
             })
             .map_or(&[][..], |scope| scope.parameters.as_slice());
         let mut cursor = parameters.walk();
-        let mut entries = Vec::new();
+        let mut written = String::new();
+        let mut count = 0;
         for parameter in parameters.children(&mut cursor) {
             if parameter.kind() == "..." {
                 return None;
@@ -147,65 +153,76 @@ impl Replayer<'_, '_> {
                 "comment" => continue,
                 _ => return None,
             };
-            let entry = self.parameter_entry(parameter, own)?;
-            entries.push(if defaulted {
-                format!("={entry}")
-            } else {
-                entry
-            });
+            if count == MOST_PARAMETERS {
+                return None;
+            }
+            if count > 0 {
+                written.push(',');
+            }
+            if defaulted {
+                written.push('=');
+            }
+            self.write_parameter(parameter, own, &mut written)?;
+            count += 1;
         }
-        if entries.len() > MOST_PARAMETERS {
-            return None;
+        if written == "@void" {
+            written.clear();
         }
-        if entries.len() == 1 && entries[0] == "@void" {
-            entries.clear();
-        }
-        Some(entries.join(","))
+        Some(written)
     }
 
-    fn parameter_entry(&self, parameter: Node<'_>, own: &[String]) -> Option<String> {
-        let written = parameter.child_by_field_name("type")?;
-        if written.kind() == "primitive_type" && text(written, self.source) == "void" {
-            return parameter
+    fn write_parameter(
+        &self,
+        parameter: Node<'_>,
+        own: &[String],
+        written: &mut String,
+    ) -> Option<()> {
+        let declared = parameter.child_by_field_name("type")?;
+        let spelled = borrowed(self.source, declared)?;
+        if declared.kind() == "primitive_type" && spelled == "void" {
+            parameter
                 .child_by_field_name("declarator")
                 .is_none()
-                .then(|| "@void".to_owned());
+                .then_some(())?;
+            written.push_str("@void");
+            return Some(());
         }
         let by_reference = (parameter.child_by_field_name("declarator"))
             .map_or(Some(false), |declarator| passing(declarator, self.source));
         let Some(by_reference) = by_reference else {
-            return Some("?".to_owned());
+            written.push('?');
+            return Some(());
         };
         let constant = (0..parameter.child_count())
             .filter_map(|at| parameter.child(at))
-            .any(|child| child.kind() == "type_qualifier" && text(child, self.source) == "const");
+            .any(|child| {
+                child.kind() == "type_qualifier" && borrowed(self.source, child) == Some("const")
+            });
         // constraint: a non-const lvalue reference binds no literal and no value of another type, so only a by-value or
         // `const &` parameter is an exact match for every argument of its type
         let exact_capable = !by_reference || constant;
-        let entry = match written.kind() {
-            "primitive_type" | "sized_type_specifier" if exact_capable => {
-                Scalar::of_words(&text(written, self.source))
-                    .map(|scalar| scalar.code().to_string())
+        let own_index = own.iter().position(|parameter| parameter == spelled);
+        match (declared.kind(), own_index, Scalar::of_words(spelled)) {
+            ("primitive_type" | "sized_type_specifier", _, Some(scalar))
+            | ("type_identifier", None, Some(scalar))
+                if exact_capable =>
+            {
+                written.push(scalar.code());
             }
-            "type_identifier" => {
-                let name = text(written, self.source);
-                match own.iter().position(|parameter| *parameter == name) {
-                    Some(index) if exact_capable => Some(format!("${index}")),
-                    Some(_) => None,
-                    None => match Scalar::of_words(&name) {
-                        Some(scalar) if exact_capable => Some(scalar.code().to_string()),
-                        Some(_) => None,
-                        None => Some(format!("@{name}")),
-                    },
-                }
+            ("type_identifier", Some(index), _) if exact_capable => {
+                write!(written, "${index}").ok()?;
             }
-            "qualified_identifier" => {
-                let name = text(written, self.source);
-                (!name.contains('<')).then(|| format!("@{name}"))
+            ("type_identifier", None, None) => {
+                written.push('@');
+                written.push_str(spelled);
             }
-            _ => None,
-        };
-        Some(entry.unwrap_or_else(|| "?".to_owned()))
+            ("qualified_identifier", _, _) if !spelled.contains('<') => {
+                written.push('@');
+                written.push_str(spelled);
+            }
+            _ => written.push('?'),
+        }
+        Some(())
     }
 }
 
@@ -224,14 +241,15 @@ fn passing(mut declarator: Node<'_>, source: &[u8]) -> Option<bool> {
         match declarator.kind() {
             "identifier" => return Some(by_reference),
             "reference_declarator" => {
-                if text(declarator, source).trim_start().starts_with("&&") {
+                if borrowed(source, declarator)?.trim_start().starts_with("&&") {
                     return None;
                 }
                 by_reference = true;
                 declarator = declarator.named_child(0)?;
             }
             "abstract_reference_declarator" => {
-                return (!text(declarator, source).trim_start().starts_with("&&")).then_some(true);
+                return (!borrowed(source, declarator)?.trim_start().starts_with("&&"))
+                    .then_some(true);
             }
             _ => return None,
         }
@@ -244,7 +262,7 @@ fn written_scalar(written: Node<'_>, source: &[u8]) -> Option<Scalar> {
         if written.child_by_field_name("declarator").is_some() {
             return None;
         }
-        return Scalar::of_words(&text(written, source));
+        return Scalar::of_words(borrowed(source, written)?);
     }
     None
 }
@@ -252,8 +270,13 @@ fn written_scalar(written: Node<'_>, source: &[u8]) -> Option<Scalar> {
 /// The type of a number literal: an integer's by its suffix where its value fits an `int` or, with a `u`, an
 /// `unsigned int`, and a floating literal's by its suffix; `None` for any literal whose type the data model decides.
 pub(super) fn literal_scalar(written: &str) -> Option<Scalar> {
-    let written: String = written.chars().filter(|&c| c != '\'').collect();
-    let lower = written.to_ascii_lowercase();
+    let mut buffer = [0; LONGEST_LITERAL];
+    let mut length = 0;
+    for byte in written.bytes().filter(|&byte| byte != b'\'') {
+        *buffer.get_mut(length)? = byte.to_ascii_lowercase();
+        length += 1;
+    }
+    let lower = std::str::from_utf8(buffer.get(..length)?).ok()?;
     let hex = lower.starts_with("0x");
     let floating = if hex {
         lower.contains('p')
@@ -274,15 +297,7 @@ pub(super) fn literal_scalar(written: &str) -> Option<Scalar> {
         .find(|&(_, c)| !matches!(c, 'u' | 'l'))
         .map_or(0, |(at, c)| at + c.len_utf8());
     let (digits, suffix) = lower.split_at(digits_end);
-    let value = if hex {
-        u64::from_str_radix(&digits[2..], 16).ok()?
-    } else if let Some(binary) = digits.strip_prefix("0b") {
-        u64::from_str_radix(binary, 2).ok()?
-    } else if digits.len() > 1 && digits.starts_with('0') {
-        u64::from_str_radix(&digits[1..], 8).ok()?
-    } else {
-        digits.parse().ok()?
-    };
+    let value = integer_value(digits)?;
     let fits_int = value <= u64::from(i32::MAX.unsigned_abs());
     let fits_unsigned = u32::try_from(value).is_ok();
     match suffix {
@@ -294,6 +309,17 @@ pub(super) fn literal_scalar(written: &str) -> Option<Scalar> {
         "ull" | "llu" => Some(Scalar::UnsignedLongLong),
         _ => None,
     }
+}
+
+/// The value of an integer literal's digits, lowercase and without separators, in its base.
+fn integer_value(digits: &str) -> Option<u64> {
+    let (body, radix) = match digits.as_bytes() {
+        [b'0', b'x', ..] => (&digits[2..], 16),
+        [b'0', b'b', ..] => (&digits[2..], 2),
+        [b'0', _, ..] => (&digits[1..], 8),
+        _ => (digits, 10),
+    };
+    u64::from_str_radix(body, radix).ok()
 }
 
 #[cfg(test)]
