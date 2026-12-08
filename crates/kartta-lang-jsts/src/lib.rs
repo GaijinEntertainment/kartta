@@ -24,7 +24,8 @@
 //!   and `{ Box: class {} }`; the methods of one that nothing names are free functions. A type alias owns the members
 //!   its type spells, as an interface does: `open` in `type Api = { open(): void }` is `Api.open`.
 //! - A function bound to a name is a function that owns the calls in its body: `const f = () => {}`, a function
-//!   wrapped in `memo`, `forwardRef`, `useCallback`, `useMemo`, `observer` or `debounce`, an object property
+//!   wrapped in `memo`, `forwardRef`, `useCallback`, `observer` or `debounce`, one a `useMemo` callback returns as its
+//!   body, `useMemo(() => (page) => {})`, an object property
 //!   `{ onClick: () => {} }`, named by its key and owned by nothing, a class field `handler = () => {}`, a method of
 //!   the class, and an anonymous `export default` function, named
 //!   `default`. An anonymous callback such as an inline JSX prop opens no scope: its calls belong to the function
