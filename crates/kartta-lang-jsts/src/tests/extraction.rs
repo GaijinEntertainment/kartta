@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use kartta_lang::tree::{child_nodes, named_child_nodes, parse, preorder};
+use kartta_lang::tree::{child_nodes, named_child_nodes, node_types_digest, parse, preorder};
 use kartta_lang::{Extraction, Language, OwnMembers, Receiver, SymbolId, SymbolKind};
 use tree_sitter::Node;
 
@@ -142,6 +142,27 @@ fn each_language_has_a_fingerprint_of_its_own_that_stays_put() {
             .all(|grammar| vue != *grammar)
     );
     assert_eq!(LANGUAGES[0].fingerprint(), typescript);
+}
+
+#[test]
+fn each_flavor_s_fingerprint_holds_the_digest_of_its_own_grammar_s_node_types() {
+    let digests = [
+        tree_sitter_typescript::TYPESCRIPT_NODE_TYPES,
+        tree_sitter_typescript::TSX_NODE_TYPES,
+        tree_sitter_javascript::NODE_TYPES,
+    ]
+    .map(|node_types| node_types_digest(node_types).to_le_bytes());
+
+    for (language, digest) in LANGUAGES.iter().zip(digests) {
+        assert!(
+            language
+                .fingerprint()
+                .windows(8)
+                .any(|window| window == digest),
+            "{}",
+            language.name()
+        );
+    }
 }
 
 #[test]

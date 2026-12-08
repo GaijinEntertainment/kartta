@@ -50,29 +50,34 @@ pub fn extract(
 /// The [fingerprint](crate::Language::fingerprint) of the calling language crate, built once per process.
 ///
 /// It is [`tree::fingerprint`](crate::tree::fingerprint) over the crate's `SOURCE_ID`, the grammar `$grammar` and the
-/// node types `$node_types`. The crate's build script sets `SOURCE_ID` through
+/// [digest](crate::tree::node_types_digest) of the node types `$node_types`, a constant expression the digest is
+/// computed from at compile time. The crate's build script sets `SOURCE_ID` through
 /// [`set_source_id`](crate::fingerprint::set_source_id).
+///
+/// Node types of about a megabyte or more outlast the step limit of rustc's `long_running_const_eval` lint, which then
+/// needs allowing on the item that calls the macro.
 #[macro_export]
 macro_rules! tree_sitter_fingerprint {
     ($grammar:expr, $node_types:expr) => {{
+        const NODE_TYPES: u64 = $crate::tree::node_types_digest($node_types);
         static FINGERPRINT: ::std::sync::OnceLock<::std::vec::Vec<u8>> =
             ::std::sync::OnceLock::new();
         FINGERPRINT
-            .get_or_init(|| $crate::tree::fingerprint(env!("SOURCE_ID"), &$grammar, $node_types))
+            .get_or_init(|| $crate::tree::fingerprint(env!("SOURCE_ID"), &$grammar, NODE_TYPES))
     }};
 }
 
 /// The [fingerprint](crate::Language::fingerprint) of a language that extracts through `grammar`.
 ///
 /// It holds `source_id`, the identity of the language crate's code and dependency versions that
-/// [`set_source_id`](crate::fingerprint::set_source_id) hands its build, then the grammar's version, a digest of its
-/// `node_types` and its counts of ABI version, node kinds, parse states and fields. `source_id` follows the versions of
-/// the grammar crate and of tree-sitter that the build's `Cargo.lock` resolves, so an update of either changes it. A
-/// build that finds no lock follows only the manifest's version requirements, and the rest covers a later release it
-/// resolves as far as that release changes its version metadata, node types or counts: many grammars of ABI 14 carry
-/// no version metadata.
+/// [`set_source_id`](crate::fingerprint::set_source_id) hands its build, then the grammar's version, `node_types`,
+/// which is the [digest](node_types_digest) of its node types and not the node types themselves, and its counts of ABI
+/// version, node kinds, parse states and fields. `source_id` follows the versions of the grammar crate and of
+/// tree-sitter that the build's `Cargo.lock` resolves, so an update of either changes it. A build that finds no lock
+/// follows only the manifest's version requirements, and the rest covers a later release it resolves as far as that
+/// release changes its version metadata, node types or counts: many grammars of ABI 14 carry no version metadata.
 #[must_use]
-pub fn fingerprint(source_id: &str, grammar: &Language, node_types: &str) -> Vec<u8> {
+pub fn fingerprint(source_id: &str, grammar: &Language, node_types: u64) -> Vec<u8> {
     let version = grammar.metadata().map_or([0; 3], |version| {
         [
             version.major_version,
@@ -89,11 +94,19 @@ pub fn fingerprint(source_id: &str, grammar: &Language, node_types: &str) -> Vec
 
     let mut fingerprint = source_id.as_bytes().to_vec();
     fingerprint.extend_from_slice(&version);
-    fingerprint.extend_from_slice(&fnv(OFFSET, node_types.as_bytes()).to_le_bytes());
+    fingerprint.extend_from_slice(&node_types.to_le_bytes());
     for count in counts {
         fingerprint.extend_from_slice(&u64::try_from(count).unwrap_or(u64::MAX).to_le_bytes());
     }
     fingerprint
+}
+
+/// The digest of a grammar's node types, its `node-types.json`, that [`fingerprint`] holds.
+///
+/// A constant that holds it computes it at compile time, so the node types never reach the binary.
+#[must_use]
+pub const fn node_types_digest(node_types: &str) -> u64 {
+    fnv(OFFSET, node_types.as_bytes())
 }
 
 /// Calls `visit` with `node` and every node under it in pre-order, and descends into a node's children only when

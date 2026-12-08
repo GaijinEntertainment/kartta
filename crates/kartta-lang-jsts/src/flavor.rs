@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use kartta_lang::RawExtraction;
 use kartta_lang::path::base;
-use kartta_lang::tree::parse;
+use kartta_lang::tree::{node_types_digest, parse};
 use tree_sitter::Language;
 
 use crate::generated::is_generated_source;
@@ -67,11 +67,15 @@ impl Flavor {
         }
     }
 
-    const fn node_types(self) -> &'static str {
+    const fn node_types(self) -> u64 {
+        const TYPESCRIPT: u64 = node_types_digest(tree_sitter_typescript::TYPESCRIPT_NODE_TYPES);
+        const TSX: u64 = node_types_digest(tree_sitter_typescript::TSX_NODE_TYPES);
+        const JAVASCRIPT: u64 = node_types_digest(tree_sitter_javascript::NODE_TYPES);
+
         match self {
-            Self::TypeScript => tree_sitter_typescript::TYPESCRIPT_NODE_TYPES,
-            Self::Tsx => tree_sitter_typescript::TSX_NODE_TYPES,
-            Self::JavaScript => tree_sitter_javascript::NODE_TYPES,
+            Self::TypeScript => TYPESCRIPT,
+            Self::Tsx => TSX,
+            Self::JavaScript => JAVASCRIPT,
         }
     }
 }
