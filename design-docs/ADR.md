@@ -319,6 +319,7 @@ lost, and what would reopen it.
 - [3.247 Bind a C# extension method through the bases and methods of the .NET type its value is of](/design-docs/adr/3.247-csharp-library-types.md)
 - [3.248 Read a C# or Java call's receiver as the type `this` or a type test gives its value](/design-docs/adr/3.248-narrowed-receivers.md)
 - [3.252 Record a C++ braced construction as a call of its type](/design-docs/adr/3.252-cpp-braced-constructions.md)
+- [3.253 Bind no type from a call of a C source](/design-docs/adr/3.253-c-source-calls.md)
 
 ## crates/kartta-languages
 
