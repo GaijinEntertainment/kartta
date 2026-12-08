@@ -321,6 +321,7 @@ lost, and what would reopen it.
 - [3.252 Record a C++ braced construction as a call of its type](/design-docs/adr/3.252-cpp-braced-constructions.md)
 - [3.253 Bind no type from a call of a C source](/design-docs/adr/3.253-c-source-calls.md)
 - [3.254 Read a TypeScript or JavaScript wrapper call by what the wrapper returns](/design-docs/adr/3.254-jsts-function-wrappers.md)
+- [3.255 Read a C++ alias of a type the implementation declares as an alias of no class](/design-docs/adr/3.255-cpp-implementation-types.md)
 
 ## crates/kartta-languages
 
