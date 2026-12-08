@@ -567,6 +567,9 @@ struct Asked {
     hashes: Vec<u32>,
     dropped: usize,
     ascii: bool,
+    // constraint: per byte, one bit for each of the at most eight asked words that starts with it in either case, so
+    // a text is read once whatever the count of words
+    starts: [u8; 256],
 }
 
 impl Asked {
@@ -583,18 +586,39 @@ impl Asked {
                 dropped.insert(word.to_owned());
             }
         });
+        let mut starts = [0_u8; 256];
+        for (bit, word) in asked.iter().enumerate() {
+            if let Some(&first) = word.as_bytes().first() {
+                starts[usize::from(first)] |= 1 << bit;
+                starts[usize::from(first.to_ascii_uppercase())] |= 1 << bit;
+            }
+        }
         Self {
             hashes: asked.iter().map(|word| word_hash(word)).collect(),
             ascii: asked.iter().all(|word| word.is_ascii()),
             dropped: dropped.len(),
             words: asked,
+            starts,
         }
     }
 
     // constraint: a cheap test that never turns away a text holding an asked word, so it may only skip splitting; a
     // text outside ASCII can lowercase to an ASCII word, the Kelvin sign to `k`, so only an ASCII text is tested
     fn may_hold(&self, text: &str) -> bool {
-        !self.ascii || !text.is_ascii() || self.words.iter().any(|word| holds_ascii(text, word))
+        if !self.ascii || !text.is_ascii() {
+            return true;
+        }
+        let text = text.as_bytes();
+        text.iter().enumerate().any(|(at, &byte)| {
+            let starting = self.starts[usize::from(byte)];
+            starting != 0
+                && self.words.iter().enumerate().any(|(bit, word)| {
+                    starting & (1 << bit) != 0
+                        && text
+                            .get(at..at + word.len())
+                            .is_some_and(|window| window.eq_ignore_ascii_case(word.as_bytes()))
+                })
+        })
     }
 
     // constraint: a phrase is every asked word, two or more, in query order with no other word between them
@@ -639,14 +663,6 @@ fn lead_exact(scored: &mut Vec<(SymbolAt, Scored)>, exact: &[SymbolAt]) {
     if scored.len() > matched {
         scored.sort_unstable_by_key(|&(at, _)| at);
     }
-}
-
-fn holds_ascii(text: &str, word: &str) -> bool {
-    let (text, word) = (text.as_bytes(), word.as_bytes());
-    text.len() >= word.len()
-        && text
-            .windows(word.len())
-            .any(|window| window.eq_ignore_ascii_case(word))
 }
 
 fn inverse_frequency(definitions: f64, holders: f64) -> f64 {
