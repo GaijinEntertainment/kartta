@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use kartta_lang::tree::{line, named_child_nodes, text};
-use kartta_lang::{ImplementsAssertion, RawDirective, Symbol, SymbolKind};
+use kartta_lang::{BlanketImpl, ImplementsAssertion, RawDirective, Symbol, SymbolKind};
 use tree_sitter::Node;
 
 use super::syntax::path_text;
@@ -243,10 +243,13 @@ impl Emitter<'_> {
     // constraint: an impl of a type the file does not declare is an assertion whose two names the resolver reads, each
     // the path it reaches, or a bare name the file's own scope reads, which a declaration or a glob may answer; a name
     // that neither reaches is the prelude's, a macro's or the standard library's, so the impl says nothing of the tree;
-    // a path whose last name the file also declares says nothing either, as its name alone would read as the file's own
+    // a path whose last name the file also declares says nothing either, as its name alone would read as the file's
+    // own; a blanket impl's trait is read as an assertion's, but for a bare name the inline module around the impl
+    // declares, which is that module's item and is spelled by its chain, as two modules of a file may each declare one
     fn assert_undeclared_impls(&mut self) {
         let pairs = std::mem::take(&mut self.pending_parents);
-        if pairs.is_empty() {
+        let blankets = std::mem::take(&mut self.pending_blankets);
+        if pairs.is_empty() && blankets.is_empty() {
             return;
         }
         let (imported, _) = self.imported_names();
@@ -282,7 +285,23 @@ impl Emitter<'_> {
                 ))
             })
             .collect();
+        let qualified: HashSet<&str> = (self.raw.symbols.iter())
+            .filter(|symbol| symbol.kind.is_type())
+            .map(|symbol| symbol.qualified_name.as_str())
+            .collect();
+        let blanket_impls = (blankets.into_iter())
+            .filter_map(|(trait_name, line, chain)| {
+                let own = (chain.filter(|_| !trait_name.contains("::")))
+                    .map(|chain| format!("{chain}::{trait_name}"))
+                    .filter(|own| qualified.contains(own.as_str()));
+                Some(BlanketImpl::new(
+                    own.or_else(|| reached(&trait_name))?,
+                    line,
+                ))
+            })
+            .collect();
         self.raw.assertions = assertions;
+        self.raw.blanket_impls = blanket_impls;
     }
 
     // constraint: a path call through `crate` or `super` that then ends at a name the file declares at its top level,

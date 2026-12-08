@@ -7,7 +7,7 @@ use std::sync::Arc;
 use kartta_lang::path::{base, child, dir, join, shared_segments};
 use kartta_lang::{
     Extraction, ImplementsAssertion, ImportBinding, IncludeRef, RawDirective, RawExtraction,
-    Repository, Resolver, SymbolFlags,
+    Repository, Resolver, Symbol, SymbolFlags,
 };
 
 use crate::manifest;
@@ -156,13 +156,9 @@ impl Crates {
         caller: &Caller<'_>,
         repository: &dyn Repository,
     ) -> bool {
-        if assertion.interface.contains("::") {
-            let Some((file, name)) = self.path_item(&assertion.interface, caller, repository)
-            else {
-                return false;
-            };
-            assertion.interface_file = Some(file);
-            assertion.interface = name;
+        let interface = (&mut assertion.interface, &mut assertion.interface_file);
+        if !self.read_trait(interface, caller, repository) {
+            return false;
         }
         let Some((head, _)) = assertion.type_name.split_once("::") else {
             return true;
@@ -178,6 +174,22 @@ impl Crates {
             assertion.type_name.drain(..at + "::".len());
         }
         starts_in_the_tree
+    }
+
+    fn read_trait(
+        &self,
+        (interface, interface_file): (&mut String, &mut Option<String>),
+        caller: &Caller<'_>,
+        repository: &dyn Repository,
+    ) -> bool {
+        if interface.contains("::") {
+            let Some((file, name)) = self.path_item(interface, caller, repository) else {
+                return false;
+            };
+            *interface_file = Some(file);
+            *interface = name;
+        }
+        true
     }
 
     fn path_item(
@@ -527,6 +539,17 @@ impl Resolver for Crates {
         }
         (extraction.assertions)
             .retain_mut(|assertion| self.read_assertion(assertion, &caller, repository));
+        let declared = &extraction.symbols;
+        (extraction.blanket_impls).retain_mut(|blanket| {
+            let own = |symbol: &Symbol| {
+                symbol.kind.is_type() && symbol.qualified_name == blanket.interface
+            };
+            if declared.iter().any(own) {
+                return true;
+            }
+            let interface = (&mut blanket.interface, &mut blanket.interface_file);
+            self.read_trait(interface, &caller, repository)
+        });
         read_renamed_types(&mut extraction);
 
         extraction

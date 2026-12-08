@@ -711,6 +711,47 @@ fn a_trait_impl_reads_a_trait_its_file_declares_without_a_glob() {
 }
 
 #[test]
+fn a_trait_impl_for_the_impl_s_own_parameter_bare_or_under_a_fundamental_type_is_a_blanket_impl() {
+    let raw = extract(
+        b"use crate::a::Imported;\ntrait Own {}\nimpl<T: Copy> Own for T {}\nimpl<T> Imported for &T {}\n\
+          impl<'a, T> Own for &'a mut T {}\nimpl<T> Own for Box<T> {}\nimpl<P> Own for std::pin::Pin<P> {}\n\
+          impl<T> Own for Box<&T> {}\nimpl<T> Own for [T] {}\nimpl<T> Own for *const T {}\n\
+          impl<T> Own for Vec<T> {}\nimpl<T> Own for Box<Vec<T>> {}\nimpl Own for u8 {}\n\
+          impl<T> Display for T {}\nimpl<T> Own for U {}\n",
+    );
+
+    let blankets: Vec<(&str, u32)> = (raw.blanket_impls.iter())
+        .map(|blanket| (blanket.interface.as_str(), blanket.line))
+        .collect();
+
+    assert_eq!(
+        blankets,
+        [
+            ("Own", 3),
+            ("crate::a::Imported", 4),
+            ("Own", 5),
+            ("Own", 6),
+            ("Own", 7),
+            ("Own", 8),
+        ]
+    );
+}
+
+#[test]
+fn a_blanket_impl_of_a_trait_its_inline_module_declares_spells_the_trait_by_the_module_chain() {
+    let raw = extract(
+        b"mod a {\n    pub trait Host {}\n    impl<T> Host for &mut T {}\n}\nmod b {\n    use crate::c::Host;\n\
+          impl<T> Host for &mut T {}\n}\n",
+    );
+
+    let blankets: Vec<&str> = (raw.blanket_impls.iter())
+        .map(|blanket| blanket.interface.as_str())
+        .collect();
+
+    assert_eq!(blankets, ["a::Host", "crate::c::Host"]);
+}
+
+#[test]
 fn a_trait_impl_for_the_impl_s_own_parameter_adds_no_parent_to_a_type_of_its_name() {
     let raw =
         extract(b"pub struct T;\nimpl<T> Eq for T {}\nimpl<T> Hash for &T {}\nimpl Ord for T {}\n");
