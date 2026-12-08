@@ -4,21 +4,21 @@
 
 Prints each line of text that names a private tree: read from the files or, with --git, from the commit messages of
 <range> and the lines its diff adds. A line is a hit when it holds a word of `leak.words`, a path or a directory a
-private tree holds outside what it publishes, a file name only the closed part of a private tree holds, or, inside
-backticks, an identifier of six or more characters with a capital letter that only a private tree declares (a Go
-top-level `func` or `type`, or a TypeScript `export` declaration). Exit 1 on any hit. A closing line on stderr counts
-the lines read and the private trees checked, `clean: ...` or `flagged: <hits> of ...`, so a clean run tells itself
-apart from one that checked nothing. A private tree whose `path` is not a directory stops the check and `leak lexicon`
-before any text is read, since neither can see that tree's names. Run it over every issue, PR text, commit message,
-ADR and test before it leaves the machine.
+private tree holds outside what it publishes (a directory that holds a published path is published), a file name
+only the closed part of a private tree holds, or, inside backticks, an identifier of six or more characters with a
+capital letter that only a private tree declares (a Go top-level `func` or `type`, or a TypeScript `export`
+declaration). Exit 1 on any hit. A closing line on stderr counts the lines read and the private trees checked,
+`clean: ...` or `flagged: <hits> of ...`, so a clean run tells itself apart from one that checked nothing. A private
+tree whose `path` is not a directory stops the check and `leak lexicon` before any text is read, since neither can see
+that tree's names. Run it over every issue, PR text, commit message, ADR and test before it leaves the machine.
 
 The private trees are the configuration's trees with `private = true`; each one's keys (`public_prefixes`,
 `third_party`, `closed_dirs`, `closed_vendor`, `subroots`) say which of its paths are published.
 `leak.public_sources` names the public code whose identifiers and file names never count as private, the configured
 checkout's `crates` and `bindings` always among them. The lexicon is built into `leak.lexicon` (default
 `<cache>/leak-lexicon.json`) on first use and again whenever the committed tree of a private tree or a public source,
-or the configuration it reads, differs from the one it was built with; `harness leak lexicon` builds it by hand, which
-an uncommitted change or a tree outside git needs. A name the public sources define is public; a test fixture is not,
+the configuration it reads, or this file differs from the one it was built with; `harness leak lexicon` builds it by
+hand, which an uncommitted change or a tree outside git needs. A name the public sources define is public; a test fixture is not,
 because a fixture can copy a private name. It reads code outside backticks as prose and cannot see a private fact in
 plain words: read what it passes. `LEAK_ALLOW` holds words to let through, space-separated.
 """
@@ -101,7 +101,8 @@ class Tree:
         """A path written in text that the tree holds and does not publish, under any of its subroots."""
         for sub in self.subroots:
             rel = f'{sub}/{token}' if sub else token
-            if os.path.exists(os.path.join(self.root, rel)) and not self.published(rel) and not self.third_party(rel):
+            if os.path.exists(os.path.join(self.root, rel)) and not self.published(rel) and not self.third_party(rel) \
+                    and not any(prefix.startswith(rel + '/') for prefix in self.public):
                 return True
         return False
 
@@ -120,14 +121,24 @@ def public_sources():
 
 def stamps():
     """What a lexicon is built from: the git tree of each private tree and public source at its HEAD (None outside
-    git) and a digest of the configuration it reads. A lexicon whose stamps differ is built again."""
+    git), a digest of the configuration it reads and one of this file. A lexicon whose stamps differ is built again."""
     trees = {}
     for path in [Tree(spec).root for spec in private_trees()] + public_sources():
         done = subprocess.run(['git', '-C', str(path), 'rev-parse', 'HEAD:./'], capture_output=True, text=True)
         trees[str(path)] = done.stdout.strip() if done.returncode == 0 else None
     read = [private_trees(), leak('allow_files', []), leak('allow_names', [])]
     digest = hashlib.sha256(json.dumps(read, sort_keys=True, default=str).encode()).hexdigest()
-    return {'trees': trees, 'config': digest}
+    with open(__file__, 'rb') as code:
+        built_by = hashlib.sha256(code.read()).hexdigest()
+    return {'trees': trees, 'config': digest, 'code': built_by}
+
+
+def add_parents(rel, into):
+    """Adds each directory above `rel` to `into`, up to the first one it holds already."""
+    parent = os.path.dirname(rel)
+    while parent and parent not in into:
+        into.add(parent)
+        parent = os.path.dirname(parent)
 
 
 def build_lexicon(path):
@@ -135,6 +146,7 @@ def build_lexicon(path):
     names, third_names = set(), set()
     for spec in private_trees():
         tree = Tree(spec)
+        closed_dirs, open_dirs = set(), set()
         for rel in tree.listed():
             base = os.path.basename(rel)
             third = tree.third_party(rel)
@@ -142,12 +154,10 @@ def build_lexicon(path):
                 third_files.add(base)
             elif tree.published(rel):
                 open_files.add(base)
+                add_parents(rel, open_dirs)
             else:
                 paths.add(rel)
-                parent = os.path.dirname(rel)
-                while parent:
-                    dirs.add(parent)
-                    parent = os.path.dirname(parent)
+                add_parents(rel, closed_dirs)
                 closed_files.add(base)
             if rel.endswith(DECLARED) and not tree.published(rel):
                 try:
@@ -156,6 +166,7 @@ def build_lexicon(path):
                     continue
                 found = {m.group(1).decode() for r in (GO_DECL, TS_DECL) for m in r.finditer(text)}
                 (third_names if third else names).update(found)
+        dirs |= {d for d in closed_dirs - open_dirs if not tree.published(d + '/')}
     public = public_words()
     allow_files, allow_names = set(leak('allow_files', [])), set(leak('allow_names', []))
     files = {f for f in closed_files - open_files - third_files - allow_files
