@@ -23,7 +23,11 @@
 - `dump recount <bin> <language> <base> <head> <threads> <tree>...` feeds both sides of each tree to `edges delta`.
 - `dump families <rev-a> <rev-b> <tree> [--bin B] [--skip F,...]` dumps every family on both sides and prints `SAME` or
   `DIFF` per family; exit 1 when any differs. `--skip` leaves out the families the change means to move, so the rest
-  shows a shared change moved nothing else. A family none of whose sources differ is `SAME by source`, with no dump.
+  shows a shared change moved nothing else. Where one side is a commit, a family none of whose sources differ is
+  `SAME by source`, with no dump: its sources are its `kartta-lang-<family>` crate and every workspace crate that
+  crate's `dependencies` and `build-dependencies` reach by path, so the dshl family is dumped when `kartta-lang-cpp`
+  differs. A shared crate such as `kartta-graph` dumps every family. `dump selftest` checks this reading over a
+  throwaway workspace.
 
 ## Keys and the cache
 

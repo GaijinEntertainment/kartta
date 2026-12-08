@@ -10,9 +10,12 @@ the families a change means to move, so the rest reads as one check that it move
 family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages.
 
 A family whose dumps build from no source the sides differ in is `SAME by source`, with no dump: when at least one
-side is a commit, and the differing crates are other families' `kartta-lang-*` crates or the frontends
-(`kartta-mcp`, `kartta-ffi`, `kartta-node`); a crate's tests, benches, examples and Markdown count as no source. A
-change to a shared crate, `kartta-graph` or `kartta-lang` among them, dumps every family.
+side is a commit, and every differing crate is a frontend (`kartta-mcp`, `kartta-ffi`, `kartta-node`) or another
+family's `kartta-lang-*` crate that the family's own crate does not build from. A crate builds from the workspace
+crates its manifest's path dependencies reach, in turn: `dependencies` and `build-dependencies`, target-specific
+ones included, and not `dev-dependencies`, which build only tests. So the dshl family, whose crate extracts HLSL
+through `kartta-lang-cpp`, is dumped when that crate differs. A crate's tests, benches, examples and Markdown count as
+no source. A change to a shared crate, `kartta-graph` or `kartta-lang` among them, dumps every family.
 """
 
 import argparse
@@ -20,7 +23,8 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
+import tomllib
+from pathlib import Path, PurePosixPath
 
 import dumpcache
 from languages import FAMILIES
@@ -28,6 +32,8 @@ from languages import FAMILIES
 DUMPCACHE = [os.environ["HARNESS"], "dump", "one"]
 FRONTENDS = {"kartta-mcp", "kartta-ffi", "kartta-node"}
 NOT_BUILT = re.compile(r"^crates/[^/]+/(tests|benches|examples)/|\.md$")
+MANIFEST = re.compile(r"^crates/([^/]+)/Cargo\.toml$")
+BUILT_WITH = ("dependencies", "build-dependencies")
 
 
 def differing_sources(rev_a, rev_b):
@@ -46,6 +52,59 @@ def differing_sources(rev_a, rev_b):
         paths = dumpcache.git("diff", "--name-only", rev_a, rev_b, *dumpcache.BUILT_FROM).split()
     return {path.split("/")[1] if path.startswith("crates/") else "workspace"
             for path in paths if not NOT_BUILT.search(path)}
+
+
+def path_dependencies(side):
+    """Each workspace crate at one side, a commit or a checkout as it stands, mapped to the workspace crates its
+    manifest's `dependencies` and `build-dependencies` name by path, directly or through `workspace = true`."""
+    checkout = Path(side).expanduser()
+    if checkout.is_dir():
+        def read(rel):
+            return (checkout / rel).read_text()
+        manifests = [path.relative_to(checkout).as_posix() for path in checkout.glob("crates/*/Cargo.toml")]
+    else:
+        def read(rel):
+            return dumpcache.git("show", f"{side}:{rel}")
+        manifests = [rel for rel in dumpcache.git("ls-tree", "-r", "--name-only", side, "crates").splitlines()
+                     if MANIFEST.match(rel)]
+    workspace = tomllib.loads(read("Cargo.toml")).get("workspace", {}).get("dependencies", {})
+    graph = {}
+    for rel in manifests:
+        crate = MANIFEST.match(rel)[1]
+        manifest = tomllib.loads(read(rel))
+        graph[crate] = set()
+        for table in (manifest, *manifest.get("target", {}).values()):
+            for name, spec in (entry for section in BUILT_WITH for entry in table.get(section, {}).items()):
+                base = PurePosixPath("crates", crate)
+                if isinstance(spec, dict) and spec.get("workspace"):
+                    spec, base = workspace.get(name), PurePosixPath()
+                if isinstance(spec, dict) and "path" in spec:
+                    parts = PurePosixPath(os.path.normpath(base / spec["path"])).parts
+                    if len(parts) == 2 and parts[0] == "crates":
+                        graph[crate].add(parts[1])
+    return graph
+
+
+def unchanged_by_source(rev_a, rev_b):
+    """The crates whose built sources differ between the sides, and the families that build from none of them; None
+    and no family when both sides are checkouts. The manifests of one side suffice: a dependency only one side holds
+    is written in a manifest that differs, which reaches the same families from either side."""
+    differing = differing_sources(rev_a, rev_b)
+    if differing is None:
+        return None, set()
+    graph = path_dependencies(rev_b)
+    unshared = FRONTENDS | {f"kartta-lang-{family}" for family in FAMILIES}
+    unchanged = set()
+    for family in FAMILIES:
+        built_from, pending = set(), [f"kartta-lang-{family}"]
+        while pending:
+            crate = pending.pop()
+            if crate not in built_from:
+                built_from.add(crate)
+                pending.extend(graph.get(crate, ()))
+        if differing <= unshared - built_from:
+            unchanged.add(family)
+    return differing, unchanged
 
 
 def dump(rev, key, tree, kind, family, threads):
@@ -76,10 +135,9 @@ def main():
     if unknown:
         parser.error(f"unknown families {sorted(unknown)}; the families are {', '.join(FAMILIES)}")
 
-    differing = differing_sources(args.rev_a, args.rev_b)
+    differing, unchanged = unchanged_by_source(args.rev_a, args.rev_b)
     if differing is not None:
         print(f"sources that differ: {', '.join(sorted(differing)) or 'none'}", flush=True)
-    unshared = FRONTENDS | {f"kartta-lang-{family}" for family in FAMILIES}
     # a checkout edited mid-run would give later families another state, so every dump holds the key taken here
     keys = {rev: subprocess.run([*DUMPCACHE, rev, "--print-key"], capture_output=True, text=True,
                                 check=True).stdout.split()[-1] for rev in (args.rev_a, args.rev_b)}
@@ -87,7 +145,7 @@ def main():
     for family in FAMILIES:
         if family in skipped:
             continue
-        if differing is not None and differing <= unshared - {f"kartta-lang-{family}"}:
+        if family in unchanged:
             print(f"SAME {family:8} by source: no crate it builds from differs", flush=True)
             same += 1
             continue
