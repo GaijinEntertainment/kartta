@@ -1841,6 +1841,9 @@ impl<'g> Cascade<'g> {
 
     fn resolve_by_scope_or_name(&self, call: &Call) -> Result<Bound, Miss> {
         let candidates = self.candidates(call);
+        if self.constructs_through_the_library(call) {
+            return self.construction_in_the_library(call, &candidates);
+        }
         let on_a_value;
         let call = match self.member_of_a_reached_owner(call, &candidates) {
             OwnerMember::Member(at) => return Ok((at, confidence::RECEIVER)),
@@ -2934,14 +2937,93 @@ impl<'g> Cascade<'g> {
     /// `bound`, a member or a nested type, where `call`'s callee is written outside the language's library namespace,
     /// or the class that holds it is in that namespace and one `call` can mean; else [`Miss::Undefined`].
     fn as_the_library_s(&self, call: &Call, bound: Bound) -> Result<Bound, Miss> {
-        let strings = &self.graph.strings;
-        let held = |at: SymbolAt| {
-            (self.in_the_library(strings.resolve(self.graph.sym(at).qualified_name))).is_some()
-                && self.can_mean(call, at)
+        let outside = (self.in_the_library(self.graph.strings.resolve(call.callee))).is_none();
+        (outside
+            || self
+                .class_of(bound.0)
+                .is_some_and(|class| self.the_library_holds(call, class)))
+        .then_some(bound)
+        .ok_or(Miss::Undefined)
+    }
+
+    /// Whether `class` is in the language's library namespace and one `call` can mean.
+    fn the_library_holds(&self, call: &Call, class: SymbolAt) -> bool {
+        let qualified = self
+            .graph
+            .strings
+            .resolve(self.graph.sym(class).qualified_name);
+        self.in_the_library(qualified).is_some() && self.can_mean(call, class)
+    }
+
+    /// Whether `call` is the construction an object declaration records, its class's bare name on a receiver that
+    /// spells the class through the language's library namespace, `string` on `std::string`.
+    fn constructs_through_the_library(&self, call: &Call) -> bool {
+        self.named_receiver(call).is_some_and(|receiver| {
+            (self.in_the_library(self.graph.strings.resolve(receiver))).is_some()
+                && self.bare_owner(receiver) == Some(call.callee)
+        })
+    }
+
+    // constraint: a type written with a nested-name-specifier is looked up only in the scope it nominates, in a
+    // namespace with the namespaces its using-directives nominate (clang `lib/Sema/SemaDecl.cpp:332` and `:394`,
+    // `Sema::getTypeName`; C++ draft `source/basic.tex:2612`, [namespace.qual]), and a declaration runs a constructor
+    // of the class found (clang `lib/Sema/SemaInit.cpp:4555`), so an object declared through `std` constructs a class
+    // of `std`; an explicit specialization serves only the arguments its head names (C++ draft
+    // `source/templates.tex:7275`, [temp.expl.spec])
+    /// The candidates of `call` that are a class the library namespace holds, `call` can mean and its receiver's
+    /// template arguments do not set apart as an explicit specialization of other arguments, or a member of one;
+    /// [`Miss::Undefined`] where none is.
+    fn the_library_s<'c>(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'c>,
+    ) -> Result<Candidates<'c>, Miss> {
+        let written =
+            (self.named_receiver(call)).map_or("", |receiver| self.graph.strings.resolve(receiver));
+        let constructed = |class: SymbolAt| {
+            self.the_library_holds(call, class) && !self.names_no_class_held(written, &[class])
         };
-        let outside = self.in_the_library(strings.resolve(call.callee)).is_none();
-        (outside || self.class_of(bound.0).is_some_and(held))
-            .then_some(bound)
+        let targets: Vec<SymbolAt> = (candidates.targets.iter().copied())
+            .filter(|&at| {
+                if self.graph.sym(at).kind.is_type() {
+                    constructed(at)
+                } else {
+                    self.class_of(at).is_some_and(constructed)
+                }
+            })
+            .collect();
+        if targets.is_empty() {
+            return Err(Miss::Undefined);
+        }
+        Ok(Candidates::scanned(
+            candidates.named,
+            targets,
+            candidates.turned_away,
+        ))
+    }
+
+    /// What `call`, a construction through the library namespace, binds among [`Self::the_library_s`] candidates: the
+    /// constructor of the class its receiver names, else the class its receiver's template arguments pick.
+    fn construction_in_the_library(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'_>,
+    ) -> Result<Bound, Miss> {
+        let of_the_library = self.the_library_s(call, candidates)?;
+        match self.member_of_a_reached_owner(call, &of_the_library) {
+            OwnerMember::Member(at) => return Ok((at, confidence::RECEIVER)),
+            OwnerMember::Ambiguous => return Err(Miss::Ambiguous),
+            OwnerMember::Elsewhere | OwnerMember::NotDeclared => {}
+        }
+        let classes = kept(&of_the_library.targets, |&at| {
+            self.graph.sym(at).kind.is_type()
+        });
+        let tier = self.reached_tier(call.file, &classes);
+        let tier = self.with_specializations(call.file, tier, &classes);
+        let written =
+            (self.named_receiver(call)).map_or("", |receiver| self.graph.strings.resolve(receiver));
+        (self.picked_by_arguments(written, &tier))
+            .map(|at| (at, confidence::RECEIVER))
             .ok_or(Miss::Undefined)
     }
 

@@ -104,6 +104,92 @@ const ERRORS_USER: &str = "#include \"../vendor/netlib/errors.h\"
 std::error_code refused() { return std::make_error_code(netlib::fault::refused); }
 ";
 
+const DECLARED_HEADER: &str = "#pragma once
+
+struct Half
+{
+  int bits;
+};
+
+namespace testing
+{
+class FilePath
+{
+public:
+  const char *string() const { return path; }
+
+private:
+  const char *path;
+};
+} // namespace testing
+
+namespace wide
+{
+template <class T> class basic_string
+{
+public:
+  basic_string() {}
+};
+typedef basic_string<wchar_t> wstring;
+} // namespace wide
+
+namespace random
+{
+class bernoulli_distribution
+{
+public:
+  explicit bernoulli_distribution(double p) : chance(p) {}
+
+private:
+  double chance;
+};
+} // namespace random
+
+namespace std
+{
+template <class T> struct hash;
+template <> struct hash<Half>
+{
+  hash() {}
+};
+template <class T> struct less;
+template <> struct less<Half>
+{
+};
+template <class T> struct less<T *>
+{
+};
+class thread
+{
+public:
+  thread() {}
+};
+} // namespace std
+";
+
+const DECLARED_USER: &str = "#include <string>
+#include <random>
+#include \"../vendor/declared/declared.h\"
+
+namespace local
+{
+struct less
+{
+  int rank;
+};
+} // namespace local
+
+void text() { std::string output; }
+void wide_text() { std::wstring buffer; }
+void chance() { std::bernoulli_distribution one_in(0.001); }
+void hashed() { std::hash<Half> seed; }
+void ordered() { std::less<Half> order; }
+void threaded() { std::thread worker; }
+template <class T> void dependent() { std::hash<T> seed; }
+template <class T> void dependent_order() { std::less<T> order; }
+void elsewhere() { random::bernoulli_distribution one_in(0.5); }
+";
+
 fn build() -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
     let files = [
@@ -114,6 +200,8 @@ fn build() -> (TempDir, Engine) {
         ("app/compat.cpp", COMPAT_USER),
         ("vendor/netlib/errors.h", ERRORS_HEADER),
         ("app/net.cpp", ERRORS_USER),
+        ("vendor/declared/declared.h", DECLARED_HEADER),
+        ("app/declared.cpp", DECLARED_USER),
     ];
     for (path, source) in files {
         let path = tree.path().join(path);
@@ -204,4 +292,58 @@ fn a_std_call_of_arithmetic_arguments_binds_no_overload_whose_class_takes_none()
 
     assert!(smallest.reached.is_empty(), "{:?}", smallest.reached);
     assert_eq!(smallest.unresolved, 1);
+}
+
+#[test]
+fn an_object_declared_as_a_std_class_constructs_only_a_std_class_s() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine
+        .graph_of("app/declared.cpp")
+        .expect("C++ claims the file");
+    let bound = |caller| {
+        let callees = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is defined");
+        let reached: Vec<_> = (callees.reached.iter())
+            .map(|reached| reached.symbol.qualified_name)
+            .collect();
+        (reached, callees.unresolved)
+    };
+
+    assert_eq!(
+        ["text", "wide_text", "chance"].map(bound),
+        [(vec![], 1), (vec![], 1), (vec![], 1)],
+        "a class of another namespace, its member or its alias is no class `std::` names"
+    );
+    assert_eq!(
+        bound("threaded"),
+        (vec![], 1),
+        "a class in `std` that specializes no template stands in for the library's own"
+    );
+    assert_eq!(
+        bound("dependent"),
+        (vec![], 1),
+        "an explicit specialization of other template arguments is not the class constructed"
+    );
+    let hashed = graph
+        .callees("hashed", Limits::new(1))
+        .expect("the caller is defined");
+    let reached: Vec<_> = (hashed.reached.iter())
+        .map(|reached| (reached.symbol.qualified_name, reached.confidence))
+        .collect();
+    assert_eq!(
+        (reached, hashed.unresolved),
+        (vec![("hash::hash", confidence::RECEIVER)], 0),
+        "the constructor binds through the receiver's class"
+    );
+    assert_eq!(bound("ordered"), (vec!["std::less"], 0));
+    assert_eq!(
+        bound("dependent_order"),
+        (vec![], 1),
+        "template arguments that pick no specialization construct the library's own class"
+    );
+    assert_eq!(
+        bound("elsewhere"),
+        (vec!["bernoulli_distribution::bernoulli_distribution"], 0)
+    );
 }
