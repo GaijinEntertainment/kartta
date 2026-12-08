@@ -78,7 +78,7 @@ impl SharedCache {
         Ok(Self {
             writer: store.writer(),
             store,
-            ttl: if ttl.is_zero() { DEFAULT_TTL } else { ttl },
+            ttl: time_to_live(ttl),
             skip_merge: options.content_cache_skip_merge,
             trigrams: trigram_namespace(),
             failure: Mutex::new(None),
@@ -173,6 +173,32 @@ impl SharedCache {
             error,
         )
     }
+}
+
+/// Merges the content cache in `dir` with no build, as a build that names the directory merges it once it has
+/// published.
+///
+/// The merge folds the packs once they pass eight, removes the entries older than `ttl`, and removes the files killed
+/// writers and older formats left. A `ttl` of zero is a week, as [`BuildOptions::content_cache_ttl`] reads it, and a
+/// `dir` that does not exist is created, as a build creates it.
+///
+/// Answers what the store counted, of which a merge moves only `merged`, `expired`, `orphans`, `unreadable` and
+/// `unremoved`. A file the merge cannot remove is counted in `unremoved` and stays in the directory, where a build
+/// reports it as [`BuildError::Cache`].
+///
+/// # Errors
+///
+/// The error of creating or listing `dir`, or of writing or publishing the merged pack; the packs it was merging then
+/// stay in place.
+pub fn merge_content_cache(dir: &Path, ttl: Duration) -> io::Result<Counts> {
+    let store = Store::open(dir)?;
+    store.merge(time_to_live(ttl))?;
+
+    Ok(store.counts())
+}
+
+const fn time_to_live(ttl: Duration) -> Duration {
+    if ttl.is_zero() { DEFAULT_TTL } else { ttl }
 }
 
 fn unremoved(merged: &Merged) -> Option<io::Error> {

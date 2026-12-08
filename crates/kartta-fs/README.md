@@ -178,7 +178,8 @@ trigrams another build already computed is hashed and looked up rather than scan
 `ContentVisitor` wants is read once to hash it and, when the store lacks it, again to scan it. Each build ends with a
 merge that expires the entries older than `BuildOptions::content_cache_ttl`, a week when left at zero, and rewrites a
 pack without them once they hold half of its payload bytes. `BuildOptions::content_cache_skip_merge` leaves that merge
-to another build, for a host that runs many builds over one directory at once.
+to another build, for a host that runs many builds over one directory at once, and `merge_content_cache` runs it with
+no build.
 
 `examples/probe.rs` indexes a real tree and reports what survived, how long the build took, and what a path search costs
 — a synthetic fixture cannot tell you magnitude, because a repository's `.gitignore` files are what decide how much of
