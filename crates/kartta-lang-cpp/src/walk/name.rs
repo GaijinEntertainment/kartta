@@ -3,7 +3,7 @@ use kartta_lang::{Symbol, SymbolKind};
 use tree_sitter::Node;
 
 use super::data::data_declarator;
-use super::{child_nodes, exported_symbol};
+use super::{child_nodes, exported_symbol, is_misread_type};
 use crate::{BRACKET_INCLUDE, QUOTED_INCLUDE};
 
 pub(super) fn function_base_name(node: Node<'_>, source: &[u8]) -> String {
@@ -15,7 +15,9 @@ fn base_name(node: Node<'_>) -> Node<'_> {
     let mut node = node;
     loop {
         let inner = match node.kind() {
-            "template_function" | "template_method" => node.child_by_field_name("name"),
+            "template_function" | "template_method" | "template_type" => {
+                node.child_by_field_name("name")
+            }
             "dependent_name" => node.named_child(0),
             _ => None,
         };
@@ -110,12 +112,19 @@ pub(super) fn head_scope(class: Node<'_>, source: &[u8]) -> Option<String> {
     Some(scope.to_owned())
 }
 
+/// What a call, or a braced construction, `T{...}`, calls: a braced construction names the class it constructs as the
+/// call `T(...)` names it, and a scalar's, `int{}`, or C's, `(T){...}`, names none.
 // constraint: the operand of `.` or `->` is a value, never a type, so from the syntax alone a named one records the
 // empty receiver like any other expression, and only `this` names an owner, the caller's own
 pub(super) fn call_target(call: Node<'_>, source: &[u8]) -> Option<(String, Option<String>)> {
-    let function = call.child_by_field_name("function")?;
+    let function = match call.kind() {
+        "compound_literal_expression" => call
+            .child_by_field_name("type")
+            .filter(|&written| !is_misread_type(written, source))?,
+        _ => call.child_by_field_name("function")?,
+    };
     let target = match function.kind() {
-        "identifier" => (unless_cast(text(function, source))?, None),
+        "identifier" | "type_identifier" => (unless_cast(text(function, source))?, None),
         "field_expression" => {
             let field = function.child_by_field_name("field")?;
             let receiver = function.child_by_field_name("argument").map(|argument| {
@@ -134,7 +143,7 @@ pub(super) fn call_target(call: Node<'_>, source: &[u8]) -> Option<(String, Opti
             let name = function.child_by_field_name("name")?;
             (format!("::{}", scoped_callee(name, source)?), None)
         }
-        "template_function" => (
+        "template_function" | "template_type" => (
             unless_cast(text(function.child_by_field_name("name")?, source))?,
             None,
         ),
@@ -175,9 +184,12 @@ fn template_arguments(name: Node<'_>) -> Option<Node<'_>> {
     while name.kind() == "dependent_name" {
         name = name.named_child(0)?;
     }
-    matches!(name.kind(), "template_function" | "template_method")
-        .then(|| name.child_by_field_name("arguments"))
-        .flatten()
+    matches!(
+        name.kind(),
+        "template_function" | "template_method" | "template_type"
+    )
+    .then(|| name.child_by_field_name("arguments"))
+    .flatten()
 }
 
 fn unless_cast(name: String) -> Option<String> {

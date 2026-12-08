@@ -1,6 +1,6 @@
 //! What a C++ object declared with an initializer in parentheses or braces calls: its class's constructor, else the
 //! class, where a `new` of the class calls the class. An object declared with no initializer calls them too, and
-//! narrows no call through a parent.
+//! narrows no call through a parent. A braced construction, `T{...}`, calls what `T(...)` calls.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -75,6 +75,38 @@ public:
 
 void declared(Base *b) { Left l; b->run(); }
 void braced(Base *b) { Left l{}; b->run(); }
+";
+
+const BRACED: &str = "struct Flat
+{
+\tint a;
+};
+struct Made
+{
+\tMade(int) {}
+};
+class Base
+{
+public:
+\tvirtual void run();
+};
+class Left : public Base
+{
+public:
+\tvoid run() override;
+};
+class Right : public Base
+{
+public:
+\tvoid run() override;
+};
+
+void flat_braced() { Flat{}; }
+void flat_parenthesized() { Flat(); }
+void made_braced() { take(Made{1}); }
+void made_parenthesized() { take(Made(1)); }
+void left_braced(Base *b) { Left{}; b->run(); }
+void left_parenthesized(Base *b) { Left(); b->run(); }
 ";
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -153,6 +185,25 @@ fn an_object_declared_without_an_initializer_narrows_no_call_through_a_parent() 
         .map(|reached| reached.symbol.qualified_name)
         .collect();
     assert_eq!(names, ["declared"]);
+}
+
+#[test]
+fn a_braced_construction_calls_what_its_parenthesized_form_calls() {
+    let (_tree, engine) = build(&[("a.cpp", BRACED)]);
+
+    let reached = |caller: &str| {
+        let mut callees = callees(&engine, "a.cpp", caller);
+        callees.sort_unstable();
+        callees
+    };
+    for (class, bound) in [
+        ("flat", &["Flat"][..]),
+        ("made", &["Made"]),
+        ("left", &["Base::run", "Left", "Left::run"]),
+    ] {
+        assert_eq!(reached(&format!("{class}_braced")), bound);
+        assert_eq!(reached(&format!("{class}_parenthesized")), bound);
+    }
 }
 
 #[test]
