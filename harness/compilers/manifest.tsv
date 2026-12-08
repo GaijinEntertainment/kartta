@@ -24,3 +24,7 @@ jam	https://github.com/GaijinEntertainment/jam-G8	main	-
 protobuf	https://github.com/protocolbuffers/protobuf	v36.2	src/google/protobuf
 protobuf-spec	https://github.com/protocolbuffers/protocolbuffers.github.io	main	content/reference/protobuf
 vue	https://github.com/vuejs/core	v3.5.46	packages
+react	https://github.com/facebook/react	v19.3.1	packages/react/src packages/react-reconciler/src
+react-docs	https://github.com/reactjs/react.dev	main	src/content/reference/react
+mobx	https://github.com/mobxjs/mobx	mobx-react@9.2.2	packages/mobx-react/src packages/mobx-react-lite/src
+lodash	https://github.com/lodash/lodash	4.17.23	-

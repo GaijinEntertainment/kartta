@@ -24,3 +24,7 @@ jam	main	d108ae9ad4cf608a30df0d6e10bcaf8450af5e6f
 protobuf	v36.2	2c74169b34066ceb8ddb6b882fcb3fb32d737a55
 protobuf-spec	main	7712b0c36f911534ef07b755900aa142efc39b9f
 vue	v3.5.46	7de9e41b61b2d890fd4be408068da75cbeb05709
+react	v19.3.1	61aa00df822d0eb76d0362eb8b6fdd3527693efe
+react-docs	main	3d9862bce9612a3aefb110d6e1f623e907e8bce2
+mobx	mobx-react@9.2.2	1cd6a34f39b995f677e903da118276e2b1687a7d
+lodash	4.17.23	dec55b7a3b382da075e2eac90089b4cd00a26cbb
