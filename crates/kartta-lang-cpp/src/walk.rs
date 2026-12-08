@@ -104,6 +104,7 @@ struct Replayer<'s, 't> {
     generated: bool,
     objc_copy: bool,
     reads_as_cpp: bool,
+    braced_constructions: Vec<usize>,
     raw: RawExtraction,
 }
 
@@ -127,6 +128,7 @@ impl<'s, 't> Replayer<'s, 't> {
             generated: BANNER.opens(source),
             objc_copy,
             reads_as_cpp: false,
+            braced_constructions: Vec::new(),
             raw: RawExtraction::default(),
         }
     }
@@ -207,6 +209,7 @@ impl<'s, 't> Replayer<'s, 't> {
                     });
                 }
             }
+            "compound_literal_expression" => self.record_braced_construction(node),
             "call_expression" | "new_expression" | "init_declarator" => self.record_call(node),
             "preproc_include" => {
                 if let Some((spec, form)) = include_spec(node, self.source) {
@@ -557,7 +560,10 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     fn record_call(&mut self, node: Node<'_>) {
-        let target = if node.kind() == "call_expression" {
+        let target = if matches!(
+            node.kind(),
+            "call_expression" | "compound_literal_expression"
+        ) {
             call_target(node, self.source)
         } else {
             self.constructed(node)
@@ -595,20 +601,46 @@ impl<'s, 't> Replayer<'s, 't> {
         self.raw.calls.push(call);
     }
 
+    /// Records the call of a braced construction, `T{...}`, and keeps its place for a file that turns out to read as C.
+    // constraint: tree-sitter-cpp reads a macro before a block, `TRY { ... }`, as a braced construction with an
+    // error in its list, a member's initializer after a macro, `F() NOEXCEPT : a{b}`, as one that is a bit-field's
+    // width, and a directive's name or an `else` before a list as one
+    fn record_braced_construction(&mut self, node: Node<'_>) {
+        if node.has_error()
+            || self
+                .ancestors
+                .last()
+                .is_some_and(|parent| parent.kind() == "bitfield_clause")
+        {
+            return;
+        }
+        let at = self.raw.calls.len();
+        self.record_call(node);
+        if self.raw.calls.len() > at {
+            self.braced_constructions.push(at);
+        }
+    }
+
     /// Drops what only C++ reads into a file where it holds nothing that only C++ writes, and from the copy of an
     /// Objective-C file, whose classes and methods the copy writes in C++: the constructions a declaration records,
     /// since C declares such objects too and runs no constructor. It marks the argument types of the file's bare calls
     /// with [`READ_AS_C`], since C overloads no function (clang `lib/Sema/SemaDecl.cpp`:1489, `llvmorg-21.1.8`) while a
-    /// C++ source of C's syntax alone compiles as C++.
+    /// C++ source of C's syntax alone compiles as C++. In a file that holds nothing only C++ writes, it drops the
+    /// braced constructions too, since C writes none.
     fn drop_cpp_readings_of_c(&mut self) {
         if self.reads_as_cpp && !self.objc_copy {
             return;
         }
+        let reads_as_c = !self.reads_as_cpp;
+        let mut braced = self.braced_constructions.iter().copied().peekable();
+        let mut index = 0;
         self.raw.calls.retain_mut(|call| {
+            let made_braced = braced.next_if_eq(&index).is_some();
+            index += 1;
             if let Some(types) = &mut call.argument_types {
                 types.insert(0, READ_AS_C);
             }
-            !call.initializes_by_default
+            !(call.initializes_by_default || reads_as_c && made_braced)
         });
     }
 
@@ -1188,9 +1220,9 @@ fn takes_lone_type_names(declarator: Node<'_>) -> bool {
         })
 }
 
-// constraint: the language calls a constructor for each object it makes, of which only a `new` expression and the
-// object declarations `declared_class` reads are recorded as a call, a destructor for each object it ends and an
-// operator for an expression
+// constraint: the language calls a constructor for each object it makes, of which only a `new` expression, a
+// construction written as a call, `T(...)` or `T{...}`, and the object declarations `declared_class` reads are
+// recorded as a call, a destructor for each object it ends and an operator for an expression
 fn is_implicitly_called(symbol: &Symbol) -> bool {
     let is_operator = symbol
         .name
@@ -2745,6 +2777,86 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
 
         let callees = callees(&raw);
         assert!(callees.contains(&"Window"), "{callees:?}");
+    }
+
+    #[test]
+    fn a_braced_construction_records_the_call_its_parenthesized_form_records() {
+        let raw = extract(
+            b"template <class T> void f() {\n  Flat{}; Flat();\n\
+              ns::tag<1>{}; ns::tag<1>();\n  ::Made{2}; ::Made(2);\n\
+              Box<int>{}; Box<int>();\n  std::hash<Foo>{}(k);\n  T{}; int{}; (Point){1, 2};\n}\n",
+        );
+
+        let f = id_of(&raw, "f");
+        assert_eq!(
+            constructions(&raw),
+            [
+                ("Flat", None, f),
+                ("Flat", None, f),
+                ("ns::tag<1>", None, f),
+                ("ns::tag<1>", None, f),
+                ("::Made", None, f),
+                ("::Made", None, f),
+                ("Box", None, f),
+                ("Box", None, f),
+                ("std::hash<Foo>", None, f),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_braced_construction_records_no_argument_types_its_parenthesized_form_records() {
+        let raw = extract(b"namespace app {\nvoid f() { Flat{1, 2.0f}; Flat(1, 2.0f); }\n}\n");
+
+        let typed: Vec<(&str, bool)> = (raw.calls.iter())
+            .map(|call| (call.callee.as_str(), call.argument_types.is_some()))
+            .collect();
+        assert_eq!(typed, [("Flat", false), ("Flat", true)]);
+    }
+
+    #[test]
+    fn a_block_the_grammar_reads_as_a_braced_construction_with_an_error_records_no_call() {
+        let raw = extract(
+            b"namespace app {\nvoid f(Load &crd) {\n  GUARD\n  {\n    class Local : public Base\n    {\n    public:\n\
+              int tell() { return crd.tell(); }\n    };\n  }\n}\n}\n",
+        );
+
+        let callees = callees(&raw);
+        assert!(
+            !callees.contains(&"GUARD") && !callees.contains(&"Base"),
+            "{callees:?}"
+        );
+    }
+
+    #[test]
+    fn a_member_initializer_the_grammar_reads_as_a_bit_field_width_records_no_call() {
+        let raw = extract(
+            b"namespace app {\nstruct Info {\n  CONSTEXPR Info(const void *next_ = nullptr) NOEXCEPT\n\
+              : next{ next_ }\n  {\n  }\n  const void *next = {};\n};\n}\n",
+        );
+
+        let callees = callees(&raw);
+        assert!(!callees.contains(&"next"), "{callees:?}");
+    }
+
+    #[test]
+    fn a_file_with_nothing_only_cpp_writes_records_no_braced_construction() {
+        let raw = extract(
+            b"static const Method methods[] = {\n  FIRST_METHODDEF\n  {NULL, NULL}\n};\n\
+              void f() { Flat{}; }\n",
+        );
+
+        assert_eq!(callees(&raw), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_directive_the_grammar_reads_as_a_braced_construction_records_no_call() {
+        let raw = extract(
+            b"namespace app {\nstatic const Feature features[] = {\n#ifdef HAS_WIDE\n  {WIDE, 1},\n#endif\n\
+              {LAST, 0}\n};\n}\n",
+        );
+
+        assert_eq!(callees(&raw), Vec::<&str>::new());
     }
 
     fn constructions(raw: &RawExtraction) -> Vec<(&str, Option<&str>, SymbolId)> {
