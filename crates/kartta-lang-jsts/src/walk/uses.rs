@@ -29,7 +29,12 @@ impl Emitter<'_> {
             "identifier" => Receiver::Path(self.named_owner(object)),
             _ => Receiver::Path(String::new()),
         };
-        self.push_use(caller, property, (receiver, access_of(member)));
+        let access = access_of(member);
+        if let Some(literal) = self.literal_held_by(object) {
+            let key = (literal, &self.source[property.byte_range()]);
+            (self.literals).use_property(caller, key, (access, start_line(property)));
+        }
+        self.push_use(caller, property, (receiver, access));
     }
 
     // constraint: an identifier names a module's value where the file imports it or declares it outside every body, a
@@ -109,11 +114,30 @@ impl Emitter<'_> {
                 | Binding::Parameter(held),
             ) => match held {
                 Some(Held::Type(typed) | Held::Constructed(typed)) => self.spelled(*typed),
-                Some(Held::Returned(_)) | None => String::new(),
+                Some(Held::Returned(_) | Held::Literal(_)) | None => String::new(),
             },
             Some(Binding::Type | Binding::Definition | Binding::Script(_)) | None => {
                 String::from_utf8_lossy(name).into_owned()
             }
+        }
+    }
+
+    // constraint: a declaration with no annotation holds the type of its initializer, which for an object literal is
+    // the type of the literal's own members (checker.ts:11883-11944, :33562-33693)
+    /// The first byte of the object literal that initializes the value `object` names, where it names one.
+    fn literal_held_by(&self, object: Node<'_>) -> Option<usize> {
+        if object.kind() != "identifier" {
+            return None;
+        }
+        match self.binding(&self.source[object.byte_range()])? {
+            Binding::Value(held)
+            | Binding::Local(_, held)
+            | Binding::Module(held)
+            | Binding::Parameter(held) => match held {
+                Some(Held::Literal(literal)) => Some(*literal),
+                _ => None,
+            },
+            Binding::Type | Binding::Definition | Binding::Script(_) => None,
         }
     }
 
