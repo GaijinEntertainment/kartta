@@ -82,6 +82,29 @@ void throughAnUnseenClass(Unseen *items, int i)
 }
 ";
 
+const FIELDS: &str = "struct Tracking
+{
+\tint mLayer;
+};
+
+struct Body
+{
+\tint mLayer;
+};
+
+struct Only
+{
+\tint count;
+};
+
+struct Rows
+{
+\tTracking rows[4];
+\tUnseen cells[4];
+\tint own(int i) { return rows[i].mLayer + cells[i].count; }
+};
+";
+
 fn build() -> (TempDir, Engine) {
     build_of(ELEMENTS)
 }
@@ -170,5 +193,22 @@ fn a_use_on_an_element_whose_class_gives_no_such_field_binds_as_on_a_value_of_no
     assert_eq!(
         users(&engine, "Only::count"),
         [("throughAnUnseenClass".to_owned(), 34)]
+    );
+}
+
+#[test]
+fn a_use_on_an_element_of_a_field_of_the_caller_s_class_binds_the_field_of_the_class_the_field_holds()
+ {
+    let (_tree, engine) = build_of(FIELDS);
+
+    assert_eq!(
+        users(&engine, "Tracking::mLayer"),
+        [("Rows::own".to_owned(), 20)]
+    );
+    assert_eq!(users(&engine, "Body::mLayer"), Vec::<(String, u32)>::new());
+    assert_eq!(
+        users(&engine, "Only::count"),
+        [("Rows::own".to_owned(), 20)],
+        "a field whose class the graph does not hold leaves its element's use to the name"
     );
 }
