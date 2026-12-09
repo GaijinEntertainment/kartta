@@ -7,7 +7,7 @@ use tree_sitter::Node;
 
 use super::data::data_declarator;
 use super::declarator::qualified_terminal;
-use super::{Replayer, line};
+use super::{Replayer, is_misread_type, line};
 
 /// The names the bodies around the walk declare, each visible from its declaration to the end of the block that
 /// declares it, the latest of a name shadowing the ones before it. A name is declared by every declarator the crate's
@@ -83,6 +83,10 @@ impl<'s> Locals<'s> {
 
     pub(super) fn declares(&self, name: &str) -> bool {
         self.latest.contains_key(name)
+    }
+
+    fn local(&self, name: &str) -> Option<&Local<'s>> {
+        self.latest.get(name).map(|&index| &self.declared[index])
     }
 
     fn holds(&self, name: &str) -> Option<Holds<'s>> {
@@ -213,7 +217,9 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     fn declare(&mut self, declaration: Node<'_>, end: usize) {
-        let written = declaration.child_by_field_name("type");
+        let written = declaration
+            .child_by_field_name("type")
+            .filter(|written| !is_misread_type(*written, self.source));
         let owner = written.and_then(|written| self.owner_spelled(written));
         let reached = owner
             .and(written)
@@ -604,12 +610,19 @@ impl<'s, 't> Replayer<'s, 't> {
             })
     }
 
+    /// The class a local or a parameter holds for `.`, and for `->` the class it points to or, on a value, the class
+    /// one pointer down from it: an array's element, or the class a class template's first argument names, as
+    /// `pointee_named` reads it; else empty.
     fn declared_owner(&self, operand: Node<'_>, arrow: bool) -> &'s str {
-        let held = self
+        let Some(local) = self
             .borrowed(operand)
-            .and_then(|name| self.locals.holds(name));
-        match (held, arrow) {
-            (Some(Holds::Value(owner)), false) | (Some(Holds::Pointer(owner)), true) => owner,
+            .and_then(|name| self.locals.local(name))
+        else {
+            return "";
+        };
+        match (local.holds, arrow) {
+            (Holds::Value(owner), false) | (Holds::Pointer(owner), true) => owner,
+            (Holds::Value(_), true) => local.elements[0].unwrap_or_default(),
             _ => "",
         }
     }
