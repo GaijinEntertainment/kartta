@@ -207,6 +207,7 @@ lost, and what would reopen it.
 - [3.249 Read the template arguments of a C++ scoped callee](/design-docs/adr/3.249-cpp-scoped-callee-template-arguments.md)
 - [3.250 Bind a call into the standard library's namespace only to a reached definition of the program's own](/design-docs/adr/3.250-library-namespace-calls.md)
 - [3.251 Bind a C++ bare call to the overload its builtin arithmetic arguments match exactly](/design-docs/adr/3.251-cpp-scalar-overloads.md)
+- [3.258 Bind a member use of a property's accessor as a call of the accessor it runs](/design-docs/adr/3.258-accessor-uses.md)
 
 ## crates/kartta-lang
 
