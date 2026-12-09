@@ -181,7 +181,7 @@ const CONVENTIONS: Conventions = {
     conventions.included_runtime_members = IncludedRuntimeMembers::SpelledOrOwn;
     conventions.value_uses = ValueUses::Imported;
     conventions.untyped_members = UntypedMembers::Unbound;
-    conventions.accessor_words = Some(("get", "set"));
+    conventions.accessor_words = Some(("get", &["set"]));
     conventions.type_uses = TypeUses::Nowhere;
     conventions.includers = Some(
         "the files whose import, export ... from, require or import() of a string resolves to this file",

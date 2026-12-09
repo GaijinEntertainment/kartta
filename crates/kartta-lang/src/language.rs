@@ -298,11 +298,13 @@ pub struct Conventions {
     /// names one so. A call of such a method on a value whose type the graph does not follow, `x.f = 1`, binds only as
     /// a guess, because many types declare a writer of one name. `None` where a language names none.
     pub setter_suffix: Option<char>,
-    /// The words a member's signature writes right before its name where the member is a property's accessor, the
-    /// getter's first: TypeScript's and JavaScript's `get` in `get size()` and `set` in `set size(value)`. A member
-    /// read of such a property runs its getter and a member write runs its setter, so the use is a call of the accessor
-    /// it runs. `None` where a language writes no such accessors.
-    pub accessor_words: Option<(&'static str, &'static str)>,
+    /// The words a member's signature writes for a property's accessors, the getter's first, then each setter's: right
+    /// before its name, TypeScript's and JavaScript's `get` in `get size()` and `set` in `set size(value)`, or bare in
+    /// the list of accessors after its name, where one with no body writes its `;` right after the word, C#'s `get`
+    /// and `set` in `Size { get {…} set; }`, and an arrow right after the name is the getter's body, `Size => …`.
+    /// A member read of such a property runs its getter and a member write runs its setter, so the use is a call of
+    /// the accessor it runs. `None` where a language writes no such accessors.
+    pub accessor_words: Option<(&'static str, &'static [&'static str])>,
     /// Which members of the files a file includes a member call of one of the
     /// [`Conventions::runtime_methods`] binds, and under [`IncludedRuntimeMembers::SpelledOwnOrExported`] any method
     /// call on a value.
