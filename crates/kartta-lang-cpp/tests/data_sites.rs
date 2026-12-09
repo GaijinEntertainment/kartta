@@ -124,6 +124,36 @@ void outside(int i) { read(locks[i].limit); }
 }
 
 #[test]
+fn a_use_on_a_field_of_the_caller_s_class_spells_the_field_as_this_spells_it() {
+    let raw = extract(
+        "struct Cache {
+    Lock lock;
+    Lock *ptr;
+    void read(Lock *local) {
+        read(lock.limit, ptr->limit, this->lock.limit, local->limit);
+        lock.limit = 1;
+    }
+};
+void outside() { read(lock.limit); }
+",
+    );
+
+    assert_eq!(
+        named(&raw, "limit"),
+        [
+            (path(".lock"), Access::Read, 5),
+            (path("->ptr"), Access::Read, 5),
+            (path(".lock"), Access::Read, 5),
+            (path("Lock"), Access::Read, 5),
+            (path(".lock"), Access::Write, 6),
+            (path(""), Access::Read, 9),
+        ],
+        "in a member, a name the body does not declare is a field of the caller's class, as `this->` spells it, and \
+         outside a member such a name is no field"
+    );
+}
+
+#[test]
 fn a_qualified_name_read_without_a_call_uses_its_terminal_on_its_scope_as_written() {
     let raw = extract(
         "void use() {

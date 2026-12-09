@@ -426,7 +426,7 @@ impl<'s, 't> Replayer<'s, 't> {
 
     // constraint: the operand of `.` or `->` names a type only where the walk saw it declared as a value of one, or
     // a pointer to one for `->`, or reads fields of such an operand, or indexes a local or a parameter whose element
-    // holds one, or indexes a name a member's body does not declare, which C++ reads as `(*this).name`
+    // holds one, or is or indexes a name a member's body does not declare, which C++ reads as `(*this).name`
     // ([expr.prim.id.general], cpp-draft source/expressions.tex:1461); any other operand records the empty path
     fn record_member(&mut self, node: Node<'t>) {
         let (Some(operand), Some(field)) = (
@@ -465,7 +465,9 @@ impl<'s, 't> Replayer<'s, 't> {
         };
         let receiver = match operand.kind() {
             "this" => Receiver::Own,
-            "identifier" => Receiver::Path(self.declared_owner(operand, arrow).to_owned()),
+            "identifier" => {
+                Receiver::Path(self.spelled_operand(operand, arrow).unwrap_or_default())
+            }
             "subscript_expression" if !chained => Receiver::Path(self.element_path(operand, arrow)),
             _ if chained => {
                 Receiver::Path(self.spelled_operand(operand, arrow).unwrap_or_default())

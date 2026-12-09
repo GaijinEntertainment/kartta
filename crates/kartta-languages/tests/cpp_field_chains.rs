@@ -141,6 +141,39 @@ struct Grid
 int viaIndexedField(Grid g, int i) { return g.cells[i].mLayer; }
 ";
 
+const OWN: &str = "struct Lock
+{
+\tint held;
+};
+
+struct Other
+{
+\tint held;
+};
+
+struct Only
+{
+\tint count;
+};
+
+struct Known
+{
+\tint other;
+};
+
+Only global;
+
+struct Cache
+{
+\tLock lock;
+\tKnown known;
+\tint bare() { return lock.held; }
+\tint viaThis() { return this->lock.held; }
+\tint viaGlobal() { return global.count; }
+\tint viaFieldWithoutIt() { return known.count; }
+};
+";
+
 const HLSL: &str = "struct RayState
 {
 \tfloat3 origin;
@@ -297,12 +330,29 @@ fn a_use_on_an_element_of_a_field_binds_through_the_field_s_class() {
 }
 
 #[test]
+fn a_use_on_a_field_of_the_caller_s_class_binds_through_the_field_s_class_as_through_this() {
+    let (_tree, engine) = build_of(OWN);
+
+    assert_eq!(
+        users(&engine, "Lock::held"),
+        ["Cache::bare", "Cache::viaThis"]
+    );
+    assert_eq!(users(&engine, "Other::held"), Vec::<String>::new());
+    assert_eq!(
+        users(&engine, "Only::count"),
+        ["Cache::viaFieldWithoutIt", "Cache::viaGlobal"],
+        "a name no field of the caller's class answers, and a field whose class gives the use no member, bind the use \
+         by its name"
+    );
+}
+
+#[test]
 fn an_hlsl_use_on_a_chain_of_fields_binds_through_the_last_field_s_struct_else_nothing() {
     let (_tree, engine) = build_as(("a.hlsl", "hlsl"), HLSL);
 
     assert_eq!(
         users_in(&engine, "a.hlsl", "RayState::origin"),
-        ["viaLocal"]
+        ["Traversal::viaField", "viaLocal"]
     );
     assert_eq!(
         users_in(&engine, "a.hlsl", "Other::origin"),
@@ -318,6 +368,11 @@ fn an_hlsl_use_on_a_chain_of_fields_binds_through_the_last_field_s_struct_else_n
         users_in(&engine, "a.hlsl", "Area::x"),
         Vec::<String>::new(),
         "a vector reaches no struct, so another struct's field of the name is not the one read"
+    );
+    assert_eq!(
+        users_in(&engine, "a.hlsl", "Runtime::tlas"),
+        ["Traversal::viaGlobal"],
+        "a global a method reads by a bare name is no field of the caller's struct, so the use binds by its name"
     );
 }
 
