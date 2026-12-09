@@ -148,7 +148,7 @@ impl Emitter<'_> {
                 Some(Held::Type(typed)) => self.spelled(*typed),
                 Some(Held::Constructed(class)) => format!("{}()", self.spelled(*class)),
                 Some(Held::Returned(path)) => self.returned[*path].clone(),
-                None => String::new(),
+                Some(Held::Literal(_)) | None => String::new(),
             },
             _ => name,
         })

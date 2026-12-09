@@ -76,6 +76,54 @@ const GAUGE: &str = "class Gauge {
 }
 ";
 
+const LITERAL: &str = "export function early() {
+  return box.index;
+}
+
+export const box = {
+  get index() {
+    return 1;
+  },
+  set index(value) {
+    this.kept = value;
+  },
+  size() {
+    return 2;
+  },
+};
+
+const other = {
+  get index() {
+    return 3;
+  },
+};
+
+export function move() {
+  box.index = 3;
+}
+
+export function bump() {
+  box.index++;
+}
+
+export function local() {
+  const held = {
+    get total() {
+      return 4;
+    },
+  };
+  return held.total + other.index;
+}
+
+export function value() {
+  return box.size;
+}
+
+export function rewrite() {
+  other.index = 4;
+}
+";
+
 fn build() -> (TempDir, Engine) {
     build_one("box.js", BOX, "javascript")
 }
@@ -185,6 +233,45 @@ fn a_read_on_a_constructed_value_calls_its_getter_and_a_write_with_no_setter_cal
         callees(graph, "total"),
         [("Only".to_owned(), 28), ("Only.total".to_owned(), 29)],
         "the write held.total = 3 runs no setter, since Only declares none, whatever setter Other declares"
+    );
+}
+
+#[test]
+fn a_use_of_a_value_an_object_literal_initializes_calls_the_accessor_of_that_literal_it_runs() {
+    let (_tree, engine) = build_one("box.js", LITERAL, "javascript");
+    let (_, graph) = engine
+        .graph_of("box.js")
+        .expect("JavaScript claims the file");
+
+    assert_eq!(
+        callees(graph, "early"),
+        [("index".to_owned(), 6)],
+        "box.index reads the literal's property, so it runs the getter, though the literal follows the read"
+    );
+    assert_eq!(
+        callees(graph, "move"),
+        [("index".to_owned(), 9)],
+        "box.index = 3 writes the property, so it runs the setter"
+    );
+    assert_eq!(
+        callees(graph, "bump"),
+        [("index".to_owned(), 6), ("index".to_owned(), 9)],
+        "box.index++ reads the property and writes it back"
+    );
+    assert_eq!(
+        callees(graph, "local"),
+        [("index".to_owned(), 18), ("total".to_owned(), 33)],
+        "each value runs the getter of the literal that initializes it, a body's own literal included"
+    );
+    assert_eq!(
+        callees(graph, "value"),
+        [],
+        "box.size reads the method as a value, which runs nothing"
+    );
+    assert_eq!(
+        callees(graph, "rewrite"),
+        [],
+        "other.index = 4 writes a property whose literal declares no setter, which runs nothing"
     );
 }
 

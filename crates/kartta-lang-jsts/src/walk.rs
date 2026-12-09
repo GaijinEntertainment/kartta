@@ -1,6 +1,7 @@
 mod calls;
 mod context;
 mod exports;
+mod literals;
 mod locals;
 mod uses;
 
@@ -16,6 +17,7 @@ use tree_sitter::{Node, Tree};
 use self::context::{parameter_name, parameters_of, untyped_name};
 pub(crate) use self::exports::{DEFAULT_IMPORT_FORM, MODULE_FORM, SCRIPT_USES_FORM, mark_module};
 use self::exports::{binds_a_require, writes_an_export};
+use self::literals::Literals;
 use self::locals::Locals;
 use self::uses::{constructed_type, names_a_value};
 use crate::syntax::{
@@ -78,6 +80,7 @@ pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> (RawExtractio
     // seen every declaration
     emitter.locals.settle(&mut emitter.raw);
     let mut raw = emitter.raw;
+    emitter.literals.settle(&mut raw);
     if !emitter.script_uses.is_empty() {
         exports::mark_script_uses(&mut raw, &emitter.script_uses);
     }
@@ -170,6 +173,8 @@ enum Held {
     Constructed(Span),
     /// The index in [`Emitter::returned`] of the call that initializes it, spelled as a path of calls.
     Returned(usize),
+    /// The first byte of the object literal that initializes it.
+    Literal(usize),
 }
 
 /// What a name the file declares stands for where a use spells it; a value carries what its declaration says it
@@ -213,6 +218,7 @@ struct Emitter<'s> {
     function_spans: Vec<Range<usize>>,
     declared: Vec<Declared>,
     locals: Locals<'s>,
+    literals: Literals<'s>,
     bindings: HashMap<&'s [u8], Binding>,
     /// What each name the module declares or imports at its top level stands for, wherever in the file a use spells it.
     module_bindings: HashMap<&'s [u8], Binding>,
@@ -245,6 +251,7 @@ impl<'s> Emitter<'s> {
             function_spans: Vec::new(),
             declared: Vec::new(),
             locals: Locals::default(),
+            literals: Literals::default(),
             bindings: HashMap::new(),
             module_bindings: HashMap::new(),
             type_declarations: HashMap::new(),
@@ -676,7 +683,11 @@ impl<'s> Emitter<'s> {
         if let Some(constructed) = constructed_type(declarator) {
             return Some(Held::Constructed(constructed));
         }
-        let path = self.returned_path(declarator.child_by_field_name("value")?)?;
+        let value = declarator.child_by_field_name("value")?;
+        if value.kind() == "object" {
+            return Some(Held::Literal(value.start_byte()));
+        }
+        let path = self.returned_path(value)?;
         self.returned.push(path);
         Some(Held::Returned(self.returned.len() - 1))
     }
@@ -730,15 +741,29 @@ impl<'s> Emitter<'s> {
         let id = self.named_symbol(node, kind, exported);
         self.overload_member(node, id, CallableRole::Definition);
         if let Some(id) = id {
-            if node
-                .parent()
-                .is_some_and(|parent| parent.kind() == "object")
-            {
+            if let Some(literal) = node.parent().filter(|parent| parent.kind() == "object") {
                 self.raw.local_symbols.push(id);
+                self.literal_accessor(node, literal, id);
             }
             self.scopes.push(Scope::spanning(node, node, id, Some(id)));
         }
         self.push_type_barrier(node);
+    }
+
+    // constraint: an object literal's `get` and `set` of one name define one accessor property of the object (ecma262
+    // spec.html:24581-24609), the member TypeScript's object literal type holds under that name (checker.ts:33691)
+    fn literal_accessor(&mut self, method: Node<'_>, literal: Node<'_>, id: SymbolId) {
+        let Some(name) = (method.child_by_field_name("name"))
+            .filter(|name| name.kind() == "property_identifier")
+        else {
+            return;
+        };
+        let Some(word) = child_nodes(method).find(|word| matches!(word.kind(), "get" | "set"))
+        else {
+            return;
+        };
+        let property = (literal.start_byte(), &self.source[name.byte_range()]);
+        self.literals.declare(property, word.kind() == "set", id);
     }
 
     fn anonymous_function(&mut self, node: Node<'_>, caller: SymbolId) {
