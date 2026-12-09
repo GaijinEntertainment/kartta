@@ -1595,8 +1595,9 @@ impl<'g> Cascade<'g> {
         self.resolve_by_name(call)
     }
 
-    // constraint: a receiver that spells a chain of calls, `T::m()::n()?`, names the owner its last call returns; one
-    // that reaches no type takes the value after its `|`, else the empty receiver, which the graph interned with it
+    // constraint: a receiver that spells a chain of calls, `T::m()::n()?`, or one from a field, `T::.f::n()`, names the
+    // owner its last step gives; one that reaches no type takes the value after its `|`, else the empty receiver, which
+    // the graph interned with it
     fn with_returned_receiver(&self, call: Call) -> Call {
         let strings = &self.graph.strings;
         let reads_fields = self.conventions.receivers == Receivers::InheritedFields;
@@ -1628,17 +1629,54 @@ impl<'g> Cascade<'g> {
                 ..call
             };
         }
-        let Some((head, rest)) = spelled.split_once("()") else {
+        let (path, value) = spelled.split_once('|').unwrap_or((spelled, ""));
+        let owner = if let Some((owner, field)) = path.split_once("::.") {
+            self.field_path_owner(&call, owner, field)
+        } else if let Some((head, rest)) = path.split_once("()") {
+            let called = head.rsplit_once("::").unwrap_or(("", head));
+            self.returned_owner(&call, called, rest)
+        } else {
             return call;
         };
-        let called = head.rsplit_once("::").unwrap_or(("", head));
-        let (rest, value) = rest.split_once('|').unwrap_or((rest, ""));
         Call {
-            receiver: self
-                .returned_owner(&call, called, rest)
-                .or_else(|| strings.get(value)),
+            receiver: owner.or_else(|| strings.get(value)),
             ..call
         }
+    }
+
+    // constraint: a path `T::.f` starts at the field `f` of `T`, found as the owner tier finds a method among the
+    // fields of the name the caller's package reaches, whose value type gives the owner the calls after it start from;
+    // a field that holds an `Option` or a `Result` reaches no type, since no step of the path unwraps it
+    fn field_path_owner(&self, call: &Call, owner: &str, steps: &str) -> Option<Str> {
+        let strings = &self.graph.strings;
+        let (field, rest) = steps.split_once("::").unwrap_or((steps, ""));
+        let callee = strings.get(field)?;
+        let named = self.named(callee);
+        let gate = self.gate(call.file);
+        let fields = (named.iter().copied())
+            .filter(|&at| {
+                self.graph.sym(at).kind == SymbolKind::Field
+                    && gate
+                        .as_ref()
+                        .is_none_or(|gate| gate.admits_at(self.graph, at))
+            })
+            .collect();
+        let step = Call {
+            callee,
+            receiver: Some(strings.get(owner)?),
+            ..*call
+        };
+        let candidates = Candidates::scanned(named, fields, false);
+        let at = self.member_of_the_receiver_s_owner(&step, &candidates)?;
+        let declared = self.graph.file(at.file).value_types(at.index)?;
+        if strings.resolve(declared).starts_with('?') {
+            return None;
+        }
+        if rest.is_empty() {
+            return Some(declared);
+        }
+        let (head, rest) = rest.split_once("()")?;
+        self.returned_owner(call, (strings.resolve(declared), head), rest)
     }
 
     // constraint: each method of the path is found as the owner tier finds a call's, a path's first call written on no

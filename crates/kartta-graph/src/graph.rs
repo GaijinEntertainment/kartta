@@ -1040,10 +1040,11 @@ impl Graph {
                 let receiver = call.receiver.as_deref();
                 let class = receiver.and_then(|receiver| self.class_named(receiver));
                 if return_paths
-                    && let Some((_, rest)) = receiver.and_then(|receiver| receiver.split_once("()"))
+                    && let Some(path) = receiver
+                        .filter(|receiver| receiver.contains("()") || receiver.contains("::."))
                 {
                     self.strings
-                        .intern(rest.split_once('|').map_or("", |(_, value)| value));
+                        .intern(path.split_once('|').map_or("", |(_, value)| value));
                 }
                 if inherited_fields && receiver.is_some_and(|receiver| receiver.starts_with("->")) {
                     self.strings.intern("");

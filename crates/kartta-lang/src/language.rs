@@ -590,7 +590,9 @@ pub enum Receivers {
     /// call would. The graph finds each method as the owner tier does, reads the owner it returns from its
     /// [value type](crate::Symbol::value_types), and binds the call as one on the last owner. A path that reaches no
     /// type leaves the receiver the value after its `|`, `T::m()|.value` for `.value`, and without one the empty
-    /// receiver.
+    /// receiver. A chain can also start from a field of an owner, `T::.f::n()`, found among the fields of the name as
+    /// the owner tier finds a method, whose value type gives the owner `n` is called on; a field that holds an `Option`
+    /// or a `Result` reaches no type.
     ReturnPaths,
     /// As [`Receivers::Owners`], where a receiver can also spell a property the extraction cannot read from its file,
     /// `->name`. The graph walks up from the caller's class to the nearest type that declares a field of the name,
