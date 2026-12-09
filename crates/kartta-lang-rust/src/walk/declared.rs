@@ -31,8 +31,8 @@ pub(super) enum Kept {
 }
 
 // constraint: what a binding holds: the path of its type in the source, written in its function or, for a field a
-// struct pattern binds, in the struct's declaration; or, for a `let` of a method call, the place in `returned_locals`
-// of the path the graph reads
+// struct pattern binds, in the struct's declaration; or, for a `let` of a method call or a field of a struct the file
+// does not give, the place in `returned_locals` of the path the graph reads
 #[derive(Clone)]
 pub(super) enum LocalType {
     Written(Range<usize>),
@@ -115,9 +115,10 @@ impl Emitter<'_> {
 
     // constraint: a struct pattern types each name one of its fields binds, `f`, `f: name`, `ref f` or `mut f`, with
     // the field's declared type, as rustc's `check_struct_pat_fields` does (rustc_hir_typeck/src/pat.rs:2118); its path
-    // is `Self`, the struct beside the impl, or a bare name no `use` of a block around it brings; a longer path, a
-    // nested pattern and a struct another file declares name none
-    fn destructured_types(&self, pattern: Node<'_>, names: &mut [(&[u8], Option<LocalType>)]) {
+    // is `Self` or a bare name; the struct beside the impl, or the one a bare name finds where no `use` of a block
+    // around it brings the name, gives the type here, and any other the graph reads from the field, as the path
+    // `T::.f` of the type the pattern names; a longer path and a nested pattern name none
+    fn destructured_types(&mut self, pattern: Node<'_>, names: &mut [(&[u8], Option<LocalType>)]) {
         let source = self.source;
         let Some(path) =
             (pattern.child_by_field_name("type")).filter(|_| pattern.kind() == "struct_pattern")
@@ -135,9 +136,9 @@ impl Emitter<'_> {
                 .then(|| declared_struct(spelled, pattern, source))
                 .flatten()
         };
-        let Some(structure) = structure else {
-            return;
-        };
+        let elsewhere = (structure.is_none() && path.kind() == "type_identifier")
+            .then(|| self.receiver_of(path.byte_range(), true, None))
+            .flatten();
         for field in named_child_nodes(pattern).filter(|field| field.kind() == "field_pattern") {
             let Some(name) = field.child_by_field_name("name") else {
                 continue;
@@ -145,13 +146,20 @@ impl Emitter<'_> {
             let bound = field
                 .child_by_field_name("pattern")
                 .map_or(Some(name), binding_name);
-            let (Some(bound), Some(declared)) = (bound, declared_field(structure, name, source))
-            else {
+            let Some((_, typed)) = bound.and_then(|bound| {
+                let bound = &source[bound.byte_range()];
+                names.iter_mut().find(|(name, _)| *name == bound)
+            }) else {
                 continue;
             };
-            let bound = &source[bound.byte_range()];
-            if let Some((_, typed)) = names.iter_mut().find(|(name, _)| *name == bound) {
-                *typed = Some(LocalType::Field(declared.byte_range()));
+            if let Some(structure) = structure {
+                *typed = declared_field(structure, name, source)
+                    .map(|declared| LocalType::Field(declared.byte_range()));
+            } else if let Some((owner, own, declared)) = &elsewhere {
+                let field = String::from_utf8_lossy(&source[name.byte_range()]);
+                self.returned_locals
+                    .push((format!("{owner}::.{field}"), *own, declared.clone()));
+                *typed = Some(LocalType::Returned(self.returned_locals.len() - 1));
             }
         }
     }

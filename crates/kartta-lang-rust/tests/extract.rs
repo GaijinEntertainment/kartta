@@ -1248,7 +1248,7 @@ fn a_method_call_on_a_local_records_the_type_of_the_field_its_struct_pattern_bin
             .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
             .collect::<Vec<_>>(),
         [
-            ("l", Some(".writer")),
+            ("l", Some("Pack::.writer|.writer")),
             ("a", Some("Writer")),
             ("b", Some("Reader")),
             ("c", Some("Writer")),
@@ -1256,8 +1256,8 @@ fn a_method_call_on_a_local_records_the_type_of_the_field_its_struct_pattern_bin
             ("e", Some("Writer")),
             ("f", Some(".inner")),
             ("g", Some(".t")),
-            ("h", Some(".w")),
-            ("i", Some(".writer")),
+            ("h", Some("Hidden::.w|.w")),
+            ("i", Some("Pack::.writer|.writer")),
             ("j", Some(".w")),
             ("k", Some("Writer")),
             ("m", Some("Writer")),

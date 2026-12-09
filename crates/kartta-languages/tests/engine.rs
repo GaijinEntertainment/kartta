@@ -1994,6 +1994,75 @@ fn a_rust_call_on_a_local_binds_the_method_of_the_field_type_its_struct_pattern_
 }
 
 #[test]
+fn a_rust_call_on_a_local_binds_the_method_of_the_field_type_another_file_s_struct_declares() {
+    let tree = tree_of(&[
+        ("src/lib.rs", "mod pack;\nmod user;\n"),
+        (
+            "src/pack.rs",
+            "pub struct Writer;\n\
+             impl Writer {\n\
+             \x20   pub fn publish(&self) {}\n\
+             }\n\
+             pub struct Other;\n\
+             impl Other {\n\
+             \x20   pub fn publish(&self) {}\n\
+             }\n\
+             pub struct Pack {\n\
+             \x20   pub writer: Writer,\n\
+             \x20   pub held: Option<Writer>,\n\
+             }\n",
+        ),
+        (
+            "src/user.rs",
+            "use crate::pack::Pack;\n\
+             pub fn run(p: Pack) {\n\
+             \x20   let Pack { writer, .. } = p;\n\
+             \x20   writer.publish();\n\
+             }\n\
+             pub fn held(p: Pack) {\n\
+             \x20   let Pack { held, .. } = p;\n\
+             \x20   held.publish();\n\
+             }\n\
+             impl Pack {\n\
+             \x20   pub fn own(self) {\n\
+             \x20       let Self { writer, .. } = self;\n\
+             \x20       writer.publish();\n\
+             \x20   }\n\
+             }\n\
+             pub struct Local {\n\
+             \x20   pub writer: crate::pack::Writer,\n\
+             }\n\
+             pub fn control(l: Local) {\n\
+             \x20   let Local { writer } = l;\n\
+             \x20   writer.publish();\n\
+             }\n",
+        ),
+    ]);
+    let engine = build(&tree, &["rust"]);
+    let (_, graph) = engine
+        .graph_of("src/pack.rs")
+        .expect("a language claims the file");
+    let callers = graph
+        .callers("Writer::publish", Limits::new(1))
+        .expect("the name is defined");
+
+    assert_eq!(
+        (callers.reached.iter())
+            .map(|reached| (reached.symbol.file, reached.symbol.name, reached.confidence))
+            .collect::<Vec<_>>(),
+        [
+            ("src/user.rs", "run", confidence::RECEIVER),
+            ("src/user.rs", "own", confidence::RECEIVER),
+            ("src/user.rs", "control", confidence::RECEIVER),
+        ]
+    );
+    let others = graph
+        .callers("Other::publish", Limits::new(1))
+        .expect("the name is defined");
+    assert_eq!(others.reached.len(), 0);
+}
+
+#[test]
 fn a_rust_call_on_a_local_binds_through_the_path_its_struct_literal_names() {
     let tree = tree_of(&[
         ("src/lib.rs", "mod b;\nmod caller;\n"),
