@@ -464,6 +464,9 @@ impl Walk<'_> {
         symbol.owner = Some(owner_name);
         symbol.exported = exported;
         symbol.signature = self.signature(node);
+        if let Some(signature) = &mut symbol.signature {
+            self.write_accessors(node, signature);
+        }
         let id = self.raw.push_symbol(symbol);
         self.open_site(node, id);
         if let Some(value) = node
@@ -597,6 +600,37 @@ impl Walk<'_> {
             symbol.signature = Some(text(parameter, self.source));
             self.raw.push_symbol(symbol);
         }
+    }
+
+    // constraint: a reader of the signature tells an accessor with a body from one without by the `;` right after its
+    // word, so one without a body writes it there whatever space the source puts before it, `get ;` as `get;`
+    /// Writes after the head `signature` of a property or an event its accessors, each up to its body, which reads
+    /// `{…}` or `=> …;`, and one without a body with its `;`, ` { get {…} private set; }`, or ` => …` for a property
+    /// whose expression body is its get accessor's.
+    fn write_accessors(&self, node: Node<'_>, signature: &mut String) {
+        let Some(list) = node.child_by_field_name("accessors") else {
+            if (node.child_by_field_name("value"))
+                .is_some_and(|value| value.kind() == "arrow_expression_clause")
+            {
+                signature.push_str(" => …");
+            }
+            return;
+        };
+        signature.push_str(" {");
+        for accessor in named_child_nodes(list).filter(|part| part.kind() == "accessor_declaration")
+        {
+            let body = accessor.child_by_field_name("body");
+            let end = body.map_or_else(|| accessor.end_byte(), |body| body.start_byte());
+            let head = uncommented(accessor, accessor.start_byte()..end, self.source);
+            let head = head.trim_end().trim_end_matches(';').trim_end();
+            let cut = match body.map(|body| body.kind()) {
+                Some("block") => " {…}",
+                Some(_) => " => …;",
+                None => ";",
+            };
+            let _ = write!(signature, " {head}{cut}");
+        }
+        signature.push_str(" }");
     }
 
     /// The declaration's text up to its body, its accessors or its expression body, without its comments.
