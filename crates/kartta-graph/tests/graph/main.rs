@@ -5,6 +5,7 @@
               of an integration test crate are neither; a name that selects nothing is the failure"
 )]
 
+mod accessors;
 mod analyze;
 mod arguments;
 mod assertions;

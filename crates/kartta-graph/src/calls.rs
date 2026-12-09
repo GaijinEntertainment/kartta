@@ -434,6 +434,22 @@ pub(crate) struct LeftOut {
     pub(crate) self_call: Option<Edge>,
 }
 
+/// The accessor of a property a member is, as [`kartta_lang::Conventions::accessor_words`] names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Accessor {
+    Getter,
+    Setter,
+}
+
+/// The word `head` writes right before the `name` it declares, `get` in `static get size()`; `None` where the name
+/// opens it.
+fn word_before<'h>(head: &'h str, name: &str) -> Option<&'h str> {
+    head.match_indices(name).find_map(|(at, _)| {
+        let before = head[..at].strip_suffix(char::is_whitespace)?.trim_end();
+        before.rsplit(char::is_whitespace).next()
+    })
+}
+
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
     let held = strongest.entry(key).or_insert(edge);
     let names_the_member = held.names_the_member && edge.names_the_member;
@@ -1366,10 +1382,10 @@ impl<'g> Calls<'g> {
     }
 
     /// The recorded uses of a function or a method that read it as a value outside a call, at `floor` or above, one a
-    /// line for each way a line reads it; 0 for a symbol of any other kind.
+    /// line for each way a line reads it; 0 for an accessor, which a read runs, and for a symbol of any other kind.
     pub(crate) fn value_reads(&mut self, target: SymbolAt, floor: u8) -> usize {
         let symbol = self.graph.sym(target);
-        if !is_function_value(symbol.kind) {
+        if !is_function_value(symbol.kind) || self.accessor(target).is_some() {
             return 0;
         }
         self.resolve_uses(symbol.name);
@@ -1437,6 +1453,11 @@ impl<'g> Calls<'g> {
             }
             keep_stronger(&mut strongest, (callable, call.caller_at()), edge);
         }
+        if self.wanted == Wanted::Callables {
+            for (accessor, edge) in self.accessor_calls(name) {
+                keep_stronger(&mut strongest, (accessor, edge.far), edge);
+            }
+        }
         let mut by_callable: HashMap<SymbolAt, Vec<Edge>, FixedState> = HashMap::default();
         for ((callable, _), edge) in strongest {
             by_callable.entry(callable).or_default().push(edge);
@@ -1484,9 +1505,104 @@ impl<'g> Calls<'g> {
             }
             keep_stronger(&mut strongest, callable, edge(callable));
         }
+        for (accessor, edge) in self.accessors_run_by(body) {
+            keep_stronger(&mut strongest, accessor, edge);
+        }
         let mut edges: Vec<Edge> = strongest.into_values().collect();
         self.sort(&mut edges);
         edges
+    }
+
+    /// The calls of the accessors named `name` that member uses make, each the accessor a use runs with the user's
+    /// edge; none where no definition of the name is an accessor.
+    fn accessor_calls(&mut self, name: Str) -> Vec<(SymbolAt, Edge)> {
+        let named = self.graph.named(name);
+        if !named.iter().any(|&at| self.accessor(at).is_some()) {
+            return Vec::new();
+        }
+        self.resolve_uses(name);
+        let mut calls = Vec::new();
+        for &at in named {
+            for &(edge, access) in listed(&self.uses, &at) {
+                calls.extend(self.runs(at, access).map(|accessor| (accessor, edge)));
+            }
+        }
+        calls
+    }
+
+    /// The accessors the member uses `body` makes run, each with the edge of its use.
+    fn accessors_run_by(&self, body: SymbolAt) -> Vec<(SymbolAt, Edge)> {
+        if self.graph.conventions.accessor_words.is_none() {
+            return Vec::new();
+        }
+        let mut runs = Vec::new();
+        for (index, stored) in self.graph.file(body.file).uses.iter().enumerate() {
+            if stored.site_of() != body.index
+                || !(self.graph.named(stored.name).iter()).any(|&at| self.accessor(at).is_some())
+            {
+                continue;
+            }
+            let Ok(bound) = self.cascade.resolve_use(body.file, narrow(index)) else {
+                continue;
+            };
+            for used in self
+                .cascade
+                .use_twins(body.file, bound)
+                .into_iter()
+                .chain([bound.0])
+            {
+                let edge = |accessor| (accessor, Edge::new(accessor, bound.1, stored.line));
+                runs.extend(
+                    self.runs(self.cascade.canonical(used), stored.access())
+                        .map(edge),
+                );
+            }
+        }
+        runs
+    }
+
+    // constraint: ECMAScript runs a property's getter for a read and its setter for a write, a read then a write for
+    // `++` and `op=`, and no function where the accessor is absent (ecma262 spec.html:13342, :13412-13413, :20379,
+    // :21193)
+    /// The accessors a use of the member at `used` runs by its `access`: the getter of the member's property for a
+    /// read, its setter for a write, both for an update, and none for a member that is no accessor.
+    fn runs(&self, used: SymbolAt, access: Access) -> impl Iterator<Item = SymbolAt> + '_ {
+        let is_accessor = self.accessor(used).is_some();
+        [
+            (access.reads(), Accessor::Getter),
+            (access.writes(), Accessor::Setter),
+        ]
+        .into_iter()
+        .filter(move |&(runs, _)| runs && is_accessor)
+        .filter_map(move |(_, wanted)| self.accessor_of(used, wanted))
+    }
+
+    // constraint: a class's `get` and `set` of one name make one property (ecma262 spec.html:24581-24609), which
+    // TypeScript binds as one symbol (binder.ts:2988, :2990)
+    /// The `wanted` accessor of the property the accessor at `at` belongs to: `at` itself, or the accessor of its name
+    /// that its owner declares beside it in its file.
+    fn accessor_of(&self, at: SymbolAt, wanted: Accessor) -> Option<SymbolAt> {
+        let symbol = self.graph.sym(at);
+        let beside = self.graph.in_file(self.graph.named(symbol.name), at.file);
+        std::iter::once(at)
+            .chain(beside.iter().copied())
+            .find(|&other| {
+                self.graph.sym(other).owner == symbol.owner && self.accessor(other) == Some(wanted)
+            })
+    }
+
+    /// Which accessor the symbol at `at` is, by the word its signature writes right before its name, as
+    /// [`kartta_lang::Conventions::accessor_words`] names them; `None` for any other symbol.
+    fn accessor(&self, at: SymbolAt) -> Option<Accessor> {
+        let (getter, setter) = self.graph.conventions.accessor_words?;
+        let symbol = self.graph.sym(at);
+        let strings = &self.graph.strings;
+        let head = strings.resolve(symbol.signature?);
+        match word_before(head, strings.resolve(symbol.name))? {
+            word if word == getter => Some(Accessor::Getter),
+            word if word == setter => Some(Accessor::Setter),
+            _ => None,
+        }
     }
 
     fn call_sites(&self, body: SymbolAt) -> impl Iterator<Item = Site> + 'g {

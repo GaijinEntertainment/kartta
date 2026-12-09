@@ -1,0 +1,145 @@
+//! Member uses of a property whose members are accessors, by `Conventions::accessor_words`: a read runs the getter, a
+//! write the setter, and an update both.
+
+use kartta_graph::{Graph, Limits, Selector, SiteQuery};
+use kartta_lang::{Access, Conventions, Receiver, Symbol, SymbolId, SymbolKind, UseRef};
+
+use crate::{file, graph_of};
+
+fn method(name: &str, signature: &str, line: u32) -> Symbol {
+    let mut symbol = Symbol::new(name, SymbolKind::Method, line, line + 1);
+    symbol.qualified_name = format!("Box.{name}");
+    symbol.owner = Some("Box".to_owned());
+    symbol.signature = Some(signature.to_owned());
+    symbol
+}
+
+fn field(name: &str, line: u32) -> Symbol {
+    let mut symbol = Symbol::new(name, SymbolKind::Field, line, line);
+    symbol.qualified_name = format!("Box.{name}");
+    symbol.owner = Some("Box".to_owned());
+    symbol
+}
+
+fn using(from: u32, name: &str, access: Access, line: u32) -> UseRef {
+    let mut site = UseRef::new(SymbolId(from), name.to_owned(), Receiver::Own, line);
+    site.access = access;
+    site
+}
+
+fn accessors(words: Option<(&'static str, &'static str)>) -> Graph {
+    let mut extraction = file(
+        "box.js",
+        vec![
+            Symbol::new("Box", SymbolKind::Class, 1, 20),
+            method("index", "static get index()", 2),
+            method("index", "set index(value)", 4),
+            method("line", "line()", 6),
+            method("move", "move(to)", 8),
+            method("bump", "bump()", 10),
+            method("size", "get(size)", 12),
+            field("count", 14),
+            method("count", "get count()", 16),
+        ],
+    );
+    extraction.uses = vec![
+        using(3, "index", Access::Read, 7),
+        using(3, "size", Access::Read, 7),
+        using(3, "count", Access::Read, 7),
+        using(4, "index", Access::Write, 9),
+        using(5, "index", Access::Update, 11),
+    ];
+    let mut conventions = Conventions::default();
+    conventions.accessor_words = words;
+    graph_of(conventions, &[extraction])
+}
+
+fn callees(graph: &Graph, name: &str) -> Vec<(String, u32)> {
+    let walk = graph
+        .callees(name, Limits::new(1))
+        .expect("the name is defined");
+    (walk.reached.iter())
+        .map(|reached| {
+            (
+                reached.symbol.qualified_name.to_owned(),
+                reached.symbol.line,
+            )
+        })
+        .collect()
+}
+
+fn callers(graph: &Graph, line: u32) -> (Vec<String>, usize) {
+    let selector = Selector::new("Box.index", None).with_line(Some(line));
+    let walk = graph
+        .callers(selector, Limits::new(1))
+        .expect("the name is defined");
+    let names = (walk.reached.iter())
+        .map(|reached| reached.symbol.qualified_name.to_owned())
+        .collect();
+    (names, walk.value_reads)
+}
+
+#[test]
+fn a_use_of_an_accessor_calls_the_getter_a_read_runs_and_the_setter_a_write_runs() {
+    let graph = accessors(Some(("get", "set")));
+
+    assert_eq!(
+        callees(&graph, "Box.line"),
+        [("Box.index".to_owned(), 2)],
+        "the read of count binds the field, which runs nothing, though a getter of its name sits beside it"
+    );
+    assert_eq!(callees(&graph, "Box.move"), [("Box.index".to_owned(), 4)]);
+    assert_eq!(
+        callees(&graph, "Box.bump"),
+        [("Box.index".to_owned(), 2), ("Box.index".to_owned(), 4)]
+    );
+    assert_eq!(
+        callers(&graph, 2),
+        (vec!["Box.line".to_owned(), "Box.bump".to_owned()], 0)
+    );
+    assert_eq!(
+        callers(&graph, 4),
+        (vec!["Box.move".to_owned(), "Box.bump".to_owned()], 0)
+    );
+}
+
+#[test]
+fn the_references_of_an_accessor_list_each_use_once_and_no_call_a_use_makes() {
+    let graph = accessors(Some(("get", "set")));
+
+    let selector = Selector::new("Box.index", None).with_line(Some(2));
+    let references = graph
+        .references(selector, SiteQuery::new(10))
+        .expect("the name is defined");
+
+    let sites: Vec<(&str, u32, bool)> = (references.sites.iter())
+        .map(|site| (site.site_of.qualified_name, site.line, site.call))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("Box.line", 7, false),
+            ("Box.move", 9, false),
+            ("Box.bump", 11, false)
+        ]
+    );
+}
+
+#[test]
+fn a_method_whose_name_follows_no_accessor_word_stays_a_value_read() {
+    let graph = accessors(Some(("get", "set")));
+
+    let walk = graph
+        .callers("Box.size", Limits::new(1))
+        .expect("the name is defined");
+
+    assert_eq!((walk.reached.len(), walk.value_reads), (0, 1));
+}
+
+#[test]
+fn a_language_that_names_no_accessor_words_calls_nothing_through_a_use() {
+    let graph = accessors(None);
+
+    assert_eq!(callees(&graph, "Box.line"), []);
+    assert_eq!(callers(&graph, 2), (Vec::new(), 2));
+}
