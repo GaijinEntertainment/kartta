@@ -1560,6 +1560,56 @@ int defined_and_declared(int x) { return x; }
     }
 
     #[test]
+    fn a_member_call_through_the_arrow_of_a_class_template_s_value_names_the_class_its_first_argument_names()
+     {
+        let raw = extract(
+            b"void f(const Ref<ns::Lock> &held) { Ref<Lock> lock; lock->go(); held->go(); lock->inner.go();\n\
+              Ref<Lock *> pointers; pointers->go(); Widget plain; plain->go();\n\
+              Lock one[1]; one->go(); lock.reset(); }\n",
+        );
+
+        let calls: Vec<(&str, Option<&str>)> = raw
+            .calls
+            .iter()
+            .filter(|call| call.calls_a_method)
+            .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("go", Some("Lock")),
+                ("go", Some("ns::Lock")),
+                ("go", Some("Lock.inner")),
+                ("go", Some("")),
+                ("go", Some("")),
+                ("go", Some("Lock")),
+                ("reset", Some("Ref<Lock>")),
+            ],
+            "`->` on a value of a class template reaches the class its first argument names, one pointer down, and \
+             on an array its element; an argument written as a pointer and a class that is no template name none, \
+             and `.` keeps the template"
+        );
+    }
+
+    #[test]
+    fn a_declaration_the_grammar_reads_from_a_keyword_names_no_class_for_the_name_it_declares() {
+        let raw = extract(
+            b"void f(Ctx *ctx, int c)\n{\n    if (c)\n#ifdef SWAP\n        ctx->y = 1;\n#else\n        put(ctx);\n\
+              #endif\n    else\n        ctx->d[3] = c;\n    ctx->x = 2;\n}\n",
+        );
+
+        let receivers: Vec<&Receiver> = (raw.uses.iter())
+            .filter(|site| site.name == "x")
+            .map(|site| &site.receiver)
+            .collect();
+        assert_eq!(
+            receivers,
+            [&Receiver::Path(String::new())],
+            "an `else` after an `#endif` read as `else ctx[3]` declares no array of a class `else`"
+        );
+    }
+
+    #[test]
     fn a_member_call_on_an_operand_of_a_scoped_class_keeps_the_scopes_as_written() {
         let raw = extract(
             b"void f(b::Widget &w, ::a::Widget *p, ns::Box<int> box, Outer<T>::Inner in, b :: Spaced s,\n\
