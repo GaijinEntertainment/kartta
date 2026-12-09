@@ -940,7 +940,50 @@ fn a_method_call_on_a_field_of_self_records_the_type_the_struct_beside_the_impl_
             ("go", Some(".missing")),
             ("go", Some("")),
             ("refresh", Some(".index")),
-            ("refresh", Some(".index")),
+            ("refresh", Some("Engine::.index|.index")),
+        ]
+    );
+}
+
+#[test]
+fn a_method_call_on_a_field_of_self_spells_the_field_of_the_impl_s_type_where_the_struct_is_not_beside_the_impl()
+ {
+    let raw = extract(
+        b"use crate::pack::Pack;\n\
+          impl Pack {\n\
+          \x20   fn run(&self) {\n\
+          \x20       self.writer.a();\n\
+          \x20       self.writer.make().b();\n\
+          \x20       let w = self.writer.make();\n\
+          \x20       w.c();\n\
+          \x20   }\n\
+          }\n\
+          mod inner {\n\
+          \x20   use super::Pack;\n\
+          \x20   impl Pack {\n\
+          \x20       fn far(&self) { self.writer.d(); }\n\
+          \x20   }\n\
+          }\n\
+          impl<T> Wrapped<T> {\n\
+          \x20   fn generic(&self) { self.inner.e(); }\n\
+          }\n\
+          trait Walk {\n\
+          \x20   fn walk(&self) { self.writer.f(); }\n\
+          }\n",
+    );
+
+    assert_eq!(
+        (raw.calls.iter())
+            .filter(|call| call.callee.len() == 1)
+            .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("a", Some("Pack::.writer|.writer")),
+            ("b", Some("Pack::.writer::make()")),
+            ("c", Some("Pack::.writer::make()|.w")),
+            ("d", Some("Pack::.writer|.writer")),
+            ("e", Some("Wrapped::.inner|.inner")),
+            ("f", Some(".writer")),
         ]
     );
 }
