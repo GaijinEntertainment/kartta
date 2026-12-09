@@ -280,6 +280,7 @@ const EXTENSIONS: [&str; 10] = [
 const OBJC_EXTENSIONS: [&str; 2] = ["m", "mm"];
 const BRACKET_INCLUDE: u32 = 0;
 const QUOTED_INCLUDE: u32 = 1;
+const LIBRARY_USE: u32 = 2;
 
 /// C and C++, as one language of the code graph.
 ///

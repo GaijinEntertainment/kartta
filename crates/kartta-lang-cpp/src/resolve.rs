@@ -1,10 +1,10 @@
 use kartta_lang::path::{base, dir, has_component, join, shared_segments, sole};
 use kartta_lang::{
-    Callable, CallableRole, Extraction, ImportRef, IncludeRef, RawExtraction, Repository, Resolver,
-    Symbol, SymbolFlags, SymbolId, SymbolKind,
+    Callable, CallableRole, Extraction, ImportRef, IncludeRef, LibraryUse, RawExtraction,
+    Repository, Resolver, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
 
-use crate::{EXTENSIONS, QUOTED_INCLUDE};
+use crate::{EXTENSIONS, LIBRARY_USE, QUOTED_INCLUDE};
 
 const HEADER_EXTENSIONS: [&str; 6] = ["", ".h", ".hpp", ".c", ".cpp", ".cc"];
 
@@ -228,6 +228,17 @@ impl Includes<'_> {
         }
 
         for directive in directives {
+            if directive.form == LIBRARY_USE {
+                let last_line = (directive.names.first())
+                    .and_then(|last| last.parse().ok())
+                    .unwrap_or(u32::MAX);
+                (extraction.library_uses).push(LibraryUse::new(
+                    directive.spec,
+                    directive.line,
+                    last_line,
+                ));
+                continue;
+            }
             let quoted = directive.form == QUOTED_INCLUDE;
             let target = if !quoted && is_posix_header(&directive.spec) {
                 self.system_stand_in(&directive.spec, path)
@@ -442,6 +453,41 @@ mod tests {
             .iter()
             .map(|import| import.module.as_str())
             .collect()
+    }
+
+    #[test]
+    fn a_using_of_the_library_namespace_holds_to_the_end_of_its_scope_or_conditional_group() {
+        let source = b"#include <vector>
+using namespace std;
+namespace app {
+using std::vector;
+}
+void f()
+{
+  using namespace std;
+}
+#ifdef HAVE_SPAN
+using std::span;
+#else
+#endif
+using namespace std::chrono;
+using other::thing;
+";
+        let extraction = resolved(source, "src/uses.cpp", &["src/uses.cpp"]);
+        let uses: Vec<_> = (extraction.library_uses.iter())
+            .map(|used| (used.spelling.as_str(), used.line, used.last_line))
+            .collect();
+
+        assert_eq!(
+            uses,
+            [
+                ("std::", 2, 16),
+                ("std::vector", 4, 5),
+                ("std::", 8, 9),
+                ("std::span", 11, 12)
+            ]
+        );
+        assert_eq!(modules(&extraction), ["vector"], "a using is no include");
     }
 
     #[test]

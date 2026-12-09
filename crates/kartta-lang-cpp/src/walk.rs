@@ -149,19 +149,7 @@ impl<'s, 't> Replayer<'s, 't> {
     fn handle_declaration(&mut self, node: Node<'_>) {
         match node.kind() {
             "namespace_definition" => self.open_namespace(node),
-            "using_declaration" if is_using_namespace(node) => {
-                let used = child_nodes(node).rfind(|child| {
-                    matches!(
-                        child.kind(),
-                        "identifier" | "qualified_identifier" | "namespace_identifier"
-                    )
-                });
-                if let Some(name) = used.map(|name| text(name, self.source)) {
-                    self.note_namespace(&name);
-                    let at = self.namespaces.last().and_then(|scope| scope.path);
-                    self.used_namespaces.push((at, name));
-                }
-            }
+            "using_declaration" => self.record_using(node),
             "function_definition" => self.define_function(node, None),
             "field_declaration" if is_pure_virtual(node) => self.declare_pure_virtual(node),
             "field_declaration" => {
@@ -841,6 +829,61 @@ impl<'s, 't> Replayer<'s, 't> {
         }
     }
 
+    fn record_using(&mut self, node: Node<'_>) {
+        let used = child_nodes(node).rfind(|child| {
+            matches!(
+                child.kind(),
+                "identifier" | "qualified_identifier" | "namespace_identifier"
+            )
+        });
+        let Some(name) = used.map(|name| text(name, self.source)) else {
+            return;
+        };
+        let nominates = is_using_namespace(node);
+        if let Some(spelling) = library_spelling(&name, nominates) {
+            let mut directive = RawDirective::new(
+                crate::LIBRARY_USE,
+                spelling,
+                line(node.start_position().row),
+            );
+            directive.names.push(self.last_line_of_scope().to_string());
+            self.raw.directives.push(directive);
+        }
+        if nominates {
+            self.note_namespace(&name);
+            let at = self.namespaces.last().and_then(|scope| scope.path);
+            self.used_namespaces.push((at, name));
+        }
+    }
+
+    // constraint: a using-declaration or a using-directive holds to the end of its block (C++ draft
+    // `source/basic.tex:1419`, [basic.scope.block]) or of its namespace's body (`:1531`, [basic.scope.namespace]), and
+    // one in a group of a conditional holds only where the build compiles that group, which skips the conditional's
+    // other groups (`source/preprocessor.tex:608`, [cpp.cond]), so a `#else` after it holds what another build compiles
+    /// The one-based last line of the scope or the conditional group that holds the node the walk stands on.
+    fn last_line_of_scope(&self) -> u32 {
+        let scope = self.ancestors.iter().rev().find(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                "translation_unit"
+                    | "declaration_list"
+                    | "field_declaration_list"
+                    | "compound_statement"
+                    | "preproc_if"
+                    | "preproc_ifdef"
+                    | "preproc_else"
+                    | "preproc_elif"
+                    | "preproc_elifdef"
+            )
+        });
+        scope.map_or(u32::MAX, |scope| {
+            let alternative = scope.child_by_field_name("alternative");
+            let end =
+                alternative.map_or_else(|| scope.end_position(), |next| next.start_position());
+            line(end.row)
+        })
+    }
+
     fn note_namespace(&mut self, name: &str) {
         for segment in name
             .split("::")
@@ -1238,6 +1281,19 @@ fn takes_lone_type_names(declarator: Node<'_>) -> bool {
                     .child_by_field_name("type")
                     .is_some_and(|written| written.kind() == "type_identifier")
         })
+}
+
+/// The spelling a bare name takes where a using-declaration of `name`, or a using-directive that `nominates` it,
+/// makes a name of the language's library namespace usable without it: `std::vector` for `using std::vector;`,
+/// `std::` for `using namespace std;`; `None` where `name` is outside that namespace, and for a directive of a
+/// namespace inside it.
+fn library_spelling(name: &str, nominates: bool) -> Option<String> {
+    let name = name.trim_start_matches("::");
+    let library = crate::CONVENTIONS.library_namespace?;
+    if nominates {
+        return (name == library).then(|| format!("{name}::"));
+    }
+    names_the_library(name).then(|| name.to_owned())
 }
 
 /// Whether `callee` names a function through the language's library namespace, `std::min` or `::std::min`.
