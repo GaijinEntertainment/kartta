@@ -165,7 +165,7 @@ lost, and what would reopen it.
 - [3.112 Keep the names a file's top level calls and uses](/design-docs/adr/3.112-file-scope-names.md)
 - [3.130 Name the type alias a parent's lookup reaches](/design-docs/adr/3.130-type-alias-parents.md)
 - [3.131 Answer a missed name with the definitions one edit from it](/design-docs/adr/3.131-missed-name-suggestions.md)
-- [3.132 Walk from a field, a variable or a constant to its users, and name the uses as a value of a function no caller reaches](/design-docs/adr/3.132-data-symbol-reach.md)
+- [3.132 Walk from a field, a variable or a constant to its users, and name a function's uses as a value beside its callers](/design-docs/adr/3.132-data-symbol-reach.md)
 - [3.133 Count a blast's files from its callers and its file's includers apart](/design-docs/adr/3.133-blast-file-count.md)
 - [3.166 Break a Quirrel member call's tie by the tables its receiver reaches](/design-docs/adr/3.166-quirrel-member-call-ties.md)
 - [3.167 Bind nothing for a PHP or Java call on a class outside the graph](/design-docs/adr/3.167-php-outside-class-calls.md)
