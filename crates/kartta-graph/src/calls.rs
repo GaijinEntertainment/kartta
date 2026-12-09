@@ -441,13 +441,57 @@ enum Accessor {
     Setter,
 }
 
-/// The word `head` writes right before the `name` it declares, `get` in `static get size()`; `None` where the name
-/// opens it.
-fn word_before<'h>(head: &'h str, name: &str) -> Option<&'h str> {
-    head.match_indices(name).find_map(|(at, _)| {
-        let before = head[..at].strip_suffix(char::is_whitespace)?.trim_end();
-        before.rsplit(char::is_whitespace).next()
-    })
+/// The accessors of a property a member is: a TypeScript accessor is one, a C# property each of its own that has a
+/// body.
+#[derive(Debug, Clone, Copy, Default)]
+struct Accessors {
+    getter: bool,
+    setter: bool,
+}
+
+impl Accessors {
+    const fn any(self) -> bool {
+        self.getter || self.setter
+    }
+
+    const fn has(self, accessor: Accessor) -> bool {
+        match accessor {
+            Accessor::Getter => self.getter,
+            Accessor::Setter => self.setter,
+        }
+    }
+}
+
+/// Which accessors `head` declares the `name` it declares as, by the words `(getter, setters)`: the one a word right
+/// before the name writes, `get` in `static get size()`, or, after the name, each word of its list of accessors
+/// written bare, where one without a body writes its `;` right after the word, `get` in `Size { get {…} set; }`, and
+/// the getter for an arrow right after the name, `Size => …`.
+fn accessors_in(head: &str, name: &str, (getter, setters): (&str, &[&str])) -> Accessors {
+    let mut found = Accessors::default();
+    for (at, _) in head.match_indices(name) {
+        if let Some(before) = head[..at].strip_suffix(char::is_whitespace)
+            && let Some(word) = before.trim_end().rsplit(char::is_whitespace).next()
+        {
+            found.getter = word == getter;
+            found.setter = setters.contains(&word);
+            if found.any() {
+                return found;
+            }
+        }
+        let after = head[at + name.len()..].trim_start();
+        if after.starts_with("=>") {
+            found.getter = true;
+            return found;
+        }
+        if after.starts_with('{') {
+            for word in after.split_whitespace() {
+                found.getter |= word == getter;
+                found.setter |= setters.contains(&word);
+            }
+            return found;
+        }
+    }
+    found
 }
 
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
@@ -1385,7 +1429,7 @@ impl<'g> Calls<'g> {
     /// line for each way a line reads it; 0 for an accessor, which a read runs, and for a symbol of any other kind.
     pub(crate) fn value_reads(&mut self, target: SymbolAt, floor: u8) -> usize {
         let symbol = self.graph.sym(target);
-        if !is_function_value(symbol.kind) || self.accessor(target).is_some() {
+        if !is_function_value(symbol.kind) || self.accessor(target).any() {
             return 0;
         }
         self.resolve_uses(symbol.name);
@@ -1517,7 +1561,7 @@ impl<'g> Calls<'g> {
     /// edge; none where no definition of the name is an accessor.
     fn accessor_calls(&mut self, name: Str) -> Vec<(SymbolAt, Edge)> {
         let named = self.graph.named(name);
-        if !named.iter().any(|&at| self.accessor(at).is_some()) {
+        if !named.iter().any(|&at| self.accessor(at).any()) {
             return Vec::new();
         }
         self.resolve_uses(name);
@@ -1538,7 +1582,7 @@ impl<'g> Calls<'g> {
         let mut runs = Vec::new();
         for (index, stored) in self.graph.file(body.file).uses.iter().enumerate() {
             if stored.site_of() != body.index
-                || !(self.graph.named(stored.name).iter()).any(|&at| self.accessor(at).is_some())
+                || !(self.graph.named(stored.name).iter()).any(|&at| self.accessor(at).any())
             {
                 continue;
             }
@@ -1567,7 +1611,7 @@ impl<'g> Calls<'g> {
     /// The accessors a use of the member at `used` runs by its `access`: the getter of the member's property for a
     /// read, its setter for a write, both for an update, and none for a member that is no accessor.
     fn runs(&self, used: SymbolAt, access: Access) -> impl Iterator<Item = SymbolAt> + '_ {
-        let is_accessor = self.accessor(used).is_some();
+        let is_accessor = self.accessor(used).any();
         [
             (access.reads(), Accessor::Getter),
             (access.writes(), Accessor::Setter),
@@ -1587,22 +1631,21 @@ impl<'g> Calls<'g> {
         std::iter::once(at)
             .chain(beside.iter().copied())
             .find(|&other| {
-                self.graph.sym(other).owner == symbol.owner && self.accessor(other) == Some(wanted)
+                self.graph.sym(other).owner == symbol.owner && self.accessor(other).has(wanted)
             })
     }
 
-    /// Which accessor the symbol at `at` is, by the word its signature writes right before its name, as
-    /// [`kartta_lang::Conventions::accessor_words`] names them; `None` for any other symbol.
-    fn accessor(&self, at: SymbolAt) -> Option<Accessor> {
-        let (getter, setter) = self.graph.conventions.accessor_words?;
+    /// Which accessors the symbol at `at` is, by the words its signature writes right before its name or before the
+    /// bodies of the accessors it lists after its name, as [`kartta_lang::Conventions::accessor_words`] names them;
+    /// none for any other symbol.
+    fn accessor(&self, at: SymbolAt) -> Accessors {
         let symbol = self.graph.sym(at);
+        let (Some(words), Some(head)) = (self.graph.conventions.accessor_words, symbol.signature)
+        else {
+            return Accessors::default();
+        };
         let strings = &self.graph.strings;
-        let head = strings.resolve(symbol.signature?);
-        match word_before(head, strings.resolve(symbol.name))? {
-            word if word == getter => Some(Accessor::Getter),
-            word if word == setter => Some(Accessor::Setter),
-            _ => None,
-        }
+        accessors_in(strings.resolve(head), strings.resolve(symbol.name), words)
     }
 
     fn call_sites(&self, body: SymbolAt) -> impl Iterator<Item = Site> + 'g {

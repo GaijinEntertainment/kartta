@@ -27,7 +27,7 @@ fn using(from: u32, name: &str, access: Access, line: u32) -> UseRef {
     site
 }
 
-fn accessors(words: Option<(&'static str, &'static str)>) -> Graph {
+fn accessors(words: Option<(&'static str, &'static [&'static str])>) -> Graph {
     let mut extraction = file(
         "box.js",
         vec![
@@ -81,7 +81,7 @@ fn callers(graph: &Graph, line: u32) -> (Vec<String>, usize) {
 
 #[test]
 fn a_use_of_an_accessor_calls_the_getter_a_read_runs_and_the_setter_a_write_runs() {
-    let graph = accessors(Some(("get", "set")));
+    let graph = accessors(Some(("get", &["set"])));
 
     assert_eq!(
         callees(&graph, "Box.line"),
@@ -105,7 +105,7 @@ fn a_use_of_an_accessor_calls_the_getter_a_read_runs_and_the_setter_a_write_runs
 
 #[test]
 fn the_references_of_an_accessor_list_each_use_once_and_no_call_a_use_makes() {
-    let graph = accessors(Some(("get", "set")));
+    let graph = accessors(Some(("get", &["set"])));
 
     let selector = Selector::new("Box.index", None).with_line(Some(2));
     let references = graph
@@ -127,13 +127,59 @@ fn the_references_of_an_accessor_list_each_use_once_and_no_call_a_use_makes() {
 
 #[test]
 fn a_method_whose_name_follows_no_accessor_word_stays_a_value_read() {
-    let graph = accessors(Some(("get", "set")));
+    let graph = accessors(Some(("get", &["set"])));
 
     let walk = graph
         .callers("Box.size", Limits::new(1))
         .expect("the name is defined");
 
     assert_eq!((walk.reached.len(), walk.value_reads), (0, 1));
+}
+
+#[test]
+fn a_property_is_each_accessor_its_list_writes_with_a_body() {
+    let property = |name: &str, signature: &str, line| {
+        let mut symbol = field(name, line);
+        symbol.signature = Some(signature.to_owned());
+        symbol
+    };
+    let mut extraction = file(
+        "Box.cs",
+        vec![
+            Symbol::new("Box", SymbolKind::Class, 1, 20),
+            property("Index", "public int Index { get {…} private set; }", 2),
+            property("Count", "public int Count => …", 4),
+            property("Mark", "public int Mark { get; init => …; }", 6),
+            method("line", "line()", 8),
+            method("move", "move(to)", 10),
+        ],
+    );
+    extraction.uses = vec![
+        using(4, "Index", Access::Read, 9),
+        using(4, "Count", Access::Read, 9),
+        using(4, "Mark", Access::Write, 9),
+        using(5, "Index", Access::Write, 11),
+        using(5, "Count", Access::Write, 11),
+        using(5, "Mark", Access::Read, 11),
+    ];
+    let mut conventions = Conventions::default();
+    conventions.accessor_words = Some(("get", &["set", "init"]));
+    let graph = graph_of(conventions, &[extraction]);
+
+    assert_eq!(
+        callees(&graph, "Box.line"),
+        [
+            ("Box.Index".to_owned(), 2),
+            ("Box.Count".to_owned(), 4),
+            ("Box.Mark".to_owned(), 6)
+        ],
+        "Index's get, Count's arrow and Mark's init have bodies"
+    );
+    assert_eq!(
+        callees(&graph, "Box.move"),
+        [],
+        "Index's set and Mark's get have no body, and Count's arrow is a getter alone"
+    );
 }
 
 #[test]
