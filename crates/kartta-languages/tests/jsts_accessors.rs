@@ -9,7 +9,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Graph, Limits, Selector};
+use kartta::{BuildOptions, Engine, Graph, Limits, Selector, SiteQuery};
 use tempfile::TempDir;
 
 const BOX: &str = "class Box {
@@ -166,6 +166,21 @@ fn callers(graph: &Graph, selector: Selector<'_>) -> (Vec<String>, usize) {
     (names, walk.value_reads)
 }
 
+fn references(graph: &Graph, selector: Selector<'_>) -> Vec<(String, u32, &'static str)> {
+    let answer = graph
+        .references(selector, SiteQuery::new(10))
+        .expect("the name is defined");
+    (answer.sites.iter())
+        .map(|site| {
+            (
+                site.site_of.qualified_name.to_owned(),
+                site.line,
+                site.access.label(),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn a_read_calls_the_getter_a_write_the_setter_and_an_update_both() {
     let (_tree, engine) = build();
@@ -286,5 +301,47 @@ fn a_read_of_a_method_outside_a_call_stays_a_use_of_it_as_a_value() {
         callers(graph, "Box.size".into()),
         (vec!["Box.line".to_owned()], 1),
         "this.size in pass reads the method as a value, which runs nothing"
+    );
+}
+
+#[test]
+fn a_read_is_a_reference_of_the_getter_a_write_of_the_setter_and_an_update_of_both() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine
+        .graph_of("box.js")
+        .expect("JavaScript claims the file");
+
+    assert_eq!(
+        references(graph, at("Box.index", 5)),
+        [
+            ("Box.line".to_owned(), 15, "read"),
+            ("Box.bump".to_owned(), 21, "update")
+        ],
+        "a read runs the getter, and this.index = to runs the setter alone"
+    );
+    assert_eq!(
+        references(graph, at("Box.index", 8)),
+        [
+            ("Box.move".to_owned(), 18, "write"),
+            ("Box.bump".to_owned(), 21, "update")
+        ],
+        "the setter is declared after the getter, and a write runs it"
+    );
+}
+
+#[test]
+fn a_write_of_a_property_with_no_setter_stays_a_reference_of_its_getter() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine
+        .graph_of("box.js")
+        .expect("JavaScript claims the file");
+
+    assert_eq!(
+        references(graph, "Only.total".into()),
+        [
+            ("total".to_owned(), 40, "write"),
+            ("total".to_owned(), 41, "read")
+        ],
+        "held.total = 3 runs no accessor, so it stays a use of the one member it names"
     );
 }

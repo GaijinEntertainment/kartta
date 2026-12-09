@@ -104,24 +104,27 @@ fn a_use_of_an_accessor_calls_the_getter_a_read_runs_and_the_setter_a_write_runs
 }
 
 #[test]
-fn the_references_of_an_accessor_list_each_use_once_and_no_call_a_use_makes() {
+fn the_references_of_an_accessor_list_each_use_that_runs_it_once_and_no_call_a_use_makes() {
     let graph = accessors(Some(("get", &["set"])));
+    let sites = |line| {
+        let selector = Selector::new("Box.index", None).with_line(Some(line));
+        let references = graph
+            .references(selector, SiteQuery::new(10))
+            .expect("the name is defined");
+        (references.sites.iter())
+            .map(|site| (site.site_of.qualified_name, site.line, site.call))
+            .collect::<Vec<_>>()
+    };
 
-    let selector = Selector::new("Box.index", None).with_line(Some(2));
-    let references = graph
-        .references(selector, SiteQuery::new(10))
-        .expect("the name is defined");
-
-    let sites: Vec<(&str, u32, bool)> = (references.sites.iter())
-        .map(|site| (site.site_of.qualified_name, site.line, site.call))
-        .collect();
     assert_eq!(
-        sites,
-        [
-            ("Box.line", 7, false),
-            ("Box.move", 9, false),
-            ("Box.bump", 11, false)
-        ]
+        sites(2),
+        [("Box.line", 7, false), ("Box.bump", 11, false)],
+        "the getter runs for the read and the update"
+    );
+    assert_eq!(
+        sites(4),
+        [("Box.move", 9, false), ("Box.bump", 11, false)],
+        "the setter runs for the write and the update"
     );
 }
 

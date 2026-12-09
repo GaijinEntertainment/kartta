@@ -579,9 +579,12 @@ impl Graph {
     /// for the value, else the one field of the name in the use's own file, and where the language says so, in the
     /// files it includes or reaches. A member of `this` or `self` binds the member of the class around the use or of a
     /// base the graph finds, and where a bare name in a member reads the class first, the field of the own class or
-    /// of the one base that lookup finds. Every site of the name is resolved before the query's limit applies, so the
-    /// limit bounds the answer, not the work, and `total` counts them all. The answer also lists the files whose top
-    /// level names the symbol and sees it, which the confidence floor bounds as it bounds a site.
+    /// of the one base that lookup finds. A use that binds a property's accessor, as
+    /// [`kartta_lang::Conventions::accessor_words`] names them, is a site of each accessor of the property its access
+    /// runs, the getter for a read, the setter for a write and both for an update, and of the member it binds where its
+    /// access runs none. Every site of the name is resolved before the query's limit applies, so the limit bounds the
+    /// answer, not the work, and `total` counts them all. The answer also lists the files whose top level names the
+    /// symbol and sees it, which the confidence floor bounds as it bounds a site.
     #[must_use]
     pub fn references<'s>(
         &self,
@@ -1605,6 +1608,14 @@ impl<'g> Calls<'g> {
         runs
     }
 
+    /// What a use of the member at `used` by its `access` uses: each accessor it runs, as [`Calls::runs`] picks them,
+    /// or the member itself where it runs none.
+    fn used_as(&self, used: SymbolAt, access: Access) -> impl Iterator<Item = SymbolAt> + '_ {
+        let mut runs = self.runs(used, access).peekable();
+        let runs_none = runs.peek().is_none();
+        runs.chain(runs_none.then_some(used))
+    }
+
     // constraint: ECMAScript runs a property's getter for a read and its setter for a write, a read then a write for
     // `++` and `op=`, and no function where the accessor is absent (ecma262 spec.html:13342, :13412-13413, :20379,
     // :21193)
@@ -1833,14 +1844,13 @@ impl<'g> Calls<'g> {
             let stored = self.graph.file(site.file).uses[site.index as usize];
             let at = SymbolAt::new(site.file, stored.site_of());
             let twins = self.cascade.use_twins(site.file, (used, confidence));
-            for used in twins.into_iter().chain([used]) {
-                let key = (
-                    self.cascade.canonical(used),
-                    at,
-                    stored.line,
-                    stored.access(),
-                );
-                let held = best.entry(key).or_insert(confidence);
+            let calls = &*self;
+            let used = (twins.into_iter().chain([used]))
+                .flat_map(|used| calls.used_as(calls.cascade.canonical(used), stored.access()));
+            for used in used {
+                let held = best
+                    .entry((used, at, stored.line, stored.access()))
+                    .or_insert(confidence);
                 *held = (*held).max(confidence);
             }
         }
