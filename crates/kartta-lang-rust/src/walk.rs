@@ -531,7 +531,9 @@ impl Emitter<'_> {
         let fields = named_child_nodes(body).filter(|field| field.kind() == "field_declaration");
         for field in fields {
             let exported = is_exported(field, self.source);
-            self.member(&owner, field, (SymbolKind::Field, exported));
+            if let Some(id) = self.member(&owner, field, (SymbolKind::Field, exported)) {
+                self.field_value(node, field, id);
+            }
         }
     }
 
@@ -554,10 +556,13 @@ impl Emitter<'_> {
 
     // constraint: a field or a variant can carry a test gate of its own, which the walk reaches only after the item
     // around it emitted the member, so the member reads its attributes here
-    fn member(&mut self, owner: &str, node: Node<'_>, (kind, exported): (SymbolKind, bool)) {
-        let Some(name) = node.child_by_field_name("name") else {
-            return;
-        };
+    fn member(
+        &mut self,
+        owner: &str,
+        node: Node<'_>,
+        (kind, exported): (SymbolKind, bool),
+    ) -> Option<SymbolId> {
+        let name = node.child_by_field_name("name")?;
         let name = text(name, self.source);
         let qualified_name = format!("{owner}::{name}");
         let mut member = symbol(name, qualified_name, kind, node);
@@ -568,6 +573,7 @@ impl Emitter<'_> {
             let flags = &mut self.raw.symbols[id.0 as usize].flags;
             *flags = flags.with_test(true);
         }
+        Some(id)
     }
 
     // constraint: a trait is an implementable contract, which the shared kinds call an interface

@@ -324,7 +324,8 @@ pub struct Symbol {
     /// an alias of a type that is no class records one empty path, which
     /// [`TypeConstructions::ClassesOnly`](crate::TypeConstructions::ClassesOnly) reads.
     /// Where they are [`Receivers::ReturnPaths`](crate::Receivers::ReturnPaths), a function's is the owner its return
-    /// type names, after a `?` where an `Option`, a `Result` or a `Promise` holds it. Where they are
+    /// type names, and a field's the owner its declaration names, each after a `?` where an `Option`, a `Result` or a
+    /// `Promise` holds it. Where they are
     /// [`Receivers::TypePaths`](crate::Receivers::TypePaths), a type defined over a named type records that type after
     /// a `~`, and a function type, defined or aliased, records its results after one `()` path, which tells them from
     /// the path a type or an alias names. Where they are

@@ -1459,6 +1459,46 @@ fn a_function_records_the_owner_its_return_type_names_for_a_chain_to_read() {
 }
 
 #[test]
+fn a_field_records_the_owner_its_declared_type_names_for_a_struct_pattern_to_read() {
+    let raw = extract(
+        b"use crate::outer::Held;\nuse std::fs::File;\nuse crate::shapes::*;\nstruct Sink;\n\
+          pub struct Pack<T> {\n\
+          \x20   plain: Sink,\n\
+          \x20   pub path: crate::outer::Held,\n\
+          \x20   borrowed: &'static Held,\n\
+          \x20   boxed: Box<Sink>,\n\
+          \x20   optional: Option<Held>,\n\
+          \x20   outside: File,\n\
+          \x20   generic: T,\n\
+          \x20   number: u8,\n\
+          \x20   own: Option<Box<Self>>,\n\
+          \x20   pair: (Sink, Sink),\n\
+          \x20   globbed: Globbed,\n\
+          }\n",
+    );
+
+    assert_eq!(
+        (raw.symbols.iter())
+            .filter(|symbol| symbol.kind == SymbolKind::Field)
+            .map(|symbol| (symbol.name.as_str(), symbol.value_types.as_slice()))
+            .collect::<Vec<_>>(),
+        [
+            ("plain", ["Sink".to_owned()].as_slice()),
+            ("path", ["Held".to_owned()].as_slice()),
+            ("borrowed", ["Held".to_owned()].as_slice()),
+            ("boxed", ["Sink".to_owned()].as_slice()),
+            ("optional", ["?Held".to_owned()].as_slice()),
+            ("outside", [].as_slice()),
+            ("generic", [].as_slice()),
+            ("number", [].as_slice()),
+            ("own", [].as_slice()),
+            ("pair", [].as_slice()),
+            ("globbed", [].as_slice()),
+        ]
+    );
+}
+
+#[test]
 fn the_use_of_a_local_s_function_body_decides_its_type_and_reaches_no_signature() {
     let raw = extract(
         b"use other::*;\nstruct Sink;\n\
