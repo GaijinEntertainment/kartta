@@ -234,7 +234,10 @@ fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
         signature("Fx.App.Greeter._second"),
         Some("private readonly string _second")
     );
-    assert_eq!(signature("Fx.App.Greeter.Name"), Some("public string Name"));
+    assert_eq!(
+        signature("Fx.App.Greeter.Name"),
+        Some("public string Name { get; set; }")
+    );
     assert_eq!(
         signature("Fx.App.Greeter.Helper"),
         Some("private static int Helper(int a, int b = 2)")
@@ -243,6 +246,41 @@ fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
     assert_eq!(
         signature("Fx.App.Handler"),
         Some("public delegate void Handler(object sender)")
+    );
+}
+
+#[test]
+fn a_property_s_signature_lists_its_accessors_with_each_body_cut() {
+    let raw = extract(concat!(
+        "namespace Fx;\n\n",
+        "public class Box\n",
+        "{\n",
+        "    private int start;\n",
+        "    public int Index { get { return start; } private set => start = value; }\n",
+        "    public int Mark { get; set { field = value; } }\n",
+        "    public int Twice => start * 2;\n",
+        "    public abstract int Area { get ; }\n",
+        "    public event EventHandler Changed { add { } remove { } }\n",
+        "}\n",
+    ));
+    let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();
+
+    assert_eq!(
+        signature("Fx.Box.Index"),
+        Some("public int Index { get {…} private set => …; }")
+    );
+    assert_eq!(
+        signature("Fx.Box.Mark"),
+        Some("public int Mark { get; set {…} }")
+    );
+    assert_eq!(signature("Fx.Box.Twice"), Some("public int Twice => …"));
+    assert_eq!(
+        signature("Fx.Box.Area"),
+        Some("public abstract int Area { get; }")
+    );
+    assert_eq!(
+        signature("Fx.Box.Changed"),
+        Some("public event EventHandler Changed { add {…} remove {…} }")
     );
 }
 
