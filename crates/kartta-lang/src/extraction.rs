@@ -192,6 +192,9 @@ pub struct Extraction {
     /// a union's or an enumeration's tag and has no constructor: a call of the file binds no type and no constructor.
     /// `false` where a call may construct the type it names, as C++'s `T(1)` does.
     pub calls_name_no_type: bool,
+    /// The names of the language's library namespace that the file makes usable without that namespace, in the order
+    /// the file writes them; empty for a language with no library namespace.
+    pub library_uses: Vec<LibraryUse>,
 }
 
 impl Extraction {
@@ -456,6 +459,36 @@ impl IncludeRef {
     #[must_use]
     pub const fn new(target: String) -> Self {
         Self { target }
+    }
+}
+
+/// A using of names of the language's library namespace without that namespace.
+///
+/// A using-declaration, C++'s `using std::vector;`, or a using-directive, `using namespace std;`, makes them usable in
+/// the lines after it that its scope holds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct LibraryUse {
+    /// The spelling a bare name takes through the namespace: the name a using-declaration brings in, `std::vector`,
+    /// which only `vector` takes, or the namespace a using-directive nominates and its separator, `std::`, which every
+    /// name takes.
+    pub spelling: String,
+    /// The one-based line of the declaration or the directive.
+    pub line: u32,
+    /// The one-based last line of the scope that holds the declaration or the directive.
+    pub last_line: u32,
+}
+
+impl LibraryUse {
+    /// A use that gives a bare name `spelling` after `line` and up to `last_line`.
+    #[inline]
+    #[must_use]
+    pub const fn new(spelling: String, line: u32, last_line: u32) -> Self {
+        Self {
+            spelling,
+            line,
+            last_line,
+        }
     }
 }
 
