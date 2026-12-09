@@ -1847,6 +1847,108 @@ fn a_return_path_that_reaches_no_type_leaves_the_value_after_it_or_the_empty_rec
     );
 }
 
+fn field_paths() -> Graph {
+    let mut conventions = Conventions::default();
+    conventions.own_members = OwnMembers::Unreached;
+    conventions.owner_chain_separator = Some("::");
+    conventions.receivers = Receivers::ReturnPaths;
+    let calls = vec![
+        member_call("Pack::.writer|.writer", "drain", 2),
+        member_call("Pack::.mid::inner()", "tick", 3),
+        member_call("Pack::.held|.held", "drain", 4),
+        member_call("Pack::.missing|.missing", "drain", 5),
+    ];
+    graph_of(
+        conventions,
+        &[
+            file("a/a.rs", "a", vec![function("a", "caller", 1)], calls),
+            file(
+                "b/b.rs",
+                "b",
+                vec![
+                    yielding(
+                        member("b.Pack", "writer", SymbolKind::Method, 1),
+                        &["Other"],
+                    ),
+                    yielding(member("b.Pack", "writer", SymbolKind::Field, 4), &["Held"]),
+                    yielding(member("b.Pack", "mid", SymbolKind::Field, 2), &["Mid"]),
+                    yielding(member("b.Pack", "held", SymbolKind::Field, 3), &["?Held"]),
+                    yielding(member("b.Mid", "inner", SymbolKind::Method, 5), &["Held"]),
+                    member("b.Held", "drain", SymbolKind::Method, 7),
+                    member("b.Held", "tick", SymbolKind::Method, 9),
+                    member("b.Other", "drain", SymbolKind::Method, 11),
+                    member("b.Other", "tick", SymbolKind::Method, 13),
+                ],
+                Vec::new(),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_field_path_binds_the_method_of_the_type_the_field_another_file_declares_holds() {
+    assert_eq!(
+        callees_of(&field_paths(), "caller"),
+        [
+            ("b/b.rs:b.Held.drain".to_owned(), 85),
+            ("b/b.rs:b.Held.tick".to_owned(), 85),
+        ]
+    );
+}
+
+#[test]
+fn a_field_path_through_a_field_that_holds_an_option_or_no_field_leaves_the_value_after_it() {
+    let graph = field_paths();
+    let unbound = graph.resolution(usize::MAX).unbound;
+
+    assert_eq!(
+        unbound
+            .iter()
+            .map(|unbound| (unbound.line, unbound.receiver))
+            .collect::<Vec<_>>(),
+        [(4, Some(".held")), (5, Some(".missing"))]
+    );
+}
+
+#[test]
+fn a_field_path_finds_the_field_of_a_package_the_caller_s_package_is_built_with() {
+    let mut conventions = Conventions::default();
+    conventions.own_members = OwnMembers::Unreached;
+    conventions.owner_chain_separator = Some("::");
+    conventions.receivers = Receivers::ReturnPaths;
+    let mut caller = file(
+        "a/a.rs",
+        "a",
+        vec![function("a", "caller", 1)],
+        vec![member_call("Pack::.writer|.writer", "drain", 2)],
+    );
+    caller.dependencies = Some(std::sync::Arc::from("dep"));
+    let pack = |path: &str, package: &str, held: &str| {
+        file(
+            path,
+            package,
+            vec![
+                yielding(member("p.Pack", "writer", SymbolKind::Field, 1), &[held]),
+                member(&format!("p.{held}"), "drain", SymbolKind::Method, 3),
+            ],
+            Vec::new(),
+        )
+    };
+    let graph = graph_of(
+        conventions,
+        &[
+            caller,
+            pack("b/b.rs", "b", "Other"),
+            pack("c/c.rs", "dep", "Held"),
+        ],
+    );
+
+    assert_eq!(
+        callees_of(&graph, "caller"),
+        [("c/c.rs:p.Held.drain".to_owned(), 85)]
+    );
+}
+
 fn method_of(qualified_owner: &str, name: &str, line: u32) -> Symbol {
     let mut method = member(qualified_owner, name, SymbolKind::Method, line);
     method.signature = Some("func()".to_owned());
