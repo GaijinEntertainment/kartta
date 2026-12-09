@@ -58,11 +58,17 @@ pub struct Graph {
     exports_only: HashSet<u32, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a Rust file holds one, and few of those
     blanket_impls: HashMap<u32, Box<[StoredBlanketImpl]>, FixedState>,
+    // constraint: by slot and apart from `StoredFile`, as only a C++ file that names its library's namespace in a
+    // `using` holds one, and few of those
+    library_uses: HashMap<u32, Box<[HeldLibraryUse]>, FixedState>,
     pub(crate) symbols: usize,
 }
 
 // constraint: the list as the extraction wrote it, then its manifests sorted
 type BuiltWith = (Arc<str>, Box<[Str]>);
+
+/// A spelling a bare name takes through the library namespace, with the line of its `using` and the last line it holds.
+pub(crate) type HeldLibraryUse = (Str, u32, u32);
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Rename {
@@ -276,6 +282,7 @@ impl Graph {
             build_constraints,
             exports_only,
             blanket_impls,
+            library_uses,
             symbols: _,
         } = self;
         let held_files: usize = files
@@ -311,6 +318,10 @@ impl Graph {
             + exports_only.allocation_size()
             + blanket_impls.allocation_size()
             + (blanket_impls.values())
+                .map(|held| size_of_val(&**held))
+                .sum::<usize>()
+            + library_uses.allocation_size()
+            + (library_uses.values())
                 .map(|held| size_of_val(&**held))
                 .sum::<usize>()
     }
@@ -350,6 +361,18 @@ impl Graph {
         if !extraction.blanket_impls.is_empty() {
             let held = self.store_blanket_impls(extraction);
             self.blanket_impls.insert(slot, held);
+        }
+        if !extraction.library_uses.is_empty() {
+            let held = (extraction.library_uses.iter())
+                .map(|used| {
+                    (
+                        self.strings.intern(&used.spelling),
+                        used.line,
+                        used.last_line,
+                    )
+                })
+                .collect();
+            self.library_uses.insert(slot, held);
         }
         self.index(slot);
         for target in &extraction.test_includes {
@@ -821,6 +844,12 @@ impl Graph {
     /// Whether another file reaches the top-level definitions of the file at `slot` only through what it exports.
     pub(crate) fn exports_only(&self, slot: u32) -> bool {
         self.exports_only.contains(&slot)
+    }
+
+    /// The spellings a bare name takes through the language's library namespace in the file at `slot`, each with the
+    /// line of its declaration and the last line it holds to, in the order the file writes them.
+    pub(crate) fn library_uses(&self, slot: u32) -> &[HeldLibraryUse] {
+        self.library_uses.get(&slot).map_or(&[], |held| held)
     }
 
     pub(crate) fn build_constraint(&self, slot: u32) -> Option<&str> {
@@ -1349,6 +1378,7 @@ impl Graph {
         self.build_constraints.remove(&slot);
         self.exports_only.remove(&slot);
         self.blanket_impls.remove(&slot);
+        self.library_uses.remove(&slot);
         for key in parent_keys {
             unlist(&mut self.parented, key, |&held| held != slot);
         }
