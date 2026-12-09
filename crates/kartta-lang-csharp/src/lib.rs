@@ -150,6 +150,13 @@ const CONVENTIONS: Conventions = {
     // constraint: overload resolution keeps the applicable candidates and picks the best by the conversions of the
     // arguments' types, C# standard `expressions.md` 12.6.4
     conventions.twins = Twins::Overloads;
+    // constraint: a property referenced in an expression invokes its get accessor, and as an assignment's target its
+    // set or init accessor, C# standard `classes.md`:3787, :3818 and :3872, which Roslyn lowers to a call of the
+    // accessor (`MakePropertyGetAccess`, `LocalRewriter_PropertyAccess.cs`:68, `MakePropertyAssignment`,
+    // `LocalRewriter_AssignmentOperator.cs`:297); an accessor whose body is a `;`, an auto or an abstract one, runs
+    // no code of the repository, `classes.md`:3773 and Roslyn's `GetAccessorDeclarations`,
+    // `SourcePropertySymbol.cs`:228
+    conventions.accessor_words = Some(("get", &["set", "init"]));
     // constraint: the declarations of a partial type make one type, whose base types and members are those of every
     // part, C# standard `classes.md`:240, 396 and 991
     conventions.type_parts = TypeParts::OneType;
