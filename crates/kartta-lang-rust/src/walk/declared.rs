@@ -333,12 +333,23 @@ impl Emitter<'_> {
     }
 
     // constraint: a field of `self` names the type its declaration does, as a parameter's does, where the struct the
-    // impl around the call names by a bare name is declared beside the impl, in its module or block
+    // impl around the call names by a bare name is declared beside the impl, in its module or block; with no struct
+    // beside it, the receiver spells the field of the impl's type, `T::.f|.f`, for the graph to read from the
+    // struct's file, as rustc's `check_expr_field` finds the field wherever the struct lives
+    // (rustc_hir_typeck/src/expr.rs:2783); a trait's method names none
     pub(super) fn field_receiver(
         &self,
         field: Node<'_>,
     ) -> Option<(String, bool, Option<DeclaredReceiver>)> {
-        let (written, _) = field_type(field, self.source)?;
+        let source = self.source;
+        let Some(structure) = struct_beside(enclosing_impl(field)?, source) else {
+            let owner = self.enclosing_type_name()?;
+            let spelled = &source[field.byte_range()];
+            let name = String::from_utf8_lossy(spelled);
+            let path = format!("{owner}::.{name}|{}", value_receiver(spelled));
+            return Some((path, true, None));
+        };
+        let written = declared_field(structure, field, source)?;
         self.receiver_of(written.byte_range(), false, Some(field))
     }
 
@@ -646,6 +657,10 @@ fn field_type<'t>(field: Node<'t>, source: &[u8]) -> Option<(Node<'t>, Node<'t>)
 }
 
 fn own_struct<'t>(node: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    struct_beside(enclosing_impl(node)?, source)
+}
+
+fn enclosing_impl(node: Node<'_>) -> Option<Node<'_>> {
     let mut around = node.parent()?;
     while around.kind() != "impl_item" {
         if around.kind() == "trait_item" {
@@ -653,6 +668,10 @@ fn own_struct<'t>(node: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
         }
         around = around.parent()?;
     }
+    Some(around)
+}
+
+fn struct_beside<'t>(around: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
     let owner = type_base(around.child_by_field_name("type")?);
     if owner.kind() != "type_identifier" {
         return None;
