@@ -3264,10 +3264,10 @@ impl<'g> Cascade<'g> {
     // constraint: a member of a value binds through the type its path spells, or of the owner it names where receivers
     // name owners, and a path neither reaches binds nothing but in four cases: an empty path, a Go path the graph
     // cannot follow to a type, a C++ path to a type the graph holds that declares no such member, nor does a base,
-    // and a C++ path of fields whose last class the graph cannot reach or gives the use no member; those bind the one
-    // field of the name their own file declares outside other bodies, or where the language says so, its includes' then
-    // theirs, or nothing where the language leaves them unbound; the package, an import and the family bind a namesake
-    // too often, where a test table or an anonymous struct holds the value
+    // and a C++ or HLSL path of fields whose last class the graph cannot reach or gives the use no member; those bind
+    // the one field of the name their own file declares outside other bodies, or where the language says so, its
+    // includes' then theirs, or nothing where the language leaves them unbound; the package, an import and the family
+    // bind a namesake too often, where a test table or an anonymous struct holds the value
     fn member_use(&self, site: SymbolAt, name: Str, path: Option<Str>) -> Result<Bound, UseMiss> {
         if let Some(path) = path
             && self.reads_type_paths()

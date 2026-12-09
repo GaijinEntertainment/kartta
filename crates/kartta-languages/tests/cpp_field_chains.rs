@@ -141,14 +141,63 @@ struct Grid
 int viaIndexedField(Grid g, int i) { return g.cells[i].mLayer; }
 ";
 
+const HLSL: &str = "struct RayState
+{
+\tfloat3 origin;
+};
+
+struct Other
+{
+\tfloat3 origin;
+};
+
+struct Runtime
+{
+\tuint tlas;
+};
+
+struct Only
+{
+\tint count;
+};
+
+struct Area
+{
+\tfloat x;
+};
+
+struct Meta
+{
+\tuint2 layerData;
+};
+
+Runtime g_runtime;
+
+struct Traversal
+{
+\tRayState state;
+\tfloat3 viaField() { return state.origin; }
+\tuint viaGlobal() { return g_runtime.tlas; }
+};
+
+float3 viaLocal(Traversal t) { return t.state.origin; }
+int viaUnseen(Unseen u) { return u.inner.count; }
+int viaStructWithoutIt(Traversal t) { return t.state.count; }
+float viaVector(Meta meta) { return meta.layerData.x; }
+";
+
 fn build() -> (TempDir, Engine) {
     build_of(CHAINS)
 }
 
 fn build_of(source: &str) -> (TempDir, Engine) {
+    build_as(("a.cpp", "cpp"), source)
+}
+
+fn build_as((file, language): (&str, &str), source: &str) -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
-    fs::write(tree.path().join("a.cpp"), source).expect("the file is written");
-    let languages = kartta_languages::select(&["cpp"]).expect("every name is known");
+    fs::write(tree.path().join(file), source).expect("the file is written");
+    let languages = kartta_languages::select(&[language]).expect("every name is known");
     let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
         .expect("the tree builds");
     assert!(outcome.errors.is_empty());
@@ -170,9 +219,11 @@ fn callers(engine: &Engine, name: &str) -> Vec<String> {
 }
 
 fn users(engine: &Engine, name: &str) -> Vec<String> {
-    let (_, graph) = engine
-        .graph_of("a.cpp")
-        .expect("a language claims the file");
+    users_in(engine, "a.cpp", name)
+}
+
+fn users_in(engine: &Engine, file: &str, name: &str) -> Vec<String> {
+    let (_, graph) = engine.graph_of(file).expect("a language claims the file");
     let references = graph
         .references(name, SiteQuery::new(usize::MAX))
         .expect("the name selects a symbol");
@@ -243,6 +294,31 @@ fn a_use_on_an_element_of_a_field_binds_through_the_field_s_class() {
 
     assert_eq!(users(&engine, "Cell::mLayer"), ["viaIndexedField"]);
     assert_eq!(users(&engine, "Other::mLayer"), Vec::<String>::new());
+}
+
+#[test]
+fn an_hlsl_use_on_a_chain_of_fields_binds_through_the_last_field_s_struct_else_nothing() {
+    let (_tree, engine) = build_as(("a.hlsl", "hlsl"), HLSL);
+
+    assert_eq!(
+        users_in(&engine, "a.hlsl", "RayState::origin"),
+        ["viaLocal"]
+    );
+    assert_eq!(
+        users_in(&engine, "a.hlsl", "Other::origin"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        users_in(&engine, "a.hlsl", "Only::count"),
+        Vec::<String>::new(),
+        "a chain the graph cannot follow, or whose last struct holds no such field, binds nothing, as a call through \
+         it does"
+    );
+    assert_eq!(
+        users_in(&engine, "a.hlsl", "Area::x"),
+        Vec::<String>::new(),
+        "a vector reaches no struct, so another struct's field of the name is not the one read"
+    );
 }
 
 #[test]
