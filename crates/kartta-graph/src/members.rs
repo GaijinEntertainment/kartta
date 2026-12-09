@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::HashSet;
-use kartta_lang::{IncludeReach, NamespaceTypes, SymbolKind};
+use kartta_lang::{IncludeReach, NamespaceTypes, Receivers, SymbolKind};
 
 use crate::candidates::{Candidates, INDEXED_FROM};
 use crate::confidence;
@@ -114,6 +114,11 @@ impl<'g> Cascade<'g> {
         {
             return self.member_of_element(site, element, name);
         }
+        if self.conventions.receivers == Receivers::FieldChains
+            && let Some(chain) = fields_spelled(spelled)
+        {
+            return self.member_of_fields(site, chain, name);
+        }
         let owned = match self.graph.class_named(spelled) {
             Some(class) => match strings.get(class) {
                 Some(class) => (class, true),
@@ -194,19 +199,32 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a chain of fields reaches the class its last field is declared as, where every field of it is found;
-    // a chain the graph cannot follow, or whose class gives the use no member, is left to the tiers that read no type,
-    // as a use on an operand of no declared class is, since a class whose name a macro spells holds no member the graph
-    // sees
+    // in C++ a chain the graph cannot follow, or whose class gives the use no member, is left to the tiers that read no
+    // type, as a use on an operand of no declared class is, since a class whose name a macro spells holds no member the
+    // graph sees; HLSL's vector and matrix types, `uint2`, are no struct the graph holds, so there such a chain binds
+    // nothing, as a call through it does, since the one field of its name in the file, another struct's `x`, is not the
+    // one read, but for one link of a bare name, which may be a global the caller's struct does not declare
     fn member_of_fields(
         &self,
         site: SymbolAt,
         chain: (&'g str, &'g str),
         name: Str,
     ) -> Option<Result<Bound, UseMiss>> {
-        let (owner, spelled) = self.class_of_fields(&Call::bare(site, name), chain)?;
-        let named = self.data_named(name);
-        self.member_of_owner(site, (owner, Some(&spelled), false), (name, &named, None))
-            .filter(Result::is_ok)
+        let found = self
+            .class_of_fields(&Call::bare(site, name), chain)
+            .and_then(|(owner, spelled)| {
+                let named = self.data_named(name);
+                self.member_of_owner(site, (owner, Some(&spelled), false), (name, &named, None))
+            });
+        match found {
+            Some(Ok(bound)) => Some(Ok(bound)),
+            _ if self.conventions.include_reach == IncludeReach::Transitive
+                || is_a_bare_name(chain) =>
+            {
+                None
+            }
+            _ => Some(Err(UseMiss::Elsewhere)),
+        }
     }
 
     // constraint: C++ and HLSL read `E1[E2]` on a pointer or an array as the element it holds, whose member is
@@ -770,4 +788,14 @@ impl<'g> Cascade<'g> {
             .resolve(self.graph.sym(at).qualified_name);
         self.ends_chain(qualified, written)
     }
+}
+
+/// Whether a chain is a bare name a member's body reads and does not declare, `.lock` or `->lock`, which may name a
+/// field of the caller's class or a namespace's value.
+fn is_a_bare_name((root, links): (&str, &str)) -> bool {
+    let link = links
+        .strip_prefix("->")
+        .or_else(|| links.strip_prefix('.'))
+        .unwrap_or(links);
+    root.is_empty() && !link.contains(['.', '-', '['])
 }
