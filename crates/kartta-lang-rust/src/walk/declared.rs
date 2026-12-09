@@ -8,7 +8,7 @@ use tree_sitter::Node;
 use super::blocks::block_use;
 use super::calls::{own_field, value_receiver};
 use super::syntax::type_base;
-use super::{Emitter, GLOB_FORM};
+use super::{Emitter, GLOB_FORM, SymbolId};
 
 // constraint: a method call on a parameter whose type its function declares names that type; `written` is the type's
 // path in the source, `value` the parameter's name, which the receiver falls back to where the file cannot tell the
@@ -264,9 +264,35 @@ impl Emitter<'_> {
         if is_async {
             return None;
         }
-        let named = named_type(returned, function, source)?;
+        self.value_type(returned, function)
+    }
+
+    // constraint: what a field gives the graph to read a struct pattern of another file through: the type it is
+    // declared as, read and kept as a return type is, since it types the local the pattern binds; `Self` and a type
+    // parameter of the struct name none
+    pub(super) fn field_value(&mut self, structure: Node<'_>, field: Node<'_>, id: SymbolId) {
+        let Some((owner, declared)) = field
+            .child_by_field_name("type")
+            .and_then(|declared| self.value_type(declared, structure))
+        else {
+            return;
+        };
+        self.raw.symbols[id.0 as usize].value_types.push(owner);
+        if let Some(declared) = declared {
+            self.declared_receivers
+                .push((Kept::Returned(id.0 as usize), declared));
+        }
+    }
+
+    fn value_type(
+        &self,
+        declared: Node<'_>,
+        around: Node<'_>,
+    ) -> Option<(String, Option<DeclaredReceiver>)> {
+        let source = self.source;
+        let named = named_type(declared, around, source)?;
         let (named, mark) = if is_a_wrapper(named, source) {
-            (held_type(named, function, source)?, "?")
+            (held_type(named, around, source)?, "?")
         } else {
             (named, "")
         };
