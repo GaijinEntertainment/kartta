@@ -93,6 +93,37 @@ fn a_use_on_an_element_of_a_local_names_the_class_the_element_holds_before_a_bra
 }
 
 #[test]
+fn a_use_on_an_element_of_a_field_of_the_caller_s_class_spells_the_field_it_indexes() {
+    let raw = extract(
+        "struct Cache {
+    Lock locks[4];
+    void read(int i, Lock *local) {
+        read(locks[i].limit, locks[i]->limit, this->locks[i].limit, local[i].limit);
+    }
+};
+void outside(int i) { read(locks[i].limit); }
+",
+    );
+
+    let limits: Vec<Receiver> = named(&raw, "limit")
+        .into_iter()
+        .map(|(receiver, _, _)| receiver)
+        .collect();
+    assert_eq!(
+        limits,
+        [
+            path(".locks[]"),
+            path("->locks[]"),
+            path(".locks[]"),
+            path("Lock[]"),
+            path(""),
+        ],
+        "in a member, an element of a name the body does not declare spells that name as a field of the caller's \
+         class, as `this->` spells it, and outside a member such a name is no field"
+    );
+}
+
+#[test]
 fn a_qualified_name_read_without_a_call_uses_its_terminal_on_its_scope_as_written() {
     let raw = extract(
         "void use() {

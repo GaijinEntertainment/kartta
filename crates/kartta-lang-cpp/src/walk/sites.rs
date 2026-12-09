@@ -420,7 +420,8 @@ impl<'s, 't> Replayer<'s, 't> {
 
     // constraint: the operand of `.` or `->` names a type only where the walk saw it declared as a value of one, or
     // a pointer to one for `->`, or reads fields of such an operand, or indexes a local or a parameter whose element
-    // holds one; any other operand records the empty path
+    // holds one, or indexes a name a member's body does not declare, which C++ reads as `(*this).name`
+    // ([expr.prim.id.general], cpp-draft source/expressions.tex:1461); any other operand records the empty path
     fn record_member(&mut self, node: Node<'t>) {
         let (Some(operand), Some(field)) = (
             node.child_by_field_name("argument"),
@@ -445,9 +446,15 @@ impl<'s, 't> Replayer<'s, 't> {
         }
         let chained = match operand.kind() {
             "field_expression" => true,
-            "subscript_expression" => operand
-                .child_by_field_name("argument")
-                .is_some_and(|indexed| indexed.kind() == "field_expression"),
+            "subscript_expression" => {
+                operand
+                    .child_by_field_name("argument")
+                    .is_some_and(|indexed| match indexed.kind() {
+                        "field_expression" => true,
+                        "identifier" => self.is_undeclared_in_a_member(indexed),
+                        _ => false,
+                    })
+            }
             _ => false,
         };
         let receiver = match operand.kind() {
