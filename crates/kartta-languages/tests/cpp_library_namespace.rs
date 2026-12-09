@@ -261,6 +261,71 @@ unsigned long seeded() { std::hash<Tone> hasher; return hasher.seed(); }
 int measured() { other::string text; return text.size(); }
 ";
 
+const DIRECTIVE_USER: &str = "#include <vector>
+#include \"../vendor/values/values.h\"
+
+int before() { vector<int> values; return *values.begin(); }
+
+using namespace std;
+
+int walk_directive() { vector<int> values; return *values.begin(); }
+int scoped() { ext::queue items; return items.front(); }
+";
+
+const DECLARATION_USER: &str = "#include <vector>
+#include \"../vendor/values/values.h\"
+
+using std::string;
+using std::vector;
+
+int walk_declaration() { vector<int> values; return *values.begin(); }
+int sized_declared(const string &text) { return text.size(); }
+";
+
+const BLOCK_USER: &str = "#include <vector>
+#include \"../vendor/values/values.h\"
+
+int inside()
+{
+  using namespace std;
+  vector<int> values;
+  return *values.begin();
+}
+
+int outside() { vector<int> values; return *values.begin(); }
+";
+
+const GROUP_USER: &str = "#include <span>
+
+#ifdef HAVE_STD_SPAN
+using std::span;
+#else
+class span
+{
+public:
+  int size() const { return 0; }
+};
+#endif
+
+int spanned(const span &items) { return items.size(); }
+";
+
+const REACHED_USER: &str = "#include <deque>
+#include \"../vendor/values/values.h\"
+
+using namespace std;
+
+int queued(const deque<int> &items) { return items.front(); }
+";
+
+const NESTED_USER: &str = "#include <vector>
+#include \"../vendor/values/values.h\"
+
+using namespace std::chrono;
+
+int timed() { vector<int> values; return *values.begin(); }
+";
+
 fn build() -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
     let files = [
@@ -275,6 +340,12 @@ fn build() -> (TempDir, Engine) {
         ("app/declared.cpp", DECLARED_USER),
         ("vendor/values/values.h", VALUES_HEADER),
         ("app/std_values.cpp", VALUES_USER),
+        ("app/directive.cpp", DIRECTIVE_USER),
+        ("app/declaration.cpp", DECLARATION_USER),
+        ("app/block.cpp", BLOCK_USER),
+        ("app/group.cpp", GROUP_USER),
+        ("app/reached.cpp", REACHED_USER),
+        ("app/nested.cpp", NESTED_USER),
     ];
     for (path, source) in files {
         let path = tree.path().join(path);
@@ -469,5 +540,77 @@ fn a_member_call_on_a_value_of_a_std_class_binds_only_a_std_class_s_member() {
             0
         ),
         "a class written outside `std` binds its own member"
+    );
+}
+
+#[test]
+fn a_member_call_on_a_std_class_named_through_a_using_binds_only_a_std_class_s_member() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine
+        .graph_of("app/directive.cpp")
+        .expect("C++ claims the file");
+    let bound = |caller| {
+        let callees = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is defined");
+        let reached: Vec<_> = (callees.reached.iter())
+            .map(|reached| reached.symbol.qualified_name)
+            .collect();
+        (reached, callees.unresolved)
+    };
+
+    assert_eq!(
+        ["walk_directive", "walk_declaration", "sized_declared"].map(bound),
+        [(vec![], 2), (vec![], 2), (vec![], 1)],
+        "a class a using-directive or a using-declaration brings in from `std` is no namesake of another namespace"
+    );
+}
+
+#[test]
+fn a_using_of_std_reads_a_class_only_where_its_scope_holds_and_the_file_reaches_no_namesake() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine
+        .graph_of("app/block.cpp")
+        .expect("C++ claims the file");
+    let bound = |caller| {
+        let callees = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is defined");
+        let reached: Vec<_> = (callees.reached.iter())
+            .map(|reached| reached.symbol.qualified_name)
+            .collect();
+        (reached, callees.unresolved)
+    };
+
+    assert_eq!(
+        bound("inside"),
+        (vec![], 2),
+        "a directive holds to the end of its block"
+    );
+    assert!(
+        bound("outside").0.contains(&"Span::begin"),
+        "a directive of another block reaches no call"
+    );
+    assert!(
+        bound("before").0.contains(&"Span::begin"),
+        "a directive holds from its line on"
+    );
+    assert!(
+        bound("scoped").0.contains(&"Ring::front"),
+        "a class written with a scope reads as written"
+    );
+    assert_eq!(
+        bound("spanned"),
+        (vec!["span::size"], 0),
+        "a using-declaration holds only through its conditional group, not through the `#else` after it"
+    );
+    assert_eq!(
+        bound("queued"),
+        (vec!["Ring::front"], 0),
+        "under a directive, a class of the name the file reaches keeps the call"
+    );
+    assert!(
+        bound("timed").0.contains(&"Span::begin"),
+        "a directive of a namespace inside `std` brings no class of `std` itself"
     );
 }

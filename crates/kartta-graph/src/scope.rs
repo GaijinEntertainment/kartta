@@ -15,7 +15,7 @@ use crate::resolution::Miss;
 use crate::resolve::{Bound, Call, Cascade, derived, derives};
 use crate::stored::{Parent, SymbolAt, VALUE_TYPE_SEPARATOR};
 use crate::strings::Str;
-use crate::twins::{Twin, kept, unargued};
+use crate::twins::{Twin, kept, names_one_scope, unargued};
 
 /// The distance [`Cascade::distance_from`] gives a definition in a file that the file it measures from neither is,
 /// includes nor shares a directory with.
@@ -1540,6 +1540,10 @@ impl Cascade<'_> {
         (class, written): (Str, &str),
     ) -> OwnerMember {
         let reached = self.aliased_spelling(call, written);
+        let used = (reached.is_none())
+            .then(|| self.through_a_library_use(call, written, class))
+            .flatten();
+        let written = used.as_deref().unwrap_or(written);
         let library = self
             .in_the_library(reached.as_deref().unwrap_or(written))
             .is_some();
@@ -1568,6 +1572,45 @@ impl Cascade<'_> {
                 found => found,
             },
         }
+    }
+
+    // constraint: a using-declaration's name stands for the declaration it names wherever lookup finds it (C++ draft
+    // `source/declarations.tex:8941`, [namespace.udecl]), and a using-directive's namespace's names are found as if
+    // the global namespace declared them (`:8700`, [namespace.udir]; clang `lib/Sema/SemaLookup.cpp:107`,
+    // `UnqualUsingDirectiveSet::visitScopeChain`), so a class of the name that lookup finds in a nearer scope hides
+    // them; the graph does not follow that lookup, so a directive reads a name as the library's only where the file
+    // reaches no type of the name
+    /// The spelling through the language's library namespace that `written`, a receiver's class by a bare name, takes
+    /// where the caller's file makes the namespace's names usable before the call: the name a using-declaration of
+    /// that name brings in, else, where a using-directive nominates the namespace and the file reaches no type of the
+    /// name `class`, the name through the namespace the directive nominates.
+    fn through_a_library_use(&self, call: &Call, written: &str, class: Str) -> Option<String> {
+        let uses = self.graph.library_uses(call.file);
+        let separator = self.conventions.scope_separator?;
+        if uses.is_empty() || !names_one_scope(written) {
+            return None;
+        }
+        let head = unargued(written);
+        let mut nominated = None;
+        for &(spelling, line, last_line) in uses {
+            if line >= call.line {
+                break;
+            }
+            if call.line > last_line {
+                continue;
+            }
+            let spelling = self.graph.strings.resolve(spelling);
+            match spelling.strip_suffix(separator) {
+                Some(_) => nominated = nominated.or(Some(spelling)),
+                None if last_segment(spelling) == head => {
+                    return Some(format!("{spelling}{}", &written[head.len()..]));
+                }
+                None => {}
+            }
+        }
+        let nominated = nominated?;
+        let types = kept(self.named(class), |&at| self.graph.sym(at).kind.is_type());
+        (self.reached_tier(call.file, &types).is_empty()).then(|| format!("{nominated}{written}"))
     }
 
     // constraint: C++ looks a member the class does not declare up in its bases, as it does for a bare call in a

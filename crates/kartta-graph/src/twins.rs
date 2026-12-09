@@ -577,6 +577,11 @@ fn segments(written: &str) -> Vec<(usize, usize)> {
     spans
 }
 
+/// Whether a spelling names no scope outside its template arguments: `vector<std::string>`, not `std::vector`.
+pub(crate) fn names_one_scope(written: &str) -> bool {
+    segments(written).len() == 1
+}
+
 /// The template arguments one scope of a spelling takes, `bool` of `Box<bool>`.
 fn segment_arguments(segment: &str) -> Option<&str> {
     let open = segment.find('<')?;
