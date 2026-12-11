@@ -20,6 +20,22 @@ cache = "~/.cache/kartta-harness"
 # feedback file (harness/<branch>.md), which harness/feedback.md describes.
 work = "~/kartta-work"
 
+# Each arm harness eval runs: one agent configuration. An arm with only a name is the baseline, the agent with its
+# built-in tools. Keys, any other of which stops the command:
+#   name          how --arms, the report and the arm's checkout directory name the arm: letters, digits, _ and -
+#   mcp           the MCP servers the arm adds, one table per server with command, args and env; {root} is the checkout
+#   setup         a shell command run once in each checkout of the arm before any agent, as one that builds an index
+#   instructions  a text file appended to the system prompt, as the text a tool's installer writes for the agent
+#
+# [[arms]]
+# name = "base"
+#
+# [[arms]]
+# name = "kartta"
+# [arms.mcp.kartta]
+# command = "~/.cargo/bin/kartta-mcp"
+# args = ["{root}"]
+
 # Each tree the harness measures. Keys, any other of which stops a command so a misspelt key shows:
 #   name       how commands and the brief name the tree
 #   url, rev   where `harness setup trees` clones a public tree from, and the commit it checks out

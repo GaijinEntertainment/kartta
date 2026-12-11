@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""usage: harness eval selftest
+
+Runs harness eval over a throwaway repository with a stand-in for the claude command, and checks the checkouts it
+makes and the scores it prints. It reads no configured tree and no configured arm, and starts no agent.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HARNESS = Path(__file__).resolve().parent.parent / "harness"
+STAND_IN = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+args = sys.argv[1:]
+servers = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]
+if os.environ.get("STAND_IN_WRITES"):
+    open(os.environ["STAND_IN_WRITES"], "w").close()
+with open(os.environ["STAND_IN_LOG"], "a") as log:
+    log.write(json.dumps({"cwd": os.getcwd(), "files": sorted(os.listdir(".")), "args": args}) + "\\n")
+calls = [{"type": "tool_use", "name": "Grep"}] + [{"type": "tool_use", "name": f"mcp__{name}__find"} for name in servers]
+print(json.dumps({"type": "system", "subtype": "init", "claude_code_version": "0.0.0", "plugins": [{"name": "seated"}],
+                  "mcp_servers": [{"name": name} for name in [*servers, "machine-wide"]]}))
+print(json.dumps({"type": "assistant", "message": {"content": calls}}))
+left = None
+if os.environ.get("STAND_IN_LINGERS"):
+    left = subprocess.Popen(["sleep", "600"])
+    with open(os.environ["STAND_IN_LINGERS"], "w") as pid:
+        pid.write(str(left.pid))
+print(json.dumps({"type": "result", "duration_ms": 2000,
+                  "modelUsage": {"m": {"inputTokens": 10, "outputTokens": 5}},
+                  "structured_output": json.loads(os.environ["STAND_IN_ANSWER"])}), flush=True)
+if left:
+    left.wait()
+"""
+
+
+class Eval(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="eval-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name).resolve()
+        self.repo = self.root / "repo"
+        self.commit({"svc/api/handler.go": "old", "svc/store/store.go": "old", "svc/doc.go": "old"})
+        task = self.commit({"svc/api/handler.go": "new", "svc/store/store.go": "new", "svc/doc.go": "new",
+                            "svc/added.go": "new"})
+        stand_in = self.root / "bin" / "claude"
+        stand_in.parent.mkdir()
+        stand_in.write_text(STAND_IN)
+        stand_in.chmod(0o755)
+        (self.root / "config.toml").write_text(
+            '[[arms]]\nname = "base"\n[[arms]]\nname = "tool"\nsetup = "echo {root} >> setup.txt"\n'
+            '[arms.mcp.graph]\ncommand = "serve"\nargs = ["{root}"]\n')
+        (self.root / "suite.json").write_text(json.dumps({"repo": str(self.repo), "ignore": ["*_test.go"], "tasks": [{
+            "id": "t1", "commit": task, "statement": "change the service", "optional": ["svc/doc.go"],
+            "required": ["svc/api/handler.go", "svc/store/store.go"]}]}))
+
+    def commit(self, files):
+        for rel, text in files.items():
+            path = self.repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "change"], check=True)
+        return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    def eval(self, action, *args, answer=(), writes="", lingers=""):
+        env = dict(os.environ, STAND_IN_WRITES=writes, STAND_IN_LINGERS=lingers,
+                   HARNESS_CONFIG=str(self.root / "config.toml"),
+                   PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}", STAND_IN_LOG=str(self.root / "log"),
+                   STAND_IN_ANSWER=json.dumps({"files_to_modify": [{"path": path} for path in answer]}))
+        return subprocess.run([sys.executable, str(HARNESS), "eval", action, str(self.root / "suite.json"),
+                               str(self.root / "out"), *args], env=env, capture_output=True, text=True, timeout=120)
+
+    def asked(self):
+        return [json.loads(line) for line in (self.root / "log").read_text().splitlines()]
+
+    def rows(self, done):
+        table = done.stdout.split("\n\n")[0].splitlines()
+        return [dict(zip(table[0].split("\t"), line.split("\t"))) for line in table[1:]]
+
+    def test_each_arm_works_in_the_parent_commit_and_its_setup_ran_there(self):
+        done = self.eval("run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        by_arm = {Path(ask["cwd"]).name: ask for ask in self.asked()}
+        self.assertEqual(by_arm["base"]["files"], ["svc"])
+        self.assertEqual(by_arm["tool"]["files"], ["setup.txt", "svc"])
+        checkout = self.root / "out" / "trees" / "t1" / "tool"
+        self.assertEqual((checkout / "setup.txt").read_text().strip(), str(checkout))
+        self.assertEqual((checkout / "svc/api/handler.go").read_text(), "old")
+        self.assertFalse((checkout / "svc/added.go").exists())
+        servers = json.loads(by_arm["tool"]["args"][by_arm["tool"]["args"].index("--mcp-config") + 1])
+        self.assertEqual(servers, {"mcpServers": {"graph": {"command": "serve", "args": [str(checkout)]}}})
+
+    def test_a_second_run_keeps_the_checkouts_and_the_finished_transcripts(self):
+        self.eval("run", "--arms", "tool")
+        self.eval("run", "--arms", "tool", "--runs", "2")
+        self.assertEqual(len(self.asked()), 2)
+        self.assertEqual(len((self.root / "out/trees/t1/tool/setup.txt").read_text().splitlines()), 1)
+
+    def test_coverage_counts_the_required_files_an_answer_names(self):
+        done = self.eval("run", "--arms", "tool", answer=[
+            str(self.root / "out/trees/t1/tool/svc/api/handler.go"), "store/store.go", "svc/doc.go",
+            "svc/api/handler_test.go", "svc/unrelated.go"])
+        row, = self.rows(done)
+        self.assertEqual((row["coverage"], row["found"], row["extra"]), ("1.00", "2/2", "1"))
+        self.assertEqual((row["calls"], row["own_calls"], row["seconds"], row["tokens"]), ("2", "1", "2", "15"))
+
+    def test_a_required_file_counts_though_an_ignore_pattern_matches_it(self):
+        suite = json.loads((self.root / "suite.json").read_text())
+        (self.root / "suite.json").write_text(json.dumps(suite | {"ignore": ["svc/store/*"]}))
+        row, = self.rows(self.eval("run", "--arms", "base", answer=["svc/api/handler.go", "svc/store/store.go"]))
+        self.assertEqual(row["found"], "2/2")
+
+    def test_a_missed_required_file_lowers_coverage(self):
+        row, = self.rows(self.eval("run", "--arms", "base", answer=["svc/api/handler.go"]))
+        self.assertEqual((row["coverage"], row["found"], row["own_calls"]), ("0.50", "1/2", "0"))
+
+    def test_the_report_lists_what_a_run_loaded_beside_its_arm(self):
+        done = self.eval("run", "--arms", "tool")
+        self.assertIn('"other_servers": ["machine-wide"], "plugins": ["seated"]', done.stdout)
+
+    def test_run_lists_the_files_an_agent_wrote_in_its_checkout(self):
+        done = self.eval("run", writes="svc/left-behind.txt")
+        self.assertEqual(done.stdout.split("files written in a checkout since its setup:\n")[1],
+                         "t1\tbase\t1\tsvc/left-behind.txt\nt1\ttool\t1\tsvc/left-behind.txt\n")
+
+    def test_a_run_ends_with_its_answer_and_stops_what_the_agent_left_running(self):
+        done = self.eval("run", "--arms", "base", lingers=str(self.root / "left"), answer=["svc/api/handler.go"])
+        self.assertEqual(self.rows(done)[0]["found"], "1/2")
+        left = int((self.root / "left").read_text())
+        for _ in range(50):
+            try:
+                os.kill(left, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        self.fail(f"process {left} outlived its run")
+
+    def test_no_memory_writes_is_said_to_the_agent_only_when_asked_for(self):
+        self.eval("run", "--arms", "base")
+        self.eval("run", "--arms", "base", "--runs", "2", "--no-memory-writes")
+        plain, told = (ask["args"][1] for ask in self.asked())
+        self.assertNotIn("memory", plain)
+        self.assertEqual(told, plain.replace("change the service", "Write nothing to a memory, a note store or a "
+                         "knowledge base while you work: a later run of this task would read it.\n\n"
+                         "change the service"))
+
+    def test_score_reads_the_transcripts_a_run_left(self):
+        ran = self.eval("run", "--runs", "2", answer=["svc/api/handler.go"])
+        self.assertEqual(len(self.rows(ran)), 4)
+        self.assertEqual(self.eval("score").stdout + "\nfiles written in a checkout since its setup:\n", ran.stdout)
+        self.assertEqual(len(self.asked()), 4)
+
+    def test_an_arm_named_twice_stops_the_run(self):
+        with (self.root / "config.toml").open("a") as config:
+            config.write('[[arms]]\nname = "base"\n')
+        done = self.eval("run")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("names an arm twice: base, tool, base", done.stderr)
+
+    def test_an_arm_whose_name_cannot_name_a_directory_stops_the_run(self):
+        with (self.root / "config.toml").open("a") as config:
+            config.write('[[arms]]\nname = "base.ready"\n')
+        done = self.eval("run")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("an arm's name is letters, digits, _ and - only, since it names a directory; found 'base.ready'",
+                      done.stderr)
+
+    def test_an_arm_the_configuration_does_not_name_stops_the_run(self):
+        done = self.eval("run", "--arms", "absent")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("names no arm absent: the arms are base, tool", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0]])
