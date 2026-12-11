@@ -375,6 +375,7 @@ lost, and what would reopen it.
 ## harness
 
 - [4.85 Keep the evaluation harness in the repository, configured by one ignored file](/design-docs/adr/4.85-evaluation-harness.md)
+- [4.88 Evaluate a tool by the change an agent prepares, not by the answer it reads back](/design-docs/adr/4.88-agent-evaluation.md)
 
 ## notices
 
