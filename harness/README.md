@@ -117,6 +117,22 @@ calls, raw requests, sleeps and file edits (the sessions and fixtures live in `a
 `tools/list`, answer sizes, caps, cancellation and the handshake. `agent` asks an agent questions through `claude -p`
 with the server as its only tool, and grades the tool it picked, its arguments and its answer.
 
+### Agent evaluation: `harness eval` (`notes/agent-eval.md`)
+
+What an agent reaches when it prepares a real change, with an MCP server and without one. A suite holds tasks, each a
+commit of a repository's history; `run` gives the agent a checkout of the commit's parent and the intent of the change
+in each configured arm, and scores the files it says it would modify against the files the task requires. `mine`
+drafts a suite from a history, `score` reads the transcripts again, and `selftest` runs the flow with a stand-in agent.
+An arm is an `[[arms]]` entry of the configuration, so the flow compares any MCP servers on any repository.
+
+It differs from `audit agent`, which gives the agent the kartta server as its only tool and grades the tool it picked.
+`eval` leaves the agent its built-in tools in every arm, so it shows whether what an arm adds changes the outcome.
+
+```sh
+harness/harness eval mine <repo> --since 2026-06-01 > suite.json
+harness/harness eval run suite.json <out-dir> --arms base,kartta --runs 3
+```
+
 ### Private trees, the leak check and landing: `harness leak`, `harness land` (`notes/leaks-landing.md`)
 
 A tree the configuration marks `private` is measured like any other, and outside the machine is named only by its
