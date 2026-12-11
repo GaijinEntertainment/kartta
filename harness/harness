@@ -162,6 +162,7 @@ GROUPS = {
     "eval": ("what an agent configuration reaches on changes taken from a repository's history", {
         "run": ("agenteval.py", ["run"], (), "run each task in each arm through claude -p, then score"),
         "score": ("agenteval.py", ["score"], (), "score the transcripts an earlier run left"),
+        "mine": ("evalmine.py", [], (), "draft a suite from the commits of a repository's history"),
         "selftest": ("agentevalselftest.py", [], (), "run eval over a throwaway repository with a stand-in agent"),
     }),
     "leak": ("find text that names a private tree", {

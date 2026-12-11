@@ -59,7 +59,7 @@ class Eval(unittest.TestCase):
             "id": "t1", "commit": task, "statement": "change the service", "optional": ["svc/doc.go"],
             "required": ["svc/api/handler.go", "svc/store/store.go"]}]}))
 
-    def commit(self, files):
+    def commit(self, files, message="change"):
         for rel, text in files.items():
             path = self.repo / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +67,7 @@ class Eval(unittest.TestCase):
         git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         subprocess.run([*git, "add", "-A"], check=True)
-        subprocess.run([*git, "commit", "-q", "-m", "change"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", message], check=True)
         return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
     def eval(self, action, *args, answer=(), writes="", lingers=""):
@@ -157,6 +157,19 @@ class Eval(unittest.TestCase):
         self.assertEqual(len(self.rows(ran)), 4)
         self.assertEqual(self.eval("score").stdout + "\nfiles written in a checkout since its setup:\n", ran.stdout)
         self.assertEqual(len(self.asked()), 4)
+
+    def test_mine_drafts_a_task_from_a_commit_that_changes_existing_files_in_several_places(self):
+        wide = self.commit({"svc/api/handler.go": "3", "svc/store/store.go": "3", "svc/api/handler_test.go": "3",
+                            "svc/doc.go": "3", "svc/new/added.go": "3"},
+                           "widen the service\n\nNote: paging\nCallers could not page.\nTask: T-1\n\nThe second paragraph.")
+        self.commit({"svc/api/handler.go": "4", "svc/store/store.go": "4", "svc/doc.go": "4", "svc/added.go": "4"},
+                    "touch more files than asked for")
+        done = subprocess.run([sys.executable, str(HARNESS), "eval", "mine", str(self.repo), "--files", "3-3",
+                               "--dirs", "3", "--ignore", "*_test.go", "--max", "1"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), {"repo": str(self.repo), "ignore": ["*_test.go"], "tasks": [{
+            "id": wide[:9], "commit": wide, "statement": "widen the service\n\nNote: paging\nCallers could not page.",
+            "required": ["svc/api/handler.go", "svc/doc.go", "svc/store/store.go"], "optional": []}]})
 
     def test_an_arm_named_twice_stops_the_run(self):
         with (self.root / "config.toml").open("a") as config:
