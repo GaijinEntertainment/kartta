@@ -78,6 +78,90 @@ fn extract(source: &[u8]) -> RawExtraction {
     Rust::new().extract(source)
 }
 
+#[test]
+fn a_call_inside_a_closure_is_marked_and_one_in_a_function_body_is_not() {
+    let raw = extract(
+        br#"fn parse(s: &str) -> usize { s.len() }
+
+fn direct() -> usize {
+    parse("a")
+}
+
+fn deferred() -> impl Fn() -> usize {
+    let once = std::sync::LazyLock::new(|| parse("b"));
+    move || parse("c")
+}
+
+fn nested() {
+    fn inner() {
+        parse("d");
+    }
+    let run = |x: &str| {
+        let again = || parse(x);
+        again()
+    };
+    let later = || inner();
+    inner();
+}
+
+fn in_macros(items: &[&str]) {
+    assert!(items.iter().all(|item| parse(item) > 0), "{}", parse("e"));
+    let log = || println!("{}", parse("f"));
+    assert!(items.iter().all(|item| parse::<usize, u8>(item) > 0 && parse(item) > 1));
+}
+"#,
+    );
+    let name = |id: SymbolId| raw.symbols[id.0 as usize].name.as_str();
+
+    let marked: Vec<(&str, &str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| matches!(call.callee.as_str(), "parse" | "new"))
+        .map(|call| {
+            (
+                name(call.site_of),
+                call.callee.as_str(),
+                call.line,
+                call.in_closure,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", "parse", 4, false),
+            ("deferred", "new", 8, false),
+            ("deferred", "parse", 8, true),
+            ("deferred", "parse", 9, true),
+            ("inner", "parse", 14, false),
+            ("nested", "parse", 17, true),
+            ("in_macros", "parse", 25, true),
+            ("in_macros", "parse", 25, false),
+            ("in_macros", "parse", 26, true),
+            ("in_macros", "parse", 27, true),
+            ("in_macros", "parse", 27, true),
+        ]
+    );
+    let macros: Vec<(u32, bool)> = (raw.calls.iter())
+        .filter(|call| call.callee == "println")
+        .map(|call| (call.line, call.in_closure))
+        .collect();
+    assert_eq!(macros, [(26, true)]);
+    let local: Vec<(&str, u32, bool)> = (raw.local_calls.iter())
+        .map(|call| (name(call.site_of), call.line, call.in_closure))
+        .collect();
+    assert_eq!(local, [("nested", 20, true), ("nested", 21, false)]);
+}
+
+#[test]
+fn a_closure_left_open_at_the_end_of_macro_arguments_spans_to_their_end() {
+    let raw = extract(b"fn unclosed() {\n    trace!(parse(), |a);\n}\n");
+
+    let calls: Vec<(&str, bool)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.in_closure))
+        .collect();
+    assert_eq!(calls, [("trace", false), ("parse", false)]);
+}
+
 fn named<'r>(raw: &'r RawExtraction, name: &str) -> &'r Symbol {
     raw.symbols
         .iter()

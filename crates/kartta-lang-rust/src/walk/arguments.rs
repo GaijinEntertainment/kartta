@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use kartta_lang::SymbolId;
 use kartta_lang::tree::{child_nodes, named_child_nodes, text};
 use tree_sitter::Node;
@@ -13,6 +15,7 @@ use super::calls::{Called, MacroName, Target, value_receiver};
 struct Reading<'a, 't> {
     bound: Vec<&'a [u8]>,
     found: Vec<(Node<'t>, Found)>,
+    closures: Vec<Range<usize>>,
     template: bool,
     quiet: bool,
     nested_trees: usize,
@@ -139,6 +142,7 @@ impl<'a> Emitter<'a> {
         let mut reading = Reading {
             bound: Vec::new(),
             found: Vec::new(),
+            closures: Vec::new(),
             template: false,
             quiet: false,
             nested_trees: 0,
@@ -151,12 +155,29 @@ impl<'a> Emitter<'a> {
         if reading.template {
             return;
         }
+        // constraint: the walk finds names and opens closures in source order, and a closure's span holds or misses
+        // each later one whole, so the closures open at a name are the ones left after those ending before it close
+        let mut closures = reading.closures.into_iter().peekable();
+        let mut open = Vec::new();
         for (name, found) in reading.found {
+            let at = name.start_byte();
+            open.extend(std::iter::from_fn(|| {
+                closures.next_if(|closure| closure.start <= at)
+            }));
+            while open
+                .pop_if(|closure: &mut Range<usize>| closure.end <= at)
+                .is_some()
+            {}
+            let held = !open.is_empty();
+            let recorded = self.raw.calls.len();
             match found {
                 Found::Call(called) => self.record_call(name, site_of, *called),
                 Found::Macro(macro_name) => self.record_macro_call(name, site_of, macro_name),
                 Found::Read(None) => self.bare_read(name),
                 Found::Read(Some(path)) => self.path_read(path, name),
+            }
+            if held {
+                (self.raw.calls[recorded..].iter_mut()).for_each(|call| call.in_closure = true);
             }
         }
     }
@@ -188,6 +209,11 @@ impl<'a> Emitter<'a> {
             match token.kind() {
                 "|" if !in_pattern && opens_closure(&tokens[..at - 1], self.source) => {
                     at = self.bind_closure(&tokens, at, reading);
+                    reading.closures.push(closure_span(
+                        token,
+                        tokens.get(at..).unwrap_or_default(),
+                        tree,
+                    ));
                 }
                 "," if !guarded && !in_pattern => (in_pattern, pattern) = (true, at),
                 "if" if in_pattern => {
@@ -242,6 +268,11 @@ impl<'a> Emitter<'a> {
                 "as" if at > typed => typed = cast_end(&tokens, at),
                 "|" if opens_closure(&tokens[..at - 1], self.source) => {
                     at = self.bind_closure(&tokens, at, reading);
+                    reading.closures.push(closure_span(
+                        token,
+                        tokens.get(at..).unwrap_or_default(),
+                        tree,
+                    ));
                 }
                 "let" | "for" => at = self.bind_statement(&tokens, at, &mut pending),
                 "if" if is_guard(&tokens[at..]) => {
@@ -815,4 +846,20 @@ fn path_before<'t>(tokens: &[Node<'t>]) -> TokenPath<'t> {
     }
     path.segments.reverse();
     path
+}
+
+// constraint: the tokens do not tell where a closure written in the arguments ends, so its body is taken to run from
+// its opening `|` to the next `,` of its token tree outside a generic list or a cast's type, which ends an argument,
+// or else to the tree's end
+fn closure_span(opener: Node<'_>, after: &[Node<'_>], tree: Node<'_>) -> Range<usize> {
+    let mut at = 0;
+    while let Some(token) = after.get(at) {
+        at = match token.kind() {
+            "," => return opener.start_byte()..token.start_byte(),
+            "::" => generics_end(after, at + 1).unwrap_or(at + 1),
+            "as" => cast_end(after, at + 1),
+            _ => at + 1,
+        };
+    }
+    opener.start_byte()..tree.end_byte()
 }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use kartta_lang::tree::{line, named_child_nodes, signature, text};
+use kartta_lang::tree::{Closures, line, named_child_nodes, signature, text};
 use kartta_lang::{
     Banner, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
@@ -72,6 +72,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
 
 #[derive(Clone, Copy)]
 struct Scope {
+    start: usize,
     end: usize,
     id: SymbolId,
 }
@@ -120,6 +121,7 @@ struct ImplOwner {
 struct Emitter<'a> {
     source: &'a [u8],
     functions: Vec<Scope>,
+    closures: Closures,
     types: Vec<TypeScope>,
     modules: Vec<ModuleScope>,
     impl_owners: Vec<ImplOwner>,
@@ -157,6 +159,7 @@ impl<'a> Emitter<'a> {
         Self {
             source,
             functions: Vec::new(),
+            closures: Closures::default(),
             types: Vec::new(),
             modules: Vec::new(),
             impl_owners: Vec::new(),
@@ -197,10 +200,12 @@ impl Emitter<'_> {
             "function_item" => {
                 let id = self.function(node);
                 self.functions.push(Scope {
+                    start: node.start_byte(),
                     end: node.end_byte(),
                     id,
                 });
             }
+            "closure_expression" => self.closures.open(node),
             "function_signature_item" => {
                 self.function(node);
             }
