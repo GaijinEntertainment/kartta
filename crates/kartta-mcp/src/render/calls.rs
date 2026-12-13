@@ -446,12 +446,14 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
     }
 }
 
-/// How many `<file_scope>` records a `find_callers` or a `find_references` match lists, in path order.
+/// How many `<file_scope>` records a `find_callers` or a `find_references` match lists, nearest first, then in path
+/// order.
 const FILE_SCOPE_LISTED: usize = 50;
 
 /// The line after a `find_callers` match's `<file_scope>` records when the cap cut them.
-const CALLERS_FILE_SCOPE_CUT: &str = "a fixed cap cut these file_scope records - no parameter lists the rest, and grep \
-                                      of the name's last segment finds them among its other uses";
+const CALLERS_FILE_SCOPE_CUT: &str = "a fixed cap cut these file_scope records, nearest first - no parameter lists \
+                                      the rest, and grep of the last segment of this symbol's name, or of a caller's \
+                                      one hop nearer than a record, finds them among its other uses";
 
 /// The line after a `find_references` match's `<file_scope>` records when the cap cut them.
 const REFERENCES_FILE_SCOPE_CUT: &str =

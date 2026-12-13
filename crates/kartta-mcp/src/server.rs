@@ -1397,10 +1397,11 @@ impl Server {
                        this function?\" For a field's or a variable's reads and writes use find_references. It answers \
                        per language a <match> with its callers as <ref/> records nearest first, consumer and entry \
                        code ahead of test and generated code within a hop, and counts them by role. file_scope= counts \
-                       the files whose top level calls or uses the symbol, listed with no line. A match with no \
-                       callers says why: entry point, dead code, or dynamic dispatch for a callable, or the uses of it \
-                       as a value that find_references lists, or that its graph records no such use; find_references \
-                       for a field, grep for an enum variant. \
+                       the files whose top level calls or uses the symbol, at hops 1, or a caller the walk followed, \
+                       at one hop past it, each listed once with no line after the callers, nearest first, unless \
+                       role is set. A match with no callers says why: entry point, dead code, or dynamic dispatch for \
+                       a callable, or the uses of it as a value that find_references lists, or that its graph \
+                       records no such use; find_references for a field, grep for an enum variant. \
                        Calls through an interface may be missed - check find_implementations of the interface too."
     )]
     async fn find_callers(
