@@ -1554,7 +1554,7 @@ fn folded(extraction: &Extraction) -> Box<[Folded]> {
 /// `stored` with the marks of how `call` is written that the call's own record carries.
 fn with_written_marks(mut stored: StoredCall, call: &kartta_lang::CallRef) -> StoredCall {
     type Mark = fn(StoredCall) -> StoredCall;
-    let marks: [(bool, Mark); 6] = [
+    let marks: [(bool, Mark); 7] = [
         (call.binds_apart, StoredCall::binding_apart),
         (call.calls_a_method, StoredCall::calling_a_method),
         (call.calls_a_value, StoredCall::calling_a_value),
@@ -1564,6 +1564,7 @@ fn with_written_marks(mut stored: StoredCall, call: &kartta_lang::CallRef) -> St
             StoredCall::initializing_by_default,
         ),
         (call.made_by_a_container, StoredCall::by_a_container),
+        (call.in_closure, StoredCall::in_a_closure),
     ];
     for (set, mark) in marks {
         if set {
@@ -1578,10 +1579,8 @@ fn local_calls(extraction: &Extraction) -> Box<[StoredLocalCall]> {
         .local_calls
         .iter()
         .filter(|call| holds(extraction, call.site_of) && holds(extraction, call.local))
-        .map(|call| StoredLocalCall {
-            caller: call.site_of.0,
-            local: call.local.0,
-            line: call.line,
+        .map(|call| {
+            StoredLocalCall::new(call.site_of.0, call.local.0, (call.line, call.in_closure))
         })
         .collect();
     local_calls.sort_by_key(|call| call.caller);
