@@ -93,6 +93,7 @@ struct BareCall<'a> {
     callee: &'a [u8],
     line: u32,
     at: usize,
+    in_closure: bool,
 }
 
 // constraint: Python binds a name for the whole of the scope that binds it, so a call made before the binding, one in a
@@ -289,9 +290,9 @@ impl<'a> Emitter<'a> {
                 .max_by_key(|binding| binding.strength());
             match binding {
                 Some(Binding::Definition(local)) if binds_locals => {
-                    self.raw
-                        .local_calls
-                        .push(LocalCall::new(call.site_of, local, call.line));
+                    let mut local_call = LocalCall::new(call.site_of, local, call.line);
+                    local_call.in_closure = call.in_closure;
+                    self.raw.local_calls.push(local_call);
                 }
                 Some(Binding::Definition(_) | Binding::Imported) => self.push_call(&call),
                 Some(Binding::Module) => self.push_free_call(&call),
@@ -662,13 +663,15 @@ impl<'a> Emitter<'a> {
         if let Some(function) = node
             .child_by_field_name("function")
             .filter(|function| function.kind() == IDENTIFIER)
-            && let Some(frame) = self.frames.iter_mut().rev().find(|frame| frame.holds(at))
+            && let Some(frame) = self.frames.iter().rposition(|frame| frame.holds(at))
         {
-            frame.calls.push(BareCall {
+            let in_closure = self.in_closure();
+            self.frames[frame].calls.push(BareCall {
                 site_of,
                 callee: &source[function.byte_range()],
                 line,
                 at,
+                in_closure,
             });
             return;
         }
@@ -679,9 +682,22 @@ impl<'a> Emitter<'a> {
             self.mark_builtin(callee.as_bytes());
         }
 
-        self.raw
-            .calls
-            .push(CallRef::new(site_of, callee, receiver, line));
+        let mut call = CallRef::new(site_of, callee, receiver, line);
+        call.in_closure = self.in_closure();
+        self.raw.calls.push(call);
+    }
+
+    // constraint: a definition opens a function frame of its own and a lambda one of the caller around it, so a call
+    // is inside a lambda where its caller's frames hold a function frame past a function's own, as a class's or the
+    // module's hold none
+    fn in_closure(&self) -> bool {
+        let caller = self.frames.last().map_or(FILE_SCOPE, |frame| frame.caller);
+        let run = (self.frames.iter().rev()).take_while(|frame| frame.caller == caller);
+        let (functions, own) = run.fold((0, false), |(functions, _), frame| {
+            let function = frame.kind == FrameKind::Function;
+            (functions + usize::from(function), function)
+        });
+        functions > usize::from(own && caller != FILE_SCOPE)
     }
 
     fn mark_builtin(&mut self, callee: &[u8]) {
@@ -711,12 +727,10 @@ impl<'a> Emitter<'a> {
     }
 
     fn push_call(&mut self, call: &BareCall<'_>) {
-        self.raw.calls.push(CallRef::new(
-            call.site_of,
-            String::from_utf8_lossy(call.callee).into_owned(),
-            None,
-            call.line,
-        ));
+        let callee = String::from_utf8_lossy(call.callee).into_owned();
+        let mut pushed = CallRef::new(call.site_of, callee, None, call.line);
+        pushed.in_closure = call.in_closure;
+        self.raw.calls.push(pushed);
     }
 
     fn import(&mut self, node: Node<'_>) {

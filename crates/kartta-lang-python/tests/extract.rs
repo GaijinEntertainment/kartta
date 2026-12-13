@@ -54,6 +54,89 @@ fn extract(source: &[u8]) -> RawExtraction {
     Python::new().extract(source)
 }
 
+#[test]
+fn a_call_inside_a_lambda_is_marked_and_one_in_a_function_body_is_not() {
+    let raw = extract(
+        br#"import threading
+
+def parse(s):
+    return len(s)
+
+def direct():
+    return parse("a")
+
+def deferred():
+    return lambda: parse("b")
+
+def handler(items):
+    threading.Thread(target=lambda: parse("c"))
+    def inner():
+        return parse("d")
+    return [parse(item) for item in items]
+
+def outer():
+    def step():
+        return 1
+    run = lambda: step()
+    step()
+"#,
+    );
+    let name = |id: SymbolId| raw.symbols[id.0 as usize].name.as_str();
+
+    let marked: Vec<(&str, &str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| matches!(call.callee.as_str(), "parse" | "Thread"))
+        .map(|call| {
+            (
+                name(call.site_of),
+                call.callee.as_str(),
+                call.line,
+                call.in_closure,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", "parse", 7, false),
+            ("deferred", "parse", 10, true),
+            ("handler", "Thread", 13, false),
+            ("handler", "parse", 13, true),
+            ("inner", "parse", 15, false),
+            ("handler", "parse", 16, false),
+        ]
+    );
+    let local: Vec<(&str, u32, bool)> = (raw.local_calls.iter())
+        .map(|call| (name(call.site_of), call.line, call.in_closure))
+        .collect();
+    assert_eq!(local, [("outer", 21, true), ("outer", 22, false)]);
+}
+
+#[test]
+fn a_call_inside_a_lambda_at_module_level_is_marked() {
+    let raw = extract(b"(lambda: parse(\"z\"))()\nhandler = lambda: parse(\"a\")\nparse(\"b\")\n");
+
+    let marked: Vec<(u32, bool)> = (raw.calls.iter())
+        .filter(|call| call.site_of == FILE_SCOPE)
+        .map(|call| (call.line, call.in_closure))
+        .collect();
+
+    assert_eq!(marked, [(1, true), (2, true), (3, false)]);
+}
+
+#[test]
+fn a_call_inside_a_lambda_in_a_class_body_is_marked() {
+    let raw =
+        extract(b"class Box:\n    size = property(lambda self: parse(\"c\"))\n    parse(\"d\")\n");
+
+    let marked: Vec<(u32, bool)> = (raw.calls.iter())
+        .filter(|call| call.callee == "parse")
+        .map(|call| (call.line, call.in_closure))
+        .collect();
+
+    assert_eq!(marked, [(2, true), (3, false)]);
+}
+
 fn named<'r>(raw: &'r RawExtraction, name: &str) -> &'r Symbol {
     raw.symbols
         .iter()
