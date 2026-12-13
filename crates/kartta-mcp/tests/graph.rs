@@ -71,6 +71,56 @@ fn find_symbols_ranks_the_named_symbol_first_and_counts_what_the_limit_cut() {
 }
 
 #[test]
+fn find_callers_and_find_references_mark_a_call_inside_a_function_literal() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+        (
+            "main.go",
+            "package main\n\nimport \"sync\"\n\nfunc parse(s string) int { return len(s) }\n\n\
+             func direct() int {\n\treturn parse(\"a\")\n}\n\n\
+             func deferred() func() int {\n\treturn sync.OnceValue(func() int {\n\t\treturn parse(\"b\")\n\t})\n}\n\n\
+             func both() {\n\tgo func() { parse(\"c\") }()\n\tparse(\"d\")\n}\n",
+        ),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let callers = client.answer("find_callers", &json!({"name": "parse", "hops": 1}));
+    let references = client.answer("find_references", &json!({"name": "parse"}));
+
+    let direct = r#"<ref name="direct" qn="main.direct" loc="main.go:7-9" role="consumer" hops="1" at="8"/>"#;
+    let deferred = concat!(
+        r#"<ref name="deferred" qn="main.deferred" loc="main.go:11-15" role="consumer" in_closure="true" "#,
+        r#"hops="1" at="13"/>"#,
+    );
+    assert!(callers.contains(direct), "{callers}");
+    assert!(callers.contains(deferred), "{callers}");
+    assert!(
+        references.contains(r#"<ref name="direct" qn="main.direct" lines="7-9" role="consumer" site="call" at="8"/>"#),
+        "{references}"
+    );
+    assert!(
+        references.contains(concat!(
+            r#"<ref name="deferred" qn="main.deferred" lines="11-15" role="consumer" site="call" at="13" "#,
+            r#"in_closure="true"/>"#,
+        )),
+        "{references}"
+    );
+    assert!(
+        references.contains(
+            r#"<ref name="both" qn="main.both" lines="17-20" role="consumer" site="call" at="19"/>"#
+        ),
+        "a caller that also calls outside every closure is one unmarked site at that call: {references}"
+    );
+    assert!(
+        callers.contains(
+            r#"<ref name="both" qn="main.both" loc="main.go:17-20" role="consumer" hops="1" at="19"/>"#
+        ),
+        "{callers}"
+    );
+}
+
+#[test]
 fn read_definitions_names_vendored_code_as_its_scope() {
     let tree = go_module();
     let vendored = tree.path().join("vendor/lib");
