@@ -32,8 +32,9 @@ use crate::params::{
 };
 use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relative};
 use crate::render::{
-    self, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk, NameDefinitions, PathAsk,
-    Read, SUGGESTIONS, Selection, SiteFilter, Suggestion, Unbuilt, Unmatched, UnusedAsk,
+    self, AMBIGUOUS_LISTED, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk,
+    NameDefinitions, PathAsk, Read, SUGGESTIONS, Selection, SiteFilter, Suggestion, Unbuilt,
+    Unmatched, UnusedAsk,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
 use crate::update::{self, Notice, Told};
@@ -1411,7 +1412,8 @@ impl Server {
         self.answer(&p.root, move |indexed| {
             let limits = Limits::new(p.hops.map_or(CALLER_HOPS, NonZeroU32::get))
                 .with_min_confidence(p.min_confidence.unwrap_or_default().floor())
-                .with_max_symbols(CALLERS_MAX_SYMBOLS);
+                .with_max_symbols(CALLERS_MAX_SYMBOLS)
+                .with_ambiguous(AMBIGUOUS_LISTED);
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
             let written = Selector::new(&p.name, path_prefix)
@@ -1539,8 +1541,9 @@ impl ServerHandler for Server {
              of these counts appears only when it is not zero: unexpanded= the records at the hops limit whose own \
              callers, callees or importers were not followed, turned_away= what a node cap turned away, \
              below_confidence= what min_confidence dropped, ambiguous= the calls or uses of the name that bound no \
-             definition because several may be meant, excluded= what a filter of the call (excludes, skip_dotfiles, \
-             sites_under) left out, and unresolved= the calls into code the graph does not hold. \
+             definition because several may be meant, the first 20 listed as <ambiguous/> records in find_callers and \
+             find_references, those in files that see the symbol first, excluded= what a filter of the call (excludes, \
+             skip_dotfiles, sites_under) left out, and unresolved= the calls into code the graph does not hold. \
              Intent map: locate a file by name -> find_files; list files matching a glob -> glob_files; see what one \
              directory contains -> list_dir; find lines of text by regex / quote the exact code -> grep; where is X \
              defined -> find_symbols; where in this known file is X -> file_outline; read the source of X, Y, Z -> \

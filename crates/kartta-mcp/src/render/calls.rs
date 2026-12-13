@@ -4,9 +4,9 @@ use std::iter;
 use std::ops::Range;
 
 use kartta::{
-    CallPath, Candidate, Conventions, Definition, DirectCalls, EngineChange, FileScope, Hotspot,
-    Reach, Reached, Reference, References, Seed, Segment, SegmentSymbol, Selector, SelfCall,
-    SymbolFlags, SymbolKind, TypeUses, Unbound, Walk,
+    Ambiguous, CallPath, Candidate, Conventions, Definition, DirectCalls, EngineChange, FileScope,
+    Hotspot, Reach, Reached, Reference, References, Seed, Segment, SegmentSymbol, Selector,
+    SelfCall, SymbolFlags, SymbolKind, TypeUses, Unbound, Walk,
 };
 
 use super::{
@@ -369,6 +369,83 @@ const COUNTED_FILES: usize = 50;
 const NONE_UNDER: &str = "no recorded site and no file_scope file is under sites_under - excluded= and \
                           file_scope_excluded= count them, and a call without sites_under lists them";
 
+/// How many `<ambiguous>` records a `find_callers` or a `find_references` match lists, nearest the symbol first.
+pub(crate) const AMBIGUOUS_LISTED: usize = 20;
+
+/// The line after a `find_callers` match's `<ambiguous>` records when the cap cut them.
+const CALLERS_AMBIGUOUS_CUT: &str = "a fixed cap cut these ambiguous records, and no parameter raises it - \
+    find_references of the symbol with sites_under lists the first 20 under a path";
+
+/// The line after a `find_references` match's `<ambiguous>` records when the cap cut them.
+const REFERENCES_AMBIGUOUS_CUT: &str = "a fixed cap cut these ambiguous records, and no parameter raises it - \
+    a narrower sites_under lists the first 20 under it";
+
+/// The calls and uses of a symbol's name a match counts as ambiguous: how many, the listed ones a filter of the call
+/// kept, how many it kept of all of them, and how many of those listed its `sites_under` left out.
+struct AmbiguousSites<'a, 'g> {
+    total: usize,
+    kept: Vec<&'a Ambiguous<'g>>,
+    kept_total: usize,
+    excluded: usize,
+}
+
+impl<'a, 'g> AmbiguousSites<'a, 'g> {
+    /// A `find_references` match's, keeping those in the files under `under`, or all for `None`.
+    fn of_references(references: &'a References<'g>, under: Option<&str>) -> Self {
+        let mut under_it = (references.ambiguous_sites.iter())
+            .filter(|site| under.is_none_or(|under| site.site_of.file.starts_with(under)));
+        let kept: Vec<&Ambiguous<'g>> = under_it.by_ref().take(AMBIGUOUS_LISTED).collect();
+        let kept_total = kept.len() + under_it.count();
+        Self {
+            total: references.ambiguous,
+            kept,
+            kept_total,
+            excluded: references.ambiguous_sites.len() - kept_total,
+        }
+    }
+
+    /// A `find_callers` match's, of which the walk listed the first.
+    fn of_walk(walk: &'a Walk<'g>) -> Self {
+        Self {
+            total: walk.ambiguous,
+            kept: walk.ambiguous_sites.iter().collect(),
+            kept_total: walk.ambiguous,
+            excluded: 0,
+        }
+    }
+
+    /// `element` with the count, and how many records it lists where it lists fewer.
+    fn counted(&self, element: Element) -> Element {
+        let shown = self.kept.len();
+        element
+            .count("ambiguous", self.total)
+            .optional("ambiguous_shown", (self.total > shown).then_some(shown))
+            .count("ambiguous_excluded", self.excluded)
+    }
+
+    /// The `<ambiguous>` records: those kept, each with the symbol that holds it, its line,
+    /// and how a use touches the name where `uses` asks; then `cut`, the line that says how to reach the rest, where
+    /// the cap cut them.
+    fn records(&self, uses: bool, cut: &str) -> Vec<String> {
+        let cut = (self.kept_total > self.kept.len()).then(|| cut.to_owned());
+        (self.kept.iter())
+            .map(|site| {
+                let touch = if site.call {
+                    "call"
+                } else {
+                    site.access.label()
+                };
+                named("ambiguous", &site.site_of)
+                    .attr("loc", span(&site.site_of))
+                    .attr("at", site.line)
+                    .optional("site", uses.then_some(touch))
+                    .close()
+            })
+            .chain(cut)
+            .collect()
+    }
+}
+
 /// How many `<file_scope>` records a `find_callers` or a `find_references` match lists, in path order.
 const FILE_SCOPE_LISTED: usize = 50;
 
@@ -428,6 +505,7 @@ fn reference_match(
     let counts = &references.counts;
     let sites = listed.kept(&references.sites, |site| site.site_of.file);
     let users = listed.kept(&references.file_scope, |user| user.file);
+    let unbound = AmbiguousSites::of_references(references, listed.under);
     let listing = Listing::of(sites);
     let files = if listed.under.is_some() {
         file_count(&references.sites)
@@ -452,8 +530,8 @@ fn reference_match(
         .count("types", counts.types)
         .count("reads", counts.reads)
         .count("writes", counts.writes)
-        .count("updates", counts.updates)
-        .count("ambiguous", references.ambiguous)
+        .count("updates", counts.updates);
+    let element = (unbound.counted(element))
         .count("below_confidence", references.below_confidence)
         .count("passed_over", references.passed_over);
     let element = file_scope_count(element, &references.file_scope, users);
@@ -461,6 +539,8 @@ fn reference_match(
     let unrecorded = Unrecorded::of(conventions, references);
     let others = &references.candidates;
     let passed_over = candidates(others, "sites", references.passed_over, family);
+    let mut tail = unbound.records(true, REFERENCES_AMBIGUOUS_CUT);
+    tail.extend(passed_over);
     if references.sites.is_empty() && references.file_scope.is_empty() {
         let text = if references.below_confidence > 0 {
             let lists = if listed.one_access {
@@ -477,10 +557,10 @@ fn reference_match(
         } else {
             no_sites(family, unrecorded, member_note)
         };
-        return noted(element, &text, passed_over);
+        return noted(element, &text, tail);
     }
     if sites.is_empty() && users.is_empty() {
-        return noted(element, NONE_UNDER, passed_over);
+        return noted(element, NONE_UNDER, tail);
     }
     let missing = unrecorded.map(|gap| {
         format!(
@@ -495,7 +575,7 @@ fn reference_match(
         note.into_iter()
             .chain(listing.records)
             .chain(file_scope_records(users, REFERENCES_FILE_SCOPE_CUT))
-            .chain(passed_over),
+            .chain(tail),
     )
 }
 
@@ -1293,13 +1373,14 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
         .collect();
     kept.sort_by_key(|caller| (caller.depth, listed_last(caller.symbol.flags)));
     let shown = kept.len().min(listed);
+    let unbound = AmbiguousSites::of_walk(walk);
     let element = match_of(family, root)
         .attr("total", reached)
         .optional("shown", (reached > shown).then_some(shown))
         .flag("truncated", kept.len() > listed)
         .count("turned_away", walk.turned_away)
-        .count("unexpanded", walk.unexpanded)
-        .count("ambiguous", walk.ambiguous)
+        .count("unexpanded", walk.unexpanded);
+    let element = (unbound.counted(element))
         .count("below_confidence", walk.below_confidence)
         .count("passed_over", walk.passed_over);
     let mut element = if ask.role.is_none() {
@@ -1317,15 +1398,17 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
     for ((_, attribute), callers) in ROLE_COUNTS.iter().zip(callers) {
         element = element.count(attribute, callers);
     }
-    let passed_over = candidates(&walk.candidates, "callers", walk.passed_over, family);
+    let mut tail = unbound.records(false, CALLERS_AMBIGUOUS_CUT);
+    tail.extend(candidates(
+        &walk.candidates,
+        "callers",
+        walk.passed_over,
+        family,
+    ));
     let itself = walk.self_call.map(self_call);
     if walk.reached.is_empty() && walk.file_scope.is_empty() {
         let text = no_callers(family, walk);
-        return noted(
-            element,
-            &text,
-            itself.into_iter().chain(passed_over).collect(),
-        );
+        return noted(element, &text, itself.into_iter().chain(tail).collect());
     }
     let refs = kept.iter().take(listed).map(|caller| {
         edge("ref", caller)
@@ -1356,7 +1439,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
             .chain(stopped)
             .chain(held)
             .chain(file_scope)
-            .chain(passed_over),
+            .chain(tail),
     )
 }
 
@@ -1676,7 +1759,7 @@ fn no_callers(family: &str, walk: &Walk<'_>) -> String {
         };
         return format!(
             "{binds} - ambiguous counts the calls of its name that bound none because several definitions of the name \
-             may be meant, and any of them may call this {kind}; grep finds them, and {otherwise}"
+             may be meant, and any of them may call this {kind}; the ambiguous records name them, and {otherwise}"
         );
     }
     if let Some(held) = held {
