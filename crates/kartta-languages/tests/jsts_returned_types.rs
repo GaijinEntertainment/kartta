@@ -88,3 +88,64 @@ fn a_call_through_a_returned_type_the_graph_holds_keeps_the_tiers_of_its_name() 
         );
     }
 }
+
+#[test]
+fn a_call_on_a_call_s_result_binds_no_method_of_another_type_in_its_file() {
+    let hex = format!(
+        "import {{ digest }} from './shape';\n\n{HASH}\
+         export function hex(input: string): string {{\n  return digest(input).toString('hex');\n}}\n"
+    );
+    let (_tree, engine) = build(&[("src/shape.ts", SHAPE), ("src/hex.ts", &hex)]);
+
+    assert_eq!(
+        reached(&engine, "src/hex.ts", "hex"),
+        [("src/shape.ts", "digest", confidence::INCLUDE)]
+    );
+}
+
+#[test]
+fn a_call_on_the_result_of_a_function_a_body_declares_reads_no_namesake_s_return_type() {
+    let (_tree, engine) = build(&[
+        ("src/shape.ts", SHAPE),
+        (
+            "src/circle.ts",
+            "export class Circle {\n  area(): number {\n    return 1;\n  }\n}\n\n\
+             export function helper(): Circle {\n  return new Circle();\n}\n",
+        ),
+        (
+            "src/outer.ts",
+            "import { Shape } from './shape';\n\n\
+             export function outer(): number {\n\
+             \x20 function helper(): Shape {\n    return new Shape();\n  }\n\
+             \x20 return helper().area();\n}\n",
+        ),
+    ]);
+
+    let reached = reached(&engine, "src/outer.ts", "outer");
+    assert!(reached.contains(&("src/outer.ts", "helper", confidence::SAME_FILE)));
+    assert!(
+        !reached.iter().any(|&(file, _, _)| file == "src/circle.ts"),
+        "{reached:?}"
+    );
+}
+
+#[test]
+fn a_call_on_a_call_s_result_binds_the_method_of_the_type_the_call_returns() {
+    let (_tree, engine) = build(&[
+        ("src/shape.ts", SHAPE),
+        (
+            "src/measure.ts",
+            "import { made } from './shape';\n\n\
+             export class Circle {\n  area(): number {\n    return 1;\n  }\n}\n\n\
+             export function measure(): number {\n  return made().area();\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        reached(&engine, "src/measure.ts", "measure"),
+        [
+            ("src/shape.ts", "area", confidence::RECEIVER),
+            ("src/shape.ts", "made", confidence::INCLUDE),
+        ]
+    );
+}
