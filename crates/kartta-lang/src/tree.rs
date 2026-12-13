@@ -257,3 +257,42 @@ pub fn named_child_nodes(node: Node<'_>) -> impl DoubleEndedIterator<Item = Node
 
 // constraint: `ts_node_child` restarts from the first child on each index, and a cursor allocates a stack per call
 const INDEXED_WIDTH: u32 = 16;
+
+/// The closures open around a walk's position: the function literals, lambdas and closures it entered and has not
+/// passed, each by its byte span, innermost last.
+///
+/// A walk opens each closure as it enters it and asks, of a call it records, whether a closure inside the code that
+/// holds the call is open there, which is what [`CallRef::in_closure`](crate::CallRef::in_closure) marks.
+///
+/// Each call of [`open`](Self::open), [`hold`](Self::hold) and [`hold_any`](Self::hold_any) drops the closures that
+/// end at or before the position it names, so a walk names positions in source order and never one before the last.
+#[derive(Debug, Default)]
+pub struct Closures(Vec<Range<usize>>);
+
+impl Closures {
+    /// Opens `closure`, the node of a function literal, a lambda or a closure the walk enters.
+    pub fn open(&mut self, closure: Node<'_>) {
+        self.close(closure.start_byte());
+        self.0.push(closure.byte_range());
+    }
+
+    /// Whether a closure that starts past `holder_start`, inside the code of the definition that starts there, is
+    /// open at `at`. A closure that starts at or before it holds the definition, or is the definition's own body,
+    /// and holds none of the definition's calls.
+    pub fn hold(&mut self, at: usize, holder_start: usize) -> bool {
+        self.close(at);
+        self.0
+            .last()
+            .is_some_and(|closure| closure.start > holder_start)
+    }
+
+    /// Whether any closure is open at `at`, as one holds a call at file scope, which no definition holds.
+    pub fn hold_any(&mut self, at: usize) -> bool {
+        self.close(at);
+        !self.0.is_empty()
+    }
+
+    fn close(&mut self, at: usize) {
+        while self.0.pop_if(|closure| closure.end <= at).is_some() {}
+    }
+}
