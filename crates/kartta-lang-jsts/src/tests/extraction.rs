@@ -53,6 +53,118 @@ fn calls_that_may_bind(extraction: &Extraction) -> Vec<&str> {
 }
 
 #[test]
+fn a_call_inside_a_function_no_name_binds_is_marked_and_one_in_a_body_is_not() {
+    let source = r#"export function direct() {
+    return parse("a");
+}
+
+export function deferred() {
+    return once(() => parse("b"));
+}
+
+export function handler(items) {
+    items.forEach(function (item) {
+        parse(item);
+    });
+    const helper = () => parse("c");
+    return helper;
+}
+
+export const bound = () => parse("d");
+
+function outer() {
+    const local = () => 1;
+    [1].map(() => local());
+    local();
+}
+
+const handlers = {
+    onClick: () => {
+        parse("g");
+    },
+};
+
+const Card = memo(() => parse("h"));
+
+export function* produce() {
+    yield* drain(function* () { yield parse("i"); });
+}
+
+const box = { get size() { return 1; } };
+
+function measure(items) {
+    items.map(() => box.size);
+    return box.size;
+}
+"#;
+    let extraction = extracted("src/closures.ts", source);
+    let name = |id: SymbolId| extraction.symbols[id.0 as usize].name.as_str();
+
+    let marked: Vec<(&str, &str, u32, bool)> = (extraction.calls.iter())
+        .filter(|call| matches!(call.callee.as_str(), "parse" | "once" | "forEach"))
+        .map(|call| {
+            (
+                name(call.site_of),
+                call.callee.as_str(),
+                call.line,
+                call.in_closure,
+            )
+        })
+        .collect();
+    let local: Vec<(&str, u32, bool)> = (extraction.local_calls.iter())
+        .map(|call| (name(call.site_of), call.line, call.in_closure))
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", "parse", 2, false),
+            ("deferred", "once", 6, false),
+            ("deferred", "parse", 6, true),
+            ("handler", "forEach", 10, false),
+            ("handler", "parse", 11, true),
+            ("helper", "parse", 13, false),
+            ("bound", "parse", 17, false),
+            ("onClick", "parse", 27, false),
+            ("Card", "parse", 31, false),
+            ("produce", "parse", 34, true),
+        ]
+    );
+    assert_eq!(
+        local,
+        [
+            ("outer", 21, true),
+            ("outer", 22, false),
+            ("measure", 40, true),
+            ("measure", 41, false),
+        ]
+    );
+}
+
+#[test]
+fn a_call_inside_a_function_expression_at_file_scope_is_marked() {
+    let extraction = extracted(
+        "src/top.js",
+        "(() => { boot(); })();\nsetTimeout(function () { boot(); });\nstart();\n",
+    );
+
+    let marked: Vec<(&str, bool)> = (extraction.calls.iter())
+        .filter(|call| call.site_of == kartta_lang::FILE_SCOPE)
+        .map(|call| (call.callee.as_str(), call.in_closure))
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("boot", true),
+            ("setTimeout", false),
+            ("boot", true),
+            ("start", false)
+        ]
+    );
+}
+
+#[test]
 fn each_language_names_itself_and_shares_the_jsts_family() {
     let identities = LANGUAGES.map(|language| (language.name(), language.family()));
 

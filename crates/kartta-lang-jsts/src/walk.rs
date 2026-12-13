@@ -8,7 +8,7 @@ mod uses;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use kartta_lang::tree::{preorder, signature, signature_from, text};
+use kartta_lang::tree::{Closures, preorder, signature, signature_from, text};
 use kartta_lang::{
     Callable, CallableRole, FILE_SCOPE, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
@@ -221,6 +221,7 @@ struct Emitter<'s> {
     declared: Vec<Declared>,
     locals: Locals<'s>,
     literals: Literals<'s>,
+    closures: Closures,
     bindings: HashMap<&'s [u8], Binding>,
     /// What each name the module declares or imports at its top level stands for, wherever in the file a use spells it.
     module_bindings: HashMap<&'s [u8], Binding>,
@@ -254,6 +255,7 @@ impl<'s> Emitter<'s> {
             declared: Vec::new(),
             locals: Locals::default(),
             literals: Literals::default(),
+            closures: Closures::default(),
             bindings: HashMap::new(),
             module_bindings: HashMap::new(),
             type_declarations: HashMap::new(),
@@ -284,6 +286,7 @@ impl<'s> Emitter<'s> {
                 self.method_definition(node);
             }
             "function_expression" | "generator_function" | "arrow_function" => {
+                self.closures.open(node);
                 self.declare_parameters(node);
                 self.anonymous_function(node, caller);
             }
@@ -766,6 +769,21 @@ impl<'s> Emitter<'s> {
         };
         let property = (literal.start_byte(), &self.source[name.byte_range()]);
         self.literals.declare(property, word.kind() == "set", id);
+    }
+
+    // constraint: a function expression no name binds opens a scope of the caller around it, for `this`, so the
+    // caller's own code starts where the first of the innermost scopes of its id starts
+    fn in_closure(&mut self, node: Node<'_>) -> bool {
+        let caller = (self.scopes.last())
+            .map(|scope| scope.id)
+            .filter(|&caller| caller != FILE_SCOPE);
+        let holder = (self.scopes.iter().rev())
+            .take_while(|scope| Some(scope.id) == caller)
+            .last();
+        match holder {
+            Some(scope) => self.closures.hold(node.start_byte(), scope.function_start),
+            None => self.closures.hold_any(node.start_byte()),
+        }
     }
 
     fn anonymous_function(&mut self, node: Node<'_>, caller: SymbolId) {
