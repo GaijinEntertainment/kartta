@@ -64,6 +64,8 @@ pub(crate) struct Call {
     pub(crate) initializes_by_default: bool,
     pub(crate) made_by_a_container: bool,
     pub(crate) names_no_type: bool,
+    /// The receiver is the type a path of calls returns, which the graph holds no definition of.
+    pub(crate) returns_a_type_outside_the_graph: bool,
     pub(crate) arguments: u8,
     /// The scalar types of the arguments of a bare call or of a call through the library namespace, and the namespaces
     /// a bare call looks its name up in, as [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the
@@ -93,6 +95,7 @@ impl Call {
             initializes_by_default: false,
             made_by_a_container: false,
             names_no_type: false,
+            returns_a_type_outside_the_graph: false,
             arguments: 0,
             argument_types: None,
             local: None,
@@ -251,6 +254,7 @@ impl<'g> Cascade<'g> {
                     initializes_by_default: call.initializes_by_default(),
                     made_by_a_container: call.is_made_by_a_container(),
                     names_no_type: call.names_no_type(),
+                    returns_a_type_outside_the_graph: false,
                     arguments: call.arguments(),
                     argument_types: file.argument_types(index),
                     local: None,
@@ -276,6 +280,7 @@ impl<'g> Cascade<'g> {
                     initializes_by_default: false,
                     made_by_a_container: false,
                     names_no_type: false,
+                    returns_a_type_outside_the_graph: false,
                     arguments: 0,
                     argument_types: None,
                     local: Some(SymbolAt::new(site.file, call.local)),
@@ -1653,8 +1658,23 @@ impl<'g> Cascade<'g> {
         };
         Call {
             receiver: owner.or_else(|| strings.get(value)),
+            returns_a_type_outside_the_graph: owner.is_some_and(|owner| self.holds_no_type(owner)),
             ..call
         }
+    }
+
+    // constraint: a call returns the return type of the signature it resolves, and a member of its value is looked up
+    // in that type alone, so a path that returns a type the graph holds no definition of calls into code outside the
+    // graph; a type the graph holds keeps every tier, since an alias of a class reaches its members only by their name
+    fn holds_no_type(&self, owner: Str) -> bool {
+        let strings = &self.graph.strings;
+        let written = strings.resolve(owner);
+        let last = (self.conventions.owner_chain_separator)
+            .and_then(|separator| written.rsplit(separator).next())
+            .unwrap_or(written);
+        strings.get(last).is_none_or(|last| {
+            !(self.named(last).iter()).any(|&at| self.graph.sym(at).kind.is_type())
+        })
     }
 
     // constraint: a path `T::.f` starts at the field `f` of `T`, found as the owner tier finds a method among the
@@ -2170,7 +2190,8 @@ impl<'g> Cascade<'g> {
                 Ok((at, confidence::RECEIVER))
             });
         }
-        (self.names_a_type_outside_the_graph(call)
+        (call.returns_a_type_outside_the_graph
+            || self.names_a_type_outside_the_graph(call)
             || self.owned_out_of_reach(call, candidates)
             || self.inherits_from_outside_the_graph(call, candidates)
             || self.constructs_a_class_written_from_the_root(call))
