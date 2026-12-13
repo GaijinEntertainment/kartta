@@ -91,6 +91,7 @@ impl Emitter<'_> {
             line(node.start_position().row),
         );
         call.calls_a_method = target.calls_a_method;
+        call.in_closure = self.in_closure(node);
         if !self.push_call(call) {
             return;
         }
@@ -257,6 +258,7 @@ impl Emitter<'_> {
         };
         let mut call = CallRef::new(site_of, callee, None, line(node.start_position().row));
         call.binds_apart = true;
+        call.in_closure = self.in_closure(node);
         if !self.push_call(call) {
             return;
         }
@@ -267,6 +269,11 @@ impl Emitter<'_> {
             }
             Some(None) => {}
         }
+    }
+
+    fn in_closure(&mut self, node: Node<'_>) -> bool {
+        let holder_start = self.functions.last().map_or(0, |scope| scope.start);
+        self.closures.hold(node.start_byte(), holder_start)
     }
 
     fn push_call(&mut self, call: CallRef) -> bool {
