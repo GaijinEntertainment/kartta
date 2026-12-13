@@ -6952,6 +6952,75 @@ fn callers_of_a_member_count_the_calls_through_a_receiver_its_name_s_other_membe
 }
 
 #[test]
+fn callers_list_the_ambiguous_calls_they_count_those_in_files_that_see_the_root_first() {
+    let mut stop = file(
+        "app/stop.rs",
+        vec![function("stop", 1), function("halt", 5)],
+        vec![
+            member_call(0, "token", "cancel", 3),
+            member_call(1, "token", "cancel", 6),
+        ],
+    );
+    stop.includes = ["walk/cancel.rs", "ffi/handle.rs"]
+        .map(|target| IncludeRef::new(target.to_owned()))
+        .into();
+    let graph = graph(&[
+        file(
+            "app/run.rs",
+            vec![function("run", 1)],
+            vec![member_call(0, "token", "cancel", 2)],
+        ),
+        stop,
+        file(
+            "walk/cancel.rs",
+            vec![member("CancelToken", "cancel", SymbolKind::Method, 1)],
+            Vec::new(),
+        ),
+        file(
+            "ffi/handle.rs",
+            vec![member("Handle", "cancel", SymbolKind::Method, 1)],
+            Vec::new(),
+        ),
+    ]);
+    let listed = |limits: Limits| {
+        let walk = graph
+            .callers("CancelToken::cancel", limits)
+            .expect("the method is defined");
+        let sites: Vec<String> = (walk.ambiguous_sites.iter())
+            .map(|site| {
+                let (file, line) = (site.site_of.file, site.line);
+                assert!(site.call, "{file}:{line} is a call");
+                format!("{file}:{line} in {}", site.site_of.name)
+            })
+            .collect();
+        (walk.ambiguous, sites)
+    };
+
+    assert_eq!(
+        listed(Limits::new(1).with_ambiguous(10)),
+        (
+            3,
+            vec![
+                "app/stop.rs:3 in stop".to_owned(),
+                "app/stop.rs:6 in halt".to_owned(),
+                "app/run.rs:2 in run".to_owned(),
+            ]
+        ),
+        "the calls in the file that includes the root's file and its namesake's come first"
+    );
+    assert_eq!(
+        listed(Limits::new(1).with_ambiguous(1)),
+        (3, vec!["app/stop.rs:3 in stop".to_owned()]),
+        "the limit keeps the nearest and the count counts every one"
+    );
+    assert_eq!(
+        listed(Limits::new(1)),
+        (3, Vec::new()),
+        "limits that ask for none list none"
+    );
+}
+
+#[test]
 fn callers_of_a_free_function_count_its_name_s_ambiguous_calls_a_free_function_can_answer() {
     let formatters = || {
         vec![
@@ -6997,6 +7066,23 @@ fn callers_of_a_free_function_count_its_name_s_ambiguous_calls_a_free_function_c
         ambiguous_callers(&graph(&with_members), "Formatter::format", 1),
         (Vec::new(), 1),
         "a bare call means one of the free functions"
+    );
+    let members = graph(&with_members);
+    let listed = |name: &str| -> Vec<u32> {
+        let walk = members
+            .callers(name, Limits::new(1).with_ambiguous(10))
+            .expect("the name selects a symbol");
+        walk.ambiguous_sites.iter().map(|site| site.line).collect()
+    };
+    assert_eq!(
+        listed("format"),
+        [2],
+        "the free functions list the bare call"
+    );
+    assert_eq!(
+        listed("Formatter::format"),
+        [3],
+        "a member lists the call through a receiver"
     );
     let mut with_a_local = formatters();
     let mut holder = file(

@@ -104,9 +104,9 @@ pub use kartta_fs::{
 #[cfg(feature = "watch")]
 pub use kartta_fs::{WatchError, Watcher};
 pub use kartta_graph::{
-    Blast, CallPath, Candidate, Change, ChangeQuery, Dead, DeadCode, Definition, Definitions,
-    Dependent, Dependents, DirCount, DirectCalls, Enclosing, Excluded, FileScope, Found, Graph,
-    Hit, Hotspot, Implementations, Implementor, Limits, Miss, Misses, Nearness,
+    Ambiguous, Blast, CallPath, Candidate, Change, ChangeQuery, Dead, DeadCode, Definition,
+    Definitions, Dependent, Dependents, DirCount, DirectCalls, Enclosing, Excluded, FileScope,
+    Found, Graph, Hit, Hotspot, Implementations, Implementor, Limits, Miss, Misses, Nearness,
     OutsideImplementations, Reach, ReachBand, Reached, Reference, References, Region, Resolution,
     Search, Seed, Segment, SegmentQuery, SegmentSymbol, Selector, SelfCall, SiteCounts, SiteQuery,
     Stats, Unbound, Undispatched, Walk, confidence, each_one_edit, is_parent, is_referent,
