@@ -52,6 +52,7 @@ pub mod confidence;
 mod dead;
 mod dependents;
 mod dispatch;
+mod enclosing;
 mod extensions;
 mod graph;
 mod implementations;
@@ -78,6 +79,7 @@ pub use crate::calls::{
 pub use crate::change::{Change, ChangeQuery, DirCount, Hotspot, Region, Seed};
 pub use crate::dead::{Dead, DeadCode, Excluded};
 pub use crate::dependents::{Dependent, Dependents};
+pub use crate::enclosing::Enclosing;
 pub use crate::graph::{
     Candidate, Definition, Definitions, Found, Graph, Nearness, Selector, is_parent, is_referent,
 };
