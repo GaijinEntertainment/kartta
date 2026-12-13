@@ -338,7 +338,7 @@ lost, and what would reopen it.
 - [4.1 Answer agents through an MCP server with the tools their prompts already name](/design-docs/adr/4.1-mcp-server-tools.md)
 - [4.10 Close a cut path list with a line no path can read as](/design-docs/adr/4.10-mcp-path-list-cuts.md)
 - [4.11 Group a symbol's references by file, the busiest first](/design-docs/adr/4.11-mcp-reference-listing.md)
-- [4.12 Count the calls of a symbol's name that several definitions leave unbound](/design-docs/adr/4.12-ambiguous-call-counts.md)
+- [4.12 List the calls and uses of a symbol's name that several definitions leave unbound](/design-docs/adr/4.12-ambiguous-call-counts.md)
 - [4.13 Count what the confidence floor dropped in place of an empty answer's verdict](/design-docs/adr/4.13-confidence-floor-notes.md)
 - [4.14 List a symbol's call of itself apart from its callers and callees](/design-docs/adr/4.14-self-call-listing.md)
 - [4.15 Name the definition that holds an unowned symbol in an outline](/design-docs/adr/4.15-outline-holders.md)
