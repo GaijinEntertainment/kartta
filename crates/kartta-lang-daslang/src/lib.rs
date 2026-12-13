@@ -54,6 +54,16 @@
 //! none of those binds the one definition the files requiring its file bind it to, because quoted code compiles in the
 //! file that expands the macro, which is the one that requires what the code names.
 //!
+//! A name read as a value is a use of the global constant or variable of its name, written bare or as `mod::x`, unless
+//! a binding the compiler looks up first holds it: an `assume` alias or a `let` or `var` of an enclosing block from its
+//! declaration on, an argument of the function or of an enclosing block, a variable of an enclosing loop or
+//! comprehension, and in a method that is not `static` or that `[class_method]` or `[explicit_const_class_method]`
+//! gives `self`, `self` and the fields its class declares. `=`, `<-` and `:=` write their target; an operator that
+//! assigns, `+=` or `<<=`, and `++` or `--` update it. A name a pipe passes a value to, `x |> f`, is no read: the
+//! compiler calls it. Such a use binds as a function's address does, and never a variable, a constant or an enum that
+//! only the files requiring its file reach, since code compiled where it is written reads only a global its own module
+//! reaches. Quoted code records no such read.
+//!
 //! # Resolution
 //!
 //! A `require` names a module, which the compiler finds by the `module` name a file declares; a module almost always
@@ -142,11 +152,7 @@ const CONVENTIONS: Conventions = {
     conventions.base_receivers = &["super"];
     conventions.receiver_members = ReceiverMembers::Inherited;
     conventions.type_uses = TypeUses::Nowhere;
-    conventions.unrecorded_data = &[
-        SymbolKind::Field,
-        SymbolKind::Variable,
-        SymbolKind::Constant,
-    ];
+    conventions.unrecorded_data = &[SymbolKind::Field];
     conventions.includers = Some("the files whose require or include names this file");
     conventions
 };

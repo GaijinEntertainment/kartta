@@ -2,8 +2,8 @@ use std::num::NonZeroU16;
 
 use kartta_lang::tree::{child_nodes, line, preorder, signature, text};
 use kartta_lang::{
-    Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, RawReExport, Receiver, Symbol,
-    SymbolFlags, SymbolId, SymbolKind, UseRef,
+    Access, Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, RawReExport, Receiver,
+    Symbol, SymbolFlags, SymbolId, SymbolKind, UseRef,
 };
 use tree_sitter::{Node, Tree, TreeCursor};
 
@@ -134,6 +134,40 @@ struct DataSpan {
     splices_run: bool,
 }
 
+/// A name the compiler finds before a global, as the byte range that spells it, until `end`.
+struct Local {
+    name: (usize, usize),
+    end: usize,
+}
+
+/// What the node a variable's parent marks does with it: assigns it, reads and assigns it, or calls it.
+#[derive(Clone, Copy)]
+enum Mark {
+    Written,
+    Updated,
+    Called,
+}
+
+struct Marked {
+    id: usize,
+    end: usize,
+    mark: Mark,
+}
+
+/// The ids of the fields the walk asks every `variable`, its parent and every binding for.
+struct Fields {
+    name: Option<NonZeroU16>,
+    left: Option<NonZeroU16>,
+    operator: Option<NonZeroU16>,
+    subexpression: Option<NonZeroU16>,
+    function_call: Option<NonZeroU16>,
+    aka: Option<NonZeroU16>,
+    variables: Option<NonZeroU16>,
+    iterators: Option<NonZeroU16>,
+    iterators_aka: Option<NonZeroU16>,
+    alias: Option<NonZeroU16>,
+}
+
 // constraint: `quote` and the `qmatch*` and `qmacro*` call macros of daScript's `daslib/ast_match` and
 // `daslib/templates_boost` read the arguments from `first_data` on as syntax, and none of it runs where it is written;
 // in a `qmacro*` argument a splice such as `$e(x)` is the exception, because its expression runs there
@@ -160,7 +194,12 @@ struct Emitter<'a> {
     scopes: Vec<Scope>,
     types: Vec<TypeScope>,
     data_spans: Vec<DataSpan>,
+    blocks: Vec<usize>,
+    locals: Vec<Local>,
+    marks: Vec<Marked>,
+    method_end: usize,
     piped: Vec<usize>,
+    fields: Fields,
     arguments: Option<NonZeroU16>,
     non_named_arguments: Option<NonZeroU16>,
     flags: SymbolFlags,
@@ -175,7 +214,23 @@ impl<'a> Emitter<'a> {
             scopes: Vec::new(),
             types: Vec::new(),
             data_spans: Vec::new(),
+            blocks: Vec::new(),
+            locals: Vec::new(),
+            marks: Vec::new(),
+            method_end: 0,
             piped: Vec::new(),
+            fields: Fields {
+                name: language.field_id_for_name("name"),
+                left: language.field_id_for_name("left"),
+                operator: language.field_id_for_name("operator"),
+                subexpression: language.field_id_for_name("subexpression"),
+                function_call: language.field_id_for_name("function_call"),
+                aka: language.field_id_for_name("aka"),
+                variables: language.field_id_for_name("variables"),
+                iterators: language.field_id_for_name("iterators"),
+                iterators_aka: language.field_id_for_name("iterators_aka"),
+                alias: language.field_id_for_name("alias"),
+            },
             arguments: language.field_id_for_name("arguments"),
             non_named_arguments: language.field_id_for_name("non_named_arguments"),
             flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
@@ -194,6 +249,15 @@ impl<'a> Emitter<'a> {
         while self.data_spans.last().is_some_and(|data| data.end <= start) {
             self.data_spans.pop();
         }
+        while self.blocks.last().is_some_and(|&end| end <= start) {
+            self.blocks.pop();
+        }
+        while self.locals.last().is_some_and(|local| local.end <= start) {
+            self.locals.pop();
+        }
+        while self.marks.last().is_some_and(|marked| marked.end <= start) {
+            self.marks.pop();
+        }
         if self
             .data_spans
             .last()
@@ -207,7 +271,10 @@ impl<'a> Emitter<'a> {
             "module_declaration" => self.module(node),
             "require_declaration" => self.require(node),
             "include_directive" => self.include(node),
-            "function_declaration" => self.function(node),
+            "function_declaration" => {
+                self.function(node);
+                self.arguments(node);
+            }
             "struct_declaration" => self.structure(node, SymbolKind::Struct),
             "class_declaration" => self.structure(node, SymbolKind::Class),
             "field_declaration" => self.field(node),
@@ -235,8 +302,20 @@ impl<'a> Emitter<'a> {
                 self.piped_head(node);
                 self.block_call(node);
                 self.data_block(node);
+                self.mark(field(node, self.fields.function_call), Mark::Called);
             }
-            "make_block" => self.anonymous_scope(node),
+            "copy" | "move" | "clone" => self.mark(field(node, self.fields.left), Mark::Written),
+            "binary_operation" => self.mark_update(node, self.fields.left),
+            "unary_operation" => self.mark_update(node, self.fields.subexpression),
+            "make_block" => {
+                self.anonymous_scope(node);
+                self.arguments(node);
+            }
+            "block_expression" => self.blocks.push(node.end_byte()),
+            "let_expression" => self.local_lets(node),
+            "for_expression" | "array_comprehension" => self.loop_variables(node),
+            "assume_expression" => self.alias_of(node),
+            "variable" => self.variable(node),
             "address" => self.address(node),
             _ => {}
         }
@@ -253,6 +332,161 @@ impl<'a> Emitter<'a> {
         };
         let (name, module) = callee_parts(target, self.source);
         self.push_use(name, module, node);
+    }
+
+    // constraint: the compiler reads a bare name as an `assume` alias, a local on the stack, a block's argument, the
+    // function's argument or a field a `with` opens before a global (`src/ast/ast_infer_type.cpp:4574-4644`), and a
+    // method's body runs inside `with self` (`src/ast/ast_generate.cpp:2237`), so only a name none of those holds, or
+    // one written through a module, names a global (`src/ast/ast_infer_type.cpp:4661`); a name a pipe passes a value
+    // to, `x |> f` or `f <| x`, is a call of `f` (`src/parser/parser_impl.cpp:1359`, :1423), not a read
+    fn variable(&mut self, node: Node<'_>) {
+        let Some(name) = field(node, self.fields.name) else {
+            return;
+        };
+        let access = match self
+            .marks
+            .last()
+            .filter(|marked| marked.id == node.id())
+            .map(|marked| marked.mark)
+        {
+            Some(Mark::Called) => return,
+            Some(Mark::Written) => Access::Write,
+            Some(Mark::Updated) => Access::Update,
+            None => Access::Read,
+        };
+        if name.kind() == "identifier" && self.is_local(name) {
+            return;
+        }
+
+        let (written, module) = callee_parts(name, self.source);
+        let pushed = self.raw.uses.len();
+        self.push_use(written, module, node);
+        if let Some(used) = self.raw.uses.get_mut(pushed) {
+            used.access = access;
+        }
+    }
+
+    fn mark(&mut self, child: Option<Node<'_>>, mark: Mark) {
+        if let Some(child) = child.filter(|child| child.kind() == "variable") {
+            self.marks.push(Marked {
+                id: child.id(),
+                end: child.end_byte(),
+                mark,
+            });
+        }
+    }
+
+    // constraint: an operator that ends in `=` but compares, `+=` or `<<=`, and `++` or `--` before or after a name
+    // read and assign it
+    fn mark_update(&mut self, node: Node<'_>, target: Option<NonZeroU16>) {
+        let updates = field(node, self.fields.operator)
+            .and_then(|operator| operator.utf8_text(self.source).ok())
+            .is_some_and(|operator| match node.kind() {
+                "unary_operation" => matches!(operator, "++" | "--"),
+                _ => operator.ends_with('=') && !matches!(operator, "==" | "!=" | "<=" | ">="),
+            });
+        if updates {
+            self.mark(field(node, target), Mark::Updated);
+        }
+    }
+
+    fn is_local(&self, name: Node<'_>) -> bool {
+        let spelled = &self.source[name.byte_range()];
+        let start = name.start_byte();
+        if spelled == b"self" && start < self.method_end {
+            return true;
+        }
+        self.locals
+            .iter()
+            .any(|local| &self.source[local.name.0..local.name.1] == spelled)
+    }
+
+    // constraint: a function's or a block's arguments hold their names in its whole body, and a method that is not
+    // `static` takes `self` and the fields of its class (`src/ast/ast_generate.cpp:2224`), as a `static` one does under
+    // the macros of `daslib/class_boost.das:17`, which wrap its body in `with (self)`
+    fn arguments(&mut self, node: Node<'_>) {
+        let end = node.end_byte();
+        self.declare_each(node, self.arguments, end);
+        let takes_self = !has_child_token(node, "static")
+            || is_annotated(node, self.source, |name| SELF_MACROS.contains(&name));
+        if node.kind() == "function_declaration" && is_member(node) && takes_self {
+            self.method_end = end;
+            self.class_fields(node, end);
+        }
+    }
+
+    fn class_fields(&mut self, method: Node<'_>, end: usize) {
+        let Some(class) = method.parent() else {
+            return;
+        };
+        for declared in child_nodes(class).filter(|child| child.kind() == "field_declaration") {
+            self.hide_each(declared, self.fields.name, end);
+        }
+    }
+
+    // constraint: a local holds its name from its declaration to the end of the block that declares it
+    fn local_lets(&mut self, node: Node<'_>) {
+        let end = self.block_end(node);
+        self.declare_each(node, self.fields.variables, end);
+    }
+
+    fn loop_variables(&mut self, node: Node<'_>) {
+        let end = node.end_byte();
+        self.hide_each(node, self.fields.iterators, end);
+        self.hide_each(node, self.fields.iterators_aka, end);
+    }
+
+    fn alias_of(&mut self, node: Node<'_>) {
+        if let Some(alias) = field(node, self.fields.alias) {
+            let end = self.block_end(node);
+            self.hide(alias, end);
+        }
+    }
+
+    fn block_end(&self, node: Node<'_>) -> usize {
+        self.blocks
+            .last()
+            .copied()
+            .unwrap_or_else(|| node.end_byte())
+    }
+
+    fn declare_each(&mut self, node: Node<'_>, id: Option<NonZeroU16>, end: usize) {
+        let Some(id) = id else {
+            return;
+        };
+        let mut cursor = node.walk();
+        for declaration in node.children_by_field_id(id, &mut cursor) {
+            if declaration.kind() == "variable_declaration" {
+                self.hide_each(declaration, self.fields.name, end);
+                self.hide_each(declaration, self.fields.aka, end);
+            }
+        }
+    }
+
+    fn hide_each(&mut self, node: Node<'_>, id: Option<NonZeroU16>, end: usize) {
+        let Some(id) = id else {
+            return;
+        };
+        let mut cursor = node.walk();
+        for name in node.children_by_field_id(id, &mut cursor) {
+            self.hide(name, end);
+        }
+    }
+
+    // constraint: a tuple's expansion `let (a, b) = t` declares each name it lists
+    fn hide(&mut self, name: Node<'_>, end: usize) {
+        match name.kind() {
+            "identifier" => self.locals.push(Local {
+                name: (name.start_byte(), name.end_byte()),
+                end,
+            }),
+            "tuple_expansion" => {
+                for part in child_nodes(name).filter(|part| part.kind() == "identifier") {
+                    self.hide(part, end);
+                }
+            }
+            _ => {}
+        }
     }
 
     // constraint: `module $` names the compiler's builtin module, which no qualified name can spell, so it declares
@@ -779,6 +1013,10 @@ fn called_by_pipe(pipe: Node<'_>) -> Option<Node<'_>> {
             && called.is_some_and(|called| argument.start_byte() >= called.end_byte())
     });
     after_it.or(called)
+}
+
+fn field(node: Node<'_>, id: Option<NonZeroU16>) -> Option<Node<'_>> {
+    node.child_by_field_id(id?.get())
 }
 
 fn passes_a_block(call: Node<'_>) -> bool {
