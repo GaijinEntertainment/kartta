@@ -13,6 +13,7 @@ mod calls;
 mod contract;
 mod dead_code;
 mod dependents;
+mod enclosing;
 mod extensions;
 mod go_code;
 mod implementations;
