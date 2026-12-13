@@ -98,6 +98,84 @@ fn a_local_call_binds_the_local_its_scope_declares() {
     assert_eq!(callees(&graph, "outer"), ["a.go:2@80"]);
 }
 
+const fn in_closure(mut call: CallRef) -> CallRef {
+    call.in_closure = true;
+    call
+}
+
+fn closure_marks<'g>(walk: &Walk<'g>) -> Vec<(&'g str, u32, bool)> {
+    (walk.reached.iter())
+        .map(|reached| (reached.symbol.name, reached.line, reached.in_closure))
+        .collect()
+}
+
+#[test]
+fn a_caller_is_marked_where_a_closure_holds_every_call_it_makes_of_the_callee() {
+    let extraction = file(
+        "main.go",
+        vec![
+            function("parse", 1),
+            function("direct", 3),
+            function("deferred", 6),
+            function("both", 10),
+        ],
+        vec![
+            call(1, "parse", 4),
+            in_closure(call(2, "parse", 8)),
+            in_closure(call(3, "parse", 11)),
+            call(3, "parse", 12),
+        ],
+    );
+    let graph = graph_of(go(), &[extraction]);
+
+    let walk = graph
+        .callers("parse", Limits::new(1))
+        .expect("the name selects a symbol");
+    let references = graph
+        .references("parse", SiteQuery::new(10))
+        .expect("the name selects a symbol");
+    let sites: Vec<(u32, bool)> = (references.sites.iter())
+        .map(|site| (site.line, site.in_closure))
+        .collect();
+    let callees = graph
+        .callees("deferred", Limits::new(1))
+        .expect("the name selects a symbol");
+
+    assert_eq!(
+        closure_marks(&walk),
+        [
+            ("direct", 4, false),
+            ("deferred", 8, true),
+            ("both", 12, false)
+        ]
+    );
+    assert_eq!(sites, [(4, false), (8, true), (12, false)]);
+    assert_eq!(closure_marks(&callees), [("parse", 8, true)]);
+}
+
+#[test]
+fn a_local_call_a_closure_holds_marks_its_caller() {
+    let mut extraction = file(
+        "a.go",
+        vec![
+            function("outer", 1),
+            Symbol::new("helper", SymbolKind::Variable, 2, 2),
+        ],
+        Vec::new(),
+    );
+    extraction.local_symbols = vec![SymbolId(1)];
+    let mut local_call = LocalCall::new(SymbolId(0), SymbolId(1), 3);
+    local_call.in_closure = true;
+    extraction.local_calls = vec![local_call];
+
+    let graph = graph(&[extraction]);
+    let walk = graph
+        .callees("outer", Limits::new(1))
+        .expect("the name selects a symbol");
+
+    assert_eq!(closure_marks(&walk), [("helper", 3, true)]);
+}
+
 #[test]
 fn a_local_that_is_no_call_target_binds_no_call() {
     let mut extraction = file(

@@ -281,6 +281,7 @@ impl StoredCall {
     const INITIALIZES_BY_DEFAULT: u32 = 1 << 24;
     const BY_A_CONTAINER: u32 = 1 << 23;
     const NAMES_NO_TYPE: u32 = 1 << 22;
+    const IN_CLOSURE: u32 = 1 << 21;
     const MARKS: u32 = Self::FROM_ROOT
         | Self::QUALIFIED
         | Self::ON_A_CLASS
@@ -290,8 +291,9 @@ impl StoredCall {
         | Self::SENDS_A_MESSAGE
         | Self::INITIALIZES_BY_DEFAULT
         | Self::BY_A_CONTAINER
-        | Self::NAMES_NO_TYPE;
-    pub(crate) const CALLERS: u32 = Self::NAMES_NO_TYPE;
+        | Self::NAMES_NO_TYPE
+        | Self::IN_CLOSURE;
+    pub(crate) const CALLERS: u32 = Self::IN_CLOSURE;
 
     pub(crate) const fn new(
         caller_index: u32,
@@ -390,8 +392,19 @@ impl StoredCall {
         }
     }
 
+    pub(crate) const fn in_a_closure(self) -> Self {
+        Self {
+            caller: self.caller | Self::IN_CLOSURE,
+            ..self
+        }
+    }
+
     pub(crate) const fn caller(self) -> u32 {
         self.caller & !Self::MARKS
+    }
+
+    pub(crate) const fn is_in_closure(self) -> bool {
+        self.caller & Self::IN_CLOSURE != 0
     }
 
     pub(crate) const fn binds_apart(self) -> bool {
@@ -435,11 +448,42 @@ impl StoredCall {
     }
 }
 
+// constraint: a local call holds whether a closure holds it above its line, so it stays 12 bytes, and a call past the
+// last line this leaves reads as that line
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoredLocalCall {
     pub(crate) caller: u32,
     pub(crate) local: u32,
-    pub(crate) line: u32,
+    line_and_closure: u32,
+}
+
+impl StoredLocalCall {
+    const IN_CLOSURE: u32 = 1 << 31;
+
+    pub(crate) const fn new(caller: u32, local: u32, (line, in_closure): (u32, bool)) -> Self {
+        let line = if line < Self::IN_CLOSURE {
+            line
+        } else {
+            Self::IN_CLOSURE - 1
+        };
+        Self {
+            caller,
+            local,
+            line_and_closure: if in_closure {
+                line | Self::IN_CLOSURE
+            } else {
+                line
+            },
+        }
+    }
+
+    pub(crate) const fn line(self) -> u32 {
+        self.line_and_closure & !Self::IN_CLOSURE
+    }
+
+    pub(crate) const fn is_in_closure(self) -> bool {
+        self.line_and_closure & Self::IN_CLOSURE != 0
+    }
 }
 
 // constraint: 16 bytes a site, as a call: the receiver's form and the access ride in the top bits of `site_of`, and the
@@ -623,7 +667,8 @@ mod tests {
             .sending_a_message()
             .initializing_by_default()
             .by_a_container()
-            .naming_no_type();
+            .naming_no_type()
+            .in_a_closure();
 
         assert_eq!((call.caller(), marked.caller()), (last, last));
         assert_eq!((marked.line(), marked.arguments()), (9, u8::MAX));
@@ -634,8 +679,19 @@ mod tests {
         assert!(marked.initializes_by_default() && !call.initializes_by_default());
         assert!(marked.is_made_by_a_container() && !call.is_made_by_a_container());
         assert!(marked.names_no_type() && !call.names_no_type());
+        assert!(marked.is_in_closure() && !call.is_in_closure());
         assert!(!call.is_written_from_root() && !call.is_qualified() && !call.is_on_a_class());
         assert!(!call.binds_apart() && !call.calls_a_method() && !call.calls_a_value());
+    }
+
+    #[test]
+    fn a_local_call_keeps_its_line_apart_from_whether_a_closure_holds_it() {
+        let held = StoredLocalCall::new(1, 2, (9, true));
+        let past = StoredLocalCall::new(1, 2, (u32::MAX, false));
+
+        assert_eq!(size_of::<StoredLocalCall>(), 12);
+        assert_eq!((held.line(), held.is_in_closure()), (9, true));
+        assert_eq!((past.line(), past.is_in_closure()), (u32::MAX >> 1, false));
     }
 
     #[test]

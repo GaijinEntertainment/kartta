@@ -96,7 +96,7 @@ pub struct Reached<'g> {
     /// symbol [`through`](Self::through) a parent its owner reaches only through a base its file's imports name.
     pub confidence: u8,
     /// The one-based line of the call, in the caller's file. Where a caller calls a callee from several lines, the
-    /// first line among the calls the most confident tier bound.
+    /// first line among the calls the most confident tier bound, those outside every closure first.
     pub line: u32,
     /// The method the call binds where it reaches the called method only through it: a method of the same name that a
     /// parent of the called method's owner declares, an interface, a trait or a base class. The call is made on that
@@ -107,6 +107,12 @@ pub struct Reached<'g> {
     /// type a Go call calls where it reaches the function only as a value the caller's package assigns to that field,
     /// so it runs whichever function the field holds. `None` for a call that binds the reached symbol itself.
     pub through: Option<Definition<'g>>,
+    /// Whether a closure holds every call between the caller and the callee that the walk took them through: a
+    /// function literal, a lambda or a closure in the caller's code, which runs when it is called, and not when the
+    /// caller runs, as [`CallRef::in_closure`](kartta_lang::CallRef::in_closure) says. Where a call outside every
+    /// closure binds them too, this is false and [`line`](Self::line) is that call's line, of the calls the most
+    /// confident tier bound. Always false in a language whose extraction marks no call.
+    pub in_closure: bool,
 }
 
 /// What a walk over calls found, and what it left out.
@@ -274,6 +280,9 @@ pub struct Reference<'g> {
     /// Whether the site calls the symbol. A caller counts once, at the line of its call; any other use counts once a
     /// line for each way it touches the symbol.
     pub call: bool,
+    /// Whether the site is a call that a closure in the code of [`site_of`](Self::site_of) holds, as
+    /// [`Reached::in_closure`] says. False for any other use.
+    pub in_closure: bool,
     /// How the site touches the symbol; a call reads it.
     pub access: Access,
 }
@@ -442,6 +451,7 @@ pub(crate) struct Edge {
     pub(crate) through: Option<SymbolAt>,
     pub(crate) names_the_member: bool,
     pub(crate) declared: Option<Declared>,
+    pub(crate) in_closure: bool,
 }
 
 impl Edge {
@@ -453,6 +463,14 @@ impl Edge {
             through: None,
             names_the_member: false,
             declared: None,
+            in_closure: false,
+        }
+    }
+
+    const fn of_call(far: SymbolAt, confidence: u8, call: &Call) -> Self {
+        Self {
+            in_closure: call.in_closure,
+            ..Self::new(far, confidence, call.line)
         }
     }
 
@@ -463,6 +481,7 @@ impl Edge {
             confidence: self.confidence,
             line: self.line,
             through: self.through.map(|parent| graph.definition_at(parent)),
+            in_closure: self.in_closure,
         }
     }
 }
@@ -546,11 +565,14 @@ fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key
             arguments: held.arguments.filter(|_| held.arguments == edge.arguments),
             ..held
         });
-    if (edge.confidence, Reverse(edge.line)) > (held.confidence, Reverse(held.line)) {
+    let in_closure = held.in_closure && edge.in_closure;
+    let rank = |edge: &Edge| (edge.confidence, !edge.in_closure, Reverse(edge.line));
+    if rank(&edge) > rank(held) {
         *held = edge;
     }
     held.names_the_member = names_the_member;
     held.declared = declared;
+    held.in_closure = in_closure;
 }
 
 impl Graph {
@@ -708,6 +730,7 @@ impl Graph {
                     line: edge.line,
                     confidence: edge.confidence,
                     call: access.is_none(),
+                    in_closure: edge.in_closure,
                     access: access.unwrap_or(Access::Read),
                 })
                 .collect(),
@@ -1504,11 +1527,7 @@ impl<'g> Calls<'g> {
         (held.into_iter())
             .map(|value| Edge {
                 through: field,
-                ..Edge::new(
-                    value.at,
-                    value.confidence.min(confidence::RECEIVER),
-                    call.line,
-                )
+                ..Edge::of_call(value.at, value.confidence.min(confidence::RECEIVER), call)
             })
             .collect()
     }
@@ -1538,7 +1557,7 @@ impl<'g> Calls<'g> {
             });
         for call in calls {
             let caller = call.caller_at();
-            let edge = Edge::new(caller, confidence::RECEIVER, call.line);
+            let edge = Edge::of_call(caller, confidence::RECEIVER, &call);
             keep_stronger(&mut strongest, caller, edge);
         }
         strongest.into_values().collect()
@@ -1713,7 +1732,7 @@ impl<'g> Calls<'g> {
                 declared: (!names_the_member)
                     .then(|| dispatch::declared_class(reads, &call, callable))
                     .flatten(),
-                ..Edge::new(call.caller_at(), confidence, call.line)
+                ..Edge::of_call(call.caller_at(), confidence, &call)
             };
             let (twins, tier) = self.cascade.twins(&call, (callee, confidence));
             for twin in twins {
@@ -1765,7 +1784,7 @@ impl<'g> Calls<'g> {
             let edge = |far| Edge {
                 names_the_member,
                 declared,
-                ..Edge::new(far, confidence, call.line)
+                ..Edge::of_call(far, confidence, &call)
             };
             let (twins, tier) = self.cascade.twins(&call, (callee, confidence));
             for twin in twins {
@@ -2364,6 +2383,7 @@ impl PathSearch {
                 confidence: edge.confidence,
                 line: edge.line,
                 through: edge.through.map(|parent| graph.definition_at(parent)),
+                in_closure: edge.in_closure,
             });
             node = callee;
         }

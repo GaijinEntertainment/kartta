@@ -66,6 +66,8 @@ pub(crate) struct Call {
     pub(crate) names_no_type: bool,
     /// The receiver is the type a path of calls returns, which the graph holds no definition of.
     pub(crate) returns_a_type_outside_the_graph: bool,
+    /// Whether a closure in the caller's code holds the call, as [`kartta_lang::CallRef::in_closure`] says.
+    pub(crate) in_closure: bool,
     pub(crate) arguments: u8,
     /// The scalar types of the arguments of a bare call or of a call through the library namespace, and the namespaces
     /// a bare call looks its name up in, as [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the
@@ -96,6 +98,7 @@ impl Call {
             made_by_a_container: false,
             names_no_type: false,
             returns_a_type_outside_the_graph: false,
+            in_closure: false,
             arguments: 0,
             argument_types: None,
             local: None,
@@ -255,6 +258,7 @@ impl<'g> Cascade<'g> {
                     made_by_a_container: call.is_made_by_a_container(),
                     names_no_type: call.names_no_type(),
                     returns_a_type_outside_the_graph: false,
+                    in_closure: call.is_in_closure(),
                     arguments: call.arguments(),
                     argument_types: file.argument_types(index),
                     local: None,
@@ -281,10 +285,11 @@ impl<'g> Cascade<'g> {
                     made_by_a_container: false,
                     names_no_type: false,
                     returns_a_type_outside_the_graph: false,
+                    in_closure: call.is_in_closure(),
                     arguments: 0,
                     argument_types: None,
                     local: Some(SymbolAt::new(site.file, call.local)),
-                    line: call.line,
+                    line: call.line(),
                 }
             }
         }
