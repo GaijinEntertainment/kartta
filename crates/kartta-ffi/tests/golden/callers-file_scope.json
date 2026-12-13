@@ -8,6 +8,7 @@
           "file_scope": [
             {
               "confidence": 80,
+              "depth": 1,
               "file": "cpp/start.cpp"
             }
           ],

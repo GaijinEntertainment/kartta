@@ -652,6 +652,11 @@ export type FileScope = {
 	 * member's file that sees it the first three ways is 15, a guess, as such a name keeps no receiver.
 	 */
 	confidence: number;
+	/**
+	 * How many calls away from the root of a walk over callers the file is, as `reached` counts them: 1, for a file
+	 * whose top level names the root. 1 in `References` too.
+	 */
+	depth: number;
 };
 
 /** The params of `call_path`. */
