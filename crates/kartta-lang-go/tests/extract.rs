@@ -134,6 +134,84 @@ fn local_calls(raw: &RawExtraction) -> Vec<(&str, &str)> {
 }
 
 #[test]
+fn a_call_in_a_function_literal_is_marked_and_one_in_the_body_around_it_is_not() {
+    let raw = extract(
+        br#"package main
+
+import "sync"
+
+func parse(s string) int { return len(s) }
+
+func direct() int {
+	return parse("a")
+}
+
+func deferred() func() int {
+	return sync.OnceValue(func() int {
+		return parse("b")
+	})
+}
+
+var handler = func() int { return parse("c") }
+
+func nested() {
+	go func() {
+		defer func() { parse("d") }()
+		parse("e")
+	}()
+	parse("f")
+}
+
+func local() {
+	run := func() {
+		var v = parse("g")
+		_ = v
+	}
+	run()
+}
+
+func stepper() {
+	var step = func() {}
+	go func() { step() }()
+	step()
+}
+"#,
+    );
+
+    let marked: Vec<(&str, &str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| matches!(call.callee.as_str(), "parse" | "OnceValue"))
+        .map(|call| {
+            let caller = symbol(&raw, call.site_of).name.as_str();
+            (caller, call.callee.as_str(), call.line, call.in_closure)
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", "parse", 8, false),
+            ("deferred", "OnceValue", 12, false),
+            ("deferred", "parse", 13, true),
+            ("handler", "parse", 17, true),
+            ("nested", "parse", 21, true),
+            ("nested", "parse", 22, true),
+            ("nested", "parse", 24, false),
+            ("local", "parse", 29, true),
+        ]
+    );
+    let local: Vec<(&str, u32, bool)> = (raw.local_calls.iter())
+        .map(|call| {
+            (
+                symbol(&raw, call.site_of).name.as_str(),
+                call.line,
+                call.in_closure,
+            )
+        })
+        .collect();
+    assert_eq!(local, [("stepper", 37, true), ("stepper", 38, false)]);
+}
+
+#[test]
 fn go_claims_files_with_the_go_extension_in_any_case() {
     let go = Go::new();
 
