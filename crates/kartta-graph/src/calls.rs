@@ -34,6 +34,9 @@ pub struct Limits {
     pub max_symbols: usize,
     /// How many of the calls that bound no definition a walk over callees lists in [`Walk::unbound`]; 0 lists none.
     pub unbound: usize,
+    /// How many of the calls [`Walk::ambiguous`] counts a walk over callers lists in [`Walk::ambiguous_sites`]; 0
+    /// lists none.
+    pub ambiguous: usize,
 }
 
 impl Limits {
@@ -45,6 +48,7 @@ impl Limits {
             min_confidence: 0,
             max_symbols: 0,
             unbound: 0,
+            ambiguous: 0,
         }
     }
 
@@ -70,6 +74,12 @@ impl Limits {
     #[must_use]
     pub const fn with_unbound(self, unbound: usize) -> Self {
         Self { unbound, ..self }
+    }
+
+    /// These limits listing at most `ambiguous` of the calls a walk over callers counts in [`Walk::ambiguous`].
+    #[must_use]
+    pub const fn with_ambiguous(self, ambiguous: usize) -> Self {
+        Self { ambiguous, ..self }
     }
 }
 
@@ -139,6 +149,9 @@ pub struct Walk<'g> {
     /// root, and none is among [`reached`](Self::reached). Counted for the root alone, so every depth counts the same;
     /// a root local to a body counts none, and neither does a walk over callees.
     pub ambiguous: usize,
+    /// The first of the [`ambiguous`](Self::ambiguous) calls, at most the limits'
+    /// [`ambiguous`](Limits::ambiguous), in the order [`Ambiguous`] gives.
+    pub ambiguous_sites: Vec<Ambiguous<'g>>,
     /// The files whose top level, outside every definition, calls or uses the root's name and sees the root, in path
     /// order: callers no symbol holds, so the walk does not go past them. A walk over callees lists none, and neither
     /// does a walk from a root no call binds, such as a field, whose name a top level reads rather than calls.
@@ -257,6 +270,25 @@ pub struct Reference<'g> {
     pub access: Access,
 }
 
+/// A call or a use of a symbol's name that may be the symbol's: it bound no definition, since several may be meant.
+///
+/// A list of them holds those in the files that see the symbol first, as a name a file spells binds a definition it
+/// sees: those in the symbol's own file, then in its package where a package is a directory, then in the files that
+/// include or import its file; then the rest, each part by file and line. The order ranks; it rules none out, since a
+/// call or a use through a value reaches the symbol wherever the value's type comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Ambiguous<'g> {
+    /// The symbol whose body holds the call or the use.
+    pub site_of: Definition<'g>,
+    /// The one-based line of the call or the use.
+    pub line: u32,
+    /// Whether it is a call; a use takes a member of the name on a value.
+    pub call: bool,
+    /// How a use touches the name; a call reads it.
+    pub access: Access,
+}
+
 /// How many sites of each kind a symbol has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
@@ -317,6 +349,9 @@ pub struct References<'g> {
     /// no other tier picked one of the members of the name, and those of the own receiver that several bases may
     /// hold: any of them, this one included, may be meant. The uses are counted for a member only.
     pub ambiguous: usize,
+    /// The first of the [`ambiguous`](Self::ambiguous) calls and uses that the query's access keeps, at most its limit,
+    /// in the order [`Ambiguous`] gives; the confidence floor bounds none, since none binds.
+    pub ambiguous_sites: Vec<Ambiguous<'g>>,
     /// Whether the symbol is a variable, a constant, a function or a type local to the body that declares it, one of
     /// the extraction's [`local_symbols`](kartta_lang::Extraction::local_symbols): no use binds such a value, so its
     /// sites hold only the calls of it from inside that body, and none of its reads or writes, a function's uses as a
@@ -531,7 +566,10 @@ impl Graph {
     pub fn callers<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
         let selector = name.into();
         let mut calls = Calls::new(self);
+        calls.lists_ambiguous = limits.ambiguous > 0;
         let root = calls.select(selector, Calls::caller_count)?;
+        calls.resolve_callers(self.sym(root).name);
+        calls.lists_ambiguous = false;
         let mut walk = calls.walk(root, limits, Calls::callers_of);
         walk.value_reads = calls.value_reads(root, limits.min_confidence);
         if calls.cascade.is_call_target(self.sym(root)) {
@@ -540,7 +578,9 @@ impl Graph {
                 self.file_scope(calls.file_scope_callers(root), limits.min_confidence);
             walk.below_confidence += below_confidence;
         }
-        walk.ambiguous = calls.ambiguous_calls(root);
+        let ambiguous = calls.ambiguous(root, false, SiteQuery::new(limits.ambiguous));
+        walk.ambiguous = ambiguous.total;
+        walk.ambiguous_sites = ambiguous.sites;
         (walk.passed_over, walk.candidates) =
             calls.passed_over(selector, root, Calls::caller_count);
         Some(walk)
@@ -593,11 +633,13 @@ impl Graph {
     ) -> Option<References<'_>> {
         let selector = name.into();
         let mut calls = Calls::wanting(self, Wanted::Referents);
+        calls.lists_ambiguous = query.limit > 0;
         let root = calls.select(selector, Calls::site_count)?;
 
         let named = self.sym(root).name;
         calls.resolve_callers(named);
         calls.resolve_uses(named);
+        calls.lists_ambiguous = false;
         let mut sites: Vec<(Edge, Option<Access>)> = listed(&calls.callers, &root)
             .iter()
             .map(|&edge| (edge, None))
@@ -640,11 +682,7 @@ impl Graph {
         });
         let (file_scope, files_below_confidence) = self.file_scope(listed, query.min_confidence);
         let (passed_over, candidates) = calls.passed_over(selector, root, Calls::site_count);
-        let ambiguous_uses = if member {
-            calls.ambiguous.get(&named).copied().unwrap_or(0)
-        } else {
-            0
-        };
+        let ambiguous = calls.ambiguous(root, member, query);
         Some(References {
             symbol: self.definition_at(root),
             passed_over,
@@ -663,7 +701,8 @@ impl Graph {
             below_confidence: below_confidence + files_below_confidence,
             counts,
             file_scope,
-            ambiguous: ambiguous_uses + calls.ambiguous_calls(root),
+            ambiguous: ambiguous.total,
+            ambiguous_sites: ambiguous.sites,
             local_value: self.is_local_value(root),
         })
     }
@@ -756,6 +795,10 @@ pub(crate) struct Calls<'g> {
     used_names: HashSet<Str, FixedState>,
     ambiguous: HashMap<Str, usize, FixedState>,
     ambiguous_members: HashSet<Str, FixedState>,
+    /// Whether a name resolved now keeps each of its calls and uses that bound none as ambiguous in
+    /// `ambiguous_sites`: a query that lists them sets it while it resolves the name of its symbol alone.
+    lists_ambiguous: bool,
+    ambiguous_sites: HashMap<Str, Vec<AmbiguousAt>, FixedState>,
     unbound_use_files: HashMap<Str, Vec<u32>, FixedState>,
     field_callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     assigned_names: HashSet<Str, FixedState>,
@@ -777,6 +820,38 @@ struct Uncertain {
     ambiguous_bare: usize,
     ambiguous_through_a_receiver: usize,
     has_members: Option<bool>,
+}
+
+/// The calls and uses [`Walk::ambiguous`] or [`References::ambiguous`] counts, and the first of them.
+struct AmbiguousSites<'g> {
+    total: usize,
+    sites: Vec<Ambiguous<'g>>,
+}
+
+/// A call or a use the cascade left ambiguous: the symbol that holds it, its line, and how it is made.
+#[derive(Debug, Clone, Copy)]
+struct AmbiguousAt {
+    holder: SymbolAt,
+    line: u32,
+    made: Made,
+}
+
+/// How a call or a use of a name is made: a call bare or through a receiver, or a use that touches the name so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Made {
+    Bare,
+    ThroughAReceiver,
+    Use(Access),
+}
+
+impl Made {
+    const fn of(call: &Call) -> Self {
+        if call.receiver.is_none() {
+            Self::Bare
+        } else {
+            Self::ThroughAReceiver
+        }
+    }
 }
 
 impl Uncertain {
@@ -877,24 +952,105 @@ impl<'g> Calls<'g> {
     // constraint: the cascade leaves a call ambiguous among the definitions its shape admits, and a call through a
     // receiver takes the member shape wherever a member of the name is a call target, a bare call a free shape; a
     // definition local to a body is a candidate of a call in that body alone, which binds it as a local call
-    pub(crate) fn ambiguous_calls(&mut self, at: SymbolAt) -> usize {
+    fn counted_ways(&mut self, at: SymbolAt) -> [bool; 2] {
         let symbol = self.graph.sym(at);
         if !self.cascade.is_call_target(symbol) || self.cascade.holder(at).is_some() {
-            return 0;
+            return [false, false];
         }
         self.resolve_callers(symbol.name);
         let cascade = &self.cascade;
         let Some(uncertain) = self.uncertain.get_mut(&symbol.name) else {
+            return [false, false];
+        };
+        if symbol.owner.is_some() {
+            return [false, true];
+        }
+        let through_a_receiver = uncertain.ambiguous_through_a_receiver > 0
+            && !uncertain.has_members(cascade, symbol.name);
+        [true, through_a_receiver]
+    }
+
+    pub(crate) fn ambiguous_calls(&mut self, at: SymbolAt) -> usize {
+        let ways = self.counted_ways(at);
+        self.calls_of_ways(self.graph.sym(at).name, ways)
+    }
+
+    /// The calls of `name` left ambiguous, made in the ways `[bare, through_a_receiver]` count.
+    fn calls_of_ways(&self, name: Str, [bare, through_a_receiver]: [bool; 2]) -> usize {
+        let Some(uncertain) = self.uncertain.get(&name) else {
             return 0;
         };
-        let through_a_receiver = uncertain.ambiguous_through_a_receiver;
-        if symbol.owner.is_some() {
-            return through_a_receiver;
+        [
+            (bare, uncertain.ambiguous_bare),
+            (through_a_receiver, uncertain.ambiguous_through_a_receiver),
+        ]
+        .iter()
+        .filter(|&&(counted, _)| counted)
+        .map(|&(_, calls)| calls)
+        .sum()
+    }
+
+    /// How many calls of `root`'s name [`ambiguous_calls`](Self::ambiguous_calls) counts, with `uses` the uses of its
+    /// name left ambiguous too, and the first of them `query` keeps in the order [`Ambiguous`] gives, of those its
+    /// name kept while [`lists_ambiguous`](Self::lists_ambiguous) was set.
+    fn ambiguous(&mut self, root: SymbolAt, uses: bool, query: SiteQuery) -> AmbiguousSites<'g> {
+        let name = self.graph.sym(root).name;
+        let ambiguous_uses = if uses {
+            self.ambiguous.get(&name).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let ways = self.counted_ways(root);
+        let total = self.calls_of_ways(name, ways) + ambiguous_uses;
+        if query.limit == 0 || total == 0 {
+            return AmbiguousSites {
+                total,
+                sites: Vec::new(),
+            };
         }
-        if through_a_receiver == 0 || uncertain.has_members(cascade, symbol.name) {
-            return uncertain.ambiguous_bare;
-        }
-        uncertain.ambiguous_bare + through_a_receiver
+        let [bare, through_a_receiver] = ways;
+        let kept = |made| match made {
+            Made::Bare => bare && query.keeps(None),
+            Made::ThroughAReceiver => through_a_receiver && query.keeps(None),
+            Made::Use(access) => uses && query.keeps(Some(access)),
+        };
+        let mut seen: Vec<(Option<u8>, AmbiguousAt)> = (self.ambiguous_sites.get(&name))
+            .into_iter()
+            .flatten()
+            .filter(|site| kept(site.made))
+            .map(|&site| (self.cascade.seen_from(site.holder.file, root), site))
+            .collect();
+        let graph = self.graph;
+        let order = |&(seen, site): &(Option<u8>, AmbiguousAt)| {
+            let at = site.holder;
+            (
+                Reverse(seen),
+                graph.path_rank(at.file),
+                site.line,
+                at.index,
+                site.made,
+            )
+        };
+        keep_first(&mut seen, query.limit, |left, right| {
+            order(left).cmp(&order(right))
+        });
+        seen.sort_unstable_by_key(order);
+        let sites = seen
+            .into_iter()
+            .map(|(_, site)| {
+                let access = match site.made {
+                    Made::Use(access) => Some(access),
+                    Made::Bare | Made::ThroughAReceiver => None,
+                };
+                Ambiguous {
+                    site_of: graph.definition_at(site.holder),
+                    line: site.line,
+                    call: access.is_none(),
+                    access: access.unwrap_or(Access::Read),
+                }
+            })
+            .collect();
+        AmbiguousSites { total, sites }
     }
 
     fn wanting(graph: &'g Graph, wanted: Wanted) -> Self {
@@ -915,6 +1071,8 @@ impl<'g> Calls<'g> {
             used_names: HashSet::default(),
             ambiguous: HashMap::default(),
             ambiguous_members: HashSet::default(),
+            lists_ambiguous: false,
+            ambiguous_sites: HashMap::default(),
             unbound_use_files: HashMap::default(),
             field_callers: HashMap::default(),
             assigned_names: HashSet::default(),
@@ -1474,6 +1632,14 @@ impl<'g> Calls<'g> {
                     .or_default()
                     .add(&call, resolved.err());
             }
+            if self.lists_ambiguous && resolved.err() == Some(Miss::Ambiguous) {
+                let site = AmbiguousAt {
+                    holder: call.caller_at(),
+                    line: call.line,
+                    made: Made::of(&call),
+                };
+                self.ambiguous_sites.entry(name).or_default().push(site);
+            }
             let Some((callee, confidence)) = bound else {
                 continue;
             };
@@ -1827,22 +1993,29 @@ impl<'g> Calls<'g> {
         let mut best: HashMap<(SymbolAt, SymbolAt, u32, Access), u8, FixedState> =
             HashMap::default();
         let mut ambiguous = 0;
+        let mut listed = Vec::new();
         let mut among_members = false;
         let judges_data = self.graph.conventions.data_uses == DataUses::Every;
         let mut unbound_files: Vec<u32> = Vec::new();
         let renamings = self.renamings(name);
         for site in renamings.iter().flat_map(|&alias| self.graph.uses(alias)) {
+            let stored = self.graph.file(site.file).uses[site.index as usize];
+            let at = SymbolAt::new(site.file, stored.site_of());
             let (used, confidence) = match self.cascade.resolve_use(site.file, site.index) {
                 Ok(bound) => bound,
                 Err(missed) => {
-                    ambiguous += usize::from(missed != UseMiss::Elsewhere);
+                    let counted = missed != UseMiss::Elsewhere;
+                    ambiguous += usize::from(counted);
+                    listed.extend((counted && self.lists_ambiguous).then_some(AmbiguousAt {
+                        holder: at,
+                        line: stored.line,
+                        made: Made::Use(stored.access()),
+                    }));
                     among_members |= missed == UseMiss::Ambiguous;
                     unbound_files.extend(judges_data.then_some(site.file));
                     continue;
                 }
             };
-            let stored = self.graph.file(site.file).uses[site.index as usize];
-            let at = SymbolAt::new(site.file, stored.site_of());
             let twins = self.cascade.use_twins(site.file, (used, confidence));
             let calls = &*self;
             let used = (twins.into_iter().chain([used]))
@@ -1856,6 +2029,9 @@ impl<'g> Calls<'g> {
         }
         if ambiguous > 0 {
             self.ambiguous.insert(name, ambiguous);
+        }
+        if !listed.is_empty() {
+            self.ambiguous_sites.entry(name).or_default().extend(listed);
         }
         if among_members {
             self.ambiguous_members.insert(name);
@@ -1897,6 +2073,7 @@ impl<'g> Calls<'g> {
             unresolved: self.unresolved,
             unbound: std::mem::take(&mut self.unbound),
             ambiguous: 0,
+            ambiguous_sites: Vec::new(),
             file_scope: Vec::new(),
             self_call: self_call.filter(|_| !dropped).map(|edge| SelfCall {
                 confidence: edge.confidence,

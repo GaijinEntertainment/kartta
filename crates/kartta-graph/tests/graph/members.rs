@@ -2009,6 +2009,78 @@ fn a_field_beyond_the_direct_includes_binds_only_for_a_name_at_most_32_fields_sh
 }
 
 #[test]
+fn the_references_of_a_field_list_its_ambiguous_uses_those_in_files_that_see_it_first() {
+    let mut far = with_uses(
+        file(
+            "app/far.cpp",
+            vec![Symbol::new("main", SymbolKind::Function, 1, 9)],
+            &[],
+        ),
+        0,
+        &[("both", path(""), 3), ("both", path(""), 7)],
+    );
+    far.uses[1].access = Access::Write;
+    let near = with_uses(
+        file(
+            "src/near.cpp",
+            vec![Symbol::new("run", SymbolKind::Function, 1, 9)],
+            &["inc/a.h", "inc/b.h"],
+        ),
+        0,
+        &[("both", path(""), 4)],
+    );
+    let graph = graph(
+        cpp(),
+        &[
+            far,
+            near,
+            file("inc/a.h", vec![field("Rect", "both", 2)], &[]),
+            file("inc/b.h", vec![field("Box", "both", 1)], &[]),
+        ],
+    );
+    let listed = |query: SiteQuery| {
+        let references = graph
+            .references("Rect::both", query)
+            .expect("the field is defined");
+        let sites: Vec<String> = (references.ambiguous_sites.iter())
+            .map(|site| {
+                let (file, line) = (site.site_of.file, site.line);
+                assert!(!site.call, "{file}:{line} is a use");
+                format!(
+                    "{file}:{line} {} in {}",
+                    site.access.label(),
+                    site.site_of.name
+                )
+            })
+            .collect();
+        (references.ambiguous, sites)
+    };
+
+    assert_eq!(
+        listed(SiteQuery::new(usize::MAX)),
+        (
+            3,
+            vec![
+                "src/near.cpp:4 read in run".to_owned(),
+                "app/far.cpp:3 read in main".to_owned(),
+                "app/far.cpp:7 write in main".to_owned(),
+            ]
+        ),
+        "the use in the file that includes the field's file comes first, then the rest by file and line"
+    );
+    assert_eq!(
+        listed(SiteQuery::new(1)),
+        (3, vec!["src/near.cpp:4 read in run".to_owned()]),
+        "the limit keeps the nearest and the count counts every one"
+    );
+    assert_eq!(
+        listed(SiteQuery::new(usize::MAX).with_access(Access::Write)),
+        (3, vec!["app/far.cpp:7 write in main".to_owned()]),
+        "the access the query keeps bounds what it lists, not what it counts"
+    );
+}
+
+#[test]
 fn a_member_on_an_unnamed_value_binds_the_one_field_its_includes_or_their_includes_hold() {
     let user = with_uses(
         file(
