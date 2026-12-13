@@ -63,6 +63,66 @@ fn extract(source: &str) -> RawExtraction {
     Java::new().extract(source.as_bytes())
 }
 
+#[test]
+fn a_call_inside_a_lambda_is_marked_and_one_in_a_method_body_is_not() {
+    let raw = extract(
+        r#"class Service {
+    int direct() {
+        return parse("a");
+    }
+
+    Runnable deferred() {
+        return () -> parse("b");
+    }
+
+    void handler(java.util.List<String> items) {
+        items.forEach(item -> parse(item));
+    }
+
+    Runnable field = () -> parse("d");
+
+    int parse(String s) { return s.length(); }
+}
+"#,
+    );
+    let marked: Vec<(&str, &str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| matches!(call.callee.as_str(), "parse" | "forEach"))
+        .map(|call| {
+            let site = raw.symbols[call.site_of.0 as usize].name.as_str();
+            (site, call.callee.as_str(), call.line, call.in_closure)
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", "parse", 3, false),
+            ("deferred", "parse", 7, true),
+            ("handler", "forEach", 11, false),
+            ("handler", "parse", 11, true),
+            ("field", "parse", 14, true),
+        ]
+    );
+}
+
+#[test]
+fn a_call_in_an_anonymous_class_method_stays_with_the_enclosing_method_unmarked() {
+    let raw = extract(
+        "class S {\n  void local() {\n    Runnable r = new Runnable() {\n      public void run() { parse(1); }\n    \
+         };\n    parse(2);\n  }\n}\n",
+    );
+
+    let marked: Vec<(&str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| call.callee == "parse")
+        .map(|call| {
+            let site = raw.symbols[call.site_of.0 as usize].name.as_str();
+            (site, call.line, call.in_closure)
+        })
+        .collect();
+
+    assert_eq!(marked, [("local", 4, false), ("local", 6, false)]);
+}
+
 fn symbol<'r>(symbols: &'r [Symbol], qualified: &str) -> &'r Symbol {
     symbols
         .iter()
