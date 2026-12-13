@@ -9,7 +9,7 @@ use kartta_lang::{
 use crate::config::is_vendored;
 use crate::generated::name_marks_generated;
 use crate::modules::{Configs, Modules};
-use crate::walk::{DEFAULT_IMPORT_FORM, MODULE_FORM, SCRIPT_USES_FORM};
+use crate::walk::{DEFAULT_IMPORT_FORM, MODULE_FORM, RENAMED_IMPORT_FORM, SCRIPT_USES_FORM};
 
 #[derive(PartialEq)]
 pub(crate) struct JstsResolver {
@@ -41,9 +41,17 @@ impl Resolver for JstsResolver {
             callable.key = format!("{path}#{}", callable.key);
         }
 
+        for re_export in &mut extraction.re_exports {
+            if re_export.source_path.is_empty() {
+                re_export.source_file = Some(path.to_owned());
+            }
+        }
         // constraint: the walk records re-exports in the order of their statements' directives
-        let mut re_exports = extraction.re_exports.iter_mut().peekable();
+        let mut re_exports = (extraction.re_exports.iter_mut())
+            .filter(|re_export| !re_export.source_path.is_empty())
+            .peekable();
         let mut module = false;
+        let mut imports_a_file = false;
         for directive in directives {
             if directive.form == MODULE_FORM {
                 module = true;
@@ -51,6 +59,11 @@ impl Resolver for JstsResolver {
             }
             if directive.form == SCRIPT_USES_FORM {
                 drop_script_uses(&mut extraction.uses, &directive.names, path);
+                continue;
+            }
+            if directive.form == RENAMED_IMPORT_FORM {
+                let imported = (extraction.includes.last()).filter(|_| imports_a_file);
+                bind_renamed(&mut extraction.bindings, directive.names, imported);
                 continue;
             }
             let target = modules.resolve(&directive.spec, path);
@@ -64,6 +77,7 @@ impl Resolver for JstsResolver {
             let default = (directive.form == DEFAULT_IMPORT_FORM)
                 .then(|| names.pop())
                 .flatten();
+            imports_a_file = target.is_some();
             match target {
                 Some(target) => {
                     (extraction.bindings).extend(default.map(|name| bind_default(name, &target)));
@@ -100,6 +114,27 @@ impl Resolver for JstsResolver {
 fn bind_default(name: String, target: &str) -> ImportBinding {
     let export = ImportBinding::DEFAULT_EXPORT.to_owned();
     ImportBinding::new(Some(name), Some(target.to_owned()), export)
+}
+
+// constraint: an import specifier binds its local name to what the module it imports exports under its imported name
+// (ECMA-262 ImportEntries, `spec.html:29797-29803`; TypeScript reads the imported name, `checker.ts:4049-4052`
+// getExternalModuleMember), so a call of the local name binds that export
+fn bind_renamed(
+    bindings: &mut Vec<ImportBinding>,
+    names: Vec<String>,
+    imported: Option<&IncludeRef>,
+) {
+    let Some(IncludeRef { target, .. }) = imported else {
+        return;
+    };
+    let mut names = names.into_iter();
+    while let (Some(imported), Some(local)) = (names.next(), names.next()) {
+        bindings.push(ImportBinding::new(
+            Some(local),
+            Some(target.to_owned()),
+            imported,
+        ));
+    }
 }
 
 // constraint: a name imported from a module outside the repository holds that module's code, so a member call through

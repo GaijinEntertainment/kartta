@@ -14,6 +14,9 @@ pub(crate) const MODULE_FORM: u32 = 2;
 /// A fact of the whole file, with an empty specifier: `names` holds the index among the file's uses of each use that
 /// binds only where the file is a script.
 pub(crate) const SCRIPT_USES_FORM: u32 = 3;
+/// The specifiers of the import whose directive comes just before, with an empty specifier, that bind a name other
+/// than the one they import: `names` holds each imported name, then the name it binds.
+pub(crate) const RENAMED_IMPORT_FORM: u32 = 4;
 
 /// Records the indices among `raw`'s uses of those that bind only where the file is a script.
 pub(super) fn mark_script_uses(raw: &mut RawExtraction, uses: &[usize]) {
@@ -45,6 +48,37 @@ impl Emitter<'_> {
             directive.form = DEFAULT_IMPORT_FORM;
             directive.names.push(text(default, self.source));
         }
+        let renamed = self.renamed_imports(node);
+        if !renamed.is_empty() {
+            let mut directive =
+                RawDirective::new(RENAMED_IMPORT_FORM, String::new(), start_line(node));
+            directive.names = renamed;
+            self.raw.directives.push(directive);
+        }
+    }
+
+    /// Each imported name of `statement`'s specifiers that bind another name, then the name it binds.
+    fn renamed_imports(&self, statement: Node<'_>) -> Vec<String> {
+        let mut renamed = Vec::new();
+        let specifiers = (child_nodes(statement).filter(|clause| clause.kind() == "import_clause"))
+            .flat_map(child_nodes)
+            .filter(|imports| imports.kind() == "named_imports")
+            .flat_map(child_nodes)
+            .filter(|specifier| specifier.kind() == "import_specifier");
+        for specifier in specifiers {
+            let (Some(name), Some(alias)) = (
+                specifier.child_by_field_name("name"),
+                specifier.child_by_field_name("alias"),
+            ) else {
+                continue;
+            };
+            let imported = unquote(text(name, self.source));
+            let local = text(alias, self.source);
+            if imported != local {
+                renamed.extend([imported, local]);
+            }
+        }
+        renamed
     }
 
     /// Declares the names `binder`, an import or a declarator that [`binds_a_require`], binds until `until`.
@@ -67,6 +101,7 @@ impl Emitter<'_> {
                 .chain(handed_out(node))
                 .map(|name| text(name, self.source));
             self.exported_names.extend(local_names);
+            self.renamed_exports(node);
             self.default_export(node);
             return;
         };
@@ -110,6 +145,28 @@ impl Emitter<'_> {
             });
         }
         self.raw.directives.push(directive);
+    }
+
+    // constraint: an export specifier that renames exports the local binding of its first name under its second
+    // (ECMA-262 ExportEntriesForModule, `spec.html:30144-30155`)
+    fn renamed_exports(&mut self, node: Node<'_>) {
+        for export in export_specifiers(node) {
+            let (Some(name), Some(alias)) = (
+                export.child_by_field_name("name"),
+                export.child_by_field_name("alias"),
+            ) else {
+                continue;
+            };
+            let source_name = text(name, self.source);
+            let local_name = unquote(text(alias, self.source));
+            if local_name != source_name {
+                (self.raw.re_exports).push(RawReExport::new(
+                    local_name,
+                    source_name,
+                    String::new(),
+                ));
+            }
+        }
     }
 
     fn default_export(&mut self, node: Node<'_>) {

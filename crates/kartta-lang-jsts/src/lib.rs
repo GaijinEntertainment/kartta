@@ -73,7 +73,8 @@
 //!   class stay their block's. Outside every definition, at file scope, the walk records the same uses of those names,
 //!   and no member.
 //! - Overload signatures joined to the implementation that follows them, as one callable.
-//! - Imports, `require` and dynamic `import()` of a string, and `export … from` re-exports, a type-only one included.
+//! - Imports, `require` and dynamic `import()` of a string, and `export … from` re-exports, a type-only one included,
+//!   and `export { answer as reply }`, a re-export of the file's own `answer`.
 //!
 //! Export assignments, `module.exports = …` and `exports.f = …`, are not modelled: a function that exists only as the
 //! right side of one yields no symbol. No symbol is an entry point. They still make a JavaScript file a module, whose
@@ -113,7 +114,10 @@
 //! repository where the specifier resolves to no file, so a member call through it, `<Dialog.Footer>` with `Dialog`
 //! from `@chakra-ui/react`, and a call of the name itself, `useState()` with `useState` from `react`, bind no
 //! definition of the repository outside the caller's file; a specifier that starts with `.`, `/` or `#` names a file
-//! of the repository whether it resolves or not.
+//! of the repository whether it resolves or not. An import specifier that renames, `import { answer as direct }`, of a
+//! specifier that resolves, binds its local name to that file under the imported name, so a bare call or use of
+//! `direct` binds the file's `answer`, or what the file's re-exports reach, and a member call on `direct` reads
+//! nothing of the file.
 //!
 //! The resolver keeps only what it derived: the aliases of each `tsconfig.json` and `jsconfig.json`, the `imports` of
 //! each `package.json`, and each package's name, directory, `exports` and entry. A resolver built again over an edit
