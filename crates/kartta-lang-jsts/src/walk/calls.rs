@@ -40,6 +40,9 @@ const TEST_HOOKS: [&str; 4] = ["beforeEach", "afterEach", "beforeAll", "afterAll
 /// arguments, so every other call holds 0.
 const THROUGH_A_PARAMETER: u8 = u8::MAX;
 
+/// How many calls a path of calls holds at most, so that each call of a chain reads a bounded part of it.
+const PATH_CALLS: usize = 8;
+
 impl Emitter<'_> {
     pub(super) fn jsx_call(&mut self, node: Node<'_>, site_of: SymbolId) {
         let Some(name) = node.child_by_field_name("name") else {
@@ -123,8 +126,14 @@ impl Emitter<'_> {
             self.push_directive(unquote(specifier), start_line(node), binder);
         }
 
+        // constraint: a minifier's names say nothing of a type, and a bundle writes most of its calls on another call's
+        // result, so in a generated file such a call keeps the empty receiver
         let recorded = if on_this {
             receiver.clone()
+        } else if !self.file_is_generated
+            && let Some(result) = called_object(node)
+        {
+            Some(self.returned_path(result).unwrap_or_default())
         } else {
             self.value_receiver(receiver.clone())
         };
@@ -156,33 +165,32 @@ impl Emitter<'_> {
 
     /// The path of calls a call spells from the owner it is written on: `opened()`, `Kartta::open()`,
     /// `Kartta::open()::child()`, with `?` after a call an `await` takes. A call on a value of no known type spells
-    /// none.
+    /// none, nor does a bare call of a value or a parameter, or a chain of more than [`PATH_CALLS`] calls.
     pub(super) fn returned_path(&self, value: Node<'_>) -> Option<String> {
-        let (mut call, mut awaited) = match value.kind() {
-            "await_expression" => (value.named_child(0)?, "?"),
-            _ => (value, ""),
-        };
         let mut outer_calls = Vec::new();
+        let mut next = value;
         loop {
-            if call.kind() != "call_expression" {
+            let (call, awaited) = match next.kind() {
+                "await_expression" => (next.named_child(0)?, "?"),
+                _ => (next, ""),
+            };
+            if call.kind() != "call_expression" || outer_calls.len() == PATH_CALLS {
                 return None;
             }
             let (callee, written) = call_target(call, self.source);
             if callee.is_empty() {
                 return None;
             }
-            let chained = (call.child_by_field_name("function"))
-                .and_then(|function| function.child_by_field_name("object"))
-                .filter(|object| object.kind() == "call_expression");
-            if let Some(object) = chained {
+            if let Some(object) = called_object(call) {
                 outer_calls.push((callee, awaited));
-                (call, awaited) = (object, "");
+                next = object;
                 continue;
             }
             let owner = self
                 .this_owner(call)
                 .or_else(|| self.value_receiver(written));
             let mut path = match owner.as_deref() {
+                None if self.holds_a_value(&callee) => return None,
                 None => format!("{callee}(){awaited}"),
                 Some("") => return None,
                 Some(owner) => format!("{owner}::{callee}(){awaited}"),
@@ -195,6 +203,16 @@ impl Emitter<'_> {
             }
             return Some(path);
         }
+    }
+
+    // constraint: TypeScript types a call of a value by the call signatures of the value's type, which the walk does
+    // not read for a value or a parameter, and the graph reads a path's bare start by its name, which reaches no name a
+    // body declares, so what a call of any of them returns is nothing a namesake of its name tells
+    fn holds_a_value(&self, name: &str) -> bool {
+        matches!(
+            self.bindings.get(name.as_bytes()),
+            Some(Binding::Value(_) | Binding::Local(..) | Binding::Parameter(_))
+        )
     }
 
     fn this_owner(&self, call: Node<'_>) -> Option<String> {
@@ -323,6 +341,18 @@ pub(super) const fn names_a_class(kind: SymbolKind) -> bool {
         kind,
         SymbolKind::Class | SymbolKind::Constant | SymbolKind::Variable
     )
+}
+
+/// The call a member call is written on, awaited or not: `opened()` in `opened().build()`, and `await opened()` in
+/// `(await opened()).build()`.
+fn called_object(call: Node<'_>) -> Option<Node<'_>> {
+    let mut object = (call.child_by_field_name("function"))
+        .filter(|function| function.kind() == "member_expression")?
+        .child_by_field_name("object")?;
+    while object.kind() == "parenthesized_expression" {
+        object = object.named_child(0)?;
+    }
+    matches!(object.kind(), "call_expression" | "await_expression").then_some(object)
 }
 
 fn registers_a_test(callee: &str, receiver: Option<&str>) -> bool {

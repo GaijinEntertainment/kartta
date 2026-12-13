@@ -856,6 +856,59 @@ fn a_local_a_call_or_a_new_initializes_records_the_path_of_calls() {
 }
 
 #[test]
+fn a_call_on_a_call_s_result_records_the_path_of_the_calls_it_is_written_on() {
+    let extraction = extracted(
+        "src/f.ts",
+        "import { Kartta } from './kartta';\n\
+         export class Suite {\n\
+         \x20 run(value: Kartta, list: Kartta[], make: () => Kartta) {\n\
+         \x20   opened().a();\n\
+         \x20   Kartta.open().child().b();\n\
+         \x20   this.made().c();\n\
+         \x20   value.child().d();\n\
+         \x20   list[0].child().e();\n\
+         \x20   opened().s().s().s().s().s().s().s().f();\n\
+         \x20   opened().s().s().s().s().s().s().s().s().g();\n\
+         \x20   const { made } = value;\n    made().h();\n\
+         \x20   make().i();\n\
+         \x20   (await connect()).j();\n\
+         \x20   (await connect()).child().l();\n\
+         \x20   function local(): Kartta {\n      return value;\n    }\n    local().m();\n\
+         \x20   new Kartta().k();\n\
+         \x20 }\n\
+         }\n",
+    );
+
+    let receiver_of = |callee: &str| {
+        (extraction.calls.iter())
+            .find(|call| call.callee == callee)
+            .and_then(|call| call.receiver.as_deref())
+    };
+    assert_eq!(receiver_of("a"), Some("opened()"));
+    assert_eq!(receiver_of("b"), Some("Kartta::open()::child()"));
+    assert_eq!(receiver_of("c"), Some("Suite::made()"));
+    assert_eq!(receiver_of("d"), Some("Kartta::child()"));
+    assert_eq!(receiver_of("e"), Some(""));
+    assert_eq!(
+        receiver_of("f"),
+        Some("opened()::s()::s()::s()::s()::s()::s()::s()")
+    );
+    assert_eq!(receiver_of("g"), Some(""));
+    assert_eq!(receiver_of("h"), Some(""));
+    assert_eq!(receiver_of("i"), Some(""));
+    assert_eq!(receiver_of("j"), Some("connect()?"));
+    assert_eq!(receiver_of("k"), Some(""));
+    assert_eq!(receiver_of("l"), Some("connect()?::child()"));
+    assert_eq!(receiver_of("m"), Some(""));
+
+    let generated = extracted(
+        "src/g.ts",
+        "// @generated\nexport function g() {\n  opened().a();\n}\n",
+    );
+    assert_eq!(calls(&generated), [("a", Some("")), ("opened", None)]);
+}
+
+#[test]
 fn a_javascript_receiver_the_file_declares_names_no_type() {
     let extraction = extracted(
         "src/f.js",
@@ -1553,18 +1606,10 @@ fn a_bare_call_of_a_name_a_parameter_does_not_hold_keeps_its_call() {
 fn a_member_call_on_an_unnamed_expression_keeps_an_empty_receiver() {
     let extraction = extracted(
         "src/f.ts",
-        "export function f() { items[0].close(); this.pool.get(); make().run(); }\n",
+        "export function f() { items[0].close(); this.pool.get(); }\n",
     );
 
-    assert_eq!(
-        calls(&extraction),
-        [
-            ("close", Some("")),
-            ("get", Some("")),
-            ("run", Some("")),
-            ("make", None)
-        ]
-    );
+    assert_eq!(calls(&extraction), [("close", Some("")), ("get", Some(""))]);
 }
 
 #[test]
