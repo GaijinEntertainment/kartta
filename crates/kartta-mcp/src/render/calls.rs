@@ -97,6 +97,7 @@ fn edge(tag: &'static str, reached: &Reached<'_>) -> Element {
             "through",
             reached.through.map(|parent| parent.qualified_name),
         )
+        .flag("in_closure", reached.in_closure)
 }
 
 /// The `find_call_path` answer: one `<match>` per family graph both names select a symbol in. With none, each end
@@ -750,14 +751,17 @@ fn site_record(record: &SiteRecord<'_>) -> String {
         .attr("site", record.site)
         .attr("at", at.join(","))
         .optional("confidence", record.band)
+        .flag("in_closure", record.in_closure)
         .close()
 }
 
-/// The sites one enclosing symbol holds of one kind and confidence band, on the lines they are on.
+/// The sites one enclosing symbol holds of one kind and confidence band, on the lines they are on, and whether a
+/// closure holds its call, which a caller makes from one line.
 struct SiteRecord<'g> {
     enclosing: Definition<'g>,
     site: &'static str,
     band: Option<&'static str>,
+    in_closure: bool,
     lines: Vec<u32>,
 }
 
@@ -782,6 +786,7 @@ fn site_records<'g>(sites: &[Reference<'g>]) -> Vec<SiteRecord<'g>> {
             enclosing: site.site_of,
             site: kind,
             band,
+            in_closure: site.in_closure,
             lines: vec![site.line],
         });
     }
