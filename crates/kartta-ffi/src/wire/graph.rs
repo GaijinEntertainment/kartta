@@ -258,6 +258,7 @@ pub(crate) const fn is_zero(count: &usize) -> bool {
 struct FileScopeDef<'g> {
     file: &'g str,
     confidence: u8,
+    depth: u32,
 }
 
 #[derive(Serialize)]

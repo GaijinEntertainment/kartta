@@ -804,6 +804,8 @@ The fields of [`Walk`](#walk), and:
   include; 85 where the top level reads the name through the body that types the value, as Ruby's pasted bodies do. In
   a `references` part a member's file that sees it the first three ways is 15, a guess, as such a name keeps no
   receiver.
+- `depth` (integer, always): How many calls away from the root of a walk over callers the file is, as `reached` counts
+  them: 1, for a file whose top level names the root. 1 in a `references` part too.
 
 ### SelfCall
 

@@ -130,6 +130,9 @@ type FileScope struct {
 	// where the top level reads the name through the body that types the value, as Ruby's pasted bodies do. In
 	// References a member's file that sees it the first three ways is 15, a guess, as such a name keeps no receiver.
 	Confidence int `json:"confidence"`
+	// Depth is how many calls away from the root of a walk over callers the file is, as Reached counts them: 1, for a
+	// file whose top level names the root. 1 in References too.
+	Depth int `json:"depth"`
 }
 
 // Candidate is a symbol a name also selects that the answer passed over, and the count the query ranked it by.

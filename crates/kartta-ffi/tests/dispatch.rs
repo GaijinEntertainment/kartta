@@ -1418,14 +1418,14 @@ fn callers_answers_the_files_whose_top_level_calls_the_root() {
 
     assert_eq!(
         own["matches"][0]["file_scope"],
-        json!([{ "file": "bin/run.sh", "confidence": 80 }])
+        json!([{ "file": "bin/run.sh", "confidence": 80, "depth": 1 }])
     );
     assert_eq!(own["matches"][0]["reached"], json!([]));
     assert_eq!(
         included["matches"][0]["file_scope"],
         json!([
-            { "file": "bin/check.sh", "confidence": 70 },
-            { "file": "bin/run.sh", "confidence": 70 }
+            { "file": "bin/check.sh", "confidence": 70, "depth": 1 },
+            { "file": "bin/run.sh", "confidence": 70, "depth": 1 }
         ]),
         "the files come in path order"
     );
