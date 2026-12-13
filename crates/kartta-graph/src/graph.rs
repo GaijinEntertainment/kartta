@@ -1100,28 +1100,10 @@ impl Graph {
                 if class.is_some() {
                     stored = stored.on_a_class();
                 }
-                if call.binds_apart {
-                    stored = stored.binding_apart();
-                }
-                if call.calls_a_method {
-                    stored = stored.calling_a_method();
-                }
-                if call.calls_a_value {
-                    stored = stored.calling_a_value();
-                }
-                if call.sends_a_message {
-                    stored = stored.sending_a_message();
-                }
-                if call.initializes_by_default {
-                    stored = stored.initializing_by_default();
-                }
-                if call.made_by_a_container {
-                    stored = stored.by_a_container();
-                }
                 if extraction.calls_name_no_type {
                     stored = stored.naming_no_type();
                 }
-                stored
+                with_written_marks(stored, call)
             })
             .collect();
         let argument_types = self.store_argument_types(extraction, &written);
@@ -1567,6 +1549,28 @@ fn folded(extraction: &Extraction) -> Box<[Folded]> {
         .collect();
     folded.sort_by_key(|folded| folded.definition);
     folded.into_boxed_slice()
+}
+
+/// `stored` with the marks of how `call` is written that the call's own record carries.
+fn with_written_marks(mut stored: StoredCall, call: &kartta_lang::CallRef) -> StoredCall {
+    type Mark = fn(StoredCall) -> StoredCall;
+    let marks: [(bool, Mark); 6] = [
+        (call.binds_apart, StoredCall::binding_apart),
+        (call.calls_a_method, StoredCall::calling_a_method),
+        (call.calls_a_value, StoredCall::calling_a_value),
+        (call.sends_a_message, StoredCall::sending_a_message),
+        (
+            call.initializes_by_default,
+            StoredCall::initializing_by_default,
+        ),
+        (call.made_by_a_container, StoredCall::by_a_container),
+    ];
+    for (set, mark) in marks {
+        if set {
+            stored = mark(stored);
+        }
+    }
+    stored
 }
 
 fn local_calls(extraction: &Extraction) -> Box<[StoredLocalCall]> {
