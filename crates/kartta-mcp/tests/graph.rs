@@ -4099,7 +4099,7 @@ fn find_callers_lists_the_files_whose_top_level_calls_the_function() {
                     r#"<match lang="bash" of="setup" loc="bin/run.sh:4-6" total="0" "#,
                     r#"file_scope="1">"#,
                 ),
-                r#"<file_scope path="bin/run.sh"/>"#,
+                r#"<file_scope path="bin/run.sh" hops="1"/>"#,
                 "</match>",
                 "</callers>",
             ]),
@@ -4109,7 +4109,7 @@ fn find_callers_lists_the_files_whose_top_level_calls_the_function() {
                     r#"<match lang="bash" of="shared" loc="lib/common.sh:1-3" total="0" "#,
                     r#"file_scope="1">"#,
                 ),
-                r#"<file_scope path="bin/run.sh" confidence="likely"/>"#,
+                r#"<file_scope path="bin/run.sh" confidence="likely" hops="1"/>"#,
                 "</match>",
                 "</callers>",
             ]),
@@ -4135,6 +4135,9 @@ fn find_callers_lists_the_files_whose_top_level_calls_the_function() {
 }
 
 const LIMIT_CUT: &str = "the limit cut this list - a higher limit lists the rest";
+
+const CALLERS_FILE_SCOPE_CUT: &str = " - no parameter lists the rest, and grep of the name's last segment finds them \
+                                      among its other uses";
 
 #[test]
 fn find_callers_and_find_references_list_the_first_50_file_scope_users_and_count_every_one() {
@@ -4164,10 +4167,10 @@ fn find_callers_and_find_references_list_the_first_50_file_scope_users_and_count
         .map(|(path, _)| path.as_str())
         .collect();
     let cuts = [
-        "no parameter lists the rest, and grep of the name's last segment finds them among its other uses",
-        "a narrower sites_under lists the rest under it",
+        (r#" hops="1""#, CALLERS_FILE_SCOPE_CUT),
+        ("", " - a narrower sites_under lists the rest under it"),
     ];
-    for (answer, way) in answers[..2].iter().zip(cuts) {
+    for (answer, (hops, way)) in answers[..2].iter().zip(cuts) {
         assert!(
             answer.contains(r#"file_scope="51" file_scope_shown="50""#),
             "{answer}"
@@ -4180,8 +4183,8 @@ fn find_callers_and_find_references_list_the_first_50_file_scope_users_and_count
         assert_eq!(listed, first, "the first 50 in path order: {answer}");
         assert!(
             answer.contains(&format!(
-                "<file_scope path=\"bin/run49.sh\" confidence=\"likely\"/>\na fixed cap cut these file_scope \
-                 records - {way}\n"
+                "<file_scope path=\"bin/run49.sh\" confidence=\"likely\"{hops}/>\na fixed cap cut these file_scope \
+                 records{way}\n"
             )),
             "{answer}"
         );
