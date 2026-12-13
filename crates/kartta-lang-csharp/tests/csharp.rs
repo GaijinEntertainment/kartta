@@ -50,6 +50,56 @@ fn extract(source: &str) -> RawExtraction {
     CSharp::new().extract(source.as_bytes())
 }
 
+#[test]
+fn a_call_inside_a_lambda_is_marked_and_one_in_a_method_body_is_not() {
+    let raw = extract(
+        r#"class Service
+{
+    int Direct()
+    {
+        return Parse("a");
+    }
+
+    Func<int> Deferred()
+    {
+        return () => Parse("b");
+    }
+
+    void Handler(List<string> items)
+    {
+        items.ForEach(item => Parse(item));
+        Action once = delegate { Parse("c"); };
+        int Local() => Parse("d");
+    }
+
+    Func<int> Field = () => Parse("e");
+
+    int Parse(string s) => s.Length;
+}
+"#,
+    );
+    let marked: Vec<(&str, &str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| matches!(call.callee.as_str(), "Parse" | "ForEach"))
+        .map(|call| {
+            let site = raw.symbols[call.site_of.0 as usize].name.as_str();
+            (site, call.callee.as_str(), call.line, call.in_closure)
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("Direct", "Parse", 5, false),
+            ("Deferred", "Parse", 10, true),
+            ("Handler", "ForEach", 15, false),
+            ("Handler", "Parse", 15, true),
+            ("Handler", "Parse", 16, true),
+            ("Handler", "Parse", 17, true),
+            ("Field", "Parse", 20, true),
+        ]
+    );
+}
+
 fn symbol<'r>(symbols: &'r [Symbol], qualified: &str) -> &'r Symbol {
     symbols
         .iter()
