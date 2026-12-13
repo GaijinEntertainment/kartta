@@ -28,6 +28,15 @@ function of the name its own file declares, else the one a file it requires expo
 `private`, as a call of the name binds it; `@@mod::f` binds the `f` its own file declares where `mod` is its own module,
 and as `mod::f()` does otherwise.
 
+A name read as a value is a use of the global constant or variable of its name, written bare or as `mod::x`, unless a
+binding the compiler looks up first holds it: an `assume` alias or a `let` or `var` of an enclosing block from its
+declaration on, an argument of the function or of an enclosing block, a variable of an enclosing loop or comprehension,
+and in a method that is not `static` or that `[class_method]` or `[explicit_const_class_method]` gives `self`, `self`
+and the fields its class declares. `=`, `<-` and `:=` write their target; an operator that assigns, `+=` or `<<=`, and
+`++` or `--` update it. A name a pipe passes a value to, `x |> f`, is no read: the compiler calls it. Such a use binds
+as a function's address does, and never a variable, a constant or an enum that only the files requiring its file reach,
+since code compiled where it is written reads only a global its own module reaches. Quoted code records no such read.
+
 Code that a macro takes as data runs where its result is compiled, not where it is written, so a call or a construction
 in it is no call of the enclosing `def`: `quote(foo())` calls `quote` and uses `foo`, which the compiled code names.
 That code is the argument of `quote`, `qmacro`, `qmacro_block`, `qmacro_block_to_array`, `qmacro_expr` and

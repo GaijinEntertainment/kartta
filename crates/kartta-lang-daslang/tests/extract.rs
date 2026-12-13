@@ -162,11 +162,7 @@ fn daslang_conventions_are_the_default_but_macros_value_uses_type_uses_and_recei
     expected.base_receivers = &["super"];
     expected.receiver_members = ReceiverMembers::Inherited;
     expected.type_uses = TypeUses::Nowhere;
-    expected.unrecorded_data = &[
-        SymbolKind::Field,
-        SymbolKind::Variable,
-        SymbolKind::Constant,
-    ];
+    expected.unrecorded_data = &[SymbolKind::Field];
     expected.includers = Some("the files whose require or include names this file");
 
     assert_eq!(Daslang::new().conventions(), expected);
@@ -200,7 +196,7 @@ def draw(p : Point; a : Alias?; all : array<Point>) : Point {
 }
 
 #[test]
-fn a_read_or_a_write_of_a_field_a_variable_or_a_constant_is_no_use_of_it() {
+fn a_read_or_a_write_of_a_global_is_a_use_of_it_and_of_a_field_or_an_argument_none() {
     let raw = extract(
         "options gen2
 let {
@@ -239,15 +235,138 @@ def bump(var p : Point) : int {
             ("x", SymbolKind::Field)
         ]
     );
-    assert!(raw.uses.is_empty(), "{:?}", raw.uses);
+    let bump = id_of(&raw, "bump");
+    let uses: Vec<(&str, &Receiver, SymbolId, u32, Access)> = raw
+        .uses
+        .iter()
+        .map(|used| {
+            (
+                used.name.as_str(),
+                &used.receiver,
+                used.site_of,
+                used.line,
+                used.access,
+            )
+        })
+        .collect();
     assert_eq!(
-        Daslang::new().conventions().unrecorded_data,
+        uses,
         [
-            SymbolKind::Field,
-            SymbolKind::Variable,
-            SymbolKind::Constant
+            ("counter", &Receiver::Bare, bump, 12, Access::Update),
+            ("LIMIT", &Receiver::Bare, bump, 12, Access::Read),
+            ("counter", &Receiver::Bare, bump, 13, Access::Read),
         ]
     );
+    assert_eq!(
+        Daslang::new().conventions().unrecorded_data,
+        [SymbolKind::Field]
+    );
+}
+
+#[test]
+fn an_assignment_writes_its_target_and_an_operator_that_assigns_updates_it() {
+    let raw = extract(
+        "options gen2
+var {
+  a : int
+  b : int
+  c : array<int>
+}
+def touch() {
+  a = 1
+  b <- a
+  c := [1]
+  a <<= 2
+  --b
+  b++
+  print(\"{a == b} {a <= b}\")
+}
+",
+    );
+
+    let uses: Vec<(&str, u32, Access)> = raw
+        .uses
+        .iter()
+        .map(|used| (used.name.as_str(), used.line, used.access))
+        .collect();
+    assert_eq!(
+        uses,
+        [
+            ("a", 8, Access::Write),
+            ("b", 9, Access::Write),
+            ("a", 9, Access::Read),
+            ("c", 10, Access::Write),
+            ("a", 11, Access::Update),
+            ("b", 12, Access::Update),
+            ("b", 13, Access::Update),
+            ("a", 14, Access::Read),
+            ("b", 14, Access::Read),
+            ("a", 14, Access::Read),
+            ("b", 14, Access::Read),
+        ]
+    );
+}
+
+#[test]
+fn a_name_a_local_binding_holds_or_quoted_code_reads_is_no_use() {
+    let raw = extract(
+        "options gen2
+class Unit {
+  hp : int
+  def heal(amount : int) {
+    hp += amount
+    self.hp = hp
+  }
+  def static make() : int {
+    return hp
+  }
+  [class_method]
+  def static grow() {
+    hp += 1
+  }
+}
+def run(n : int) {
+  let (first, second) = pair()
+  var total = first + second
+  assume alias = total
+  for (i, j in range(n), range(n)) {
+    total += i + j
+  }
+  each(items) $(item) {
+    total += item + alias
+  }
+  let q = quote(level + 1)
+  let squares <- [for (k in range(n)); k * k]
+}
+",
+    );
+
+    let uses: Vec<(&str, u32)> = raw
+        .uses
+        .iter()
+        .map(|used| (used.name.as_str(), used.line))
+        .collect();
+    assert_eq!(uses, [("hp", 9), ("items", 23)]);
+}
+
+#[test]
+fn a_name_a_pipe_passes_a_value_to_is_no_read_of_it() {
+    let raw = extract(
+        "options gen2
+def run() {
+  counter |> print
+  print <| counter
+  counter |> mod::log
+}
+",
+    );
+
+    let uses: Vec<(&str, u32)> = raw
+        .uses
+        .iter()
+        .map(|used| (used.name.as_str(), used.line))
+        .collect();
+    assert_eq!(uses, [("counter", 3), ("counter", 4), ("counter", 5)]);
 }
 
 #[test]
@@ -282,7 +401,9 @@ let {
         [
             ("handler", &Receiver::Bare, setup, 5),
             ("handler", &Receiver::Bare, setup, 6),
+            ("items", &Receiver::Bare, setup, 7),
             ("less", &Receiver::Qualifier("cmp".to_owned()), setup, 7),
+            ("hash", &Receiver::Bare, setup, 8),
             ("handler", &Receiver::Bare, FILE_SCOPE, 11),
         ]
     );
@@ -682,6 +803,7 @@ fn quoted_code_records_a_call_as_a_use_of_its_name_and_no_call() {
             ("foo", &Receiver::Bare, 3),
             ("baz", &Receiver::Bare, 4),
             ("handler", &Receiver::Bare, 4),
+            ("path", &Receiver::Bare, 5),
             ("helper", &Receiver::Bare, 6),
             ("other", &in_mod, 6),
             ("Widget", &Receiver::Bare, 7),
@@ -719,7 +841,7 @@ fn a_qmatch_pattern_records_no_call_but_the_matched_expression_runs() {
             ("find", None)
         ]
     );
-    assert_eq!(used_names(&raw), ["foo", "bar", "limit", "helper"]);
+    assert_eq!(used_names(&raw), ["foo", "bar", "limit", "name", "helper"]);
 }
 
 #[test]

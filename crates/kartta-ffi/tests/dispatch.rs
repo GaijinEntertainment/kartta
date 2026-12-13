@@ -2233,8 +2233,6 @@ fn every_data_kind_a_language_states_unrecorded_flags_its_references() {
     for (graph, name, kind) in [
         ("rust", "x", "field"),
         ("bash", "LOG", "var"),
-        ("daslang", "LIMIT", "const"),
-        ("daslang", "counter", "var"),
         ("daslang", "first", "field"),
         ("dshl", "mode", "field"),
         ("php", "TOP", "const"),
