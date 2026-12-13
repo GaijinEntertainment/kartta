@@ -340,6 +340,11 @@ pub(crate) struct GrepParams {
     /// Most match lines listed across all files, in path order; default 100.
     #[serde(default)]
     pub(crate) max_results: Option<NonZeroUsize>,
+    /// Head each run of matches with <in name kind lines/>, the innermost definition the code graph names holding them,
+    /// or <in definition="none"/> where it names none; a record holds past -- up to the next. A file no graph holds
+    /// carries graph="none". Default false.
+    #[serde(default)]
+    pub(crate) enclosing: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
