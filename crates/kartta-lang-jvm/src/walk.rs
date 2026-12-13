@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use kartta_lang::tree::{
-    child_nodes, line, named_child_nodes, preorder, signature, text, uncommented,
+    Closures, child_nodes, line, named_child_nodes, preorder, signature, text, uncommented,
 };
 use kartta_lang::{
     Banner, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
@@ -38,6 +38,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
         types: Vec::new(),
         sites: Vec::new(),
+        closures: Closures::default(),
         names: Names::default(),
         locals: HashMap::new(),
         scopes: Vec::new(),
@@ -77,7 +78,8 @@ struct Walk<'s> {
     flags: SymbolFlags,
     types: Vec<OpenType>,
     /// The symbols whose declaration is open at the node the walk visits, with the byte each ends at.
-    sites: Vec<(usize, SymbolId)>,
+    sites: Vec<(Range<usize>, SymbolId)>,
+    closures: Closures,
     names: Names,
     /// The local variables and parameters in scope at the node the walk visits, with the type each is declared as
     /// where the walk can name it.
@@ -105,7 +107,7 @@ impl Walk<'_> {
         while self.types.last().is_some_and(|open| open.end <= start) {
             self.types.pop();
         }
-        while self.sites.last().is_some_and(|&(end, _)| end <= start) {
+        while self.sites.last().is_some_and(|(span, _)| span.end <= start) {
             self.sites.pop();
         }
         while self.scopes.last().is_some_and(|&(end, _, _)| end <= start) {
@@ -163,8 +165,25 @@ impl Walk<'_> {
                 true
             }
             _ if self.sites.is_empty() => true,
-            _ => self.body(node),
+            _ => self.body_in_closures(node),
         }
+    }
+
+    /// Visits `node` inside a symbol's declaration, and marks each call it records that a closure inside that
+    /// declaration holds.
+    fn body_in_closures(&mut self, node: Node<'_>) -> bool {
+        let recorded = self.raw.calls.len();
+        let goes_on = self.body(node);
+        let holder_start = self.sites.last().map_or(0, |(span, _)| span.start);
+        if self.raw.calls.len() > recorded && self.closures.hold(node.start_byte(), holder_start) {
+            for call in &mut self.raw.calls[recorded..] {
+                call.in_closure = true;
+            }
+        }
+        if matches!(node.kind(), "lambda_expression") {
+            self.closures.open(node);
+        }
+        goes_on
     }
 
     /// The symbol whose declaration holds the node the walk visits.
@@ -178,7 +197,7 @@ impl Walk<'_> {
     }
 
     fn open_site(&mut self, node: Node<'_>, id: SymbolId) {
-        self.sites.push((node.end_byte(), id));
+        self.sites.push((node.byte_range(), id));
         self.locals.clear();
         self.scopes.clear();
     }
@@ -387,7 +406,7 @@ impl Walk<'_> {
         let start = declarator.start_byte();
         if let Some(at) = self.declarators.iter().position(|&(at, _)| at == start) {
             let (_, id) = self.declarators.swap_remove(at);
-            self.sites.push((declarator.end_byte(), id));
+            self.sites.push((declarator.byte_range(), id));
         }
     }
 

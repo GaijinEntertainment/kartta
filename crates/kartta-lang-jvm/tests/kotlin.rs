@@ -74,6 +74,69 @@ fn extract(source: &str) -> RawExtraction {
     Kotlin::new().extract(source.as_bytes())
 }
 
+#[test]
+fn a_call_inside_a_lambda_is_marked_and_one_in_a_function_body_is_not() {
+    let raw = extract(
+        r#"class Service {
+    fun direct(): Int {
+        return parse("a")
+    }
+
+    fun deferred(): () -> Int {
+        return { parse("b") }
+    }
+
+    fun handler(items: List<String>) {
+        items.forEach { parse(it) }
+        val once = fun() { parse("c") }
+    }
+
+    val field = lazy { parse("d") }
+
+    fun parse(s: String): Int = s.length
+}
+"#,
+    );
+    let marked: Vec<(&str, &str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| matches!(call.callee.as_str(), "parse" | "forEach" | "lazy"))
+        .map(|call| {
+            let site = raw.symbols[call.site_of.0 as usize].name.as_str();
+            (site, call.callee.as_str(), call.line, call.in_closure)
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", "parse", 3, false),
+            ("deferred", "parse", 7, true),
+            ("handler", "forEach", 11, false),
+            ("handler", "parse", 11, true),
+            ("handler", "parse", 12, true),
+            ("field", "lazy", 15, false),
+            ("field", "parse", 15, true),
+        ]
+    );
+}
+
+#[test]
+fn a_call_in_an_object_expression_method_stays_with_the_enclosing_function_unmarked() {
+    let raw = extract(
+        "class S {\n  fun local() {\n    val r = object : Runnable {\n      \
+         override fun run() { parse(1) }\n    }\n    parse(2)\n  }\n}\n",
+    );
+
+    let marked: Vec<(&str, u32, bool)> = (raw.calls.iter())
+        .filter(|call| call.callee == "parse")
+        .map(|call| {
+            let site = raw.symbols[call.site_of.0 as usize].name.as_str();
+            (site, call.line, call.in_closure)
+        })
+        .collect();
+
+    assert_eq!(marked, [("local", 4, false), ("local", 6, false)]);
+}
+
 fn symbol<'r>(symbols: &'r [Symbol], qualified: &str) -> &'r Symbol {
     symbols
         .iter()
