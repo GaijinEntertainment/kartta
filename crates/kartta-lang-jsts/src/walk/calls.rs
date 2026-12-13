@@ -279,9 +279,9 @@ impl Emitter<'_> {
         if receiver.is_none() && !self.function_spans.is_empty() {
             match self.bindings.get(callee.as_bytes()) {
                 Some(&Binding::Local(local, _)) if site_of != FILE_SCOPE => {
-                    self.raw
-                        .local_calls
-                        .push(LocalCall::new(site_of, local, start_line(node)));
+                    let mut local_call = LocalCall::new(site_of, local, start_line(node));
+                    local_call.in_closure = self.in_closure(node);
+                    self.raw.local_calls.push(local_call);
                     return;
                 }
                 Some(Binding::Parameter(_)) if self.file_is_generated => binds_apart = true,
@@ -296,6 +296,7 @@ impl Emitter<'_> {
             }
         }
         let mut call = CallRef::new(site_of, callee, receiver, start_line(node));
+        call.in_closure = self.in_closure(node);
         call.binds_apart = binds_apart;
         call.calls_a_value = calls_a_value;
         call.arguments = arguments;

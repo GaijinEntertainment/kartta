@@ -32,7 +32,8 @@ impl Emitter<'_> {
         let access = access_of(member);
         if let Some(literal) = self.literal_held_by(object) {
             let key = (literal, &self.source[property.byte_range()]);
-            (self.literals).use_property(caller, key, (access, start_line(property)));
+            let in_closure = self.in_closure(property);
+            (self.literals).use_property(caller, key, (access, start_line(property), in_closure));
         }
         self.push_use(caller, property, (receiver, access));
     }

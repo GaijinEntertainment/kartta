@@ -10,7 +10,7 @@ type Property<'s> = (usize, &'s [u8]);
 #[derive(Default)]
 pub(super) struct Literals<'s> {
     accessors: HashMap<Property<'s>, [Option<SymbolId>; 2]>,
-    uses: Vec<(SymbolId, Property<'s>, Access, u32)>,
+    uses: Vec<(SymbolId, Property<'s>, Access, u32, bool)>,
 }
 
 impl<'s> Literals<'s> {
@@ -19,14 +19,16 @@ impl<'s> Literals<'s> {
         self.accessors.entry(property).or_default()[usize::from(is_setter)] = Some(accessor);
     }
 
-    /// Records the use of `property` that `site_of` makes on `line` with `access`.
+    /// Records the use of `property` that `site_of` makes on `line` with `access`, inside a closure of `site_of` where
+    /// `in_closure`.
     pub(super) fn use_property(
         &mut self,
         site_of: SymbolId,
         property: Property<'s>,
-        (access, line): (Access, u32),
+        (access, line, in_closure): (Access, u32, bool),
     ) {
-        self.uses.push((site_of, property, access, line));
+        self.uses
+            .push((site_of, property, access, line, in_closure));
     }
 
     // constraint: ECMAScript runs a property's getter for a read and its setter for a write, a read then a write for
@@ -34,7 +36,7 @@ impl<'s> Literals<'s> {
     // :21193)
     /// Records a local call of each accessor a recorded use runs.
     pub(super) fn settle(self, raw: &mut RawExtraction) {
-        for (site_of, property, access, line) in self.uses {
+        for (site_of, property, access, line, in_closure) in self.uses {
             let Some(&[getter, setter]) = self.accessors.get(&property) else {
                 continue;
             };
@@ -42,7 +44,11 @@ impl<'s> Literals<'s> {
             raw.local_calls.extend(
                 (runs.into_iter())
                     .filter_map(|(runs, accessor)| accessor.filter(|_| runs))
-                    .map(|accessor| LocalCall::new(site_of, accessor, line)),
+                    .map(|accessor| {
+                        let mut call = LocalCall::new(site_of, accessor, line);
+                        call.in_closure = in_closure;
+                        call
+                    }),
             );
         }
     }

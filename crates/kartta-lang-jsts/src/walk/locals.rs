@@ -35,8 +35,9 @@ impl<'s> Locals<'s> {
                 .filter(|(scope, _)| scope.contains(&at))
                 .min_by_key(|(scope, _)| scope.len());
             if let Some(&(_, local)) = innermost {
-                raw.local_calls
-                    .push(LocalCall::new(written.site_of, local, written.line));
+                let mut local_call = LocalCall::new(written.site_of, local, written.line);
+                local_call.in_closure = written.in_closure;
+                raw.local_calls.push(local_call);
                 bound.push(call);
             }
         }
