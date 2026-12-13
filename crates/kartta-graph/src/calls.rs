@@ -13,7 +13,7 @@ use kartta_lang::{Access, DataUses, SymbolKind};
 use crate::confidence;
 use crate::dispatch::{self, Declared, Dispatching};
 use crate::graph::{
-    Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Selector, distinct, is_data_kind,
+    Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Rename, Selector, distinct, is_data_kind,
     is_referent, keep_first, listed, narrow,
 };
 use crate::implementations::Types;
@@ -1183,26 +1183,51 @@ impl<'g> Calls<'g> {
         )
     }
 
-    fn renamings(&self, name: Str) -> Vec<Str> {
-        let mut names = vec![name];
+    /// `name`, then each name `renames` gives it.
+    fn renamings(name: Str, renames: &[Rename]) -> Vec<Str> {
+        let mut seen: HashSet<Str, FixedState> = HashSet::default();
+        let locals = renames.iter().map(|rename| rename.local_name);
+        std::iter::once(name)
+            .chain(locals)
+            .filter(|&local| seen.insert(local))
+            .collect()
+    }
+
+    /// The renamings that give `name` another name, and those that rename a name they gave, each with the file that
+    /// holds it.
+    fn renamed_in(&self, name: Str) -> Vec<Rename> {
+        let mut renames = Vec::new();
+        let mut sources = vec![name];
         let mut seen: HashSet<Str, FixedState> = HashSet::default();
         seen.insert(name);
         let mut next = 0;
-        while let Some(&source) = names.get(next) {
+        while let Some(&source) = sources.get(next) {
             next += 1;
-            let renamed = self.graph.renamed_from(source).iter();
-            names.extend(
-                renamed
-                    .map(|rename| rename.local_name)
-                    .filter(|&local| seen.insert(local)),
-            );
+            for &rename in self.graph.renamed_from(source) {
+                renames.push(rename);
+                sources.extend(seen.insert(rename.local_name).then_some(rename.local_name));
+            }
         }
-        names
+        renames
+    }
+
+    /// Whether `call` may mean a definition of `name`: it spells `name`'s own key, or a name one of `renames` its file
+    /// holds gives `name`.
+    fn spells(&self, name: Str, renames: &[Rename], call: &Call) -> bool {
+        let key = self.graph.listing_key(call.callee);
+        key == self.graph.listing_key(name)
+            || (renames.iter()).any(|rename| {
+                rename.file == call.file && self.graph.listing_key(rename.local_name) == key
+            })
     }
 
     fn sites_of_name(&self, name: Str) -> Vec<Site> {
-        let keys = self
-            .renamings(name)
+        self.sites_spelled(name, &self.renamed_in(name))
+    }
+
+    /// The call sites of `name`, and of each name `renames` gives it.
+    fn sites_spelled(&self, name: Str, renames: &[Rename]) -> Vec<Site> {
+        let keys = Self::renamings(name, renames)
             .into_iter()
             .filter_map(|name| self.graph.listing_key(name));
         let mut sites = Vec::new();
@@ -1613,7 +1638,8 @@ impl<'g> Calls<'g> {
             return;
         }
         let mut strongest: HashMap<(SymbolAt, SymbolAt), Edge, FixedState> = HashMap::default();
-        for site in self.sites_of_name(name) {
+        let renames = self.renamed_in(name);
+        for site in self.sites_spelled(name, &renames) {
             let call = self.cascade.call(site);
             let Some(resolved) = self.cascade.resolve_call(&call).transpose() else {
                 continue;
@@ -1622,17 +1648,21 @@ impl<'g> Calls<'g> {
             let through_a_value = call
                 .receiver
                 .is_some_and(|receiver| self.graph.strings.resolve(receiver).is_empty());
-            if bound.is_none_or(|(callee, confidence)| {
+            let uncertain = bound.is_none_or(|(callee, confidence)| {
                 confidence < confidence::UNIQUE
                     || self.graph.sym(callee).flags.is_fallback()
                     || (through_a_value && self.cascade.canonical(callee) == call.caller_at())
-            }) {
+            });
+            let lists = self.lists_ambiguous && resolved.err() == Some(Miss::Ambiguous);
+            let spelled = (uncertain || lists)
+                && (renames.is_empty() || self.spells(name, self.graph.renamed_from(name), &call));
+            if uncertain && spelled {
                 self.uncertain
                     .entry(name)
                     .or_default()
                     .add(&call, resolved.err());
             }
-            if self.lists_ambiguous && resolved.err() == Some(Miss::Ambiguous) {
+            if lists && spelled {
                 let site = AmbiguousAt {
                     holder: call.caller_at(),
                     line: call.line,
@@ -1997,7 +2027,7 @@ impl<'g> Calls<'g> {
         let mut among_members = false;
         let judges_data = self.graph.conventions.data_uses == DataUses::Every;
         let mut unbound_files: Vec<u32> = Vec::new();
-        let renamings = self.renamings(name);
+        let renamings = Self::renamings(name, &self.renamed_in(name));
         for site in renamings.iter().flat_map(|&alias| self.graph.uses(alias)) {
             let stored = self.graph.file(site.file).uses[site.index as usize];
             let at = SymbolAt::new(site.file, stored.site_of());
