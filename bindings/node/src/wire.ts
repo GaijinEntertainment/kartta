@@ -608,8 +608,9 @@ export type Walk = {
 	 */
 	ambiguous?: number;
 	/**
-	 * For a walk over callers, the files whose top level calls or uses the root's name and sees the root, in path order.
-	 * `below_confidence` also counts the files the floor left out.
+	 * For a walk over callers, the files whose top level calls or uses the name of a symbol the walk expanded and sees
+	 * it, each once, at its nearest `depth`, nearest first, then in path order. `below_confidence` also counts the files
+	 * the floor left out, at each expanded symbol a file names until one lists the file.
 	 */
 	file_scope?: FileScope[];
 	/**
@@ -653,8 +654,8 @@ export type FileScope = {
 	 */
 	confidence: number;
 	/**
-	 * How many calls away from the root of a walk over callers the file is, as `reached` counts them: 1, for a file
-	 * whose top level names the root. 1 in `References` too.
+	 * How many calls away from the root of a walk over callers the file is, as `reached` counts them: 1 for a file
+	 * whose top level names the root, one past the depth of the caller it names otherwise. 1 in `References`.
 	 */
 	depth: number;
 };

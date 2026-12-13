@@ -4134,9 +4134,65 @@ fn find_callers_lists_the_files_whose_top_level_calls_the_function() {
     );
 }
 
+#[test]
+fn find_callers_lists_the_files_whose_top_level_calls_a_caller_at_the_hop_past_it() {
+    let answers = answers_over(
+        &[
+            (
+                "lib.nut",
+                "function target(x) {\n  return x\n}\n\nreturn { target }\n",
+            ),
+            (
+                "main.nut",
+                "from \"lib.nut\" import target\n\nfunction named() {\n  return target(1)\n}\n\nreturn { named }\n",
+            ),
+            (
+                "third.nut",
+                "from \"main.nut\" import named\n\neventbus_subscribe(\"later\", @(_) named())\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "target", "hops": 3})),
+            ("find_callers", json!({"name": "target", "hops": 1})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="target" total="1">"#,
+                concat!(
+                    r#"<match lang="quirrel" of="target" loc="lib.nut:1-3" total="1" file_scope="3" "#,
+                    r#"consumers="1">"#,
+                ),
+                r#"<ref name="named" loc="main.nut:3-5" role="consumer" confidence="likely" hops="1" at="4"/>"#,
+                r#"<file_scope path="lib.nut" hops="1"/>"#,
+                r#"<file_scope path="main.nut" hops="2"/>"#,
+                r#"<file_scope path="third.nut" confidence="likely" hops="2"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="target" total="1">"#,
+                concat!(
+                    r#"<match lang="quirrel" of="target" loc="lib.nut:1-3" total="1" unexpanded="1" "#,
+                    r#"file_scope="1" consumers="1">"#,
+                ),
+                r#"<ref name="named" loc="main.nut:3-5" role="consumer" confidence="likely" hops="1" at="4"/>"#,
+                r#"<file_scope path="lib.nut" hops="1"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+        ],
+        "the top level of third.nut calls named, which calls target, and a walk of one hop leaves named unexpanded"
+    );
+}
+
 const LIMIT_CUT: &str = "the limit cut this list - a higher limit lists the rest";
 
-const CALLERS_FILE_SCOPE_CUT: &str = " - no parameter lists the rest, and grep of the name's last segment finds them \
+const CALLERS_FILE_SCOPE_CUT: &str = ", nearest first - no parameter lists the rest, and grep of the last segment of \
+                                      this symbol's name, or of a caller's one hop nearer than a record, finds them \
                                       among its other uses";
 
 #[test]

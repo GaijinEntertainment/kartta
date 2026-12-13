@@ -6679,6 +6679,57 @@ fn callers_list_the_files_whose_top_level_names_a_function_in_path_order() {
 }
 
 #[test]
+fn callers_list_the_files_whose_top_level_names_a_caller_at_the_depth_past_it_each_once() {
+    let script = |path: &str, names: &[&str]| {
+        let calls = (names.iter())
+            .map(|name| call(FILE_SCOPE.0, name, 3))
+            .collect();
+        let mut script = file(path, Vec::new(), calls);
+        script
+            .includes
+            .push(IncludeRef::new("lib/common.sh".to_owned()));
+        script
+    };
+    let graph = graph(&[
+        file(
+            "lib/common.sh",
+            vec![function("shared", 1), function("run", 5)],
+            vec![call(1, "shared", 6)],
+        ),
+        script("bin/tool.sh", &["run"]),
+        script("bin/zip.sh", &["shared", "run"]),
+    ]);
+    let files = |limits: Limits| {
+        let walk = graph.callers("shared", limits).expect("shared is defined");
+        let files: Vec<(&str, u8, u32)> = (walk.file_scope.iter())
+            .map(|caller| (caller.file, caller.confidence, caller.depth))
+            .collect();
+        (files, walk.below_confidence)
+    };
+
+    assert_eq!(
+        files(Limits::new(3)),
+        (vec![("bin/zip.sh", 70, 1), ("bin/tool.sh", 70, 2)], 0),
+        "run calls shared, so a top level that calls run is a file one call further out, listed once at its nearest"
+    );
+    assert_eq!(
+        files(Limits::new(1)),
+        (vec![("bin/zip.sh", 70, 1)], 0),
+        "a walk of one call does not expand run, so it lists no file whose top level calls run"
+    );
+    assert_eq!(
+        files(Limits::new(0)),
+        (Vec::new(), 0),
+        "a walk of no call expands no symbol, the root included, so it lists no file"
+    );
+    assert_eq!(
+        files(Limits::new(3).with_min_confidence(75)),
+        (Vec::new(), 3),
+        "the floor counts an include's file at each symbol it names that the walk expands, until one lists it"
+    );
+}
+
+#[test]
 fn callers_list_a_package_file_whose_top_level_names_a_function_at_the_package_s_confidence() {
     let graph = graph_of(
         go(),

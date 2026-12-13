@@ -99,8 +99,9 @@ type Walk struct {
 	// definitions of the name may be meant: any of them may call the root, and none is among Reached. It is the root's
 	// alone, so every depth counts the same, and absent when 0.
 	Ambiguous int `json:"ambiguous,omitempty"`
-	// FileScope lists, for a walk over callers, the files whose top level calls or uses the root's name and sees the
-	// root, in path order. BelowConfidence also counts the files the floor left out.
+	// FileScope lists, for a walk over callers, the files whose top level calls or uses the name of a symbol the walk
+	// expanded and sees it, each once, at its nearest Depth, nearest first, then in path order. BelowConfidence also
+	// counts the files the floor left out, at each expanded symbol a file names until one lists the file.
 	FileScope []FileScope `json:"file_scope,omitempty"`
 	// Band ranks, for a walk over callers, how widely a change to the root reaches, from the callers in Reached: low,
 	// medium, high or critical. A walk its Truncated or Unexpanded cut grades what it reached. Absent for a walk over
@@ -130,8 +131,8 @@ type FileScope struct {
 	// where the top level reads the name through the body that types the value, as Ruby's pasted bodies do. In
 	// References a member's file that sees it the first three ways is 15, a guess, as such a name keeps no receiver.
 	Confidence int `json:"confidence"`
-	// Depth is how many calls away from the root of a walk over callers the file is, as Reached counts them: 1, for a
-	// file whose top level names the root. 1 in References too.
+	// Depth is how many calls away from the root of a walk over callers the file is, as Reached counts them: 1 for a
+	// file whose top level names the root, one past the depth of the caller it names otherwise. 1 in References.
 	Depth int `json:"depth"`
 }
 

@@ -794,7 +794,9 @@ The fields of [`Walk`](#walk), and:
   because several definitions of the name may be meant: any of them may call the root, and none is in `reached`. Absent
   when none.
 - `file_scope` (array of [`FileScope`](#filescope), optional): For a walk over callers, the files whose top level calls
-  or uses the root's name and sees the root, in path order.
+  or uses the name of a symbol the walk expanded and sees it, each once, at its nearest `depth`, nearest first, then in
+  path order. `below_confidence` also counts the files the floor left out, at each expanded symbol a file names until
+  one lists the file.
 - `self_call` ([`SelfCall`](#selfcall), optional): The root's call of itself, which `reached` does not list.
 
 ### FileScope
@@ -805,7 +807,8 @@ The fields of [`Walk`](#walk), and:
   a `references` part a member's file that sees it the first three ways is 15, a guess, as such a name keeps no
   receiver.
 - `depth` (integer, always): How many calls away from the root of a walk over callers the file is, as `reached` counts
-  them: 1, for a file whose top level names the root. 1 in a `references` part too.
+  them: 1 for a file whose top level names the root, one past the depth of the caller it names otherwise. 1 in a
+  `references` part.
 
 ### SelfCall
 

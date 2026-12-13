@@ -1433,6 +1433,38 @@ fn callers_answers_the_files_whose_top_level_calls_the_root() {
     assert_eq!(floored["matches"][0]["below_confidence"], 2);
 }
 
+#[test]
+fn callers_answers_the_files_whose_top_level_calls_a_caller_at_the_depth_past_it() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::create_dir_all(tree.path().join("bin")).expect("bin/");
+    fs::create_dir_all(tree.path().join("lib")).expect("lib/");
+    fs::write(
+        tree.path().join("lib/common.sh"),
+        "shared() {\n\techo shared\n}\n\nrun() {\n\tshared\n}\n",
+    )
+    .expect("lib/common.sh");
+    fs::write(
+        tree.path().join("bin/tool.sh"),
+        "#!/bin/sh\n. lib/common.sh\n\nrun\n",
+    )
+    .expect("bin/tool.sh");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    let walk = ok(&kartta, "callers", &json!({ "name": "shared", "depth": 3 }));
+    let near = ok(&kartta, "callers", &json!({ "name": "shared", "depth": 1 }));
+
+    assert_eq!(
+        walk["matches"][0]["file_scope"],
+        json!([{ "file": "bin/tool.sh", "confidence": 70, "depth": 2 }]),
+        "run calls shared, and the top level of bin/tool.sh calls run"
+    );
+    assert!(
+        near["matches"][0].get("file_scope").is_none(),
+        "a walk of one call does not expand run: {near}"
+    );
+}
+
 /// A built handle over two copies of a Go package: each defines `Parse` and `Base`, and `Start`, which calls `Helper`.
 /// `a` calls `Parse` from `One`, `Start` from `Kick`, and embeds `Base` in `Impl`; `b` calls `Parse` from `Two`. The
 /// tree directory is returned to keep it alive.

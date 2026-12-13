@@ -134,7 +134,8 @@ pub struct Walk<'g> {
     pub unexpanded: usize,
     /// The symbols the confidence floor left out, counted at each symbol the walk expanded that calls them or that they
     /// call: a symbol that calls another from several lines counts once there, at its most confident call. A walk over
-    /// callers also counts the files of [`file_scope`](Self::file_scope) the floor left out.
+    /// callers also counts the files of [`file_scope`](Self::file_scope) the floor left out, as it counts calls: at
+    /// each expanded symbol a file names, until one lists the file.
     pub below_confidence: usize,
     /// The calls at the symbols a walk over callees expanded that bound no definition the graph holds: calls into
     /// code outside it, and calls the cascade could not tell apart. A construction of a class outside the graph is one
@@ -152,9 +153,12 @@ pub struct Walk<'g> {
     /// The first of the [`ambiguous`](Self::ambiguous) calls, at most the limits'
     /// [`ambiguous`](Limits::ambiguous), in the order [`Ambiguous`] gives.
     pub ambiguous_sites: Vec<Ambiguous<'g>>,
-    /// The files whose top level, outside every definition, calls or uses the root's name and sees the root, in path
-    /// order: callers no symbol holds, so the walk does not go past them. A walk over callees lists none, and neither
-    /// does a walk from a root no call binds, such as a field, whose name a top level reads rather than calls.
+    /// The files whose top level, outside every definition, calls or uses the name of a symbol the walk expanded and
+    /// sees that symbol, each once, at the depth past the nearest such symbol, nearest first, then in path order:
+    /// callers no symbol holds, so the walk does not go past them. A file whose top level names the root is at a depth
+    /// of 1, one that names a caller at a depth of 1 is at 2. A walk over callees lists none, and neither does a symbol
+    /// no call binds, such as a field, whose name a top level reads rather than calls, nor a symbol the walk did not
+    /// expand: those at the depth bound and those the cap left, which [`unexpanded`](Self::unexpanded) counts.
     pub file_scope: Vec<FileScope<'g>>,
     /// The root's call of itself, which [`reached`](Self::reached) does not list, since the walk starts there and
     /// reaches each symbol once; one under the confidence floor counts in
@@ -195,8 +199,9 @@ pub struct FileScope<'g> {
     /// How sure the name is to mean the symbol, by how the file sees it: the [`confidence`](crate::confidence) of a
     /// definition in the same file, in its package, or in a file it includes.
     pub confidence: u8,
-    /// How many calls away from the start of a walk over callers it is, as [`Reached::depth`] counts them: 1, for a
-    /// file whose top level names the root. 1 in [`References::file_scope`] too, whose files name the symbol itself.
+    /// How many calls away from the start of a walk over callers it is, as [`Reached::depth`] counts them: 1 for a
+    /// file whose top level names the root, one past the depth of the caller it names otherwise. 1 in
+    /// [`References::file_scope`], whose files name the symbol itself.
     pub depth: u32,
 }
 
@@ -563,8 +568,8 @@ impl Graph {
     /// line one of several symbols of the name in one file.
     ///
     /// Calls are resolved when this asks, from the call sites the graph keeps: the cost grows with the call sites of
-    /// each name the walk reaches. The walk also lists the files whose top level names the root and sees it, which the
-    /// confidence floor bounds as it bounds a call.
+    /// each name the walk reaches. The walk also lists the files whose top level names a symbol it expands and sees it,
+    /// which the confidence floor bounds as it bounds a call.
     #[must_use]
     pub fn callers<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
         let selector = name.into();
@@ -573,14 +578,19 @@ impl Graph {
         let root = calls.select(selector, Calls::caller_count)?;
         calls.resolve_callers(self.sym(root).name);
         calls.lists_ambiguous = false;
+        calls.expanded = Some(Vec::new());
         let mut walk = calls.walk(root, limits, Calls::callers_of);
+        let expanded = calls.expanded.take().unwrap_or_default();
         walk.value_reads = calls.value_reads(root, limits.min_confidence);
-        if calls.cascade.is_call_target(self.sym(root)) {
-            let below_confidence;
-            (walk.file_scope, below_confidence) =
-                self.file_scope(calls.file_scope_callers(root), limits.min_confidence);
-            walk.below_confidence += below_confidence;
-        }
+        let listed = (expanded.into_iter())
+            .filter(|&(at, _)| calls.cascade.is_call_target(self.sym(at)))
+            .flat_map(|(at, depth)| {
+                (calls.file_scope_callers(at))
+                    .map(move |(file, confidence)| (file, confidence, depth + 1))
+            });
+        let below_confidence;
+        (walk.file_scope, below_confidence) = self.file_scope(listed, limits.min_confidence);
+        walk.below_confidence += below_confidence;
         let ambiguous = calls.ambiguous(root, false, SiteQuery::new(limits.ambiguous));
         walk.ambiguous = ambiguous.total;
         walk.ambiguous_sites = ambiguous.sites;
@@ -678,9 +688,9 @@ impl Graph {
         let member = self.sym(root).owner.is_some();
         let listed = calls.file_scope_callers(root).map(|(file, confidence)| {
             if member && confidence <= confidence::SAME_FILE {
-                (file, confidence::FIRST_PARTY)
+                (file, confidence::FIRST_PARTY, 1)
             } else {
-                (file, confidence)
+                (file, confidence, 1)
             }
         });
         let (file_scope, files_below_confidence) = self.file_scope(listed, query.min_confidence);
@@ -742,24 +752,35 @@ impl Graph {
         Some(path)
     }
 
-    /// The files of `listed`, each with its confidence, in path order, those under `min_confidence` left out, and how
-    /// many the floor left out.
+    /// The files of `listed`, which comes nearest first, each with its confidence and depth, the first time it passes
+    /// `min_confidence` alone, nearest first, then in path order; and how many times one under the floor was left out
+    /// before it was listed.
     fn file_scope(
         &self,
-        listed: impl Iterator<Item = (u32, u8)>,
+        listed: impl Iterator<Item = (u32, u8, u32)>,
         min_confidence: u8,
     ) -> (Vec<FileScope<'_>>, usize) {
-        let mut files: Vec<(u32, u8)> = listed.collect();
-        let named = files.len();
-        files.retain(|&(_, confidence)| confidence >= min_confidence);
-        files.sort_unstable_by_key(|&(file, _)| self.path_rank(file));
-        let below_confidence = named - files.len();
+        let mut files: Vec<(u32, u8, u32)> = Vec::new();
+        let mut seen: HashSet<u32, FixedState> = HashSet::default();
+        let mut below_confidence = 0;
+        for (file, confidence, depth) in listed {
+            if seen.contains(&file) {
+                continue;
+            }
+            if confidence < min_confidence {
+                below_confidence += 1;
+                continue;
+            }
+            seen.insert(file);
+            files.push((file, confidence, depth));
+        }
+        files.sort_unstable_by_key(|&(file, _, depth)| (depth, self.path_rank(file)));
         let files = files
             .into_iter()
-            .map(|(file, confidence)| FileScope {
+            .map(|(file, confidence, depth)| FileScope {
                 file: self.strings.resolve(self.file(file).path),
                 confidence,
-                depth: 1,
+                depth,
             })
             .collect();
         (files, below_confidence)
@@ -803,6 +824,9 @@ pub(crate) struct Calls<'g> {
     /// `ambiguous_sites`: a query that lists them sets it while it resolves the name of its symbol alone.
     lists_ambiguous: bool,
     ambiguous_sites: HashMap<Str, Vec<AmbiguousAt>, FixedState>,
+    /// The symbols a walk expanded, each with its depth, in the order it expanded them, while a walk over callers keeps
+    /// them to list the files whose top level names them.
+    expanded: Option<Vec<(SymbolAt, u32)>>,
     unbound_use_files: HashMap<Str, Vec<u32>, FixedState>,
     field_callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     assigned_names: HashSet<Str, FixedState>,
@@ -1076,6 +1100,7 @@ impl<'g> Calls<'g> {
             ambiguous: HashMap::default(),
             ambiguous_members: HashSet::default(),
             lists_ambiguous: false,
+            expanded: None,
             ambiguous_sites: HashMap::default(),
             unbound_use_files: HashMap::default(),
             field_callers: HashMap::default(),
@@ -2130,7 +2155,11 @@ impl<'g> Calls<'g> {
                 state.left_out.unexpanded += 1;
                 continue;
             }
-            let edges = edges_of(self, self.cascade.canonical(current));
+            let canonical = self.cascade.canonical(current);
+            if let Some(expanded) = &mut self.expanded {
+                expanded.push((canonical, depth));
+            }
+            let edges = edges_of(self, canonical);
             state.take(&edges, depth + 1, &mut visit);
             if state.left_out.truncated {
                 state.left_out.whole_depth = depth;
