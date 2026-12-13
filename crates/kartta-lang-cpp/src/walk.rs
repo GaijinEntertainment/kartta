@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use kartta_lang::scalar::READ_AS_C;
 use kartta_lang::tree::{
-    child_nodes, line, preorder, signature, signature_from, text, uncommented,
+    Closures, child_nodes, line, preorder, signature, signature_from, text, uncommented,
 };
 use kartta_lang::{
     Banner, CallRef, Callable, CallableRole, FILE_SCOPE, FoldedDeclaration, RawDirective,
@@ -55,6 +55,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], objc_copy: bool) -> RawExtrac
 }
 
 struct FunctionScope {
+    start: usize,
     end: usize,
     id: SymbolId,
     body: usize,
@@ -92,6 +93,7 @@ struct Replayer<'s, 't> {
     ancestors: Vec<Node<'t>>,
     locals: Locals<'s>,
     functions: Vec<FunctionScope>,
+    closures: Closures,
     classes: Vec<ClassScope>,
     namespaces: Vec<NamespaceScope>,
     namespace_names: HashSet<String>,
@@ -116,6 +118,7 @@ impl<'s, 't> Replayer<'s, 't> {
             ancestors: Vec::new(),
             locals: Locals::default(),
             functions: Vec::new(),
+            closures: Closures::default(),
             classes: Vec::new(),
             namespaces: Vec::new(),
             namespace_names: HashSet::new(),
@@ -137,11 +140,25 @@ impl<'s, 't> Replayer<'s, 't> {
     fn handle(&mut self, node: Node<'t>) {
         self.close_scopes(node.start_byte());
         self.reads_as_cpp = self.reads_as_cpp || marks_cpp(node, self.source);
+        let recorded = self.raw.calls.len();
         self.handle_declaration(node);
         if self.functions.is_empty() {
             self.handle_at_file_scope(node);
         } else {
             self.handle_in_body(node);
+        }
+        if self.raw.calls.len() > recorded
+            && self.closures.hold(
+                node.start_byte(),
+                self.functions.last().map_or(0, |scope| scope.start),
+            )
+        {
+            for call in &mut self.raw.calls[recorded..] {
+                call.in_closure = true;
+            }
+        }
+        if node.kind() == "lambda_expression" {
+            self.closures.open(node);
         }
         self.ancestors.push(node);
     }
@@ -316,7 +333,12 @@ impl<'s, 't> Replayer<'s, 't> {
             self.written_scopes.insert(id.0 as usize, written);
         }
         self.record_callable(id, key, CallableRole::Definition);
-        self.functions.push(FunctionScope { end, id, body });
+        self.functions.push(FunctionScope {
+            start: node.start_byte(),
+            end,
+            id,
+            body,
+        });
     }
 
     /// Opens `body`, which `head`, a function-like macro's call, heads, `TEST(Suite, Case) {`, as a label named by that
@@ -342,6 +364,7 @@ impl<'s, 't> Replayer<'s, 't> {
             return;
         }
         self.functions.push(FunctionScope {
+            start: head.start_byte(),
             end: body.end_byte(),
             id,
             body: body.start_byte(),
@@ -1444,6 +1467,63 @@ int defined_and_declared(int x) { return x; }
             u32::try_from(position.unwrap_or_else(|| panic!("no symbol {name}")))
                 .expect("a small fixture"),
         )
+    }
+
+    #[test]
+    fn a_call_inside_a_lambda_is_marked_and_one_in_a_function_body_is_not() {
+        let raw = extract(
+            br#"int parse(const char* s);
+
+int direct() {
+    return parse("a");
+}
+
+auto deferred() {
+    return [] { return parse("b"); };
+}
+
+void handler(std::vector<int>& items) {
+    std::for_each(items.begin(), items.end(), [](int item) { parse("c"); });
+    struct Local {
+        void run() { parse("d"); }
+    };
+    parse("e");
+}
+
+void later(std::function<void()> done = [] { parse("f"); });
+
+struct Holder {
+    Holder() : run_([] { parse("g"); }) { parse("h"); }
+    std::function<void()> run_;
+};
+"#,
+        );
+
+        let marked: Vec<(&str, &str, u32, bool)> = (raw.calls.iter())
+            .filter(|call| matches!(call.callee.as_str(), "parse" | "std::for_each"))
+            .map(|call| {
+                let site = raw
+                    .symbols
+                    .get(call.site_of.0 as usize)
+                    .map_or("<file>", |symbol| symbol.name.as_str());
+                (site, call.callee.as_str(), call.line, call.in_closure)
+            })
+            .collect();
+
+        assert_eq!(
+            marked,
+            [
+                ("direct", "parse", 4, false),
+                ("deferred", "parse", 8, true),
+                ("handler", "std::for_each", 12, false),
+                ("handler", "parse", 12, true),
+                ("run", "parse", 14, false),
+                ("handler", "parse", 16, false),
+                ("<file>", "parse", 19, true),
+                ("Holder", "parse", 22, true),
+                ("Holder", "parse", 22, false),
+            ]
+        );
     }
 
     #[test]
