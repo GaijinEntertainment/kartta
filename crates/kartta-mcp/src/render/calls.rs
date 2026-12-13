@@ -457,14 +457,7 @@ fn reference_match(
         .count("below_confidence", references.below_confidence)
         .count("passed_over", references.passed_over);
     let element = file_scope_count(element, &references.file_scope, users);
-    let member_note = match symbol.kind.label() {
-        "method" => Some(METHOD_NOTE),
-        "field" => PARTIAL_DATA_ACCESS
-            .iter()
-            .find(|(partial, _)| *partial == family)
-            .map(|&(_, note)| note),
-        _ => None,
-    };
+    let member_note = member_note(family, symbol.kind);
     let unrecorded = Unrecorded::of(conventions, references);
     let others = &references.candidates;
     let passed_over = candidates(others, "sites", references.passed_over, family);
@@ -504,6 +497,18 @@ fn reference_match(
             .chain(file_scope_records(users, REFERENCES_FILE_SCOPE_CUT))
             .chain(passed_over),
     )
+}
+
+/// The note on what the sites of a method, or of a field in `family`, can leave out.
+fn member_note(family: &str, of: SymbolKind) -> Option<&'static str> {
+    match of.label() {
+        "method" => Some(METHOD_NOTE),
+        "field" => PARTIAL_DATA_ACCESS
+            .iter()
+            .find(|(partial, _)| *partial == family)
+            .map(|&(_, note)| note),
+        _ => None,
+    }
 }
 
 /// The uses of a symbol that its family's graph records nowhere, as the family's conventions state them.
