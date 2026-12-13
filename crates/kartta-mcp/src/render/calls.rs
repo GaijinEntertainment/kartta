@@ -457,20 +457,22 @@ const CALLERS_FILE_SCOPE_CUT: &str = "a fixed cap cut these file_scope records -
 const REFERENCES_FILE_SCOPE_CUT: &str =
     "a fixed cap cut these file_scope records - a narrower sites_under lists the rest under it";
 
-/// The `<file_scope>` records of a match: the first [`FILE_SCOPE_LISTED`] of `users`, and `cut`, the line that says
-/// how to reach the rest, when the cap cut them.
+/// The `<file_scope>` records of a match: the first [`FILE_SCOPE_LISTED`] of `users`, each with its `hops` where a
+/// walk over callers listed it, and `cut`, the line that says how to reach the rest, when the cap cut them.
 fn file_scope_records<'a>(
     users: &'a [FileScope<'_>],
     cut: &'static str,
+    hops: bool,
 ) -> impl Iterator<Item = String> + 'a {
     let cut = (users.len() > FILE_SCOPE_LISTED).then(|| cut.to_owned());
     users
         .iter()
         .take(FILE_SCOPE_LISTED)
-        .map(|user| {
+        .map(move |user| {
             Element::new("file_scope")
                 .attr("path", user.file)
                 .optional("confidence", confidence(user.confidence))
+                .optional("hops", hops.then_some(user.depth))
                 .close()
         })
         .chain(cut)
@@ -574,7 +576,7 @@ fn reference_match(
     element.children(
         note.into_iter()
             .chain(listing.records)
-            .chain(file_scope_records(users, REFERENCES_FILE_SCOPE_CUT))
+            .chain(file_scope_records(users, REFERENCES_FILE_SCOPE_CUT, false))
             .chain(tail),
     )
 }
@@ -1428,7 +1430,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
     let file_scope = ask
         .role
         .is_none()
-        .then(|| file_scope_records(&walk.file_scope, CALLERS_FILE_SCOPE_CUT))
+        .then(|| file_scope_records(&walk.file_scope, CALLERS_FILE_SCOPE_CUT, true))
         .into_iter()
         .flatten();
     element.children(
