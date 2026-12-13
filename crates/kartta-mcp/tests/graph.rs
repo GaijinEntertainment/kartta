@@ -2364,6 +2364,7 @@ fn find_references_lists_a_typescript_field_s_sites_and_says_what_an_untyped_acc
             r#"<file path="src/config.ts" total="1">"#,
             r#"<ref name="grow" qn="Config.grow" lines="3-5" role="consumer" site="update" at="4"/>"#,
             "</file>",
+            r#"<ambiguous name="run" loc="src/main.ts:3-6" at="5" site="read"/>"#,
             "</match>",
             "</references>",
         ]),
@@ -2426,6 +2427,8 @@ fn find_references_lists_a_python_attribute_s_sites_and_a_module_value_read_thro
             r#"<ref name="__init__" qn="pkg.config.Config.__init__" lines="5-6" role="entry" site="write" at="6"/>"#,
             r#"<ref name="grow" qn="pkg.config.Config.grow" lines="8-9" role="consumer" site="update" at="9"/>"#,
             "</file>",
+            r#"<ambiguous name="run" qn="main.run" loc="main.py:4-6" at="5" site="write"/>"#,
+            r#"<ambiguous name="run" qn="main.run" loc="main.py:4-6" at="6" site="read"/>"#,
             "</match>",
             "</references>",
         ]),
@@ -2518,10 +2521,12 @@ fn find_references_lists_a_cpp_field_s_sites_and_says_what_an_untyped_access_lea
             r#"<ref name="paint" lines="7-11" role="consumer" site="write" at="8"/>"#,
             r#"<ref name="paint" lines="7-11" role="consumer" site="read" at="9"/>"#,
             "</file>",
+            r#"<ambiguous name="paint" loc="widget.cpp:7-11" at="10" site="read"/>"#,
             "</match>",
             "</references>",
         ]),
-        "the own class's field and one on a declared value bind; one on a returned value two structs offer does not"
+        "the own class's field and one on a declared value bind; one on a returned value two structs offer does not, \
+         and is listed as ambiguous"
     );
 }
 
@@ -3261,6 +3266,89 @@ fn answers_over_functions_read_as_values(calls: &[(&str, Value)]) -> Vec<String>
     )
 }
 
+/// The answers to `calls` over two Python modules that define `helper`, 22 functions under `app/` and one under
+/// `lib/` that call it bare, which binds neither.
+fn answers_over_many_ambiguous_calls(calls: &[(&str, Value)]) -> Vec<String> {
+    let callers = (0..22)
+        .map(|at| format!("def go{at}():\n    return helper()\n\n\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    answers_over(
+        &[
+            ("a.py", "def helper():\n    return 1\n"),
+            ("b.py", "def helper():\n    return 2\n"),
+            ("app/c.py", &callers),
+            ("lib/d.py", "def run():\n    return helper()\n"),
+        ],
+        calls,
+    )
+}
+
+#[test]
+fn find_callers_and_find_references_list_the_first_20_ambiguous_calls_and_name_the_way_to_the_rest()
+{
+    let answers = answers_over_many_ambiguous_calls(&[
+        ("find_callers", json!({"name": "a.helper", "hops": 1})),
+        ("find_references", json!({"name": "a.helper"})),
+        (
+            "find_references",
+            json!({"name": "a.helper", "sites_under": "lib/"}),
+        ),
+    ]);
+    let records = |answer: &str| -> Vec<String> {
+        (answer.lines())
+            .filter(|line| line.starts_with("<ambiguous "))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    for (answer, cut) in [
+        (
+            &answers[0],
+            "a fixed cap cut these ambiguous records, and no parameter raises it - find_references of the symbol \
+             with sites_under lists the first 20 under a path",
+        ),
+        (
+            &answers[1],
+            "a fixed cap cut these ambiguous records, and no parameter raises it - a narrower sites_under lists the \
+             first 20 under it",
+        ),
+    ] {
+        assert!(
+            answer.contains(r#"ambiguous="23" ambiguous_shown="20""#),
+            "{answer}"
+        );
+        let listed = records(answer);
+        let heads: Vec<&str> = (listed.iter())
+            .map(|record| {
+                record
+                    .trim_end_matches("/>")
+                    .trim_end_matches(r#" site="call""#)
+            })
+            .collect();
+        let expected: Vec<String> = (0..20)
+            .map(|at| {
+                let line = 4 * at + 2;
+                let span = format!("{}-{line}", line - 1);
+                format!(r#"<ambiguous name="go{at}" qn="app.c.go{at}" loc="app/c.py:{span}" at="{line}""#)
+            })
+            .collect();
+        assert_eq!(heads, expected, "the first 20 calls by file and line");
+        let after = answer.split(listed[19].as_str()).nth(1).unwrap_or_default();
+        assert!(after.starts_with(&format!("\n{cut}\n")), "{answer}");
+    }
+    assert!(
+        answers[2].contains(r#"ambiguous="23" ambiguous_shown="1" ambiguous_excluded="22""#),
+        "{}",
+        answers[2]
+    );
+    assert_eq!(
+        records(&answers[2]),
+        [r#"<ambiguous name="run" qn="lib.d.run" loc="lib/d.py:1-2" at="2" site="call"/>"#],
+        "sites_under keeps the ambiguous calls under it, and cuts none past the cap"
+    );
+}
+
 /// What a function no caller reaches answers beside its one recorded use as a value.
 const HELD_AS_A_VALUE: &str =
     "find_references lists 1 recorded use of it as a value, through which code may call it";
@@ -3309,12 +3397,14 @@ fn find_callers_names_the_recorded_uses_of_a_function_as_a_value() {
             ]),
             lines(&[
                 r#"<callers of="helper" total="1">"#,
+                r#"<match lang="python" of="helper" qn="a.helper" loc="a.py:1-2" total="0" ambiguous="1">"#,
                 &format!(
-                    "<match lang=\"python\" of=\"helper\" qn=\"a.helper\" loc=\"a.py:1-2\" total=\"0\" \
-                     ambiguous=\"1\">no call binds it - ambiguous counts the calls of its name that bound none \
-                     because several definitions of the name may be meant, and any of them may call this function; \
-                     grep finds them, and {HELD_AS_A_VALUE}</match>"
+                    "no call binds it - ambiguous counts the calls of its name that bound none because several \
+                     definitions of the name may be meant, and any of them may call this function; the ambiguous \
+                     records name them, and {HELD_AS_A_VALUE}"
                 ),
+                r#"<ambiguous name="go" qn="c.go" loc="c.py:1-2" at="2"/>"#,
+                "</match>",
                 "</callers>",
             ]),
             lines(&[
@@ -5823,8 +5913,8 @@ fn the_impact_tools_and_find_call_path_reach_a_method_through_an_interface() {
 /// What a method that no call binds answers while calls of its name that several methods may answer bound none.
 const NO_CALL_BINDS: &str = "no call binds it - ambiguous counts the calls of its name that bound none because \
                              several definitions of the name may be meant, and any of them may call this method; \
-                             grep finds them, and if none of them calls it, it is an entry point, dead code, or \
-                             reached by dynamic dispatch";
+                             the ambiguous records name them, and if none of them calls it, it is an entry point, \
+                             dead code, or reached by dynamic dispatch";
 
 /// The answers to `calls` over a Rust crate whose methods share names: calls on a value of a type the graph does not
 /// follow, an element a slice parameter holds, and calls split between two methods of one name.
@@ -5880,6 +5970,36 @@ fn answers_over_shared_method_names(calls: &[(&str, Value)]) -> Vec<String> {
     )
 }
 
+/// The `<ambiguous>` record of the call of `token.cancel()` in `stop`.
+const STOP: &str = r#"<ambiguous name="stop" loc="src/run.rs:3-6" at="4"/>"#;
+
+/// The `<ambiguous>` records of the calls of `refresh_paths` on the elements of slices of `Index` and `Engine`.
+const REFRESHES: [&str; 2] = [
+    r#"<ambiguous name="scan" loc="src/scan.rs:3-5" at="4"/>"#,
+    r#"<ambiguous name="refresh" loc="src/state.rs:3-8" at="7"/>"#,
+];
+
+/// The `find_callers` answer of the Rust method `qn` at `loc` that no call binds, with the `<ambiguous>` records of
+/// the calls of its name that bound none.
+fn no_call_binds(qn: &str, loc: &str, ambiguous: &[&str]) -> String {
+    let of = qn.rsplit("::").next().unwrap_or(qn);
+    let head = [
+        format!(r#"<callers of="{qn}" total="1">"#),
+        format!(
+            "<match lang=\"rust\" of=\"{of}\" qn=\"{qn}\" loc=\"{loc}\" total=\"0\" ambiguous=\"{}\">",
+            ambiguous.len()
+        ),
+        NO_CALL_BINDS.to_owned(),
+    ];
+    let tail = ["</match>".to_owned(), "</callers>".to_owned()];
+    let records = ambiguous.iter().map(|&record| record.to_owned());
+    head.into_iter()
+        .chain(records)
+        .chain(tail)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn find_callers_counts_the_calls_of_a_shared_method_name_it_could_not_bind() {
     let answers = answers_over_shared_method_names(&[
@@ -5903,24 +6023,12 @@ fn find_callers_counts_the_calls_of_a_shared_method_name_it_could_not_bind() {
         ("find_callers", json!({"name": "Handle::cancel", "hops": 1})),
     ]);
 
-    let no_call_binds = |qn: &str, loc: &str| {
-        let of = qn.rsplit("::").next().unwrap_or(qn);
-        lines(&[
-            &format!(r#"<callers of="{qn}" total="1">"#),
-            &format!(
-                "<match lang=\"rust\" of=\"{of}\" qn=\"{qn}\" loc=\"{loc}\" total=\"0\" \
-                 ambiguous=\"{}\">{NO_CALL_BINDS}</match>",
-                if of == "cancel" { 1 } else { 2 }
-            ),
-            "</callers>",
-        ])
-    };
     assert_eq!(
         answers,
         [
-            no_call_binds("CancelToken::cancel", "src/cancel.rs:4"),
-            no_call_binds("Index::refresh_paths", "src/index.rs:4-6"),
-            no_call_binds("Engine::refresh_paths", "src/engine.rs:4-6"),
+            no_call_binds("CancelToken::cancel", "src/cancel.rs:4", &[STOP]),
+            no_call_binds("Index::refresh_paths", "src/index.rs:4-6", &REFRESHES),
+            no_call_binds("Engine::refresh_paths", "src/engine.rs:4-6", &REFRESHES),
             lines(&[
                 r#"<callers of="CancelToken::is_cancelled" total="1">"#,
                 concat!(
@@ -5957,6 +6065,7 @@ fn find_callers_counts_the_calls_of_a_shared_method_name_it_could_not_bind() {
                     r#"<ref name="close" qn="Handle::close" loc="src/handle.rs:6-8" role="consumer" hops="1" "#,
                     r#"at="7"/>"#,
                 ),
+                STOP,
                 "</match>",
                 "</callers>",
             ]),
@@ -5975,33 +6084,61 @@ fn find_callers_kept_to_one_role_still_counts_every_call_of_the_name_it_could_no
         answers,
         [lines(&[
             r#"<callers of="Index::refresh_paths" role="consumer" total="1">"#,
-            &format!(
-                "<match lang=\"rust\" of=\"refresh_paths\" qn=\"Index::refresh_paths\" loc=\"src/index.rs:4-6\" \
-                 total=\"0\" ambiguous=\"2\">{NO_CALL_BINDS}</match>"
+            concat!(
+                r#"<match lang="rust" of="refresh_paths" qn="Index::refresh_paths" loc="src/index.rs:4-6" "#,
+                r#"total="0" ambiguous="2">"#,
             ),
+            NO_CALL_BINDS,
+            r#"<ambiguous name="scan" loc="src/scan.rs:3-5" at="4"/>"#,
+            r#"<ambiguous name="refresh" loc="src/state.rs:3-8" at="7"/>"#,
+            "</match>",
             "</callers>",
-        ])]
+        ])],
+        "a role keeps the callers it lists, not the ambiguous calls"
     );
 }
 
 #[test]
 fn find_references_counts_the_calls_find_callers_could_not_bind() {
-    let answers = answers_over_shared_method_names(&[(
-        "find_references",
-        json!({"name": "CancelToken::cancel"}),
-    )]);
+    let answers = answers_over_shared_method_names(&[
+        ("find_references", json!({"name": "CancelToken::cancel"})),
+        (
+            "find_references",
+            json!({"name": "CancelToken::cancel", "access": "write"}),
+        ),
+    ]);
 
     assert_eq!(
-        answers,
+        answers[1..],
         [lines(&[
             r#"<references of="CancelToken::cancel" total="1">"#,
             concat!(
                 r#"<match lang="rust" of="cancel" qn="CancelToken::cancel" loc="src/cancel.rs:4" kind="method" "#,
-                r#"total="0" ambiguous="1">no recorded site - resolved calls can omit dynamic or unresolved ones, "#,
-                "and uses other than calls are recorded only where the graph records them, so this does not show ",
-                "that nothing uses the symbol; a call through a value of the owner's type resolves only where the ",
-                "graph can name that type, so some of those calls can be missing</match>",
+                r#"total="0" ambiguous="1" ambiguous_shown="0">no recorded site - resolved calls can omit dynamic "#,
+                "or unresolved ones, and uses other than calls are recorded only where the graph records them, so ",
+                "this does not show that nothing uses the symbol; a call through a value of the owner's type ",
+                "resolves only where the graph can name that type, so some of those calls can be missing</match>",
             ),
+            "</references>",
+        ])],
+        "an access keeps the ambiguous uses of its kind, and a call is none"
+    );
+    assert_eq!(
+        answers[..1],
+        [lines(&[
+            r#"<references of="CancelToken::cancel" total="1">"#,
+            concat!(
+                r#"<match lang="rust" of="cancel" qn="CancelToken::cancel" loc="src/cancel.rs:4" kind="method" "#,
+                r#"total="0" ambiguous="1">"#,
+            ),
+            concat!(
+                "no recorded site - resolved calls can omit dynamic or unresolved ones, and uses other than calls ",
+                "are recorded only where the graph records them, so this does not show that nothing uses the ",
+                "symbol; a call through a value of the owner's type resolves only where the graph can name that ",
+                "type, so some of those calls can be missing",
+            ),
+            r#"<ambiguous name="stop" loc="src/run.rs:3-6" at="4" site="call"/>"#,
+            "</match>",
             "</references>",
         ])]
     );
@@ -6682,10 +6819,13 @@ fn find_callers_names_the_floor_only_where_it_dropped_callers() {
         [
             lines(&[
                 r#"<callers of="CancelToken::cancel" total="1">"#,
-                &format!(
-                    "<match lang=\"rust\" of=\"cancel\" qn=\"CancelToken::cancel\" loc=\"src/cancel.rs:4\" \
-                     total=\"0\" ambiguous=\"1\">{NO_CALL_BINDS}</match>"
+                concat!(
+                    r#"<match lang="rust" of="cancel" qn="CancelToken::cancel" loc="src/cancel.rs:4" total="0" "#,
+                    r#"ambiguous="1">"#,
                 ),
+                NO_CALL_BINDS,
+                r#"<ambiguous name="stop" loc="src/run.rs:3-6" at="4"/>"#,
+                "</match>",
                 "</callers>",
             ]),
             lines(&[

@@ -14,8 +14,8 @@ use kartta::{
 };
 
 pub(crate) use self::calls::{
-    CallersAsk, EditAsk, PathAsk, SiteFilter, call_path, callees, callers, change, impact,
-    references,
+    AMBIGUOUS_LISTED, CallersAsk, EditAsk, PathAsk, SiteFilter, call_path, callees, callers,
+    change, impact, references,
 };
 pub(crate) use self::files::{
     GrepShape, Selection, default_cut, dir, globbed, grep, grep_context, paths,
