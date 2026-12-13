@@ -195,6 +195,9 @@ pub struct FileScope<'g> {
     /// How sure the name is to mean the symbol, by how the file sees it: the [`confidence`](crate::confidence) of a
     /// definition in the same file, in its package, or in a file it includes.
     pub confidence: u8,
+    /// How many calls away from the start of a walk over callers it is, as [`Reached::depth`] counts them: 1, for a
+    /// file whose top level names the root. 1 in [`References::file_scope`] too, whose files name the symbol itself.
+    pub depth: u32,
 }
 
 /// Which of a symbol's sites [`Graph::references`] answers, and how many of them.
@@ -756,6 +759,7 @@ impl Graph {
             .map(|(file, confidence)| FileScope {
                 file: self.strings.resolve(self.file(file).path),
                 confidence,
+                depth: 1,
             })
             .collect();
         (files, below_confidence)
