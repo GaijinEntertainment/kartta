@@ -701,6 +701,24 @@ fn two_definitions_among_the_files_requiring_a_macro_bind_none() {
 }
 
 #[test]
+fn a_variable_a_constant_or_an_enum_only_the_file_requiring_its_macro_reaches_binds_nothing() {
+    for kind in [SymbolKind::Variable, SymbolKind::Constant, SymbolKind::Enum] {
+        let mut helper = free("helper", kind, [1, 1]);
+        helper.exported = true;
+        let files = [
+            file("lib.das", vec![helper], &[]),
+            file("client.das", Vec::new(), &["boost.das", "lib.das"]),
+        ];
+
+        assert_eq!(
+            sites_of(&with_macro(daslang(), &files), "helper").0,
+            [],
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
 fn a_parent_reads_the_same_reach_under_expanded_uses_as_under_imported_ones() {
     let parent = |path: &str| file(path, vec![class("Base", [1, 3], &[])], &[]);
     let child = file(

@@ -98,7 +98,8 @@ pub const RE_EXPORT: u8 = 65;
 /// its name, except against the one type outside test code, which such a call binds.
 ///
 /// A bare use under [`ValueUses::Expanded`](kartta_lang::ValueUses::Expanded) binds here the one definition the files
-/// including its file bind the name to, or, where they bind none, the files a public `require` hands its file to.
+/// including its file bind the name to, or, where they bind none, the files a public `require` hands its file to,
+/// unless that definition is a variable, a constant or an enum.
 ///
 /// A DSHL use its own file and includes leave unbound binds here the one file that declares the name, of all the
 /// scripts the use's file compiles in.

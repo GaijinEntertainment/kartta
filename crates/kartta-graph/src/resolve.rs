@@ -3433,6 +3433,10 @@ impl<'g> Cascade<'g> {
 
     // constraint: the graph expands no macro, and a macro's quoted code compiles in the file that expands it, which
     // requires the macro's file, so the files that include the use's file stand in for that file
+    // constraint: quoted code records no read of a variable, a constant or an enum, and a name compiled where it is
+    // written reads a global only of its own module or of a module that module requires (daslang
+    // `src/ast/ast_infer_type_helper.cpp:1040`), so one of those the expanding files bind is a namesake of what a
+    // binding the walk missed, or the runtime, holds
     fn expanded_value(&self, (site, line): (SymbolAt, u32), name: Str) -> Option<Bound> {
         let one_bound = |expanding: &mut dyn Iterator<Item = u32>| {
             let mut reached = expanding.filter_map(|file| {
@@ -3448,6 +3452,12 @@ impl<'g> Cascade<'g> {
         };
         one_bound(&mut self.graph.includers_of(site.file))
             .or_else(|| one_bound(&mut self.includers_past_re_exports(site.file).into_iter()))
+            .filter(|&(at, _)| {
+                !matches!(
+                    self.graph.sym(at).kind,
+                    SymbolKind::Variable | SymbolKind::Constant | SymbolKind::Enum
+                )
+            })
     }
 
     // constraint: a file that re-exports a macro's file hands the macro to every file that requires it, so those expand
