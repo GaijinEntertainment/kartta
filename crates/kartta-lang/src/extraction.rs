@@ -389,8 +389,9 @@ pub enum Receiver {
     /// [`Expanded`](crate::ValueUses::Expanded), those of [`Imported`](crate::ValueUses::Imported), else the definition
     /// in [`Conventions::module_seen_everywhere`](crate::Conventions::module_seen_everywhere), else the one definition
     /// the files including the file bind the name to, else the one those files and every file a re-export hands the
-    /// file to bind it to; under [`Included`](crate::ValueUses::Included), the variable, constant or function of the
-    /// name in the file, then in its includes, then in the files those reach.
+    /// file to bind it to, but for a variable, a constant or an enum; under
+    /// [`Included`](crate::ValueUses::Included), the variable, constant or function of the name in the file, then in
+    /// its includes, then in the files those reach.
     Bare,
     /// A qualifier as written, `pkg` in `pkg.Name`, which binds only through the file's imports.
     Qualifier(String),
