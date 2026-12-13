@@ -263,6 +263,11 @@ pub struct CallRef {
     /// class a registration names: the call passes whatever arguments the callee takes, so it reaches every
     /// constructor of the class it binds. False for every other call.
     pub made_by_a_container: bool,
+    /// Whether the call is written inside a function literal, a lambda or a closure that the code of
+    /// [`site_of`](Self::site_of) holds, rather than in that code itself: the call runs when the closure is called,
+    /// which can be later, elsewhere or never, and not when `site_of` runs. False for every other call, and for every
+    /// call of a language that marks none.
+    pub in_closure: bool,
     /// How many arguments the call passes at least, the object of a member call among them, where the language counts
     /// them, or `0`. A call binds no definition that takes fewer ([`Symbol::most_arguments`](crate::Symbol)), and a
     /// count past `0` binds none that requires more ([`Symbol::fewest_arguments`](crate::Symbol)), so such a count
@@ -282,8 +287,8 @@ impl CallRef {
     /// A call of `callee` from `site_of` on `line`, with [`binds_apart`](Self::binds_apart),
     /// [`calls_a_method`](Self::calls_a_method), [`calls_a_value`](Self::calls_a_value),
     /// [`sends_a_message`](Self::sends_a_message), [`initializes_by_default`](Self::initializes_by_default) and
-    /// [`made_by_a_container`](Self::made_by_a_container) false and [`arguments`](Self::arguments) 0. Set the fields
-    /// that apply.
+    /// [`made_by_a_container`](Self::made_by_a_container) and [`in_closure`](Self::in_closure) false and
+    /// [`arguments`](Self::arguments) 0. Set the fields that apply.
     #[inline]
     #[must_use]
     pub const fn new(
@@ -303,6 +308,7 @@ impl CallRef {
             sends_a_message: false,
             initializes_by_default: false,
             made_by_a_container: false,
+            in_closure: false,
             arguments: 0,
             argument_types: None,
         }
@@ -319,10 +325,13 @@ pub struct LocalCall {
     pub local: SymbolId,
     /// The one-based line of the call.
     pub line: u32,
+    /// Whether the call is written inside a closure that the code of `site_of` holds, as
+    /// [`CallRef::in_closure`] says.
+    pub in_closure: bool,
 }
 
 impl LocalCall {
-    /// A call of `local` from `site_of` on `line`.
+    /// A call of `local` from `site_of` on `line`, outside every closure.
     #[inline]
     #[must_use]
     pub const fn new(site_of: SymbolId, local: SymbolId, line: u32) -> Self {
@@ -330,6 +339,7 @@ impl LocalCall {
             site_of,
             local,
             line,
+            in_closure: false,
         }
     }
 }

@@ -73,6 +73,7 @@ impl RawExtraction {
                 .map(|symbol| symbol.parameter_types.as_deref()),
         );
         writer.typed(self.calls.iter().map(|call| call.argument_types.as_deref()));
+        writer.closures(&self.calls, &self.local_calls);
     }
 
     /// The extraction [`RawExtraction::encode`] wrote into `bytes`, or `None` when `bytes` is not exactly one such
@@ -96,13 +97,8 @@ impl RawExtraction {
                 })
             })?,
             calls: reader.seq(Reader::call)?,
-            local_calls: reader.seq(|reader| {
-                Ok(LocalCall {
-                    site_of: reader.id()?,
-                    local: reader.id()?,
-                    line: reader.uint()?,
-                })
-            })?,
+            local_calls: reader
+                .seq(|reader| Ok(LocalCall::new(reader.id()?, reader.id()?, reader.uint()?)))?,
             uses: {
                 let mut spelled = Vec::new();
                 reader.seq(|reader| reader.use_ref(&mut spelled))?
@@ -122,6 +118,14 @@ impl RawExtraction {
         }
         for (at, types) in reader.typed()? {
             raw.calls.get_mut(at).ok_or(Malformed)?.argument_types = Some(types);
+        }
+        if reader.at < reader.bytes.len() {
+            for at in reader.seq(Reader::len)? {
+                raw.calls.get_mut(at).ok_or(Malformed)?.in_closure = true;
+            }
+            for at in reader.seq(Reader::len)? {
+                raw.local_calls.get_mut(at).ok_or(Malformed)?.in_closure = true;
+            }
         }
         Ok(raw)
     }
@@ -198,6 +202,26 @@ impl Writer<'_> {
         for &(at, text) in &held[..written] {
             self.uint(u32::try_from(at).unwrap_or(u32::MAX));
             self.text(text);
+        }
+    }
+
+    // constraint: the closure marks ride after every other record, as the positions of the calls a closure holds and
+    // then of the local calls, and an extraction with none writes nothing, so it is written as before they existed
+    fn closures(&mut self, calls: &[CallRef], local_calls: &[LocalCall]) {
+        let calls =
+            (calls.iter().enumerate()).filter_map(|(at, call)| call.in_closure.then_some(at));
+        let local_calls =
+            (local_calls.iter().enumerate()).filter_map(|(at, call)| call.in_closure.then_some(at));
+        let (calls, local_calls): (Vec<usize>, Vec<usize>) =
+            (calls.collect(), local_calls.collect());
+        if calls.is_empty() && local_calls.is_empty() {
+            return;
+        }
+        for positions in [calls, local_calls] {
+            let written = self.len(positions.len());
+            for &at in &positions[..written] {
+                self.uint(u32::try_from(at).unwrap_or(u32::MAX));
+            }
         }
     }
 
@@ -462,6 +486,7 @@ impl<'a> Reader<'a> {
             sends_a_message: marks & SENDS_A_MESSAGE != 0,
             initializes_by_default: marks & INITIALIZES_BY_DEFAULT != 0,
             made_by_a_container: marks & MADE_BY_A_CONTAINER != 0,
+            in_closure: false,
             arguments,
             argument_types: None,
         })
@@ -566,9 +591,8 @@ mod tests {
             }],
             calls,
             local_calls: vec![LocalCall {
-                site_of: SymbolId(0),
-                local: SymbolId(1),
-                line: 5,
+                in_closure: true,
+                ..LocalCall::new(SymbolId(0), SymbolId(1), 5)
             }],
             uses: every_receiver_and_access(),
             local_symbols: vec![SymbolId(1)],
@@ -610,6 +634,7 @@ mod tests {
                 sends_a_message: send,
                 initializes_by_default: false,
                 made_by_a_container: container,
+                in_closure: false,
                 arguments,
                 argument_types: None,
             };
@@ -650,6 +675,14 @@ mod tests {
                     (SymbolId(0), "Widget", Some("Widget")),
                     9,
                     (false, false, false, false, false, 0),
+                )
+            },
+            CallRef {
+                in_closure: true,
+                ..call(
+                    (SymbolId(0), "parse", None),
+                    10,
+                    (false, false, false, false, false, 1),
                 )
             },
         ]
@@ -714,6 +747,7 @@ mod tests {
                 sends_a_message: false,
                 initializes_by_default: false,
                 made_by_a_container: false,
+                in_closure: false,
                 arguments: 0,
                 argument_types: None,
             };
@@ -727,6 +761,25 @@ mod tests {
 
             assert_eq!(written, expected, "receiver {receiver:?}");
         }
+    }
+
+    #[test]
+    fn the_calls_a_closure_holds_ride_after_every_other_record_and_none_writes_nothing() {
+        let call = |line| CallRef::new(SymbolId(0), "parse".to_owned(), None, line);
+        let unmarked = RawExtraction {
+            symbols: vec![Symbol::new("f", SymbolKind::Function, 1, 3)],
+            calls: vec![call(2), call(3)],
+            local_calls: vec![LocalCall::new(SymbolId(0), SymbolId(0), 3)],
+            ..RawExtraction::default()
+        };
+        let mut marked = unmarked.clone();
+        marked.calls[1].in_closure = true;
+
+        let bytes = encoded(&marked);
+
+        assert_eq!(bytes, [encoded(&unmarked), vec![1, 1, 0]].concat());
+        assert_eq!(RawExtraction::decode(&bytes), Some(marked));
+        assert_eq!(RawExtraction::decode(&encoded(&unmarked)), Some(unmarked));
     }
 
     #[test]
