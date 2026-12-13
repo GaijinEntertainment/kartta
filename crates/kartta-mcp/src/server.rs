@@ -675,12 +675,11 @@ impl Server {
                     index,
                     globs: p.includes.as_deref().unwrap_or_default(),
                 };
-                Ok(render::grep(
-                    &p.patterns,
-                    &matches,
-                    &includes,
+                let shape = render::GrepShape {
                     context_lines,
-                ))
+                    enclosing: p.enclosing.unwrap_or(false).then_some(&indexed.engine),
+                };
+                Ok(render::grep(&p.patterns, &matches, &includes, shape))
             })
         })
         .await

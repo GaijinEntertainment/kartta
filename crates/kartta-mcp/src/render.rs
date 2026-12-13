@@ -17,7 +17,9 @@ pub(crate) use self::calls::{
     CallersAsk, EditAsk, PathAsk, SiteFilter, call_path, callees, callers, change, impact,
     references,
 };
-pub(crate) use self::files::{Selection, default_cut, dir, globbed, grep, grep_context, paths};
+pub(crate) use self::files::{
+    GrepShape, Selection, default_cut, dir, globbed, grep, grep_context, paths,
+};
 pub(crate) use self::symbols::{
     Elsewhere, Found, ImportersAsk, NameDefinitions, Read, definitions, hits, implementations,
     implementations_outside, importers, outline,

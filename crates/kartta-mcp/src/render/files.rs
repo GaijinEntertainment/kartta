@@ -1,11 +1,12 @@
 use std::fmt::Write;
 
+use kartta::Engine;
 use kartta_fs::{
     Capped, EntryKind, Failure, Index, Line, LineKind, Listing, MatchedFile, Matches, Narrowing,
     Paths,
 };
 
-use super::{fixed_cut, push_cut_end};
+use super::{fixed_cut, lines, named, push_cut_end};
 use crate::llmxml::{Element, List};
 use crate::paths::GLOB_CHARACTERS;
 
@@ -189,6 +190,14 @@ pub(crate) fn globbed(globs: &Selection<'_>, found: &Capped<'_>) -> String {
     answer
 }
 
+/// How a `grep` answer shows its matches: the context lines asked a side, and the engine whose graphs name the
+/// definition each match sits in, when that is asked.
+#[derive(Clone, Copy)]
+pub(crate) struct GrepShape<'e> {
+    pub(crate) context_lines: usize,
+    pub(crate) enclosing: Option<&'e Engine>,
+}
+
 /// The `grep` answer: a `<file>` block per matched file, in path order, with `N:text` for a match and `N-text` for
 /// context, `--` between regions that do not touch, the unreadable files, and what the search did not cover;
 /// `grep_index="off"` where no content index exists, so the search read every candidate it could. The
@@ -197,15 +206,27 @@ pub(crate) fn globbed(globs: &Selection<'_>, found: &Capped<'_>) -> String {
 ///
 /// The lines answer at most [`ANSWER_LINE_BYTES`] bytes with their context: past it, every match keeps the most context
 /// lines a side that fit, `context_shown` says how many, and a last line says how to see more. A match line is never
-/// cut, so an answer whose matches alone pass the budget shows no context.
+/// cut, so an answer whose matches alone pass the budget shows no context. With `shape.enclosing`, an `<in/>` record
+/// heads each run of matches one definition holds, and its bytes count toward that budget as a match line's do.
 pub(crate) fn grep(
     patterns: &[String],
     matches: &Matches<'_>,
     includes: &Selection<'_>,
-    context_lines: usize,
+    shape: GrepShape<'_>,
 ) -> String {
+    let context_lines = shape.context_lines;
     let searched = grep_context(context_lines);
-    let reach = reach(matches.files(), searched);
+    let held: Option<Vec<Held>> = shape.enclosing.map(|engine| {
+        let mut paths = includes.index.paths();
+        (matches.files().iter())
+            .map(|file| Held::of(engine, paths.get(file.position()), file.lines()))
+            .collect()
+    });
+    let records = (held.iter().flatten())
+        .flat_map(|held| &held.records)
+        .map(|(_, record)| record.len() + 1)
+        .sum();
+    let reach = reach(matches.files(), searched, records);
     let shown = (reach < searched).then_some(reach);
     let element = Element::new("grep")
         .attr("patterns", patterns.join("\n"))
@@ -252,10 +273,10 @@ pub(crate) fn grep(
 
     let mut paths = includes.index.paths();
     let failures = failures_block(matches.failures(), &mut paths);
-    let blocks = matches
-        .files()
-        .iter()
-        .map(|file| file_block(paths.get(file.position()), file.lines(), reach));
+    let blocks = matches.files().iter().enumerate().map(|(at, file)| {
+        let held = held.as_ref().and_then(|held| held.get(at));
+        file_block(paths.get(file.position()), file.lines(), reach, held)
+    });
     let note = directories.map(|fix| Element::new("note").inline(&fix));
     let cut = shown.map(|_| CONTEXT_CUT.to_owned());
     element.children(blocks.chain(failures).chain(note).chain(cut))
@@ -278,12 +299,14 @@ pub(crate) fn grep_context(context_lines: usize) -> usize {
     context_lines.min(ANSWER_LINE_BYTES / 3)
 }
 
-/// The most context lines a side, at most `searched`, that fit [`ANSWER_LINE_BYTES`] with the match lines.
-fn reach(files: &[MatchedFile<'_>], searched: usize) -> usize {
+/// The most context lines a side, at most `searched`, that fit [`ANSWER_LINE_BYTES`] with the match lines and the
+/// `records` bytes that head them.
+fn reach(files: &[MatchedFile<'_>], searched: usize, records: usize) -> usize {
     if searched == 0 || files.is_empty() {
         return searched;
     }
     let mut by_distance = vec![0_usize; searched + 1];
+    by_distance[0] = records;
     let mut rendered = String::new();
     for file in files {
         for (line, distance) in distances(file.lines()) {
@@ -357,7 +380,60 @@ fn failures_block(failures: &[Failure], paths: &mut Paths<'_>) -> Option<String>
     )
 }
 
-fn file_block(path: &str, lines: &[Line], reach: usize) -> String {
+/// The `<in/>` records that head a file's runs of matches, each with the line of the match it heads, and whether no
+/// graph holds the file, so that none of its matches names a definition.
+struct Held {
+    records: Vec<(u64, String)>,
+    graphless: bool,
+}
+
+impl Held {
+    /// The records of the match lines of `listed`, the lines of the file at `path`: one for the first match, and one
+    /// where the innermost definition holding a match differs from the previous match's, `<in definition="none"/>`
+    /// where none holds it. A record holds for every match after it up to the next, across the `--` between regions,
+    /// so the matches of one definition that do not touch repeat no record.
+    fn of(engine: &Engine, path: &str, listed: &[Line]) -> Self {
+        let Some(mut enclosing) =
+            (engine.graph_of(path)).and_then(|(_, graph)| graph.enclosing(path))
+        else {
+            return Self {
+                records: Vec::new(),
+                graphless: true,
+            };
+        };
+        let mut records = Vec::new();
+        let mut previous = None;
+        for line in listed.iter().filter(|line| line.kind() == LineKind::Match) {
+            let holder = u32::try_from(line.number())
+                .ok()
+                .and_then(|number| enclosing.at(number));
+            if previous == Some(holder) {
+                continue;
+            }
+            let record = holder.as_ref().map_or_else(
+                || Element::new("in").attr("definition", "none").close(),
+                |definition| {
+                    named("in", definition)
+                        .attr("kind", super::kind(definition.kind))
+                        .attr("lines", lines(definition))
+                        .close()
+                },
+            );
+            records.push((line.number(), record));
+            previous = Some(holder);
+        }
+        Self {
+            records,
+            graphless: false,
+        }
+    }
+}
+
+fn file_block(path: &str, lines: &[Line], reach: usize, held: Option<&Held>) -> String {
+    let mut records = held
+        .map_or(&[][..], |held| held.records.as_slice())
+        .iter()
+        .peekable();
     let mut body = String::new();
     let mut previous: Option<u64> = None;
     let mut matched = 0;
@@ -369,6 +445,10 @@ fn file_block(path: &str, lines: &[Line], reach: usize) -> String {
                 "\n"
             });
         }
+        if let Some((_, record)) = records.next_if(|(at, _)| *at == line.number()) {
+            body.push_str(record);
+            body.push('\n');
+        }
         matched += usize::from(line.kind() == LineKind::Match);
         push_grep_line(&mut body, line);
         previous = Some(line.number());
@@ -376,6 +456,10 @@ fn file_block(path: &str, lines: &[Line], reach: usize) -> String {
     Element::new("file")
         .attr("path", path)
         .attr("total", matched)
+        .optional(
+            "graph",
+            held.is_some_and(|held| held.graphless).then_some("none"),
+        )
         .wrap(&body)
 }
 
