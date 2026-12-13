@@ -71,4 +71,6 @@ the file its specifier resolves to. A name that an `import` of a package outside
 package's code, so a member call through it, `<Dialog.Footer>` with `Dialog` from `@chakra-ui/react` or
 `path.extname()` with `path` from `node:path`, and a call of the name itself, `useState()` with `useState` from
 `react`, bind no definition of the repository outside the caller's file; a specifier that starts with `.`, `/` or `#`
-names a file of the repository whether it resolves or not.
+names a file of the repository whether it resolves or not. A name an import renames, `direct` in
+`import { answer as direct }`, binds what the file it imports exports as `answer`, through that file's re-exports
+too, and a name a file exports under another, `export { answer as reply }`, reaches `answer`.

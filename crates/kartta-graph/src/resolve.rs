@@ -884,6 +884,19 @@ impl<'g> Cascade<'g> {
             .map(|&(_, dir, source)| (dir, source))
     }
 
+    // constraint: an import under a name of its own that names a file names an item that file holds, as a Rust `use …
+    // as` or an ECMAScript import specifier does (`spec.html:29797-29803`), never the module, so no member written on
+    // the name is one the file holds at its top level
+    fn module_binding(&self, file: u32, name: Str) -> Option<(ImportedDir, Str)> {
+        self.binding_and_source(file, name)
+            .filter(|&(target, source)| {
+                source == name
+                    || target
+                        .and_then(|target| self.graph.slot_of(target))
+                        .is_none()
+            })
+    }
+
     pub(crate) fn dot_imported_dirs(&self, file: u32) -> Vec<Str> {
         self.bindings(file).dot_dirs.clone()
     }
@@ -2445,7 +2458,7 @@ impl<'g> Cascade<'g> {
                 .map(|default| self.default_export(call, default))
                 .or_else(|| self.imported_module_export(call).map(Ok));
         };
-        let Some((binding, source)) = self.binding_and_source(call.file, receiver) else {
+        let Some((binding, source)) = self.module_binding(call.file, receiver) else {
             if let Some(at) =
                 self.required_definition(call.file, (receiver, call.callee), Pick::FreeTarget(call))
             {
@@ -2515,6 +2528,22 @@ impl<'g> Cascade<'g> {
             .find(|&&(held, _, _)| held == call.callee)?;
         let module = self.graph.slot_of(target?)?;
         self.module_item(call, (module, source), &mut Vec::new())
+            .or_else(|| self.re_exported_by(call, (module, source)))
+    }
+
+    // constraint: a module resolves an export it does not declare through its indirect exports, then its star exports
+    // (ECMA-262 ResolveExport, `spec.html:29109-29141`), which a file's re-exports hold
+    fn re_exported_by(&self, call: &Call, (module, name): (u32, Str)) -> Option<Bound> {
+        if self.graph.file(module).re_exports.is_empty() {
+            return None;
+        }
+        let mut walk = ReExportWalk {
+            cascade: self,
+            call,
+            visited: HashSet::default(),
+        };
+        walk.follow(module, name)
+            .map(|at| (at, confidence::RE_EXPORT))
     }
 
     fn default_import(&self, call: &Call) -> Option<u32> {
@@ -3357,7 +3386,11 @@ impl<'g> Cascade<'g> {
 
     fn value_use(&self, (site, line): (SymbolAt, u32), name: Str) -> Option<Bound> {
         let bare = || self.bare_use((site.file, line), name);
-        let imported = || bare().or_else(|| self.imported_value(site, name));
+        let imported = || {
+            bare()
+                .or_else(|| self.imported_module_export(&Call::bare(site, name)))
+                .or_else(|| self.imported_value(site, name))
+        };
         match self.conventions.value_uses {
             ValueUses::Imported => imported(),
             ValueUses::ImportedThenReached => {
