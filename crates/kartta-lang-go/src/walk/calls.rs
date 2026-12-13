@@ -32,11 +32,10 @@ impl Emitter<'_> {
             && let Some(local) = self.innermost_local(callee, invoked.start_byte())
         {
             if let LocalKind::ValueSymbol(symbol) | LocalKind::TypeSymbol(symbol) = local.kind {
-                self.raw.local_calls.push(LocalCall::new(
-                    site_of,
-                    symbol,
-                    line(node.start_position().row),
-                ));
+                let mut local_call =
+                    LocalCall::new(site_of, symbol, line(node.start_position().row));
+                local_call.in_closure = self.in_closure(node);
+                self.raw.local_calls.push(local_call);
             }
             return;
         }
@@ -235,12 +234,14 @@ impl Emitter<'_> {
             return;
         }
 
-        self.raw.calls.push(CallRef::new(
-            site_of,
-            callee,
-            receiver,
-            line(node.start_position().row),
-        ));
+        let mut call = CallRef::new(site_of, callee, receiver, line(node.start_position().row));
+        call.in_closure = self.in_closure(node);
+        self.raw.calls.push(call);
+    }
+
+    fn in_closure(&mut self, node: Node<'_>) -> bool {
+        let holder_start = self.callers.last().map_or(0, |scope| scope.start);
+        self.closures.hold(node.start_byte(), holder_start)
     }
 }
 

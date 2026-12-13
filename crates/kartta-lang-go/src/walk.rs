@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use kartta_lang::tree::{child_nodes, line, named_child_nodes, signature, text};
+use kartta_lang::tree::{Closures, child_nodes, line, named_child_nodes, signature, text};
 use kartta_lang::{
     FILE_SCOPE, ImplementsAssertion, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId,
     SymbolKind,
@@ -90,6 +90,7 @@ fn is_plugin(package: &str, root: Node<'_>, source: &[u8]) -> bool {
 
 #[derive(Clone, Copy)]
 struct Scope {
+    start: usize,
     end: usize,
     id: SymbolId,
 }
@@ -98,6 +99,7 @@ struct Emitter<'a> {
     source: &'a [u8],
     package: String,
     callers: Vec<Scope>,
+    closures: Closures,
     use_owners: Vec<Scope>,
     type_params: Vec<(usize, String)>,
     locals: Vec<Local>,
@@ -145,6 +147,7 @@ impl<'a> Emitter<'a> {
             source,
             package,
             callers: Vec::new(),
+            closures: Closures::default(),
             use_owners: Vec::new(),
             type_params: Vec::new(),
             locals: Vec::new(),
@@ -260,6 +263,7 @@ impl<'a> Emitter<'a> {
             "function_declaration" => self.enter_function(node),
             "method_declaration" => self.enter_method(node),
             "function_literal" => {
+                self.closures.open(node);
                 self.push_params(node, "parameters", LocalKind::Value);
                 self.push_params(node, "result", LocalKind::Value);
             }
@@ -334,6 +338,7 @@ impl<'a> Emitter<'a> {
 
     fn enter_body(&mut self, node: Node<'_>, id: SymbolId) {
         let scope = Scope {
+            start: node.start_byte(),
             end: node.end_byte(),
             id,
         };
@@ -449,6 +454,7 @@ impl<'a> Emitter<'a> {
             && let Some((_, id)) = self.spec_owners.pop_front()
         {
             let scope = Scope {
+                start: node.start_byte(),
                 end: node.end_byte(),
                 id,
             };
@@ -481,6 +487,7 @@ impl<'a> Emitter<'a> {
                 id
             };
             self.callers.push(Scope {
+                start: spec.start_byte(),
                 end: value.end_byte(),
                 id,
             });
