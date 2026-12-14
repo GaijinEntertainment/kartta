@@ -10,6 +10,7 @@ mod index_stats;
 mod read_definitions;
 
 use std::borrow::Cow;
+use std::fmt::Write;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -318,6 +319,39 @@ fn from_root(root: &Path, text: &str) -> String {
         path.push('/');
     }
     path
+}
+
+/// How many bytes of quoted items the line that names the items a call left out holds at most.
+const LEFT_OUT_BYTES: usize = 1000;
+
+/// The line that names the items a call named past the count it answers, `one` or `many` naming them, quoted, as many
+/// as fit [`LEFT_OUT_BYTES`] and a count of the rest past one named, and that a call of their own answers them; `None`
+/// when there are none.
+fn left_out_line(items: &[String], one: &str, many: &str) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let mut line = format!(
+        "({} left out - call again with them",
+        counted(items.len(), one, many)
+    );
+    let mut named = 0;
+    let mut bytes = 0;
+    for item in items {
+        let quoted = format!(" {item:?}");
+        if bytes + quoted.len() > LEFT_OUT_BYTES {
+            break;
+        }
+        bytes += quoted.len();
+        line.push_str(if named == 0 { ":" } else { "," });
+        line.push_str(&quoted);
+        named += 1;
+    }
+    if named > 0 && named < items.len() {
+        let _ = write!(line, " and {} more", items.len() - named);
+    }
+    line.push(')');
+    Some(line)
 }
 
 /// `count` and the noun it counts, `one` for a count of 1 and `many` for any other.

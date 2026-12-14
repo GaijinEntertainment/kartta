@@ -9,7 +9,7 @@ use kartta::{Definition, Source, SymbolKind, UnmatchedKind};
 
 use crate::languages::echo;
 use crate::render::{Graphless, Unmatched, span};
-use crate::server::compact::counted;
+use crate::server::compact::{counted, left_out_line};
 
 /// How many bytes the answer takes at most, the repository line the call opens with and a dropped root's line aside:
 /// past them the bodies and outlines give up lines in proportion to their size. A client moves a tool result past
@@ -23,9 +23,6 @@ pub(super) const WHOLE_BYTES: usize = 600;
 /// How many bytes of a name as the call wrote it an answer echoes: past them it ends with `...`, so a name, which an
 /// answer echoes on a line of its own, cannot crowd the budget out.
 pub(super) const ECHOED_BYTES: usize = 200;
-
-/// How many bytes of quoted names the line that names the names a call left out holds at most.
-const LEFT_OUT_BYTES: usize = 1000;
 
 /// How many bytes the place lines of a name's other definitions take at most, past the first: with the cap on names
 /// and on places a name, it keeps the lines that always show within [`ANSWER_BYTES`] whatever the paths' length.
@@ -131,7 +128,7 @@ pub(super) fn answer(
         }
         push_section(&mut parts, section, languages);
     }
-    if let Some(line) = left_out_line(left_out) {
+    if let Some(line) = left_out_line(left_out, "name", "names") {
         parts.push(Part::Text(String::new()));
         parts.push(Part::Text(line));
     }
@@ -516,33 +513,4 @@ fn graphless(why: &Graphless<'_>) -> String {
             )
         }
     }
-}
-
-/// The line that names the names a call left out, quoted, as many as fit [`LEFT_OUT_BYTES`] and a count of the rest
-/// past one named; `None` when there are none.
-fn left_out_line(names: &[String]) -> Option<String> {
-    if names.is_empty() {
-        return None;
-    }
-    let mut line = format!(
-        "({} left out - call again with them",
-        counted(names.len(), "name", "names")
-    );
-    let mut quoted_count = 0;
-    let mut bytes = 0;
-    for left in names {
-        let quoted = format!(" {left:?}");
-        if bytes + quoted.len() > LEFT_OUT_BYTES {
-            break;
-        }
-        bytes += quoted.len();
-        line.push_str(if quoted_count == 0 { ":" } else { "," });
-        line.push_str(&quoted);
-        quoted_count += 1;
-    }
-    if quoted_count > 0 && quoted_count < names.len() {
-        let _ = write!(line, " and {} more", names.len() - quoted_count);
-    }
-    line.push(')');
-    Some(line)
 }

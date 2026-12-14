@@ -11,7 +11,7 @@ use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
 use serde_json::json;
 
-use super::{Arguments, from_root, loaded_upfront, schema};
+use super::{Arguments, from_root, left_out_line, loaded_upfront, schema};
 use crate::ToolSet;
 use crate::paths::{self, GLOB_CHARACTERS, Wanted};
 use crate::server::Server;
@@ -103,7 +103,10 @@ impl Server {
                 }
                 render::section(&mut answer, index, &asked.pattern, &asked.find(index));
             }
-            render::left_out(&mut answer, &left_out);
+            if let Some(line) = left_out_line(&left_out, "pattern", "patterns") {
+                answer.push_str("\n\n");
+                answer.push_str(&line);
+            }
             answer
         })
         .await
