@@ -16,7 +16,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use common::Client;
+use common::{Client, read_from, read_from_resolved};
 
 /// The unwatched server in `dir` with `arguments`, serving the compact set.
 fn compact_in(dir: &Path, arguments: &[&Path]) -> Client {
@@ -42,7 +42,10 @@ fn a_call_that_names_no_repository_answers_for_the_one_the_server_was_launched_i
     let answer = client.answer("glob", &json!({"pattern": "**/*.go"}));
     let held = client.answer("index_stats", &json!({}));
 
-    assert_eq!(answer, "== **/*.go\ncmd/app/main.go");
+    assert_eq!(
+        read_from_resolved(&answer, tree.path()),
+        "== **/*.go\ncmd/app/main.go"
+    );
     assert!(held.contains(" (default): built, 2 files"), "{held}");
 }
 
@@ -53,7 +56,10 @@ fn a_launch_root_answers_before_the_repository_the_server_was_launched_in() {
 
     let answer = client.answer("glob", &json!({"pattern": "**/*.go"}));
 
-    assert_eq!(answer, "== **/*.go\ncmd/app/main.go\npkg/service.go");
+    assert_eq!(
+        read_from(&answer, launched.path()),
+        "== **/*.go\ncmd/app/main.go\npkg/service.go"
+    );
 }
 
 #[test]
@@ -86,7 +92,7 @@ fn a_misspelled_path_names_glob_as_the_tool_that_prints_a_path() {
     let misspelled = r#"== cmd\app/
 "cmd\\app" separates its names with \ - pass the path from the repository root"#;
     assert!(
-        answer.starts_with(&format!(
+        read_from(&answer, tree.path()).starts_with(&format!(
             "{misspelled}, with / between names, as glob prints it;"
         )),
         "{answer}"

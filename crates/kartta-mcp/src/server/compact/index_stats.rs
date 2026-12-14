@@ -120,7 +120,7 @@ mod tests {
             .await;
         let listed = server.compact_index_stats(JsonObject::new()).await;
 
-        assert_eq!(answer, Ok("1".to_owned()));
+        assert_eq!(answer, Ok(format!("[repository {root}]\n1")));
         assert!(
             listed
                 .as_ref()
