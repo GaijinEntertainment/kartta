@@ -16,6 +16,9 @@ const BOX: &str = "export class Box {\n  size(): number {\n    return 1;\n  }\n}
 const GRID: &str = "export class Grid {\n  size(rows: number, cols: number): number {\n    \
                     return rows * cols;\n  }\n}\n";
 
+const PAD: &str = "export class Pad {\n  size(rows: number, cols?: number, ...rest: number[]): number {\n    \
+                   return rows;\n  }\n}\n";
+
 const USE: &str = "export function measure(u: any, xs: number[]) {\n  const a = u.size();\n  \
                    const b = u.size(2, 3);\n  const c = u.size(...xs);\n  return a + b + c;\n}\n";
 
@@ -142,4 +145,37 @@ fn a_typescript_member_call_on_a_value_a_call_returns_binds_through_that_call_wh
         callers(&engine, "src/kartta.ts", "Kartta.close").0,
         [("stop".to_owned(), 5, confidence::RECEIVER)]
     );
+}
+
+#[test]
+fn a_typescript_call_whose_count_several_methods_take_is_ambiguous_for_those_alone() {
+    let (_tree, engine) = build(&[
+        ("src/box.ts", BOX),
+        ("src/grid.ts", GRID),
+        ("src/pad.ts", PAD),
+        ("src/use.ts", USE),
+    ]);
+
+    assert_eq!(callers(&engine, "src/box.ts", "Box.size").1, [4]);
+    assert_eq!(callers(&engine, "src/grid.ts", "Grid.size").1, [3, 4]);
+    assert_eq!(callers(&engine, "src/pad.ts", "Pad.size").1, [3, 4]);
+}
+
+#[test]
+fn a_bare_typescript_call_whose_count_several_functions_take_is_ambiguous_for_those_alone() {
+    let pick = |parameters: &str| {
+        format!("export function pick({parameters}): number {{\n  return 1;\n}}\n")
+    };
+    let (_tree, engine) = build(&[
+        ("src/one.ts", &pick("a: number")),
+        ("src/two.ts", &pick("a: number, b: number")),
+        ("src/pair.ts", &pick("a: number, b: number")),
+        (
+            "src/use.ts",
+            "export function choose(xs: number[]) {\n  return pick(1, 2) + pick(...xs);\n}\n",
+        ),
+    ]);
+
+    assert_eq!(callers(&engine, "src/one.ts", "pick").1, [2]);
+    assert_eq!(callers(&engine, "src/two.ts", "pick").1, [2, 2]);
 }
