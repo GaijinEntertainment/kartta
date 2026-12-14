@@ -9,8 +9,8 @@ use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
     ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions,
-    MemberCalls, NamespaceCalls, OwnMembers, Receivers, Recursion, SymbolFlags, SymbolKind, Twins,
-    TypeConstructions, UntypedMembers, ValueUses, path,
+    MemberCalls, NamespaceCalls, Overloads, OwnMembers, Receivers, Recursion, SymbolFlags,
+    SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -533,7 +533,7 @@ impl<'g> Cascade<'g> {
         confidence: u8,
     ) -> bool {
         let caller = self.graph.file(call.file);
-        self.overloads_can_lie_outside(call)
+        self.overloads_can_lie_outside(call, named)
             && named.iter().any(|&at| {
                 let file = self.graph.file(at.file);
                 let symbol = self.graph.sym(at);
@@ -951,6 +951,7 @@ impl<'g> Cascade<'g> {
                     || self.own_member_on_a_field(call, at)
                     || (confidence == confidence::SAME_FILE
                         && self.sends_to_another_class(call, at))
+                    || self.arguments_turn_the_file_s_own_away(call, (at, confidence))
                 {
                     Ok((at, confidence::FIRST_PARTY))
                 } else {
@@ -1804,7 +1805,7 @@ impl<'g> Cascade<'g> {
     // a call's arguments is no likelier its callee, by the name alone, than the others were before the arguments ruled
     // them out: a native overload takes what no script function of its name does
     fn arguments_turn_one_away(&self, call: &Call, named: &[SymbolAt]) -> bool {
-        self.overloads_can_lie_outside(call)
+        self.overloads_can_lie_outside(call, named)
             && named.iter().any(|&at| {
                 let symbol = self.graph.sym(at);
                 self.is_call_target(symbol) && !Self::takes_the_arguments(call, symbol)
@@ -1812,13 +1813,41 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a DSHL script defines every macro it calls, so the macro left of those a call's arguments turn away
-    // is the macro called, and not a guess among overloads the graph does not hold
-    fn overloads_can_lie_outside(&self, call: &Call) -> bool {
-        call.arguments != 0 && self.conventions.include_reach != IncludeReach::Script
+    // is the macro called, and not a guess among overloads the graph does not hold; a language that declares a
+    // function's overloads beside it shows them all, but a definition left that takes any number counts nothing, so
+    // the count did not rule out what that definition stands for
+    fn overloads_can_lie_outside(&self, call: &Call, named: &[SymbolAt]) -> bool {
+        call.arguments != 0
+            && self.conventions.include_reach != IncludeReach::Script
+            && (self.conventions.overloads == Overloads::Anywhere
+                || named.iter().any(|&at| {
+                    let symbol = self.graph.sym(at);
+                    self.is_call_target(symbol)
+                        && symbol.fewest_arguments() == 0
+                        && symbol.most_arguments == u8::MAX
+                }))
+    }
+
+    // constraint: a member call on a value of no known type binds another file's method by the name alone, and a method
+    // of the name its own file defines, which the count turned away, is the likelier type of the value, so the method
+    // the count left there is a guess
+    fn arguments_turn_the_file_s_own_away(&self, call: &Call, (at, confidence): Bound) -> bool {
+        self.conventions.overloads == Overloads::Together
+            && call.receiver.is_some()
+            && confidence < confidence::RECEIVER
+            && at.file != call.file
+            && (self
+                .graph
+                .in_file(self.named(call.callee), call.file)
+                .iter())
+            .any(|&own| {
+                let symbol = self.graph.sym(own);
+                self.is_call_target(symbol) && !Self::takes_the_arguments(call, symbol)
+            })
     }
 
     pub(crate) fn takes_too_few_arguments(&self, call: &Call, named: &[SymbolAt]) -> bool {
-        self.overloads_can_lie_outside(call)
+        self.overloads_can_lie_outside(call, named)
             && named.iter().any(|&at| {
                 let symbol = self.graph.sym(at);
                 self.is_call_target(symbol) && Self::passes_too_many(call, symbol)
@@ -1862,7 +1891,7 @@ impl<'g> Cascade<'g> {
     fn shared_candidates(&self, call: &Call, named: &'g [SymbolAt]) -> Rc<Candidates<'g>> {
         let every = derived(&self.candidates, (call.callee, call.form(), None), || {
             let mut turned_away = false;
-            let overloads_can_lie_outside = self.overloads_can_lie_outside(call);
+            let overloads_can_lie_outside = self.overloads_can_lie_outside(call, named);
             let (locals, targets): (Vec<SymbolAt>, Vec<SymbolAt>) = named
                 .iter()
                 .copied()

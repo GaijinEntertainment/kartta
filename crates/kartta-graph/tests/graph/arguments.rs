@@ -2,11 +2,15 @@
 
 use std::sync::Arc;
 
-use kartta_graph::confidence::{FIRST_PARTY, INCLUDE, PARENT_DIR, SAME_DIR, SAME_FILE};
+use kartta_graph::confidence::{
+    FIRST_PARTY, INCLUDE, PARENT_DIR, RECEIVER, SAME_DIR, SAME_FILE, UNIQUE,
+};
 use kartta_graph::{Graph, Limits};
-use kartta_lang::{CallRef, CallsApart, Conventions, Extraction, Symbol, SymbolKind, Twins};
+use kartta_lang::{
+    CallRef, CallsApart, Conventions, Extraction, Overloads, Symbol, SymbolKind, Twins,
+};
 
-use crate::{call, file, function, graph, graph_of, member_call};
+use crate::{call, file, function, graph, graph_of, including, member_call};
 
 const fn taking(mut symbol: Symbol, most_arguments: u8) -> Symbol {
     symbol.most_arguments = most_arguments;
@@ -477,4 +481,118 @@ fn a_shared_index_holds_a_nearby_method_for_a_call_that_passes_it_an_object_alon
     assert_eq!(callees(&graph, "bare"), Vec::<String>::new());
     assert_eq!(callees(&graph, "member"), ["x/def.das:1"]);
     assert_eq!(callees(&graph, "both"), ["x/def.das:1"]);
+}
+
+fn together() -> Conventions {
+    let mut conventions = Conventions::default();
+    conventions.overloads = Overloads::Together;
+    conventions
+}
+
+#[test]
+fn a_name_the_arguments_narrowed_binds_the_definition_left_where_overloads_are_declared_together() {
+    let fits = file("y/q/two.ts", vec![taking(function("cvt", 1), 2)]);
+    let short = file("z/r/one.ts", vec![taking(function("cvt", 1), 1)]);
+    let caller = calling("x/p/a.ts", "run", vec![passing(call(0, "cvt", 2), 2)]);
+
+    let graph = graph_of(together(), &[fits, short, caller]);
+
+    assert_eq!(callees(&graph, "run"), ["y/q/two.ts:1"]);
+    assert_eq!(confidences(&graph, "run"), [UNIQUE]);
+}
+
+#[test]
+fn a_name_the_arguments_narrowed_binds_no_guess_where_a_definition_left_takes_any_number() {
+    let fits = file("y/q/two.ts", vec![taking(function("cvt", 1), 2)]);
+    let short = file("z/r/one.ts", vec![taking(function("cvt", 1), 1)]);
+    let any = file("w/s/any.js", vec![function("cvt", 1)]);
+    let caller = calling("x/p/a.ts", "run", vec![passing(call(0, "cvt", 2), 2)]);
+
+    assert_eq!(
+        callees(&graph_of(together(), &[fits, short, any, caller]), "run"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_member_call_whose_count_turns_its_own_file_s_method_away_binds_another_file_s_as_a_guess() {
+    let listener = file(
+        "s/listener.ts",
+        vec![taking(method("Listener", "on", 1), 1)],
+    );
+    let mut stream = file(
+        "s/stream.ts",
+        vec![function("run", 1), taking(method("Stream", "on", 3), 0)],
+    );
+    stream.calls = vec![passing(member_call("", "on", 2), 2)];
+    let stream = including(stream, &["s/listener.ts"]);
+
+    assert_eq!(
+        confidences(
+            &graph_of(Conventions::default(), &[listener.clone(), stream.clone()]),
+            "run"
+        ),
+        [INCLUDE]
+    );
+    assert_eq!(
+        confidences(&graph_of(together(), &[listener, stream]), "run"),
+        [FIRST_PARTY]
+    );
+}
+
+#[test]
+fn a_member_call_whose_count_its_own_file_s_method_takes_keeps_the_tier_that_binds_it() {
+    let mut stream = file(
+        "s/stream.ts",
+        vec![
+            function("run", 1),
+            taking(method("Stream", "on", 3), 0),
+            taking(method("Pipe", "on", 5), 1),
+        ],
+    );
+    stream.calls = vec![passing(member_call("", "on", 2), 2)];
+
+    assert_eq!(
+        confidences(&graph_of(together(), &[stream]), "run"),
+        [SAME_FILE]
+    );
+}
+
+#[test]
+fn a_member_call_on_a_named_class_keeps_its_tier_where_its_count_turns_its_own_file_s_method_away()
+{
+    let listener = file(
+        "s/listener.ts",
+        vec![
+            Symbol::new("Listener", SymbolKind::Class, 1, 3),
+            taking(method("Listener", "on", 2), 1),
+        ],
+    );
+    let mut stream = file(
+        "s/stream.ts",
+        vec![function("run", 1), taking(method("Stream", "on", 3), 0)],
+    );
+    stream.calls = vec![passing(member_call("Listener", "on", 2), 2)];
+    let stream = including(stream, &["s/listener.ts"]);
+
+    assert_eq!(
+        confidences(&graph_of(together(), &[listener, stream]), "run"),
+        [RECEIVER]
+    );
+}
+
+#[test]
+fn a_bare_call_whose_count_turns_its_own_file_s_function_away_keeps_the_tier_of_the_one_it_binds() {
+    let imported = file("s/shared.ts", vec![taking(function("data", 1), 3)]);
+    let mut caller = file(
+        "s/use.ts",
+        vec![function("run", 1), taking(function("data", 3), 1)],
+    );
+    caller.calls = vec![passing(call(0, "data", 2), 3)];
+    let caller = including(caller, &["s/shared.ts"]);
+
+    assert_eq!(
+        confidences(&graph_of(together(), &[imported, caller]), "run"),
+        [INCLUDE]
+    );
 }
