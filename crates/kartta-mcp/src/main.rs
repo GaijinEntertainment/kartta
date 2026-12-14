@@ -16,7 +16,7 @@ const USAGE: &str = "usage: kartta-mcp [ROOT]
 Serves the kartta code graph tools over MCP on stdio. ROOT, or KARTTA_ROOT when no ROOT is given, starts indexing
 that repository at launch; without either, the index_root tool builds one. Every tool of the explicit set names the
 root it asks about, which index_stats may leave out to list every root held; a call of the compact set answers for the
-launch root unless it names another repository.
+launch root, else the git repository of the working directory, unless it names another repository.
 
 Environment:
   KARTTA_ROOT            the repository to index at launch
@@ -119,6 +119,8 @@ async fn main() -> ExitCode {
     if let Some(root) = root {
         let shown = root.display().to_string();
         tokio::spawn(warn_unbuilt(shown, server.index_at_launch(root)));
+    } else if let Ok(dir) = std::env::current_dir() {
+        server.work_in(&dir);
     }
     let service = match server.serve(stdio()).await {
         Ok(service) => service,

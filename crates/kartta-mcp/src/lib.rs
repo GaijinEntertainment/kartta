@@ -18,8 +18,9 @@
 //!
 //! [`Server::with_config`] takes the build's options from a [`Config`], and [`Config::from_env`] reads them from the
 //! environment the `kartta-mcp` binary runs in. [`Config::tools`] picks the tools served: the explicit set above, or
-//! the compact one, a few tools with plain-line answers that answer for the launch root unless a call names another
-//! repository, and wait for its build where the explicit tools answer that it is still building.
+//! the compact one, a few tools with plain-line answers that answer for the launch root, else the repository
+//! [`Server::work_in`] took, unless a call names another repository, and wait for its build where the explicit tools
+//! answer that it is still building.
 //! [`Server::index_at_launch`] starts a build without waiting for an `index_root` call, and until it finishes every
 //! explicit query answers that the index is still building.
 

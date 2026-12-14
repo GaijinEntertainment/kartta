@@ -105,7 +105,9 @@ impl Client {
         (client, lines)
     }
 
-    fn command(arguments: &[&Path], watch: &str) -> Command {
+    /// The command that starts the server with `arguments` and `KARTTA_WATCH` set to `watch`, in the environment every
+    /// test sets.
+    pub(crate) fn command(arguments: &[&Path], watch: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kartta-mcp"));
         command
             .args(arguments)
@@ -121,7 +123,9 @@ impl Client {
         command
     }
 
-    fn launch(mut command: Command) -> Self {
+    /// Starts the server by `command`, and completes the MCP handshake. Its calls name no root unless their arguments
+    /// do.
+    pub(crate) fn launch(mut command: Command) -> Self {
         let mut child = command.spawn().expect("the server starts");
         let input = child.stdin.take().expect("stdin is piped");
         let output = BufReader::new(child.stdout.take().expect("stdout is piped"));
