@@ -363,6 +363,9 @@ pub struct Conventions {
     pub calls_apart: CallsApart,
     /// What a call reaches where the tier that binds it holds several definitions of one qualified name equal.
     pub twins: Twins,
+    /// Where an overload of a function may be defined, which says what a definition a call's count of arguments
+    /// turns away shows of the definitions the count leaves.
+    pub overloads: Overloads,
     /// Which interfaces a type implements and which of their methods its method stands for, so that a call bound to a
     /// parent's method may run the type's method of the name.
     pub implements: Implements,
@@ -428,6 +431,7 @@ impl Conventions {
         untyped_members: UntypedMembers::FileField,
         calls_apart: CallsApart::None,
         twins: Twins::First,
+        overloads: Overloads::Anywhere,
         implements: Implements::Declared,
         named_member_calls: NamedMemberCalls::BaseReceivers,
         exports: Exports::Recorded,
@@ -442,6 +446,22 @@ impl Default for Conventions {
     fn default() -> Self {
         Self::DEFAULT
     }
+}
+
+/// Where an overload of a function may be defined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Overloads {
+    /// Anywhere, outside the graph included, as a native function may share a daslang script function's name: a
+    /// definition a call's count of arguments turns away shows the name has overloads, so the one the count leaves
+    /// binds no guess.
+    #[default]
+    Anywhere,
+    /// Beside it, as TypeScript's overload signatures directly precede the implementation they belong to: a definition
+    /// of a call's name the count turns away is another function, so the one the count leaves binds as though the name
+    /// held nothing else wherever every definition left declares the arguments it takes. A member call whose count
+    /// turns away a definition its own file holds binds another file's definition as a guess.
+    Together,
 }
 
 /// What a member call on a receiver a language does not list among its [`Conventions::own_type_receivers`] binds of the
