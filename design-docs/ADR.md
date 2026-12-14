@@ -57,6 +57,7 @@ lost, and what would reopen it.
 - [4.4 Follow the indexed tree, and refresh it on request](/design-docs/adr/4.4-mcp-index-follow.md)
 - [4.18 Answer a name that selects nothing with what it does match](/design-docs/adr/4.18-mcp-name-misses.md)
 - [4.43 Run the follow in the engine's crate over a lock its owner lends](/design-docs/adr/4.43-follow-policy-placement.md)
+- [4.90 Open a grep of one word with the symbol the word names](/design-docs/adr/4.90-grep-word-symbol.md)
 
 ## crates/kartta-cache
 
