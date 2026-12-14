@@ -519,6 +519,12 @@ impl<'g> Cascade<'g> {
         arguments <= most && (arguments == 0 || arguments >= fewest)
     }
 
+    /// Whether a call made through a receiver or bare, as `through_a_receiver` says, that passes `arguments` may run
+    /// the definition at `at`, always where the call counts none.
+    pub(crate) fn may_take(&self, at: SymbolAt, through_a_receiver: bool, arguments: u8) -> bool {
+        Self::takes_a_count(arguments, through_a_receiver, self.graph.sym(at))
+    }
+
     const fn passes_too_many(call: &Call, symbol: &StoredSymbol) -> bool {
         call.arguments > Self::arguments_taken(call.receiver.is_some(), symbol).1
     }

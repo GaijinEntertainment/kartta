@@ -152,8 +152,9 @@ pub struct Walk<'g> {
     pub unbound: Vec<Unbound<'g>>,
     /// The calls of the root's name that bound no definition because several definitions of the name may be meant and
     /// none is nearer, made as a call of the root can be made: through a receiver for a member, and for a free
-    /// definition bare, or through a receiver where no member of the name is a call target. Any of them may call the
-    /// root, and none is among [`reached`](Self::reached). Counted for the root alone, so every depth counts the same;
+    /// definition bare, or through a receiver where no member of the name is a call target, and passing a count of
+    /// arguments the root takes where the call counts them. Any of them may call the root, and none is among
+    /// [`reached`](Self::reached). Counted for the root alone, so every depth counts the same;
     /// a root local to a body counts none, and neither does a walk over callees.
     pub ambiguous: usize,
     /// The first of the [`ambiguous`](Self::ambiguous) calls, at most the limits'
@@ -862,14 +863,15 @@ pub(crate) struct Calls<'g> {
 
 // constraint: the calls of one name that bind no definition, bind one only by proximity or a fallback, or bind their
 // own caller through a value, by how they are written: whether one is bare, and the files that make one through a
-// receiver, sorted and once each, with how many of each way bound none as ambiguous; whether a member of the name
-// exists is found once, when a free definition first asks
+// receiver, sorted and once each, with how many of each way bound none as ambiguous, and how many of those that count
+// their arguments pass each count; whether a member of the name exists is found once, when a free definition first asks
 #[derive(Debug, Default)]
 struct Uncertain {
     bare: bool,
     through_a_receiver_in: Vec<u32>,
     ambiguous_bare: usize,
     ambiguous_through_a_receiver: usize,
+    ambiguous_counted: Vec<(bool, u8, usize)>,
     has_members: Option<bool>,
 }
 
@@ -885,6 +887,7 @@ struct AmbiguousAt {
     holder: SymbolAt,
     line: u32,
     made: Made,
+    arguments: u8,
 }
 
 /// How a call or a use of a name is made: a call bare or through a receiver, or a use that touches the name so.
@@ -908,6 +911,15 @@ impl Made {
 impl Uncertain {
     fn add(&mut self, call: &Call, missed: Option<Miss>) {
         let ambiguous = usize::from(missed == Some(Miss::Ambiguous));
+        if ambiguous > 0 && call.arguments != 0 {
+            let way = (call.receiver.is_some(), call.arguments);
+            match (self.ambiguous_counted.iter_mut())
+                .find(|(made, arguments, _)| (*made, *arguments) == way)
+            {
+                Some((_, _, calls)) => *calls += 1,
+                None => self.ambiguous_counted.push((way.0, way.1, 1)),
+            }
+        }
         if call.receiver.is_none() {
             self.bare = true;
             self.ambiguous_bare += ambiguous;
@@ -1023,14 +1035,22 @@ impl<'g> Calls<'g> {
 
     pub(crate) fn ambiguous_calls(&mut self, at: SymbolAt) -> usize {
         let ways = self.counted_ways(at);
-        self.calls_of_ways(self.graph.sym(at).name, ways)
+        self.calls_of_ways(at, ways)
     }
 
-    /// The calls of `name` left ambiguous, made in the ways `[bare, through_a_receiver]` count.
-    fn calls_of_ways(&self, name: Str, [bare, through_a_receiver]: [bool; 2]) -> usize {
-        let Some(uncertain) = self.uncertain.get(&name) else {
+    /// The calls of `root`'s name left ambiguous, made in the ways `[bare, through_a_receiver]` count, but for those
+    /// whose count of arguments `root` does not take.
+    fn calls_of_ways(&self, root: SymbolAt, [bare, through_a_receiver]: [bool; 2]) -> usize {
+        let Some(uncertain) = self.uncertain.get(&self.graph.sym(root).name) else {
             return 0;
         };
+        let counted = |made| if made { through_a_receiver } else { bare };
+        let turned_away: usize = (uncertain.ambiguous_counted.iter())
+            .filter(|&&(made, arguments, _)| {
+                counted(made) && !self.cascade.may_take(root, made, arguments)
+            })
+            .map(|&(_, _, calls)| calls)
+            .sum();
         [
             (bare, uncertain.ambiguous_bare),
             (through_a_receiver, uncertain.ambiguous_through_a_receiver),
@@ -1038,7 +1058,8 @@ impl<'g> Calls<'g> {
         .iter()
         .filter(|&&(counted, _)| counted)
         .map(|&(_, calls)| calls)
-        .sum()
+        .sum::<usize>()
+            - turned_away
     }
 
     /// How many calls of `root`'s name [`ambiguous_calls`](Self::ambiguous_calls) counts, with `uses` the uses of its
@@ -1052,7 +1073,7 @@ impl<'g> Calls<'g> {
             0
         };
         let ways = self.counted_ways(root);
-        let total = self.calls_of_ways(name, ways) + ambiguous_uses;
+        let total = self.calls_of_ways(root, ways) + ambiguous_uses;
         if query.limit == 0 || total == 0 {
             return AmbiguousSites {
                 total,
@@ -1060,15 +1081,22 @@ impl<'g> Calls<'g> {
             };
         }
         let [bare, through_a_receiver] = ways;
-        let kept = |made| match made {
-            Made::Bare => bare && query.keeps(None),
-            Made::ThroughAReceiver => through_a_receiver && query.keeps(None),
+        let cascade = &self.cascade;
+        let kept = |site: &AmbiguousAt| match site.made {
+            Made::Bare => {
+                bare && query.keeps(None) && cascade.may_take(root, false, site.arguments)
+            }
+            Made::ThroughAReceiver => {
+                through_a_receiver
+                    && query.keeps(None)
+                    && cascade.may_take(root, true, site.arguments)
+            }
             Made::Use(access) => uses && query.keeps(Some(access)),
         };
         let mut seen: Vec<(Option<u8>, AmbiguousAt)> = (self.ambiguous_sites.get(&name))
             .into_iter()
             .flatten()
-            .filter(|site| kept(site.made))
+            .filter(|site| kept(site))
             .map(|&site| (self.cascade.seen_from(site.holder.file, root), site))
             .collect();
         let graph = self.graph;
@@ -1715,6 +1743,7 @@ impl<'g> Calls<'g> {
                     holder: call.caller_at(),
                     line: call.line,
                     made: Made::of(&call),
+                    arguments: call.arguments,
                 };
                 self.ambiguous_sites.entry(name).or_default().push(site);
             }
@@ -2088,6 +2117,7 @@ impl<'g> Calls<'g> {
                         holder: at,
                         line: stored.line,
                         made: Made::Use(stored.access()),
+                        arguments: 0,
                     }));
                     among_members |= missed == UseMiss::Ambiguous;
                     unbound_files.extend(judges_data.then_some(site.file));
