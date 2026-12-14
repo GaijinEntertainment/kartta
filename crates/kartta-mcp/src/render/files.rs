@@ -1,12 +1,12 @@
 use std::fmt::Write;
 
-use kartta::Engine;
+use kartta::{Engine, References, references_of_word};
 use kartta_fs::{
     Capped, EntryKind, Failure, Index, Line, LineKind, Listing, MatchedFile, Matches, Narrowing,
     Paths,
 };
 
-use super::{fixed_cut, lines, named, push_cut_end};
+use super::{fixed_cut, lines, named, push_cut_end, span};
 use crate::llmxml::{Element, List};
 use crate::paths::GLOB_CHARACTERS;
 
@@ -190,12 +190,13 @@ pub(crate) fn globbed(globs: &Selection<'_>, found: &Capped<'_>) -> String {
     answer
 }
 
-/// How a `grep` answer shows its matches: the context lines asked a side, and the engine whose graphs name the
-/// definition each match sits in, when that is asked.
+/// How a `grep` answer shows its matches: the context lines asked a side, the engine whose graphs name the symbol a
+/// word pattern selects, and whether they name the definition each match sits in.
 #[derive(Clone, Copy)]
 pub(crate) struct GrepShape<'e> {
     pub(crate) context_lines: usize,
-    pub(crate) enclosing: Option<&'e Engine>,
+    pub(crate) engine: &'e Engine,
+    pub(crate) enclosing: bool,
 }
 
 /// The `grep` answer: a `<file>` block per matched file, in path order, with `N:text` for a match and `N-text` for
@@ -208,6 +209,10 @@ pub(crate) struct GrepShape<'e> {
 /// lines a side that fit, `context_shown` says how many, and a last line says how to see more. A match line is never
 /// cut, so an answer whose matches alone pass the budget shows no context. With `shape.enclosing`, an `<in/>` record
 /// heads each run of matches one definition holds, and its bytes count toward that budget as a match line's do.
+///
+/// An answer that lists matches of one pattern that is a word opens with a `<symbol>` record for each graph in which
+/// the word selects a symbol, as [`references_of_word`] answers it, outside that budget: a record a graph, of counts
+/// alone.
 pub(crate) fn grep(
     patterns: &[String],
     matches: &Matches<'_>,
@@ -216,10 +221,10 @@ pub(crate) fn grep(
 ) -> String {
     let context_lines = shape.context_lines;
     let searched = grep_context(context_lines);
-    let held: Option<Vec<Held>> = shape.enclosing.map(|engine| {
+    let held: Option<Vec<Held>> = shape.enclosing.then(|| {
         let mut paths = includes.index.paths();
         (matches.files().iter())
-            .map(|file| Held::of(engine, paths.get(file.position()), file.lines()))
+            .map(|file| Held::of(shape.engine, paths.get(file.position()), file.lines()))
             .collect()
     });
     let records = (held.iter().flatten())
@@ -271,6 +276,13 @@ pub(crate) fn grep(
         return element.inline(&(no_match_hint(patterns, matches) + &dashed(directories)));
     }
 
+    let symbols = match patterns {
+        [word] if !matches.files().is_empty() => references_of_word(shape.engine.graphs(), word)
+            .iter()
+            .map(|(family, references)| symbol_record(family, word, references))
+            .collect(),
+        _ => Vec::new(),
+    };
     let mut paths = includes.index.paths();
     let failures = failures_block(matches.failures(), &mut paths);
     let blocks = matches.files().iter().enumerate().map(|(at, file)| {
@@ -279,7 +291,33 @@ pub(crate) fn grep(
     });
     let note = directories.map(|fix| Element::new("note").inline(&fix));
     let cut = shown.map(|_| CONTEXT_CUT.to_owned());
-    element.children(blocks.chain(failures).chain(note).chain(cut))
+    element.children(
+        (symbols.into_iter())
+            .chain(blocks)
+            .chain(failures)
+            .chain(note)
+            .chain(cut),
+    )
+}
+
+/// The `<symbol>` record of the symbol `word` selects in the graph of `family`: where it is defined, the counts
+/// `find_references` gives of its sites, and that call.
+fn symbol_record(family: &str, word: &str, references: &References<'_>) -> String {
+    let symbol = &references.symbol;
+    named("symbol", symbol)
+        .attr("lang", family)
+        .attr("kind", super::kind(symbol.kind))
+        .attr("loc", span(symbol))
+        .attr("total", references.total)
+        .count("calls", references.counts.calls)
+        .count("types", references.counts.types)
+        .count("reads", references.counts.reads)
+        .count("writes", references.counts.writes)
+        .count("updates", references.counts.updates)
+        .count("ambiguous", references.ambiguous)
+        .count("passed_over", references.passed_over)
+        .count("file_scope", references.file_scope.len())
+        .inline(&format!("find_references name={word:?} lists them"))
 }
 
 /// How many bytes the lines of a `grep` answer, its matches and their context, take at most before the context
