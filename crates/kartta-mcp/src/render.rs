@@ -102,7 +102,7 @@ const fn lines(definition: &Definition<'_>) -> Lines {
 }
 
 /// A definition's span, its file and [its lines](lines): `file:start-end`, or `file:line` for one on a single line.
-fn span(definition: &Definition<'_>) -> String {
+pub(crate) fn span(definition: &Definition<'_>) -> String {
     format!("{}:{}", definition.file, lines(definition))
 }
 
@@ -296,7 +296,7 @@ fn file_element(path: &str) -> String {
 }
 
 /// The kind as answers spell it, its short label written out: `func` is `function`, `iface` is `interface`.
-fn kind(kind: SymbolKind) -> &'static str {
+pub(crate) fn kind(kind: SymbolKind) -> &'static str {
     match kind.label() {
         "func" => "function",
         "ns" => "namespace",
@@ -314,7 +314,7 @@ fn kind(kind: SymbolKind) -> &'static str {
 /// it binds by the module layout, to a definition a macro writes, to the first of the overloads its argument count
 /// leaves, or by its name alone to its one callable in the tree or in the caller's directory, and `guess` below, where
 /// it binds by its name alone otherwise.
-const fn confidence(confidence: u8) -> Option<&'static str> {
+pub(crate) const fn confidence(confidence: u8) -> Option<&'static str> {
     match confidence {
         80.. => None,
         50..=79 => Some("likely"),
