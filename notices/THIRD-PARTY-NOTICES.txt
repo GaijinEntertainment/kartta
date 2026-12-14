@@ -60,10 +60,10 @@ libc 0.2.191                               MIT OR Apache-2.0  [kartta-ffi, kartt
 libloading 0.9.1                           ISC  [kartta-node]
 log 0.4.35                                 MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 memchr 2.8.3                               Unlicense OR MIT  [kartta-ffi, kartta-node]
-memchr 2.8.3                               Unlicense OR MIT  [kartta-ffi, kartta-node]
+memchr 2.8.4                               Unlicense OR MIT  [kartta-ffi, kartta-node]
 memmap2 0.9.12                             MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 miniz_oxide 0.9.1                          MIT OR Zlib OR Apache-2.0  [kartta-ffi, kartta-node]
-napi 3.16.3                                MIT  [kartta-node]
+napi 3.17.0                                MIT  [kartta-node]
 napi-sys 3.4.1                             MIT  [kartta-node]
 nohash-hasher 0.2.0                        Apache-2.0 OR MIT  [kartta-node]
 notify 9.0.0                               CC0-1.0  [kartta-ffi, kartta-node]
@@ -720,7 +720,7 @@ DEALINGS IN THE SOFTWARE.
 aho-corasick 1.1.5 (COPYING)
 globset 0.4.22 (COPYING)
 memchr 2.8.3 (COPYING)
-memchr 2.8.3 (COPYING)
+memchr 2.8.4 (COPYING)
 same-file 1.0.6 (COPYING)
 walkdir 2.5.1 (COPYING)
 winapi-util 0.1.11 (COPYING)
@@ -738,7 +738,7 @@ grep-matcher 0.1.9 (LICENSE-MIT)
 grep-regex 0.1.14 (LICENSE-MIT)
 grep-searcher 0.1.17 (LICENSE-MIT)
 memchr 2.8.3 (LICENSE-MIT)
-memchr 2.8.3 (LICENSE-MIT)
+memchr 2.8.4 (LICENSE-MIT)
 walkdir 2.5.1 (LICENSE-MIT)
 ================================================================================
 
@@ -771,7 +771,7 @@ grep-matcher 0.1.9 (UNLICENSE)
 grep-regex 0.1.14 (UNLICENSE)
 grep-searcher 0.1.17 (UNLICENSE)
 memchr 2.8.3 (UNLICENSE)
-memchr 2.8.3 (UNLICENSE)
+memchr 2.8.4 (UNLICENSE)
 same-file 1.0.6 (UNLICENSE)
 walkdir 2.5.1 (UNLICENSE)
 winapi-util 0.1.11 (UNLICENSE)
@@ -4297,7 +4297,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ================================================================================
-napi 3.16.3 (napi-rs.LICENSE)
+napi 3.17.0 (napi-rs.LICENSE)
 napi-sys 3.4.1 (napi-rs.LICENSE)
 ================================================================================
 
