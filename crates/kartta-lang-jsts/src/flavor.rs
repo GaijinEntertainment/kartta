@@ -41,7 +41,7 @@ impl Flavor {
 
     pub(crate) fn extract(self, source: &[u8]) -> RawExtraction {
         parse(&self.grammar(), source).map_or_else(RawExtraction::default, |tree| {
-            let (mut raw, commonjs) = walk::walk(&tree, source, is_generated_source(source));
+            let (mut raw, commonjs) = walk::walk(&tree, source, is_generated_source(source), self);
             // constraint: TypeScript reads what marks a CommonJS module in a JavaScript file alone
             // (`binder.ts:3021-3023`; `utilities.ts` getAssignmentDeclarationKind)
             if is_module(tree.root_node()) || (commonjs && self == Self::JavaScript) {
@@ -49,6 +49,15 @@ impl Flavor {
             }
             raw
         })
+    }
+
+    /// Whether a call of the flavor's code passes a count of arguments its callee's parameters take, as the compiler
+    /// checks it.
+    // constraint: JavaScript binds a parameter no argument fills to `undefined` (ecma262 spec.html:10123) and keeps
+    // every argument in `arguments` (spec.html:14240), and TypeScript reads an untyped JavaScript signature as
+    // requiring none (checker.ts:38587-38589), so a JavaScript call of any count may be meant
+    pub(crate) const fn counts_arguments(self) -> bool {
+        !matches!(self, Self::JavaScript)
     }
 
     pub(crate) fn fingerprint(self) -> &'static [u8] {

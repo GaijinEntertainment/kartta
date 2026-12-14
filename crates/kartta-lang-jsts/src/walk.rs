@@ -1,3 +1,4 @@
+mod arguments;
 mod calls;
 mod context;
 mod exports;
@@ -14,7 +15,7 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree};
 
-use self::context::{parameter_name, parameters_of, untyped_name};
+use self::context::{literal_annotation, parameter_name, parameters_of, untyped_name};
 pub(crate) use self::exports::{
     DEFAULT_IMPORT_FORM, MODULE_FORM, RENAMED_IMPORT_FORM, SCRIPT_USES_FORM, mark_module,
 };
@@ -22,6 +23,7 @@ use self::exports::{binds_a_require, writes_an_export};
 use self::literals::Literals;
 use self::locals::Locals;
 use self::uses::{constructed_type, names_a_value};
+use crate::flavor::Flavor;
 use crate::syntax::{
     BLOCK_STATEMENTS, child_nodes, declaration_start_line, declarator_kind, declared_var, end_line,
     function_value, is_function_type, is_member_exported, is_strict, member_name,
@@ -66,8 +68,13 @@ pub(crate) fn top_level_names<'s>(program: Node<'_>, source: &'s [u8]) -> HashSe
 }
 
 /// The extraction of `tree`, and whether a statement of it makes a JavaScript file a module `module.exports` hands out.
-pub(crate) fn walk(tree: &Tree, source: &[u8], generated: bool) -> (RawExtraction, bool) {
-    let mut emitter = Emitter::new(source, generated);
+pub(crate) fn walk(
+    tree: &Tree,
+    source: &[u8],
+    generated: bool,
+    flavor: Flavor,
+) -> (RawExtraction, bool) {
+    let mut emitter = Emitter::new(source, generated, flavor);
     emitter.hoist(tree.root_node());
 
     preorder(tree.root_node(), |node| {
@@ -234,6 +241,8 @@ struct Emitter<'s> {
     /// The end of the `declare global` block the walk is in, whose declarations every file sees.
     global_until: usize,
     file_is_generated: bool,
+    /// The flavor of the code the walk reads, which says whether it counts what a call passes and a definition takes.
+    flavor: Flavor,
     parameter_calls: bool,
     /// Whether a statement makes the file a module `module.exports` hands out, were it JavaScript.
     commonjs: bool,
@@ -244,7 +253,7 @@ struct Emitter<'s> {
 }
 
 impl<'s> Emitter<'s> {
-    fn new(source: &'s [u8], file_is_generated: bool) -> Self {
+    fn new(source: &'s [u8], file_is_generated: bool, flavor: Flavor) -> Self {
         Self {
             source,
             scopes: Vec::new(),
@@ -264,6 +273,7 @@ impl<'s> Emitter<'s> {
             exported_names: Vec::new(),
             global_until: 0,
             file_is_generated,
+            flavor,
             parameter_calls: false,
             commonjs: false,
             script_uses: Vec::new(),
@@ -843,6 +853,9 @@ impl<'s> Emitter<'s> {
             function.and_then(|function| signature_from(node.start_byte(), function, self.source));
         symbol.value_types =
             function.map_or_else(Vec::new, |function| self.returned_type(function));
+        if node.child_by_field_name("type").is_none() {
+            self.count_parameters(&mut symbol, value.filter(|&value| Some(value) == function));
+        }
         let id = self.raw.push_symbol(symbol);
 
         if let (Some(value), Some(function)) = (value, function) {
@@ -880,6 +893,9 @@ impl<'s> Emitter<'s> {
 
         let mut symbol = self.unowned(name, SymbolKind::Function, node);
         symbol.signature = signature_from(node.start_byte(), function, self.source);
+        if !typed_by_its_literal(node) {
+            self.count_parameters(&mut symbol, Some(value).filter(|&value| value == function));
+        }
         let id = self.raw.push_symbol(symbol);
         self.raw.local_symbols.push(id);
         let this_of = self.lexical_this(function);
@@ -910,6 +926,9 @@ impl<'s> Emitter<'s> {
             function.and_then(|function| signature_from(node.start_byte(), function, self.source));
         symbol.value_types =
             function.map_or_else(Vec::new, |function| self.returned_type(function));
+        if node.child_by_field_name("type").is_none() {
+            self.count_parameters(&mut symbol, value.filter(|&value| Some(value) == function));
+        }
         let id = self.raw.push_symbol(symbol);
 
         if let (Some(value), Some(function)) = (value, function) {
@@ -934,6 +953,10 @@ impl<'s> Emitter<'s> {
         let mut symbol = self.member(text(name, self.source), kind, node);
         symbol.exported = is_member_exported(node, self.source);
         symbol.signature = signature(node, self.source);
+        let function_type = (node.child_by_field_name("type"))
+            .and_then(|annotation| annotation.named_child(0))
+            .filter(|written| written.kind() == "function_type");
+        self.count_parameters(&mut symbol, function_type);
         self.raw.push_symbol(symbol);
     }
 
@@ -949,7 +972,19 @@ impl<'s> Emitter<'s> {
         symbol.exported = exported;
         symbol.signature = signature(node, self.source);
         symbol.value_types = self.returned_type(node);
+        if !typed_by_its_literal(node) {
+            self.count_parameters(&mut symbol, Some(node));
+        }
         Some(self.raw.push_symbol(symbol))
+    }
+
+    fn count_parameters(&self, symbol: &mut Symbol, function: Option<Node<'_>>) {
+        if let Some(taken) = function
+            .filter(|_| self.flavor.counts_arguments())
+            .and_then(arguments::taken)
+        {
+            arguments::count(symbol, taken);
+        }
     }
 
     fn overload_member(&mut self, node: Node<'_>, symbol: Option<SymbolId>, role: CallableRole) {
@@ -972,7 +1007,20 @@ impl<'s> Emitter<'s> {
                 self.overloads.signatures.push(symbol);
                 self.overloads.end = node.end_byte();
             }
+            // constraint: a call of an overloaded function checks against its overload signatures alone, not the
+            // implementation that follows them (checker.ts:16374-16380), so the implementation takes what they take
             CallableRole::Definition if continues => {
+                let symbols = &mut self.raw.symbols;
+                let (fewest, most) = (self.overloads.signatures.iter())
+                    .map(|id| &symbols[id.0 as usize])
+                    .fold((u8::MAX, 0), |(fewest, most), signature| {
+                        (
+                            fewest.min(signature.fewest_arguments),
+                            most.max(signature.most_arguments),
+                        )
+                    });
+                let definition = &mut symbols[symbol.0 as usize];
+                (definition.fewest_arguments, definition.most_arguments) = (fewest, most);
                 let key = symbol.0.to_string();
                 let declarations = (self.overloads.signatures.drain(..)).map(|declaration| {
                     Callable::new(declaration, key.clone(), CallableRole::Declaration)
@@ -1058,6 +1106,13 @@ impl<'s> Emitter<'s> {
         symbol.flags = SymbolFlags::empty().with_generated(self.file_is_generated);
         symbol
     }
+}
+
+fn typed_by_its_literal(member: Node<'_>) -> bool {
+    (member.parent())
+        .filter(|object| object.kind() == "object")
+        .and_then(literal_annotation)
+        .is_some()
 }
 
 fn key_name(pair: Node<'_>, source: &[u8]) -> Option<String> {

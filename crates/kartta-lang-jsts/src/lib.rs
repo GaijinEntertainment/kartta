@@ -162,7 +162,7 @@ mod walk;
 
 use kartta_lang::{
     CallsApart, Conventions, DocComments, IncludedRuntimeMembers, Language, LocalFunctions,
-    MemberCalls, OwnMembers, RawExtraction, Receivers, Repository, Resolver, TypeUses,
+    MemberCalls, Overloads, OwnMembers, RawExtraction, Receivers, Repository, Resolver, TypeUses,
     UntypedMembers, ValueUses,
 };
 
@@ -187,6 +187,9 @@ const CONVENTIONS: Conventions = {
     conventions.untyped_members = UntypedMembers::Unbound;
     conventions.accessor_words = Some(("get", &["set"]));
     conventions.type_uses = TypeUses::Nowhere;
+    // constraint: TypeScript rejects an overload signature the implementation does not directly follow
+    // (checker.ts:43223)
+    conventions.overloads = Overloads::Together;
     conventions.includers = Some(
         "the files whose import, export ... from, require or import() of a string resolves to this file",
     );

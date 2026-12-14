@@ -5,7 +5,7 @@ use kartta_lang::{CallRef, FILE_SCOPE, LocalCall, RawExtraction, Symbol, SymbolI
 use tree_sitter::Node;
 
 use super::exports::marks_commonjs;
-use super::{Binding, Emitter, Held, Scope};
+use super::{Binding, Emitter, Held, Scope, arguments};
 use crate::syntax::{
     call_target, first_string_argument, function_value, named_child_nodes, start_line, trim_quotes,
     unquote,
@@ -36,8 +36,8 @@ const TEST_MODIFIERS: [&str; 6] = [
 
 const TEST_HOOKS: [&str; 4] = ["beforeEach", "afterEach", "beforeAll", "afterAll"];
 
-/// The `arguments` of a bare call of a parameter until [`settle_parameter_calls`] reads it: the walk counts no call's
-/// arguments, so every other call holds 0.
+/// The `arguments` of a bare call of a parameter until [`settle_parameter_calls`] reads it: every other call counts
+/// fewer.
 const THROUGH_A_PARAMETER: u8 = u8::MAX;
 
 /// How many calls a path of calls holds at most, so that each call of a chain reads a bounded part of it.
@@ -273,7 +273,12 @@ impl Emitter<'_> {
         if callee.is_empty() {
             return;
         }
-        let (mut arguments, mut binds_apart, mut calls_a_value) = (0, false, false);
+        let passed = if self.flavor.counts_arguments() && node.kind() == "call_expression" {
+            arguments::passed(node)
+        } else {
+            0
+        };
+        let (mut arguments, mut binds_apart, mut calls_a_value) = (passed, false, false);
         // constraint: a call at file scope, as the top level of a wrapper function's body, keeps its name alone, so a
         // local it calls is named there and not called
         if receiver.is_none() && !self.function_spans.is_empty() {
