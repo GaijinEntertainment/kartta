@@ -1,7 +1,5 @@
 //! The plain lines of the compact `glob`: a section per pattern, headed by the pattern as the call wrote it.
 
-use std::fmt::Write;
-
 use kartta_fs::{EntryKind, Index};
 
 use super::{Found, LISTED};
@@ -81,38 +79,6 @@ pub(super) fn section(answer: &mut String, index: &Index, pattern: &str, found: 
         }
         Found::Wrong(why) => section.say(why),
     }
-}
-
-/// How many bytes of quoted patterns the line that names the patterns a call left out holds at most.
-const LEFT_OUT_BYTES: usize = 1000;
-
-/// Ends `answer` with the patterns a call named past the count it answers, quoted, as many as fit [`LEFT_OUT_BYTES`]
-/// and a count of the rest past one named, and that a call of their own answers them; nothing when there are none.
-pub(super) fn left_out(answer: &mut String, patterns: &[String]) {
-    if patterns.is_empty() {
-        return;
-    }
-    let _ = write!(
-        answer,
-        "\n\n({} left out - call again with them",
-        counted(patterns.len(), "pattern", "patterns")
-    );
-    let mut named = 0;
-    let mut bytes = 0;
-    for pattern in patterns {
-        let quoted = format!(" {pattern:?}");
-        if bytes + quoted.len() > LEFT_OUT_BYTES {
-            break;
-        }
-        bytes += quoted.len();
-        answer.push_str(if named == 0 { ":" } else { "," });
-        answer.push_str(&quoted);
-        named += 1;
-    }
-    if named > 0 && named < patterns.len() {
-        let _ = write!(answer, " and {} more", patterns.len() - named);
-    }
-    answer.push(')');
 }
 
 /// A section as it is written into the answer: how many bytes of records it holds, and how many records it shows.
