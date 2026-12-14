@@ -5,6 +5,7 @@
 //! the instructions.
 
 mod find_call_path;
+mod find_usages;
 mod glob;
 mod grep;
 mod index_stats;
@@ -64,7 +65,8 @@ const NO_REPOSITORY: &str = "no repository to answer for - the server has no def
                              or with it as its argument";
 
 /// What every compact tool's schema says of `root`.
-const ROOT: &str = "Another repository or git worktree, as an absolute path. Default: the one this session works in.";
+const ROOT: &str =
+    "Another repository or git worktree, as an absolute path; default: this session's.";
 
 impl Server {
     /// The tools of the compact set.
@@ -74,6 +76,7 @@ impl Server {
             + Self::index_stats_router()
             + Self::find_call_path_router()
             + Self::read_definitions_router()
+            + Self::find_usages_router()
     }
 
     /// The repository a call answers for: the `root` it names, else the repository of the first absolute path an

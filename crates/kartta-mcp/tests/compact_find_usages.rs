@@ -1,0 +1,529 @@
+//! `find_usages` of the compact set, served under `KARTTA_TOOLS=compact`, driven over stdio as an agent's client drives
+//! it.
+#![expect(
+    clippy::expect_used,
+    reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and an integration test crate is built \
+              without cfg(test), so the client's helpers fail the test by a failed expectation"
+)]
+
+#[expect(
+    dead_code,
+    reason = "the helpers serve every test crate, and this one calls some of them"
+)]
+mod common;
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use common::{Client, read_from, rooted, tree};
+
+/// A Go module: an interface, a type that implements it by its methods, a constructor and a method, and a command
+/// that calls them, one call in a closure and one through the interface, with a test that calls the command's
+/// function.
+fn module() -> tempfile::TempDir {
+    tree(&[
+        ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+        (
+            "pkg/service.go",
+            "package pkg\n\n// Greeter greets.\ntype Greeter interface {\n\tGreet(name string) string\n}\n\n\
+             // Service greets.\ntype Service struct {\n\tCount int\n}\n\n// New builds a Service.\n\
+             func New() *Service {\n\treturn &Service{}\n}\n\n// Greet greets name.\n\
+             func (s *Service) Greet(name string) string {\n\ts.Count++\n\treturn \"hi \" + name\n}\n",
+        ),
+        (
+            "cmd/app/main.go",
+            "package main\n\nimport \"example.com/app/pkg\"\n\nfunc main() {\n\ts := pkg.New()\n\trun(s)\n\
+             \tvar g pkg.Greeter = s\n\tg.Greet(\"y\")\n\tgo func() {\n\t\ts.Greet(\"z\")\n\t}()\n}\n\n\
+             func run(s *pkg.Service) {\n\ts.Greet(\"x\")\n}\n",
+        ),
+        (
+            "cmd/app/main_test.go",
+            "package main\n\nimport \"testing\"\n\nfunc TestRun(t *testing.T) {\n\trun(nil)\n}\n",
+        ),
+    ])
+}
+
+/// The server, launched on `root`, serving the compact set.
+fn compact(root: &Path) -> Client {
+    Client::serving(Some("compact"), &[root])
+}
+
+/// What `find_usages` answers for `arguments`, failing on a tool error.
+fn usages(client: &mut Client, root: &Path, arguments: &Value) -> String {
+    let answer = client.call("find_usages", arguments);
+    assert!(
+        !answer.is_error,
+        "find_usages answered an error: {}",
+        answer.text
+    );
+    read_from(&answer.text, root).to_owned()
+}
+
+#[test]
+fn a_symbol_lists_each_place_that_calls_it_with_its_line_its_holder_and_its_marks() {
+    let tree = module();
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Greet"}));
+    let run = usages(&mut client, tree.path(), &json!({"of": "run"}));
+
+    assert_eq!(
+        answer,
+        "== pkg.Service.Greet (go method) pkg/service.go:19-22: 2 calls in 1 file\n\
+         cmd/app/main.go\n\
+         \x20 11: s.Greet(\"z\")  [call in a closure in main.main]\n\
+         \x20 16: s.Greet(\"x\")  [call in main.run]\n\
+         \n\
+         == pkg.Greeter.Greet (go method) pkg/service.go:5: 1 call in 1 file\n\
+         cmd/app/main.go\n\
+         \x20 9: g.Greet(\"y\")  [call in main.main]\n\
+         a closure runs when it is called, not necessarily when the definition that holds it runs"
+    );
+    assert_eq!(
+        run,
+        "== main.run (go function) cmd/app/main.go:15-17: 2 calls in 2 files\n\
+         cmd/app/main.go\n\
+         \x20 7: run(s)  [call in main.main]\n\
+         cmd/app/main_test.go [test]\n\
+         \x20 6: run(nil)  [call in main.TestRun] ~\n\
+         ~ bound through the module layout, ? bound by name alone"
+    );
+}
+
+#[test]
+fn a_type_lists_its_uses_as_a_type_and_its_implementors_and_a_field_its_writes() {
+    let tree = module();
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": ["Greeter", "Count"]}),
+    );
+
+    assert_eq!(
+        answer,
+        "== pkg.Greeter (go interface) pkg/service.go:4-6: 1 type use, 1 implementor in 2 files\n\
+         cmd/app/main.go\n\
+         \x20 8: var g pkg.Greeter = s  [type use in main.main]\n\
+         pkg/service.go\n\
+         \x20 9: type Service struct {  [implementor by its methods]\n\
+         \n\
+         == pkg.Service.Count (go field) pkg/service.go:10: 1 update in 1 file\n\
+         pkg/service.go\n\
+         \x20 20: s.Count++  [update in pkg.Service.Greet]"
+    );
+}
+
+#[test]
+fn a_file_lists_the_users_of_every_definition_it_holds_from_the_other_files() {
+    let tree = module();
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"file": "pkg/service.go"}));
+
+    assert_eq!(
+        answer,
+        "== pkg/service.go (go): 6 definitions, used from 1 other file; imported or included by 1 file\n\
+         the go graph counts the files whose import names this file's package, the same ones for every file of the \
+         package and none for a _test.go file\n\
+         a use at another file's top level is not listed\n\
+         cmd/app/main.go\n\
+         \x20 6: s := pkg.New()  [call of New in main.main]\n\
+         \x20 8: var g pkg.Greeter = s  [type use of Greeter in main.main]\n\
+         \x20 9: g.Greet(\"y\")  [call of Greet in main.main]\n\
+         \x20 11: s.Greet(\"z\")  [call of Greet in a closure in main.main]\n\
+         \x20 15: func run(s *pkg.Service) {  [type use of Service in main.run]\n\
+         \x20 16: s.Greet(\"x\")  [call of Greet in main.run]\n\
+         a closure runs when it is called, not necessarily when the definition that holds it runs"
+    );
+}
+
+#[test]
+fn a_span_lists_what_an_edit_of_its_lines_reaches_named_from_the_root_or_absolute() {
+    let tree = module();
+    let mut client = compact(tree.path());
+    let absolute = format!("{}/pkg/service.go:14-16", tree.path().display());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "pkg/service.go:14-16"}),
+    );
+    let spelled = usages(&mut client, tree.path(), &json!({"of": [absolute]}));
+
+    assert_eq!(
+        answer,
+        "== pkg/service.go:14-16 (go): 1 definition overlaps; imported or included by 1 file\n\
+         the go graph counts the files whose import names this file's package, the same ones for every file of the \
+         package and none for a _test.go file\n\
+         -- pkg.New (function) pkg/service.go:14-16: 1 direct caller; a change reaches 1 within 3 calls (1 by level) \
+         in 1 other file\n\
+         cmd/app/main.go\n\
+         \x20 6: s := pkg.New()  [call in main.main]\n\
+         imported or included by: cmd/app/main.go"
+    );
+    assert_eq!(rooted(&spelled, tree.path()), answer);
+}
+
+#[test]
+fn depth_follows_the_callers_of_the_callers_a_level_each() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/d\n\ngo 1.22\n"),
+        (
+            "a.go",
+            "package d\n\nfunc leaf() {}\n\nfunc mid() {\n\tleaf()\n}\n\nfunc top() {\n\tmid()\n}\n\n\
+             func root() {\n\ttop()\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let two = usages(&mut client, tree.path(), &json!({"of": "leaf", "depth": 2}));
+    let spelled = usages(&mut client, tree.path(), &json!({"of": "leaf", "hops": 2}));
+    let stringed = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "leaf", "depth": "2"}),
+    );
+    let fraction = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "leaf", "depth": 2.5}),
+    );
+    let one = usages(&mut client, tree.path(), &json!({"of": "leaf"}));
+
+    assert_eq!(
+        two,
+        "== d.leaf (go function) a.go:3: 1 call in 1 file\n\
+         a.go\n\
+         \x20 6: leaf()  [call in d.mid]\n\
+         -- 2 calls away: 1 caller in 1 file\n\
+         a.go\n\
+         \x20 10: mid()  [call in d.top]\n\
+         1 caller 2 calls away not followed further"
+    );
+    assert_eq!(spelled, two);
+    assert_eq!(
+        stringed, one,
+        "a depth of another type than a number is left out"
+    );
+    assert_eq!(
+        fraction, one,
+        "a depth that is not a whole number is left out"
+    );
+    assert_eq!(
+        one,
+        "== d.leaf (go function) a.go:3: 1 call in 1 file\na.go\n  6: leaf()  [call in d.mid]"
+    );
+}
+
+#[test]
+fn a_function_that_calls_itself_lists_that_call() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/r\n\ngo 1.22\n"),
+        (
+            "r.go",
+            "package r\n\nfunc count(n int) int {\n\tif n == 0 {\n\t\treturn 0\n\t}\n\treturn count(n - 1)\n}\n\n\
+             func start() {\n\tcount(3)\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "count"}));
+
+    assert_eq!(
+        answer,
+        "== r.count (go function) r.go:3-8: 2 calls in 1 file\n\
+         r.go\n\
+         \x20 7: return count(n - 1)  [call in r.count]\n\
+         \x20 11: count(3)  [call in r.start]"
+    );
+}
+
+/// Three Python classes of one method name, and calls of it that bind none.
+fn shapes() -> tempfile::TempDir {
+    tree(&[(
+        "shapes.py",
+        "class A:\n    def size(self):\n        return 1\n\n\nclass B:\n    def size(self):\n        return 2\n\n\n\
+         class C:\n    def size(self):\n        return 3\n\n\ndef measure(x):\n    return x.size()\n\n\n\
+         def count():\n    return A().size() + B().size()\n",
+    )])
+}
+
+#[test]
+fn a_name_several_definitions_carry_names_the_rest_to_pin_and_lists_the_calls_that_bound_none() {
+    let tree = shapes();
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "size"}));
+    let pinned = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "size@shapes.py:12"}),
+    );
+
+    assert_eq!(
+        answer,
+        "size names 3 definitions; 1 answered below; pin another as Name@path:line - shapes.B.size (method, 0 \
+         sites) shapes.py:7, shapes.C.size (method, 0 sites) shapes.py:12\n\
+         == shapes.A.size (python method) shapes.py:2-3: no bound use\n\
+         3 calls of the name bound no definition, since several may be meant; nearest the definition first:\n\
+         \x20 shapes.py:17: return x.size()  [call in shapes.measure]\n\
+         \x20 shapes.py:21: return A().size() + B().size()  [2 calls in shapes.count]"
+    );
+    assert!(
+        pinned.starts_with("== shapes.C.size (python method) shapes.py:12-13: no bound use\n"),
+        "{pinned}"
+    );
+}
+
+#[test]
+fn the_calls_that_bound_none_count_those_in_vendored_code_apart() {
+    let tree = tree(&[
+        (
+            "src/shapes.js",
+            "export class A {\n  size() {\n    return 1;\n  }\n}\n\nexport class B {\n  size() {\n    return 2;\n  \
+             }\n}\n\nexport function measure(x) {\n  return x.size();\n}\n",
+        ),
+        (
+            "vendor/lib/v.js",
+            "export function use(y) {\n  return y.size();\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "A.size"}));
+
+    assert_eq!(
+        answer,
+        "== A.size (jsts method) src/shapes.js:2-4: no bound use\n\
+         2 calls of the name bound no definition, since several may be meant; nearest the definition first:\n\
+         \x20 src/shapes.js:14: return x.size();  [call in measure]\n\
+         \x20 +1 in vendored code"
+    );
+}
+
+#[test]
+fn a_type_whose_language_records_no_use_of_a_type_says_so() {
+    let tree = tree(&[(
+        "src/lib.rs",
+        "pub struct Writer {\n    items: Vec<u32>,\n}\n\npub fn make() -> Writer {\n    Writer { items: Vec::new() \
+         }\n}\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Writer"}));
+    let file = usages(&mut client, tree.path(), &json!({"of": "src/lib.rs"}));
+
+    assert_eq!(
+        answer,
+        "== Writer (rust struct) src/lib.rs:1-3: no bound use\n\
+         the rust graph records no use of a type where code names it as one, as a declaration, a signature or an \
+         import, so grep finds those"
+    );
+    assert!(
+        file.contains("\nthe rust graph records no use of a type where code names it as one")
+            && file.contains("\nthe rust graph counts "),
+        "{file}"
+    );
+}
+
+#[test]
+fn a_miss_answers_the_names_one_edit_from_it() {
+    let tree = module();
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Gret"}));
+
+    assert_eq!(
+        answer,
+        "== Gret\n\
+         no symbol Gret; names one edit from it: pkg.Greeter.Greet (go method) pkg/service.go:5; pkg.Service.Greet \
+         (go method) pkg/service.go:19"
+    );
+}
+
+#[test]
+fn a_call_that_lacks_a_subject_or_names_an_unknown_language_answers_one_line() {
+    let tree = module();
+    let mut client = compact(tree.path());
+
+    let missing = client.call("find_usages", &json!({"of": [" "]}));
+    let unknown = client.call("find_usages", &json!({"of": "run", "language": "cobol"}));
+    let long = client.call(
+        "find_usages",
+        &json!({"of": "run", "language": "x".repeat(5000)}),
+    );
+    let spelled = usages(
+        &mut client,
+        tree.path(),
+        &json!({"names": "[\"run\"]", "language": "Go"}),
+    );
+
+    assert!(!missing.is_error && !unknown.is_error);
+    assert!(
+        long.text.starts_with("unknown language") && long.text.len() < 2000,
+        "{} bytes",
+        long.text.len()
+    );
+    assert_eq!(
+        missing.text,
+        "find_usages needs of: a symbol name or Owner.name, Name@path or Name@path:line, a file path, or path:10-40"
+    );
+    assert!(
+        unknown
+            .text
+            .starts_with("unknown language \"cobol\"; valid: go, "),
+        "{}",
+        unknown.text
+    );
+    assert!(
+        spelled.starts_with("== main.run (go function) "),
+        "{spelled}"
+    );
+}
+
+#[test]
+fn a_call_answers_eight_subjects_and_names_the_ones_past_them() {
+    let tree = module();
+    let mut client = compact(tree.path());
+    let subjects: Vec<String> = (0..10).map(|at| format!("none{at}")).collect();
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": subjects}));
+
+    assert_eq!(answer.matches("\n\n== none").count(), 7, "{answer}");
+    assert!(
+        answer.ends_with("\n\n(2 subjects left out - call again with them: \"none8\", \"none9\")"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_cut_answer_stays_within_its_budget_and_names_the_files_it_left_out() {
+    let calls: Vec<(String, String)> = (0..300)
+        .map(|at| {
+            (
+                format!("use{at:03}/u.go"),
+                format!(
+                    "package use{at}\n\nimport \"example.com/m/lib\"\n\nfunc Use{at}() string {{\n\treturn \
+                     lib.Target(\"{}\")\n}}\n",
+                    "x".repeat(90)
+                ),
+            )
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = calls
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    files.push(("go.mod", "module example.com/m\n\ngo 1.22\n"));
+    files.push((
+        "lib/target.go",
+        "package lib\n\nfunc Target(text string) string {\n\treturn text\n}\n",
+    ));
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Target"}));
+    let (shown, cut) = answer.rsplit_once('\n').expect("a cut line");
+    let listed = shown.lines().filter(|line| line.ends_with("/u.go")).count();
+
+    assert!(answer.len() <= 20_000, "{} bytes", answer.len());
+    assert!(
+        answer
+            .starts_with("== lib.Target (go function) lib/target.go:3-5: 300 calls in 300 files\n")
+    );
+    assert!(listed > 100 && listed < 300, "{listed} files listed");
+    assert!(
+        cut.starts_with(&format!(
+            "also in {} files: use{listed:03}/u.go (1), ",
+            300 - listed
+        )),
+        "{cut}"
+    );
+    assert!(cut.ends_with(" more"), "{cut}");
+}
+
+#[test]
+fn a_file_lists_a_function_read_as_a_value_and_answers_a_language_that_leaves_it_out() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/v\n\ngo 1.22\n"),
+        (
+            "pkg/hook.go",
+            "package pkg\n\n// Hook runs.\nfunc Hook() {}\n",
+        ),
+        (
+            "main.go",
+            "package main\n\nimport \"example.com/v/pkg\"\n\nfunc main() {\n\tf := pkg.Hook\n\tf()\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "pkg/hook.go"}));
+    let other = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": ["pkg/hook.go", "pkg/hook.go:4"], "language": "python"}),
+    );
+
+    assert_eq!(
+        answer,
+        "== pkg/hook.go (go): 1 definition, used from 1 other file; imported or included by 1 file\n\
+         the go graph counts the files whose import names this file's package, the same ones for every file of the \
+         package and none for a _test.go file\n\
+         a use at another file's top level is not listed\n\
+         main.go\n\
+         \x20 6: f := pkg.Hook  [read of Hook in main.main]"
+    );
+    assert_eq!(
+        other,
+        "== pkg/hook.go\n\
+         pkg/hook.go is in the go graph, which language leaves out - drop language, or name go\n\
+         \n\
+         == pkg/hook.go:4\n\
+         pkg/hook.go is in the go graph, which language leaves out - drop language, or name go"
+    );
+}
+
+#[test]
+fn a_file_lists_the_implementors_of_its_parent_types_in_other_files() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/s\n\ngo 1.22\n"),
+        (
+            "shape.go",
+            "package s\n\ntype Shape interface {\n\tArea() int\n}\n",
+        ),
+        (
+            "square.go",
+            "package s\n\ntype Square struct{}\n\nfunc (Square) Area() int {\n\treturn 1\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "shape.go"}));
+
+    assert!(
+        answer.contains(
+            "\nsquare.go\n  3: type Square struct{}  [implementor by its methods of Shape"
+        ),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_subject_past_two_hundred_bytes_is_echoed_cut() {
+    let tree = module();
+    let mut client = compact(tree.path());
+    let long = "x".repeat(5000);
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": long}));
+
+    let cut = format!("{}…", "x".repeat(200));
+    assert_eq!(
+        answer,
+        format!(
+            "== {cut}\nno symbol {cut}, and no name near it - grep finds text that is no symbol"
+        )
+    );
+}

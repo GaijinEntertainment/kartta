@@ -1,0 +1,922 @@
+//! The plain lines of the compact `find_usages`: a section per definition a subject selects, headed by what it
+//! resolved to and its counts, then the files that use it, a line each use, cut to a shared budget that names what it
+//! leaves out.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+use std::path::Path;
+
+use kartta::{
+    Access, Ambiguous, Definition, Engine, FileScope, Graph, Selector, UnmatchedKind, is_referent,
+};
+
+use super::{
+    FileUsers, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject, Usages, Used, WALKED,
+};
+use crate::render::{Graphless, SUGGESTIONS, confidence, kind, span};
+use crate::server::compact::{counted, left_out_line};
+use crate::server::suggestions;
+
+/// How many bytes an answer holds before its sections are cut: a client moves a tool result past 50,000 characters out
+/// of the agent's context, and agent runs read a usages answer of about 5,000.
+const BUDGET: usize = 20_000;
+
+/// The bytes the legend of the marks takes at most, held back from the sections.
+const LEGEND_BYTES: usize = 160;
+
+/// The fewest bytes a cut section keeps.
+const FLOOR: usize = 600;
+
+/// The bytes a row's line of code is reckoned at before its file is read.
+const TEXT_ESTIMATE: usize = 60;
+
+/// How many bytes of a line of code a row shows: past them the line is cut at a character and ends with `…`.
+const LINE_BYTES: usize = 160;
+
+/// The fewest bytes a row takes, its line number and its brackets: a block whose rows cannot fit at this size is left
+/// out before its file is read.
+const ROW_BYTES_LEAST: usize = 10;
+
+/// How many bytes of a subject or a name an answer echoes.
+const ECHO_BYTES: usize = 200;
+
+/// How many bytes a line that names what a cut left out holds before it counts the rest.
+const NAMED_BYTES: usize = 1000;
+
+/// What a span that overlaps no definition says.
+const NO_DEFINITION: &str =
+    "no definition overlaps these lines: file-scope code alone, which does not make the edit safe";
+
+/// How many of the sites that bound no definition a section lists.
+const AMBIGUOUS_LISTED: usize = crate::render::AMBIGUOUS_LISTED;
+
+/// Writes the answer of `subjects`, read from the files under `root`, and the line that names the subjects past
+/// those a call answers.
+pub(super) fn answer(root: &Path, subjects: &[Subject<'_>], left_out: &[String]) -> String {
+    let drafts: Vec<Vec<Draft<'_, '_>>> = subjects.iter().map(drafts).collect();
+    let full: usize = drafts.iter().flatten().map(Draft::estimate).sum();
+    let mut writer = Writer {
+        texts: Texts::new(root),
+        weak: false,
+        closure: false,
+    };
+    let echoes: Vec<String> = (left_out.iter())
+        .map(|subject| echoed(subject).into_owned())
+        .collect();
+    let tail = left_out_line(&echoes, "subject", "subjects")
+        .map_or_else(String::new, |line| format!("\n\n{line}"));
+    let sections = drafts.iter().map(Vec::len).sum::<usize>();
+    let usable = BUDGET.saturating_sub(tail.len() + LEGEND_BYTES + 2 * sections);
+    let mut answer = String::new();
+    let mut allowed = 0;
+    for draft in drafts.iter().flatten() {
+        if !answer.is_empty() {
+            answer.push_str("\n\n");
+        }
+        allowed += (usable * draft.estimate() / full.max(1)).max(FLOOR);
+        let share = if full <= usable {
+            usable.saturating_sub(answer.len()).max(FLOOR)
+        } else {
+            allowed.saturating_sub(answer.len()).max(FLOOR)
+        };
+        writer.draft(&mut answer, draft, share);
+    }
+    answer.push_str(&tail);
+    writer.legend(&mut answer);
+    answer
+}
+
+/// The line that says what a name that selected no symbol names instead, among the definitions of the `searched`
+/// graphs: the engine's reading of the miss, else the nearest names a search finds.
+pub(super) fn missed(searched: &[(&str, &Graph)], named: Selector<'_>) -> String {
+    let name = echoed(named.name);
+    let mut asked = format!("no symbol {name}");
+    if let Some(prefix) = named.path_prefix {
+        let _ = write!(asked, " in {prefix}");
+    }
+    if let Some(line) = named.line {
+        let _ = write!(asked, " on line {line}");
+    }
+    let Some(instead) =
+        kartta::unmatched(searched.iter().copied(), named, is_referent, SUGGESTIONS)
+    else {
+        let near: Vec<String> = (suggestions(searched, named.name).iter())
+            .map(|found| place(found.family, &found.hit.definition))
+            .collect();
+        if near.is_empty() {
+            return format!("{asked}, and no name near it - grep finds text that is no symbol");
+        }
+        return format!("{asked}; the nearest names: {}", near.join("; "));
+    };
+    let said = match instead.kind {
+        UnmatchedKind::Several => format!("{name} ends several names; pin one as Name@path:line"),
+        UnmatchedKind::OffLine => format!("{asked}; it names"),
+        UnmatchedKind::OneEdit => format!("no symbol {name}; names one edit from it"),
+        UnmatchedKind::OtherKind => {
+            format!("{name} names no definition whose uses the graph records; it names")
+        }
+        _ => format!("{asked}; it names, elsewhere"),
+    };
+    let listed: Vec<String> = (instead.listed.iter())
+        .map(|(family, definition)| place(family, definition))
+        .collect();
+    let more = instead.total - instead.listed.len();
+    let more = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    format!("{said}: {}{more}", listed.join("; "))
+}
+
+/// The line that says why no code graph answers for `file`, which the index holds.
+pub(super) fn graphless(engine: &Engine, file: &str) -> String {
+    let family = engine.graph_of(file).map(|(family, _)| family);
+    match Graphless::of(engine, file, family) {
+        Graphless::Symlink(_) => {
+            format!("{file} is a symlink, and no code graph holds one - name its target")
+        }
+        Graphless::Special => {
+            format!("{file} is a socket, a fifo or a device node, and no code graph holds one")
+        }
+        Graphless::Unclaimed => {
+            format!("{file}: no language kartta reads holds it, so no graph does - grep it")
+        }
+        Graphless::Unbuilt(language) => {
+            format!("{file}: {language} reads it, and the index was built without it")
+        }
+        Graphless::Declined { language, reason } => {
+            format!("{file}: {language} leaves it out of its graph: {reason}")
+        }
+        Graphless::Unheld(family) => format!("{file}: the {family} graph holds no record of it"),
+    }
+}
+
+/// `text` as an answer echoes what a call wrote: whole up to [`ECHO_BYTES`], else cut at a character and ending with
+/// `…`.
+pub(super) fn echoed(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.len() <= ECHO_BYTES {
+        return text.into();
+    }
+    let mut cut = ECHO_BYTES;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &text[..cut]).into()
+}
+
+/// A definition as a line names it to pin: its qualified name, its language and kind, and where it starts.
+fn place(family: &str, definition: &Definition<'_>) -> String {
+    format!(
+        "{} ({family} {}) {}:{}",
+        definition.qualified_name,
+        kind(definition.kind),
+        definition.file,
+        definition.line
+    )
+}
+
+/// `names` joined by `, `, as many as fit [`NAMED_BYTES`], and a count of the rest.
+fn named(names: impl ExactSizeIterator<Item = String>) -> String {
+    let total = names.len();
+    let mut joined = String::new();
+    let mut shown = 0;
+    for name in names {
+        if shown > 0 && joined.len() + name.len() > NAMED_BYTES {
+            break;
+        }
+        if shown > 0 {
+            joined.push_str(", ");
+        }
+        joined.push_str(&name);
+        shown += 1;
+    }
+    if shown < total {
+        let _ = write!(joined, " and {} more", total - shown);
+    }
+    joined
+}
+
+/// The mark of a loosely bound site: `~` where the explicit set says `likely`, `?` where it says `guess`, none for
+/// one it leaves unmarked.
+fn mark(bound: u8) -> &'static str {
+    match confidence(bound) {
+        None => "",
+        Some("likely") => " ~",
+        Some(_) => " ?",
+    }
+}
+
+/// One section as it is planned before its files are read: lines it always holds, and lists a budget cuts.
+#[derive(Debug, Default)]
+struct Draft<'s, 'g> {
+    pieces: Vec<Piece<'s, 'g>>,
+}
+
+/// One part of a section.
+#[derive(Debug)]
+enum Piece<'s, 'g> {
+    /// A line written whatever the budget.
+    Line(String),
+    /// Files that use the subject, a block each, cut at a block, the rest named with their counts.
+    Files(Vec<Block<'s, 'g>>),
+    /// The sites that bound no definition, a line each, cut at a line.
+    Unbound(Unbound<'s, 'g>),
+}
+
+/// One file's rows.
+#[derive(Debug)]
+struct Block<'s, 'g> {
+    file: &'g str,
+    rows: Vec<&'s Row<'g>>,
+    /// Whether every row sits in test code, which the file's line says once.
+    test: bool,
+}
+
+/// The sites of a name that bound no definition, as a section lists them.
+#[derive(Debug)]
+struct Unbound<'s, 'g> {
+    head: String,
+    sites: Vec<&'s Ambiguous<'g>>,
+    /// How many of the counted sites lie in vendored code, counted and not listed.
+    vendored: usize,
+    /// The engine's count of the sites, those in vendored code included.
+    total: usize,
+}
+
+impl Draft<'_, '_> {
+    fn line(&mut self, line: String) {
+        self.pieces.push(Piece::Line(line));
+    }
+
+    /// The bytes the section is reckoned to take written whole, each line of code at [`TEXT_ESTIMATE`].
+    fn estimate(&self) -> usize {
+        let row = |row: &Row<'_>| 24 + TEXT_ESTIMATE + row.holder.qualified_name.len();
+        (self.pieces.iter())
+            .map(|piece| match piece {
+                Piece::Line(line) => line.len() + 1,
+                Piece::Files(blocks) => (blocks.iter())
+                    .map(|block| {
+                        block.file.len() + 1 + block.rows.iter().map(|at| row(at)).sum::<usize>()
+                    })
+                    .sum(),
+                Piece::Unbound(unbound) => {
+                    unbound.head.len()
+                        + unbound.sites.len().min(AMBIGUOUS_LISTED) * (40 + TEXT_ESTIMATE)
+                }
+            })
+            .sum()
+    }
+}
+
+/// The drafts of a subject's sections, its namesakes' line opening the first.
+fn drafts<'s, 'g>(subject: &'s Subject<'g>) -> Vec<Draft<'s, 'g>> {
+    let mut drafts: Vec<Draft<'s, 'g>> = (subject.sections.iter())
+        .map(|section| match section {
+            Section::Symbol(usages) => symbol(usages),
+            Section::File(users) => file(users),
+            Section::Span(reach) => lines(reach),
+            Section::Said(line) => {
+                let mut draft = Draft::default();
+                draft.line(format!("== {}", echoed(subject.written.trim())));
+                draft.line(line.clone());
+                draft
+            }
+        })
+        .collect();
+    if let (Some(namesakes), Some(first)) = (&subject.namesakes, drafts.first_mut()) {
+        first.pieces.insert(
+            0,
+            Piece::Line(namesakes_line(namesakes, subject.sections.len())),
+        );
+    }
+    drafts
+}
+
+/// The line that names the definitions a name selects past the `answered` ones, with their counts of sites, to pin one.
+fn namesakes_line(namesakes: &Namesakes<'_>, answered: usize) -> String {
+    let mut line = format!(
+        "{} names {} definitions; {answered} answered below",
+        namesakes.name, namesakes.total
+    );
+    if !namesakes.others.is_empty() {
+        let others = (namesakes.others.iter()).map(|(definition, sites)| {
+            format!(
+                "{} ({}, {}) {}:{}",
+                definition.qualified_name,
+                kind(definition.kind),
+                counted(*sites, "site", "sites"),
+                definition.file,
+                definition.line
+            )
+        });
+        let _ = write!(line, "; pin another as Name@path:line - {}", named(others));
+    }
+    line
+}
+
+/// The blocks of `rows`, a file each, the files whose rows all sit in test code last, in the order `rank` gives.
+fn blocks<'s, 'g, K: Ord>(
+    rows: impl Iterator<Item = &'s Row<'g>>,
+    rank: impl Fn(&Block<'s, 'g>) -> K,
+) -> Vec<Block<'s, 'g>>
+where
+    'g: 's,
+{
+    let mut by_file: Vec<Block<'s, 'g>> = Vec::new();
+    let mut at: HashMap<&'g str, usize> = HashMap::new();
+    for row in rows {
+        let slot = *at.entry(row.file).or_insert_with(|| {
+            by_file.push(Block {
+                file: row.file,
+                rows: Vec::new(),
+                test: true,
+            });
+            by_file.len() - 1
+        });
+        let block = &mut by_file[slot];
+        block.test &= row.holder.flags.is_test();
+        block.rows.push(row);
+    }
+    for block in &mut by_file {
+        block.rows.sort_by_key(|row| (row.line, row.holder.line));
+    }
+    by_file.sort_by_key(|block| (block.test, rank(block)));
+    by_file
+}
+
+/// The draft of one symbol's section: its header, the files that use it directly, the files whose top level does,
+/// each deeper level of callers, and the sites of its name that bound none.
+fn symbol<'s, 'g>(usages: &'s Usages<'g>) -> Draft<'s, 'g> {
+    let mut draft = Draft::default();
+    draft.line(symbol_head(usages));
+    let direct = blocks(usages.rows.iter().filter(|row| row.depth == 1), |block| {
+        block.file
+    });
+    if !direct.is_empty() {
+        draft.pieces.push(Piece::Files(direct));
+    }
+    if let Some(line) = top_level(usages, 1) {
+        draft.line(line);
+    }
+    for depth in 2..=usages.depth {
+        let level = blocks(
+            usages.rows.iter().filter(|row| row.depth == depth),
+            |block| block.file,
+        );
+        let callers = level.iter().map(|block| block.rows.len()).sum::<usize>();
+        let top = top_level(usages, depth);
+        if level.is_empty() && top.is_none() {
+            continue;
+        }
+        draft.line(format!(
+            "-- {depth} calls away: {} in {}",
+            counted(callers, "caller", "callers"),
+            counted(level.len(), "file", "files")
+        ));
+        if !level.is_empty() {
+            draft.pieces.push(Piece::Files(level));
+        }
+        draft.pieces.extend(top.map(Piece::Line));
+    }
+    symbol_tail(&mut draft, usages);
+    draft
+}
+
+/// The header of a symbol's section: what it resolved to, and the sites it counts by kind.
+fn symbol_head(usages: &Usages<'_>) -> String {
+    let symbol = &usages.symbol;
+    let mut counts = [
+        ("call", "calls", 0),
+        ("read", "reads", 0),
+        ("write", "writes", 0),
+        ("update", "updates", 0),
+        ("type use", "type uses", 0),
+        ("implementor", "implementors", 0),
+    ];
+    let mut files: Vec<&str> = Vec::new();
+    for row in usages.rows.iter().filter(|row| row.depth == 1) {
+        let at = match row.used {
+            Used::Call(_) => 0,
+            Used::Access(Access::Read) | Used::Use => 1,
+            Used::Access(Access::Write) => 2,
+            Used::Access(Access::Update) => 3,
+            Used::Access(Access::Type) => 4,
+            Used::Implements { .. } => 5,
+        };
+        counts[at].2 += 1;
+        files.push(row.file);
+    }
+    files.sort_unstable();
+    files.dedup();
+    let named: Vec<String> = (counts.iter())
+        .filter(|(_, _, count)| *count > 0)
+        .map(|(one, many, count)| counted(*count, one, many))
+        .collect();
+    let mut head = format!(
+        "== {} ({} {}) {}: ",
+        symbol.qualified_name,
+        usages.family,
+        kind(symbol.kind),
+        span(symbol)
+    );
+    if named.is_empty() {
+        head.push_str("no bound use");
+    } else {
+        let _ = write!(
+            head,
+            "{} in {}",
+            named.join(", "),
+            counted(files.len(), "file", "files")
+        );
+    }
+    let top = usages
+        .top_level
+        .iter()
+        .filter(|scope| scope.depth == 1)
+        .count();
+    if top > 0 {
+        let _ = write!(
+            head,
+            "; file-level code of {}",
+            counted(top, "file", "files")
+        );
+    }
+    head
+}
+
+/// The line that names the files whose top level uses the symbol, at `depth` 1, or calls a caller one level nearer,
+/// whose line the graph does not keep; `None` when there are none.
+fn top_level(usages: &Usages<'_>, depth: u32) -> Option<String> {
+    let files: Vec<String> = (usages.top_level.iter())
+        .filter(|scope: &&FileScope<'_>| scope.depth == depth)
+        .map(|scope| format!("{}{}", scope.file, mark(scope.confidence)))
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    let does = if depth == 1 {
+        "uses it"
+    } else {
+        "calls one of them"
+    };
+    Some(format!(
+        "file-level code of {} {does}, its line not recorded: {}",
+        counted(files.len(), "file", "files"),
+        named(files.into_iter())
+    ))
+}
+
+/// The lines that end a symbol's section: what the walk and the implementors left out, why it has no use, and the
+/// sites of its name that bound none.
+fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
+    if usages.unexpanded > 0 {
+        draft.line(format!(
+            "{} {} calls away not followed further",
+            counted(usages.unexpanded, "caller", "callers"),
+            usages.depth
+        ));
+    }
+    if let Some((whole, turned_away)) = usages.turned_away {
+        draft.line(format!(
+            "the walk stopped at {WALKED} symbols: levels past {whole} are partial, {turned_away} callers turned away"
+        ));
+    }
+    if usages.implementors_unlisted > 0 {
+        draft.line(format!(
+            "{} more implementors not read",
+            usages.implementors_unlisted
+        ));
+    }
+    if usages.blanket_impls > 0 {
+        draft.line(format!(
+            "{} give it to types they do not name",
+            counted(usages.blanket_impls, "blanket impl", "blanket impls")
+        ));
+    }
+    let silent =
+        usages.rows.is_empty() && usages.top_level.is_empty() && usages.ambiguous_total == 0;
+    if let Some(unrecorded) = usages.unrecorded {
+        draft.line(format!(
+            "the {} graph records {unrecorded}, so grep finds those",
+            usages.family
+        ));
+    } else if silent && usages.local_value {
+        draft.line(
+            "it is local to the body that declares it, and the graph binds no use of a local value"
+                .to_owned(),
+        );
+    } else if silent {
+        draft.line(
+            "the graph records no use of it: an entry point, dead code, or a use it cannot see, as dynamic dispatch"
+                .to_owned(),
+        );
+    }
+    if usages.ambiguous_total > 0 {
+        draft.pieces.push(Piece::Unbound(unbound(usages)));
+    }
+    if usages.ambiguous_uses > 0 {
+        draft.line(format!(
+            "{} of the name outside a call bound nothing either, not listed",
+            counted(usages.ambiguous_uses, "use", "uses")
+        ));
+    }
+}
+
+/// The sites of a symbol's name that bound no definition, those in vendored code counted apart when the symbol is
+/// not vendored.
+fn unbound<'s, 'g>(usages: &'s Usages<'g>) -> Unbound<'s, 'g> {
+    let vendored_symbol = usages.symbol.flags.is_vendored();
+    let (sites, vendored): (Vec<&Ambiguous<'g>>, Vec<&Ambiguous<'g>>) = (usages.ambiguous.iter())
+        .partition(|site| vendored_symbol || !site.site_of.flags.is_vendored());
+    let calls = usages.ambiguous.iter().all(|site| site.call);
+    let noun = if calls {
+        ("call", "calls")
+    } else {
+        ("call or use", "calls or uses")
+    };
+    Unbound {
+        head: format!(
+            "{} of the name bound no definition, since several may be meant; nearest the definition first:",
+            counted(usages.ambiguous_total, noun.0, noun.1)
+        ),
+        sites,
+        vendored: vendored.len(),
+        total: usages.ambiguous_total,
+    }
+}
+
+/// The draft of a file's section: its header, the files that use its definitions, the importers that use none by a
+/// bound site, and the calls of its names that bound none.
+fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
+    let mut draft = Draft::default();
+    let using = blocks(users.rows.iter(), |block| {
+        (std::cmp::Reverse(block.rows.len()), block.file)
+    });
+    draft.line(format!(
+        "== {} ({}): {}, used from {}; imported or included by {}",
+        users.file,
+        users.family,
+        counted(users.definitions, "definition", "definitions"),
+        counted(using.len(), "other file", "other files"),
+        counted(users.included_by.len(), "file", "files")
+    ));
+    if let Some(includers) = users.includers {
+        draft.line(format!("the {} graph counts {includers}", users.family));
+    }
+    draft.line("a use at another file's top level is not listed".to_owned());
+    for unrecorded in &users.unrecorded {
+        draft.line(format!(
+            "the {} graph records {unrecorded}, so grep finds those",
+            users.family
+        ));
+    }
+    let used: HashSet<&str> = using.iter().map(|block| block.file).collect();
+    let only: Vec<String> = (users.included_by.iter())
+        .filter(|includer| !used.contains(**includer))
+        .map(|includer| (*includer).to_owned())
+        .collect();
+    if !using.is_empty() {
+        draft.pieces.push(Piece::Files(using));
+    }
+    if !only.is_empty() {
+        draft.line(format!(
+            "imported or included by {} with no use bound from inside a definition: {}",
+            counted(only.len(), "more file", "more files"),
+            named(only.into_iter())
+        ));
+    }
+    if users.implementors_unlisted > 0 {
+        draft.line(format!(
+            "{} more implementors not read",
+            users.implementors_unlisted
+        ));
+    }
+    if !users.ambiguous.is_empty() {
+        let total: usize = users.ambiguous.iter().map(|(_, count)| count).sum();
+        let names = (users.ambiguous.iter()).map(|(name, count)| format!("{name} {count}"));
+        draft.line(format!(
+            "{} of these names bound no definition, since several may be meant: {}",
+            counted(total, "call", "calls"),
+            named(names)
+        ));
+    }
+    draft
+}
+
+/// The draft of a span's section: its header, then each definition it overlaps with the reach of a change to it and
+/// its direct callers or users.
+fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
+    let mut draft = Draft::default();
+    let (start, end) = reach.lines;
+    draft.line(format!(
+        "== {}:{start}-{end} ({}): {}; imported or included by {}",
+        reach.file,
+        reach.family,
+        counted(
+            reach.symbols.len(),
+            "definition overlaps",
+            "definitions overlap"
+        ),
+        counted(reach.included_by.len(), "file", "files")
+    ));
+    if let Some(includers) = reach.includers {
+        draft.line(format!("the {} graph counts {includers}", reach.family));
+    }
+    if reach.symbols.is_empty() {
+        draft.line(NO_DEFINITION.to_owned());
+    }
+    for symbol in &reach.symbols {
+        let definition = &symbol.definition;
+        let by_depth: Vec<String> = symbol.by_depth.iter().map(ToString::to_string).collect();
+        let mut head = format!(
+            "-- {} ({}) {}: {}; a change reaches {} within {REACH_DEPTH} calls",
+            definition.qualified_name,
+            kind(definition.kind),
+            span(definition),
+            if symbol.users {
+                counted(symbol.rows.len(), "direct user", "direct users")
+            } else {
+                counted(symbol.rows.len(), "direct caller", "direct callers")
+            },
+            symbol.reach
+        );
+        if !by_depth.is_empty() {
+            let _ = write!(head, " ({} by level)", by_depth.join(", "));
+        }
+        let _ = write!(
+            head,
+            " in {}",
+            counted(symbol.affected_files, "other file", "other files")
+        );
+        if symbol.truncated {
+            let _ = write!(head, ", the walk stopped at {WALKED} symbols");
+        }
+        draft.line(head);
+        let rows = blocks(symbol.rows.iter(), |block| block.file);
+        if !rows.is_empty() {
+            draft.pieces.push(Piece::Files(rows));
+        }
+        if symbol.ambiguous > 0 {
+            draft.line(format!(
+                "{} of its name bound no definition, since several may be meant",
+                counted(symbol.ambiguous, "call", "calls")
+            ));
+        }
+        if symbol.value_reads > 0 {
+            draft.line(format!(
+                "{} of it as a value, through which code may call it",
+                counted(symbol.value_reads, "read", "reads")
+            ));
+        }
+    }
+    if !reach.included_by.is_empty() {
+        let includers = reach.included_by.iter().map(|file| (*file).to_owned());
+        draft.line(format!("imported or included by: {}", named(includers)));
+    }
+    draft
+}
+
+/// What writes the drafts: the lines of code it has read, and the marks it has written, which the legend explains.
+struct Writer {
+    texts: Texts,
+    weak: bool,
+    closure: bool,
+}
+
+impl Writer {
+    /// Writes `draft` into `answer` within `share` bytes, its lines first held back from what its lists may take.
+    fn draft(&mut self, answer: &mut String, draft: &Draft<'_, '_>, share: usize) {
+        let start = answer.len();
+        let mut held_back: usize = (draft.pieces.iter())
+            .map(|piece| match piece {
+                Piece::Line(line) => line.len() + 1,
+                Piece::Files(_) | Piece::Unbound(_) => 0,
+            })
+            .sum();
+        for piece in &draft.pieces {
+            if answer.len() > start {
+                answer.push('\n');
+            }
+            let room = share.saturating_sub(answer.len() - start + held_back);
+            match piece {
+                Piece::Line(line) => {
+                    answer.push_str(line);
+                    held_back -= line.len() + 1;
+                }
+                Piece::Files(blocks) => self.files(answer, blocks, room),
+                Piece::Unbound(unbound) => self.unbound(answer, unbound, room),
+            }
+        }
+    }
+
+    /// Writes the blocks that fit `room` bytes, the first one always, cut at a row when it alone does not fit, and a
+    /// line that names the files of those left out with their counts of rows.
+    fn files(&mut self, answer: &mut String, blocks: &[Block<'_, '_>], room: usize) {
+        let start = answer.len();
+        let mut left_out: Option<usize> = None;
+        let last = blocks.len().saturating_sub(1);
+        for (at, block) in blocks.iter().enumerate() {
+            let reserve = if at < last { NAMED_BYTES + 64 } else { 0 };
+            let smallest = block.file.len() + block.rows.len() * ROW_BYTES_LEAST + reserve;
+            if at > 0 && (left_out.is_some() || answer.len() - start + smallest > room) {
+                left_out.get_or_insert(at);
+                continue;
+            }
+            let mut written = String::new();
+            self.block(
+                &mut written,
+                block,
+                if at == 0 {
+                    room.saturating_sub(reserve)
+                } else {
+                    usize::MAX
+                },
+            );
+            if at > 0 && answer.len() - start + 1 + written.len() + reserve > room {
+                left_out = Some(at);
+                continue;
+            }
+            if at > 0 {
+                answer.push('\n');
+            }
+            answer.push_str(&written);
+        }
+        if let Some(first) = left_out {
+            let left_out = &blocks[first..];
+            let _ = write!(
+                answer,
+                "\nalso in {}: {}",
+                counted(left_out.len(), "file", "files"),
+                named((left_out.iter()).map(|block| format!(
+                    "{} ({})",
+                    block.file,
+                    block.rows.len()
+                )))
+            );
+        }
+    }
+
+    /// Writes `block`: its file, marked when every row is test code, then a line per row while `room` bytes hold
+    /// them, the first always, and a count of the rows past them.
+    fn block(&mut self, out: &mut String, block: &Block<'_, '_>, room: usize) {
+        out.push_str(block.file);
+        if block.test {
+            out.push_str(" [test]");
+        }
+        for (at, row) in block.rows.iter().enumerate() {
+            let line = self.row(block, row);
+            if at > 0 && out.len() + 1 + line.len() > room {
+                let _ = write!(out, "\n  +{} more here", block.rows.len() - at);
+                return;
+            }
+            out.push('\n');
+            out.push_str(&line);
+        }
+    }
+
+    /// One row: its line number, the line of code, and what uses the subject there.
+    fn row(&mut self, block: &Block<'_, '_>, row: &Row<'_>) -> String {
+        let text = self.texts.line(block.file, row.line);
+        let mut what = match row.used {
+            Used::Call(None) => "call".to_owned(),
+            Used::Call(Some(through)) => format!("call through {}", through.qualified_name),
+            Used::Access(Access::Type) => "type use".to_owned(),
+            Used::Access(access) => access.label().to_owned(),
+            Used::Use => "use".to_owned(),
+            Used::Implements {
+                depth: 1,
+                by_methods: false,
+            } => "implementor".to_owned(),
+            Used::Implements {
+                by_methods: true, ..
+            } => "implementor by its methods".to_owned(),
+            Used::Implements { depth, .. } => format!("implementor, {depth} parents away"),
+        };
+        if let Some(target) = row.target {
+            let _ = write!(what, " of {target}");
+        }
+        if !matches!(row.used, Used::Implements { .. }) {
+            let inside = if row.in_closure {
+                " in a closure in "
+            } else {
+                " in "
+            };
+            let _ = write!(what, "{inside}{}", row.holder.qualified_name);
+        }
+        if row.holder.flags.is_test() && !block.test {
+            what.push_str(", test");
+        }
+        self.closure |= row.in_closure;
+        let mark = mark(row.confidence);
+        self.weak |= !mark.is_empty();
+        format!("  {}: {text}  [{what}]{mark}", row.line)
+    }
+
+    /// Writes the head of `unbound` and its sites, a line each, alike sites on one line merged, while `room` bytes and
+    /// [`AMBIGUOUS_LISTED`] lines hold them, then counts those left out and those in vendored code.
+    fn unbound(&mut self, answer: &mut String, unbound: &Unbound<'_, '_>, room: usize) {
+        let start = answer.len();
+        answer.push_str(&unbound.head);
+        let mut shown = 0;
+        let alike = |left: &&Ambiguous<'_>, right: &&Ambiguous<'_>| {
+            (left.site_of, left.line, left.call, left.access)
+                == (right.site_of, right.line, right.call, right.access)
+        };
+        for same in unbound.sites.chunk_by(alike).take(AMBIGUOUS_LISTED) {
+            let site = same[0];
+            let text = self.texts.line(site.site_of.file, site.line);
+            let what = match (site.call, same.len()) {
+                (true, 1) => "call".to_owned(),
+                (true, calls) => format!("{calls} calls"),
+                (false, 1) => site.access.label().to_owned(),
+                (false, uses) => format!("{uses} uses, {}", site.access.label()),
+            };
+            let line = format!(
+                "  {}:{}: {text}  [{what} in {}]",
+                site.site_of.file, site.line, site.site_of.qualified_name
+            );
+            if shown > 0 && answer.len() - start + 1 + line.len() > room {
+                break;
+            }
+            answer.push('\n');
+            answer.push_str(&line);
+            shown += same.len();
+        }
+        let rest = unbound.total.saturating_sub(shown + unbound.vendored);
+        if rest > 0 {
+            let _ = write!(answer, "\n  +{rest} more, further from the definition");
+        }
+        if unbound.vendored > 0 {
+            let _ = write!(answer, "\n  +{} in vendored code", unbound.vendored);
+        }
+    }
+
+    /// Ends `answer` with what the marks it holds mean, one line for those it holds; nothing when it holds none.
+    fn legend(&self, answer: &mut String) {
+        if self.weak {
+            answer.push_str("\n~ bound through the module layout, ? bound by name alone");
+        }
+        if self.closure {
+            answer.push_str(
+                "\na closure runs when it is called, not necessarily when the definition that holds it runs",
+            );
+        }
+    }
+}
+
+/// The files whose lines the answer shows, each read once, when its first row is written.
+struct Texts {
+    root: std::path::PathBuf,
+    read: HashMap<String, Option<Text>>,
+}
+
+/// A file's bytes and the offset each of its lines starts at, so a row finds its line without a scan.
+struct Text {
+    bytes: Vec<u8>,
+    starts: Vec<usize>,
+}
+
+impl Texts {
+    fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            read: HashMap::new(),
+        }
+    }
+
+    /// Line `line` of `file`, trimmed, its control characters read as spaces, cut at [`LINE_BYTES`]; empty when the
+    /// file cannot be read or now ends before it.
+    fn line(&mut self, file: &str, line: u32) -> String {
+        let root = &self.root;
+        let bytes = self.read.entry(file.to_owned()).or_insert_with(|| {
+            let bytes = std::fs::read(root.join(file)).ok()?;
+            let ends = (bytes.iter().enumerate())
+                .filter_map(|(at, &byte)| (byte == b'\n').then_some(at + 1));
+            let starts = std::iter::once(0).chain(ends).collect();
+            Some(Text { bytes, starts })
+        });
+        let Some(Text { bytes, starts }) = bytes else {
+            return String::new();
+        };
+        let at = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
+        let Some(&from) = starts.get(at) else {
+            return String::new();
+        };
+        let to = starts.get(at + 1).map_or(bytes.len(), |next| next - 1);
+        let text = String::from_utf8_lossy(&bytes[from..to]);
+        let text: String = text
+            .trim()
+            .chars()
+            .map(|at| if at.is_control() { ' ' } else { at })
+            .collect();
+        if text.len() <= LINE_BYTES {
+            return text;
+        }
+        let mut cut = LINE_BYTES;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        format!("{}…", &text[..cut])
+    }
+}

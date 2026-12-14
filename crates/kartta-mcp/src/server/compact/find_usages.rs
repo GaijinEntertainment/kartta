@@ -1,0 +1,889 @@
+//! `find_usages` of the compact set: the places that use a symbol, a file's definitions, or the definitions a span of
+//! lines holds, each with its line where the graph records one, a section per subject. The rules that keep this form
+//! are in [ADR 4.92](/design-docs/adr/4.92-compact-tool-answers.md); this documents every case.
+//!
+//! - **What it reads.** A call answers [`SUBJECTS`] subjects of `of` and names the rest after its sections. Each is
+//!   read in this order: a file the index holds, for the users of all it defines; `path:start-end` or `path:line` of
+//!   one, for what an edit of those lines reaches; `Name@path` or `Name@path:line`, the definitions under that path or
+//!   starting on that line; else a name or `Owner.name`. `depth` follows 1 to [`DEEPEST`] levels of callers, 1 by
+//!   default, and `language` keeps the graphs it names, a file or a span of another graph answering so.
+//! - **The queries.** A name's references query selects as the explicit `find_references` does, and each definition
+//!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
+//!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
+//!   a field and the deeper levels; for a type others name as a parent, its implementations, at most [`IMPLEMENTORS`].
+//!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
+//!   includers, the references of each type it defines for its uses as a type and of each function or method read as
+//!   a value for those reads, and the implementations of each type others name as a parent; uses inside the file are
+//!   left out, and so are uses at another file's top level, which the segment analysis does not hold (#1965), as its
+//!   section says. A span asks the segment analysis `impact_of_edit` asks, every call kept where that tool keeps 50.
+//! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, then a
+//!   block per file, those of test code last and marked, a line per use: its line number, that line as the file holds
+//!   it now, trimmed and cut at 160 bytes, and the kind of use, the definition it sits in, the method a call binds
+//!   through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. `~` and `?`
+//!   mark the uses the explicit set marks `likely` and `guess`, and a legend ends an answer that holds a mark. The
+//!   files whose top level uses the symbol are named by file, as their line is not recorded
+//!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)). What the symbol's language records nowhere, a type's
+//!   uses as one or a kind of value's reads and writes, is said. A file's or a span's section says what its language
+//!   counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language
+//!   records nowhere for the kinds it defines.
+//! - **Namesakes.** Each graph's pick, then the definitions it passed over that have sites, those outside vendored code
+//!   first, answer as sections, [`DEFINITIONS`] at most; the rest are named with their counts of sites and `file:line`
+//!   to pin.
+//! - **Ambiguous sites** ([ADR 4.12](/design-docs/adr/4.12-ambiguous-call-counts.md)) follow the bound ones in the
+//!   engine's order, nearest the definition first, alike sites of one line merged, 20 lines at most, and those in
+//!   vendored code counted apart for a definition that is not vendored. A callable lists the calls and counts the other
+//!   uses.
+//! - **A miss** answers what the engine reads the name as instead, else the nearest names a search finds.
+//! - **The budget.** About 20,000 bytes. An answer that fits is written whole; past it each section takes a share of
+//!   the budget by its estimated size, 600 bytes at least, passes what it leaves to the next, ends at a file, and names
+//!   the files it left out with their counts; a section keeps its first file and its first unbound site whatever its
+//!   share.
+
+mod render;
+
+use std::path::Path;
+
+use kartta::{
+    Access, Ambiguous, Definition, FileScope, Graph, Limits, References, SegmentQuery, Selector,
+    SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, is_parent, is_referent,
+};
+use rmcp::model::JsonObject;
+use rmcp::{tool, tool_router};
+use serde_json::json;
+
+use super::{Arguments, from_root, loaded_upfront, schema};
+use crate::languages::CATALOG;
+use crate::server::{Server, selected};
+use crate::state::Indexed;
+
+/// How many subjects one call answers: each answers its own sections, and the answer shares one budget.
+const SUBJECTS: usize = 8;
+
+/// How many of the definitions a name selects answer as sections of their own; the rest are named to pin.
+const DEFINITIONS: usize = 3;
+
+/// The deepest level of callers a call follows.
+const DEEPEST: u32 = 3;
+
+/// How many symbols a walk over callers reaches before it stops, the symbol it starts from included.
+const WALKED: usize = 500;
+
+/// How many implementors a type's section reads from the engine.
+const IMPLEMENTORS: usize = 500;
+
+/// How many calls away a span of lines counts the reach of a change, as `impact_of_edit` counts it.
+const REACH_DEPTH: u32 = 3;
+
+/// The names a call's subjects are read by: the schema's, and those an agent guesses for them.
+const OF_NAMES: [&str; 9] = [
+    "of", "name", "names", "symbol", "symbols", "file", "files", "path", "target",
+];
+
+/// The names a call's depth is read by.
+const DEPTH_NAMES: [&str; 3] = ["depth", "hops", "levels"];
+
+/// The names a call's languages are read by.
+const LANGUAGE_NAMES: [&str; 3] = ["language", "languages", "lang"];
+
+/// What a call that names no subject answers.
+const MISSING: &str = "find_usages needs of: a symbol name or Owner.name, Name@path or Name@path:line, a file path, or \
+                       path:10-40";
+
+#[tool_router(router = find_usages_router, vis = "pub(super)")]
+impl Server {
+    #[tool(
+        name = "find_usages",
+        description = "Find every place that calls, reads, writes, implements or imports a symbol or a file, with \
+                       its line where the graph records one, in place of a text search; several subjects in one call.",
+        input_schema = schema(
+            vec![
+                (
+                    "of",
+                    json!({
+                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                        "description": "A name or Owner.name; Name@path or Name@path:line, one definition; a \
+                                        file path, users of all it defines; path:10-40, what an edit of those lines \
+                                        reaches."
+                    })
+                ),
+                (
+                    "depth",
+                    json!({"type": "integer", "description": "Caller levels to follow: 1 by default, up to 3."})
+                ),
+                (
+                    "language",
+                    json!({
+                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                        "description": "Only this language, as go, cpp or typescript."
+                    })
+                ),
+            ]
+        ),
+        annotations(read_only_hint = true),
+        meta = loaded_upfront()
+    )]
+    async fn compact_find_usages(&self, arguments: JsonObject) -> Result<String, String> {
+        let arguments = Arguments(arguments);
+        let root = match self.repository(&arguments) {
+            Ok(root) => root,
+            Err(line) => return Ok(line),
+        };
+        let mut subjects = arguments.strings(&OF_NAMES);
+        subjects.retain(|subject| !subject.trim().is_empty());
+        if subjects.is_empty() {
+            return Ok(MISSING.to_owned());
+        }
+        let mut languages: Vec<String> = (arguments.strings(&LANGUAGE_NAMES).iter())
+            .map(|language| render::echoed(&language.trim().to_lowercase()).into_owned())
+            .filter(|language| !language.is_empty())
+            .collect();
+        languages.dedup();
+        let languages = (!languages.is_empty()).then_some(languages);
+        if let Err(line) = CATALOG.check(languages.as_deref()) {
+            return Ok(line);
+        }
+        let depth = depth(&arguments);
+        let left_out = subjects.split_off(subjects.len().min(SUBJECTS));
+        let asked: Vec<Asked> = (subjects.into_iter())
+            .map(|written| Asked::of(&root, written))
+            .collect();
+        self.compact_answer(root, move |indexed| {
+            let ask = Ask {
+                indexed,
+                languages: languages.as_deref(),
+                depth,
+            };
+            let found: Vec<Subject<'_>> = asked.iter().map(|asked| ask.subject(asked)).collect();
+            render::answer(indexed.engine.index().root(), &found, &left_out)
+        })
+        .await
+    }
+}
+
+/// The caller levels a call asks for: its depth read as a whole number, within 1 to [`DEEPEST`], and 1 where it names
+/// none or a value of another kind.
+fn depth(arguments: &Arguments) -> u32 {
+    let asked = DEPTH_NAMES
+        .iter()
+        .find_map(|name| arguments.0.get(*name)?.as_u64());
+    asked.map_or(1, |depth| {
+        u32::try_from(depth).unwrap_or(DEEPEST).clamp(1, DEEPEST)
+    })
+}
+
+/// One subject as a call wrote it, and its parts read from the repository root.
+#[derive(Debug)]
+struct Asked {
+    written: String,
+    /// The whole subject read as a path from the root, a `:line` or `:start-end` after it kept.
+    whole: String,
+    /// The path before a `:line` or `:start-end` the subject ends with, and those lines.
+    spanned: Option<(String, u32, u32)>,
+    /// The name before an `@`, and the path and line after it.
+    pinned: Option<(String, String, Option<u32>)>,
+}
+
+impl Asked {
+    /// The subject `written` of a call about `root`.
+    fn of(root: &Path, written: String) -> Self {
+        let text = written.trim();
+        let whole = from_root(root, text);
+        let spanned =
+            lines_after(text).map(|(path, start, end)| (from_root(root, path), start, end));
+        let pinned = text.split_once('@').map(|(name, place)| {
+            let (path, line) =
+                lines_after(place).map_or((place, None), |(path, start, _)| (path, Some(start)));
+            (name.trim().to_owned(), from_root(root, path.trim()), line)
+        });
+        Self {
+            written,
+            whole,
+            spanned,
+            pinned,
+        }
+    }
+}
+
+/// The text before a `:line` or `:start-end` that `text` ends with, and the first and last of those lines; `None`
+/// when it ends with none, or with lines that run backwards or start at 0.
+fn lines_after(text: &str) -> Option<(&str, u32, u32)> {
+    let (before, lines) = text.rsplit_once(':')?;
+    let (start, end) = lines.split_once('-').unwrap_or((lines, lines));
+    let (start, end) = (
+        start.trim().parse::<u32>().ok()?,
+        end.trim().parse::<u32>().ok()?,
+    );
+    (start > 0 && start <= end && !before.is_empty()).then_some((before, start, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subject_reads_its_lines_after_the_last_colon_past_a_drive() {
+        assert_eq!(lines_after("pkg/a.go:10-40"), Some(("pkg/a.go", 10, 40)));
+        assert_eq!(lines_after("pkg/a.go:7"), Some(("pkg/a.go", 7, 7)));
+        assert_eq!(
+            lines_after(r"C:\r\pkg\a.go:10-40"),
+            Some((r"C:\r\pkg\a.go", 10, 40))
+        );
+        assert_eq!(lines_after(r"C:\r\pkg\a.go"), None);
+        assert_eq!(lines_after("pkg/a.go:0"), None);
+        assert_eq!(lines_after("pkg/a.go:40-10"), None);
+        assert_eq!(lines_after("Greet"), None);
+    }
+
+    #[test]
+    fn a_subject_reads_a_name_before_its_at_and_a_windows_path_after_it() {
+        let root = Path::new(if cfg!(windows) { r"C:\r" } else { "/r" });
+        let written = format!("Greet@{}:12", root.join("pkg").join("a.go").display());
+
+        let asked = Asked::of(root, written);
+
+        let (name, path, line) = asked.pinned.expect("a pinned subject");
+        assert_eq!((name.as_str(), line), ("Greet", Some(12)));
+        assert_eq!(path.replace('\\', "/"), "pkg/a.go");
+    }
+}
+
+/// What one call asks of an index: the languages it narrows to, and how many levels of callers it follows.
+struct Ask<'g, 'l> {
+    indexed: &'g Indexed,
+    languages: Option<&'l [String]>,
+    depth: u32,
+}
+
+/// What a subject found: the sections it answers, and the definitions its name selects past them.
+#[derive(Debug)]
+pub(super) struct Subject<'g> {
+    pub(super) written: &'g str,
+    pub(super) sections: Vec<Section<'g>>,
+    pub(super) namesakes: Option<Namesakes<'g>>,
+}
+
+/// The definitions a name selects past the ones answered as sections.
+#[derive(Debug)]
+pub(super) struct Namesakes<'g> {
+    pub(super) name: &'g str,
+    /// How many definitions the name selects, the answered ones included.
+    pub(super) total: usize,
+    /// The ones not answered, each with its count of sites, the most first.
+    pub(super) others: Vec<(Definition<'g>, usize)>,
+}
+
+/// One section of an answer.
+#[derive(Debug)]
+pub(super) enum Section<'g> {
+    /// The usages of one symbol.
+    Symbol(Box<Usages<'g>>),
+    /// The users of a file's definitions.
+    File(FileUsers<'g>),
+    /// What an edit of a span of lines reaches.
+    Span(SpanReach<'g>),
+    /// Why the subject answers no usages: a miss, a path the index does not hold, a file no graph holds.
+    Said(String),
+}
+
+/// The usages of one symbol.
+#[derive(Debug)]
+pub(super) struct Usages<'g> {
+    pub(super) family: &'g str,
+    pub(super) symbol: Definition<'g>,
+    /// Every bound site and implementor, each with the level it sits at: 1 for a site of the symbol itself.
+    pub(super) rows: Vec<Row<'g>>,
+    /// The files whose top level calls or uses the symbol, or a caller of it, with no line recorded.
+    pub(super) top_level: Vec<FileScope<'g>>,
+    /// The calls of its name that bound no definition, and for a symbol no walk over callers starts from, the uses too.
+    pub(super) ambiguous: Vec<Ambiguous<'g>>,
+    /// How many of [`Self::ambiguous`] the engine counts, those it lists included.
+    pub(super) ambiguous_total: usize,
+    /// For a callable, the uses of its name outside a call that bound no definition, counted and not listed.
+    pub(super) ambiguous_uses: usize,
+    /// The implementors past those listed, and the blanket impls that give the type to types they name none of.
+    pub(super) implementors_unlisted: usize,
+    pub(super) blanket_impls: usize,
+    /// The caller levels the call asked for, and what the walk over them left out.
+    pub(super) depth: u32,
+    pub(super) unexpanded: usize,
+    pub(super) turned_away: Option<(u32, usize)>,
+    pub(super) local_value: bool,
+    /// The uses of the symbol's kind its graph records nowhere, as its language's conventions state them.
+    pub(super) unrecorded: Option<&'static str>,
+}
+
+/// One place that uses a subject.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Row<'g> {
+    pub(super) file: &'g str,
+    pub(super) line: u32,
+    /// How many calls away from the subject: 1 uses it directly.
+    pub(super) depth: u32,
+    pub(super) used: Used<'g>,
+    /// The definition the site sits in, or for an implementor the implementor itself.
+    pub(super) holder: Definition<'g>,
+    /// The definition of a file the site uses, for a file's users; `None` for a symbol's own section.
+    pub(super) target: Option<&'g str>,
+    pub(super) confidence: u8,
+    pub(super) in_closure: bool,
+}
+
+/// How a row uses its subject.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Used<'g> {
+    /// Calls it, or reaches it through the method or the field it names.
+    Call(Option<Definition<'g>>),
+    /// Touches it outside a call.
+    Access(Access),
+    /// Calls or touches it; the engine does not say which.
+    Use,
+    /// Names it as a parent, so many parents away, or implements it by its method set alone.
+    Implements { depth: u32, by_methods: bool },
+}
+
+/// The users of every definition a file holds, outside the file.
+#[derive(Debug)]
+pub(super) struct FileUsers<'g> {
+    pub(super) file: &'g str,
+    pub(super) family: &'g str,
+    pub(super) definitions: usize,
+    pub(super) rows: Vec<Row<'g>>,
+    /// The files that include or import it directly.
+    pub(super) included_by: Vec<&'g str>,
+    /// The calls of each definition's name that bound no definition, by name.
+    pub(super) ambiguous: Vec<(&'g str, usize)>,
+    /// What the file's language counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)).
+    pub(super) includers: Option<&'static str>,
+    /// The uses of its definitions' kinds that its language records nowhere, each once.
+    pub(super) unrecorded: Vec<&'static str>,
+    /// The implementors of its parent types the engine counts past those it lists.
+    pub(super) implementors_unlisted: usize,
+}
+
+/// What an edit of a span of one file's lines reaches.
+#[derive(Debug)]
+pub(super) struct SpanReach<'g> {
+    pub(super) file: &'g str,
+    pub(super) family: &'g str,
+    pub(super) lines: (u32, u32),
+    pub(super) symbols: Vec<Reached<'g>>,
+    pub(super) included_by: Vec<&'g str>,
+    /// What the file's language counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)).
+    pub(super) includers: Option<&'static str>,
+}
+
+/// One definition a span overlaps, with its direct callers or users and the reach of a change to it.
+#[derive(Debug)]
+pub(super) struct Reached<'g> {
+    pub(super) definition: Definition<'g>,
+    pub(super) rows: Vec<Row<'g>>,
+    /// Whether the rows are a value's users rather than callers.
+    pub(super) users: bool,
+    pub(super) reach: usize,
+    pub(super) by_depth: Vec<usize>,
+    pub(super) affected_files: usize,
+    pub(super) truncated: bool,
+    pub(super) ambiguous: usize,
+    pub(super) value_reads: usize,
+}
+
+/// The selector that picks `definition` alone: its qualified name, its file and its line.
+const fn pinned<'g>(definition: &Definition<'g>) -> Selector<'g> {
+    Selector::new(definition.qualified_name, Some(definition.file))
+        .with_line(Some(definition.line))
+        .with_candidate_limit(0)
+}
+
+/// Whether a symbol of `kind` is called, so a walk over its callers reaches what its sites do not list.
+const fn is_callable(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Function | SymbolKind::Method | SymbolKind::Macro
+    )
+}
+
+impl<'g> Ask<'g, '_> {
+    /// What `asked` finds: a file's users, a span's reach, or a symbol's usages, in that order of reading.
+    fn subject(&self, asked: &'g Asked) -> Subject<'g> {
+        let index = self.indexed.engine.index();
+        let said = |line: String| Subject {
+            written: &asked.written,
+            sections: vec![Section::Said(line)],
+            namesakes: None,
+        };
+        let held = |path: &str| index.entry(path).map(|entry| entry.kind());
+        match held(&asked.whole) {
+            Some(kartta::EntryKind::Dir) => {
+                return said(format!(
+                    "{:?} is a directory - name one of its files, which glob lists",
+                    asked.whole
+                ));
+            }
+            Some(_) => return self.file(asked, &asked.whole),
+            None => {}
+        }
+        if let Some((path, start, end)) = &asked.spanned
+            && held(path).is_some_and(|kind| kind != kartta::EntryKind::Dir)
+        {
+            return self.span(asked, path, (*start, *end));
+        }
+        let Some((name, path, line)) = &asked.pinned else {
+            let name = asked.written.trim().trim_end_matches("()");
+            return self.symbol(asked, Selector::new(name, None));
+        };
+        match crate::paths::held_prefix(index, path, crate::config::ToolSet::Compact) {
+            Ok(prefix) => {
+                let name = name.trim_end_matches("()");
+                self.symbol(asked, Selector::new(name, Some(prefix)).with_line(*line))
+            }
+            Err(why) => said(why),
+        }
+    }
+
+    /// The sections of the definitions `written` selects: up to [`DEFINITIONS`] of them, those outside vendored code
+    /// first, the rest named; or the line that names what it selects instead.
+    fn symbol(&self, asked: &'g Asked, written: Selector<'g>) -> Subject<'g> {
+        let searched = selected(self.indexed, self.languages);
+        let written = written.with_candidate_limit(usize::MAX);
+        let (found, [read_as]) = ask_reading(
+            searched.iter().copied(),
+            [written],
+            is_referent,
+            |(family, graph), [named]| {
+                Some((
+                    family,
+                    graph,
+                    graph.references(named, SiteQuery::new(usize::MAX))?,
+                ))
+            },
+        );
+        if found.is_empty() {
+            let named = written.with_name(read_as.as_deref().unwrap_or(written.name));
+            return Subject {
+                written: &asked.written,
+                sections: vec![Section::Said(render::missed(&searched, named))],
+                namesakes: None,
+            };
+        }
+        self.chosen(asked, written.name, found)
+    }
+
+    /// The sections of the definitions each family's `found` selects, its own pick first, then the passed-over ones
+    /// that have sites, those outside vendored code ahead, at most [`DEFINITIONS`] of them.
+    fn chosen(
+        &self,
+        asked: &'g Asked,
+        name: &'g str,
+        found: Vec<(&'g str, &'g Graph, References<'g>)>,
+    ) -> Subject<'g> {
+        let mut picks: Vec<Pick<'g>> = Vec::new();
+        let mut total = 0;
+        for (family, graph, references) in found {
+            total += 1 + references.passed_over;
+            picks.extend(references.candidates.iter().map(|candidate| Pick {
+                family,
+                graph,
+                symbol: candidate.symbol,
+                sites: candidate.count,
+                references: None,
+            }));
+            picks.push(Pick {
+                family,
+                graph,
+                symbol: references.symbol,
+                sites: references.total,
+                references: Some(references),
+            });
+        }
+        picks.sort_by_key(|pick| {
+            let unpicked = pick.references.is_none();
+            (
+                pick.symbol.flags.is_vendored(),
+                unpicked,
+                std::cmp::Reverse(pick.sites),
+            )
+        });
+        let mut sections = Vec::new();
+        let mut others = Vec::new();
+        for pick in picks {
+            match self.answered(pick, sections.len()) {
+                Ok(usages) => sections.push(Section::Symbol(Box::new(usages))),
+                Err(other) => others.push(other),
+            }
+        }
+        let namesakes = (total > sections.len()).then_some(Namesakes {
+            name,
+            total,
+            others,
+        });
+        Subject {
+            written: &asked.written,
+            sections,
+            namesakes,
+        }
+    }
+
+    /// The usages of `pick` while fewer than [`DEFINITIONS`] sections are `answered` and it is a family's own pick or
+    /// has sites; else the pick with its count of sites, to name.
+    fn answered(
+        &self,
+        pick: Pick<'g>,
+        answered: usize,
+    ) -> Result<Usages<'g>, (Definition<'g>, usize)> {
+        let named = (pick.symbol, pick.sites);
+        if answered >= DEFINITIONS || (pick.references.is_none() && pick.sites == 0) {
+            return Err(named);
+        }
+        let references = (pick.references)
+            .or_else(|| (pick.graph).references(pinned(&pick.symbol), SiteQuery::new(usize::MAX)));
+        references
+            .map(|references| self.usages(pick.family, pick.graph, &references))
+            .ok_or(named)
+    }
+
+    /// The usages of the symbol `references` selected in `graph`: its sites, and for a callable the callers a walk
+    /// reaches to the call's depth, and for a type its implementors.
+    fn usages(&self, family: &'g str, graph: &'g Graph, references: &References<'g>) -> Usages<'g> {
+        let symbol = references.symbol;
+        let walk = (is_callable(symbol.kind) || references.counts.calls > 0)
+            .then(|| {
+                graph.callers(
+                    pinned(&symbol),
+                    Limits::new(self.depth).with_max_symbols(WALKED),
+                )
+            })
+            .flatten();
+        let mut rows: Vec<Row<'g>> = Vec::new();
+        let mut top_level = references.file_scope.clone();
+        let mut walked = Walked::default();
+        if let Some(walk) = &walk {
+            walked = Walked::of(walk, self.depth);
+            rows.extend(walk.reached.iter().map(|reached| Row {
+                file: reached.symbol.file,
+                line: reached.line,
+                depth: reached.depth,
+                used: Used::Call(reached.through),
+                holder: reached.symbol,
+                target: None,
+                confidence: reached.confidence,
+                in_closure: reached.in_closure,
+            }));
+            rows.extend(walk.self_call.iter().map(|own| Row {
+                file: symbol.file,
+                line: own.line,
+                depth: 1,
+                used: Used::Call(None),
+                holder: symbol,
+                target: None,
+                confidence: own.confidence,
+                in_closure: false,
+            }));
+            top_level.extend(walk.file_scope.iter().filter(|scope| scope.depth > 1));
+        }
+        let sites = references
+            .sites
+            .iter()
+            .filter(|site| walk.is_none() || !site.call);
+        rows.extend(sites.map(|site| Row {
+            file: site.site_of.file,
+            line: site.line,
+            depth: 1,
+            used: if site.call {
+                Used::Call(None)
+            } else {
+                Used::Access(site.access)
+            },
+            holder: site.site_of,
+            target: None,
+            confidence: site.confidence,
+            in_closure: site.in_closure,
+        }));
+        let (implementors, implementors_unlisted, blanket_impls) = implementors(graph, &symbol);
+        rows.extend(implementors);
+        let callable = walk.is_some();
+        let (ambiguous, ambiguous_uses): (Vec<Ambiguous<'g>>, Vec<Ambiguous<'g>>) =
+            (references.ambiguous_sites.iter()).partition(|site| !callable || site.call);
+        Usages {
+            family,
+            symbol,
+            rows,
+            top_level,
+            ambiguous_total: references.ambiguous - ambiguous_uses.len(),
+            ambiguous,
+            ambiguous_uses: ambiguous_uses.len(),
+            implementors_unlisted,
+            blanket_impls,
+            depth: self.depth,
+            unexpanded: walked.unexpanded,
+            turned_away: walked.turned_away,
+            local_value: references.local_value,
+            unrecorded: unrecorded(graph, symbol.kind),
+        }
+    }
+
+    /// The users of every definition `file` holds, from the other files: one analysis of the whole file, and for each
+    /// type it defines, its uses as a type.
+    fn file(&self, asked: &'g Asked, file: &'g str) -> Subject<'g> {
+        let engine = &self.indexed.engine;
+        let section = match engine.graph_of(file) {
+            None => Section::Said(render::graphless(engine, file)),
+            Some((family, _)) if !CATALOG.selects(self.languages, family) => {
+                Section::Said(left_out_by_language(file, family))
+            }
+            Some((family, graph)) => {
+                let query = SegmentQuery::new(Limits::new(1)).with_call_limit(usize::MAX);
+                graph
+                    .analyze_segment(file, 1..=u32::MAX, query)
+                    .map_or_else(
+                        || Section::Said(render::graphless(engine, file)),
+                        |segment| Section::File(file_users(graph, family, file, segment)),
+                    )
+            }
+        };
+        Subject {
+            written: &asked.written,
+            sections: vec![section],
+            namesakes: None,
+        }
+    }
+
+    /// What an edit of `lines` of `file` reaches: each definition they overlap, with its direct callers or users and
+    /// the callers a change to it reaches within [`REACH_DEPTH`] calls.
+    fn span(&self, asked: &'g Asked, file: &'g str, lines: (u32, u32)) -> Subject<'g> {
+        let engine = &self.indexed.engine;
+        let limits = Limits::new(REACH_DEPTH).with_max_symbols(WALKED);
+        let query = SegmentQuery::new(limits).with_call_limit(usize::MAX);
+        let selected = engine.graph_of(file).map(|(family, graph)| {
+            let segment = CATALOG
+                .selects(self.languages, family)
+                .then(|| graph.analyze_segment(file, lines.0..=lines.1, query));
+            (family, graph.conventions().includers, segment)
+        });
+        let section = match selected {
+            None | Some((_, _, Some(None))) => Section::Said(render::graphless(engine, file)),
+            Some((family, _, None)) => Section::Said(left_out_by_language(file, family)),
+            Some((family, includers, Some(Some(segment)))) => Section::Span(SpanReach {
+                file,
+                family,
+                lines,
+                symbols: segment.symbols.into_iter().map(reached).collect(),
+                included_by: segment.included_by,
+                includers,
+            }),
+        };
+        Subject {
+            written: &asked.written,
+            sections: vec![section],
+            namesakes: None,
+        }
+    }
+}
+
+/// The line that answers a file of the graph of `family` that the call's `language` leaves out.
+fn left_out_by_language(file: &str, family: &str) -> String {
+    format!(
+        "{file} is in the {family} graph, which language leaves out - drop language, or name {family}"
+    )
+}
+
+/// The uses of a symbol of `kind` that `graph` records nowhere: a type's uses as one where its language records
+/// none, and the reads and writes of a kind of value it records none of.
+fn unrecorded(graph: &Graph, kind: SymbolKind) -> Option<&'static str> {
+    let conventions = graph.conventions();
+    if kind.is_type() && conventions.type_uses == TypeUses::Nowhere {
+        return Some(
+            "no use of a type where code names it as one, as a declaration, a signature or an import",
+        );
+    }
+    conventions
+        .unrecorded_data
+        .contains(&kind)
+        .then_some("no read or write of a value of its kind")
+}
+
+/// A definition a name selects, and what selected it.
+struct Pick<'g> {
+    family: &'g str,
+    graph: &'g Graph,
+    symbol: Definition<'g>,
+    sites: usize,
+    /// The references query that selected it as its family's pick; `None` for one it passed over.
+    references: Option<References<'g>>,
+}
+
+/// What a walk over callers left out past the levels it lists.
+#[derive(Debug, Default)]
+struct Walked {
+    unexpanded: usize,
+    turned_away: Option<(u32, usize)>,
+}
+
+impl Walked {
+    /// What `walk`, asked for `depth` levels, left out: the callers at its last level when it lists more than one, and
+    /// what its cap turned away.
+    fn of(walk: &Walk<'_>, depth: u32) -> Self {
+        Self {
+            unexpanded: if depth > 1 && !walk.truncated {
+                walk.unexpanded
+            } else {
+                0
+            },
+            turned_away: walk
+                .truncated
+                .then_some((walk.whole_depth, walk.turned_away)),
+        }
+    }
+}
+
+/// The rows of the implementors of `symbol` when it is a type others name as a parent, with how many the engine
+/// counts past them and how many blanket impls give it to types they name none of.
+fn implementors<'g>(graph: &'g Graph, symbol: &Definition<'g>) -> (Vec<Row<'g>>, usize, usize) {
+    if !is_parent(symbol.kind) {
+        return (Vec::new(), 0, 0);
+    }
+    let Some(found) = graph.implementations(pinned(symbol), u32::MAX, IMPLEMENTORS) else {
+        return (Vec::new(), 0, 0);
+    };
+    let rows = (found.found.iter())
+        .map(|implementor| Row {
+            file: implementor.symbol.file,
+            line: implementor.symbol.line,
+            depth: 1,
+            used: Used::Implements {
+                depth: implementor.depth,
+                by_methods: implementor.by_method_set,
+            },
+            holder: implementor.symbol,
+            target: None,
+            confidence: 95,
+            in_closure: false,
+        })
+        .collect();
+    (
+        rows,
+        found.total - found.found.len(),
+        found.blanket_impls.len(),
+    )
+}
+
+/// The users of the definitions `segment` holds, outside `file`: their callers, a value's users, a type's uses as a
+/// type and a parent type's implementors, each once a line.
+fn file_users<'g>(
+    graph: &'g Graph,
+    family: &'g str,
+    file: &'g str,
+    segment: kartta::Segment<'g>,
+) -> FileUsers<'g> {
+    let mut rows: Vec<Row<'g>> = Vec::new();
+    let mut ambiguous = Vec::new();
+    let mut implementors_unlisted = 0;
+    for symbol in &segment.symbols {
+        let definition = &symbol.definition;
+        rows.extend(direct(symbol, Some(definition.name)).filter(|row| row.file != file));
+        if symbol.ambiguous > 0 {
+            ambiguous.push((definition.name, symbol.ambiguous));
+        }
+        let access = if definition.kind.is_type() {
+            Some(Access::Type)
+        } else {
+            (symbol.value_reads > 0).then_some(Access::Read)
+        };
+        if let Some(access) = access {
+            rows.extend(uses_as(graph, definition, access).filter(|row| row.file != file));
+        }
+        let (implementors, unlisted, _) = implementors(graph, definition);
+        implementors_unlisted += unlisted;
+        let target = Some(definition.name);
+        rows.extend(
+            (implementors.into_iter())
+                .filter(|row| row.file != file)
+                .map(|row| Row { target, ..row }),
+        );
+    }
+    rows.sort_by_key(|row| (row.file, row.line, row.target));
+    rows.dedup_by_key(|row| (row.file, row.line, row.target));
+    let mut unrecorded: Vec<&'static str> = (segment.symbols.iter())
+        .filter_map(|symbol| unrecorded(graph, symbol.definition.kind))
+        .collect();
+    unrecorded.sort_unstable();
+    unrecorded.dedup();
+    FileUsers {
+        file,
+        family,
+        definitions: segment.symbols.len(),
+        rows,
+        included_by: segment.included_by,
+        ambiguous,
+        includers: graph.conventions().includers,
+        unrecorded,
+        implementors_unlisted,
+    }
+}
+
+/// The uses of `definition` outside a call that touch it as `access` keeps them, a type's uses as one or a function's
+/// reads as a value, as rows of a use of it: the segment analysis lists its callers and a value's users alone.
+fn uses_as<'g>(
+    graph: &'g Graph,
+    definition: &Definition<'g>,
+    access: Access,
+) -> impl Iterator<Item = Row<'g>> {
+    let query = SiteQuery::new(usize::MAX).with_access(access);
+    let found = graph.references(pinned(definition), query);
+    let target = Some(definition.name);
+    found
+        .into_iter()
+        .flat_map(|found| found.sites)
+        .map(move |site| Row {
+            file: site.site_of.file,
+            line: site.line,
+            depth: 1,
+            used: Used::Access(site.access),
+            holder: site.site_of,
+            target,
+            confidence: site.confidence,
+            in_closure: false,
+        })
+}
+
+/// The direct callers of `symbol`, or for a value its users, as rows of a use of `target`.
+fn direct<'s, 'g>(
+    symbol: &'s kartta::SegmentSymbol<'g>,
+    target: Option<&'g str>,
+) -> impl Iterator<Item = Row<'g>> + 's {
+    let values = symbol.users.total > 0;
+    let users = if values {
+        &symbol.users
+    } else {
+        &symbol.callers
+    };
+    users.listed.iter().map(move |caller| Row {
+        file: caller.symbol.file,
+        line: caller.line,
+        depth: 1,
+        used: if values {
+            Used::Use
+        } else {
+            Used::Call(caller.through)
+        },
+        holder: caller.symbol,
+        target,
+        confidence: caller.confidence,
+        in_closure: caller.in_closure,
+    })
+}
+
+/// One definition a span overlaps, as its analysis answers it: its direct callers, or a value's users.
+fn reached(symbol: kartta::SegmentSymbol<'_>) -> Reached<'_> {
+    let rows = direct(&symbol, None).collect();
+    Reached {
+        definition: symbol.definition,
+        rows,
+        users: symbol.users.total > 0,
+        reach: symbol.blast.reach,
+        by_depth: symbol.blast.by_depth,
+        affected_files: symbol.blast.affected_files,
+        truncated: symbol.blast.truncated,
+        ambiguous: symbol.ambiguous,
+        value_reads: symbol.value_reads,
+    }
+}
