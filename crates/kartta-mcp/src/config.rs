@@ -51,8 +51,9 @@ pub enum ToolSet {
     /// tagged-record answers.
     #[default]
     Explicit,
-    /// Few tools with plain-line answers, each call answering for the launch root unless it names another repository,
-    /// and waiting for that repository's build.
+    /// Few tools with plain-line answers, each call answering for the launch root, else the repository
+    /// [`Server::work_in`](crate::Server::work_in) took, unless it names another repository, and waiting for that
+    /// repository's build.
     Compact,
 }
 

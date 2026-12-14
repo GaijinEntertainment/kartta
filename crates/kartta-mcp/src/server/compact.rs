@@ -54,9 +54,11 @@ const ROOT_NAMES: [&str; 4] = ["root", "repo", "repository", "cwd"];
 /// waits about 28 hours for a tool call, and a build of millions of files takes minutes.
 pub(super) const BUILD_WAIT: Duration = Duration::from_mins(15);
 
-/// What a call answers when it names no repository and the server was launched without one.
-const NO_REPOSITORY: &str = "no repository to answer for - pass root, the absolute path of a repository or a git \
-                             worktree, or launch kartta-mcp with the repository as its argument";
+/// What a call answers when it names no repository and the server has no default one: no launch root, and no
+/// repository [`Server::work_in`] took.
+const NO_REPOSITORY: &str = "no repository to answer for - the server has no default repository; pass root, the \
+                             absolute path of a repository or a git worktree, or launch kartta-mcp in the repository \
+                             or with it as its argument";
 
 /// What every compact tool's schema says of `root`.
 const ROOT: &str = "Another repository or git worktree, as an absolute path. Default: the one this session works in.";
@@ -68,7 +70,8 @@ impl Server {
     }
 
     /// The repository a call answers for: the `root` it names, else the repository of the first absolute path an
-    /// argument names, else the launch root; or the line that answers a call that names none of them.
+    /// argument names, else the launch root or the repository [`Server::work_in`] took; or the line that answers a
+    /// call that names none of them.
     ///
     /// A path names the root the server holds, the launch root included, that holds it, the longest such root first,
     /// else the nearest directory above it that holds a `.git`, a file in a git worktree. A path neither names is no
@@ -279,7 +282,7 @@ fn named_path(text: &str) -> Option<PathBuf> {
 }
 
 /// The nearest directory at or above `path` that holds a `.git`, a directory or the file of a git worktree.
-fn top(path: &Path) -> Option<PathBuf> {
+pub(super) fn top(path: &Path) -> Option<PathBuf> {
     path.ancestors()
         .find(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok())
         .map(Path::to_owned)

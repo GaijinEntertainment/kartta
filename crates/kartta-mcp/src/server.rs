@@ -147,8 +147,8 @@ pub struct Server {
     index_wait: Duration,
     /// The notice of a newer release, once the update check learns of one.
     update: Arc<Notice>,
-    /// The root the first [`Server::index_at_launch`] built: the repository a compact call answers for unless it names
-    /// another.
+    /// The repository a compact call answers for unless it names another: the root the first
+    /// [`Server::index_at_launch`] built, else the one [`Server::work_in`] took.
     launch: Arc<OnceLock<PathBuf>>,
     /// How long a compact call waits for the build of its repository before it answers that the build still runs.
     build_wait: Duration,
@@ -213,7 +213,8 @@ impl Server {
     /// names is the absolute path it comes to. Until the build finishes, `index_stats` answers that it is building and
     /// every other query of the root answers an error saying so; an `index_root` of the same root joins it, and answers
     /// that it is still building once it has waited 30 s for it. The root of the first call is the repository the
-    /// compact tools answer for unless a call names another, and they wait for its build.
+    /// compact tools answer for unless a call names another, when no [`Server::work_in`] took that place first, and
+    /// they wait for its build.
     ///
     /// The future it returns resolves once the build ends, to why it built no index, or `None` when it built one. The
     /// build runs whether or not the future is awaited.
@@ -243,6 +244,18 @@ impl Server {
                         .and_then(|built| built.as_ref().err().cloned())
                 },
             )
+        }
+    }
+
+    /// Takes the git repository that holds `dir`, the nearest directory at or above it with a `.git`, as the one a
+    /// compact call answers for unless it names another, when no [`Server::index_at_launch`] took that place first.
+    /// A relative `dir` is read against the working directory. It builds nothing: the first call that answers for the
+    /// repository builds it. A `dir` in no git repository takes none, and a compact call that names no repository then
+    /// answers how to name one.
+    pub fn work_in(&self, dir: &std::path::Path) {
+        let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+        if let Some(repository) = compact::top(&dir) {
+            let _ = self.launch.set(repository);
         }
     }
 
