@@ -6,6 +6,7 @@
 
 mod find_call_path;
 mod glob;
+mod grep;
 mod index_stats;
 mod read_definitions;
 
@@ -69,6 +70,7 @@ impl Server {
     /// The tools of the compact set.
     pub(super) fn compact_router() -> ToolRouter<Self> {
         Self::glob_router()
+            + Self::grep_router()
             + Self::index_stats_router()
             + Self::find_call_path_router()
             + Self::read_definitions_router()
