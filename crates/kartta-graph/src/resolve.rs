@@ -1737,6 +1737,7 @@ impl<'g> Cascade<'g> {
                 let step = Call {
                     callee,
                     receiver: None,
+                    arguments: 0,
                     ..*call
                 };
                 self.resolve_by_tiers(&step).ok()?.0
@@ -1744,6 +1745,7 @@ impl<'g> Cascade<'g> {
                 let step = Call {
                     callee,
                     receiver: Some(strings.get(owner)?),
+                    arguments: 0,
                     ..*call
                 };
                 let candidates = self.candidates(&step);

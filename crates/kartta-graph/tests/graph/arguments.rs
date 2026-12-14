@@ -7,7 +7,7 @@ use kartta_graph::confidence::{
 };
 use kartta_graph::{Graph, Limits};
 use kartta_lang::{
-    CallRef, CallsApart, Conventions, Extraction, Overloads, Symbol, SymbolKind, Twins,
+    CallRef, CallsApart, Conventions, Extraction, Overloads, Receivers, Symbol, SymbolKind, Twins,
 };
 
 use crate::{call, file, function, graph, graph_of, including, member_call};
@@ -594,5 +594,24 @@ fn a_bare_call_whose_count_turns_its_own_file_s_function_away_keeps_the_tier_of_
     assert_eq!(
         confidences(&graph_of(together(), &[imported, caller]), "run"),
         [INCLUDE]
+    );
+}
+
+#[test]
+fn a_step_of_a_return_path_counts_none_of_the_arguments_its_call_passes() {
+    let mut open = taking(method("Root", "open", 1), 0);
+    open.value_types = vec!["Held".to_owned()];
+    let types = file("b/b.ts", vec![open, taking(method("Held", "drain", 3), 1)]);
+    let caller = calling(
+        "a/a.ts",
+        "run",
+        vec![passing(member_call("Root::open()", "drain", 2), 2)],
+    );
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+
+    assert_eq!(
+        callees(&graph_of(conventions, &[types, caller]), "run"),
+        ["b/b.ts:3"]
     );
 }
