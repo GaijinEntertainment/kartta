@@ -2,10 +2,6 @@
 //!
 //! A `ROOT` argument, or `KARTTA_ROOT` when there is none, starts indexing that repository at launch. stdout carries
 //! protocol frames alone, and every diagnostic goes to stderr.
-#![expect(
-    clippy::multiple_crate_versions,
-    reason = "the MCP SDK's macros build on syn 3 while serde's derive and the grammars' builds are on syn 2"
-)]
 
 use std::ffi::OsString;
 use std::path::PathBuf;

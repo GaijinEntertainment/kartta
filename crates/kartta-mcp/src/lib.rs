@@ -19,10 +19,6 @@
 //! [`Server::with_config`] takes the build's options from a [`Config`], and [`Config::from_env`] reads them from the
 //! environment the `kartta-mcp` binary runs in. [`Server::index_at_launch`] starts a build without waiting for an
 //! `index_root` call, and until it finishes every query answers that the index is still building.
-#![expect(
-    clippy::multiple_crate_versions,
-    reason = "the MCP SDK's macros build on syn 3 while serde's derive and the grammars' builds are on syn 2"
-)]
 
 mod config;
 mod diff;
