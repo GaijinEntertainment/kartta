@@ -14,7 +14,9 @@ use rmcp::transport::stdio;
 const USAGE: &str = "usage: kartta-mcp [ROOT]
 
 Serves the kartta code graph tools over MCP on stdio. ROOT, or KARTTA_ROOT when no ROOT is given, starts indexing
-that repository at launch; without either, the index_root tool builds one. Every tool names the root it asks about.
+that repository at launch; without either, the index_root tool builds one. Every tool of the explicit set names the
+root it asks about, which index_stats may leave out to list every root held; a call of the compact set answers for the
+launch root unless it names another repository.
 
 Environment:
   KARTTA_ROOT            the repository to index at launch
@@ -32,7 +34,10 @@ Environment:
   KARTTA_MAX_ROOTS       how many roots the server holds an index of at once (default: 4)
   KARTTA_UPDATE_CHECK    off, 0, false or no: ask for no newer release (default: at most once a day per user cache
                          directory, an HTTPS GET of the latest release's tag from api.github.com through the system's
-                         curl, which sends nothing about the user, the roots or their indexes; off when CI is set)";
+                         curl, which sends nothing about the user, the roots or their indexes; off when CI is set)
+  KARTTA_TOOLS           explicit or compact: one tool per engine question, each naming its root but index_stats,
+                         which may leave it out, with tagged answers, or a few tools with plain-line answers that wait
+                         for a build (default: explicit)";
 
 enum Launch {
     Serve(Option<PathBuf>),
