@@ -311,6 +311,59 @@ async fn stop_on<A: Future>(
 /// A definition a name selects in one family's graph, and how near it sits.
 type Nearest<'g> = (&'g str, kartta::Found<'g>);
 
+/// What a name selects of the definitions `read_definitions` reads: how many there are, the nearest it answers with
+/// their text, the next nearest after those, and the reading it was answered for when it selects none as written.
+#[derive(Debug)]
+struct Selected<'g> {
+    total: usize,
+    shown: Vec<Nearest<'g>>,
+    others: Vec<Nearest<'g>>,
+    read_as: Option<String>,
+}
+
+/// The definitions `written` selects in the `searched` graphs, read as [`ask_reading`] reads a name: each graph's
+/// nearest to the file `from` as [`Graph::definitions`] ranks them, merged nearest first, the first `shown` of them
+/// and as many after those as the selector's candidate limit lists.
+fn selected_definitions<'g>(
+    searched: &[(&'g str, &'g Graph)],
+    written: Selector<'_>,
+    from: Option<&str>,
+    shown: usize,
+) -> Selected<'g> {
+    let read = shown.saturating_add(written.candidate_limit);
+    let (selecting, [read_as]) = ask_reading(
+        searched.iter().copied(),
+        [written],
+        |_| true,
+        |(family, graph), [named]| {
+            let definitions = graph.definitions(named, from, read);
+            (definitions.total > 0).then_some((family, definitions))
+        },
+    );
+    let total = selecting
+        .iter()
+        .map(|(_, definitions)| definitions.total)
+        .sum();
+    let mut found: Vec<Nearest<'g>> = selecting
+        .into_iter()
+        .flat_map(|(family, definitions)| {
+            definitions
+                .found
+                .into_iter()
+                .map(move |found| (family, found))
+        })
+        .collect();
+    found.sort_by_key(|(_, found)| found.nearness);
+    found.truncate(read);
+    let others = found.split_off(shown.min(found.len()));
+    Selected {
+        total,
+        shown: found,
+        others,
+        read_as,
+    }
+}
+
 /// The family graphs a query filtered by `languages` searches, in the engine's order.
 fn selected<'g>(indexed: &'g Indexed, languages: Option<&[String]>) -> Vec<(&'g str, &'g Graph)> {
     indexed
@@ -919,38 +972,23 @@ impl Server {
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
             let line = p.line.map(NonZeroU32::get);
-            let read = limit.saturating_add(CANDIDATES);
             let per_name: Vec<_> = p
                 .names
                 .iter()
                 .map(|name| {
                     let written = Selector::new(name, path_prefix).with_line(line);
-                    let (selecting, [read_as]) = ask_reading(
-                        searched.iter().copied(),
-                        [written],
-                        |_| true,
-                        |(family, graph), [named]| {
-                            let definitions = graph.definitions(named, from, read);
-                            (definitions.total > 0).then_some((family, definitions))
-                        },
+                    let Selected {
+                        total,
+                        shown,
+                        others,
+                        read_as,
+                    } = selected_definitions(
+                        &searched,
+                        written.with_candidate_limit(CANDIDATES),
+                        from,
+                        limit,
                     );
-                    let total = selecting
-                        .iter()
-                        .map(|(_, definitions)| definitions.total)
-                        .sum();
-                    let mut found: Vec<Nearest<'_>> = selecting
-                        .into_iter()
-                        .flat_map(|(family, definitions)| {
-                            definitions
-                                .found
-                                .into_iter()
-                                .map(move |found| (family, found))
-                        })
-                        .collect();
-                    found.sort_by_key(|(_, found)| found.nearness);
-                    found.truncate(read);
-                    let others = found.split_off(limit.min(found.len()));
-                    (written, total, found, others, read_as)
+                    (written, total, shown, others, read_as)
                 })
                 .collect();
             let wanted: Vec<_> = per_name
