@@ -1,17 +1,28 @@
 //! The compact tool set, served under [`ToolSet::Compact`](crate::ToolSet::Compact): a few tools with plain-line
 //! answers. Each tool is a file beside this one, with its renderer in a file of its own below it, and joins the set in
-//! [`Server::compact_router`]. Every tool shares what this file holds: the reading of a call's arguments, the marks of
-//! its `tools/list` entry, and the instructions.
+//! [`Server::compact_router`]. Every tool shares what this file holds: the reading of a call's arguments, the
+//! repository a call answers for, the wait for that repository's build, the marks of a tool's `tools/list` entry, and
+//! the instructions.
 
+mod glob;
 mod index_stats;
 
+use std::borrow::Cow;
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{JsonObject, MetaObject};
 use serde_json::{Value, json};
 
-use super::Server;
+use super::{Server, answer_from};
+use crate::languages::CATALOG;
+use crate::paths::GLOB_CHARACTERS;
+use crate::state::{Dropped, Indexed, Request, Served, Started, Unready};
+
+/// The index a call answers from, or the line that answers in its place.
+type Held = Result<Arc<Served>, String>;
 
 /// The instructions the compact set's `initialize` answer carries. They name the tools of the whole set.
 pub(super) const INSTRUCTIONS: &str = "This session has the kartta MCP server: a syntactic code-intelligence \
@@ -38,13 +49,143 @@ pub(super) const INSTRUCTIONS: &str = "This session has the kartta MCP server: a
 /// The names a call's `root` is read by: the schema's, and those an agent guesses for it.
 const ROOT_NAMES: [&str; 4] = ["root", "repo", "repository", "cwd"];
 
+/// How long a call waits for the build of its repository before it answers what `index_stats` shows of it: Claude Code
+/// waits about 28 hours for a tool call, and a build of millions of files takes minutes.
+pub(super) const BUILD_WAIT: Duration = Duration::from_mins(15);
+
+/// What a call answers when it names no repository and the server was launched without one.
+const NO_REPOSITORY: &str = "no repository to answer for - pass root, the absolute path of a repository or a git \
+                             worktree, or launch kartta-mcp with the repository as its argument";
+
 /// What every compact tool's schema says of `root`.
 const ROOT: &str = "Another repository or git worktree, as an absolute path. Default: the one this session works in.";
 
 impl Server {
     /// The tools of the compact set.
     pub(super) fn compact_router() -> ToolRouter<Self> {
-        Self::index_stats_router()
+        Self::glob_router() + Self::index_stats_router()
+    }
+
+    /// The repository a call answers for: the `root` it names, else the repository of the first absolute path an
+    /// argument names, else the launch root; or the line that answers a call that names none of them.
+    ///
+    /// A path names the root the server holds, the launch root included, that holds it, the longest such root first,
+    /// else the nearest directory above it that holds a `.git`, a file in a git worktree. A path neither names is no
+    /// repository, and the next one is read.
+    fn repository(&self, arguments: &Arguments) -> Result<PathBuf, String> {
+        if let Some(root) = arguments.string(&ROOT_NAMES) {
+            let path = PathBuf::from(&root);
+            if !path.is_absolute() {
+                return Err(format!(
+                    "root {root:?} is not an absolute path - pass the absolute path of a repository or a git worktree"
+                ));
+            }
+            return Ok(path);
+        }
+        let launch = self.launch.get();
+        let mut held = self.roots.paths();
+        held.extend(launch.cloned());
+        let named = arguments.strings_within().iter().find_map(|text| {
+            let path = named_path(text)?;
+            held.iter()
+                .filter(|root| path.starts_with(root))
+                .max_by_key(|root| root.as_os_str().len())
+                .cloned()
+                .or_else(|| top(&path))
+        });
+        named
+            .or_else(|| launch.cloned())
+            .ok_or_else(|| NO_REPOSITORY.to_owned())
+    }
+
+    /// Answers a call about `root` with what `answer` reads from its index, opened by `[repository <root>]` when
+    /// `root` is not the launch root. A root the server holds no index of, or whose last build failed, is built first,
+    /// and a build under way is waited for, up to [`Server::build_wait`]: a wait that runs out, a failed build, and a
+    /// build the bound on roots refuses answer the root's `index_stats` line instead, as a root that names no readable
+    /// directory answers why. A build that drops a held root to stay within the bound ends the answer with a line that
+    /// names it. Only a failure of the server itself is the error.
+    async fn compact_answer<F>(&self, root: PathBuf, answer: F) -> Result<String, String>
+    where
+        F: FnOnce(&Indexed) -> String + Send + 'static,
+    {
+        let launch = self.launch.get();
+        let header = (launch != Some(&root)).then(|| format!("[repository {}]\n", root.display()));
+        let (held, dropped) = self.held_or_built(root).await?;
+        let mut text = header.unwrap_or_default();
+        text.push_str(&match held {
+            Ok(served) => answer_from(served, move |indexed| Ok(answer(indexed))).await?,
+            Err(line) => line,
+        });
+        if let Some(dropped) = dropped {
+            text.push('\n');
+            text.push_str(&index_stats::render::dropped(&dropped));
+        }
+        Ok(text)
+    }
+
+    /// The index of `root`, once it is built: at once when the server holds it, else after the build this starts or
+    /// joins, or the line that answers in place of an index; with the root the build dropped to stay within the bound.
+    async fn held_or_built(&self, root: PathBuf) -> Result<(Held, Option<Dropped>), String> {
+        let asked = root.display().to_string();
+        if let Ok(served) = self.roots.served(&asked) {
+            return Ok((Ok(served), None));
+        }
+        let (root, readable) = tokio::task::spawn_blocking(move || {
+            let readable = std::fs::read_dir(&root).map(drop);
+            (root, readable)
+        })
+        .await
+        .map_err(|error| format!("the root check stopped before it answered: {error}"))?;
+        if let Err(error) = readable {
+            return Ok((
+                Err(format!(
+                    "{asked}: cannot be indexed: {error} - name the absolute path of a readable directory"
+                )),
+                None,
+            ));
+        }
+        let request = Request {
+            root,
+            languages: CATALOG.to_build(None),
+            index_ignored: false,
+        };
+        let Ok(started) = self.roots.start(request, self.config.build_options(false)) else {
+            return Ok((
+                Err(format!(
+                    "{asked}: not indexed - every root the server holds is still building, and KARTTA_MAX_ROOTS bounds \
+                 them; call again once index_stats shows one built"
+                )),
+                None,
+            ));
+        };
+        let launch = self.launch.get().map(PathBuf::as_path);
+        let Started {
+            mut outcome,
+            root,
+            dropped,
+        } = started;
+        let Ok(built) =
+            tokio::time::timeout(self.build_wait, outcome.wait_for(Option::is_some)).await
+        else {
+            let held = root.display().to_string();
+            let held = self
+                .roots
+                .served(&held)
+                .map_err(|unready| index_stats::render::waited(&unready, launch, self.build_wait));
+            return Ok((held, dropped));
+        };
+        let built = built
+            .map_err(|_| "the build stopped before it answered".to_owned())?
+            .clone();
+        let held = match built {
+            Some(Ok(served)) => Ok(served),
+            Some(Err(error)) => {
+                let failed = Unready::Failed { root: asked, error };
+                Err(index_stats::render::unready(&failed, launch))
+            }
+            None => return Err("the build answered nothing".to_owned()),
+        };
+        Ok((held, dropped))
     }
 }
 
@@ -54,6 +195,46 @@ impl Server {
 struct Arguments(JsonObject);
 
 impl Arguments {
+    /// The strings the arguments of `names` hold, in the order of `names`: a string, each string of an array, or each
+    /// string of an array that a string spells in JSON.
+    fn strings(&self, names: &[&str]) -> Vec<String> {
+        let mut strings = Vec::new();
+        for value in names.iter().filter_map(|name| self.0.get(*name)) {
+            match value {
+                Value::String(text) => match spelled_array(text) {
+                    Some(spelled) => strings.extend(spelled),
+                    None => strings.push(text.clone()),
+                },
+                Value::Array(items) => {
+                    strings.extend(items.iter().filter_map(Value::as_str).map(str::to_owned));
+                }
+                _ => {}
+            }
+        }
+        strings
+    }
+
+    /// Every string the arguments hold, those inside an array or an object included, and those of an array a string
+    /// spells in JSON, in the order they are held.
+    fn strings_within(&self) -> Vec<Cow<'_, str>> {
+        fn gather<'v>(value: &'v Value, strings: &mut Vec<Cow<'v, str>>) {
+            match value {
+                Value::String(text) => match spelled_array(text) {
+                    Some(spelled) => strings.extend(spelled.into_iter().map(Cow::Owned)),
+                    None => strings.push(Cow::Borrowed(text)),
+                },
+                Value::Array(items) => items.iter().for_each(|item| gather(item, strings)),
+                Value::Object(named) => named.values().for_each(|item| gather(item, strings)),
+                _ => {}
+            }
+        }
+        let mut strings = Vec::new();
+        self.0
+            .values()
+            .for_each(|value| gather(value, &mut strings));
+        strings
+    }
+
     /// The first string of `names` that is not blank.
     fn string(&self, names: &[&str]) -> Option<String> {
         names
@@ -64,9 +245,73 @@ impl Arguments {
     }
 }
 
-/// The input schema of a compact tool: an object of `properties` and `root`, which every compact tool takes, with
-/// `required` naming what a call needs.
-fn schema(required: &[&str], properties: Vec<(&str, Value)>) -> Arc<JsonObject> {
+/// The strings of the JSON array `text` spells, or `None` when it spells none.
+fn spelled_array(text: &str) -> Option<Vec<String>> {
+    if !text.trim_start().starts_with('[') {
+        return None;
+    }
+    serde_json::from_str(text).ok()
+}
+
+/// The absolute path `text` names, read past a `Name@` before it and a `:line` or `:start-end` after it, and up to the
+/// directory above its first glob character; `None` when it names none. The whole text is read first, so a path that
+/// holds an `@` is read whole, then what follows each `@`. Only digits after the last `:` are lines, so the drive
+/// colon of a Windows path stays in it; absolute is decided as the platform decides it, a drive or a share on Windows.
+fn named_path(text: &str) -> Option<PathBuf> {
+    let after_names = text.match_indices('@').map(|(at, _)| &text[at + 1..]);
+    std::iter::once(text).chain(after_names).find_map(|part| {
+        let part = part.trim();
+        let part = part
+            .rsplit_once(':')
+            .filter(|(_, lines)| {
+                !lines.is_empty() && lines.split('-').all(|bound| bound.parse::<u32>().is_ok())
+            })
+            .map_or(part, |(path, _)| path);
+        let literal = part.find(GLOB_CHARACTERS).map_or(part, |glob| {
+            part[..glob]
+                .rfind(['/', MAIN_SEPARATOR])
+                .map_or("", |slash| &part[..slash])
+        });
+        let path = Path::new(literal);
+        path.is_absolute().then(|| path.to_owned())
+    })
+}
+
+/// The nearest directory at or above `path` that holds a `.git`, a directory or the file of a git worktree.
+fn top(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .find(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok())
+        .map(Path::to_owned)
+}
+
+/// `text` read from `root`: the rest of an absolute path inside it, its names joined by `/` as the index spells
+/// them and a trailing separator kept, `""` for `root` itself, and any other text with a leading `/` and `./`
+/// dropped. Inside `root` is decided by whole names, as [`Path::strip_prefix`] reads them, so on Windows a drive
+/// letter and either separator spell the same path.
+fn from_root(root: &Path, text: &str) -> String {
+    let Ok(rest) = Path::new(text).strip_prefix(root) else {
+        return crate::paths::relative(text.trim_start_matches('/')).to_owned();
+    };
+    let mut path = rest
+        .components()
+        .filter_map(|name| name.as_os_str().to_str())
+        .collect::<Vec<_>>()
+        .join("/");
+    if !path.is_empty() && text.ends_with(['/', MAIN_SEPARATOR]) {
+        path.push('/');
+    }
+    path
+}
+
+/// `count` and the noun it counts, `one` for a count of 1 and `many` for any other.
+fn counted(count: usize, one: &str, many: &str) -> String {
+    let noun = if count == 1 { one } else { many };
+    format!("{count} {noun}")
+}
+
+/// The input schema of a compact tool: an object of `properties` and `root`, which every compact tool takes, none of
+/// them required, since a call that lacks what it needs answers a line that names it.
+fn schema(properties: Vec<(&str, Value)>) -> Arc<JsonObject> {
     let mut named: JsonObject = properties
         .into_iter()
         .map(|(name, property)| (name.to_owned(), property))
@@ -77,9 +322,6 @@ fn schema(required: &[&str], properties: Vec<(&str, Value)>) -> Arc<JsonObject> 
     );
     let mut schema = JsonObject::new();
     schema.insert("type".to_owned(), json!("object"));
-    if !required.is_empty() {
-        schema.insert("required".to_owned(), json!(required));
-    }
     schema.insert("properties".to_owned(), Value::Object(named));
     Arc::new(schema)
 }
@@ -90,4 +332,197 @@ fn loaded_upfront() -> MetaObject {
     let mut meta = JsonObject::new();
     meta.insert("anthropic/alwaysLoad".to_owned(), Value::Bool(true));
     MetaObject(meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+
+    use super::*;
+    use crate::config::Config;
+
+    /// A server that holds one root, unwatched, with `first` built at launch, and the index of `first` held as a query
+    /// holds it: a build of another root waits until it is dropped.
+    async fn holding(first: &Path) -> (Server, Arc<Served>) {
+        let server = Server::with_config(Config {
+            watch: false,
+            max_roots: NonZeroUsize::MIN,
+            ..Config::default()
+        });
+        assert_eq!(server.index_at_launch(first.to_owned()).await, None);
+        let held = server.roots.current(&first.display().to_string()).unwrap();
+        (server, held)
+    }
+
+    /// The line a call ends with when its build dropped `first`, the root `holding` built.
+    fn dropping(first: &Path) -> String {
+        format!(
+            "\nthis call dropped {:?} to stay within KARTTA_MAX_ROOTS=1 roots, the root a call named least recently - \
+             a call that names it indexes it again",
+            first.display().to_string()
+        )
+    }
+
+    #[tokio::test]
+    async fn a_call_on_a_root_whose_build_waits_answers_once_the_build_ends() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (server, held) = holding(first.path()).await;
+        let asked = server.clone();
+        let root = second.path().to_owned();
+
+        let mut answering = tokio::spawn(async move {
+            asked
+                .compact_answer(root, |indexed| indexed.root.clone())
+                .await
+        });
+        let early = tokio::time::timeout(Duration::from_millis(200), &mut answering).await;
+        drop(held);
+        let answer = tokio::time::timeout(Duration::from_secs(10), answering)
+            .await
+            .expect("the call answered once the build ended")
+            .unwrap();
+
+        assert!(early.is_err(), "the call answered before the build ended");
+        let shown = second.path().display();
+        let dropped = dropping(first.path());
+        assert_eq!(
+            answer,
+            Ok(format!("[repository {shown}]\n{shown}{dropped}"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wait_that_runs_out_answers_the_index_stats_line_of_the_root() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut server, held) = holding(first.path()).await;
+        server.build_wait = Duration::from_millis(50);
+
+        let answer = server
+            .compact_answer(second.path().to_owned(), |indexed| indexed.root.clone())
+            .await;
+        drop(held);
+
+        let (shown, dropped) = (second.path().display(), dropping(first.path()));
+        assert_eq!(
+            answer,
+            Ok(format!(
+                "[repository {shown}]\n{shown}: building, not started yet, 0 s so far\nthis call waited 0 s for the \
+                 build, which goes on - call again to wait for it{dropped}"
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_root_that_names_no_readable_directory_answers_why_and_drops_no_root() {
+        let (first, gone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (server, held) = holding(first.path()).await;
+        drop(held);
+        let root = gone.path().join("gone");
+
+        let answer = server
+            .compact_answer(root.clone(), |indexed| indexed.root.clone())
+            .await;
+
+        let shown = root.display();
+        assert!(
+            answer
+                .as_ref()
+                .is_ok_and(|answer| answer.starts_with(&format!(
+                    "[repository {shown}]\n{shown}: cannot be indexed: "
+                ))),
+            "{answer:?}"
+        );
+        assert_eq!(server.roots.paths(), [first.path().to_owned()]);
+    }
+
+    /// An absolute directory to spell the paths of a test in, as the platform spells one.
+    #[cfg(unix)]
+    const ABSOLUTE: &str = "/r";
+    #[cfg(windows)]
+    const ABSOLUTE: &str = r"C:\r";
+
+    #[test]
+    fn a_named_path_reads_past_a_name_its_lines_and_its_globs() {
+        let named = |text: &str| named_path(text).map(|path| path.display().to_string());
+        let at = |rest: &str| format!("{ABSOLUTE}{MAIN_SEPARATOR}{rest}");
+
+        assert_eq!(
+            named(&format!("Greet@{}:10-40", at("pkg/a.go"))),
+            Some(at("pkg/a.go"))
+        );
+        assert_eq!(named(&at("src/**/*.rs")), Some(at("src")));
+        assert_eq!(named(&format!("{}:7", at("a.go"))), Some(at("a.go")));
+        assert_eq!(named("pkg/a.go"), None);
+        assert_eq!(named("**/x"), None);
+        assert_eq!(
+            named(&at("node_modules/@scope/a.ts")),
+            Some(at("node_modules/@scope/a.ts"))
+        );
+        assert_eq!(
+            named(&format!("Greet@{}:3", at("@scope/a.ts"))),
+            Some(at("@scope/a.ts"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_named_path_on_windows_keeps_its_drive_colon_and_reads_either_separator() {
+        let named = |text: &str| named_path(text).map(|path| path.display().to_string());
+
+        assert_eq!(
+            named(r"Greet@C:\r\pkg\a.go:10-40").as_deref(),
+            Some(r"C:\r\pkg\a.go")
+        );
+        assert_eq!(named("C:/r/pkg/a.go:7").as_deref(), Some("C:/r/pkg/a.go"));
+        assert_eq!(named(r"C:\r\src\**\*.rs").as_deref(), Some(r"C:\r\src"));
+        assert_eq!(
+            named(r"\\host\share\a.go:3").as_deref(),
+            Some(r"\\host\share\a.go")
+        );
+        assert_eq!(named("/r/pkg/a.go"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_named_path_on_unix_reads_no_drive_as_absolute() {
+        assert_eq!(named_path(r"C:\r\pkg\a.go:10"), None);
+        assert_eq!(named_path("C:/r/pkg/a.go"), None);
+    }
+
+    #[test]
+    fn a_path_read_from_the_root_joins_its_names_by_a_slash_and_keeps_a_trailing_one() {
+        let root = Path::new(ABSOLUTE);
+        let at = |rest: &str| format!("{ABSOLUTE}{MAIN_SEPARATOR}{rest}");
+
+        assert_eq!(from_root(root, &at("src/**/*.rs")), "src/**/*.rs");
+        assert_eq!(
+            from_root(root, &format!("{}{MAIN_SEPARATOR}", at("lib"))),
+            "lib/"
+        );
+        assert_eq!(from_root(root, ABSOLUTE), "");
+        assert_eq!(from_root(root, "./pkg/a.go"), "pkg/a.go");
+        assert_eq!(from_root(root, "/pkg/"), "pkg/");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_read_from_the_root_takes_either_separator() {
+        let root = Path::new(r"C:\r");
+
+        assert_eq!(from_root(root, r"C:\r\src\**\*.rs"), "src/**/*.rs");
+        assert_eq!(from_root(root, "C:/r/lib/"), "lib/");
+        assert_eq!(from_root(root, r"C:\r\lib\"), "lib/");
+    }
+
+    #[test]
+    fn the_strings_within_the_arguments_read_an_array_a_string_spells() {
+        let arguments = Arguments(
+            json!({"patterns": "[\"/r/a/\", \"b\"]", "deep": [{"x": "c"}]})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        );
+
+        assert_eq!(arguments.strings_within(), ["c", "/r/a/", "b"]);
+    }
 }

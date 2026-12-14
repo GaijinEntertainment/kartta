@@ -1,6 +1,6 @@
 //! `index_stats` of the compact set: each repository the server holds, with the state of its index.
 
-mod render;
+pub(super) mod render;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ impl Server {
         description = "Show each repository the server holds: whether its index is built, building or failed, the \
                        files and symbols of each language family, and whether it follows file changes. root narrows \
                        it to one repository.",
-        input_schema = schema(&[], Vec::new()),
+        input_schema = schema(Vec::new()),
         annotations(read_only_hint = true),
         meta = loaded_upfront()
     )]
