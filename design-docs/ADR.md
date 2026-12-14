@@ -329,6 +329,7 @@ lost, and what would reopen it.
 - [3.257 Blank the assignment that ends a C++ macro argument](/design-docs/adr/3.257-cpp-cut-macro-arguments.md)
 - [3.259 Bind a TypeScript or JavaScript name an import or an export renames to the export it names](/design-docs/adr/3.259-jsts-renamed-imports.md)
 - [3.260 Record a daslang name read in place as a use of the global the compiler would find](/design-docs/adr/3.260-daslang-global-reads.md)
+- [3.262 Count a TypeScript call's arguments and bind the definition its count leaves](/design-docs/adr/3.262-typescript-call-arguments.md)
 
 ## crates/kartta-languages
 
