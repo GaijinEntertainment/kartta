@@ -498,8 +498,8 @@ impl<'g> Cascade<'g> {
     // constraint: the object a member call passes fills a method's implicit parameter, which its counts leave out, and
     // nothing of a namespace, whatever a bare call of its name passes the macro it holds; a class's counts are those of
     // its primary constructor, one of the constructors a construction may run
-    const fn arguments_taken(call: &Call, symbol: &StoredSymbol) -> (u8, u8) {
-        match (call.receiver.is_some(), symbol.kind) {
+    const fn arguments_taken(through_a_receiver: bool, symbol: &StoredSymbol) -> (u8, u8) {
+        match (through_a_receiver, symbol.kind) {
             (true, SymbolKind::Method) => (
                 symbol.fewest_arguments().saturating_add(1),
                 symbol.most_arguments.saturating_add(1),
@@ -511,17 +511,23 @@ impl<'g> Cascade<'g> {
     }
 
     const fn takes_the_arguments(call: &Call, symbol: &StoredSymbol) -> bool {
-        !Self::passes_too_many(call, symbol) && !Self::passes_too_few(call, symbol)
+        Self::takes_a_count(call.arguments, call.receiver.is_some(), symbol)
+    }
+
+    const fn takes_a_count(arguments: u8, through_a_receiver: bool, symbol: &StoredSymbol) -> bool {
+        let (fewest, most) = Self::arguments_taken(through_a_receiver, symbol);
+        arguments <= most && (arguments == 0 || arguments >= fewest)
     }
 
     const fn passes_too_many(call: &Call, symbol: &StoredSymbol) -> bool {
-        call.arguments > Self::arguments_taken(call, symbol).1
+        call.arguments > Self::arguments_taken(call.receiver.is_some(), symbol).1
     }
 
     // constraint: a use asks the tiers as a call of `0` arguments, and a construction counts none, so a count of `0`
     // shows no call short of a definition
     const fn passes_too_few(call: &Call, symbol: &StoredSymbol) -> bool {
-        call.arguments != 0 && call.arguments < Self::arguments_taken(call, symbol).0
+        call.arguments != 0
+            && call.arguments < Self::arguments_taken(call.receiver.is_some(), symbol).0
     }
 
     // constraint: the definition a call passes too few sits as near as the one it fits, so nearness did not single that
@@ -1093,7 +1099,8 @@ impl<'g> Cascade<'g> {
             other != at
                 && self.graph.sym(other).qualified_name == symbol.qualified_name
                 && self.is_candidate(call, other)
-                && Self::arguments_taken(call, self.graph.sym(other)).0 <= call.arguments
+                && Self::arguments_taken(call.receiver.is_some(), self.graph.sym(other)).0
+                    <= call.arguments
         });
         let tied = confidence.min(confidence::INCLUDE);
         if self.passes_the_extended(call, at)
@@ -1106,7 +1113,7 @@ impl<'g> Cascade<'g> {
         let Some(first) = taking.next() else {
             return (at, confidence);
         };
-        if Self::arguments_taken(call, symbol).0 <= call.arguments {
+        if Self::arguments_taken(call.receiver.is_some(), symbol).0 <= call.arguments {
             (at, tied)
         } else if taking.next().is_none() {
             (first, confidence)
