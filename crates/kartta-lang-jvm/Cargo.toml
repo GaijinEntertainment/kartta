@@ -16,7 +16,7 @@ workspace = true
 
 [dependencies]
 kartta-lang = { workspace = true, features = ["tree-sitter"] }
-tree-sitter = "0.27.2"
+tree-sitter = "0.27.3"
 tree-sitter-java = "0.23.5"
 tree-sitter-kotlin-ng = "1.1.0"
 
