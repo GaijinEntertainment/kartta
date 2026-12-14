@@ -63,6 +63,7 @@ fn the_compact_set_lists_its_tools_loaded_upfront_and_read_only_within_its_budge
     assert_eq!(
         marked,
         [
+            r#""find_call_path" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
             r#""glob" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
             r#""index_stats" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
         ]

@@ -4,6 +4,7 @@
 //! repository a call answers for, the wait for that repository's build, the marks of a tool's `tools/list` entry, and
 //! the instructions.
 
+mod find_call_path;
 mod glob;
 mod index_stats;
 
@@ -63,7 +64,7 @@ const ROOT: &str = "Another repository or git worktree, as an absolute path. Def
 impl Server {
     /// The tools of the compact set.
     pub(super) fn compact_router() -> ToolRouter<Self> {
-        Self::glob_router() + Self::index_stats_router()
+        Self::glob_router() + Self::index_stats_router() + Self::find_call_path_router()
     }
 
     /// The repository a call answers for: the `root` it names, else the repository of the first absolute path an
