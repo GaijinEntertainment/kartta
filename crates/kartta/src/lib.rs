@@ -79,7 +79,8 @@
 //! change to regions across families reaches, [`Engine::stats`] what the build made of each language's files,
 //! [`Engine::resolution`] how every call site binds, and [`Engine::sources`] the text of definitions with their doc
 //! comments; [`ask_reading`] asks the graphs about a qualified name spelled with another language's owner separator,
-//! and [`unmatched`] what a name that selected no symbol names instead.
+//! [`unmatched`] what a name that selected no symbol names instead, and [`references_of_word`] the symbol a word
+//! names in each graph with the counts of its sites.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod engine;
@@ -122,6 +123,8 @@ pub use crate::engine::{
 };
 #[cfg(feature = "watch")]
 pub use crate::follow::{Followed, Follower, Watch};
-pub use crate::reading::{Unmatched, UnmatchedKind, ask_reading, selects_as_callers, unmatched};
+pub use crate::reading::{
+    Unmatched, UnmatchedKind, ask_reading, references_of_word, selects_as_callers, unmatched,
+};
 pub use crate::source::{CutLine, Source, SourceOptions};
 pub use crate::stats::{EngineMemory, EngineStats, LanguageFiles};
