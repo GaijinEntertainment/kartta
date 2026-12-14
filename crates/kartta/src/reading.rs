@@ -1,4 +1,4 @@
-use kartta_graph::{Definition, Graph, Selector};
+use kartta_graph::{Definition, Graph, References, Selector, SiteQuery};
 use kartta_lang::SymbolKind;
 
 /// The definitions that say why a query selected no symbol by a name: `total` of them, the first `listed`.
@@ -150,6 +150,28 @@ pub fn selects_as_callers<'g>(
     named: Selector<'_>,
 ) -> bool {
     searched.any(|(_, graph)| graph.selects_as_callers(named))
+}
+
+/// The symbol a word pattern selects in each of the `searched` graphs that selects one, with its counts of sites.
+///
+/// A word is letters, digits and `_` alone, which a regular expression matches as written; any other `pattern`
+/// answers none, and no answer lists a site.
+///
+/// Each graph selects and counts as [`Graph::references`] does, with no confidence floor, so a reference query by the
+/// word selects the same symbol and counts the same sites, and [`References::passed_over`] counts the other symbols
+/// the word names. The word is looked up once in each graph, and where it selects a symbol, the calls and uses of its
+/// name are resolved as that query resolves them.
+pub fn references_of_word<'g>(
+    searched: impl Iterator<Item = (&'g str, &'g Graph)>,
+    pattern: &str,
+) -> Vec<(&'g str, References<'g>)> {
+    if pattern.is_empty() || !pattern.chars().all(|at| at.is_alphanumeric() || at == '_') {
+        return Vec::new();
+    }
+    let word = Selector::from(pattern).with_candidate_limit(0);
+    searched
+        .filter_map(|(family, graph)| Some((family, graph.references(word, SiteQuery::new(0))?)))
+        .collect()
 }
 
 /// What `ask` answers for `named` in each of the `searched` graphs that answers, or, when none does, what it answers

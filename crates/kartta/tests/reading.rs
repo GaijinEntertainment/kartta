@@ -1,8 +1,10 @@
 //! What a name that selected no symbol names instead, across the graphs a query searched.
 
+use kartta_lang::{LocalCall, SymbolId};
+
 use kartta::{
-    Conventions, Extraction, Graph, Limits, Selector, Symbol, SymbolKind, UnmatchedKind,
-    ask_reading, is_parent, selects_as_callers, unmatched,
+    Conventions, Extraction, Graph, Limits, Selector, SiteQuery, Symbol, SymbolKind, UnmatchedKind,
+    ask_reading, is_parent, references_of_word, selects_as_callers, unmatched,
 };
 
 fn graph(files: &[(&str, Vec<Symbol>)]) -> Graph {
@@ -538,4 +540,75 @@ fn a_call_end_selects_where_a_walk_over_callers_would_start() {
     assert!(selects("Store.Close", Some("b/")), "the prefix picks one");
     assert!(!selects("Store.Close", None), "a suffix of two picks none");
     assert!(!selects("parse", Some("c/")), "none under the prefix");
+}
+
+#[test]
+fn a_word_selects_in_each_graph_what_its_reference_query_selects_and_lists_no_site() {
+    let mut go = graph(&[(
+        "b/parse.go",
+        vec![qualified("parse", "b.parse", SymbolKind::Function)],
+    )]);
+    let mut called = Extraction::default();
+    "a/parse.go".clone_into(&mut called.file);
+    called.symbols = vec![
+        qualified("parse", "a.parse", SymbolKind::Function),
+        qualified("run", "a.run", SymbolKind::Function),
+    ];
+    called.local_calls = vec![LocalCall::new(SymbolId(1), SymbolId(0), 2)];
+    go.insert(&called);
+    let python = graph(&[(
+        "tools/parse.py",
+        vec![qualified("parse", "tools.parse", SymbolKind::Function)],
+    )]);
+    let lua = graph(&[(
+        "init.lua",
+        vec![qualified("other", "other", SymbolKind::Function)],
+    )]);
+    let searched = [("go", &go), ("python", &python), ("lua", &lua)];
+    let go_pick = (go.references("parse", SiteQuery::new(usize::MAX)))
+        .expect("parse names two functions")
+        .symbol
+        .qualified_name;
+    assert_eq!(go_pick, "a.parse", "the one called");
+
+    let found = references_of_word(searched.into_iter(), "parse");
+
+    let picked: Vec<_> = (found.iter())
+        .map(|(family, references)| {
+            (
+                *family,
+                references.symbol.qualified_name,
+                references.passed_over,
+            )
+        })
+        .collect();
+    assert_eq!(picked, [("go", go_pick, 1), ("python", "tools.parse", 0)]);
+    assert_eq!(found[0].1.total, 1, "the call of a.parse counts");
+    assert!(
+        (found.iter())
+            .all(|(_, references)| references.sites.is_empty() && references.candidates.is_empty()),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_pattern_of_any_character_but_a_letter_a_digit_or_an_underscore_selects_nothing() {
+    let go = graph(&[(
+        "a/parse.go",
+        vec![
+            qualified("parse", "a.parse", SymbolKind::Function),
+            qualified("parse_2", "a.parse_2", SymbolKind::Function),
+            qualified("größe", "a.größe", SymbolKind::Function),
+        ],
+    )]);
+    let selected = |pattern| references_of_word([("go", &go)].into_iter(), pattern).len();
+
+    for word in ["parse", "parse_2", "größe"] {
+        assert_eq!(selected(word), 1, "{word}");
+    }
+    for pattern in [
+        "", "pars.", "parse(", "^parse", "parse\\b", "a.parse", "parse ",
+    ] {
+        assert_eq!(selected(pattern), 0, "{pattern:?}");
+    }
 }
