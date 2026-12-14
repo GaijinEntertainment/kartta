@@ -89,8 +89,8 @@ pub use crate::language::{
     BareReceivers, BuiltApart, CallsApart, CallsOnValues, Conventions, DataUses, DeclaredTypes,
     Exports, ExtensionCallers, Implements, IncludeReach, IncludedRuntimeMembers, InheritedMembers,
     IsBelow, Language, LibraryType, LibraryTypes, LocalFunctions, MemberCalls, NamedMemberCalls,
-    NamespaceCalls, NamespaceTypes, OwnMembers, ParentSpelling, ReceiverMembers, Receivers,
-    Recursion, Repository, Resolver, SameMethod, ScalarOverloads, Twins, TypeArguments,
+    NamespaceCalls, NamespaceTypes, Overloads, OwnMembers, ParentSpelling, ReceiverMembers,
+    Receivers, Recursion, Repository, Resolver, SameMethod, ScalarOverloads, Twins, TypeArguments,
     TypeConstructions, TypeParts, TypeUses, UnlistedReceivers, UntypedMembers, UntypedOwners,
     ValueUses,
 };
