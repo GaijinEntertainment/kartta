@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::server::compact::counted;
-use crate::state::{Dropped, Indexed, Progress, Unready};
+use crate::state::{Dropped, Indexed, Progress, Served, Unready};
 
 /// The answer of a server that holds no repository.
 pub(super) const NOTHING_HELD: &str =
@@ -106,9 +106,15 @@ pub(in crate::server::compact) fn dropped(dropped: &Dropped) -> String {
     )
 }
 
-/// A held root whose index could not answer, with the `error` it answered.
-pub(super) fn broken(root: &Path, error: &str) -> String {
-    format!("{}: broken: {error}", root.display())
+/// A held root whose index could not answer: that a refresh broke it, and that a call builds it again, when one did,
+/// else the `error` it answered.
+pub(in crate::server::compact) fn broken(served: &Served, error: &str) -> String {
+    let error = if served.is_broken() {
+        "a refresh panicked partway, so the index may hold half of it - a call that names it builds it again"
+    } else {
+        error
+    };
+    format!("{}: broken: {error}", served.root().display())
 }
 
 /// A root the server holds no index of.

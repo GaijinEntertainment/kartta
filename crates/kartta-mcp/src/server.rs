@@ -757,7 +757,9 @@ impl Server {
             let listing = index
                 .list(&dir, &options)
                 .map_err(|error| match error {
-                    ListError::NotFound { .. } => paths::unheld(index, &dir, Wanted::Dir),
+                    ListError::NotFound { .. } => {
+                        paths::unheld(index, &dir, Wanted::Dir, ToolSet::Explicit)
+                    }
                     ListError::NotADirectory { .. } => format!("{error} - list its parent directory instead"),
                     error => format!(
                         "{error} - pass a repo-relative directory path as printed by find_files; \".\" lists the root"
@@ -911,7 +913,7 @@ impl Server {
             let from = p
                 .from
                 .as_deref()
-                .map(|from| held_file(indexed.engine.index(), from))
+                .map(|from| held_file(indexed.engine.index(), from, ToolSet::Explicit))
                 .transpose()
                 .map_err(|error| format!("from: {error}"))?;
             let searched = selected(indexed, p.languages.as_deref());
@@ -1085,7 +1087,7 @@ impl Server {
         Parameters(p): Parameters<FindImportersParams>,
     ) -> Result<String, String> {
         self.answer(&p.root, move |indexed| {
-            let file = held_file(indexed.engine.index(), &p.file)?;
+            let file = held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let hops = p.hops.map_or(IMPORTER_HOPS, NonZeroU32::get);
             let dependents = claimed.and_then(|(_, graph)| graph.dependents(file, hops, 0));
@@ -1136,7 +1138,7 @@ impl Server {
         Parameters(p): Parameters<FileOutlineParams>,
     ) -> Result<String, String> {
         self.answer(&p.root, move |indexed| {
-            let file = held_file(indexed.engine.index(), &p.file)?;
+            let file = held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let outline = claimed.and_then(|(_, graph)| graph.outline(file));
             let graphless = Graphless::of(&indexed.engine, file, claimed.map(|(family, _)| family));
@@ -1326,7 +1328,7 @@ impl Server {
         self.answer(&p.root, move |indexed| {
             let limits = Limits::new(IMPACT_DEPTH).with_max_symbols(IMPACT_MAX_SYMBOLS);
             let query = SegmentQuery::new(limits).with_call_limit(IMPACT_CALLS);
-            let file = held_file(indexed.engine.index(), &p.file)?;
+            let file = held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let segment = claimed
                 .and_then(|(_, graph)| graph.analyze_segment(file, start_line..=end_line, query));
@@ -1365,7 +1367,7 @@ impl Server {
         let changed = changed_regions(regions, p.diff.as_deref())?;
         self.answer(&p.root, move |indexed| {
             for (at, region) in changed.iter().take(named).enumerate() {
-                held_file(indexed.engine.index(), &region.path)
+                held_file(indexed.engine.index(), &region.path, ToolSet::Explicit)
                     .map_err(|error| format!("regions[{at}]: {error}"))?;
             }
             let regions: Vec<Region<'_>> = changed
@@ -1642,7 +1644,7 @@ fn prefix_of<'p>(
     prefix: Option<&'p str>,
 ) -> Result<Option<&'p str>, String> {
     prefix
-        .map(|prefix| held_prefix(indexed.engine.index(), prefix))
+        .map(|prefix| held_prefix(indexed.engine.index(), prefix, ToolSet::Explicit))
         .transpose()
         .map_err(|error| format!("{parameter}: {error}"))
 }

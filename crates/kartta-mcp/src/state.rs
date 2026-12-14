@@ -164,6 +164,11 @@ impl Served {
             .map_err(|poisoned| broken(&poisoned.into_inner()))
     }
 
+    /// Whether a refresh panicked partway through the index, so [`Served::read`] answers that it is broken.
+    pub(crate) fn is_broken(&self) -> bool {
+        self.indexed.is_poisoned()
+    }
+
     /// Brings the index up to the tree at `paths`, or across the whole tree when there are none, until an
     /// `index_root` that replaces the index cancels it.
     pub(crate) fn refresh<'p>(

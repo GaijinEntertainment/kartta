@@ -75,3 +75,20 @@ fn a_call_that_names_no_repository_outside_every_repository_answers_how_to_name_
          repository or a git worktree, or launch kartta-mcp in the repository or with it as its argument"
     );
 }
+
+#[test]
+fn a_misspelled_path_names_glob_as_the_tool_that_prints_a_path() {
+    let tree = common::go_module();
+    let mut client = compact_in(tree.path(), &[tree.path()]);
+
+    let answer = client.answer("glob", &json!({"pattern": r"cmd\app/"}));
+
+    let misspelled = r#"== cmd\app/
+"cmd\\app" separates its names with \ - pass the path from the repository root"#;
+    assert!(
+        answer.starts_with(&format!(
+            "{misspelled}, with / between names, as glob prints it;"
+        )),
+        "{answer}"
+    );
+}

@@ -103,11 +103,12 @@ impl Server {
     }
 
     /// Answers a call about `root` with what `answer` reads from its index, opened by `[repository <root>]` when
-    /// `root` is not the launch root. A root the server holds no index of, or whose last build failed, is built first,
-    /// and a build under way is waited for, up to [`Server::build_wait`]: a wait that runs out, a failed build, and a
-    /// build the bound on roots refuses answer the root's `index_stats` line instead, as a root that names no readable
-    /// directory answers why. A build that drops a held root to stay within the bound ends the answer with a line that
-    /// names it. Only a failure of the server itself is the error.
+    /// `root` is not the launch root. A root the server holds no index of, whose last build failed, or whose index a
+    /// refresh broke, is built first, and a build under way is waited for, up to [`Server::build_wait`]: a wait that
+    /// runs out, a failed build, and a build the bound on roots refuses answer the root's `index_stats` line instead,
+    /// as a root that names no readable directory answers why, and an index a refresh breaks while the call reads it
+    /// answers that the next call builds it again. A build that drops a held root to stay within the bound ends the
+    /// answer with a line that names it. Only a failure of the server itself is the error.
     async fn compact_answer<F>(&self, root: PathBuf, answer: F) -> Result<String, String>
     where
         F: FnOnce(&Indexed) -> String + Send + 'static,
@@ -117,7 +118,14 @@ impl Server {
         let (held, dropped) = self.held_or_built(root).await?;
         let mut text = header.unwrap_or_default();
         text.push_str(&match held {
-            Ok(served) => answer_from(served, move |indexed| Ok(answer(indexed))).await?,
+            Ok(served) => {
+                match answer_from(Arc::clone(&served), move |indexed| Ok(answer(indexed))).await {
+                    Err(error) if served.is_broken() => {
+                        index_stats::render::broken(&served, &error)
+                    }
+                    answered => answered?,
+                }
+            }
             Err(line) => line,
         });
         if let Some(dropped) = dropped {
@@ -127,11 +135,14 @@ impl Server {
         Ok(text)
     }
 
-    /// The index of `root`, once it is built: at once when the server holds it, else after the build this starts or
-    /// joins, or the line that answers in place of an index; with the root the build dropped to stay within the bound.
+    /// The index of `root`, once it is built: at once when the server holds it unbroken, else after the build this
+    /// starts or joins, or the line that answers in place of an index; with the root the build dropped to stay within
+    /// the bound.
     async fn held_or_built(&self, root: PathBuf) -> Result<(Held, Option<Dropped>), String> {
         let asked = root.display().to_string();
-        if let Ok(served) = self.roots.served(&asked) {
+        if let Ok(served) = self.roots.served(&asked)
+            && !served.is_broken()
+        {
             return Ok((Ok(served), None));
         }
         let (root, readable) = tokio::task::spawn_blocking(move || {
