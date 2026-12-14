@@ -2,8 +2,10 @@
 
 use std::fmt::Write;
 use std::path::Path;
+use std::time::Duration;
 
-use crate::state::{Indexed, Progress, Unready};
+use crate::server::compact::counted;
+use crate::state::{Dropped, Indexed, Progress, Unready};
 
 /// The answer of a server that holds no repository.
 pub(super) const NOTHING_HELD: &str =
@@ -18,9 +20,9 @@ pub(super) fn built(indexed: &Indexed, default: bool) -> String {
         |reason| format!("watch off: {reason}"),
     );
     let mut lines = format!(
-        "{}: built, {} files, {watch}",
+        "{}: built, {}, {watch}",
         named(&indexed.root, default),
-        indexed.files()
+        counted(indexed.files(), "file", "files")
     );
     let graphs = indexed.graphs();
     if graphs.is_empty() {
@@ -29,14 +31,20 @@ pub(super) fn built(indexed: &Indexed, default: bool) -> String {
     for row in graphs {
         let _ = write!(
             lines,
-            "\n  {}: {} files, {} symbols",
-            row.family, row.files, row.symbols
+            "\n  {}: {}, {}",
+            row.family,
+            counted(row.files, "file", "files"),
+            counted(row.symbols, "symbol", "symbols")
         );
         if row.unheld > 0 {
             let _ = write!(
                 lines,
-                ", {} binary or unreadable files left out",
-                row.unheld
+                ", {} left out",
+                counted(
+                    row.unheld,
+                    "binary or unreadable file",
+                    "binary or unreadable files"
+                )
             );
         }
     }
@@ -44,7 +52,7 @@ pub(super) fn built(indexed: &Indexed, default: bool) -> String {
 }
 
 /// What a root holds in place of an index: a build under way, or the failure of its last build.
-pub(super) fn unready(unready: &Unready, launch: Option<&Path>) -> String {
+pub(in crate::server::compact) fn unready(unready: &Unready, launch: Option<&Path>) -> String {
     match unready {
         Unready::Building {
             root,
@@ -70,6 +78,32 @@ pub(super) fn unready(unready: &Unready, launch: Option<&Path>) -> String {
         ),
         Unready::Unheld(miss) => miss.clone(),
     }
+}
+
+/// What a call answers once it waited `waited` for the build of a root: the root's line, and that the build goes on
+/// while it still builds.
+pub(in crate::server::compact) fn waited(
+    unready: &Unready,
+    launch: Option<&Path>,
+    waited: Duration,
+) -> String {
+    let line = self::unready(unready, launch);
+    if !matches!(unready, Unready::Building { .. }) {
+        return line;
+    }
+    format!(
+        "{line}\nthis call waited {} s for the build, which goes on - call again to wait for it",
+        waited.as_secs()
+    )
+}
+
+/// The root a call's build dropped to stay within the bound on roots, and why the bound chose it.
+pub(in crate::server::compact) fn dropped(dropped: &Dropped) -> String {
+    let Dropped { path, why, bound } = dropped;
+    format!(
+        "this call dropped {path:?} to stay within KARTTA_MAX_ROOTS={bound} roots, {why} - a call that names it \
+         indexes it again"
+    )
 }
 
 /// A held root whose index could not answer, with the `error` it answered.
@@ -101,4 +135,24 @@ fn named(root: &str, default: bool) -> String {
 
 fn is_launch(root: &str, launch: Option<&Path>) -> bool {
     launch == Some(Path::new(root))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_that_ends_on_a_failed_build_answers_its_failure_alone() {
+        let failed = Unready::Failed {
+            root: "/r".to_owned(),
+            error: "no such directory".to_owned(),
+        };
+
+        let answer = waited(&failed, None, Duration::from_mins(15));
+
+        assert_eq!(
+            answer,
+            "/r: failed: no such directory - a call that names it builds it again"
+        );
+    }
 }

@@ -62,7 +62,10 @@ fn the_compact_set_lists_its_tools_loaded_upfront_and_read_only_within_its_budge
 
     assert_eq!(
         marked,
-        [r#""index_stats" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#]
+        [
+            r#""glob" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
+            r#""index_stats" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
+        ]
     );
     assert!(bytes <= LIST_BYTES, "tools/list takes {bytes} bytes");
     assert!(
@@ -145,5 +148,213 @@ fn the_compact_index_stats_names_why_a_build_failed() {
     assert!(
         answer.ends_with(" - a call that names it builds it again"),
         "{answer}"
+    );
+}
+
+#[test]
+fn glob_answers_a_section_per_pattern_for_a_glob_a_name_and_a_directory() {
+    let tree = go_module();
+    let mut client = compact(&[tree.path()]);
+
+    let answer = client.call(
+        "glob",
+        &json!({"pattern": ["**/*.go", "service", "pkg/", ".", "src/[", "gone/"]}),
+    );
+
+    assert!(!answer.is_error);
+    assert_eq!(
+        answer.text,
+        "== **/*.go\ncmd/app/main.go\npkg/service.go\n\n\
+         == service\npkg/service.go\n\n\
+         == pkg/\npkg/service.go\n\n\
+         == .\nREADME.md\ncmd/ (2 entries)\ngo.mod\npkg/ (1 entry)\n\n\
+         == src/[\ninvalid glob \"src/[\": unclosed character class; missing ']'\n\n\
+         == gone/\nnothing is indexed at \"gone\" - the index holds no ignored path, nor one made since it last read \
+         the tree; no indexed path is near it"
+    );
+}
+
+#[test]
+fn glob_reads_its_patterns_under_path_and_lists_path_when_it_names_no_pattern() {
+    let tree = go_module();
+    let mut client = compact(&[tree.path()]);
+
+    let under = client.answer(
+        "glob",
+        &json!({"path": "cmd", "patterns": "[\"**/*.go\", \"app/\"]"}),
+    );
+    let beside = client.answer("glob", &json!({"path": "cm", "pattern": "cmd/**/*.go"}));
+    let listed = client.answer("glob", &json!({"dir": "./cmd/app/"}));
+    let alone = client.answer("glob", &json!({"path": "cmd/app"}));
+    let top = client.answer("glob", &json!({"path": "."}));
+    let here = client.answer("glob", &json!({"path": "cmd", "pattern": "./"}));
+    let missing = client.call("glob", &json!({"pattern": 7}));
+    let schema = tools(&mut client)
+        .into_iter()
+        .find(|tool| tool["name"] == "glob")
+        .expect("glob is listed")["inputSchema"]
+        .clone();
+
+    assert_eq!(
+        under,
+        "== **/*.go\ncmd/app/main.go\n\n== app/\ncmd/app/main.go"
+    );
+    assert_eq!(listed, "== cmd/app/\ncmd/app/main.go");
+    assert_eq!(alone, listed);
+    assert_eq!(
+        top,
+        "== ./\nREADME.md\ncmd/ (2 entries)\ngo.mod\npkg/ (1 entry)"
+    );
+    assert_eq!(here, "== ./\ncmd/app/ (1 entry)");
+    assert_eq!(schema.get("required"), None, "{schema}");
+    assert_eq!(beside, "== cmd/**/*.go\nno file matches");
+    assert!(!missing.is_error);
+    assert_eq!(
+        missing.text,
+        "glob needs pattern, globs as **/*.ts, file names or a directory ending in / to list, or path alone, a \
+         directory to list"
+    );
+}
+
+#[test]
+fn glob_quotes_an_entry_that_opens_with_a_parenthesis_once() {
+    let tree = common::tree(&[("(odd)/x.txt", "")]);
+    let mut client = compact(&[tree.path()]);
+
+    let answer = client.answer("glob", &json!({"pattern": "./"}));
+
+    assert_eq!(answer, "== ./\n\"(odd)\"/ (1 entry)");
+}
+
+#[test]
+fn glob_answers_eight_patterns_and_names_the_ones_past_them() {
+    let tree = go_module();
+    let mut client = compact(&[tree.path()]);
+    let patterns: Vec<String> = (0..10).map(|at| format!("none{at}/*.go")).collect();
+
+    let answer = client.answer("glob", &json!({"pattern": patterns}));
+
+    assert_eq!(answer.matches("\nno file matches").count(), 8, "{answer}");
+    assert!(
+        answer.ends_with(
+            "\n\n(2 patterns left out - call again with them: \"none8/*.go\", \"none9/*.go\")"
+        ),
+        "{answer}"
+    );
+}
+
+#[test]
+fn glob_counts_the_patterns_left_out_past_what_their_line_holds() {
+    let tree = go_module();
+    let mut client = compact(&[tree.path()]);
+    let mut patterns: Vec<String> = (0..8).map(|at| format!("none{at}/")).collect();
+    patterns.push("tail".to_owned());
+    patterns.push("x".repeat(2000));
+    patterns.push("end".to_owned());
+
+    let answer = client.answer("glob", &json!({"pattern": patterns}));
+
+    assert!(
+        answer.ends_with("\n\n(3 patterns left out - call again with them: \"tail\" and 2 more)"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn glob_counts_the_entries_a_cut_directory_leaves_out() {
+    let many: Vec<(String, &str)> = (0..201).map(|at| (format!("many/f{at:03}"), "")).collect();
+    let long: Vec<(String, &str)> = (0..60)
+        .map(|at| (format!("long/{at:02}{}", "n".repeat(118)), ""))
+        .collect();
+    let files: Vec<(&str, &str)> = many
+        .iter()
+        .chain(&long)
+        .map(|(path, text)| (path.as_str(), *text))
+        .collect();
+    let tree = common::tree(&files);
+    let mut client = compact(&[tree.path()]);
+
+    let capped = client.answer("glob", &json!({"pattern": "many/"}));
+    let sized = client.answer("glob", &json!({"pattern": "long/"}));
+
+    assert!(
+        capped.ends_with(
+            "\nmany/f198\n(199 of the first 199 entries shown, more past the cap of 199; the directory holds 201 \
+             at every depth - narrow it with a glob)"
+        ),
+        "{capped}"
+    );
+    assert!(
+        sized.ends_with(
+            "\n(47 of 60 entries shown; the directory holds 60 at every depth - narrow it with a glob)"
+        ),
+        "{sized}"
+    );
+}
+
+#[test]
+fn glob_counts_what_its_cap_and_its_section_size_leave_out() {
+    let long = "n".repeat(60);
+    let files: Vec<(String, &str)> = (0..160)
+        .map(|at| (format!("many/{long}{at:03}.txt"), ""))
+        .collect();
+    let named: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), *text))
+        .collect();
+    let tree = common::tree(&named);
+    let mut client = compact(&[tree.path()]);
+
+    let answer = client.answer("glob", &json!({"pattern": "many/*.txt"}));
+    let (listed, cut) = answer.rsplit_once('\n').expect("a counted cut");
+    let shown = listed.lines().count() - 1;
+
+    assert!(listed.len() <= 6000, "{} bytes", listed.len());
+    assert!(shown < 150, "{shown} paths shown");
+    assert_eq!(
+        cut,
+        format!("({shown} of 160 paths, in path order - narrow the pattern)")
+    );
+}
+
+#[test]
+fn a_path_in_another_repository_answers_for_it_under_its_name() {
+    let first = go_module();
+    let second = common::tree(&[
+        (".git", "gitdir: /elsewhere\n"),
+        ("lib/util.go", "package lib\n"),
+    ]);
+    let mut client = compact(&[first.path()]);
+
+    let other = client.answer(
+        "glob",
+        &json!({"pattern": format!("{}/lib/", second.path().display())}),
+    );
+    let named = client.answer("glob", &json!({"pattern": "util", "root": second.path()}));
+    let own = client.answer(
+        "glob",
+        &json!({"pattern": format!("{}/*.md", first.path().display())}),
+    );
+    let relative = client.call("glob", &json!({"pattern": "*", "root": "lib"}));
+    let held = rooted(&rooted(&built(&mut client), first.path()), second.path());
+
+    assert_eq!(
+        rooted(&other, second.path()),
+        "[repository <root>]\n== <root>/lib/\nlib/util.go"
+    );
+    assert_eq!(
+        rooted(&named, second.path()),
+        "[repository <root>]\n== util\nlib/util.go"
+    );
+    assert_eq!(rooted(&own, first.path()), "== <root>/*.md\nREADME.md");
+    assert!(!relative.is_error);
+    assert_eq!(
+        relative.text,
+        "root \"lib\" is not an absolute path - pass the absolute path of a repository or a git worktree"
+    );
+    assert_eq!(
+        held,
+        "<root> (default): built, 4 files, watch on\n  go: 2 files, 5 symbols\n<root>: built, 1 file, watch on\n  \
+         go: 1 file, 0 symbols"
     );
 }

@@ -150,6 +150,8 @@ pub struct Server {
     /// The root the first [`Server::index_at_launch`] built: the repository a compact call answers for unless it names
     /// another.
     launch: Arc<OnceLock<PathBuf>>,
+    /// How long a compact call waits for the build of its repository before it answers that the build still runs.
+    build_wait: Duration,
     /// The tools of [`Config::tools`].
     tool_router: ToolRouter<Self>,
 }
@@ -192,6 +194,7 @@ impl Server {
             index_wait: INDEX_WAIT,
             update,
             launch: Arc::default(),
+            build_wait: compact::BUILD_WAIT,
             tool_router,
         };
         (server, check)
@@ -469,7 +472,7 @@ impl Server {
             answer_from(served, |indexed| Ok(render::index(indexed, &[]))).await
         }
         .await;
-        let Some(dropped) = started.dropped else {
+        let Some(dropped) = started.dropped.map(|dropped| dropped.note()) else {
             return answer;
         };
         answer

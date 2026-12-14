@@ -285,14 +285,33 @@ pub(crate) struct GraphRow {
 
 pub(crate) type Outcome = Result<Arc<Served>, String>;
 
-/// Where a started build's outcome arrives, the root it is held under, and the note that names the root the bound
-/// dropped to make room for it.
+/// Where a started build's outcome arrives, the root it is held under, and the root the bound dropped to make room
+/// for it.
 #[derive(Debug)]
 pub(crate) struct Started {
     pub(crate) outcome: watch::Receiver<Option<Outcome>>,
     /// The spelling of the held root when the request named its directory by another, else the request's.
     pub(crate) root: PathBuf,
-    pub(crate) dropped: Option<String>,
+    pub(crate) dropped: Option<Dropped>,
+}
+
+/// A root the bound dropped to make room for a build: its path, why the bound chose it, and the bound.
+#[derive(Debug)]
+pub(crate) struct Dropped {
+    pub(crate) path: String,
+    pub(crate) why: &'static str,
+    pub(crate) bound: NonZeroUsize,
+}
+
+impl Dropped {
+    /// The line an `index_root` answer ends with: the root it dropped, why, and the call that builds it again.
+    pub(crate) fn note(&self) -> String {
+        let Self { path, why, bound } = self;
+        format!(
+            "this index_root dropped {path:?} to stay within KARTTA_MAX_ROOTS={bound} roots, {why} - call index_root \
+             with root {path:?} to build it again"
+        )
+    }
 }
 
 /// Where the server keeps the roots it indexes, at most `bound` of them: for each, a build under way, the engine it
@@ -559,6 +578,15 @@ impl Roots {
             .collect()
     }
 
+    /// The path of each root the server holds, as it was added, in the order the server was first asked to build them.
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        self.lock()
+            .roots
+            .iter()
+            .map(|root| root.path.clone())
+            .collect()
+    }
+
     /// What the server answers while it builds `request`, or `None` once its root holds anything else.
     pub(crate) fn building(&self, request: &Request) -> Option<Unready> {
         let table = self.lock();
@@ -635,9 +663,9 @@ impl Table {
     }
 
     /// Makes room for one more root under `bound`: drops a root that holds no build, one that failed before one that
-    /// is ready and else the least recently asked, and answers its state with the note that names it; or the error
-    /// that names the roots when every one of them builds.
-    fn room(&mut self, bound: NonZeroUsize) -> Result<Option<(State, String)>, String> {
+    /// is ready and else the least recently asked, and answers its state with the root it dropped; or the error that
+    /// names the roots when every one of them builds.
+    fn room(&mut self, bound: NonZeroUsize) -> Result<Option<(State, Dropped)>, String> {
         if self.roots.len() < bound.get() {
             return Ok(None);
         }
@@ -661,11 +689,7 @@ impl Table {
             "the root a call named least recently"
         };
         let path = dropped.path.display().to_string();
-        let note = format!(
-            "this index_root dropped {path:?} to stay within KARTTA_MAX_ROOTS={bound} roots, {why} - call index_root \
-             with root {path:?} to build it again"
-        );
-        Ok(Some((dropped.state, note)))
+        Ok(Some((dropped.state, Dropped { path, why, bound })))
     }
 
     /// Settles the root of build `id` on its outcome, unless a later build replaced it or the bound dropped its root,
@@ -1152,7 +1176,7 @@ mod tests {
         let started = roots.start(request(third.path()), options).unwrap();
 
         assert_eq!(
-            started.dropped.as_deref(),
+            started.dropped.as_ref().map(Dropped::note).as_deref(),
             Some(
                 format!(
                     "this index_root dropped {missing:?} to stay within KARTTA_MAX_ROOTS=2 roots, a root whose build \
