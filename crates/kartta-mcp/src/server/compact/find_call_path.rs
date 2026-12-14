@@ -10,6 +10,7 @@ use rmcp::{tool, tool_router};
 use serde_json::json;
 
 use super::{Arguments, from_root, loaded_upfront, schema};
+use crate::ToolSet;
 use crate::languages::CATALOG;
 use crate::paths::held_prefix;
 use crate::render::Unmatched;
@@ -145,7 +146,7 @@ impl End {
         let prefix = self
             .path
             .as_deref()
-            .map(|path| held_prefix(indexed.engine.index(), path))
+            .map(|path| held_prefix(indexed.engine.index(), path, ToolSet::Compact))
             .transpose()
             .map_err(|error| format!("{end} {}: {error}", self.name))?;
         Ok(Selector::new(&self.name, prefix)

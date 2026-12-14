@@ -12,6 +12,7 @@ use rmcp::{tool, tool_router};
 use serde_json::json;
 
 use super::{Arguments, from_root, loaded_upfront, schema};
+use crate::ToolSet;
 use crate::paths::{self, GLOB_CHARACTERS, Wanted};
 use crate::server::Server;
 
@@ -172,7 +173,7 @@ impl Asked {
                 match index.list(dir, &options) {
                     Ok(listing) => Found::Listed(listing),
                     Err(ListError::NotFound { .. }) => {
-                        Found::Wrong(paths::unheld(index, dir, Wanted::Dir))
+                        Found::Wrong(paths::unheld(index, dir, Wanted::Dir, ToolSet::Compact))
                     }
                     Err(error) => Found::Wrong(error.to_string()),
                 }

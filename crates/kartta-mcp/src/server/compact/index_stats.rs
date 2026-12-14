@@ -61,11 +61,12 @@ impl Server {
             Ok(served) => served,
             Err(unready) => return render::unready(&unready, launch),
         };
-        let root = served.root().to_owned();
-        let default = launch == Some(root.as_path());
-        answer_from(served, move |indexed| Ok(render::built(indexed, default)))
-            .await
-            .unwrap_or_else(|error| render::broken(&root, &error))
+        let default = launch == Some(served.root());
+        answer_from(Arc::clone(&served), move |indexed| {
+            Ok(render::built(indexed, default))
+        })
+        .await
+        .unwrap_or_else(|error| render::broken(&served, &error))
     }
 }
 
@@ -92,13 +93,38 @@ mod tests {
         let named = server.compact_index_stats(named).await;
         let listed = server.compact_index_stats(JsonObject::new()).await;
 
-        let broken = format!("{root}: broken: a refresh of {root} panicked partway");
-        assert!(
-            named.as_ref().is_ok_and(|line| line.starts_with(&broken)),
-            "{named:?}"
+        let broken = format!(
+            "{root}: broken: a refresh panicked partway, so the index may hold half of it - a call that names it \
+             builds it again"
         );
+        assert_eq!(named.as_ref(), Ok(&broken));
+        assert_eq!(listed.as_ref(), Ok(&broken));
+    }
+
+    #[tokio::test]
+    async fn a_call_on_an_index_a_refresh_broke_builds_it_again() {
+        let tree = tempfile::tempdir().unwrap();
+        std::fs::write(tree.path().join("a.go"), "package a\n\nfunc A() {}\n").unwrap();
+        let server = Server::with_config(Config {
+            watch: false,
+            ..Config::default()
+        });
+        assert_eq!(server.index_at_launch(tree.path().to_owned()).await, None);
+        let root = tree.path().display().to_string();
+        server.roots.current(&root).unwrap().poison();
+
+        let answer = server
+            .compact_answer(tree.path().to_owned(), |indexed| {
+                indexed.engine.index().len().to_string()
+            })
+            .await;
+        let listed = server.compact_index_stats(JsonObject::new()).await;
+
+        assert_eq!(answer, Ok("1".to_owned()));
         assert!(
-            listed.as_ref().is_ok_and(|line| line.starts_with(&broken)),
+            listed
+                .as_ref()
+                .is_ok_and(|line| line.starts_with(&format!("{root} (default): built, 1 file"))),
             "{listed:?}"
         );
     }

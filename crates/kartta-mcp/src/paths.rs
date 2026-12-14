@@ -4,6 +4,7 @@
 
 use kartta_fs::{EntryKind, Index, ListOptions, PathFault};
 
+use crate::ToolSet;
 use crate::llmxml::List;
 
 /// How many near paths the error for a path the index does not hold names.
@@ -26,21 +27,36 @@ pub(crate) fn relative(path: &str) -> &str {
     path.trim_start_matches("./")
 }
 
-/// The file argument `path` without its leading `./`, or the tool error for a path at which the index holds no file.
-pub(crate) fn held_file<'p>(index: &Index, path: &'p str) -> Result<&'p str, String> {
+/// The tool of `set` that prints the paths the index holds, and the one that lists a directory, which the errors for a
+/// path the index does not hold name.
+const fn listers(set: ToolSet) -> (&'static str, &'static str) {
+    match set {
+        ToolSet::Explicit => ("find_files", "list_dir"),
+        ToolSet::Compact => ("glob", "glob"),
+    }
+}
+
+/// The file argument `path` without its leading `./`, or the tool error for a path at which the index holds no file,
+/// which names the tools of `set`.
+pub(crate) fn held_file<'p>(index: &Index, path: &'p str, set: ToolSet) -> Result<&'p str, String> {
     let path = relative(path);
     match index.entry(path).map(|entry| entry.kind()) {
         Some(EntryKind::Dir) => Err(format!(
-            "{path:?} is a directory - pass one of its files, which list_dir lists"
+            "{path:?} is a directory - pass one of its files, which {} lists",
+            listers(set).1
         )),
         Some(_) => Ok(path),
-        None => Err(unheld(index, path, Wanted::File)),
+        None => Err(unheld(index, path, Wanted::File, set)),
     }
 }
 
 /// The path prefix `prefix` without its leading `./`, or the tool error for a prefix no path the index holds starts
-/// with.
-pub(crate) fn held_prefix<'p>(index: &Index, prefix: &'p str) -> Result<&'p str, String> {
+/// with, which names the tools of `set`.
+pub(crate) fn held_prefix<'p>(
+    index: &Index,
+    prefix: &'p str,
+    set: ToolSet,
+) -> Result<&'p str, String> {
     let prefix = relative(prefix);
     let named = prefix.strip_suffix('/').unwrap_or(prefix);
     let held = !named.is_empty()
@@ -51,7 +67,7 @@ pub(crate) fn held_prefix<'p>(index: &Index, prefix: &'p str) -> Result<&'p str,
         return Ok(prefix);
     }
     let (dir, start) = match prefix.rsplit_once('/') {
-        Some(("", _)) => return Err(unheld(index, prefix, Wanted::Prefix)),
+        Some(("", _)) => return Err(unheld(index, prefix, Wanted::Prefix, set)),
         Some(split) => split,
         None => ("", prefix),
     };
@@ -66,13 +82,14 @@ pub(crate) fn held_prefix<'p>(index: &Index, prefix: &'p str) -> Result<&'p str,
     if started {
         Ok(prefix)
     } else {
-        Err(unheld(index, prefix, Wanted::Prefix))
+        Err(unheld(index, prefix, Wanted::Prefix, set))
     }
 }
 
-/// The tool error for `path`, which the index does not hold as `wanted` asks: what is wrong with its spelling, or that
-/// nothing is indexed there, and the paths of that kind the index holds nearest to it.
-pub(crate) fn unheld(index: &Index, path: &str, wanted: Wanted) -> String {
+/// The tool error for `path`, which the index does not hold as `wanted` asks: what is wrong with its spelling, with the
+/// tool of `set` that prints a path as the index spells it, or that nothing is indexed there, and the paths of that
+/// kind the index holds nearest to it.
+pub(crate) fn unheld(index: &Index, path: &str, wanted: Wanted, set: ToolSet) -> String {
     let fault = PathFault::of(path).map_or_else(
         || {
             let missed = if wanted == Wanted::Prefix {
@@ -84,8 +101,8 @@ pub(crate) fn unheld(index: &Index, path: &str, wanted: Wanted) -> String {
         },
         |fault| {
             format!(
-                "{path:?} {fault} - pass the path from the repository root, with / between names, as find_files \
-                 prints it"
+                "{path:?} {fault} - pass the path from the repository root, with / between names, as {} prints it",
+                listers(set).0
             )
         },
     );
