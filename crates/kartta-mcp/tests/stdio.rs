@@ -141,6 +141,24 @@ fn the_server_lists_its_tools() {
     );
 }
 
+#[test]
+fn the_explicit_set_is_served_unset_empty_or_named_and_an_unknown_name_keeps_it() {
+    let tools = |client: &mut Client| client.request("tools/list", &json!({}))["tools"].clone();
+    let mut unset = Client::serving(None, &[]);
+    let served = (tools(&mut unset), unset.instructions.clone());
+
+    for named in ["explicit", "", "Explicit", "five"] {
+        let mut client = Client::serving(Some(named), &[]);
+
+        assert_eq!(
+            (tools(&mut client), client.instructions.clone()),
+            served,
+            "{named:?}"
+        );
+    }
+    assert_eq!(served.0.as_array().map(Vec::len), Some(19));
+}
+
 /// The most characters a tool description holds: what the tool answers, when to call it or a neighbor, and the limits
 /// that change that choice.
 const DESCRIPTION_CHARACTERS: usize = 1200;

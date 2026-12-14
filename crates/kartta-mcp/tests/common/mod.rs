@@ -37,6 +37,17 @@ impl Client {
         Self::launch(Self::command(arguments, "off")).rooted_at(arguments)
     }
 
+    /// Starts the server with `arguments` and `KARTTA_TOOLS` set to `tools`, or unset when it is `None`, and completes
+    /// the MCP handshake. Its calls name no root unless their arguments do.
+    pub(crate) fn serving(tools: Option<&str>, arguments: &[&Path]) -> Self {
+        let mut command = Self::command(arguments, "on");
+        match tools {
+            Some(tools) => command.env("KARTTA_TOOLS", tools),
+            None => command.env_remove("KARTTA_TOOLS"),
+        };
+        Self::launch(command)
+    }
+
     /// Starts the server in `dir` with `arguments`, and completes the MCP handshake.
     pub(crate) fn start_in(dir: &Path, arguments: &[&Path]) -> Self {
         let mut command = Self::command(arguments, "on");
@@ -99,6 +110,7 @@ impl Client {
         command
             .args(arguments)
             .env_remove("KARTTA_ROOT")
+            .env_remove("KARTTA_TOOLS")
             .env("KARTTA_GREP_INDEX", "")
             .env("KARTTA_CACHE_DIR", "")
             .env("KARTTA_WATCH", watch)

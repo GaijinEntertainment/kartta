@@ -68,6 +68,7 @@ it says how much it left out.
 | `KARTTA_WATCH` | `off`, `0`, `false` or `no`: take in edits only through `refresh`; the tree is followed by default |
 | `KARTTA_MAX_ROOTS` | how many roots the server holds an index of at once; 4 by default |
 | `KARTTA_UPDATE_CHECK` | `off`, `0`, `false` or `no`: ask for no newer release; on by default, and off when `CI` is set |
+| `KARTTA_TOOLS` | `explicit` or `compact`: the tool set served; `explicit` by default |
 
 A server whose environment sets neither `KARTTA_CACHE_DIR` nor `KARTTA_GREP_INDEX` keeps a cache and a trigram index,
 because every session pays for its build and an agent greps many times in one:

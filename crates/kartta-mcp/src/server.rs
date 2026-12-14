@@ -1,7 +1,7 @@
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{fmt, iter};
 
@@ -19,7 +19,7 @@ use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, tool, tool_handler, tool_router};
 
-use crate::config::Config;
+use crate::config::{Config, ToolSet};
 use crate::diff::{self, Changed};
 use crate::languages::{CATALOG, echo};
 use crate::llmxml::List;
@@ -38,6 +38,8 @@ use crate::render::{
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
 use crate::update::{self, Notice, Told};
+
+mod compact;
 
 /// How many matching lines `grep` answers when the call names no cap.
 const GREP_MATCHES: usize = 100;
@@ -145,6 +147,10 @@ pub struct Server {
     index_wait: Duration,
     /// The notice of a newer release, once the update check learns of one.
     update: Arc<Notice>,
+    /// The root the first [`Server::index_at_launch`] built: the repository a compact call answers for unless it names
+    /// another.
+    launch: Arc<OnceLock<PathBuf>>,
+    /// The tools of [`Config::tools`].
     tool_router: ToolRouter<Self>,
 }
 
@@ -176,12 +182,17 @@ impl Server {
             .update_check
             .clone()
             .and_then(|kept| update::start(source.to_owned(), kept, Arc::clone(&update)));
+        let tool_router = match config.tools {
+            ToolSet::Explicit => Self::tool_router(),
+            ToolSet::Compact => Self::compact_router(),
+        };
         let server = Self {
             roots: Arc::new(Roots::new(config.watch, config.max_roots)),
             config: Arc::new(config),
             index_wait: INDEX_WAIT,
             update,
-            tool_router: Self::tool_router(),
+            launch: Arc::default(),
+            tool_router,
         };
         (server, check)
     }
@@ -198,7 +209,8 @@ impl Server {
     /// returns without waiting for it. A relative `root` is read against the working directory, and the root every call
     /// names is the absolute path it comes to. Until the build finishes, `index_stats` answers that it is building and
     /// every other query of the root answers an error saying so; an `index_root` of the same root joins it, and answers
-    /// that it is still building once it has waited 30 s for it.
+    /// that it is still building once it has waited 30 s for it. The root of the first call is the repository the
+    /// compact tools answer for unless a call names another, and they wait for its build.
     ///
     /// The future it returns resolves once the build ends, to why it built no index, or `None` when it built one. The
     /// build runs whether or not the future is awaited.
@@ -213,6 +225,7 @@ impl Server {
             languages: CATALOG.to_build(None),
             index_ignored: false,
         };
+        self.launch.get_or_init(|| request.root.clone());
         let started = self.roots.start(request, self.config.build_options(false));
         async move {
             let mut outcome = match started {
@@ -1504,6 +1517,52 @@ impl Server {
     }
 }
 
+/// The instructions the explicit set's `initialize` answer carries.
+const INSTRUCTIONS: &str = "kartta answers structural questions about a code repository: \
+    where symbols are defined, who calls \
+    them and what they call, where they are used, what implements an interface, which files import a file, \
+    and what an edit would break. The server holds an index of each repository root it built, and every \
+    tool names the absolute root it asks about: a root the server holds no index of is a tool error that \
+    names the roots it holds. index_stats without a root shows each root held, built, building or failed. \
+    Call index_root with the repository's absolute root when index_stats shows no index of it. An \
+    index_root whose build runs past 30 s answers status=\"building\": call index_stats until it answers \
+    the index. Each language has its own code \
+    graph, and no tool follows a link from one language into another, such as a call through FFI, but \
+    find_importers lists the C++, DSHL, JS/TS and Jam files whose include, import or Sources names a \
+    file of another language. A path or \
+    a path_prefix the index does not hold is a tool error that names what is wrong with it and the nearest \
+    paths it holds. Every answer counts in one vocabulary: total= is every record an element counted, \
+    shown= how many it lists where it lists fewer, truncated=\"true\" marks a list or a body that is \
+    incomplete, and hops= a distance along calls or imports. \
+    loc= is file:start-end, a definition's span, or file:line for one line, and lines= is that span without \
+    the file, on a record inside a <file> or an answer of one file. role= marks a reach artifact as test, \
+    entry or generated, and an ordinary caller, callee or site as \"consumer\". confidence=\"likely\" (bound \
+    through the module layout, to a definition a macro writes, to the first of the overloads its argument \
+    count leaves, or by the name alone to its one callable in the tree or in the caller's directory) or \
+    \"guess\" (bound by the name alone otherwise) marks a weakly bound call or use, and an unmarked one is \
+    certain. A name no definition carries answers up to 5 close alternatives (did you mean): those named one \
+    edit from it, which one_edit= counts, or else the best search hits. \
+    at= is the line of a call or a use, in the file of the symbol that calls or uses. through= names the \
+    interface, trait or base-class method a call binds through, so another implementation may run, or the Go \
+    field of function type it calls, which holds the function. in_closure= calls only from closures. \
+    passed_over= counts the other symbols a name selects, the first 5 listed as <candidate/> records: pass \
+    one's file as path_prefix and its line as line, or find_call_path's from_ and to_ forms, to pick it. Each \
+    of these counts appears only when it is not zero: unexpanded= the records at the hops limit whose own \
+    callers, callees or importers were not followed, turned_away= what a node cap turned away, \
+    below_confidence= what min_confidence dropped, ambiguous= the calls or uses of the name that bound no \
+    definition because several may be meant, the first 20 listed as <ambiguous/> records in find_callers and \
+    find_references, those in files that see the symbol first, excluded= what a filter of the call (excludes, \
+    skip_dotfiles, sites_under) left out, and unresolved= the calls into code the graph does not hold. \
+    Intent map: locate a file by name -> find_files; list files matching a glob -> glob_files; see what one \
+    directory contains -> list_dir; find lines of text by regex / quote the exact code -> grep; where is X \
+    defined -> find_symbols; where in this known file is X -> file_outline; read the source of X, Y, Z -> \
+    read_definitions; who calls X / what breaks if I change it -> find_callers; what does X call -> \
+    find_callees; where is X used -> find_references; does X reach Y through calls -> find_call_path; what \
+    implements X -> find_implementations; what code does nothing call -> find_unused; which files import \
+    this file -> find_importers; how risky is this diff hunk or edit -> impact_of_edit; what does a whole \
+    diff of several hunks reach -> impact_of_change; what languages and how much code -> index_stats; files \
+    changed while index_stats shows watch off -> refresh.";
+
 #[tool_handler(router = self.tool_router)]
 #[expect(
     clippy::unused_async_trait_impl,
@@ -1511,51 +1570,12 @@ impl Server {
 )]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "kartta answers structural questions about a code repository: where symbols are defined, who calls \
-             them and what they call, where they are used, what implements an interface, which files import a file, \
-             and what an edit would break. The server holds an index of each repository root it built, and every \
-             tool names the absolute root it asks about: a root the server holds no index of is a tool error that \
-             names the roots it holds. index_stats without a root shows each root held, built, building or failed. \
-             Call index_root with the repository's absolute root when index_stats shows no index of it. An \
-             index_root whose build runs past 30 s answers status=\"building\": call index_stats until it answers \
-             the index. Each language has its own code \
-             graph, and no tool follows a link from one language into another, such as a call through FFI, but \
-             find_importers lists the C++, DSHL, JS/TS and Jam files whose include, import or Sources names a \
-             file of another language. A path or \
-             a path_prefix the index does not hold is a tool error that names what is wrong with it and the nearest \
-             paths it holds. Every answer counts in one vocabulary: total= is every record an element counted, \
-             shown= how many it lists where it lists fewer, truncated=\"true\" marks a list or a body that is \
-             incomplete, and hops= a distance along calls or imports. \
-             loc= is file:start-end, a definition's span, or file:line for one line, and lines= is that span without \
-             the file, on a record inside a <file> or an answer of one file. role= marks a reach artifact as test, \
-             entry or generated, and an ordinary caller, callee or site as \"consumer\". confidence=\"likely\" (bound \
-             through the module layout, to a definition a macro writes, to the first of the overloads its argument \
-             count leaves, or by the name alone to its one callable in the tree or in the caller's directory) or \
-             \"guess\" (bound by the name alone otherwise) marks a weakly bound call or use, and an unmarked one is \
-             certain. A name no definition carries answers up to 5 close alternatives (did you mean): those named one \
-             edit from it, which one_edit= counts, or else the best search hits. \
-             at= is the line of a call or a use, in the file of the symbol that calls or uses. through= names the \
-             interface, trait or base-class method a call binds through, so another implementation may run, or the Go \
-             field of function type it calls, which holds the function. in_closure= calls only from closures. \
-             passed_over= counts the other symbols a name selects, the first 5 listed as <candidate/> records: pass \
-             one's file as path_prefix and its line as line, or find_call_path's from_ and to_ forms, to pick it. Each \
-             of these counts appears only when it is not zero: unexpanded= the records at the hops limit whose own \
-             callers, callees or importers were not followed, turned_away= what a node cap turned away, \
-             below_confidence= what min_confidence dropped, ambiguous= the calls or uses of the name that bound no \
-             definition because several may be meant, the first 20 listed as <ambiguous/> records in find_callers and \
-             find_references, those in files that see the symbol first, excluded= what a filter of the call (excludes, \
-             skip_dotfiles, sites_under) left out, and unresolved= the calls into code the graph does not hold. \
-             Intent map: locate a file by name -> find_files; list files matching a glob -> glob_files; see what one \
-             directory contains -> list_dir; find lines of text by regex / quote the exact code -> grep; where is X \
-             defined -> find_symbols; where in this known file is X -> file_outline; read the source of X, Y, Z -> \
-             read_definitions; who calls X / what breaks if I change it -> find_callers; what does X call -> \
-             find_callees; where is X used -> find_references; does X reach Y through calls -> find_call_path; what \
-             implements X -> find_implementations; what code does nothing call -> find_unused; which files import \
-             this file -> find_importers; how risky is this diff hunk or edit -> impact_of_edit; what does a whole \
-             diff of several hunks reach -> impact_of_change; what languages and how much code -> index_stats; files \
-             changed while index_stats shows watch off -> refresh.",
-        );
+        let instructions = match self.config.tools {
+            ToolSet::Explicit => INSTRUCTIONS,
+            ToolSet::Compact => compact::INSTRUCTIONS,
+        };
+        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(instructions);
         info.server_info = Implementation::new("kartta-mcp", env!("CARGO_PKG_VERSION"));
         info
     }
