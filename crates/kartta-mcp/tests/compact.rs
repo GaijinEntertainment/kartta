@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use common::{Client, go_module, rooted};
+use common::{Client, go_module, read_from, rooted};
 
 /// The most bytes the compact `tools/list` result takes, as compact JSON, for the whole set once it is complete.
 const LIST_BYTES: usize = 5 * 1024;
@@ -34,6 +34,11 @@ fn tools(client: &mut Client) -> Vec<Value> {
         .as_array()
         .expect("a tool list")
         .clone()
+}
+
+/// The compact `glob` answer for `arguments` read from `root`, past the line that names it.
+fn glob(client: &mut Client, root: &Path, arguments: &Value) -> String {
+    read_from(&client.answer("glob", arguments), root).to_owned()
 }
 
 /// Polls the compact `index_stats` until no root it lists is building.
@@ -164,7 +169,7 @@ fn glob_answers_a_section_per_pattern_for_a_glob_a_name_and_a_directory() {
 
     assert!(!answer.is_error);
     assert_eq!(
-        answer.text,
+        read_from(&answer.text, tree.path()),
         "== **/*.go\ncmd/app/main.go\npkg/service.go\n\n\
          == service\npkg/service.go\n\n\
          == pkg/\npkg/service.go\n\n\
@@ -180,15 +185,24 @@ fn glob_reads_its_patterns_under_path_and_lists_path_when_it_names_no_pattern() 
     let tree = go_module();
     let mut client = compact(&[tree.path()]);
 
-    let under = client.answer(
-        "glob",
+    let under = glob(
+        &mut client,
+        tree.path(),
         &json!({"path": "cmd", "patterns": "[\"**/*.go\", \"app/\"]"}),
     );
-    let beside = client.answer("glob", &json!({"path": "cm", "pattern": "cmd/**/*.go"}));
-    let listed = client.answer("glob", &json!({"dir": "./cmd/app/"}));
-    let alone = client.answer("glob", &json!({"path": "cmd/app"}));
-    let top = client.answer("glob", &json!({"path": "."}));
-    let here = client.answer("glob", &json!({"path": "cmd", "pattern": "./"}));
+    let beside = glob(
+        &mut client,
+        tree.path(),
+        &json!({"path": "cm", "pattern": "cmd/**/*.go"}),
+    );
+    let listed = glob(&mut client, tree.path(), &json!({"dir": "./cmd/app/"}));
+    let alone = glob(&mut client, tree.path(), &json!({"path": "cmd/app"}));
+    let top = glob(&mut client, tree.path(), &json!({"path": "."}));
+    let here = glob(
+        &mut client,
+        tree.path(),
+        &json!({"path": "cmd", "pattern": "./"}),
+    );
     let missing = client.call("glob", &json!({"pattern": 7}));
     let schema = tools(&mut client)
         .into_iter()
@@ -222,7 +236,7 @@ fn glob_quotes_an_entry_that_opens_with_a_parenthesis_once() {
     let tree = common::tree(&[("(odd)/x.txt", "")]);
     let mut client = compact(&[tree.path()]);
 
-    let answer = client.answer("glob", &json!({"pattern": "./"}));
+    let answer = glob(&mut client, tree.path(), &json!({"pattern": "./"}));
 
     assert_eq!(answer, "== ./\n\"(odd)\"/ (1 entry)");
 }
@@ -306,7 +320,7 @@ fn glob_counts_what_its_cap_and_its_section_size_leave_out() {
     let tree = common::tree(&named);
     let mut client = compact(&[tree.path()]);
 
-    let answer = client.answer("glob", &json!({"pattern": "many/*.txt"}));
+    let answer = glob(&mut client, tree.path(), &json!({"pattern": "many/*.txt"}));
     let (listed, cut) = answer.rsplit_once('\n').expect("a counted cut");
     let shown = listed.lines().count() - 1;
 
@@ -347,7 +361,10 @@ fn a_path_in_another_repository_answers_for_it_under_its_name() {
         rooted(&named, second.path()),
         "[repository <root>]\n== util\nlib/util.go"
     );
-    assert_eq!(rooted(&own, first.path()), "== <root>/*.md\nREADME.md");
+    assert_eq!(
+        read_from(&own, first.path()),
+        format!("== {}/*.md\nREADME.md", first.path().display())
+    );
     assert!(!relative.is_error);
     assert_eq!(
         relative.text,

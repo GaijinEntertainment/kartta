@@ -6,6 +6,10 @@
               without cfg(test), so the client's helpers fail the test by a failed expectation"
 )]
 
+#[expect(
+    dead_code,
+    reason = "the helpers serve every test crate, and this one calls some of them"
+)]
 mod common;
 
 use std::path::Path;

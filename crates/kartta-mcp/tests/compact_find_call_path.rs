@@ -15,7 +15,7 @@ use std::fmt::Write;
 
 use serde_json::{Value, json};
 
-use common::{Client, rooted};
+use common::{Client, read_from, rooted};
 
 /// A Go module whose command reaches a method through a closure and an interface, a second command with a function
 /// of the same name, and a JavaScript call bound by the name alone.
@@ -42,11 +42,12 @@ fn services() -> tempfile::TempDir {
     ])
 }
 
-/// The compact `find_call_path` answer for `arguments` on a server launched on `root`, with the root spelled `<root>`.
+/// The compact `find_call_path` answer for `arguments` read from `root`, past the line that names it, with the root
+/// spelled `<root>`.
 fn path_of(client: &mut Client, root: &std::path::Path, arguments: &Value) -> String {
     let answer = client.call("find_call_path", arguments);
     assert!(!answer.is_error, "{}", answer.text);
-    rooted(&answer.text, root)
+    rooted(read_from(&answer.text, root), root)
 }
 
 #[test]
@@ -319,14 +320,9 @@ fn a_call_that_lacks_an_end_or_names_an_unknown_language_answers_a_line_not_an_e
     let tree = services();
     let mut client = Client::serving(Some("compact"), &[tree.path()]);
 
-    let missing = path_of(
-        &mut client,
-        tree.path(),
-        &json!({"from": "main", "to": "@pkg/"}),
-    );
-    let unknown = path_of(
-        &mut client,
-        tree.path(),
+    let missing = client.answer("find_call_path", &json!({"from": "main", "to": "@pkg/"}));
+    let unknown = client.answer(
+        "find_call_path",
         &json!({"from": "main", "to": "Greet", "language": ["Go", "nut"]}),
     );
     let filtered = path_of(
@@ -401,6 +397,6 @@ fn a_function_in_another_repository_answers_for_it_under_its_name() {
 
     assert_eq!(
         answer,
-        "[repository <root>]\nreached in 1 call:\nlib.go:3-5 lib.A\n  4: B()\nlib.go:7 lib.B"
+        "reached in 1 call:\nlib.go:3-5 lib.A\n  4: B()\nlib.go:7 lib.B"
     );
 }

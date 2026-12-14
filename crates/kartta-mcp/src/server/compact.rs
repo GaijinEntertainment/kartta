@@ -43,9 +43,9 @@ pub(super) const INSTRUCTIONS: &str = "This session has the kartta MCP server: a
     graph is built from syntax, with no compiler behind it: a close approximation, not exact. An answer says where \
     it approximates: it marks a use it bound loosely and counts the uses it could not bind. A list of usages can \
     still miss one; where completeness matters, confirm with one grep for the name after find_usages, not in place \
-    of it.\n\nCalls answer for the repository this session works in. An absolute path in an argument, or root, asks \
-    another repository or git worktree, which is indexed on first use. Where one name exists in several languages, \
-    language picks one.";
+    of it.\n\nEach answer names the repository it read, by default the one the server started in. In another \
+    checkout or git worktree, pass root or absolute paths; each is indexed on first use. Where a name exists in \
+    several languages, language picks one.";
 
 /// The names a call's `root` is read by: the schema's, and those an agent guesses for it.
 const ROOT_NAMES: [&str; 4] = ["root", "repo", "repository", "cwd"];
@@ -102,21 +102,19 @@ impl Server {
             .ok_or_else(|| NO_REPOSITORY.to_owned())
     }
 
-    /// Answers a call about `root` with what `answer` reads from its index, opened by `[repository <root>]` when
-    /// `root` is not the launch root. A root the server holds no index of, whose last build failed, or whose index a
-    /// refresh broke, is built first, and a build under way is waited for, up to [`Server::build_wait`]: a wait that
-    /// runs out, a failed build, and a build the bound on roots refuses answer the root's `index_stats` line instead,
-    /// as a root that names no readable directory answers why, and an index a refresh breaks while the call reads it
-    /// answers that the next call builds it again. A build that drops a held root to stay within the bound ends the
-    /// answer with a line that names it. Only a failure of the server itself is the error.
+    /// Answers a call about `root` with what `answer` reads from its index, opened by `[repository <root>]`. A root the
+    /// server holds no index of, whose last build failed, or whose index a refresh broke, is built first, and a build
+    /// under way is waited for, up to [`Server::build_wait`]: a wait that runs out, a failed build, and a build the
+    /// bound on roots refuses answer the root's `index_stats` line instead, as a root that names no readable directory
+    /// answers why, and an index a refresh breaks while the call reads it answers that the next call builds it again. A
+    /// build that drops a held root to stay within the bound ends the answer with a line that names it. Only a failure
+    /// of the server itself is the error.
     async fn compact_answer<F>(&self, root: PathBuf, answer: F) -> Result<String, String>
     where
         F: FnOnce(&Indexed) -> String + Send + 'static,
     {
-        let launch = self.launch.get();
-        let header = (launch != Some(&root)).then(|| format!("[repository {}]\n", root.display()));
+        let mut text = format!("[repository {}]\n", root.display());
         let (held, dropped) = self.held_or_built(root).await?;
-        let mut text = header.unwrap_or_default();
         text.push_str(&match held {
             Ok(served) => {
                 match answer_from(Arc::clone(&served), move |indexed| Ok(answer(indexed))).await {

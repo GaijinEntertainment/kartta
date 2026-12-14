@@ -318,3 +318,29 @@ pub(crate) fn rooted(text: &str, root: &Path) -> String {
     text.replace(&shown.replace('\\', "\\\\"), "<root>")
         .replace(&shown, "<root>")
 }
+
+/// A compact answer past the `[repository <root>]` line it opens with, failing when it opens with any other.
+pub(crate) fn read_from<'a>(answer: &'a str, root: &Path) -> &'a str {
+    let line = format!("[repository {}]\n", root.display());
+    assert!(
+        answer.starts_with(&line),
+        "{answer:?} does not open with {line:?}"
+    );
+    &answer[line.len()..]
+}
+
+/// A compact answer past the `[repository <root>]` line it opens with, failing unless that line names `root` once
+/// both are resolved, as for a server whose working directory, which the platform reports resolved, picked `root`.
+pub(crate) fn read_from_resolved<'a>(answer: &'a str, root: &Path) -> &'a str {
+    let (line, rest) = answer.split_once('\n').unwrap_or((answer, ""));
+    let named = line
+        .strip_prefix("[repository ")
+        .and_then(|line| line.strip_suffix(']'));
+    let resolved = |path: &Path| std::fs::canonicalize(path).ok();
+    assert!(
+        named.is_some_and(|named| resolved(Path::new(named)) == resolved(root)),
+        "{answer:?} does not open with the repository line of {}",
+        root.display()
+    );
+    rest
+}
