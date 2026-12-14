@@ -691,6 +691,8 @@ fn grep_answers_lines_with_context_and_counts_what_it_did_not_cover() {
     assert_eq!(
         client.answer("grep", &json!({"patterns": ["Greet"]})),
         "<grep patterns=\"Greet\" candidates=\"4\" files=\"2\" total=\"3\" excluded=\"1\" grep_index=\"off\">\n\
+         <symbol name=\"Greet\" qn=\"pkg.Service.Greet\" lang=\"go\" kind=\"method\" \
+         loc=\"pkg/service.go:12-14\" total=\"1\" calls=\"1\">find_references name=\"Greet\" lists them</symbol>\n\
          <file path=\"cmd/app/main.go\" total=\"1\">\n\
          11:\ts.Greet(\"x\")\n\
          </file>\n\

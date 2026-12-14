@@ -627,11 +627,11 @@ impl Server {
                        code behaves, or find every textual occurrence of a name or a string. For definitions use \
                        find_symbols, for call sites find_callers: grep finds text, not structure. An unscoped search \
                        skips vendored and generated trees (see excludes). It answers one <file path=..> block per \
-                       matched file with NUMBER:text lines, at most max_results matches in path order; \
-                       truncated=\"true\" means more match, and unsearched= counts the files left unread then. Binary \
-                       files and files over 4 MiB are skipped and counted, and unreadable files are listed in \
-                       <failures>. Each file is read as it is now, but the set of files is the tree as the index last \
-                       read it: a file added since is missing until a refresh."
+                       matched file with NUMBER:text lines, at most max_results matches in path order; unsearched= \
+                       counts the files left unread past the cap. A word naming a definition opens with its <symbol> \
+                       counts. Binary files and files over 4 MiB are skipped and counted, and unreadable files are \
+                       listed in <failures>. Each file is read as it is now, but the set of files is the tree as the \
+                       index last read it: a file added since is missing until a refresh."
     )]
     async fn grep(
         &self,
@@ -678,7 +678,8 @@ impl Server {
                 };
                 let shape = render::GrepShape {
                     context_lines,
-                    enclosing: p.enclosing.unwrap_or(false).then_some(&indexed.engine),
+                    engine: &indexed.engine,
+                    enclosing: p.enclosing.unwrap_or(false),
                 };
                 Ok(render::grep(&p.patterns, &matches, &includes, shape))
             })
