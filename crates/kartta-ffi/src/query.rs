@@ -142,10 +142,10 @@ fn definitions(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let params: DefinitionsParams = wire::params(params)?;
     wire::ok(&ask_named(
         built.graphs(params.lang.as_deref())?,
-        Selector::new(&params.name, None),
+        params.selector(),
         |_| true,
         |(name, graph), named| {
-            let found = graph.definitions(named.name, params.from.as_deref(), params.limit);
+            let found = graph.definitions(named, params.from.as_deref(), params.limit);
             (found.total > 0).then(|| (name, DefinitionsView::new(&found, None)))
         },
     ))
@@ -158,10 +158,10 @@ fn sources(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
         .max_line_bytes(params.max_line_bytes);
     wire::ok(&ask_named(
         built.graphs(params.lang.as_deref())?,
-        Selector::new(&params.name, None),
+        params.selector(),
         |_| true,
         |(name, graph), named| {
-            let found = graph.definitions(named.name, params.from.as_deref(), params.limit);
+            let found = graph.definitions(named, params.from.as_deref(), params.limit);
             if found.total == 0 {
                 return None;
             }

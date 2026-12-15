@@ -851,6 +851,10 @@ export type Site = {
 /** The params of `definitions`. */
 export type DefinitionsParams = {
 	name: string;
+	/** Keeps only the definitions in files whose root-relative path starts with it, as {@link WalkParams}' does. */
+	path_prefix?: string;
+	/** Keeps only the definitions that start on this line, as {@link WalkParams}' does; 0 selects none. */
+	line?: number;
 	lang?: string;
 	/** The file the lookup asks from: definitions in its directory rank first. */
 	from?: string;

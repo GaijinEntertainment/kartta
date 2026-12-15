@@ -45,7 +45,10 @@ import cancel from '../../../crates/kartta-ffi/tests/golden/cancel.json' with {t
 import deadCodePathPrefix from '../../../crates/kartta-ffi/tests/golden/dead_code-path_prefix.json' with {type: 'json'};
 import deadCode from '../../../crates/kartta-ffi/tests/golden/dead_code.json' with {type: 'json'};
 import definitionsLimit from '../../../crates/kartta-ffi/tests/golden/definitions-limit.json' with {type: 'json'};
+import definitionsOffLine from '../../../crates/kartta-ffi/tests/golden/definitions-off_line.json' with {type: 'json'};
 import definitionsOneEdit from '../../../crates/kartta-ffi/tests/golden/definitions-one_edit.json' with {type: 'json'};
+import definitionsOutsidePrefix from '../../../crates/kartta-ffi/tests/golden/definitions-outside_prefix.json' with {type: 'json'};
+import definitionsPathPrefix from '../../../crates/kartta-ffi/tests/golden/definitions-path_prefix.json' with {type: 'json'};
 import definitions from '../../../crates/kartta-ffi/tests/golden/definitions.json' with {type: 'json'};
 import dependentsBounds from '../../../crates/kartta-ffi/tests/golden/dependents-bounds.json' with {type: 'json'};
 import dependentsDeclined from '../../../crates/kartta-ffi/tests/golden/dependents-declined.json' with {type: 'json'};
@@ -92,6 +95,8 @@ import resolution from '../../../crates/kartta-ffi/tests/golden/resolution.json'
 import searchFuzzy from '../../../crates/kartta-ffi/tests/golden/search-fuzzy.json' with {type: 'json'};
 import search from '../../../crates/kartta-ffi/tests/golden/search.json' with {type: 'json'};
 import sourcesCutLines from '../../../crates/kartta-ffi/tests/golden/sources-cut_lines.json' with {type: 'json'};
+import sourcesOutsidePrefix from '../../../crates/kartta-ffi/tests/golden/sources-outside_prefix.json' with {type: 'json'};
+import sourcesPathPrefix from '../../../crates/kartta-ffi/tests/golden/sources-path_prefix.json' with {type: 'json'};
 import sources from '../../../crates/kartta-ffi/tests/golden/sources.json' with {type: 'json'};
 import stats from '../../../crates/kartta-ffi/tests/golden/stats.json' with {type: 'json'};
 import version from '../../../crates/kartta-ffi/tests/golden/version.json' with {type: 'json'};
@@ -157,7 +162,10 @@ const laterGoldens = {
 	'cancel-grep_refresh': cancelGrepRefresh,
 	'dead_code-path_prefix': deadCodePathPrefix,
 	'definitions-limit': definitionsLimit,
+	'definitions-off_line': definitionsOffLine,
 	'definitions-one_edit': definitionsOneEdit,
+	'definitions-outside_prefix': definitionsOutsidePrefix,
+	'definitions-path_prefix': definitionsPathPrefix,
 	'dependents-bounds': dependentsBounds,
 	'dependents-declined': dependentsDeclined,
 	'dependents-directory': dependentsDirectory,
@@ -187,6 +195,8 @@ const laterGoldens = {
 	'resolution-past_bound': resolutionPastBound,
 	'search-fuzzy': searchFuzzy,
 	'sources-cut_lines': sourcesCutLines,
+	'sources-outside_prefix': sourcesOutsidePrefix,
+	'sources-path_prefix': sourcesPathPrefix,
 };
 
 /** The goldens of the requests a method refuses, by file name, as `laterGoldens` holds the rest. */

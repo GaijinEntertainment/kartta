@@ -188,7 +188,11 @@ impl ImplementationsParams {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DefinitionsParams {
-    pub(crate) name: String,
+    name: String,
+    #[serde(default)]
+    path_prefix: Option<String>,
+    #[serde(default)]
+    line: Option<u32>,
     #[serde(default)]
     pub(crate) lang: Option<String>,
     #[serde(default)]
@@ -199,7 +203,11 @@ pub(crate) struct DefinitionsParams {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SourcesParams {
-    pub(crate) name: String,
+    name: String,
+    #[serde(default)]
+    path_prefix: Option<String>,
+    #[serde(default)]
+    line: Option<u32>,
     #[serde(default)]
     pub(crate) lang: Option<String>,
     #[serde(default)]
@@ -209,6 +217,18 @@ pub(crate) struct SourcesParams {
     pub(crate) max_lines: usize,
     #[serde(default)]
     pub(crate) max_line_bytes: usize,
+}
+
+impl DefinitionsParams {
+    pub(crate) fn selector(&self) -> Selector<'_> {
+        selector(&self.name, self.path_prefix.as_deref(), self.line, None)
+    }
+}
+
+impl SourcesParams {
+    pub(crate) fn selector(&self) -> Selector<'_> {
+        selector(&self.name, self.path_prefix.as_deref(), self.line, None)
+    }
 }
 
 #[derive(Debug, Deserialize)]

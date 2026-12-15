@@ -1,0 +1,32 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [],
+      "unmatched": {
+        "kind": "outside_prefix",
+        "listed": [
+          {
+            "definition": {
+              "end_line": 8,
+              "exported": false,
+              "file": "go/run.go",
+              "kind": "func",
+              "line": 8,
+              "name": "helper",
+              "qualified_name": "main.helper",
+              "signature": "func helper()"
+            },
+            "graph": "go"
+          }
+        ],
+        "total": 1
+      }
+    }
+  },
+  "method": "definitions",
+  "params": {
+    "limit": 10,
+    "name": "helper",
+    "path_prefix": "rust/"
+  }
+}

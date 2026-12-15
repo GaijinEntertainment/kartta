@@ -341,6 +341,11 @@ type Site struct {
 // DefinitionsParams are the params of the definitions method.
 type DefinitionsParams struct {
 	Name string `json:"name"`
+	// PathPrefix keeps only the definitions in files whose root-relative path starts with it, as WalkParams' does.
+	PathPrefix string `json:"path_prefix,omitempty"`
+	// Line keeps only the definitions that start on it, as WalkParams' does: nil looks at every line, and 0 selects
+	// none.
+	Line *int   `json:"line,omitempty"`
 	Lang string `json:"lang,omitempty"`
 	// From is the file the lookup asks from: definitions in its directory rank first.
 	From string `json:"from,omitempty"`
@@ -351,6 +356,11 @@ type DefinitionsParams struct {
 // SourcesParams are the params of the sources method: those of definitions, and the caps on each definition's text.
 type SourcesParams struct {
 	Name string `json:"name"`
+	// PathPrefix keeps only the definitions in files whose root-relative path starts with it, as WalkParams' does.
+	PathPrefix string `json:"path_prefix,omitempty"`
+	// Line keeps only the definitions that start on it, as WalkParams' does: nil looks at every line, and 0 selects
+	// none.
+	Line *int   `json:"line,omitempty"`
 	Lang string `json:"lang,omitempty"`
 	From string `json:"from,omitempty"`
 	// Limit caps the definitions answered, and 0 answers the total alone. It is required: nil answers InvalidParams.
