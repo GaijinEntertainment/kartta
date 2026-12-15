@@ -45,6 +45,8 @@ pub(crate) struct WalkParams {
     unbound: usize,
     #[serde(default)]
     candidate_limit: Option<usize>,
+    #[serde(default)]
+    pub(crate) suggest: bool,
 }
 
 impl WalkParams {
@@ -86,6 +88,8 @@ pub(crate) struct CallPathParams {
     unbound: usize,
     #[serde(default)]
     candidate_limit: Option<usize>,
+    #[serde(default)]
+    pub(crate) suggest: bool,
 }
 
 impl CallPathParams {
@@ -129,6 +133,8 @@ pub(crate) struct ReferencesParams {
     limit: usize,
     #[serde(default)]
     candidate_limit: Option<usize>,
+    #[serde(default)]
+    pub(crate) suggest: bool,
 }
 
 impl ReferencesParams {
@@ -176,6 +182,8 @@ pub(crate) struct ImplementationsParams {
     pub(crate) limit: usize,
     #[serde(default)]
     candidate_limit: Option<usize>,
+    #[serde(default)]
+    pub(crate) suggest: bool,
 }
 
 impl ImplementationsParams {
@@ -202,6 +210,8 @@ pub(crate) struct DefinitionsParams {
     #[serde(default)]
     pub(crate) from: Option<String>,
     pub(crate) limit: usize,
+    #[serde(default)]
+    pub(crate) suggest: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -221,6 +231,8 @@ pub(crate) struct SourcesParams {
     pub(crate) max_lines: usize,
     #[serde(default)]
     pub(crate) max_line_bytes: usize,
+    #[serde(default)]
+    pub(crate) suggest: bool,
 }
 
 impl DefinitionsParams {

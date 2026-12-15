@@ -504,6 +504,15 @@ export type Matches<T> = {
 	from_unmatched?: Unmatched;
 	/** The same for a `call_path`'s `to`, carried only when that end selects no symbol. */
 	to_unmatched?: Unmatched;
+	/**
+	 * Where `suggest` asks for them and `matches` is empty with no `unmatched`, the close alternatives a word search of
+	 * every graph asked finds for the name, or its reading, best first, none named the name itself, at most 5.
+	 */
+	suggested?: GraphDefinition[];
+	/** The same for a `call_path`'s `from`. */
+	from_suggested?: GraphDefinition[];
+	/** The same for a `call_path`'s `to`. */
+	to_suggested?: GraphDefinition[];
 };
 
 /** What a name that selected no symbol names instead, among the definitions of the kinds the method selects. */
@@ -619,6 +628,12 @@ export type WalkParams = {
 	unbound?: number;
 	/** Caps the `candidates` answered; absent answers them all, and 0 answers `passed_over` alone. */
 	candidate_limit?: number;
+	/**
+	 * Asks a miss for close alternatives, which `suggested` lists, where the name selects no symbol and names no
+	 * definition `unmatched` would count, at the cost of a word search of each graph asked; left out, a miss searches
+	 * nothing.
+	 */
+	suggest?: boolean;
 };
 
 /** What a walk over calls reached in one graph, and what it left out. */
@@ -746,6 +761,12 @@ export type CallPathParams = {
 	unbound?: number;
 	/** Caps the `candidates` answered for each end; absent answers them all, and 0 answers `passed_over` alone. */
 	candidate_limit?: number;
+	/**
+	 * Asks each end that selects no symbol, and names no definition `from_unmatched` or `to_unmatched` would count, for
+	 * close alternatives, which `from_suggested` and `to_suggested` list, at the cost of a word search of each graph
+	 * asked; left out, a miss searches nothing.
+	 */
+	suggest?: boolean;
 };
 
 /** What a search for a chain of calls between two symbols found in one graph, and what it left out. */
@@ -836,6 +857,12 @@ export type ReferencesParams = {
 	limit: number;
 	/** Caps the `candidates` answered; absent answers them all, and 0 answers `passed_over` alone. */
 	candidate_limit?: number;
+	/**
+	 * Asks a miss for close alternatives, which `suggested` lists, where the name selects no symbol and names no
+	 * definition `unmatched` would count, at the cost of a word search of each graph asked; left out, a miss searches
+	 * nothing.
+	 */
+	suggest?: boolean;
 };
 
 /** How a site touches a symbol; a call reads it. */
@@ -939,6 +966,12 @@ export type DefinitionsParams = {
 	from?: string;
 	/** Caps the definitions answered; 0 answers the total alone. */
 	limit: number;
+	/**
+	 * Asks a miss for close alternatives, which `suggested` lists, where the name selects no symbol and names no
+	 * definition `unmatched` would count, at the cost of a word search of each graph asked; left out, a miss searches
+	 * nothing.
+	 */
+	suggest?: boolean;
 };
 
 /** The params of `sources`: those of `definitions`, and the caps on each definition's text. */
@@ -1033,6 +1066,12 @@ export type ImplementationsParams = {
 	limit: number;
 	/** Caps the `candidates` answered; absent answers them all, and 0 answers `passed_over` alone. */
 	candidate_limit?: number;
+	/**
+	 * Asks a miss for close alternatives, which `suggested` lists, where the name selects no symbol and names no
+	 * definition `unmatched` would count, at the cost of a word search of each graph asked; left out, a miss searches
+	 * nothing.
+	 */
+	suggest?: boolean;
 };
 
 /** The types that implement or extend a type in one graph. */

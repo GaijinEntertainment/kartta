@@ -146,7 +146,8 @@ its family, and a family names one graph.
 - `CANCELLED_AHEAD_LIMIT`: 1,024. The cancels a handle remembers that named a call and stopped nothing, per kind of call
   and per name, for a call that has not entered yet; a further one forgets the oldest.
 - `ERRORS_LISTED`: 20. The failures a [`Listed`](#listed) lists.
-- `UNMATCHED_LISTED`: 5. The definitions an [`Unmatched`](#unmatched) lists.
+- `UNMATCHED_LISTED`: 5. The definitions an [`Unmatched`](#unmatched) lists, and the close alternatives `suggested`
+  lists.
 
 ## The envelope
 
@@ -313,6 +314,9 @@ Left empty, a refresh walks the whole tree again.
   Absent or 0 lists none.
 - `candidate_limit` (integer, optional): Caps the `candidates` answered of the other symbols the name selects. Absent
   answers them all, and 0 answers `passed_over` alone.
+- `suggest` (boolean, optional): Asks a miss for close alternatives: where the name, or its reading, selects no symbol
+  and names no definition `unmatched` would count, `suggested` lists them, at the cost of a word search of each graph
+  asked. Left out, a miss searches nothing.
 
 ### CallPathParams
 
@@ -329,6 +333,9 @@ Left empty, a refresh walks the whole tree again.
 - `unbound` (integer, optional): How many of the calls a miss's `reach` counts as `unresolved` it lists. Absent or 0
   lists none, and answers no `reach`.
 - `candidate_limit` (integer, optional): As in [`WalkParams`](#walkparams), for each end.
+- `suggest` (boolean, optional): Asks each end that selects no symbol, and names no definition `from_unmatched` or
+  `to_unmatched` would count, for close alternatives, which `from_suggested` and `to_suggested` list, at the cost of a
+  word search of each graph asked. Left out, a miss searches nothing.
 
 ### ReferencesParams
 
@@ -341,6 +348,9 @@ Left empty, a refresh walks the whole tree again.
   keeps the updates and the uses as a type, and `write` the updates.
 - `limit` (integer, required): Caps the sites answered, and 0 answers the counts alone.
 - `candidate_limit` (integer, optional): As in [`WalkParams`](#walkparams).
+- `suggest` (boolean, optional): Asks a miss for close alternatives: where the name, or its reading, selects no symbol
+  and names no definition `unmatched` would count, `suggested` lists them, at the cost of a word search of each graph
+  asked. Left out, a miss searches nothing.
 
 ### AccessParam
 
@@ -360,6 +370,9 @@ How a site touches a symbol. A call reads it.
 - `depth` (integer, required): How many levels below the root the search goes. 0 finds none.
 - `limit` (integer, required): Caps the implementors answered, and 0 answers the total alone.
 - `candidate_limit` (integer, optional): As in [`WalkParams`](#walkparams).
+- `suggest` (boolean, optional): Asks a miss for close alternatives: where the name, or its reading, selects no symbol
+  and names no definition `unmatched` would count, `suggested` lists them, at the cost of a word search of each graph
+  asked. Left out, a miss searches nothing.
 
 ### DefinitionsParams
 
@@ -369,6 +382,9 @@ How a site touches a symbol. A call reads it.
 - `lang` (string, optional): Names the graph to ask. Absent asks every graph.
 - `from` (string, optional): The file the lookup asks from: definitions in its directory rank first.
 - `limit` (integer, required): Caps the definitions answered, and 0 answers the total alone.
+- `suggest` (boolean, optional): Asks a miss for close alternatives: where the name, or its reading, selects no symbol
+  and names no definition `unmatched` would count, `suggested` lists them, at the cost of a word search of each graph
+  asked. Left out, a miss searches nothing.
 
 ### SourcesParams
 
@@ -380,6 +396,9 @@ How a site touches a symbol. A call reads it.
 - `limit` (integer, required): Caps the definitions answered, and 0 answers the total alone.
 - `max_lines` (integer, optional): Caps the lines of each definition, its doc comment included. 0 answers every line.
 - `max_line_bytes` (integer, optional): Caps the bytes of each line. 0 answers lines whole.
+- `suggest` (boolean, optional): Asks a miss for close alternatives: where the name, or its reading, selects no symbol
+  and names no definition `unmatched` would count, `suggested` lists them, at the cost of a word search of each graph
+  asked. Left out, a miss searches nothing.
 
 ### SearchParams
 
@@ -739,6 +758,11 @@ The answer of a query over the graphs.
 - `unmatched` ([`Unmatched`](#unmatched), optional): Why `matches` is empty when the name, or its reading, names
   definitions of the kinds the method selects and picks none of them, names definitions none of which is of such a kind,
   or names no definition while names that are one edit from it do.
+- `suggested` (array of [`GraphDefinition`](#graphdefinition), optional): Where `suggest` asks for them and `matches` is
+  empty with no `unmatched`, the close alternatives a word search of every graph asked finds for the name, or its
+  reading, best first, none named the name itself, at most `UNMATCHED_LISTED`.
+- `from_suggested` (array of [`GraphDefinition`](#graphdefinition), optional): The same for a `call_path`'s `from`.
+- `to_suggested` (array of [`GraphDefinition`](#graphdefinition), optional): The same for a `call_path`'s `to`.
 - `from_unmatched` ([`Unmatched`](#unmatched), optional): The same for `from` of a `call_path`.
 - `to_unmatched` ([`Unmatched`](#unmatched), optional): The same for `to` of a `call_path`.
 
