@@ -8,7 +8,7 @@ use std::{fmt, iter};
 use kartta::{
     CancelToken, ChangeQuery, Graph, Hit, Limits, OutsideImplementations, Region, Search,
     SegmentQuery, Selector, SiteQuery, SourceOptions, SymbolKind, UnmatchedKind, ask_reading,
-    is_parent, is_referent, selects_as_callers,
+    is_parent, is_referent, selects_as_callers, suggestions,
 };
 use kartta_fs::{
     Case, EntryKind, Filter, FuzzyOptions, GlobOptions, GrepOptions, Index, ListError, ListOptions,
@@ -33,8 +33,8 @@ use crate::params::{
 use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relative};
 use crate::render::{
     self, AMBIGUOUS_LISTED, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk,
-    NameDefinitions, PathAsk, Read, SUGGESTIONS, Selection, SiteFilter, Suggestion, Unbuilt,
-    Unmatched, UnusedAsk,
+    NameDefinitions, PathAsk, Read, SUGGESTIONS, Selection, SiteFilter, Unbuilt, Unmatched,
+    UnusedAsk,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
 use crate::update::{self, Notice, Told};
@@ -394,28 +394,6 @@ fn named(parameter: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Up to [`SUGGESTIONS`] close alternatives to `name` from the graphs a query searched, best first, none of them
-/// named `name` itself.
-fn suggestions<'g>(searched: &[(&'g str, &'g Graph)], name: &str) -> Vec<Suggestion<'g>> {
-    let mut found: Vec<Suggestion<'g>> = searched
-        .iter()
-        .flat_map(|&(family, graph)| {
-            graph
-                .search(name, SUGGESTIONS)
-                .hits
-                .into_iter()
-                .map(move |hit| Suggestion { family, hit })
-        })
-        .filter(|suggestion| {
-            suggestion.hit.definition.name != name
-                && suggestion.hit.definition.qualified_name != name
-        })
-        .collect();
-    found.sort_by(|left, right| right.hit.score.total_cmp(&left.hit.score));
-    found.truncate(SUGGESTIONS);
-    found
-}
-
 /// What a selector that picked no symbol in the graphs a query searched matches instead, among the definitions of
 /// the kinds `selects` takes: what [`kartta::unmatched`] finds, or else the close alternatives a search finds.
 fn unmatched<'g>(
@@ -424,7 +402,13 @@ fn unmatched<'g>(
     selects: fn(SymbolKind) -> bool,
 ) -> Unmatched<'g> {
     kartta::unmatched(searched.iter().copied(), selector, selects, SUGGESTIONS).map_or_else(
-        || Unmatched::Suggested(suggestions(searched, selector.name)),
+        || {
+            Unmatched::Suggested(suggestions(
+                searched.iter().copied(),
+                selector.name,
+                SUGGESTIONS,
+            ))
+        },
         Unmatched::Named,
     )
 }
@@ -1102,7 +1086,13 @@ impl Server {
                 return Ok(render::implementations_outside(&ask, &outside));
             }
             let unmatched = instead.map_or_else(
-                || Unmatched::Suggested(suggestions(&searched, named.name)),
+                || {
+                    Unmatched::Suggested(suggestions(
+                        searched.iter().copied(),
+                        named.name,
+                        SUGGESTIONS,
+                    ))
+                },
                 Unmatched::Named,
             );
             Ok(render::implementations(&ask, &found, &unmatched))

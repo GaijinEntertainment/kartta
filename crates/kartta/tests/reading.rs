@@ -4,7 +4,7 @@ use kartta_lang::{LocalCall, SymbolId};
 
 use kartta::{
     Conventions, Extraction, Graph, Limits, Selector, SiteQuery, Symbol, SymbolKind, UnmatchedKind,
-    ask_reading, is_parent, references_of_word, selects_as_callers, unmatched,
+    ask_reading, is_parent, references_of_word, selects_as_callers, suggestions, unmatched,
 };
 
 fn graph(files: &[(&str, Vec<Symbol>)]) -> Graph {
@@ -611,4 +611,43 @@ fn a_pattern_of_any_character_but_a_letter_a_digit_or_an_underscore_selects_noth
     ] {
         assert_eq!(selected(pattern), 0, "{pattern:?}");
     }
+}
+
+#[test]
+fn suggestions_rank_every_graph_s_hits_together_and_leave_out_the_name_itself() {
+    let go = graph(&[(
+        "a/parse.go",
+        vec![
+            qualified("parse", "a.parse", SymbolKind::Function),
+            qualified("parse_config", "a.parse_config", SymbolKind::Function),
+        ],
+    )]);
+    let python = graph(&[(
+        "tools/parse.py",
+        vec![qualified(
+            "parse_args",
+            "tools.parse_args",
+            SymbolKind::Function,
+        )],
+    )]);
+    let searched = [("go", &go), ("python", &python)];
+
+    let found = suggestions(searched.into_iter(), "parse", 5);
+    let one = suggestions(searched.into_iter(), "parse", 1);
+
+    let listed: Vec<_> = (found.iter())
+        .map(|(family, definition)| (*family, definition.qualified_name))
+        .collect();
+    let scored = |graph: &Graph, name: &str| {
+        (graph.search("parse", 5).hits.into_iter())
+            .find(|hit| hit.definition.qualified_name == name)
+            .map(|hit| hit.score)
+    };
+    let best_first = if scored(&go, "a.parse_config") >= scored(&python, "tools.parse_args") {
+        [("go", "a.parse_config"), ("python", "tools.parse_args")]
+    } else {
+        [("python", "tools.parse_args"), ("go", "a.parse_config")]
+    };
+    assert_eq!(listed, best_first);
+    assert_eq!(one.len(), 1, "{one:?}");
 }

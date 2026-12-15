@@ -16,7 +16,6 @@ use super::{
 };
 use crate::render::{Graphless, SUGGESTIONS, kind, span};
 use crate::server::compact::{counted, left_out_line};
-use crate::server::suggestions;
 
 /// How many bytes an answer holds before its sections are cut: a client moves a tool result past 50,000 characters out
 /// of the agent's context, and agent runs read a usages answer of about 5,000.
@@ -105,9 +104,10 @@ pub(super) fn missed(searched: &[(&str, &Graph)], named: Selector<'_>) -> String
     let Some(instead) =
         kartta::unmatched(searched.iter().copied(), named, is_referent, SUGGESTIONS)
     else {
-        let near: Vec<String> = (suggestions(searched, named.name).iter())
-            .map(|found| place(found.family, &found.hit.definition))
-            .collect();
+        let near: Vec<String> =
+            (kartta::suggestions(searched.iter().copied(), named.name, SUGGESTIONS).iter())
+                .map(|(family, definition)| place(family, definition))
+                .collect();
         if near.is_empty() {
             return format!("{asked}, and no name near it - grep finds text that is no symbol");
         }

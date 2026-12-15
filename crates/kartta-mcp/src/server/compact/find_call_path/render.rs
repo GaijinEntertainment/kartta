@@ -307,9 +307,7 @@ pub(super) fn unmatched_ends(ends: &[(&str, Selector<'_>, Unmatched<'_>)]) -> St
             }
             Unmatched::Suggested(suggested) => {
                 answer.push_str("no definition of that name - the nearest a search finds:");
-                let found = suggested
-                    .iter()
-                    .map(|suggestion| &suggestion.hit.definition);
+                let found = suggested.iter().map(|(_, definition)| definition);
                 listing(&mut answer, found, suggested.len());
             }
         }

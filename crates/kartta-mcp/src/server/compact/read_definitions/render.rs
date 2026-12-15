@@ -371,7 +371,7 @@ fn push_missed(parts: &mut Vec<Part>, missed: &Missed<'_>, languages: Option<&[S
             format!("{none}; the nearest names:"),
             suggestions
                 .iter()
-                .map(|suggestion| (suggestion.family, &suggestion.hit.definition))
+                .map(|(family, definition)| (*family, definition))
                 .collect(),
             suggestions.len(),
         ),
