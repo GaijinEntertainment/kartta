@@ -7,24 +7,35 @@ whose extension is `nut`, in any case.
 
 ## What a file extracts to
 
-Every named function, class, enum, enum member and constant is a symbol, and so is a function, a lambda or a class bound
-to a name: a function value takes the name its callers use, from a table slot, a `let` or `local`, or the target of an
-`=` or `<-`. A member of a named or bound class is a method of the class, and `gui.Widget.build <- function() {}` is a
-method of `gui.Widget`. A data slot with a plain name, of a class or of a table a file-scope `let` or `local` binds, is
-a field, and a function such a table declares, `let t = { function f() {} }`, is a method of it; a function a slot of
-that table binds, `{ f = @() 1 }`, stays a free function, as an importer calls it by its bare name. With no binding and
-no name of its own, a function value is no symbol: its calls and uses belong to the function around it, or to the file
-at its top level.
+Every named function, class, enum, enum member and constant is a symbol. So is a function, a lambda or a class bound to
+a name. A function value takes the name its callers use, from a table slot, a `let` or `local`, or the target of an `=`
+or `<-`.
 
-A call records its callee and, for a member call, the whole receiver expression as written, except that `this.slot`
-gives way to the name the slot's value is built from where every write its owner's body makes settles on one name the
-file binds, so `this.slot.f()` binds as `Part.f()` after `slot = Part()`. A bare call of a parameter or a local of an
-enclosing function, `cb()` in `function run(cb)`, calls whatever value the name holds and is no call, unless the file
-defines a free function or a class of the name, which is most often the value it passes; a local that destructures a
-table, `let { build } = cfg`, takes the slot of its name and keeps its call. The conventions name the methods of
-Quirrel's built-in types and of the native values the game engine binds for its scripts, its watched state, `DataBlock`,
-the ECS entity manager and templates and the GUI object a game binds, so a member call of one, `list.len()`,
-`state.get()` or `blk.getBlockByName()`, binds a member of the name and no free function of the repository.
+A member of a named or bound class is a method of the class, and `gui.Widget.build <- function() {}` is a method of
+`gui.Widget`.
+
+A data slot with a plain name, of a class or of a table a file-scope `let` or `local` binds, is a field. A function such
+a table declares, `let t = { function f() {} }`, is a method of it. A function a slot of that table binds,
+`{ f = @() 1 }`, stays a free function, as an importer calls it by its bare name.
+
+With no binding and no name of its own, a function value is no symbol. Its calls and uses belong to the function around
+it, or to the file at its top level.
+
+## Calls and uses
+
+A call records its callee and, for a member call, the whole receiver expression as written. The exception is
+`this.slot`, which gives way to the name the slot's value is built from where every write its owner's body makes settles
+on one name the file binds. So `this.slot.f()` binds as `Part.f()` after `slot = Part()`.
+
+A bare call of a parameter or a local of an enclosing function, `cb()` in `function run(cb)`, calls whatever value the
+name holds and is no call. It is a call where the file defines a free function or a class of the name, which is most
+often the value it passes. A local that destructures a table, `let { build } = cfg`, takes the slot of its name and
+keeps its call.
+
+The conventions name the methods of Quirrel's built-in types and of the native values the game engine binds for its
+scripts: its watched state, `DataBlock`, the ECS entity manager and templates, and the GUI object a game binds. So a
+member call of one, `list.len()`, `state.get()` or `blk.getBlockByName()`, binds a member of the name and no free
+function of the repository.
 
 A name read where no call takes it, `subscribe("evt", onEvent)` or `{ onClick = handler }`, and that no parameter or
 local of an enclosing function declares, is a use of it. It binds a definition of its own file only: the graph does not
@@ -33,16 +44,20 @@ keep the module that a `from` import or a destructured `require` takes a name fr
 ## Resolution
 
 Every `import`, `from ... import`, and `require("spec")` or `require_optional("spec")` with one string literal names a
-module: an include of the file it resolves to, or an import kept as written when it names no file. A script resolves
-through the nearest `.sqconfig` in its directory or above it: `%name/rest` below the directory the file mounts as
-`name`, any other `.nut` specifier beside the script or below the first base path that holds it. Where no `.sqconfig`
-governs a script, it resolves `%root/rest` and slashed or `.nut` specifiers under its nearest directory that holds them.
-A bare name is a native module. Under a `.sqconfig`, a path that names no file takes the one file that differs from it
-only in ASCII letter case, as the game's vromfs does; a mount's name, a specifier's `.nut` suffix, and every match
-without a `.sqconfig`, keep letter case.
+module. It is an include of the file it resolves to, or an import kept as written when it names no file.
 
-A file under a `test`, `tests` or `testData` directory in any case, the last where the Quirrel compiler keeps its test
-scripts, or named `*_test.nut` or `test_*.nut`, is test code; a file named `*.gen.*` or `*_gen.*`, or whose leading
+A script resolves through the nearest `.sqconfig` in its directory or above it. `%name/rest` resolves below the
+directory the `.sqconfig` mounts as `name`. Any other `.nut` specifier resolves beside the script or below the first
+base path that holds it.
+
+Where no `.sqconfig` governs a script, it resolves `%root/rest` and slashed or `.nut` specifiers under its nearest
+directory that holds them. A bare name is a native module.
+
+Under a `.sqconfig`, a path that names no file takes the one file that differs from it only in ASCII letter case, as the
+game's vromfs does. A mount's name, a specifier's `.nut` suffix, and every match without a `.sqconfig` keep letter case.
+
+A file under a `test`, `tests` or `testData` directory in any case, or named `*_test.nut` or `test_*.nut`, is test code.
+`testData` is where the Quirrel compiler keeps its test scripts. A file named `*.gen.*` or `*_gen.*`, or whose leading
 comments carry `@generated`, `DO NOT EDIT` or `Code generated`, is generated code.
 
 ## Fingerprint
