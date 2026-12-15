@@ -3212,6 +3212,41 @@ fn a_build_that_does_not_watch_follows_nothing_and_gives_no_reason() {
 }
 
 #[test]
+fn a_call_path_miss_lists_a_call_bound_to_an_interface_method_nothing_implements() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        tree.path().join("drain.go"),
+        "package main\n\ntype sink interface {\n\tdrain()\n}\n\n\
+         func pour(s sink) {\n\ts.drain()\n}\n\nfunc helper() {}\n",
+    )
+    .expect("drain.go");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    let listed = ok(
+        &kartta,
+        "call_path",
+        &json!({ "from": "pour", "to": "helper", "depth": 3, "unbound": 5 }),
+    );
+    let unlisted = ok(
+        &kartta,
+        "call_path",
+        &json!({ "from": "pour", "to": "helper", "depth": 3 }),
+    );
+
+    let reach = &listed["matches"][0]["reach"];
+    assert_eq!(reach["unresolved"], 1, "{listed}");
+    let call = &reach["undispatched"][0];
+    assert_eq!(call["caller"]["qualified_name"], "main.pour", "{listed}");
+    assert_eq!(call["line"], 8, "{listed}");
+    assert_eq!(
+        call["method"]["qualified_name"], "main.sink.drain",
+        "{listed}"
+    );
+    assert!(unlisted["matches"][0].get("reach").is_none(), "{unlisted}");
+}
+
+#[test]
 fn a_references_part_lists_its_unbound_calls_nearest_the_symbol_first_up_to_its_limit() {
     let tree = tempfile::tempdir().expect("a temporary directory");
     fs::create_dir_all(tree.path().join("a")).expect("a/");

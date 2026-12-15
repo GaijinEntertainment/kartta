@@ -1,0 +1,70 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "below_confidence": 0,
+          "graph": "go",
+          "passed_over": 0,
+          "reached": [
+            {
+              "confidence": 85,
+              "depth": 1,
+              "line": 12,
+              "symbol": {
+                "end_line": 5,
+                "exported": false,
+                "file": "go/close.go",
+                "kind": "method",
+                "line": 5,
+                "name": "close",
+                "owner": "file",
+                "qualified_name": "main.file.close",
+                "signature": "func (file) close()"
+              }
+            }
+          ],
+          "root": {
+            "end_line": 14,
+            "exported": false,
+            "file": "go/close.go",
+            "kind": "func",
+            "line": 11,
+            "name": "shut",
+            "qualified_name": "main.shut",
+            "signature": "func shut(f file, open func() conn)"
+          },
+          "truncated": false,
+          "turned_away": 0,
+          "unbound": [
+            {
+              "callee": "close",
+              "caller": {
+                "end_line": 14,
+                "exported": false,
+                "file": "go/close.go",
+                "kind": "func",
+                "line": 11,
+                "name": "shut",
+                "qualified_name": "main.shut",
+                "signature": "func shut(f file, open func() conn)"
+              },
+              "line": 13,
+              "miss": "ambiguous",
+              "receiver": ""
+            }
+          ],
+          "unexpanded": 1,
+          "unresolved": 1,
+          "whole_depth": 1
+        }
+      ]
+    }
+  },
+  "method": "callees",
+  "params": {
+    "depth": 1,
+    "name": "shut",
+    "unbound": 5
+  }
+}

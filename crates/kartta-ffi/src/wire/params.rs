@@ -42,6 +42,8 @@ pub(crate) struct WalkParams {
     #[serde(default)]
     max_symbols: usize,
     #[serde(default)]
+    unbound: usize,
+    #[serde(default)]
     candidate_limit: Option<usize>,
 }
 
@@ -56,7 +58,7 @@ impl WalkParams {
     }
 
     pub(crate) const fn limits(&self) -> Limits {
-        limits(self.depth, self.min_confidence, self.max_symbols)
+        limits(self.depth, self.min_confidence, self.max_symbols).with_unbound(self.unbound)
     }
 }
 
@@ -81,6 +83,8 @@ pub(crate) struct CallPathParams {
     #[serde(default)]
     max_symbols: usize,
     #[serde(default)]
+    unbound: usize,
+    #[serde(default)]
     candidate_limit: Option<usize>,
 }
 
@@ -104,7 +108,7 @@ impl CallPathParams {
     }
 
     pub(crate) const fn limits(&self) -> Limits {
-        limits(self.depth, self.min_confidence, self.max_symbols)
+        limits(self.depth, self.min_confidence, self.max_symbols).with_unbound(self.unbound)
     }
 }
 

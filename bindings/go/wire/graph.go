@@ -70,6 +70,8 @@ type WalkParams struct {
 	MinConfidence int `json:"min_confidence,omitempty"`
 	// MaxSymbols caps the symbols the walk reaches, its root included; 0 sets no cap.
 	MaxSymbols int `json:"max_symbols,omitempty"`
+	// Unbound is how many of the calls Unresolved counts a walk over callees lists in Unbound; 0 lists none.
+	Unbound int `json:"unbound,omitempty"`
 	// CandidateLimit caps the Candidates answered; nil answers them all, and 0 answers PassedOver alone.
 	CandidateLimit *int `json:"candidate_limit,omitempty"`
 }
@@ -98,6 +100,9 @@ type Walk struct {
 	// Unresolved counts the calls that bound no symbol the graph holds, a
 	// construction of a class outside the graph as one.
 	Unresolved int `json:"unresolved"`
+	// Unbound lists, for a walk over callees, the first of the Unresolved calls, in the order the walk expanded their
+	// callers and each caller's calls by name before its local calls, at most the params' Unbound.
+	Unbound []Unbound `json:"unbound,omitempty"`
 	// Ambiguous counts, for a walk over callers, the calls of the root's name that bound no definition because several
 	// definitions of the name may be meant: any of them may call the root, and none is among Reached. It is the root's
 	// alone, so every depth counts the same, and absent when 0.
@@ -207,6 +212,8 @@ type CallPathParams struct {
 	MinConfidence int  `json:"min_confidence,omitempty"`
 	// MaxSymbols caps the symbols the search reaches; 0 sets no cap.
 	MaxSymbols int `json:"max_symbols,omitempty"`
+	// Unbound is how many of the calls a miss's Reach counts as Unresolved it lists; 0 lists none and answers no Reach.
+	Unbound int `json:"unbound,omitempty"`
 	// CandidateLimit caps the Candidates answered for each end; nil answers them all, and 0 answers PassedOver alone.
 	CandidateLimit *int `json:"candidate_limit,omitempty"`
 }
@@ -228,6 +235,38 @@ type CallPath struct {
 	PassedOver      PassedOver `json:"passed_over"`
 	// Candidates lists the most called of each end's passed-over symbols; nil when neither end passed one over.
 	Candidates *PathCandidates `json:"candidates,omitempty"`
+	// Reach is, where no path joins the ends and the symbol cap did not stop the search, what a walk over From's
+	// callees within the bounds found; nil when a path was found, when the cap stopped the search, and when the params'
+	// Unbound is 0.
+	Reach *Reach `json:"reach,omitempty"`
+}
+
+// Reach is what a walk over the callees of a call path's From found where no path joins the ends: how far it got, and
+// the calls along it the graph could not follow, past which a path the graph does not hold can run.
+type Reach struct {
+	// Symbols counts the symbols From reaches through the calls the graph binds, each once, as callees walks them.
+	Symbols int `json:"symbols"`
+	// Truncated reports that the symbol cap stopped the walk, so From reaches more than Symbols.
+	Truncated bool `json:"truncated"`
+	// Unresolved counts the calls of the symbols the walk expanded that the graph could not follow: those a Walk's
+	// Unresolved counts, and those bound to a method an interface declares with no call of its own, of whose name the
+	// graph holds no method outside an interface, so what runs is code the graph does not hold.
+	Unresolved int `json:"unresolved"`
+	// Unbound lists the first of the calls that bound no definition, as a Walk's Unbound lists them.
+	Unbound []Unbound `json:"unbound,omitempty"`
+	// Undispatched lists the first of the calls bound to such an interface method, in the same order; with Unbound, at
+	// most the params' Unbound.
+	Undispatched []Undispatched `json:"undispatched,omitempty"`
+}
+
+// Undispatched is a call bound to a method an interface declares that no method the graph holds may implement.
+type Undispatched struct {
+	// Caller is the definition whose body makes the call.
+	Caller Definition `json:"caller"`
+	// Line is the one-based line of the call.
+	Line int `json:"line"`
+	// Method is the interface's method the call binds.
+	Method Definition `json:"method"`
 }
 
 // PathCandidates lists the most called of each end's passed-over symbols, the most first, at most the params'

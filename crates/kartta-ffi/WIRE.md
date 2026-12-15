@@ -309,6 +309,8 @@ Left empty, a refresh walks the whole tree again.
 - `depth` (integer, required): How many calls away the walk goes. 0 follows no call.
 - `min_confidence` (integer, optional): The least confidence, 0 to 100, a call needs to be taken.
 - `max_symbols` (integer, optional): Caps the symbols the walk reaches, its root included. Absent or 0 sets no cap.
+- `unbound` (integer, optional): How many of the calls `unresolved` counts a walk over callees lists in `unbound`.
+  Absent or 0 lists none.
 - `candidate_limit` (integer, optional): Caps the `candidates` answered of the other symbols the name selects. Absent
   answers them all, and 0 answers `passed_over` alone.
 
@@ -324,6 +326,8 @@ Left empty, a refresh walks the whole tree again.
 - `depth` (integer, required): How many calls long a path may be. 0 follows no call.
 - `min_confidence` (integer, optional): The least confidence, 0 to 100, a call needs to be taken.
 - `max_symbols` (integer, optional): Caps the symbols the search reaches. Absent or 0 sets no cap.
+- `unbound` (integer, optional): How many of the calls a miss's `reach` counts as `unresolved` it lists. Absent or 0
+  lists none, and answers no `reach`.
 - `candidate_limit` (integer, optional): As in [`WalkParams`](#walkparams), for each end.
 
 ### ReferencesParams
@@ -808,6 +812,9 @@ The fields of [`Walk`](#walk), and:
   root at a depth of 0, and those the symbol cap left.
 - `below_confidence` (integer, always): The calls under the confidence floor.
 - `unresolved` (integer, always): The calls that bound no symbol the graph holds.
+- `unbound` (array of [`Unbound`](#unbound), optional): For a walk over callees, the first of the `unresolved` calls,
+  in the order the walk expanded their callers and each caller's calls by name before its local calls, at most the
+  params' `unbound`. Absent when it lists none.
 - `ambiguous` (integer, optional): For a walk over callers, the calls of the root's name that bound no definition
   because several definitions of the name may be meant: any of them may call the root, and none is in `reached`. Absent
   when none.
@@ -851,6 +858,28 @@ The fields of [`Walk`](#walk), and:
 - `passed_over` ([`PassedOver`](#passedover), always): The other symbols each end's name selects.
 - `candidates` ([`Ends`](#ends), optional): The most called of each end's passed-over symbols. Absent when neither end
   passed one over.
+- `reach` ([`Reach`](#reach), optional): Where no path joins the ends and the symbol cap did not stop the search, what
+  a walk over the callees of `from` within the bounds found. Absent when a path was found, when the cap stopped the
+  search, and when the params' `unbound` is absent or 0.
+
+### Reach
+
+- `symbols` (integer, always): The symbols `from` reaches through the calls the graph binds, each once, as `callees`
+  walks them.
+- `truncated` (boolean, always): The symbol cap stopped the walk, so `from` reaches more than `symbols`.
+- `unresolved` (integer, always): The calls of the symbols the walk expanded that the graph could not follow: those
+  `unresolved` of a [`Walk`](#walk) counts, and those bound to a method an interface declares with no call of its own,
+  of whose name the graph holds no method outside an interface, so what runs is code the graph does not hold.
+- `unbound` (array of [`Unbound`](#unbound), optional): The first of the calls that bound no definition, as `unbound`
+  of a [`Walk`](#walk) lists them. Absent when it lists none.
+- `undispatched` (array of [`Undispatched`](#undispatched), optional): The first of the calls bound to such an
+  interface method, in the same order; with `unbound`, at most the params' `unbound`. Absent when it lists none.
+
+### Undispatched
+
+- `caller` ([`Definition`](#definition), always): The definition whose body makes the call.
+- `line` (integer, always): The one-based line of the call.
+- `method` ([`Definition`](#definition), always): The interface's method the call binds.
 
 ### PassedOver
 
