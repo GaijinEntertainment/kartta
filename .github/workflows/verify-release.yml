@@ -12,7 +12,8 @@ on:
       run:
         description: >-
           The id of a Release run, whose artifacts then stand in for the GitHub release and npm, and the dispatched
-          ref for crates.io and the Go module proxy: dispatch on the branch or tag that run built
+          ref for crates.io and the Go module proxy: dispatch on the branch or tag that run built. A scheduled run's
+          artifacts expire a day after it
         required: false
         type: string
 
