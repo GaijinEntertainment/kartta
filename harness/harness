@@ -67,7 +67,8 @@ GROUPS = {
         "many": ("dumps.sh", [], BASE, "one dump per side and tree"),
         "recount": ("recount.sh", [], BASE, "dumps of two sides fed to edges delta, per tree"),
         "families": ("families.py", [], BASE, "every language family SAME or DIFF between two revisions"),
-        "selftest": ("dumpselftest.py", [], (), "what families reads as unchanged, over a throwaway workspace"),
+        "prune": ("dumpprune.py", [], BASE, "remove every key no pin, live unit or main's tip holds"),
+        "selftest": ("dumpselftest.py", [], (), "what families reads as unchanged and what prune removes"),
     }),
     "edges": ("compare two edges, sites or implementors dumps and sample what moved", {
         "delta": ("delta.py", [], (), "pairs added, removed and moved, sampled with source lines"),

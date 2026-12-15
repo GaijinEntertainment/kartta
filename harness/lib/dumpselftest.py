@@ -2,10 +2,14 @@
 """usage: harness dump selftest
 
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
-commits and an edited checkout of crates that depend on one another as the shipped language crates can. It builds and
+commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks which
+keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. It builds and
 dumps nothing, reads no configured tree and needs no configuration.
 """
+import fcntl
+import json
 import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -118,6 +122,91 @@ class SameBySource(unittest.TestCase):
         self.write("crates/kartta-lang-cpp/tests/open.rs", "#[test]\nfn open() {}\n")
         head = self.change("crates/kartta-mcp/src/lib.rs")
         self.assertEqual(self.dumped(self.base, head), ({"kartta-mcp"}, set()))
+
+
+class Prune(unittest.TestCase):
+    """One `dump prune` over a cache whose keys stand for each reason to keep a key or remove it."""
+
+    @classmethod
+    def setUpClass(cls):
+        held = tempfile.TemporaryDirectory(prefix="prune-selftest.")
+        cls.addClassCleanup(held.cleanup)
+        root = Path(held.name)
+        cls.repo = root / "kartta"
+        cls.repo.mkdir()
+        cls.git("init", "-q", "-b", "main")
+        base = cls.commit("the base")
+        main_tip = cls.commit("main's tip")
+        cls.git("update-ref", "refs/remotes/origin/main", main_tip)
+        cls.git("worktree", "add", "-q", "-b", "unit-1", str(root / "unit-1"), base)
+        unit = cls.commit("a live unit's commit", cwd=root / "unit-1")
+        cls.git("branch", "-q", "unit-2", base)
+        cls.git("checkout", "-q", "unit-2")
+        gone = cls.commit("a landed unit's commit")
+        cls.git("checkout", "-q", "main")
+        cls.git("branch", "-q", "-D", "unit-2")
+
+        cls.dumps = root / "cache" / "dumps"
+        cls.gone = gone[:12]
+        cls.main_variant = f"{main_tip[:12]}-0123abcd"
+        for key in (main_tip[:12], base[:12], f"{unit[:12]}-0123abcd", cls.gone, cls.main_variant, "a" * 12, "b" * 12,
+                    "c" * 12, "target"):
+            (cls.dumps / key).mkdir(parents=True)
+            (cls.dumps / key / "edges.tsv").write_text("x" * 1000)
+        (cls.dumps / ("a" * 12) / "pin").write_text("an ADR cites it\n")
+        with (cls.dumps / ("b" * 12) / "bin").open("w") as large:
+            large.truncate(100_000_000)
+        cls.git("worktree", "add", "-q", "--detach", str(cls.dumps / cls.gone / "src"), gone)
+        config = root / "config.toml"
+        config.write_text(f"[kartta]\ncheckout = {json.dumps(cls.repo.as_posix())}\n"
+                          f"[paths]\ncache = {json.dumps((root / 'cache').as_posix())}\n")
+
+        cls.prune = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "prune"]
+        cls.env = dict(os.environ, HARNESS_CONFIG=str(config))
+        with (cls.dumps / f".{'c' * 12}.lock").open("w") as running:
+            fcntl.flock(running, fcntl.LOCK_SH)
+            cls.pruned = subprocess.run(cls.prune, capture_output=True, text=True, env=cls.env)
+        cls.left = {entry.name for entry in cls.dumps.iterdir() if entry.is_dir()}
+
+    @classmethod
+    def git(cls, *args, cwd=None):
+        command = ["git", "-C", str(cwd or cls.repo), "-c", "user.name=selftest", "-c", "user.email=selftest@x", *args]
+        return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+    @classmethod
+    def commit(cls, message, cwd=None):
+        cls.git("commit", "-q", "--allow-empty", "-m", message, cwd=cwd)
+        return cls.git("rev-parse", "HEAD", cwd=cwd)
+
+    def test_it_runs(self):
+        self.assertEqual(self.pruned.returncode, 0, self.pruned.stdout + self.pruned.stderr)
+
+    def test_a_key_no_branch_holds_goes_whatever_its_age(self):
+        self.assertNotIn(self.gone, self.left)
+        self.assertNotIn("b" * 12, self.left)
+
+    def test_a_checkout_state_on_main_tip_goes(self):
+        self.assertNotIn(self.main_variant, self.left)
+
+    def test_a_removed_key_takes_its_worktree_registration(self):
+        self.assertNotIn(self.gone, self.git("worktree", "list", "--porcelain"))
+
+    def test_main_tip_a_live_unit_and_its_base_a_pin_and_a_running_dump_stay(self):
+        self.assertEqual(len(self.left), 6, sorted(self.left))
+        self.assertTrue({"a" * 12, "c" * 12, "target"} <= self.left)
+        self.assertNotIn(f"pruned {'c' * 12}", self.pruned.stderr)
+        self.assertTrue(any(key.endswith("-0123abcd") for key in self.left))
+
+    def test_it_reports_the_cache_before_and_after(self):
+        self.assertIn("0.1 GB in 8 keys before, 0.0 GB in 5 keys after", self.pruned.stdout)
+
+    def test_it_waits_for_a_build(self):
+        with (self.dumps / ".build.lock").open("w") as building:
+            fcntl.flock(building, fcntl.LOCK_EX)
+            waiting = subprocess.Popen(self.prune, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
+            time.sleep(1)
+            self.assertIsNone(waiting.poll())
+        self.assertEqual(waiting.wait(timeout=60), 0)
 
 
 def main():
