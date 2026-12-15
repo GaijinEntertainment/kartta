@@ -58,7 +58,10 @@ fn grep_answers_a_section_per_pattern_with_the_file_s_lines_under_their_definiti
     let tree = package();
     let mut client = compact(tree.path());
 
-    let answer = grep(&mut client, &json!({"pattern": ["\"key\"", "func use"]}));
+    let answer = grep(
+        &mut client,
+        &json!({"pattern": ["\"key\"", "func use"], "context": 1}),
+    );
 
     assert_eq!(
         answer,
@@ -88,11 +91,11 @@ fn grep_answers_a_section_per_pattern_with_the_file_s_lines_under_their_definiti
 }
 
 #[test]
-fn grep_shows_the_context_asked_and_lists_the_files_alone_when_asked() {
+fn grep_shows_no_context_unless_asked_and_lists_the_files_alone_when_asked() {
     let tree = package();
     let mut client = compact(tree.path());
 
-    let bare = grep(&mut client, &json!({"pattern": "use\\(", "context": 0}));
+    let bare = grep(&mut client, &json!({"pattern": "use\\("}));
     let files = grep(
         &mut client,
         &json!({"patterns": "[\"key\"]", "output_mode": "files_with_matches"}),

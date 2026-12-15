@@ -17,7 +17,7 @@
 //!   `-C`), `limit` (`max_results`, `head_limit`), `-i` or `case_insensitive`, and `output_mode`. `path` is a
 //!   directory or a file, and a glob where it holds a glob character. A glob is read under a directory path, as
 //!   `<path>/**/<glob>` without a `/` and `<path>/<glob>` with one unless it repeats the path; one led by `!` leaves
-//!   files out, and one that names a directory selects its files. No default excludes apply. `context` is 1 a side by
+//!   files out, and one that names a directory selects its files. No default excludes apply. `context` is 0 a side by
 //!   default and 20 at most; `limit` is 300 matching lines a pattern by default and 2,000 at most, and a search it
 //!   stops counts the files it left unsearched.
 //! - **No file to search.** A path the index does not hold answers the nearest paths, a shell extended glob such as
@@ -56,7 +56,7 @@ use crate::state::Indexed;
 
 /// How many context lines a side a call that names none shows. `KARTTA_COMPACT_GREP_CONTEXT` replaces it, an
 /// experiment's setting.
-const CONTEXT: usize = 1;
+const CONTEXT: usize = 0;
 
 /// The most context lines a side a call shows.
 const MOST_CONTEXT: usize = 20;
