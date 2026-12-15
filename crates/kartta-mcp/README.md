@@ -82,7 +82,18 @@ With the compact set and no lines, 12 runs of the same questions took 0.89M toke
 the block changed none of those figures by more than the spread between the runs of one question. The second block was
 measured in its place too: 12 runs took 0.95M tokens, 13.1 s and 3.4 calls a run.
 
-Nothing here measures other kinds of question, other repositories or other models.
+These figures come from one kind of question: what a change reaches, where the agent starts from a place in the code and
+explores outward. On two other kinds, measured the same way in the same repositories, kartta saved time and not tokens:
+reviewing an incomplete change took 30% fewer seconds and planning a change from its description 27% fewer, with token
+use inside the spread between runs. In both, the agent reads the code it is judging, and kartta does not replace that
+reading. Code generation, where an agent starts from the repository root or a harness makes it read a file in full
+before editing, is not measured; expect the same there. kartta is still useful in that work: it shows the agent what a
+change touches, where it would otherwise find out file by file.
+
+Each of those two kinds was measured on 2026-12-15 in 12 runs with kartta and 12 without, on the same three private
+repositories, by the same model at the same effort. The review took a mean of 32.3 s a run with kartta against 46.3 s
+without, and the plan 38.5 s against 53.0 s. Both differences exceed their noise floors, 14 and 24 points. Nothing here
+measures other repositories or other models.
 
 ## Run
 
