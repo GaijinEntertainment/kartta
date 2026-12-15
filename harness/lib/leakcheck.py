@@ -117,7 +117,10 @@ class Tree:
         """A path written in text that the tree holds and does not publish, under any of its subroots."""
         for sub in self.subroots:
             rel = f'{sub}/{token}' if sub else token
-            if not os.path.exists(os.path.join(self.root, rel)) or self.published_path(rel) or self.third_party(rel):
+            full = os.path.join(self.root, rel)
+            if not os.path.exists(full) or self.third_party(rel):
+                continue
+            if self.published_path(rel + '/' if os.path.isdir(full) else rel):
                 continue
             if not any(prefix.startswith(rel + '/') for prefix in self.public):
                 return True

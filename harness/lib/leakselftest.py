@@ -99,6 +99,21 @@ class LeakCheck(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:2: src/lib/core'])
 
+    def test_a_closed_directory_written_from_a_subroot_is_flagged(self):
+        self.write_tree('engine', ['prog/libs/secretlib/client.c', 'prog/libs/open/api.c'])
+        self.configure(subroots=['', 'prog'], public_prefixes=['prog/libs'], closed_vendor=['secretlib'])
+        done = self.check('It sits in prog/libs/secretlib.', 'It sits in libs/secretlib.', 'It sits in libs/open.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: prog/libs/secretlib',
+                                                    f'{self.root / "text.md"}:2: libs/secretlib'])
+
+    def test_a_closed_dirs_match_written_from_a_subroot_is_flagged(self):
+        self.write_tree('engine', ['prog/libs/platform_internal/port.c', 'prog/libs/open/api.c'])
+        self.configure(subroots=['', 'prog'], public_prefixes=['prog/libs'], closed_dirs='(^|/)[^/]*internal[^/]*/')
+        done = self.check('It sits in libs/platform_internal.', 'It sits in libs/open.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: libs/platform_internal'])
+
     def test_the_closing_line_counts_the_lines_trees_and_hits(self):
         self.configure()
         flagged = self.check('The handler sits in closed/secret.', 'Nothing else.')
