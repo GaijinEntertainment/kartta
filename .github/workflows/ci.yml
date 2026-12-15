@@ -7,6 +7,7 @@ on:
   # The advisory databases that `deny`, `npm-audit` and `govulncheck` read change with no commit here.
   schedule:
     - cron: "17 5 * * 1"
+  workflow_dispatch:
 
 # A pull request's new commit replaces the run of the one before; a push's or the schedule's run finishes (ADR 4.67).
 concurrency:
