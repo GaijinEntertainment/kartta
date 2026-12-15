@@ -44,6 +44,10 @@ claude mcp add --scope user kartta -- kartta-mcp
 Then ask the agent a question about the repository: the first call builds its index. Other clients, the library and
 the bindings are under [Install](#install).
 
+[The crate's README](crates/kartta-mcp/README.md#standing-instructions) holds lines for the agent's standing
+instructions that send its structural questions and repository searches to these tools, and what an agent measured with
+them.
+
 ## What an agent gets
 
 The MCP server gives an agent six tools by default, and each answers a question the agent would otherwise answer by
