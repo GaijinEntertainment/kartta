@@ -219,6 +219,39 @@ fn depth_follows_the_callers_of_the_callers_a_level_each() {
 }
 
 #[test]
+fn past_the_first_level_test_callers_are_counted_and_not_listed() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/d\n\ngo 1.22\n"),
+        (
+            "a.go",
+            "package d\n\nfunc leaf() {}\n\nfunc mid() {\n\tleaf()\n}\n\nfunc top() {\n\tmid()\n}\n",
+        ),
+        (
+            "a_test.go",
+            "package d\n\nimport \"testing\"\n\nfunc TestLeaf(t *testing.T) {\n\tleaf()\n}\n\n\
+             func TestMid(t *testing.T) {\n\tmid()\n}\n\nfunc TestTop(t *testing.T) {\n\tmid()\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "leaf", "depth": 2}));
+
+    assert_eq!(
+        answer,
+        "== d.leaf (go function) a.go:3: 2 calls in 2 files\n\
+         a.go\n\
+         \x20 6: leaf()  [call in d.mid]\n\
+         a_test.go [test]\n\
+         \x20 6: leaf()  [call in d.TestLeaf] ~\n\
+         -- 2 calls away: 1 caller in 1 file, and 2 test callers in 1 file not listed\n\
+         a.go\n\
+         \x20 10: mid()  [call in d.top]\n\
+         3 callers 2 calls away not followed further\n\
+         ~ bound through the module layout, ? bound by name alone"
+    );
+}
+
+#[test]
 fn a_function_that_calls_itself_lists_that_call() {
     let tree = tree(&[
         ("go.mod", "module example.com/r\n\ngo 1.22\n"),
