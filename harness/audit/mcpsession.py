@@ -9,8 +9,9 @@ The script is a JSON list. Each item is one of:
   ["sleep", seconds]                     wait
   ["write", "<path>", "<text>"]          write a file, to edit the indexed scratch tree between calls
   ["rm", "<path>"]                       remove a file
-In every string of a script, `{fx}` stands for the `fx` fixture beside this client and `{kartta}` for the configured
-kartta checkout, so a session names no path of one machine.
+In every string of a script, `{fx}` stands for the `fx` fixture beside this client, `{kartta}` for the configured
+kartta checkout and `{tree:<name>}` for the path of the configured tree of that name, so a session names no path of one
+machine.
 Each answer prints at most --max-bytes bytes, and says how many it cut. An index step whose answer says
 status="building" (a build past the tool's 30 s wait) is followed by index_stats until the index is held, printed as
 `--- step N waited <s>s for the build`, so the next step asks the built index.
@@ -25,6 +26,7 @@ import argparse
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import harnesscfg
 import parity  # noqa: E402  (its Dialect: index_repo or index_root, and the root each call names, per server)
 
 
@@ -46,9 +49,9 @@ def placeholders(value, fx=FIXTURE):
     if isinstance(value, str):
         value = value.replace("{fx}", str(fx))
         if "{kartta}" in value:
-            import harnesscfg
-
             value = value.replace("{kartta}", str(harnesscfg.kartta()))
+        if "{tree:" in value:
+            value = re.sub(r"\{tree:([^}]*)\}", lambda match: str(harnesscfg.tree(match[1])["path"]), value)
     return value
 
 
