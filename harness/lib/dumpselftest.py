@@ -135,11 +135,13 @@ class Prune(unittest.TestCase):
         cls.repo = root / "kartta"
         cls.repo.mkdir()
         cls.git("init", "-q", "-b", "main")
+        root_commit = cls.commit("the root")
         base = cls.commit("the base")
         main_tip = cls.commit("main's tip")
         cls.git("update-ref", "refs/remotes/origin/main", main_tip)
         cls.git("worktree", "add", "-q", "-b", "unit-1", str(root / "unit-1"), base)
         unit = cls.commit("a live unit's commit", cwd=root / "unit-1")
+        cls.git("worktree", "add", "-q", "-b", "unit-3", str(root / "unit-3"), root_commit)
         cls.git("branch", "-q", "unit-2", base)
         cls.git("checkout", "-q", "unit-2")
         gone = cls.commit("a landed unit's commit")
@@ -149,8 +151,8 @@ class Prune(unittest.TestCase):
         cls.dumps = root / "cache" / "dumps"
         cls.gone = gone[:12]
         cls.main_variant = f"{main_tip[:12]}-0123abcd"
-        for key in (main_tip[:12], base[:12], f"{unit[:12]}-0123abcd", cls.gone, cls.main_variant, "a" * 12, "b" * 12,
-                    "c" * 12, "target"):
+        for key in (main_tip[:12], base[:12], root_commit[:12], f"{unit[:12]}-0123abcd", cls.gone, cls.main_variant,
+                    "a" * 12, "b" * 12, "c" * 12, "target"):
             (cls.dumps / key).mkdir(parents=True)
             (cls.dumps / key / "edges.tsv").write_text("x" * 1000)
         (cls.dumps / ("a" * 12) / "pin").write_text("an ADR cites it\n")
@@ -191,14 +193,14 @@ class Prune(unittest.TestCase):
     def test_a_removed_key_takes_its_worktree_registration(self):
         self.assertNotIn(self.gone, self.git("worktree", "list", "--porcelain"))
 
-    def test_main_tip_a_live_unit_and_its_base_a_pin_and_a_running_dump_stay(self):
-        self.assertEqual(len(self.left), 6, sorted(self.left))
+    def test_main_tip_a_live_unit_its_base_and_its_tip_a_pin_and_a_running_dump_stay(self):
+        self.assertEqual(len(self.left), 7, sorted(self.left))
         self.assertTrue({"a" * 12, "c" * 12, "target"} <= self.left)
         self.assertNotIn(f"pruned {'c' * 12}", self.pruned.stderr)
         self.assertTrue(any(key.endswith("-0123abcd") for key in self.left))
 
     def test_it_reports_the_cache_before_and_after(self):
-        self.assertIn("0.1 GB in 8 keys before, 0.0 GB in 5 keys after", self.pruned.stdout)
+        self.assertIn("0.1 GB in 9 keys before, 0.0 GB in 6 keys after", self.pruned.stdout)
 
     def test_it_waits_for_a_build(self):
         with (self.dumps / ".build.lock").open("w") as building:
