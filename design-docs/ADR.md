@@ -20,6 +20,7 @@ lost, and what would reopen it.
 - [4.77 Run the release builds on `main` every week](/design-docs/adr/4.77-release-schedule.md)
 - [4.79 Hold the workflows' images in one Dockerfile, the toolchain's at its pin](/design-docs/adr/4.79-toolchain-images.md)
 - [4.80 Test the Go binding in the release against each archive it links outside musl](/design-docs/adr/4.80-release-go-suite.md)
+- [4.94 Check advisories where a change moves the lock, and on the schedule](/design-docs/adr/4.94-advisory-gate.md)
 
 ## Cargo.toml
 
