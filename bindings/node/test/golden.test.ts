@@ -18,6 +18,7 @@ import analyzeSegmentDeclined from '../../../crates/kartta-ffi/tests/golden/anal
 import analyzeSegmentDirectory from '../../../crates/kartta-ffi/tests/golden/analyze_segment-directory.json' with {type: 'json'};
 import analyzeSegmentMissing from '../../../crates/kartta-ffi/tests/golden/analyze_segment-missing.json' with {type: 'json'};
 import analyzeSegmentUsers from '../../../crates/kartta-ffi/tests/golden/analyze_segment-users.json' with {type: 'json'};
+import analyzeSegmentValueReads from '../../../crates/kartta-ffi/tests/golden/analyze_segment-value_reads.json' with {type: 'json'};
 import analyzeSegment from '../../../crates/kartta-ffi/tests/golden/analyze_segment.json' with {type: 'json'};
 import buildEveryOption from '../../../crates/kartta-ffi/tests/golden/build-every_option.json' with {type: 'json'};
 import build from '../../../crates/kartta-ffi/tests/golden/build.json' with {type: 'json'};
@@ -31,10 +32,12 @@ import callees from '../../../crates/kartta-ffi/tests/golden/callees.json' with 
 import callersCandidateLimit from '../../../crates/kartta-ffi/tests/golden/callers-candidate_limit.json' with {type: 'json'};
 import callersCandidates from '../../../crates/kartta-ffi/tests/golden/callers-candidates.json' with {type: 'json'};
 import callersFileScope from '../../../crates/kartta-ffi/tests/golden/callers-file_scope.json' with {type: 'json'};
+import callersInClosure from '../../../crates/kartta-ffi/tests/golden/callers-in_closure.json' with {type: 'json'};
 import callersInvalidParams from '../../../crates/kartta-ffi/tests/golden/callers-invalid_params.json' with {type: 'json'};
 import callersOneEdit from '../../../crates/kartta-ffi/tests/golden/callers-one_edit.json' with {type: 'json'};
 import callersSelfCall from '../../../crates/kartta-ffi/tests/golden/callers-self_call.json' with {type: 'json'};
 import callersThrough from '../../../crates/kartta-ffi/tests/golden/callers-through.json' with {type: 'json'};
+import callersWholeDepth from '../../../crates/kartta-ffi/tests/golden/callers-whole_depth.json' with {type: 'json'};
 import callers from '../../../crates/kartta-ffi/tests/golden/callers.json' with {type: 'json'};
 import cancelBindingId from '../../../crates/kartta-ffi/tests/golden/cancel-binding_id.json' with {type: 'json'};
 import cancelGrepRefresh from '../../../crates/kartta-ffi/tests/golden/cancel-grep_refresh.json' with {type: 'json'};
@@ -74,6 +77,7 @@ import outline from '../../../crates/kartta-ffi/tests/golden/outline.json' with 
 import referencesAccess from '../../../crates/kartta-ffi/tests/golden/references-access.json' with {type: 'json'};
 import referencesCandidateLimit from '../../../crates/kartta-ffi/tests/golden/references-candidate_limit.json' with {type: 'json'};
 import referencesFileScope from '../../../crates/kartta-ffi/tests/golden/references-file_scope.json' with {type: 'json'};
+import referencesInClosure from '../../../crates/kartta-ffi/tests/golden/references-in_closure.json' with {type: 'json'};
 import referencesType from '../../../crates/kartta-ffi/tests/golden/references-type.json' with {type: 'json'};
 import referencesUnmatched from '../../../crates/kartta-ffi/tests/golden/references-unmatched.json' with {type: 'json'};
 import referencesUnrecordedData from '../../../crates/kartta-ffi/tests/golden/references-unrecorded_data.json' with {type: 'json'};
@@ -132,6 +136,7 @@ const laterGoldens = {
 	'analyze_segment-directory': analyzeSegmentDirectory,
 	'analyze_segment-missing': analyzeSegmentMissing,
 	'analyze_segment-users': analyzeSegmentUsers,
+	'analyze_segment-value_reads': analyzeSegmentValueReads,
 	'build-every_option': buildEveryOption,
 	'call_path-candidate_limit': callPathCandidateLimit,
 	'call_path-candidates': callPathCandidates,
@@ -141,9 +146,11 @@ const laterGoldens = {
 	'callers-candidate_limit': callersCandidateLimit,
 	'callers-candidates': callersCandidates,
 	'callers-file_scope': callersFileScope,
+	'callers-in_closure': callersInClosure,
 	'callers-one_edit': callersOneEdit,
 	'callers-self_call': callersSelfCall,
 	'callers-through': callersThrough,
+	'callers-whole_depth': callersWholeDepth,
 	'cancel-binding_id': cancelBindingId,
 	'cancel-grep_refresh': cancelGrepRefresh,
 	'dead_code-path_prefix': deadCodePathPrefix,
@@ -167,6 +174,7 @@ const laterGoldens = {
 	'references-access': referencesAccess,
 	'references-candidate_limit': referencesCandidateLimit,
 	'references-file_scope': referencesFileScope,
+	'references-in_closure': referencesInClosure,
 	'references-type': referencesType,
 	'references-unmatched': referencesUnmatched,
 	'references-unrecorded_data': referencesUnrecordedData,

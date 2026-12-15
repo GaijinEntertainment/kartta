@@ -1,0 +1,88 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "ambiguous": 0,
+          "below_confidence": 0,
+          "counts": {
+            "calls": 2,
+            "reads": 1,
+            "types": 0,
+            "updates": 0,
+            "writes": 0
+          },
+          "graph": "go",
+          "passed_over": 0,
+          "sites": [
+            {
+              "access": "read",
+              "call": true,
+              "confidence": 75,
+              "in_closure": true,
+              "line": 5,
+              "site_of": {
+                "end_line": 7,
+                "exported": false,
+                "file": "go/later.go",
+                "kind": "func",
+                "line": 3,
+                "name": "later",
+                "qualified_name": "main.later",
+                "signature": "func later()"
+              }
+            },
+            {
+              "access": "read",
+              "call": false,
+              "confidence": 75,
+              "line": 9,
+              "site_of": {
+                "end_line": 9,
+                "exported": false,
+                "file": "go/later.go",
+                "kind": "var",
+                "line": 9,
+                "name": "hook",
+                "qualified_name": "main.hook"
+              }
+            },
+            {
+              "access": "read",
+              "call": true,
+              "confidence": 80,
+              "line": 5,
+              "site_of": {
+                "end_line": 6,
+                "exported": false,
+                "file": "go/run.go",
+                "kind": "func",
+                "line": 4,
+                "name": "run",
+                "qualified_name": "main.run",
+                "signature": "func run()"
+              }
+            }
+          ],
+          "symbol": {
+            "end_line": 8,
+            "exported": false,
+            "file": "go/run.go",
+            "kind": "func",
+            "line": 8,
+            "name": "helper",
+            "qualified_name": "main.helper",
+            "signature": "func helper()"
+          },
+          "total": 3
+        }
+      ]
+    }
+  },
+  "method": "references",
+  "params": {
+    "lang": "go",
+    "limit": 500,
+    "name": "helper"
+  }
+}

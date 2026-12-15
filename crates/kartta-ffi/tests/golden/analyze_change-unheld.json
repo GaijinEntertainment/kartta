@@ -11,8 +11,8 @@
         }
       ],
       "directory_regions": 0,
-      "footprint": 2,
-      "footprint_files": 2,
+      "footprint": 3,
+      "footprint_files": 3,
       "hotspots": [],
       "missing_regions": 1,
       "regions_outside_symbols": 0,
@@ -20,9 +20,25 @@
         {
           "band": "low",
           "below_confidence": 0,
-          "caller_count": 1,
+          "caller_count": 2,
           "consumer_dirs": [],
           "consumers": [
+            {
+              "confidence": 75,
+              "depth": 1,
+              "in_closure": true,
+              "line": 5,
+              "symbol": {
+                "end_line": 7,
+                "exported": false,
+                "file": "go/later.go",
+                "kind": "func",
+                "line": 3,
+                "name": "later",
+                "qualified_name": "main.later",
+                "signature": "func later()"
+              }
+            },
             {
               "confidence": 80,
               "depth": 1,
@@ -39,7 +55,7 @@
               }
             }
           ],
-          "reach": 2,
+          "reach": 3,
           "symbol": {
             "end_line": 8,
             "exported": false,
@@ -58,7 +74,7 @@
       "special_regions": 0,
       "symlink_regions": 0,
       "total_hotspots": 0,
-      "transitive_sum": 2,
+      "transitive_sum": 3,
       "truncated_seeds": 0,
       "unclaimed_regions": 1,
       "unheld_regions": 3

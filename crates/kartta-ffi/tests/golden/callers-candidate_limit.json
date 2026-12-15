@@ -55,7 +55,8 @@
           "truncated": false,
           "turned_away": 0,
           "unexpanded": 0,
-          "unresolved": 0
+          "unresolved": 0,
+          "whole_depth": 3
         }
       ]
     }

@@ -14,10 +14,10 @@
             },
             {
               "confidence": 75,
-              "sites": 1
+              "sites": 2
             }
           ],
-          "edges": 35,
+          "edges": 36,
           "graph": "go",
           "misses": {
             "ambiguous": 1,
@@ -28,7 +28,7 @@
             "through_a_receiver": 0,
             "undefined": 0
           },
-          "sites": 37,
+          "sites": 38,
           "unbound": [
             {
               "callee": "close",

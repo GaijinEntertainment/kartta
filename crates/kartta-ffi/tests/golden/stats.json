@@ -7,10 +7,10 @@
         "hit_bytes": 0,
         "hits": 0,
         "merged": 0,
-        "misses": 26,
+        "misses": 28,
         "orphans": 0,
-        "published": 26,
-        "published_bytes": 6304,
+        "published": 28,
+        "published_bytes": 6572,
         "skipped_merges": 0,
         "unopened": 0,
         "unpublished": 0,
@@ -18,36 +18,36 @@
         "unremoved": 0
       },
       "content_index": {
-        "bytes": 788590,
-        "files": 14,
-        "trigrams": 648
+        "bytes": 788664,
+        "files": 15,
+        "trigrams": 670
       },
-      "entries": 18,
+      "entries": 19,
       "errors": {
         "listed": [],
         "total": 0
       },
       "graphs": [
         {
-          "calls": 37,
-          "files": 6,
+          "calls": 38,
+          "files": 7,
           "files_without_symbols": 0,
           "includes": 0,
           "kinds": {
             "const": 1,
-            "func": 38,
+            "func": 39,
             "iface": 3,
             "method": 6,
             "struct": 3,
-            "var": 3
+            "var": 4
           },
           "local_calls": 0,
           "name": "go",
-          "reads": 4,
-          "symbols": 54,
+          "reads": 5,
+          "symbols": 56,
           "types": 5,
           "updates": 0,
-          "uses": 9,
+          "uses": 10,
           "writes": 0
         },
         {
@@ -93,11 +93,11 @@
       "languages": [
         {
           "cached": 0,
-          "claimed": 6,
+          "claimed": 7,
           "family": "go",
-          "held": 6,
+          "held": 7,
           "name": "go",
-          "read": 6
+          "read": 7
         },
         {
           "cached": 0,
@@ -117,20 +117,20 @@
         }
       ],
       "memory": {
-        "content_index": 788694,
-        "file_index": 789,
-        "follow": 1206,
+        "content_index": 788768,
+        "file_index": 906,
+        "follow": 1217,
         "graphs": [
           {
-            "bytes": 16756,
+            "bytes": 17204,
             "name": "go"
           },
           {
-            "bytes": 8140,
+            "bytes": 8432,
             "name": "cpp"
           },
           {
-            "bytes": 2908,
+            "bytes": 3036,
             "name": "rust"
           }
         ]

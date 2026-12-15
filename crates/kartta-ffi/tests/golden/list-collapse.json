@@ -24,6 +24,12 @@
           "size": 169
         },
         {
+          "binary": false,
+          "kind": "file",
+          "path": "go/later.go",
+          "size": 82
+        },
+        {
           "kind": "dir",
           "path": "go/lib",
           "unlisted": 1
@@ -61,7 +67,7 @@
       ],
       "excluded": 2,
       "path": "",
-      "total": 18,
+      "total": 19,
       "truncated": false
     }
   },

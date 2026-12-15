@@ -81,14 +81,14 @@
         },
         {
           "blast": {
-            "affected_files": 1,
+            "affected_files": 2,
             "band": "low",
             "below_confidence": 0,
             "by_depth": [
-              1,
+              2,
               1
             ],
-            "reach": 2,
+            "reach": 3,
             "truncated": false,
             "turned_away": 0,
             "unexpanded": 1
@@ -101,6 +101,22 @@
           "callers": {
             "below_confidence": 0,
             "listed": [
+              {
+                "confidence": 75,
+                "depth": 1,
+                "in_closure": true,
+                "line": 5,
+                "symbol": {
+                  "end_line": 7,
+                  "exported": false,
+                  "file": "go/later.go",
+                  "kind": "func",
+                  "line": 3,
+                  "name": "later",
+                  "qualified_name": "main.later",
+                  "signature": "func later()"
+                }
+              },
               {
                 "confidence": 80,
                 "depth": 1,
@@ -117,7 +133,7 @@
                 }
               }
             ],
-            "total": 1
+            "total": 2
           },
           "definition": {
             "end_line": 8,
@@ -129,7 +145,8 @@
             "qualified_name": "main.helper",
             "signature": "func helper()"
           },
-          "unresolved": 0
+          "unresolved": 0,
+          "value_reads": 1
         }
       ]
     }

@@ -1,0 +1,68 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "band": "low",
+          "below_confidence": 0,
+          "graph": "go",
+          "passed_over": 0,
+          "reached": [
+            {
+              "confidence": 75,
+              "depth": 1,
+              "in_closure": true,
+              "line": 5,
+              "symbol": {
+                "end_line": 7,
+                "exported": false,
+                "file": "go/later.go",
+                "kind": "func",
+                "line": 3,
+                "name": "later",
+                "qualified_name": "main.later",
+                "signature": "func later()"
+              }
+            },
+            {
+              "confidence": 80,
+              "depth": 1,
+              "line": 5,
+              "symbol": {
+                "end_line": 6,
+                "exported": false,
+                "file": "go/run.go",
+                "kind": "func",
+                "line": 4,
+                "name": "run",
+                "qualified_name": "main.run",
+                "signature": "func run()"
+              }
+            }
+          ],
+          "root": {
+            "end_line": 8,
+            "exported": false,
+            "file": "go/run.go",
+            "kind": "func",
+            "line": 8,
+            "name": "helper",
+            "qualified_name": "main.helper",
+            "signature": "func helper()"
+          },
+          "truncated": false,
+          "turned_away": 0,
+          "unexpanded": 2,
+          "unresolved": 0,
+          "whole_depth": 1
+        }
+      ]
+    }
+  },
+  "method": "callers",
+  "params": {
+    "depth": 1,
+    "lang": "go",
+    "name": "helper"
+  }
+}

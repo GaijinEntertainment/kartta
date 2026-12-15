@@ -770,6 +770,10 @@ A symbol a name also selects that the answer passed over.
   either walk, `through` is also the field of function type a Go call calls, where the call reaches the function only as
   a value the caller's package assigns to that field, so the call runs whichever function the field holds. Absent for a
   call that binds the reached symbol itself.
+- `in_closure` (boolean, optional): Present, and true, when a closure in the caller's code holds every call between the
+  caller and the symbol that the walk took: a function literal, a lambda or a closure, which runs when it is called and
+  not when the caller runs. `line` is then a call inside the closure; where a call outside every closure binds them
+  too, the key is absent and `line` is that call's. Absent in a language whose extraction marks no call.
 
 ### CallersView
 
@@ -786,6 +790,9 @@ The fields of [`Walk`](#walk), and:
 - `reached` (array of [`Reached`](#reached), always): The symbols reached.
 - `truncated` (boolean, always): The symbol cap stopped the walk.
 - `turned_away` (integer, always): The symbols the cap kept out.
+- `whole_depth` (integer, always): How many calls from the root the walk reached every symbol within its bounds: the
+  params' `depth`, or where the symbol cap stopped the walk, the depth of the symbol whose calls it was taking, whose
+  own were all reached.
 - `unexpanded` (integer, always): The symbols reached whose own calls were not followed: those at the depth bound, the
   root at a depth of 0, and those the symbol cap left.
 - `below_confidence` (integer, always): The calls under the confidence floor.
@@ -809,6 +816,9 @@ The fields of [`Walk`](#walk), and:
 - `depth` (integer, always): How many calls away from the root of a walk over callers the file is, as `reached` counts
   them: 1 for a file whose top level names the root, one past the depth of the caller it names otherwise. 1 in a
   `references` part.
+- `line` (integer, always): The one-based line, in the file, of the first call or use of its top level that spells the
+  name the file is listed through. The graph keeps that line alone, so it does not say whether a call or a use spelled
+  it.
 
 ### SelfCall
 
@@ -866,8 +876,8 @@ The fields of [`References`](#references), and:
 - `ambiguous` (integer, always): The calls of the symbol's name that bound no definition because several definitions of
   the name may be meant, and the uses of a member's name on a value whose type the graph could not follow.
 - `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses the symbol's name
-  and sees the symbol, in path order. They are no sites: the wire carries no line for them (#1970), and the graph
-  keeps no record of how they touch the symbol, so neither `limit` nor `access` bounds them. Absent when none.
+  and sees the symbol, in path order. They are no sites: the graph keeps one line for each and no record of how it
+  touches the symbol, so neither `limit` nor `access` bounds them. Absent when none.
 
 ### Reference
 
@@ -875,6 +885,8 @@ The fields of [`References`](#references), and:
 - `line` (integer, always): The line of the site.
 - `confidence` (integer, always): How sure the resolution of the site is, 0 to 100.
 - `call` (boolean, always): A call rather than a use.
+- `in_closure` (boolean, optional): Present, and true, when the site is a call that a closure in the code of `site_of`
+  holds, as `in_closure` of [`Reached`](#reached) says. Absent for any other site.
 - `access` ([`AccessParam`](#accessparam), always): How the site touches the symbol.
 
 ### SiteCounts
@@ -997,6 +1009,9 @@ The fields of [`Lines`](#lines), and:
 - `callees` ([`DirectCalls`](#directcalls), always): Its direct callees.
 - `unresolved` (integer, always): Its calls that bound no symbol the graph holds.
 - `blast` ([`Blast`](#blast), always): What a walk over its callers reached.
+- `value_reads` (integer, optional): For a function or a method, the recorded uses that read it as a value outside a
+  call, at the confidence floor or above, counted once for each line and each way that line reads it: code may call
+  it through any of them, and neither `callers` nor `blast` follows them. Absent when none.
 
 ### DirectCalls
 
