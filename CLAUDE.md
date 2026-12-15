@@ -12,9 +12,11 @@ so cost per entry is the design pressure on every surface.
 - The fastest code is code that is not executed.
 - Memory that is never allocated occupies the least.
 - The best change deletes code, because it shrinks what has to be supported later.
-- Measure structural work — the walk, the index, refresh, watch, graph storage — on a real tree of three million entries
-  or more: on macOS the data volume, `/System/Volumes/Data`; a home directory is closer to two million. A small fixture
-  hides costs that only appear at scale: a cost that is 2% of a build on 66k entries can be half of it on 1.4M.
+- Measure structural work — the walk, the index, refresh, watch, graph storage — on a large real tree whose size holds
+  still between runs: one large repository, or a fixed directory of several. State the tree's entry count beside each
+  figure. Never measure on a whole volume or a home directory: it grows between runs, so two figures on it do not
+  compare, and a whole-engine build of it does not finish. A small fixture hides costs that only appear at scale: a cost
+  that is 2% of a build on 66k entries can be half of it on 1.4M.
 - Measure a change to one language's extraction or resolution on real repositories that hold that language, not on the
   multi-million-entry trees.
 - Profile before optimizing. CPU: `samply`, or macOS `sample` for a text call tree. Memory: `dhat` as the global
