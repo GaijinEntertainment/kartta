@@ -47,7 +47,7 @@ use std::path::Path;
 
 use kartta::{
     Access, Ambiguous, Definition, FileScope, Graph, Limits, References, SegmentQuery, Selector,
-    SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, is_parent, is_referent,
+    SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, is_parent, is_referent, namesakes,
 };
 use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
@@ -470,44 +470,36 @@ impl<'g> Ask<'g, '_> {
         self.chosen(asked, written.name, found)
     }
 
-    /// The sections of the definitions each family's `found` selects, its own pick first, then the passed-over ones
-    /// that have sites, those outside vendored code ahead, at most [`DEFINITIONS`] of them.
+    /// The sections of the definitions each family's `found` selects, in the order [`namesakes`] reads them, the
+    /// passed-over ones that have no sites left out, at most [`DEFINITIONS`] of them.
     fn chosen(
         &self,
         asked: &'g Asked,
         name: &'g str,
         found: Vec<(&'g str, &'g Graph, References<'g>)>,
     ) -> Subject<'g> {
-        let mut picks: Vec<Pick<'g>> = Vec::new();
-        let mut total = 0;
-        for (family, graph, references) in found {
-            total += 1 + references.passed_over;
-            picks.extend(references.candidates.iter().map(|candidate| Pick {
-                family,
-                graph,
-                symbol: candidate.symbol,
-                sites: candidate.count,
-                references: None,
-            }));
-            picks.push(Pick {
-                family,
-                graph,
-                symbol: references.symbol,
-                sites: references.total,
-                references: Some(references),
-            });
-        }
-        picks.sort_by_key(|pick| {
-            let unpicked = pick.references.is_none();
-            (
-                pick.symbol.flags.is_vendored(),
-                unpicked,
-                std::cmp::Reverse(pick.sites),
-            )
-        });
+        let total = (found.iter())
+            .map(|(_, _, references)| 1 + references.passed_over)
+            .sum();
+        let order = namesakes(found.iter().map(|(_, _, references)| references));
+        let mut found: Vec<_> = (found.into_iter())
+            .map(|(family, graph, references)| (family, graph, Some(references)))
+            .collect();
         let mut sections = Vec::new();
         let mut others = Vec::new();
-        for pick in picks {
+        for namesake in order {
+            let (family, graph, references) = &mut found[namesake.part];
+            let pick = Pick {
+                family,
+                graph,
+                symbol: namesake.symbol,
+                sites: namesake.sites,
+                references: if namesake.picked {
+                    references.take()
+                } else {
+                    None
+                },
+            };
             match self.answered(pick, sections.len()) {
                 Ok(usages) => sections.push(Section::Symbol(Box::new(usages))),
                 Err(other) => others.push(other),

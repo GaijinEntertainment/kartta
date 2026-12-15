@@ -4,7 +4,7 @@ use kartta_lang::{LocalCall, SymbolId};
 
 use kartta::{
     Conventions, Extraction, Graph, Limits, Selector, SiteQuery, Symbol, SymbolKind, UnmatchedKind,
-    ask_reading, is_parent, nearest_definitions, references_of_word, selects_as_callers,
+    ask_reading, is_parent, namesakes, nearest_definitions, references_of_word, selects_as_callers,
     suggestions, unmatched,
 };
 
@@ -691,6 +691,119 @@ fn the_nearest_definitions_of_several_graphs_come_first_and_the_limit_cuts_the_r
         placed(selected(2)),
         [("go", "app/parse.go"), ("python", "app/parse.py")]
     );
+}
+
+#[test]
+fn namesakes_put_each_graph_s_pick_ahead_of_the_definitions_passed_over() {
+    let go = graph(&[
+        (
+            "a/parse.go",
+            vec![qualified("parse", "a.parse", SymbolKind::Function)],
+        ),
+        (
+            "b/parse.go",
+            vec![qualified("parse", "b.parse", SymbolKind::Function)],
+        ),
+    ]);
+    let python = graph(&[(
+        "tools/parse.py",
+        vec![qualified("parse", "tools.parse", SymbolKind::Function)],
+    )]);
+    let named = Selector::from("parse").with_candidate_limit(5);
+    let found: Vec<_> = [&go, &python]
+        .map(|graph| graph.references(named, SiteQuery::new(5)).expect("a pick"))
+        .into_iter()
+        .collect();
+
+    let read = namesakes(&found);
+
+    let order: Vec<_> = (read.iter())
+        .map(|namesake| (namesake.part, namesake.symbol.file, namesake.picked))
+        .collect();
+    let candidate = found[0].candidates[0].symbol.file;
+    assert_eq!(
+        order,
+        [
+            (0, found[0].symbol.file, true),
+            (1, "tools/parse.py", true),
+            (0, candidate, false)
+        ]
+    );
+}
+
+#[test]
+fn namesakes_put_vendored_code_last_and_the_most_sites_first() {
+    let mut go = Graph::new(Conventions::default());
+    for (file, sites, vendored) in [
+        ("a/parse.go", 2, false),
+        ("b/parse.go", 1, false),
+        ("c/parse.go", 0, false),
+        ("vendor/parse.go", 3, true),
+    ] {
+        go.insert(&calling(file, sites, vendored));
+    }
+    let named = Selector::from("parse").with_candidate_limit(5);
+    let found = go.references(named, SiteQuery::new(5)).expect("a pick");
+
+    let read = namesakes([&found]);
+
+    let order: Vec<_> = (read.iter())
+        .map(|namesake| (namesake.symbol.file, namesake.sites, namesake.picked))
+        .collect();
+    let pick = found.symbol.file;
+    let sites = |file| match file {
+        "a/parse.go" => 2,
+        "b/parse.go" => 1,
+        "c/parse.go" => 0,
+        _ => 3,
+    };
+    let mut expected: Vec<_> = (["a/parse.go", "b/parse.go", "c/parse.go"].into_iter())
+        .filter(|file| *file != pick)
+        .map(|file| (file, sites(file), false))
+        .collect();
+    expected.push(("vendor/parse.go", 3, pick == "vendor/parse.go"));
+    if pick != "vendor/parse.go" {
+        expected.insert(0, (pick, sites(pick), true));
+    }
+    assert_eq!(order, expected);
+}
+
+#[test]
+fn namesakes_put_the_pick_with_the_most_sites_first_whatever_its_graph() {
+    let mut go = Graph::new(Conventions::default());
+    go.insert(&calling("a/parse.go", 0, false));
+    let mut python = Graph::new(Conventions::default());
+    python.insert(&calling("tools/parse.py", 2, false));
+    let found = [&go, &python].map(|graph| {
+        graph
+            .references("parse", SiteQuery::new(5))
+            .expect("a pick")
+    });
+
+    let read = namesakes(&found);
+
+    let order: Vec<_> = (read.iter())
+        .map(|namesake| (namesake.part, namesake.sites, namesake.picked))
+        .collect();
+    assert_eq!(order, [(1, 2, true), (0, 0, true)]);
+}
+
+/// A file that defines `parse`, vendored or not, and `sites` functions that each call it once.
+fn calling(file: &str, sites: u32, vendored: bool) -> Extraction {
+    let mut extraction = Extraction::default();
+    file.clone_into(&mut extraction.file);
+    let mut parse = Symbol::new("parse", SymbolKind::Function, 1, 1);
+    parse.flags = parse.flags.with_vendored(vendored);
+    extraction.symbols.push(parse);
+    for at in 1..=sites {
+        let caller = Symbol::new(format!("run{at}"), SymbolKind::Function, 1 + at, 1 + at);
+        extraction.symbols.push(caller);
+        let caller = SymbolId(at);
+        extraction
+            .local_calls
+            .push(LocalCall::new(caller, SymbolId(0), 1 + at));
+    }
+    extraction
 }
 
 fn placed<'g>(found: Vec<(&'g str, kartta::Found<'g>)>) -> Vec<(&'g str, &'g str)> {
