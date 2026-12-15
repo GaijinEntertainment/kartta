@@ -632,7 +632,7 @@ function watchThreads(): number {
 	}).length;
 }
 
-test('a watched build takes an edit in without a refresh', {timeout: 30_000}, async () => {
+test('a watched build takes an edit in without a refresh', async () => {
 	const root = tree(1);
 	const kartta = Kartta.open(root);
 	onTestFinished(() => {
@@ -648,7 +648,7 @@ test('a watched build takes an edit in without a refresh', {timeout: 30_000}, as
 	await expect.poll(async () => kartta.stats(), {timeout: 20_000}).toMatchObject({entries: 2});
 });
 
-test.skipIf(process.platform !== 'linux')('close ends the watch thread', {timeout: 30_000}, async () => {
+test.skipIf(process.platform !== 'linux')('close ends the watch thread', async () => {
 	const kartta = opened(tree(1));
 	await kartta.build({watch: true});
 	// constraint: build answers once the watch thread exists, and std names a thread from inside it, so the name can lag

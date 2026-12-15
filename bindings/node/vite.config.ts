@@ -26,4 +26,9 @@ export default defineConfig({
 			'typescript/prefer-readonly-parameter-types': 'off',
 		},
 	},
+	test: {
+		// constraint: a hosted runner's disk or scheduler stalls a test for up to 22 s, past vitest's 5 s and 10 s clocks
+		testTimeout: 60_000,
+		hookTimeout: 60_000,
+	},
 });
