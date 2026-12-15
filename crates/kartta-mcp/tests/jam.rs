@@ -105,14 +105,14 @@ fn the_jamfile_that_invokes_a_rule_is_its_caller() {
             lines(&[
                 r#"<callers of="BuildApp" total="1">"#,
                 r#"<match lang="jam" of="BuildApp" loc="rules.jam:1-4" total="0" file_scope="1">"#,
-                r#"<file_scope path="Jamfile" confidence="likely" hops="1"/>"#,
+                r#"<file_scope path="Jamfile" confidence="likely" hops="1" at="7"/>"#,
                 "</match>",
                 "</callers>",
             ]),
             lines(&[
                 r#"<references of="Sources" total="1">"#,
                 r#"<match lang="jam" of="Sources" loc="Jamfile:4" kind="variable" total="0" file_scope="1">"#,
-                r#"<file_scope path="Jamfile"/>"#,
+                r#"<file_scope path="Jamfile" at="7"/>"#,
                 "</match>",
                 "</references>",
             ]),

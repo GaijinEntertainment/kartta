@@ -4149,7 +4149,7 @@ fn find_callers_lists_the_files_whose_top_level_calls_the_function() {
                     r#"<match lang="bash" of="setup" loc="bin/run.sh:4-6" total="0" "#,
                     r#"file_scope="1">"#,
                 ),
-                r#"<file_scope path="bin/run.sh" hops="1"/>"#,
+                r#"<file_scope path="bin/run.sh" hops="1" at="8"/>"#,
                 "</match>",
                 "</callers>",
             ]),
@@ -4159,7 +4159,7 @@ fn find_callers_lists_the_files_whose_top_level_calls_the_function() {
                     r#"<match lang="bash" of="shared" loc="lib/common.sh:1-3" total="0" "#,
                     r#"file_scope="1">"#,
                 ),
-                r#"<file_scope path="bin/run.sh" confidence="likely" hops="1"/>"#,
+                r#"<file_scope path="bin/run.sh" confidence="likely" hops="1" at="9"/>"#,
                 "</match>",
                 "</callers>",
             ]),
@@ -4217,9 +4217,9 @@ fn find_callers_lists_the_files_whose_top_level_calls_a_caller_at_the_hop_past_i
                     r#"consumers="1">"#,
                 ),
                 r#"<ref name="named" loc="main.nut:3-5" role="consumer" confidence="likely" hops="1" at="4"/>"#,
-                r#"<file_scope path="lib.nut" hops="1"/>"#,
-                r#"<file_scope path="main.nut" hops="2"/>"#,
-                r#"<file_scope path="third.nut" confidence="likely" hops="2"/>"#,
+                r#"<file_scope path="lib.nut" hops="1" at="5"/>"#,
+                r#"<file_scope path="main.nut" hops="2" at="7"/>"#,
+                r#"<file_scope path="third.nut" confidence="likely" hops="2" at="3"/>"#,
                 "</match>",
                 "</callers>",
             ]),
@@ -4230,7 +4230,7 @@ fn find_callers_lists_the_files_whose_top_level_calls_a_caller_at_the_hop_past_i
                     r#"file_scope="1" consumers="1">"#,
                 ),
                 r#"<ref name="named" loc="main.nut:3-5" role="consumer" confidence="likely" hops="1" at="4"/>"#,
-                r#"<file_scope path="lib.nut" hops="1"/>"#,
+                r#"<file_scope path="lib.nut" hops="1" at="5"/>"#,
                 "</match>",
                 "</callers>",
             ]),
@@ -4289,8 +4289,8 @@ fn find_callers_and_find_references_list_the_first_50_file_scope_users_and_count
         assert_eq!(listed, first, "the first 50 in path order: {answer}");
         assert!(
             answer.contains(&format!(
-                "<file_scope path=\"bin/run49.sh\" confidence=\"likely\"{hops}/>\na fixed cap cut these file_scope \
-                 records{way}\n"
+                "<file_scope path=\"bin/run49.sh\" confidence=\"likely\"{hops} at=\"2\"/>\na fixed cap cut \
+                 these file_scope records{way}\n"
             )),
             "{answer}"
         );
@@ -9796,7 +9796,7 @@ fn find_references_names_the_files_whose_top_level_reads_a_constant_and_sees_it(
                 r#"<file path="ts/b.ts" total="1">"#,
                 r#"<ref name="f" lines="4-6" role="consumer" site="read" at="5" confidence="likely"/>"#,
                 "</file>",
-                r#"<file_scope path="ts/b.ts" confidence="likely"/>"#,
+                r#"<file_scope path="ts/b.ts" confidence="likely" at="2"/>"#,
                 "</match>",
                 "</references>",
             ]),
@@ -9806,7 +9806,7 @@ fn find_references_names_the_files_whose_top_level_reads_a_constant_and_sees_it(
                     r#"<match lang="jsts" of="LIMIT" loc="ts/a.ts:1" kind="constant" total="0" reads="1" "#,
                     r#"file_scope="1">"#,
                 ),
-                r#"<file_scope path="ts/b.ts" confidence="likely"/>"#,
+                r#"<file_scope path="ts/b.ts" confidence="likely" at="2"/>"#,
                 "</match>",
                 "</references>",
             ]),
