@@ -158,6 +158,47 @@ class Eval(unittest.TestCase):
         self.assertEqual(self.eval("score").stdout + "\nfiles written in a checkout since its setup:\n", ran.stdout)
         self.assertEqual(len(self.asked()), 4)
 
+    def score(self, answers, *args):
+        suite = json.loads((self.root / "suite.json").read_text())
+        suite["tasks"].append(suite["tasks"][0] | {"id": "t2", "required": ["svc/doc.go"], "optional": []})
+        (self.root / "suite.json").write_text(json.dumps(suite))
+        for (task_id, arm, run), answer in answers.items():
+            transcript = self.root / "out" / "runs" / f"{task_id}.{arm}.{run}.jsonl"
+            transcript.parent.mkdir(parents=True, exist_ok=True)
+            result = [] if answer is None else [{"type": "result", "structured_output": {
+                "files_to_modify": [{"path": path} for path in answer]}}]
+            transcript.write_text("".join(json.dumps(event) + "\n" for event in [{"type": "system"}, *result]))
+        done = self.eval("score", *args)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        parts = done.stdout.split("\n\n")
+        table = parts[1].splitlines()
+        by_arm = {line.split("\t")[0]: dict(zip(table[0].split("\t"), line.split("\t"))) for line in table[1:]}
+        return {arm: (row["mean coverage"], row["mean coverage, unsaturated tasks"]) for arm, row in by_arm.items()}, \
+            parts[2]
+
+    def test_score_names_the_tasks_every_run_of_every_arm_covers_fully(self):
+        both = ["svc/api/handler.go", "svc/store/store.go"]
+        answers = {("t1", "base", 1): both, ("t1", "base", 2): both, ("t1", "tool", 1): both,
+                   ("t2", "base", 1): ["svc/doc.go"], ("t2", "tool", 1): [], ("t2", "tool", 2): ["svc/doc.go"]}
+        means, saturated = self.score(answers)
+        self.assertEqual(means, {"base": ("1.00", "1.00"), "tool": ("0.67", "0.50")})
+        self.assertEqual(saturated, "tasks every run of every arm covers fully: 1 of 2\nt1")
+        means, saturated = self.score(answers, "--only", "t1")
+        self.assertEqual(means, {"base": ("1.00", "-"), "tool": ("1.00", "-")})
+        self.assertEqual(saturated, "tasks every run of every arm covers fully: 1 of 1\nt1")
+
+    def test_a_task_no_arm_ran_counts_among_the_tasks(self):
+        both = ["svc/api/handler.go", "svc/store/store.go"]
+        _, saturated = self.score({("t1", "base", 1): both, ("t1", "tool", 1): both})
+        self.assertEqual(saturated, "tasks every run of every arm covers fully: 1 of 2\nt1")
+
+    def test_a_task_an_arm_did_not_finish_is_not_saturated(self):
+        both = ["svc/api/handler.go", "svc/store/store.go"]
+        means, saturated = self.score({("t1", "base", 1): both, ("t1", "tool", 1): both, ("t1", "tool", 2): None,
+                                       ("t2", "base", 1): ["svc/doc.go"]})
+        self.assertEqual(means, {"base": ("1.00", "1.00"), "tool": ("1.00", "1.00")})
+        self.assertEqual(saturated, "tasks every run of every arm covers fully: 0 of 2")
+
     def test_mine_drafts_a_task_from_a_commit_that_changes_existing_files_in_several_places(self):
         wide = self.commit({"svc/api/handler.go": "3", "svc/store/store.go": "3", "svc/api/handler_test.go": "3",
                             "svc/doc.go": "3", "svc/new/added.go": "3"},
