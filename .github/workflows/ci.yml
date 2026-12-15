@@ -414,15 +414,33 @@ jobs:
             exit 1
           fi
 
-  # Advisories, licences and sources, against the resolved graph rather than the manifests. The other jobs prove the
-  # code we wrote is sound; this one is about the code we did not write, which is most of what ships.
+  # Advisories, licences, bans and sources, against the resolved graph rather than the manifests. The other jobs prove
+  # the code we wrote is sound; this one is about the code we did not write, which is most of what ships. Advisories and
+  # yanked crates move with no commit here, so a pull request checks them only where it changes what they judge, and
+  # the schedule and a manual dispatch check them every time (ADR 4.94).
   deny:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # constraint: a pull request checks out GitHub's merge commit, whose first parent is the base it merges into
+      - name: the advisory inputs the pull request changes
+        id: lock
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- Cargo.lock deny.toml)
+          [[ -z $changed ]] || echo "changed=true" >> "$GITHUB_OUTPUT"
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
+          command-arguments: bans licenses sources
+      - name: advisories
+        if: steps.lock.outputs.changed || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          command-arguments: advisories
 
   # The notices file against Cargo.lock and the pinned toolchain. A dependency or toolchain bump fails here until
   # `python3 notices/generate.py` writes the file that goes with it.
