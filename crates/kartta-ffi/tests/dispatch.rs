@@ -1434,6 +1434,83 @@ fn callers_answers_the_files_whose_top_level_calls_the_root() {
 }
 
 #[test]
+fn a_name_several_graphs_define_lists_its_definitions_nearest_first_and_in_the_namesake_order() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    for (path, text) in [
+        ("app/parse.go", "package app\n\nfunc parse() {}\n"),
+        ("lib/parse.go", "package lib\n\nfunc parse() {}\n"),
+        ("app/parse.py", "def parse():\n    pass\n"),
+    ] {
+        let path = tree.path().join(path);
+        fs::create_dir_all(path.parent().expect("a directory")).expect("the directory");
+        fs::write(&path, text).expect("the file");
+    }
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+    let asked = json!({ "name": "parse", "from": "app/main.go", "limit": 5 });
+
+    let definitions = ok(&kartta, "definitions", &asked);
+    let sources = ok(&kartta, "sources", &asked);
+    let cut = ok(
+        &kartta,
+        "definitions",
+        &json!({ "name": "parse", "from": "app/main.go", "limit": 2 }),
+    );
+    let references = ok(
+        &kartta,
+        "references",
+        &json!({ "name": "parse", "limit": 5 }),
+    );
+
+    let placed = |answer: &Value, key: &str| -> Vec<(String, String)> {
+        let listed = answer[key].as_array().expect("a list");
+        (listed.iter())
+            .map(|item| {
+                let graph = item["graph"].as_str().expect("a graph");
+                let file = item["definition"]["file"].as_str().expect("a file");
+                (graph.to_owned(), file.to_owned())
+            })
+            .collect()
+    };
+    let owned = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        (pairs.iter())
+            .map(|(graph, file)| ((*graph).to_owned(), (*file).to_owned()))
+            .collect()
+    };
+    let nearest = owned(&[
+        ("go", "app/parse.go"),
+        ("python", "app/parse.py"),
+        ("go", "lib/parse.go"),
+    ]);
+    assert_eq!(placed(&definitions, "nearest"), nearest);
+    assert_eq!(placed(&sources, "nearest"), nearest);
+    assert_eq!(placed(&cut, "nearest"), nearest[..2]);
+    let go_pick = references["matches"][0]["symbol"]["file"]
+        .as_str()
+        .expect("go's pick");
+    let go_other = if go_pick == "app/parse.go" {
+        "lib/parse.go"
+    } else {
+        "app/parse.go"
+    };
+    assert_eq!(
+        placed(&references, "namesakes"),
+        owned(&[
+            ("go", go_pick),
+            ("python", "app/parse.py"),
+            ("go", go_other)
+        ])
+    );
+    let picked: Vec<&Value> = (references["namesakes"]
+        .as_array()
+        .expect("namesakes")
+        .iter())
+    .map(|namesake| &namesake["picked"])
+    .collect();
+    assert_eq!(picked, [&json!(true), &json!(true), &json!(false)]);
+}
+
+#[test]
 fn callers_answers_the_files_whose_top_level_calls_a_caller_at_the_depth_past_it() {
     let tree = tempfile::tempdir().expect("a temporary directory");
     fs::create_dir_all(tree.path().join("bin")).expect("bin/");

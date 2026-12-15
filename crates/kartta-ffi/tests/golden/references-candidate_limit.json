@@ -78,6 +78,40 @@
           },
           "total": 1
         }
+      ],
+      "namesakes": [
+        {
+          "definition": {
+            "end_line": 5,
+            "exported": false,
+            "file": "go/close.go",
+            "kind": "method",
+            "line": 5,
+            "name": "close",
+            "owner": "file",
+            "qualified_name": "main.file.close",
+            "signature": "func (file) close()"
+          },
+          "graph": "go",
+          "picked": true,
+          "sites": 1
+        },
+        {
+          "definition": {
+            "end_line": 9,
+            "exported": false,
+            "file": "go/close.go",
+            "kind": "method",
+            "line": 9,
+            "name": "close",
+            "owner": "conn",
+            "qualified_name": "main.conn.close",
+            "signature": "func (conn) close()"
+          },
+          "graph": "go",
+          "picked": false,
+          "sites": 0
+        }
       ]
     }
   },

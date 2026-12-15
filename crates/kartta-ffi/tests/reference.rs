@@ -822,7 +822,7 @@ fn every_key_of_a_golden_is_a_name_of_the_reference() {
 /// The keys no golden holds, because what answers them is no file of a fixture: an unreadable or removed file, a
 /// symlink a Windows checkout does not make, a machine's own path, a watcher that failed. Each comes with the file
 /// whose test pins it.
-const PINNED_ELSEWHERE: [(&str, &str, &str); 31] = [
+const PINNED_ELSEWHERE: [(&str, &str, &str); 32] = [
     ("ContentIndexView", "unindexed", "tests/dispatch.rs"),
     ("FileScope", "certainty", "tests/dispatch.rs"),
     ("FileView", "special", "tests/dispatch.rs"),
@@ -835,6 +835,7 @@ const PINNED_ELSEWHERE: [(&str, &str, &str); 31] = [
     ("GrepView", "stopped_build", "src/handle.rs"),
     ("ListView", "stopped_build", "src/handle.rs"),
     ("ListedView", "target", "tests/dispatch.rs"),
+    ("Matches", "nearest", "tests/dispatch.rs"),
     ("MemoryView", "content_index_mapped", "tests/dispatch.rs"),
     ("Reach", "undispatched", "tests/dispatch.rs"),
     ("StatsAnswer", "content_index_failure", "tests/dispatch.rs"),
@@ -972,7 +973,7 @@ fn every_key_of_the_wire_is_in_a_golden_or_listed_with_the_test_that_pins_it() {
 }
 
 /// The Go and the Node type of each object [`PINNED_ELSEWHERE`] names.
-const BINDING_TYPES: [(&str, &str, &str); 19] = [
+const BINDING_TYPES: [(&str, &str, &str); 20] = [
     ("BuildParams", "BuildOptions", "BuildParams"),
     ("ContentIndexView", "ContentIndexStats", "ContentIndexStats"),
     ("FileScope", "FileScope", "FileScope"),
@@ -984,6 +985,7 @@ const BINDING_TYPES: [(&str, &str, &str); 19] = [
     ("GrepView", "Grep", "Grep"),
     ("ListView", "Listing", "Listing"),
     ("ListedView", "Listed", "Listed"),
+    ("Matches", "Matches[T any]", "Matches<T>"),
     ("MemoryView", "Memory", "Memory"),
     ("Reach", "Reach", "Reach"),
     ("StatsAnswer", "Stats", "Stats"),

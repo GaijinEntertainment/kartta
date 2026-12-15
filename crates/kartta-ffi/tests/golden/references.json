@@ -64,6 +64,41 @@
           "total": 1,
           "type_uses_unrecorded": true
         }
+      ],
+      "namesakes": [
+        {
+          "definition": {
+            "end_line": 9,
+            "exported": true,
+            "file": "cpp/circle.h",
+            "kind": "class",
+            "line": 5,
+            "name": "Circle",
+            "qualified_name": "Circle"
+          },
+          "graph": "cpp",
+          "picked": true,
+          "sites": 1
+        },
+        {
+          "definition": {
+            "end_line": 8,
+            "exported": true,
+            "file": "cpp/circle.h",
+            "flags": [
+              "entry"
+            ],
+            "kind": "method",
+            "line": 8,
+            "name": "Circle",
+            "owner": "Circle",
+            "qualified_name": "Circle::Circle",
+            "signature": "Circle()"
+          },
+          "graph": "cpp",
+          "picked": false,
+          "sites": 0
+        }
       ]
     }
   },

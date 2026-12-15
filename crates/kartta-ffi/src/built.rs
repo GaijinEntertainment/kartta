@@ -2,13 +2,14 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use kartta::{
-    BuildError, BuildOptions, CancelToken, Engine, EngineRefresh, Followed, Follower, Graph, Index,
-    Language, PathFault, Stopped, Unmatched, Watch,
+    BuildError, BuildOptions, CancelToken, Definition, Definitions, Engine, EngineRefresh,
+    Followed, Follower, Graph, Index, Language, PathFault, References, Stopped, Unmatched, Watch,
+    nearest_definitions,
 };
 use serde::Serialize;
 
 use crate::error::{Error, ErrorCode};
-use crate::wire::graph::Wired;
+use crate::wire::graph::{NamesakeView, Wired, graphed};
 use crate::wire::{self, RefreshAnswer, StoppedView, StoredErrors};
 
 pub(crate) const BROKEN: &str =
@@ -161,6 +162,10 @@ pub(crate) struct Graphed<'b, T> {
 pub(crate) struct Matches<'b, T> {
     #[serde(rename = "matches")]
     parts: Vec<Graphed<'b, T>>,
+    #[serde(serialize_with = "graphed", skip_serializing_if = "Vec::is_empty")]
+    nearest: Vec<(&'b str, Definition<'b>)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    namesakes: Vec<NamesakeView<'b>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     read_as: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +213,8 @@ impl<'b, T> Matches<'b, T> {
                 .into_iter()
                 .map(|(graph, answer)| Graphed { graph, answer })
                 .collect(),
+            nearest: Vec::new(),
+            namesakes: Vec::new(),
             read_as: None,
             from_read_as: None,
             to_read_as: None,
@@ -215,6 +222,57 @@ impl<'b, T> Matches<'b, T> {
             from_unmatched: None,
             to_unmatched: None,
         }
+    }
+
+    /// Each part's answer as `view` answers it, the facts beside the parts kept.
+    fn map<U>(self, mut view: impl FnMut(T) -> U) -> Matches<'b, U> {
+        Matches {
+            parts: (self.parts.into_iter())
+                .map(|Graphed { graph, answer }| Graphed {
+                    graph,
+                    answer: view(answer),
+                })
+                .collect(),
+            nearest: self.nearest,
+            namesakes: self.namesakes,
+            read_as: self.read_as,
+            from_read_as: self.from_read_as,
+            to_read_as: self.to_read_as,
+            unmatched: self.unmatched,
+            from_unmatched: self.from_unmatched,
+            to_unmatched: self.to_unmatched,
+        }
+    }
+}
+
+impl<'b> Matches<'b, Definitions<'b>> {
+    /// Each part's definitions as `view` answers them, and beside the parts, where several graphs answer, the first
+    /// `limit` of all their definitions nearest first, as [`nearest_definitions`] merges them.
+    pub(crate) fn nearest_first<U>(
+        mut self,
+        limit: usize,
+        view: impl FnMut(Definitions<'b>) -> U,
+    ) -> Matches<'b, U> {
+        if self.parts.len() > 1 {
+            let each = (self.parts.iter()).map(|part| (part.graph, part.answer.clone()));
+            self.nearest = (nearest_definitions(each, limit).into_iter())
+                .map(|(graph, found)| (graph, found.definition))
+                .collect();
+        }
+        self.map(view)
+    }
+}
+
+impl<'b, C> Matches<'b, (References<'b>, C)> {
+    /// Each part's references as `view` answers them, and beside the parts every definition they select, in the order
+    /// [`NamesakeView::of`] reads them.
+    pub(crate) fn with_namesakes<U>(
+        mut self,
+        view: impl FnMut((References<'b>, C)) -> U,
+    ) -> Matches<'b, U> {
+        self.namesakes =
+            NamesakeView::of(self.parts.iter().map(|part| (part.graph, &part.answer.0)));
+        self.map(view)
     }
 }
 
