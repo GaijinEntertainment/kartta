@@ -461,7 +461,8 @@ const REFERENCES_FILE_SCOPE_CUT: &str =
     "a fixed cap cut these file_scope records - a narrower sites_under lists the rest under it";
 
 /// The `<file_scope>` records of a match: the first [`FILE_SCOPE_LISTED`] of `users`, each with its `hops` where a
-/// walk over callers listed it, and `cut`, the line that says how to reach the rest, when the cap cut them.
+/// walk over callers listed it and the first line that names what lists it, and `cut`, the line that says how to
+/// reach the rest, when the cap cut them.
 fn file_scope_records<'a>(
     users: &'a [FileScope<'_>],
     cut: &'static str,
@@ -476,6 +477,7 @@ fn file_scope_records<'a>(
                 .attr("path", user.file)
                 .optional("confidence", confidence(user.confidence))
                 .optional("hops", hops.then_some(user.depth))
+                .attr("at", user.line)
                 .close()
         })
         .chain(cut)

@@ -1286,7 +1286,7 @@ impl Server {
                        sites come in <file> records, the most sites first, one <ref/> per enclosing symbol and site \
                        kind with site= call, type, read, write or update. A match lists 100 sites and names 50 more \
                        files by count; sites_under lists those under a path. file_scope= counts the files whose top \
-                       level names the symbol, listed with no line. A match names its language where that language \
+                       level names the symbol, at= its first line. A match names its language where that language \
                        records none of its symbol's uses; no language records the reads of a body's local values, the \
                        uses of its local types, or its local functions taken as values, and a call through a value \
                        resolves only where the graph can name its type, so a missing site does not show an unused \
@@ -1468,7 +1468,7 @@ impl Server {
                        per language a <match> with its callers as <ref/> records nearest first, consumer and entry \
                        code ahead of test and generated code within a hop, and counts them by role. file_scope= counts \
                        the files whose top level calls or uses the symbol, at hops 1, or a caller the walk followed, \
-                       at one hop past it, each listed once with no line after the callers, nearest first, unless \
+                       at one hop past it, each once, at= its first line, after the callers, nearest first, unless \
                        role is set. A match with no callers says why: entry point, dead code, or dynamic dispatch for \
                        a callable, or the uses of it as a value that find_references lists, or that its graph \
                        records no such use; find_references for a field, grep for an enum variant. \

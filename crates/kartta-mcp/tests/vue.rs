@@ -87,7 +87,7 @@ fn a_function_the_template_alone_uses_is_used_at_file_scope_and_not_listed_unuse
         [
             r#"<references of="bump" total="1">"#,
             r#"<match lang="jsts" of="bump" loc="Counter.vue:6-8" kind="function" total="0" file_scope="1">"#,
-            r#"<file_scope path="Counter.vue"/>"#,
+            r#"<file_scope path="Counter.vue" at="14"/>"#,
             "</match>",
             "</references>",
         ]
