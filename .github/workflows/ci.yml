@@ -381,7 +381,7 @@ jobs:
 
   # Every image of a toolchain the repository pins, wherever a file under `.github` names it, against that pin: its tag,
   # and the version its digest's configuration states, so an edit of the tag alone fails too.
-  # constraint: no Dependabot ecosystem reads an image that a workflow names, so a toolchain bump moves none (ADR 4.79)
+  # constraint: Dependabot moves the rust and node images' digests alone, so a toolchain bump moves neither (ADR 4.79)
   toolchain-images:
     runs-on: ubuntu-24.04
     steps:
