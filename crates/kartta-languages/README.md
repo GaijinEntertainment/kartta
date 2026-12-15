@@ -4,9 +4,9 @@ Every language the kartta code graph ships, as one set to build an engine with, 
 
 kartta's engine names no language of its own: `Engine::build` takes the languages to build with, each a value
 implementing `kartta_lang::Language`. kartta's own twenty-four live in eighteen language crates, `kartta-lang-jsts`
-holding four and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives every one of them,
-and `select(names)` gives the ones a list names, for a consumer that takes the list from its own caller, so a consumer
-of either function names none of those crates.
+holding four and `kartta-lang-cpp`, `kartta-lang-dshl` and `kartta-lang-jvm` two each. `all()` gives every one of them.
+`select(names)` gives the ones a list names, for a consumer that takes the list from its own caller. A consumer of
+either function names none of those crates.
 
 | Name         | Crate                 | Files                                                                    |
 |--------------|-----------------------|--------------------------------------------------------------------------|
@@ -40,7 +40,7 @@ of either function names none of those crates.
 ## Order
 
 Each language claims its files by extension, and Jam its `jamfile`s by name too, both in any letter case. No two claim
-the same file. The engine hands a file to the first language that claims it, so the order decides only the order the
+the same file. The engine hands a file to the first language that claims it. So the order decides only the order the
 engine lists the graphs and counts of the languages in, and that a consumer's own language put after them gets only the
 files none of them claims.
 
