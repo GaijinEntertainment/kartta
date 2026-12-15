@@ -32,8 +32,18 @@ reach", in three private repositories (2026-12-15, one model at one effort).
 | Tool calls, mean a run | 3.3 | 9.7 | 66% fewer |
 
 Each difference is larger than the spread between two runs of one question. The answers with kartta named more of
-the affected files or the same number, depending on the question. This says nothing about other kinds of question,
-other repositories or other models. The setup is in [the server's README](crates/kartta-mcp/README.md#measured).
+the affected files or the same number, depending on the question.
+
+These figures come from one kind of question: what a change reaches, where the agent starts from a place in the code and
+explores outward. On two other kinds, measured the same way in the same repositories, kartta saved time and not tokens:
+reviewing an incomplete change took 30% fewer seconds and planning a change from its description 27% fewer, with token
+use inside the spread between runs. In both, the agent reads the code it is judging, and kartta does not replace that
+reading. Code generation, where an agent starts from the repository root or a harness makes it read a file in full
+before editing, is not measured; expect the same there. kartta is still useful in that work: it shows the agent what a
+change touches, where it would otherwise find out file by file.
+
+This says nothing about other repositories or other models. The setup is in
+[the server's README](crates/kartta-mcp/README.md#measured).
 
 ## Quick start
 
