@@ -10,7 +10,7 @@ use kartta_fs::{ContentIndexStorage, IgnoreSources};
 ///
 /// Each build field defaults to the engine's own default: no shared cache, no content index, and the ambient thread
 /// pool. [`Config::watch`] defaults to following the tree, [`Config::max_roots`] to [`Config::MAX_ROOTS`], and
-/// [`Config::tools`] to [`ToolSet::Explicit`].
+/// [`Config::tools`] to [`ToolSet::Compact`].
 /// [`Config::from_env`] takes the server's defaults instead, which add a shared cache under the user's cache directory
 /// and a mapped content index.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,11 +49,11 @@ pub struct Config {
 pub enum ToolSet {
     /// One tool per engine question, each call but an `index_stats` listing naming the root it asks about, with
     /// tagged-record answers.
-    #[default]
     Explicit,
     /// Few tools with plain-line answers, each call answering for the launch root, else the repository
     /// [`Server::work_in`](crate::Server::work_in) took, unless it names another repository, and waiting for that
     /// repository's build.
+    #[default]
     Compact,
 }
 
@@ -67,7 +67,7 @@ impl Default for Config {
             watch: true,
             max_roots: Self::MAX_ROOTS,
             update_check: None,
-            tools: ToolSet::Explicit,
+            tools: ToolSet::Compact,
         }
     }
 }
@@ -89,7 +89,7 @@ impl Config {
     /// | `KARTTA_WATCH` | [`Config::watch`]: `off`, `0`, `false` or `no` turns it off |
     /// | `KARTTA_MAX_ROOTS` | [`Config::max_roots`]: a positive count |
     /// | `KARTTA_UPDATE_CHECK` | [`Config::update_check`]: `off`, `0`, `false` or `no` turns it off, as `CI` set does |
-    /// | `KARTTA_TOOLS` | [`Config::tools`]: `explicit` or `compact`; unset or empty is `explicit` |
+    /// | `KARTTA_TOOLS` | [`Config::tools`]: `compact` or `explicit`; unset or empty is `compact` |
     ///
     /// The update check keeps `latest-release` in the `kartta` user cache directory, and is off without one.
     /// The words of `KARTTA_GREP_INDEX`, `KARTTA_WATCH`, `KARTTA_UPDATE_CHECK` and `KARTTA_TOOLS` read in any case.
@@ -246,19 +246,19 @@ fn count(
     count
 }
 
-/// The tool set `raw` names, or the explicit one with a warning when it names none.
+/// The tool set `raw` names, or the compact one with a warning when it names none.
 fn tool_set(raw: Option<String>, warnings: &mut Vec<String>) -> ToolSet {
     let Some(raw) = raw else {
-        return ToolSet::Explicit;
+        return ToolSet::Compact;
     };
     match raw.trim().to_ascii_lowercase().as_str() {
-        "" | "explicit" => ToolSet::Explicit,
-        "compact" => ToolSet::Compact,
+        "" | "compact" => ToolSet::Compact,
+        "explicit" => ToolSet::Explicit,
         _ => {
             warnings.push(format!(
-                "KARTTA_TOOLS={raw:?} is none of explicit and compact; serving the explicit tools"
+                "KARTTA_TOOLS={raw:?} is none of compact and explicit; serving the compact tools"
             ));
-            ToolSet::Explicit
+            ToolSet::Compact
         }
     }
 }
@@ -510,37 +510,43 @@ mod tests {
     }
 
     #[test]
-    fn kartta_tools_selects_the_compact_set_by_its_name_in_any_case() {
-        for compact in ["compact", " Compact "] {
+    fn kartta_tools_unset_empty_or_compact_serves_the_compact_set() {
+        assert_eq!(Config::default().tools, ToolSet::Compact);
+        assert_eq!(read_off(&[]).0.tools, ToolSet::Compact);
+        for compact in ["compact", " Compact ", ""] {
             assert_eq!(
                 read_off(&[("KARTTA_TOOLS", compact)]),
+                (Config::default(), Vec::new()),
+                "{compact:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn kartta_tools_selects_the_explicit_set_by_its_name_in_any_case() {
+        for explicit in ["explicit", "EXPLICIT", " Explicit "] {
+            assert_eq!(
+                read_off(&[("KARTTA_TOOLS", explicit)]),
                 (
                     Config {
-                        tools: ToolSet::Compact,
+                        tools: ToolSet::Explicit,
                         ..Config::default()
                     },
                     Vec::new()
                 ),
-                "{compact:?}"
-            );
-        }
-        for explicit in ["explicit", "EXPLICIT", ""] {
-            assert_eq!(
-                read_off(&[("KARTTA_TOOLS", explicit)]),
-                (Config::default(), Vec::new()),
                 "{explicit:?}"
             );
         }
     }
 
     #[test]
-    fn an_unknown_kartta_tools_warns_and_serves_the_explicit_set() {
+    fn an_unknown_kartta_tools_warns_and_serves_the_compact_set() {
         let (config, warnings) = read_off(&[("KARTTA_TOOLS", "five")]);
 
-        assert_eq!(config.tools, ToolSet::Explicit);
+        assert_eq!(config.tools, ToolSet::Compact);
         assert_eq!(
             warnings,
-            ["KARTTA_TOOLS=\"five\" is none of explicit and compact; serving the explicit tools"]
+            ["KARTTA_TOOLS=\"five\" is none of compact and explicit; serving the compact tools"]
         );
     }
 

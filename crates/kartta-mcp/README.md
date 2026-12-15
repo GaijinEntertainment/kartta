@@ -25,8 +25,8 @@ Any other client launches the server from this command and these arguments:
 { "command": "kartta-mcp", "args": [] }
 ```
 
-Neither line passes a root: the agent names the root in each call but an `index_stats` listing, and `index_root` builds
-the index of a root the server does not hold.
+Neither line passes a root: a call of the default tool set answers for the git repository of the directory the client
+launched the server in, and builds its index on first use.
 
 ## Run
 
@@ -34,28 +34,40 @@ the index of a root the server does not hold.
 kartta-mcp [ROOT]
 ```
 
-`index_root` builds the index of a repository root, and every other tool names the root it answers from; `index_stats`
-without a root lists every root the process holds. A `ROOT` argument, or `KARTTA_ROOT`, starts that build at launch;
-until it finishes, `index_stats` answers that it is building and every other query of that root answers an error saying
-so. The process holds the indexes of up to `KARTTA_MAX_ROOTS` roots and builds one at a time: an `index_root` of
-another root keeps the others, and past the bound drops a root whose build failed, else the least recently asked root
-that is not building. When a call names a root the process holds no index of, it answers an error that names the roots
-it holds.
+The server serves one of two tool sets for the life of its process, as `KARTTA_TOOLS` names it. A `ROOT` argument, or
+`KARTTA_ROOT`, starts the build of that repository at launch in either. The process holds the indexes of up to
+`KARTTA_MAX_ROOTS` roots and builds one at a time; a build past the bound drops a root whose build failed, else the
+least recently asked root that is not building.
+
+The compact set, the default, is six tools with plain-line answers, for an agent that carries every tool it holds on
+every turn. `grep` and `glob` search file contents and paths, `read_definitions` reads the source of symbols by name or
+the outline of a file, `find_usages` lists what calls, references, implements or imports a symbol or a file, each with
+its line, `find_call_path` shows whether one function reaches another and through which, and `index_stats` shows the
+state of each index. A query call answers for the repository its `root` or an absolute path in its arguments names,
+else for the launch root, else for the git repository of the directory the server was launched in, and its answer names
+the repository it read. A query call on a repository the server holds no index of starts its build and waits for it, 15
+minutes at most; `index_stats` neither builds nor waits.
+
+The explicit set, `KARTTA_TOOLS=explicit`, is one tool per engine question with tagged-record answers, for a client
+that builds its own functions on the server. `index_root` builds the index of a repository root, and every other tool
+names the root it answers from; `index_stats` without a root lists every root the process holds. Until a build
+finishes, `index_stats` answers that it is building and every other query of that root answers an error saying so.
+When a call names a root the process holds no index of, it answers an error that names the roots it holds.
 
 A built index follows its tree through the operating system's change notifications, from a watch started before the
 build walked the tree, and refreshes itself from each change, those made while it was built included. `index_stats` says
-`watch="following"`, or `watch="off: <reason>"` when `KARTTA_WATCH` turned it off, the inotify watch limit is too low
-for the tree's directories, the notifications stopped, or the platform has none. `refresh` brings the index up to the
-tree at the paths it is given or across the whole tree, for a watch that is off or a change made where notifications
-do not reach, such as a network mount or a container bind mount. Either reads again only what changed: every build
-keeps the change time of each file it read. A query waits for a refresh under way.
+whether it follows the tree, or why not: `KARTTA_WATCH` turned it off, the inotify watch limit is too low for the tree's
+directories, the notifications stopped, or the platform has none. The explicit set's `refresh` brings the index up to
+the tree at the paths it is given or across the whole tree, for a watch that is off or a change made where notifications
+do not reach, such as a network mount or a container bind mount. Either reads again only what changed: every build keeps
+the change time of each file it read. A query waits for a refresh under way.
 
-An answer is an XML-like envelope written for a model: one root element named for the question, counts as attributes,
-one record per line, and an attribute such as `truncated="true"` only where it applies. The path searches answer plain
-paths instead, one per line; a path holding a control character, or opening with a quote or a parenthesis, is quoted
-and escaped as an attribute value is, and so is such a `path: error` record in the `<failures>` of `grep`, so no record
-reads as the closing line in parentheses of a list that was cut. Where a cap, a depth limit or a filter cut an answer,
-it says how much it left out.
+An answer of the explicit set is an XML-like envelope written for a model: one root element named for the question,
+counts as attributes, one record per line, and an attribute such as `truncated="true"` only where it applies. The path
+searches answer plain paths instead, one per line; a path holding a control character, or opening with a quote or a
+parenthesis, is quoted and escaped as an attribute value is, and so is such a `path: error` record in the `<failures>`
+of `grep`, so no record reads as the closing line in parentheses of a list that was cut. Where a cap, a depth limit or a
+filter cut an answer, it says how much it left out.
 
 | Variable | Effect |
 | --- | --- |
@@ -65,10 +77,10 @@ it says how much it left out.
 | `KARTTA_GREP_INDEX` | `memory`, `file` or `mmap`: where the trigram index that narrows `grep` lives; `mmap` by default, none when empty |
 | `KARTTA_GREP_INDEX_DIR` | where a `file` or `mmap` trigram index lives; the temporary directory by default |
 | `KARTTA_THREADS` | how many threads builds and queries run on; every core by default |
-| `KARTTA_WATCH` | `off`, `0`, `false` or `no`: take in edits only through `refresh`; the tree is followed by default |
+| `KARTTA_WATCH` | `off`, `0`, `false` or `no`: take in edits only through the explicit set's `refresh`; the tree is followed by default |
 | `KARTTA_MAX_ROOTS` | how many roots the server holds an index of at once; 4 by default |
 | `KARTTA_UPDATE_CHECK` | `off`, `0`, `false` or `no`: ask for no newer release; on by default, and off when `CI` is set |
-| `KARTTA_TOOLS` | `explicit` or `compact`: the tool set served; `explicit` by default |
+| `KARTTA_TOOLS` | `compact` or `explicit`: the tool set served; `compact` by default |
 
 A server whose environment sets neither `KARTTA_CACHE_DIR` nor `KARTTA_GREP_INDEX` keeps a cache and a trigram index,
 because every session pays for its build and an agent greps many times in one:
@@ -91,10 +103,10 @@ A server checks whether kartta released a newer `kartta-mcp` than itself. At mos
 which the servers of one user on a machine share, it asks `api.github.com` for the tag of the repository's latest
 release, an HTTPS GET of `/repos/GaijinEntertainment/kartta/releases/latest` through the system's `curl`, which sends
 nothing about the user, the roots or their indexes; a server started within the day reads the answer kept as
-`latest-release` in the `kartta` user cache directory instead. When that release is newer, the first `index_root`
-answer, an error included, and the first `index_stats` answer without a root end with a line that names both versions
-and the release page, and stderr gets the same line. The check runs beside the server and delays no answer: it gives up
-after 5 s, and without `curl`, a network, a reachable proxy or a readable answer it says nothing.
+`latest-release` in the `kartta` user cache directory instead. When that release is newer, the first `index_stats`
+answer without a root and, in the explicit set, the first `index_root` answer, an error included, end with a line that
+names both versions and the release page, and stderr gets the same line. The check runs beside the server and delays no
+answer: it gives up after 5 s, and without `curl`, a network, a reachable proxy or a readable answer it says nothing.
 `KARTTA_UPDATE_CHECK=off`, or `CI` set to any value, turns it off.
 
 stdout carries protocol frames alone, and every diagnostic goes to stderr.

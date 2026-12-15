@@ -14,9 +14,10 @@ use rmcp::transport::stdio;
 const USAGE: &str = "usage: kartta-mcp [ROOT]
 
 Serves the kartta code graph tools over MCP on stdio. ROOT, or KARTTA_ROOT when no ROOT is given, starts indexing
-that repository at launch; without either, the index_root tool builds one. Every tool of the explicit set names the
-root it asks about, which index_stats may leave out to list every root held; a call of the compact set answers for the
-launch root, else the git repository of the working directory, unless it names another repository.
+that repository at launch. A call of the compact set, the default, answers for the launch root, else the git
+repository of the working directory, unless it names another repository, and builds that repository's index on first
+use. Every tool of the explicit set names the root it asks about, which index_stats may leave out to list every root
+held, and its index_root tool builds one.
 
 Environment:
   KARTTA_ROOT            the repository to index at launch
@@ -30,14 +31,15 @@ Environment:
                          (default: mmap; empty: none, and grep reads every file)
   KARTTA_GREP_INDEX_DIR  where a file or mmap trigram index lives (default: the temporary directory)
   KARTTA_THREADS         how many threads builds and queries run on (default: every core)
-  KARTTA_WATCH           off, 0, false or no: take in edits only through the refresh tool (default: follow the tree)
+  KARTTA_WATCH           off, 0, false or no: take in edits only through the explicit set's refresh tool (default:
+                         follow the tree)
   KARTTA_MAX_ROOTS       how many roots the server holds an index of at once (default: 4)
   KARTTA_UPDATE_CHECK    off, 0, false or no: ask for no newer release (default: at most once a day per user cache
                          directory, an HTTPS GET of the latest release's tag from api.github.com through the system's
                          curl, which sends nothing about the user, the roots or their indexes; off when CI is set)
-  KARTTA_TOOLS           explicit or compact: one tool per engine question, each naming its root but index_stats,
-                         which may leave it out, with tagged answers, or a few tools with plain-line answers that wait
-                         for a build (default: explicit)";
+  KARTTA_TOOLS           compact or explicit: a few tools with plain-line answers that wait for a build, or one tool
+                         per engine question, each naming its root but index_stats, which may leave it out, with tagged
+                         answers (default: compact)";
 
 enum Launch {
     Serve(Option<PathBuf>),

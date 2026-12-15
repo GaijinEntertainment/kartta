@@ -145,22 +145,30 @@ fn the_server_lists_its_tools() {
     );
 }
 
+/// The tools a server started with `KARTTA_TOOLS` set to `tools`, or unset when it is `None`, lists, and its
+/// instructions.
+fn served(tools: Option<&str>) -> (Value, String) {
+    let mut client = Client::serving(tools, &[]);
+    let listed = client.request("tools/list", &json!({}))["tools"].clone();
+    (listed, client.instructions.clone())
+}
+
 #[test]
-fn the_explicit_set_is_served_unset_empty_or_named_and_an_unknown_name_keeps_it() {
-    let tools = |client: &mut Client| client.request("tools/list", &json!({}))["tools"].clone();
-    let mut unset = Client::serving(None, &[]);
-    let served = (tools(&mut unset), unset.instructions.clone());
+fn the_compact_set_is_served_unset_empty_or_named_and_an_unknown_name_keeps_it() {
+    let compact = served(Some("compact"));
 
-    for named in ["explicit", "", "Explicit", "five"] {
-        let mut client = Client::serving(Some(named), &[]);
-
-        assert_eq!(
-            (tools(&mut client), client.instructions.clone()),
-            served,
-            "{named:?}"
-        );
+    for named in [None, Some(""), Some(" Compact "), Some("five")] {
+        assert_eq!(served(named), compact, "{named:?}");
     }
-    assert_eq!(served.0.as_array().map(Vec::len), Some(19));
+    assert_eq!(compact.0.as_array().map(Vec::len), Some(6));
+}
+
+#[test]
+fn the_explicit_set_is_served_by_its_name_in_any_case() {
+    let explicit = served(Some("explicit"));
+
+    assert_eq!(served(Some(" Explicit ")), explicit);
+    assert_eq!(explicit.0.as_array().map(Vec::len), Some(19));
 }
 
 /// The most characters a tool description holds: what the tool answers, when to call it or a neighbor, and the limits
