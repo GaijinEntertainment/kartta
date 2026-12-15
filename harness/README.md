@@ -138,7 +138,9 @@ harness/harness eval run suite.json <out-dir> --arms base,kartta --runs 3
 A tree the configuration marks `private` is measured like any other, and outside the machine is named only by its
 `public_name`.
 `leak check` flags each line of a file, or of a git range's messages and added lines, that names one: a configured
-word, a path its closed part holds (where the tree names its `public_copy`, a path under a published prefix that the
+word, the tree's directory name or configured `name` (unless it is its `public_name` or a public source holds it
+as a word),
+a path its closed part holds (where the tree names its `public_copy`, a path under a published prefix that the
 copy does not hold is closed), a source file name longer than eight characters only that part holds, an identifier
 only it declares (a Go top-level `func` or `type`, or a TypeScript `export` declaration); a closing line on stderr
 counts the lines read and the private trees checked, and a private tree whose `path` is not a directory stops the check
