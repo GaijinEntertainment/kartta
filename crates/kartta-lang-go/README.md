@@ -28,6 +28,15 @@ as the file's declarations spell it. `s.client.Do()` in `func f(s *Server)` reco
 `func (w *Widget) run()` records `Widget`. The graph follows the path through the value types each definition records, a
 field's type or a function's results, to the method the call reaches.
 
+A member call that binds no method and reaches a struct field of function type calls the value the field holds. The
+graph binds it to each function or method that code of the caller's own package assigns to the field on a line that
+holds no other write, `s.F = s.m` or `F: fn` on its own line of a struct literal. A function literal assigned to the
+field binds nothing, and neither does a function that another package assigns.
+
+A type implements an interface by its method set, and the graph counts toward that set only the methods the type's own
+package declares on it. A method an embedded field promotes counts for none, so a call through an interface does not
+reach a type that satisfies it only with a promoted method.
+
 A name outside a call is a use of what it names, unless a local binding covers it. Such a name is a type in a signature,
 a field, a conversion, or a package-level value or function.
 
