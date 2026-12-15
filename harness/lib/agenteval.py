@@ -32,13 +32,17 @@ for a client that keeps one between runs. A run ends with its answer: the proces
 run writes <out-dir>/trees/<task>/<arm>/ (the checkouts), <out-dir>/runs/<task>.<arm>.<n>.jsonl (the transcripts),
 skips a run whose transcript already holds a result, and ends with score. score reads every transcript of the chosen
 tasks and arms, and prints one TSV row per run (task, arm, run, coverage, found/required, extra files, tokens, seconds,
-tool calls, calls of the arm's servers), one row per arm, the tasks every run of every arm covers fully, and the
-environments the runs loaded, and writes <out-dir>/scores.json.
+tool calls, calls of the arm's servers), one row per arm, the tasks every run of every arm covers fully, the finished
+runs that named a path outside their checkout, and the environments the runs loaded, and writes
+<out-dir>/scores.json. A Read, Grep or Glob call counts by its path arguments, Glob's pattern among them and Grep's
+not, a Bash call by the absolute and ~ paths its text holds, /dev/ aside: a command can leave the checkout without
+naming a path, and a search pattern in a command that starts with / reads as one.
 """
 import argparse
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import signal
 import statistics
@@ -68,6 +72,8 @@ file that must be created. Completeness matters: a file the change needs that is
 you, and so does a file that does not need to change.
 
 """
+TOOL_PATHS = {"Read": ("file_path",), "Grep": ("path",), "Glob": ("path", "pattern")}
+BASH_PATH = re.compile(r"'([~/][^']*)'|\"([~/][^\"]*)\"|(?:^|(?<=[\s'\"=<>(;|&,{]))([~/][^\s'\"`;|&<>(),{}]*)")
 NO_MEMORY_WRITES = """Write nothing to a memory, a note store or a knowledge base while you work: a later run of this \
 task would read it.
 
@@ -221,6 +227,21 @@ def answered_files(answer, root, known, ignore):
     return out
 
 
+def outside_path(call, root):
+    """The first path a tool call names outside the checkout, or None."""
+    given = call.get("input") or {}
+    if call["name"] == "Bash":
+        paths = [path for quoted in BASH_PATH.findall(str(given.get("command", ""))) for path in quoted
+                 if path and not posixpath.normpath(path).startswith("/dev/")]
+    else:
+        paths = [given[key] for key in TOOL_PATHS.get(call["name"], ()) if isinstance(given.get(key), str)]
+    for path in paths:
+        target = Path(os.path.normpath(root / os.path.expanduser(path)))
+        if target != root and root not in target.parents:
+            return path
+    return None
+
+
 def grade(task, arm, run, root, out_dir, ignore):
     """One run's row, or None when its transcript holds no result."""
     log = events(transcript_path(out_dir, task, arm, run))
@@ -229,7 +250,7 @@ def grade(task, arm, run, root, out_dir, ignore):
         return None
     started = next((event for event in log if event.get("subtype") == "init"), {})
     own = set(arm.get("mcp", {}))
-    calls = [block["name"] for event in log if event.get("type") == "assistant"
+    calls = [block for event in log if event.get("type") == "assistant"
              for block in (event.get("message") or {}).get("content") or []
              if isinstance(block, dict) and block.get("type") == "tool_use"]
     required, optional = task["required"], task.get("optional", [])
@@ -245,7 +266,8 @@ def grade(task, arm, run, root, out_dir, ignore):
         "tokens": sum(each.get(key, 0) for each in usage for key in
                       ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")),
         "calls": len(calls),
-        "own_calls": sum(name.startswith("mcp__") and name.split("__")[1] in own for name in calls),
+        "own_calls": sum(call["name"].startswith("mcp__") and call["name"].split("__")[1] in own for call in calls),
+        "outside": [path for path in (outside_path(call, root) for call in calls) if path],
         "environment": {
             "client": started.get("claude_code_version"),
             "plugins": sorted(plugin.get("name", "") for plugin in started.get("plugins") or []),
@@ -283,6 +305,12 @@ def report(rows, out_dir, task_ids, arm_names, unfinished):
             f"{statistics.mean(len(row['extra']) for row in of_arm):.1f}")))
     print(f"\ntasks every run of every arm covers fully: {len(saturated)} of {len(task_ids)}"
           + "".join(f"\n{task}" for task in saturated))
+    outside = [row for row in rows if row["outside"]]
+    print(f"\nruns that named a path outside their checkout, a Bash command by the paths its text holds: "
+          f"{len(outside)} of {len(rows)}" + "".join(
+              "\n" + "\t".join(str(value) for value in (row["task"], row["arm"], row["run"], len(row["outside"]),
+                                                         *row["outside"][:5]))
+              for row in outside))
     print("\nenvironments the runs loaded beside each arm's own servers:")
     loaded = {}
     for row in rows:

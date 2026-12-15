@@ -76,7 +76,11 @@ harness/harness eval score suite.json <out-dir>
   `<out-dir>/runs/<task>.<arm>.*`.
 - The prompt tells the agent to read and search nothing outside its checkout, as an instruction and not a guarantee. In
   a trial on 2026-12-11, 4 of 19 runs searched the whole disk for a directory by name, which can reach another copy of
-  the repository that holds the answer.
+  the repository that holds the answer. The report lists each finished run whose `Read`, `Grep`, `Glob` or `Bash` calls
+  named a path outside its checkout, with the count of such calls and the first outside path of each, up to five. `Glob`
+  counts by its `pattern` too, `Grep` by its `path` alone. A `Bash` command counts by the absolute and `~` paths its
+  text holds, `/dev/` aside, so a command that leaves the checkout another way goes uncounted, and a search pattern in a
+  command that starts with `/` counts as a path: read the listed paths before you conclude.
 - A run ends when its answer is written, and `run` then stops the processes the agent left. A shell left in the
   background would hold the run, and its place among the parallel runs, until the shell ended.
 - `--no-memory-writes` adds to every arm's prompt that the agent writes to no memory, note store or knowledge base. Pass

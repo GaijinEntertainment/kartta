@@ -158,7 +158,7 @@ class Eval(unittest.TestCase):
         self.assertEqual(self.eval("score").stdout + "\nfiles written in a checkout since its setup:\n", ran.stdout)
         self.assertEqual(len(self.asked()), 4)
 
-    def score(self, answers, *args):
+    def score(self, answers, *args, calls=None, section=2):
         suite = json.loads((self.root / "suite.json").read_text())
         suite["tasks"].append(suite["tasks"][0] | {"id": "t2", "required": ["svc/doc.go"], "optional": []})
         (self.root / "suite.json").write_text(json.dumps(suite))
@@ -167,14 +167,17 @@ class Eval(unittest.TestCase):
             transcript.parent.mkdir(parents=True, exist_ok=True)
             result = [] if answer is None else [{"type": "result", "structured_output": {
                 "files_to_modify": [{"path": path} for path in answer]}}]
-            transcript.write_text("".join(json.dumps(event) + "\n" for event in [{"type": "system"}, *result]))
+            made = (calls or {}).get((task_id, arm, run), [])
+            used = [{"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": name, "input": given} for name, given in made]}}]
+            transcript.write_text("".join(json.dumps(event) + "\n" for event in [{"type": "system"}, *used, *result]))
         done = self.eval("score", *args)
         self.assertEqual(done.returncode, 0, done.stderr)
         parts = done.stdout.split("\n\n")
         table = parts[1].splitlines()
         by_arm = {line.split("\t")[0]: dict(zip(table[0].split("\t"), line.split("\t"))) for line in table[1:]}
         return {arm: (row["mean coverage"], row["mean coverage, unsaturated tasks"]) for arm, row in by_arm.items()}, \
-            parts[2]
+            parts[section]
 
     def test_score_names_the_tasks_every_run_of_every_arm_covers_fully(self):
         both = ["svc/api/handler.go", "svc/store/store.go"]
@@ -198,6 +201,32 @@ class Eval(unittest.TestCase):
                                        ("t2", "base", 1): ["svc/doc.go"]})
         self.assertEqual(means, {"base": ("1.00", "1.00"), "tool": ("1.00", "1.00")})
         self.assertEqual(saturated, "tasks every run of every arm covers fully: 0 of 2")
+
+    def test_score_lists_the_runs_that_named_a_path_outside_their_checkout(self):
+        both = ["svc/api/handler.go", "svc/store/store.go"]
+        checkout = self.root / "out" / "trees" / "t1" / "tool"
+        calls = {("t1", "tool", 1): [("Read", {"file_path": str(checkout / "svc/doc.go")}),
+                                     ("Glob", {"pattern": "**/*.go", "path": str(checkout)}),
+                                     ("Grep", {"pattern": "/page", "path": "svc"}),
+                                     ("Grep", {"pattern": "page", "path": ".."}),
+                                     ("Glob", {"pattern": "*.go", "path": str(self.root)}),
+                                     ("Read", {"file_path": str(self.repo / "svc/api/handler.go")}),
+                                     ("Glob", {"pattern": "../**/handler.go"}),
+                                     ("Bash", {"command": f"cat {checkout}/svc/doc.go 2>/dev/null"}),
+                                     ("Bash", {"command": "find / /opt -name repo -type d"}),
+                                     ("Bash", {"command": "ls /dev/../tmp"}),
+                                     ("Bash", {"command": "ls ~/notes"}),
+                                     ("Read", {"file_path": "/dev/../etc/hosts"}),
+                                     ("Bash", {"command": "true;/etc/hosts"}),
+                                     ("Bash", {"command": "cat {,/etc/passwd}"}),
+                                     ("Bash", {"command": "cat '/tmp/outside file'"})],
+                 ("t1", "base", 1): [("Bash", {"command": "rg -n page svc 2>/dev/null"})]}
+        _, listed = self.score({("t1", "base", 1): both, ("t1", "tool", 1): both}, calls=calls, section=3)
+        self.assertEqual(listed, "runs that named a path outside their checkout, a Bash command by the paths its text "
+                         f"holds: 1 of 2\nt1\ttool\t1\t11\t..\t{self.root}\t{self.repo / 'svc/api/handler.go'}\t"
+                         "../**/handler.go\t/")
+        row, = (row for row in json.loads((self.root / "out" / "scores.json").read_text()) if row["outside"])
+        self.assertEqual(row["outside"][-1], "/tmp/outside file")
 
     def test_mine_drafts_a_task_from_a_commit_that_changes_existing_files_in_several_places(self):
         wide = self.commit({"svc/api/handler.go": "3", "svc/store/store.go": "3", "svc/api/handler_test.go": "3",
