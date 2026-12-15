@@ -5,8 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # constraint: Dependabot's cargo default moves the lock alone while a requirement admits the new version, which CI
-    # fails
+    # constraint: GitHub's service does not pass this strategy to the cargo updater
+    # (dependabot/dependabot-core#12392), so a bump still moves Cargo.lock alone while a requirement admits the new
+    # version; kept for the day it does (ADR 4.64)
     versioning-strategy: increase
     groups:
       cargo-deps:
