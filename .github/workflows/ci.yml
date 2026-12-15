@@ -336,6 +336,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: bindings/node/.nvmrc
+          cache: npm
+          cache-dependency-path: bindings/node/package-lock.json
       - run: npm ci --ignore-scripts
       # The vp that package-lock.json pins, so the toolchain moves with the lockfile rather than with an action.
       # constraint: a Windows step runs in PowerShell, where `$GITHUB_PATH` is an empty variable and not the file
