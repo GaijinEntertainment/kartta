@@ -63,7 +63,8 @@ difference consists of.
 
 - `rev` keys a binary by commit, so an ADR-only commit builds again: `git diff --stat` shows when an earlier target
   serves. A variant read from an environment variable needs its own `KARTTA_CACHE_DIR`.
-- `answers` and `call` remove every `KARTTA_*` variable, so cap threads with `--threads`, not the environment.
+- `answers` and `call` remove every `KARTTA_*` variable, so cap threads with `--threads`, not the environment. Every
+  server the parity flows start serves the explicit set by `KARTTA_TOOLS=explicit`, the set the plan speaks.
 - `parity perf` reads 0% on a change whose cost lands at the first graph resolve, since `index_repo` resolves no call:
   the `resolution` bin shows it (`notes/timing.md`).
 - Each server is spoken to as its own `tools/list` says (`index_repo`, or `index_root` with a `root` on every call),

@@ -40,6 +40,7 @@ def hello(proc):
 def main():
     binary, tree = sys.argv[1:3]
     env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
+    env["KARTTA_TOOLS"] = "explicit"
     env["KARTTA_CACHE_DIR"] = ""
     env["KARTTA_GREP_INDEX"] = ""
     env["KARTTA_THREADS"] = "2"

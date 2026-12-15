@@ -62,6 +62,7 @@ def main():
     args = parser.parse_args()
 
     env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
+    env["KARTTA_TOOLS"] = "explicit"
     env["KARTTA_WATCH"] = "off"
     env["KARTTA_THREADS"] = args.threads
     if args.cache is not None:
