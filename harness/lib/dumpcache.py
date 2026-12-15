@@ -43,8 +43,10 @@ Prints the dump's or the binary's path on the last line of stdout.
 Builds run one at a time under a lock, into one shared target directory, and each bin is copied out per key. Two
 agents asking for one dump wait on each other, and the second reads the first's file. Keys not used for 48 hours are
 pruned, with their worktrees, unless `--pin` marked them or a live `unit-*` branch names them: a commit the branch
-holds or held before a rebase, the base each of those sat on, or a checkout state on one of them. Pin the key of a
-variant whose figure an ADR or a PR cites, so the figure can be read again after its unit is gone.
+holds or held before a rebase, the base each of those sat on, or a checkout state on one of them. `harness dump prune`
+removes the same keys at once, whatever their age, and keeps `origin/main`'s tip. A run holds its key until it exits,
+so neither prune removes it under the run. Pin the key of a variant whose
+figure an ADR or a PR cites, so the figure can be read again after its unit is gone.
 """
 
 import argparse
@@ -115,10 +117,10 @@ def tree_state(tree):
     return f"files {digest(listing, 16)}\n"
 
 
-def locked(path):
+def locked(path, operation=fcntl.LOCK_EX):
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = path.open("w")
-    fcntl.flock(handle, fcntl.LOCK_EX)
+    fcntl.flock(handle, operation)
     return handle
 
 
@@ -160,22 +162,41 @@ def prune(now):
         prune_unlocked(now)
 
 
-def prune_unlocked(now):
+def prune_unlocked(now, keep_seconds=KEEP_SECONDS, held=frozenset()):
     live = None
     for entry in CACHE.iterdir():
-        if not entry.is_dir() or entry.name == "target" or now - entry.stat().st_mtime < KEEP_SECONDS:
+        if not entry.is_dir() or entry.name == "target" or now - entry.stat().st_mtime < keep_seconds:
             continue
-        if (entry / "pin").exists():
+        if (entry / "pin").exists() or entry.name in held:
             continue
         if live is None:
             live = live_unit_commits()
         if entry.name[:12] in live:
             continue
-        checkout = entry / "src"
-        if checkout.exists():
-            subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(checkout)], check=False)
-        shutil.rmtree(entry, ignore_errors=True)
-        print(f"pruned {entry.name}", file=sys.stderr)
+        with (CACHE / f".{entry.name}.lock").open("a") as using:
+            try:
+                fcntl.flock(using, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            checkout = entry / "src"
+            if checkout.exists():
+                subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(checkout)], check=False)
+            shutil.rmtree(entry, ignore_errors=True)
+            print(f"pruned {entry.name}", file=sys.stderr)
+
+
+def cache_size():
+    """The bytes of every file under the dump cache, the shared target included, and the number of keys it holds."""
+    if not CACHE.is_dir():
+        return 0, 0
+    total = 0
+    for directory, _, names in os.walk(CACHE):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(directory, name)).st_size
+            except FileNotFoundError:
+                continue
+    return total, sum(1 for entry in CACHE.iterdir() if entry.is_dir() and entry.name != "target")
 
 
 def resolve(rev):
@@ -264,6 +285,8 @@ def main():
     if args.expect_key and key != args.expect_key:
         sys.exit(f"{args.rev} has key {key} now, not {args.expect_key}: it was edited after the run took its key, "
                  "so this call would measure another state; hold edits until the run ends")
+    # constraint: a prune passes a key whose lock is held, so the handle stays open until the run exits
+    using_key = locked(CACHE / f".{key}.lock", fcntl.LOCK_SH)  # noqa: F841 - held for its lock, never read
     now = time.time()
     revision = CACHE / key
     if revision.exists():

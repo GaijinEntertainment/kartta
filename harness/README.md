@@ -275,7 +275,7 @@ harness/
   notes/                the details, traps and figures of each flow
 <cache>/
   targets/<sha12>/      a revision's kartta-mcp; targets/shared/ is the one CARGO_TARGET_DIR they build in
-  dumps/<key>/          dump bins and dumps per commit or checkout state, pruned after 48 h unused
+  dumps/<key>/          dump bins and dumps per commit or checkout state, pruned after 48 h unused or by `dump prune`
   trees/, compilers/    what `setup` fetches
   runs/, scratch/, series/, probes/, perf-cache/, grep-index/
 ```

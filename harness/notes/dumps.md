@@ -39,6 +39,10 @@
   each file's path, size and time), so a tree that moved is dumped again.
 - A key unused for 48 hours is pruned, unless `--pin WHY` marked it or a live `unit-*` branch of the configured
   checkout names it (its commits before and after a rebase, and their bases).
+- `dump prune` removes those keys at once, whatever their age, with their worktree registrations, and keeps the tip of
+  `origin/main` and a key a `dump one` run holds; it waits for a build that runs, and prints the cache's size and keys
+  before and after. Run it after a unit lands, and not while a comparison reads the dumps of a key nothing holds: a
+  run holds its key only until `dump one` exits, before `dump families` or `edges delta` reads the file.
 
 ## Traps
 
