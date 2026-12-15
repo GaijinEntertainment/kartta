@@ -41,40 +41,35 @@ cargo install --locked kartta-mcp
 claude mcp add --scope user kartta -- kartta-mcp
 ```
 
-Then ask the agent a question about the repository: it builds the index of a root the server does not hold yet. Other
-clients, the library and the bindings are under [Install](#install).
+Then ask the agent a question about the repository: the first call builds its index. Other clients, the library and
+the bindings are under [Install](#install).
 
 ## What an agent gets
 
-The MCP server gives an agent 19 tools, and each answers a question the agent would otherwise answer by reading
-files:
+The MCP server gives an agent six tools by default, and each answers a question the agent would otherwise answer by
+reading files:
 
 | The agent asks | Tool |
 | --- | --- |
-| Where is this defined? | `find_symbols` |
-| What does this file define? | `file_outline` |
-| Show me the source of these three functions. | `read_definitions` |
-| Who calls this, and who calls them? | `find_callers` |
-| What does this call? | `find_callees` |
+| Who calls, references, implements or imports this, and who calls them? | `find_usages` |
+| What does an edit of these lines reach? | `find_usages` |
 | Does this reach that through calls, and by which chain? | `find_call_path` |
-| Where is this type, field or constant used? | `find_references` |
-| What implements this interface or extends this class? | `find_implementations` |
-| Which files import or include this file? | `find_importers` |
-| What does an edit of these lines reach? | `impact_of_edit` |
-| What does this whole diff reach? | `impact_of_change` |
-| What does nothing call? | `find_unused` |
-| Which file has a name like this? | `find_files` |
-| Which files match this glob? | `glob_files` |
-| What is in this directory? | `list_dir` |
+| Show me the source of these three functions, or what this file defines. | `read_definitions` |
 | Which lines match this regular expression? | `grep` |
+| Which file has this name or matches this glob, and what is in this directory? | `glob` |
 
-`index_root` builds the index of a repository, `index_stats` shows what it holds, and `refresh` reads again what
-changed where the operating system reports no changes.
+`index_stats` shows what each index holds and whether it is still building. Every other call answers for the
+repository the server was launched in unless it names another, builds that repository's index on first use, and waits
+for a build under way.
+
+A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit` for the explicit set: 19 tools, one
+per engine question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of_change` and
+`find_unused` among them ([the crate's README](crates/kartta-mcp/README.md)).
 
 An agent asks by name. It names a symbol, bare or qualified, and needs no file, line or column; a name that nothing
-defines answers the closest names that exist. What comes back is small: a caller or a use is one record with its file
-and lines, so a list of sites is all the agent has to read. Where the graph bound a call through the module layout or
-by its name alone, the record says so, and the agent can ask for the certain ones only.
+defines answers what the index holds instead. What comes back is small: a caller or a use is one line with its file and
+line number, so a list of sites is all the agent has to read. Where the graph bound a call through the module layout
+or by its name alone, the answer marks it.
 
 By default the index takes in each edit as the operating system reports it, so an answer describes the code as it is
 and not as it was when the session began. On Kubernetes, a caller in a new file was listed 56 ms to 1.4 s after the
@@ -83,7 +78,7 @@ write, over five writes.
 Structure and text come from one index: the same server answers path search, globs and regular expressions, so the
 agent needs no second tool for the lines a graph does not hold. Vendored code answers too: a dependency committed to
 the tree is in the graph with the rest, and ranks after the repository's own code. One server holds several
-repositories; every query names the root it asks about, and `index_stats` without a root lists them all.
+repositories, and `index_stats` lists them all.
 
 ## On real repositories
 
