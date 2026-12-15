@@ -30,26 +30,23 @@ use crate::state::{Dropped, Indexed, Request, Served, Started, Unready};
 type Held = Result<Arc<Served>, String>;
 
 /// The instructions the compact set's `initialize` answer carries. They name the tools of the whole set.
-pub(super) const INSTRUCTIONS: &str = "This session has the kartta MCP server: a syntactic code-intelligence \
-    index and code graph of the working \
-    directory. Use it for code navigation and analysis: where things are, what uses what, how one part reaches \
-    another.\n\nSearching for a symbol's name as text is the habit to drop here. A text search returns every line \
-    that spells the name, comments, strings and namesakes included, one level of callers per search. The graph \
-    answers for the one symbol you mean.\n\n- Who calls, references, implements or imports a symbol or a file, and \
-    where a type, a field or a constant is read, written or constructed: call find_usages before any text search of \
-    the name. Its depth follows callers of callers, up to three levels.\n- Whether one function reaches another, and \
-    through which functions: find_call_path.\n- The code of a function, method, type or constant: read_definitions, \
-    by name, without knowing the file; it returns the bytes a file read returns. Given a file path, the outline of \
-    its definitions.\n- Text that is not a symbol, such as a message, a key or a pattern: grep. File names and \
-    directory listings: glob. Use them in place of shell grep, rg, find and ls and the built-in search tools; each \
-    takes several patterns in one call.\n- Whether an index is built, building or failed: index_stats. Other calls \
-    wait for a build.\n\nThe files you are going to change are different: read those as you normally would.\n\nThe \
-    graph is built from syntax, with no compiler behind it: a close approximation, not exact. An answer says where \
-    it approximates: it marks a use it bound loosely and counts the uses it could not bind. A list of usages can \
-    still miss one; where completeness matters, confirm with one grep for the name after find_usages, not in place \
-    of it.\n\nEach answer names the repository it read, by default the one the server started in. In another \
-    checkout or git worktree, pass root or absolute paths; each is indexed on first use. Where a name exists in \
-    several languages, language picks one.";
+pub(super) const INSTRUCTIONS: &str = "This session has the kartta MCP server: a syntactic code-intelligence index and \
+    code graph. Use it for code navigation and analysis: where things are, what uses what, how one part reaches \
+    another.\n\nSearching for a symbol's name as text is the habit to drop here. A text search returns every line that \
+    spells the name, comments, strings and namesakes included, one level of callers per search. The graph answers for \
+    the one symbol you mean.\n\n- Who calls, references, implements or imports a symbol or a file, and where a type, a \
+    field or a constant is read, written or constructed: call find_usages before any text search of the name. Its \
+    depth follows callers of callers, up to three levels.\n- Whether one function reaches another, and through which \
+    functions: find_call_path.\n- The code of a function, method, type or constant: read_definitions, by name, without \
+    knowing the file; it returns the bytes a file read returns. Given a file path, the outline of its definitions.\n- \
+    Text that is not a symbol, such as a message, a key or a pattern: grep. File names and directory listings: glob. \
+    Use them in place of shell grep, rg, find and ls and the built-in search tools; each takes several patterns in one \
+    call.\n- Whether an index is built, building or failed: index_stats. Other calls wait for a build.\n\nThe files \
+    you are going to change are different: read those as you normally would.\n\nThe graph is built from syntax, with \
+    no compiler behind it: a close approximation, not exact. An answer says where it approximates: it marks a use it \
+    bound loosely and lists the uses it could not bind. A list of usages can still miss one.\n\nEach answer names the \
+    repository it read, by default the one the server started in. In another checkout or git worktree, pass root or \
+    absolute paths; each is indexed on first use. Where a name exists in several languages, language picks one.";
 
 /// The names a call's `root` is read by: the schema's, and those an agent guesses for it.
 const ROOT_NAMES: [&str; 4] = ["root", "repo", "repository", "cwd"];
