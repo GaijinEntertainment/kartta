@@ -1,5 +1,5 @@
-// Command stackhwm measures the deepest stack each wire call takes on a Go cgo thread. Every call runs on a fresh thread
-// the Go runtime starts, so its stack is the libc's default; the C wrapper paints the stack below itself, calls
+// Command stackhwm measures the deepest stack each wire call takes on a Go cgo thread. Every call runs on a fresh
+// thread the Go runtime starts, so its stack is the libc's default; the C wrapper paints the stack below itself, calls
 // kartta_call, and scans up from the stack's low end for the first word the call changed.
 // Since ADR 4.76, kartta_call runs each method on a thread of 8 MiB of its own, so the depth it finds is the caller's
 // share, the about 2 KiB that ADR states; the method's own depth shows only on a checkout before that rule.
@@ -293,7 +293,8 @@ func deepGlob(handle *C.KarttaHandle, label string) {
 	}
 }
 
-// huge asks for lengths no real pattern has: a recursion that no limit bounds shows as a stack that grows with the depth.
+// huge asks for lengths no real pattern has: a recursion that no limit bounds shows as a stack that grows with the
+// depth.
 func huge(handle *C.KarttaHandle) {
 	for _, depth := range []int{10_000, 30_000, 100_000, 300_000, 1_000_000} {
 		for _, call := range []struct {

@@ -57,7 +57,9 @@ func main() {
 	}
 }
 
-func census(fset *token.FileSet, imp types.Importer, path string, files []*ast.File, root string, list bool, tally map[string]int) {
+func census(
+	fset *token.FileSet, imp types.Importer, path string, files []*ast.File, root string, list bool, tally map[string]int,
+) {
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
 	config := types.Config{Importer: imp, Error: func(error) {}, FakeImportC: true}
 	pkg, _ := config.Check(path, fset, files, info)
