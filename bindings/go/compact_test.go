@@ -8,16 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"dev.gaijin.team/go/kartta"
 	"dev.gaijin.team/go/kartta/wire"
 )
 
-// The tests below rebuild, from wire calls alone, the facts that kartta-mcp's compact find_usages and read_definitions
-// print for the wire's fixture tree: each place a subject is used, with its line, how it uses the subject, the
-// definition it sits in, the confidence its mark reads and whether a closure holds the call, and each definition a name
-// selects with its text.
+// The tests below rebuild, from wire calls alone, the facts that kartta-mcp's compact find_usages, read_definitions,
+// find_call_path and grep print for the wire's fixture tree: each place a subject is used, with its line, how it uses
+// the subject, the definition it sits in, the confidence its mark reads and whether a closure holds the call; each
+// definition a name selects with its text; a chain of calls with each calling line and its marks, or how far a miss
+// searched and the calls it could not follow; and each run of grep matches headed by the definition holding it.
 
 // usage is one place a find_usages answer lists.
 type usage struct {
@@ -275,6 +277,220 @@ func Test_compactReadDefinitions(t *testing.T) {
 		want := []string{"4-6 func func run()", "8-8 func func helper()", "10-12 func func unused()"}
 		if !slices.Equal(got, want) {
 			t.Errorf("the outline of go/run.go = %v, want %v", got, want)
+		}
+	})
+}
+
+// lines is a definition's lines as the compact answers write them: start-end, or the one line it sits on.
+func lines(definition wire.Definition) string {
+	if definition.EndLine > definition.Line {
+		return fmt.Sprintf("%d-%d", definition.Line, definition.EndLine)
+	}
+	return fmt.Sprint(definition.Line)
+}
+
+// place is a definition as the compact answers write it: its file, its lines, and its qualified name.
+func place(definition wire.Definition) string {
+	return fmt.Sprintf("%s:%s %s", definition.File, lines(definition), definition.QualifiedName)
+}
+
+// callLine is the line of hop's call, read over the wire from the source of the definition that makes it, trimmed, as
+// the compact find_call_path reads it.
+func callLine(t *testing.T, k *kartta.Kartta, hop wire.Reached) string {
+	t.Helper()
+	line, limit := hop.Symbol.Line, 1
+	found := only(k.Sources(wire.SourcesParams{
+		Name: hop.Symbol.QualifiedName, PathPrefix: hop.Symbol.File, Line: &line, Limit: &limit, MaxLineBytes: 200,
+	}))(t)
+	if len(found.Found) != 1 || found.Found[0].Source == nil {
+		t.Fatalf("the source of %s: %+v", place(hop.Symbol), found)
+	}
+	source := found.Found[0].Source
+	return strings.TrimSpace(strings.Split(source.Text, "\n")[hop.Line-source.FirstLine])
+}
+
+// chain is a found call path as the compact find_call_path writes it: its length, then each hop's definition and its
+// calling line with the line's marks, then the reached definition.
+func chain(t *testing.T, k *kartta.Kartta, path wire.CallPath) []string {
+	t.Helper()
+	if !path.Found {
+		t.Fatalf("no chain from %s to %s: %+v", place(path.From), place(path.To), path)
+	}
+	calls := "calls"
+	if len(path.Hops) == 1 {
+		calls = "call"
+	}
+	got := []string{fmt.Sprintf("reached in %d %s:", len(path.Hops), calls)}
+	for _, hop := range path.Hops {
+		got = append(got, place(hop.Symbol), fmt.Sprintf("  %d%s: %s", hop.Line, marks(hop), callLine(t, k, hop)))
+	}
+	return append(got, place(path.To))
+}
+
+// marks are the marks of a hop's call, as the compact find_call_path writes them: the confidence tier below certain,
+// the method it binds through, and a closure holding it.
+func marks(hop wire.Reached) string {
+	var written []string
+	switch {
+	case hop.Confidence < 50:
+		written = append(written, "guess")
+	case hop.Confidence < 80:
+		written = append(written, "likely")
+	}
+	if hop.Through != nil {
+		written = append(written, "through "+hop.Through.QualifiedName)
+	}
+	if hop.InClosure {
+		written = append(written, "closure")
+	}
+	if len(written) == 0 {
+		return ""
+	}
+	return " [" + strings.Join(written, ", ") + "]"
+}
+
+// pathParams are the params the compact find_call_path asks call_path with: 12 calls deep, a cap of 20000 functions,
+// up to 500 of the calls a miss could not follow, and 5 candidates for each end.
+func pathParams(from, to string) wire.CallPathParams {
+	depth, candidates := 12, 5
+	return wire.CallPathParams{From: from, To: to, Depth: &depth, MaxSymbols: 20_000, Unbound: 500,
+		CandidateLimit: &candidates}
+}
+
+func Test_compactFindCallPath(t *testing.T) {
+	k := built(t)
+
+	t.Run("a chain with each calling line and the mark of a call bound by the module layout", func(t *testing.T) {
+		got := chain(t, k, only(k.CallPath(pathParams("main", "helper")))(t))
+
+		want := []string{
+			"reached in 2 calls:",
+			"go/main.go:3-5 main.main",
+			"  4 [likely]: run()",
+			"go/run.go:4-6 main.run",
+			"  5: helper()",
+			"go/run.go:8 main.helper",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the chain from main to helper = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("a call made inside a closure, with the closure's mark", func(t *testing.T) {
+		got := chain(t, k, only(k.CallPath(pathParams("later", "helper")))(t))
+
+		want := []string{
+			"reached in 1 call:",
+			"go/later.go:3-7 main.later",
+			"  5 [likely, closure]: helper()",
+			"go/run.go:8 main.helper",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the chain from later to helper = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("a miss with how far its start reaches and the call naming several definitions", func(t *testing.T) {
+		path := only(k.CallPath(pathParams("shut", "helper")))(t)
+
+		if path.Found || path.Truncated || path.AtDepthBound != 0 || path.Reach == nil {
+			t.Fatalf("shut to helper = %+v, want a miss the cap did not stop, with its reach", path)
+		}
+		ends := fmt.Sprintf("from %s to %s", place(path.From), place(path.To))
+		if want := "from go/close.go:11-14 main.shut to go/run.go:8 main.helper"; ends != want {
+			t.Errorf("the ends of the miss = %q, want %q", ends, want)
+		}
+		reach := path.Reach
+		if reach.Symbols != 1 || reach.Truncated || reach.Unresolved != 1 {
+			t.Errorf("main.shut reaches %d functions, cut %t, with %d calls unfollowed, want 1, false and 1",
+				reach.Symbols, reach.Truncated, reach.Unresolved)
+		}
+		var several []string
+		for _, call := range reach.Unbound {
+			if call.Miss != "ambiguous" {
+				continue
+			}
+			receiver := ""
+			if call.Receiver != nil && *call.Receiver != "" {
+				receiver = *call.Receiver + "."
+			}
+			several = append(several, fmt.Sprintf("  %s:%d %s%s", call.Caller.File, call.Line, receiver, call.Callee))
+		}
+		if want := []string{"  go/close.go:13 close"}; !slices.Equal(several, want) {
+			t.Errorf("the calls naming several definitions = %q, want %q", several, want)
+		}
+	})
+}
+
+// compactGrep writes grep's answer as the compact grep does for one pattern: the count, then each file with its match
+// lines, each run of them headed by the definition holding it, where the definition does not start on the run's first
+// line, or by none where none holds a run after one did.
+func compactGrep(pattern string, grep *wire.Grep) []string {
+	got := []string{fmt.Sprintf("== %s: %d lines in %d files", pattern, grep.Lines, len(grep.Files))}
+	for _, file := range grep.Files {
+		got = append(got, file.Path)
+		records := file.Enclosing
+		for _, line := range file.Lines {
+			if len(records) > 0 && records[0].Line == line.Number {
+				holder := records[0].Definition
+				switch {
+				case holder != nil && holder.Line == line.Number:
+				case holder != nil:
+					got = append(got, fmt.Sprintf("in %s (%s)", holder.QualifiedName, lines(*holder)))
+				case len(records) < len(file.Enclosing):
+					got = append(got, "in no named definition")
+				}
+				records = records[1:]
+			}
+			got = append(got, fmt.Sprintf("%d:%s", line.Number, line.Text))
+		}
+	}
+	return got
+}
+
+func Test_compactGrep(t *testing.T) {
+	k := built(t)
+
+	t.Run("each run of matches is headed by the definition holding it, or by none after one", func(t *testing.T) {
+		grep, err := k.Grep(t.Context(), wire.GrepParams{Patterns: []string{"helper"}, Limit: 300, Enclosing: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := compactGrep("helper", grep)
+
+		want := []string{
+			"== helper: 5 lines in 3 files",
+			"go/later.go",
+			"in main.later (3-7)",
+			"5:\t\thelper()",
+			"in no named definition",
+			"9:var hook = helper",
+			"go/run.go",
+			"in main.run (4-6)",
+			"5:\thelper()",
+			"8:func helper() {}",
+			"notes.txt",
+			"2:A helper in go/run.go calls nothing.",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the compact grep of helper = %q, want %q", got, want)
+		}
+		if !grep.Files[2].Graphless {
+			t.Errorf("notes.txt is not graphless: %+v", grep.Files[2])
+		}
+	})
+
+	t.Run("without enclosing a file carries no records", func(t *testing.T) {
+		grep, err := k.Grep(t.Context(), wire.GrepParams{Patterns: []string{"helper"}, Limit: 300})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, file := range grep.Files {
+			if len(file.Enclosing) != 0 || file.Graphless {
+				t.Errorf("%s carries enclosing records without the param: %+v", file.Path, file)
+			}
 		}
 	})
 }
