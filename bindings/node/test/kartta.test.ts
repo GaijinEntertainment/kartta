@@ -7,6 +7,7 @@ import {
 	read,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 	writeSync,
@@ -70,12 +71,33 @@ function tree(files: number): string {
  */
 let large = '';
 
+/** The tree of 200 files that the query and grep tests share, for the same reason. */
+let medium = '';
+
+/**
+ * The files a test that stops a refresh adds after its build: enough that the refresh still walks when a stop sent a
+ * turn of the event loop after the call lands, and no more, since writing them is most of what such a test costs.
+ */
+const stoppedGrowth = 1000;
+
+/**
+ * A tree of {@link stoppedGrowth} files for each test that stops a refresh, written before the tests, so the test's
+ * clock holds one rename of it and not its writes.
+ */
+let abortedGrowth = '';
+let cancelledGrowth = '';
+
 beforeAll(() => {
 	large = written(3000);
+	medium = written(200);
+	abortedGrowth = written(stoppedGrowth);
+	cancelledGrowth = written(stoppedGrowth);
 });
 
 afterAll(() => {
-	rmSync(large, {recursive: true, force: true});
+	for (const root of [large, medium, abortedGrowth, cancelledGrowth]) {
+		rmSync(root, {recursive: true, force: true});
+	}
 });
 
 /** Opens a handle on `root`, which the test closes once it finishes. */
@@ -415,12 +437,6 @@ async function cancelOnceEntered(kartta: Kartta, call: Promise<unknown>): Promis
 	return true;
 }
 
-/**
- * The files a test that stops a refresh adds after its build: enough that the refresh still walks when a stop sent a
- * turn of the event loop after the call lands, and no more, since writing them is most of what such a test takes.
- */
-const stoppedGrowth = 1000;
-
 /** Writes `files` new files into `root`, which a refresh of the whole tree then reads. */
 function grow(root: string, files: number): void {
 	step(`growing the tree by ${files} files`);
@@ -428,6 +444,13 @@ function grow(root: string, files: number): void {
 		writeFileSync(path.join(root, `new${file}.go`), `package main\n\nfunc new${file}() {}\n`);
 	}
 	step('grew the tree');
+}
+
+/** Moves `grown`, a tree written before the test, into `root` as one directory, which a refresh of the tree reads. */
+function moveIn(root: string, grown: string): void {
+	step('moving the grown tree in');
+	renameSync(grown, path.join(root, 'grown'));
+	step('moved the grown tree in');
 }
 
 test('a refresh of a handle built without stamps rejects with no_stamps', async () => {
@@ -450,7 +473,7 @@ test('a refresh takes in the files added since the build', async () => {
 
 test('an abort right after a refresh call cancels it, entered or not, and leaves the index', async () => {
 	const {kartta, root, built} = await stamped();
-	grow(root, stoppedGrowth);
+	moveIn(root, abortedGrowth);
 	const controller = new AbortController();
 	const reason = new Error('the caller gave up');
 
@@ -588,7 +611,7 @@ test('a refresh the library answered before close answers what it changed', asyn
 
 test('cancel with no id stops the refresh that entered, and leaves the index', async () => {
 	const {kartta, root, built} = await stamped();
-	grow(root, stoppedGrowth);
+	moveIn(root, cancelledGrowth);
 	const refreshed = kartta.refresh();
 
 	expect(await cancelOnceEntered(kartta, refreshed)).toBe(true);
@@ -709,7 +732,7 @@ async function poolHeld(): Promise<() => Promise<void>> {
 }
 
 test('close cancels a grep queued for a pool thread, which then answers at once', async () => {
-	const kartta = open(200);
+	const kartta = opened(medium);
 	await kartta.build();
 	const release = await poolHeld();
 
@@ -721,7 +744,7 @@ test('close cancels a grep queued for a pool thread, which then answers at once'
 });
 
 test('close cancels a grep through call queued for a pool thread too', async () => {
-	const kartta = open(200);
+	const kartta = opened(medium);
 	await kartta.build();
 	const release = await poolHeld();
 
@@ -733,7 +756,7 @@ test('close cancels a grep through call queued for a pool thread too', async () 
 });
 
 test('an abort stops a grep queued for a pool thread, and the next grep answers whole', async () => {
-	const kartta = open(200);
+	const kartta = opened(medium);
 	await kartta.build();
 	const release = await poolHeld();
 	const controller = new AbortController();
@@ -774,7 +797,7 @@ test('every call after close rejects with closed, and closing again does nothing
 });
 
 test('queries run side by side and each answers as it does alone', async () => {
-	const kartta = open(200);
+	const kartta = opened(medium);
 	await kartta.build({content_index: {storage: 'memory'}});
 	const queries = [
 		async () => kartta.callers({name: 'f0', depth: 5}),
@@ -796,7 +819,7 @@ test('queries run side by side and each answers as it does alone', async () => {
 });
 
 test('builds asked side by side run one at a time and each finishes', async () => {
-	const kartta = open(200);
+	const kartta = opened(medium);
 
 	const built = await Promise.all([kartta.build(), kartta.build(), kartta.build()]);
 
