@@ -38,7 +38,8 @@ The measuring bins are not cached: --print-bin prints the built binary's path to
   whole         whole refreshes of an unchanged tree, time and heap per call: whole <root> <rounds>
   refresh       resolver and refresh costs: refresh configs|follow|gomod ... (crates/refresh/src/main.rs)
 Each bin's own header (crates/edges/src, crates/refresh/src) states its output.
-Prints the dump's or the binary's path on the last line of stdout.
+Prints the dump's or the binary's path on the last line of stdout. After a build, stderr states the dump cache's size
+and keys.
 
 Builds run one at a time under a lock, into one shared target directory, and each bin is copied out per key. Two
 agents asking for one dump wait on each other, and the second reads the first's file. Keys not used for 48 hours are
@@ -199,6 +200,12 @@ def cache_size():
     return total, sum(1 for entry in CACHE.iterdir() if entry.is_dir() and entry.name != "target")
 
 
+def report_size():
+    total, keys = cache_size()
+    print(f"dump cache: {total / 1e9:.1f} GB in {keys} keys at {CACHE}; "
+          "`harness dump prune` removes what nothing holds", file=sys.stderr)
+
+
 def resolve(rev):
     """The cache key of `rev`, and the checkout to build it from or the commit to check out."""
     given = Path(rev).expanduser()
@@ -248,6 +255,7 @@ def binary(key, source_of, bin_name, threads):
         shutil.copy2(CACHE / "target" / "release" / bin_name, copying)
         copying.rename(built)
         print(f"built {bin_name} at {key} in {time.monotonic() - started:.0f}s", file=sys.stderr)
+    report_size()
     return built
 
 
