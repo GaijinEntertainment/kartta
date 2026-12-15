@@ -18,8 +18,9 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   the index give it the two probe bins `parity rev --example kartta-fs:probe` builds, one per revision, since a whole
   engine build of a large tree takes many minutes and gigabytes.
 - `time extract <bin-a> <bin-b> <root> [--rounds N --language L --threads N]`: extraction alone on two
-  `extract-time` bins, per language. `time samplediff` reads two `sample` reports of the same bins for what a gap
-  spends; run it before trying blind candidates against a gap.
+  `extract-time` bins, per language. `time samplediff <bin-a> <bin-b> <root>` runs each bin once on the root, in turn,
+  under macOS `sample` and prints the frames whose share of the busy samples moved most, for what a gap spends; its
+  `--keep DIR` keeps the two reports. Run it before trying blind candidates against a gap.
 - `time dhat <base.json> <head.json>`: two dhat profiles by bytes live at the peak, per kartta frame; the profiles come
   from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree>` runs a cold and
   a warm dhat build per side and diffs each pair.
