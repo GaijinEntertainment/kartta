@@ -34,12 +34,14 @@ class LeakCheck(unittest.TestCase):
             self.write(f'{name}/{rel}', 'package x\n')
         return self.root / name
 
-    def configure(self, **tree):
+    def configure(self, leak=None, **tree):
         spec = {'name': 'engine', 'path': str(self.engine), 'languages': ['go'], 'private': True,
                 'public_prefixes': ['pub'], **tree}
         lines = ['[kartta]', f'checkout = {json.dumps(str(self.root / "kartta"))}', '[paths]',
                  f'cache = {json.dumps(str(self.root / "cache"))}', '[leak]',
-                 f'lexicon = {json.dumps(str(self.root / "lexicon.json"))}', '[[trees]]']
+                 f'lexicon = {json.dumps(str(self.root / "lexicon.json"))}']
+        lines += [f'{key} = {json.dumps(value)}' for key, value in (leak or {}).items()]
+        lines += ['[[trees]]']
         lines += [f'{key} = {json.dumps(value)}' for key, value in spec.items()]
         self.write('config.toml', '\n'.join(lines) + '\n')
 
@@ -47,9 +49,9 @@ class LeakCheck(unittest.TestCase):
         text = self.write('text.md', ''.join(line + '\n' for line in lines))
         return self.run_check(str(text))
 
-    def run_check(self, *args, script=CHECK):
+    def run_check(self, *args, script=CHECK, allow=None):
         env = dict(os.environ, HARNESS_CONFIG=str(self.root / 'config.toml'))
-        env.pop('LEAK_ALLOW', None)
+        env['LEAK_ALLOW'] = allow or ''
         return subprocess.run([sys.executable, str(script), *args], env=env, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL)
 
@@ -113,6 +115,69 @@ class LeakCheck(unittest.TestCase):
         done = self.check('It sits in libs/platform_internal.', 'It sits in libs/open.')
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: libs/platform_internal'])
+
+    def test_a_trees_bare_directory_name_and_configured_name_are_flagged(self):
+        tree = self.write_tree('home/work/acmeprivrepo', ['pub/open/handler.go'])
+        self.configure(name='acmevault', path=str(tree))
+        done = self.check('The tree acmeprivrepo holds the handler.', 'See `AcmePrivRepo` for it.',
+                          'The acmevault tree holds it too.', 'Nothing else.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: acmeprivrepo',
+                                                    f'{self.root / "text.md"}:2: AcmePrivRepo',
+                                                    f'{self.root / "text.md"}:3: acmevault'])
+
+    def test_a_trees_directory_written_under_its_parent_is_flagged(self):
+        tree = self.write_tree('home/work/acmeprivrepo', ['pub/open/handler.go'])
+        self.configure(path=str(tree))
+        done = self.check('It is cloned at work/acmeprivrepo on the machine.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: acmeprivrepo'])
+
+    def test_allow_paths_lets_a_trees_name_through(self):
+        tree = self.write_tree('home/work/acmeprivrepo', ['pub/open/handler.go'])
+        self.configure(leak={'allow_paths': ['AcmePrivRepo', 'engine']}, path=str(tree))
+        done = self.check('The tree acmeprivrepo holds the handler.', 'The engine tree holds it too.')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_leak_allow_lets_a_trees_name_through(self):
+        self.configure()
+        text = self.write('text.md', 'The engine tree holds it.\n')
+        self.assertEqual(self.run_check(str(text)).returncode, 1)
+        done = self.run_check(str(text), allow='Engine')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_tree_name_a_public_source_holds_is_left_to_leak_words(self):
+        self.write('kartta/crates/lib.rs', 'pub fn open() {}\npub struct Engine;\n')
+        self.configure()
+        done = self.check('The engine starts.')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stderr, 'clean: 1 line read, 1 private tree checked; '
+                                      'tree names left to leak.words: engine\n')
+        self.configure(leak={'words': ['engine']})
+        done = self.check('The engine starts.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: engine'])
+
+    def test_a_tree_name_only_a_public_test_fixture_holds_is_flagged(self):
+        self.write('kartta/crates/tests/fixture.rs', 'struct Engine;\n')
+        self.configure()
+        done = self.check('The engine starts.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: engine'])
+
+    def test_a_trees_public_name_passes_and_its_other_names_do_not(self):
+        tree = self.write_tree('home/work/acmeprivrepo', ['pub/open/handler.go'])
+        self.configure(public_name='engine', path=str(tree))
+        done = self.check('The engine starts.', 'It is cloned at work/acmeprivrepo.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:2: acmeprivrepo'])
+
+    def test_a_public_word_holding_a_tree_name_does_not_make_it_public(self):
+        self.write('kartta/crates/lib.rs', 'pub fn open() {}\npub struct Engineered;\n')
+        self.configure()
+        done = self.check('The engine starts.')
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: engine'])
 
     def test_the_closing_line_counts_the_lines_trees_and_hits(self):
         self.configure()

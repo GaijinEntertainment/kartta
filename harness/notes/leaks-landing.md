@@ -12,7 +12,8 @@ public text may use with a count; without one it is "a private tree". `setup` ne
 
 - `leak check <file>...` prints each line that names a private tree, and `leak check --git <repo> <range>` checks a
   range's commit messages and the lines its diff adds; exit 1 on any hit. A line is a hit when it holds a word of
-  `leak.words` (case-insensitive whole words), a path or directory a private tree holds outside what it publishes, a
+  `leak.words` or a private tree's directory name or configured `name` other than its `public_name` (case-insensitive
+  whole words), a path or directory a private tree holds outside what it publishes, a
   source file name longer than eight characters only its closed part holds, or, inside backticks, an identifier of six
   or more characters with a capital letter that only a private tree declares (a Go top-level `func` or `type`, or a
   TypeScript `export` declaration). A path that exists in a private tree on disk, outside what it publishes and its
@@ -30,6 +31,8 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   outside git needs. A name the public sources define (the checkout's `crates` and `bindings`, plus
   `leak.public_sources`) is public; a test fixture is not, because it can copy a private name. `leak.allow_files`,
   `allow_paths` and `allow_names` let plain nouns through, and `LEAK_ALLOW` holds words to let through for one run.
+- A tree's directory name or `name` that a public source also holds as a whole word would flag public text, so the
+  check leaves it to `leak.words` and its closing line names it: `; tree names left to leak.words: <names>`.
 - It reads code outside backticks as prose and cannot see a private fact in plain words: read what it passes.
 - `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
   configuration of its own, and checks its exit status and output.

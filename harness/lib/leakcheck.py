@@ -3,7 +3,8 @@
        harness leak lexicon
 
 Prints each line of text that names a private tree: read from the files or, with --git, from the commit messages of
-<range> and the lines its diff adds. A line is a hit when it holds a word of `leak.words`, a path or a directory a
+<range> and the lines its diff adds. A line is a hit when it holds a word of `leak.words`, a private tree's directory
+name or configured `name` (other than its `public_name`), a path or a directory a
 private tree holds outside what it publishes (a directory that holds a published path is published), a file name
 only the closed part of a private tree holds, or, inside backticks, an identifier of six or more characters with a
 capital letter that only a private tree declares (a Go top-level `func` or `type`, or a TypeScript `export`
@@ -11,6 +12,8 @@ declaration). Exit 1 on any hit. A closing line on stderr counts the lines read 
 `clean: ...` or `flagged: <hits> of ...`, so a clean run tells itself apart from one that checked nothing. A private
 tree whose `path` is not a directory stops the check and `leak lexicon` before any text is read, since neither can see
 that tree's names. Run it over every issue, PR text, commit message, ADR and test before it leaves the machine.
+A tree name that a public source also holds as a whole word is left to `leak.words`, and the closing line names it;
+`leak.allow_paths` and `LEAK_ALLOW` let a tree name through.
 
 The private trees are the configuration's trees with `private = true`; each one's keys (`public_prefixes`,
 `third_party`, `closed_dirs`, `closed_vendor`, `subroots`, `public_copy`) say which of its paths are published. Where a
@@ -43,6 +46,7 @@ PATH = re.compile(r'(?<![\w./-])(/)?(?:\.\.?/)*([A-Za-z_][\w.-]*(?:/[\w.@+-]+)+)
 FILE = re.compile(r'[\w.@+-]+\.[A-Za-z]{2,6}\b')
 TICK = re.compile(r'`([^`\n]{3,90})`')
 WORD = re.compile(r'[A-Za-z_]\w{5,}')
+PUBLIC_GLOBS = ('-g', '!**/tests/**', '-g', '!*_test.go', '-g', '!*.md')
 
 
 def leak(key, default):
@@ -128,10 +132,28 @@ class Tree:
 
 
 def public_words():
-    found = subprocess.run(['rg', '--no-filename', '-o', '-g', '!**/tests/**', '-g', '!*_test.go', '-g', '!*.md',
+    found = subprocess.run(['rg', '--no-filename', '-o', *PUBLIC_GLOBS,
                             r'[A-Za-z_][\w.-]{3,}', *map(str, filter(os.path.exists, public_sources()))],
                            capture_output=True, text=True).stdout.split()
     return set(found)
+
+
+def tree_names():
+    """Each private tree's directory name and configured `name`, except its `public_name`, split into those to flag
+    and those a public source holds as a whole word, which only `leak.words` can flag without flagging public text."""
+    names = {}
+    for spec in private_trees():
+        for name in (os.path.basename(os.path.normpath(str(spec["path"]))), spec["name"]):
+            if name.lower() != spec.get("public_name", "").lower():
+                names.setdefault(name.lower(), name)
+    sources = [str(path) for path in public_sources() if os.path.exists(path)]
+    held = set()
+    if names and sources:
+        patterns = [arg for name in names.values() for arg in ('-e', name)]
+        held = set(subprocess.run(['rg', '--no-filename', '-o', '-i', '-w', '-F', *PUBLIC_GLOBS, *patterns, *sources],
+                                  capture_output=True, text=True).stdout.lower().splitlines())
+    flagged = sorted(name for key, name in names.items() if key not in held)
+    return flagged, sorted(names[key] for key in held & names.keys())
 
 
 def public_sources():
@@ -194,10 +216,11 @@ def build_lexicon(path):
     files = {f for f in closed_files - open_files - third_files - allow_files
              if f.endswith(SOURCE) and len(f) > 8 and f not in public}
     names = {n for n in names - third_names - public if len(n) >= 6 and n not in allow_names and re.search('[A-Z]', n)}
+    flagged, public_trees = tree_names()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, 'w') as out:
         json.dump({'paths': sorted(paths), 'dirs': sorted(dirs), 'files': sorted(files), 'names': sorted(names),
-                   'stamps': stamps()}, out)
+                   'trees': flagged, 'public_trees': public_trees, 'stamps': stamps()}, out)
 
 
 def lexicon(rebuild=False):
@@ -212,8 +235,7 @@ def lexicon(rebuild=False):
         build_lexicon(path)
         with open(path) as handle:
             d = json.load(handle)
-    files = set().union(*(set(v) for k, v in d.items() if k not in ('paths', 'dirs', 'names', 'stamps')))
-    return set(d['paths']), set(d['dirs']), files, set(d['names'])
+    return (set(d['paths']), set(d['dirs']), set(d['files']), set(d['names'])), d['trees'], d['public_trees']
 
 
 def hits(line, lex, words, trees, allow_paths):
@@ -263,10 +285,11 @@ def main():
         sources = [(f'{commits} messages', git('log', '--format=%B', commits)), (f'{commits} added', added)]
     else:
         sources = [(path, open(path, errors='replace').read().splitlines()) for path in sys.argv[1:]]
-    lex = lexicon()
-    listed = leak('words', [])
-    words = re.compile(r'\b(' + '|'.join(map(re.escape, listed)) + r')\b', re.I) if listed else None
+    lex, own_names, public_trees = lexicon()
     allow_paths = set(leak('allow_paths', []))
+    allowed_paths = {path.lower() for path in allow_paths}
+    listed = leak('words', []) + [name for name in own_names if name.lower() not in allowed_paths]
+    words = re.compile(r'\b(' + '|'.join(map(re.escape, listed)) + r')\b', re.I) if listed else None
     allowed = set(os.environ.get('LEAK_ALLOW', '').lower().split())
     bad = 0
     for label, lines in sources:
@@ -277,6 +300,8 @@ def main():
                 print(f'{label}:{n}: {" | ".join(sorted(set(found)))[:150]}')
     read = sum(len(lines) for _, lines in sources)
     checked = f"{read} line{'s' * (read != 1)} read, {len(trees)} private tree{'s' * (len(trees) != 1)} checked"
+    if public_trees:
+        checked += f"; tree names left to leak.words: {', '.join(public_trees)}"
     print(f'flagged: {bad} of {checked}' if bad else f'clean: {checked}', file=sys.stderr)
     sys.exit(1 if bad else 0)
 
