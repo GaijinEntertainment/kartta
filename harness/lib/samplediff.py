@@ -1,11 +1,11 @@
 #!/usr/bin/env -S python3 -I
 """Sample two `extract-time` bins with macOS `sample` on the same extraction and print the frames whose share of the
-busy samples moved most, to find what an instruction gap of `extract_ab.py` spends.
+busy samples moved most, to find what an instruction gap that `harness time extract` shows spends.
 
 usage: harness time samplediff <bin-a> <bin-b> <root> [--language L[,L...]] [--threads N] [--delay S] [--seconds S] [--top K]
                      [--keep DIR]
 
-Build each side's bin with `dumpcache.py <rev|checkout> --bin extract-time --print-bin`. Each side runs one round of
+Build each side's bin with `harness dump one <rev|checkout> --bin extract-time --print-bin`. Each side runs one round of
 `<bin> <root> 1 [L]` with RAYON_NUM_THREADS set to --threads, one after the other, and `sample` attaches after --delay
 seconds (default 5, past the walk) for --seconds (default 40, keep it under the extraction's length). The frames are the
 "Sort by top of stack" lines, demangled with `rustfilt` and with the bin's own name dropped, so both sides' frames
