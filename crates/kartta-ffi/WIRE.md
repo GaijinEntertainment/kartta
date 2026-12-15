@@ -780,6 +780,7 @@ A symbol a name also selects that the answer passed over.
 - `symbol` ([`Definition`](#definition), always): The symbol reached.
 - `depth` (integer, always): How many calls away it is.
 - `confidence` (integer, always): How sure the resolution of the call is, 0 to 100.
+- `certainty` ([`Certainty`](#certainty), optional): How sure the call reads, by `confidence`; absent when certain.
 - `line` (integer, always): The line of the call.
 - `through` ([`Definition`](#definition), optional): The method the call binds, where the call reaches the called method
   only through that method, in a walk over callers or over callees: a method of the same name that an interface, a trait
@@ -833,6 +834,7 @@ The fields of [`Walk`](#walk), and:
   include; 85 where the top level reads the name through the body that types the value, as Ruby's pasted bodies do. In
   a `references` part a member's file that sees it the first three ways is 15, a guess, as such a name keeps no
   receiver.
+- `certainty` ([`Certainty`](#certainty), optional): How sure the use reads, by `confidence`; absent when certain.
 - `depth` (integer, always): How many calls away from the root of a walk over callers the file is, as `reached` counts
   them: 1 for a file whose top level names the root, one past the depth of the caller it names otherwise. 1 in a
   `references` part.
@@ -843,6 +845,7 @@ The fields of [`Walk`](#walk), and:
 ### SelfCall
 
 - `confidence` (integer, always): How sure the resolution of the call is, 15 to 95.
+- `certainty` ([`Certainty`](#certainty), optional): How sure the call reads, by `confidence`; absent when certain.
 - `line` (integer, always): The one-based line of the call, in the symbol's own file.
 
 ### CallPath
@@ -942,6 +945,7 @@ A call or a use of the symbol's name that bound no definition, since several may
 - `site_of` ([`Definition`](#definition), always): The definition the site sits in.
 - `line` (integer, always): The line of the site.
 - `confidence` (integer, always): How sure the resolution of the site is, 0 to 100.
+- `certainty` ([`Certainty`](#certainty), optional): How sure the site reads, by `confidence`; absent when certain.
 - `call` (boolean, always): A call rather than a use.
 - `in_closure` (boolean, optional): Present, and true, when the site is a call that a closure in the code of `site_of`
   holds, as `in_closure` of [`Reached`](#reached) says. Absent for any other site.
@@ -1207,6 +1211,8 @@ Each definition counts once, under the first reason that holds for it.
 ### Bound
 
 - `confidence` (integer, always): The confidence of the tier that bound them.
+- `certainty` ([`Certainty`](#certainty), optional): How sure a site the tier bound reads, by `confidence`; absent when
+  certain.
 - `sites` (integer, always): The sites it bound.
 
 ### Misses
@@ -1334,6 +1340,15 @@ A candidate is a regular file the filter selected and the exclusion kept. Each l
 - `message` (string, always): Why it could not be read.
 
 ## Values
+
+### Certainty
+
+How sure a call or a use reads, by its confidence. An answer that leaves `certainty` out reads it as certain: a
+confidence of 80 or more, as sure as a name bound in its own file.
+
+- `certain`: Never spelled: a record leaves `certainty` out for it.
+- `likely`: A confidence of 50 to 79.
+- `guess`: A confidence under 50.
 
 ### EntryKind
 

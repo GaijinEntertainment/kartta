@@ -126,6 +126,8 @@ type Walk struct {
 type SelfCall struct {
 	// Confidence is how sure the resolution of the call is, 15 to 95.
 	Confidence int `json:"confidence"`
+	// Certainty is likely or guess, how sure the call reads by Confidence; empty when certain.
+	Certainty string `json:"certainty,omitempty"`
 	// Line is the one-based line of the call, in the symbol's own file; where the symbol calls itself from several
 	// lines, the first line among the calls the most confident tier bound.
 	Line int `json:"line"`
@@ -139,6 +141,8 @@ type FileScope struct {
 	// where the top level reads the name through the body that types the value, as Ruby's pasted bodies do. In
 	// References a member's file that sees it the first three ways is 15, a guess, as such a name keeps no receiver.
 	Confidence int `json:"confidence"`
+	// Certainty is likely or guess, how sure the use reads by Confidence; empty when certain.
+	Certainty string `json:"certainty,omitempty"`
 	// Depth is how many calls away from the root of a walk over callers the file is, as Reached counts them: 1 for a
 	// file whose top level names the root, one past the depth of the caller it names otherwise. 1 in References.
 	Depth int `json:"depth"`
@@ -157,6 +161,8 @@ type Reached struct {
 	Symbol     Definition `json:"symbol"`
 	Depth      int        `json:"depth"`
 	Confidence int        `json:"confidence"`
+	// Certainty is likely or guess, how sure the call reads by Confidence; empty when certain.
+	Certainty string `json:"certainty,omitempty"`
 	// Line is the line of the call.
 	Line int `json:"line"`
 	// Through is the method the call binds where it reaches the called method only through it, in a walk over callers
@@ -369,6 +375,8 @@ type Site struct {
 	SiteOf     Definition `json:"site_of"`
 	Line       int        `json:"line"`
 	Confidence int        `json:"confidence"`
+	// Certainty is likely or guess, how sure the site reads by Confidence; empty when certain.
+	Certainty string `json:"certainty,omitempty"`
 	// Call reports a call rather than a use.
 	Call bool `json:"call"`
 	// InClosure is set when the site is a call that a closure in SiteOf's code holds, as Reached's InClosure says.
@@ -621,7 +629,9 @@ type Resolution struct {
 // Bound counts the sites one confidence tier bound.
 type Bound struct {
 	Confidence int `json:"confidence"`
-	Sites      int `json:"sites"`
+	// Certainty is likely or guess, how sure a site the tier bound reads by Confidence; empty when certain.
+	Certainty string `json:"certainty,omitempty"`
+	Sites     int    `json:"sites"`
 }
 
 // Misses counts the call sites that bound no definition, by the Miss of Unbound that names each.

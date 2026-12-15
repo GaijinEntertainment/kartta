@@ -13,6 +13,7 @@
               "sites": 33
             },
             {
+              "certainty": "likely",
               "confidence": 75,
               "sites": 2
             }
@@ -72,6 +73,7 @@
               "sites": 2
             },
             {
+              "certainty": "likely",
               "confidence": 70,
               "sites": 1
             }

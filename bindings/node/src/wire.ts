@@ -543,6 +543,8 @@ export type Reached = {
 	symbol: Definition;
 	depth: number;
 	confidence: number;
+	/** How sure the call reads by `confidence`, `likely` or `guess`; absent when certain. */
+	certainty?: string;
 	/** The line of the call. */
 	line: number;
 	/**
@@ -662,6 +664,8 @@ export type Walk = {
 export type SelfCall = {
 	/** How sure the resolution of the call is, 15 to 95. */
 	confidence: number;
+	/** How sure the call reads by `confidence`, `likely` or `guess`; absent when certain. */
+	certainty?: string;
 	/**
 	 * The one-based line of the call, in the symbol's own file; where the symbol calls itself from several lines, the
 	 * first line among the calls the most confident tier bound.
@@ -681,6 +685,8 @@ export type FileScope = {
 	 * member's file that sees it the first three ways is 15, a guess, as such a name keeps no receiver.
 	 */
 	confidence: number;
+	/** How sure the use reads by `confidence`, `likely` or `guess`; absent when certain. */
+	certainty?: string;
 	/**
 	 * How many calls away from the root of a walk over callers the file is, as `reached` counts them: 1 for a file
 	 * whose top level names the root, one past the depth of the caller it names otherwise. 1 in `References`.
@@ -889,6 +895,8 @@ export type Site = {
 	site_of: Definition;
 	line: number;
 	confidence: number;
+	/** How sure the site reads by `confidence`, `likely` or `guess`; absent when certain. */
+	certainty?: string;
 	/** A call rather than a use. */
 	call: boolean;
 	/** Present, and true, when the site is a call that a closure in `site_of`'s code holds, as {@link Reached} says. */
@@ -1082,7 +1090,7 @@ export type Resolution = {
 	graph: string;
 	sites: number;
 	/** The sites bound at each confidence. */
-	bound: Array<{confidence: number; sites: number}>;
+	bound: Array<{confidence: number; certainty?: string; sites: number}>;
 	edges: number;
 	misses: {
 		external_import: number;
