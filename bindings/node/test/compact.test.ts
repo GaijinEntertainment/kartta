@@ -1,7 +1,9 @@
 /**
- * Rebuilds, from wire calls alone, the facts that kartta-mcp's compact find_usages and read_definitions print for the
- * wire's fixture tree: each place a subject is used, with its line, how it uses the subject, the definition it sits in,
- * the confidence its mark reads and whether a closure holds the call, and each definition a name selects with its text.
+ * Rebuilds, from wire calls alone, the facts that kartta-mcp's compact find_usages, read_definitions, find_call_path and
+ * grep print for the wire's fixture tree: each place a subject is used, with its line, how it uses the subject, the
+ * definition it sits in, the confidence its mark reads and whether a closure holds the call; each definition a name
+ * selects with its text; a chain of calls with each calling line and its marks, or how far a miss searched and the
+ * calls it could not follow; and each run of grep matches headed by the definition holding it.
  *
  * @module
  */
@@ -11,7 +13,19 @@ import {fileURLToPath} from 'node:url';
 import {beforeAll, describe, expect, test} from 'vite-plus/test';
 
 import {Kartta} from '../src/kartta.ts';
-import type {Matches, References, Segment, SegmentSymbol} from '../src/kartta.ts';
+import type {
+	CallPath,
+	CallPathParams,
+	Definition,
+	Grep,
+	GrepFile,
+	Matches,
+	Reach,
+	Reached,
+	References,
+	Segment,
+	SegmentSymbol,
+} from '../src/kartta.ts';
 
 const fixture = fileURLToPath(new URL('../../../crates/kartta-ffi/tests/fixture', import.meta.url));
 
@@ -225,5 +239,188 @@ describe('compact read_definitions', () => {
 		expect(
 			outline.symbols?.map((symbol) => `${symbol.line}-${symbol.end_line} ${symbol.kind} ${symbol.signature}`),
 		).toStrictEqual(['4-6 func func run()', '8-8 func func helper()', '10-12 func func unused()']);
+	});
+});
+
+/** A definition's lines as the compact answers write them: start-end, or the one line it sits on. */
+function lines(definition: Definition): string {
+	return definition.end_line > definition.line ? `${definition.line}-${definition.end_line}` : `${definition.line}`;
+}
+
+/** A definition as the compact answers write it: its file, its lines, and its qualified name. */
+function place(definition: Definition): string {
+	return `${definition.file}:${lines(definition)} ${definition.qualified_name}`;
+}
+
+/**
+ * The line of `hop`'s call, read over the wire from the source of the definition that makes it, trimmed, as the compact
+ * find_call_path reads it.
+ */
+async function callLine(hop: Reached): Promise<string> {
+	const {symbol} = hop;
+	const found = only(
+		await kartta.sources({
+			name: symbol.qualified_name,
+			path_prefix: symbol.file,
+			line: symbol.line,
+			limit: 1,
+			max_line_bytes: 200,
+		}),
+	);
+	const source = found.found[0]?.source;
+	return (source?.text.split('\n')[hop.line - (source?.first_line ?? 0)] ?? '').trim();
+}
+
+/**
+ * A found call path as the compact find_call_path writes it: its length, then each hop's definition and its calling
+ * line with the line's marks, then the reached definition.
+ */
+async function chain(found: CallPath): Promise<string[]> {
+	const hops = await Promise.all(
+		found.hops.map(async (hop) => [place(hop.symbol), `  ${hop.line}${marks(hop)}: ${await callLine(hop)}`]),
+	);
+	const calls = found.hops.length === 1 ? 'call' : 'calls';
+	return [`reached in ${found.hops.length} ${calls}:`, ...hops.flat(), place(found.to)];
+}
+
+/** The confidence tier a call below certain reads, none for a certain one. */
+function tier(confidence: number): string | undefined {
+	if (confidence < 50) {
+		return 'guess';
+	}
+	return confidence < 80 ? 'likely' : undefined;
+}
+
+/**
+ * The marks of a hop's call, as the compact find_call_path writes them: the confidence tier below certain, the method
+ * it binds through, and a closure holding it.
+ */
+function marks(hop: Reached): string {
+	const through = hop.through === undefined ? undefined : `through ${hop.through.qualified_name}`;
+	const closure = hop.in_closure === true ? 'closure' : undefined;
+	const written = [tier(hop.confidence), through, closure].filter((mark) => mark !== undefined);
+	return written.length === 0 ? '' : ` [${written.join(', ')}]`;
+}
+
+/**
+ * The params the compact find_call_path asks `call_path` with: 12 calls deep, a cap of 20000 functions, up to 500 of
+ * the calls a miss could not follow, and 5 candidates for each end.
+ */
+function pathParams(from: string, to: string): CallPathParams {
+	return {from, to, depth: 12, max_symbols: 20_000, unbound: 500, candidate_limit: 5};
+}
+
+/** The calls a miss could not follow that name several definitions, as the compact find_call_path lists them. */
+function namingSeveral(reach: Reach | undefined): string[] {
+	return (reach?.unbound ?? [])
+		.filter((call) => call.miss === 'ambiguous')
+		.map((call) => {
+			const receiver = call.receiver === undefined || call.receiver === '' ? '' : `${call.receiver}.`;
+			return `  ${call.caller.file}:${call.line} ${receiver}${call.callee}`;
+		});
+}
+
+describe('compact find_call_path', () => {
+	test('a chain with each calling line and the mark of a call bound by the module layout', async () => {
+		const found = only(await kartta.callPath(pathParams('main', 'helper')));
+
+		expect(found.found).toBe(true);
+		expect(await chain(found)).toStrictEqual([
+			'reached in 2 calls:',
+			'go/main.go:3-5 main.main',
+			'  4 [likely]: run()',
+			'go/run.go:4-6 main.run',
+			'  5: helper()',
+			'go/run.go:8 main.helper',
+		]);
+	});
+
+	test("a call made inside a closure, with the closure's mark", async () => {
+		const found = only(await kartta.callPath(pathParams('later', 'helper')));
+
+		expect(found.found).toBe(true);
+		expect(await chain(found)).toStrictEqual([
+			'reached in 1 call:',
+			'go/later.go:3-7 main.later',
+			'  5 [likely, closure]: helper()',
+			'go/run.go:8 main.helper',
+		]);
+	});
+
+	test('a miss with how far its start reaches and the call naming several definitions', async () => {
+		const missed = only(await kartta.callPath(pathParams('shut', 'helper')));
+
+		expect([missed.found, missed.truncated, missed.at_depth_bound]).toStrictEqual([false, false, 0]);
+		expect(`from ${place(missed.from)} to ${place(missed.to)}`).toBe(
+			'from go/close.go:11-14 main.shut to go/run.go:8 main.helper',
+		);
+		expect([missed.reach?.symbols, missed.reach?.truncated, missed.reach?.unresolved]).toStrictEqual([1, false, 1]);
+		expect(namingSeveral(missed.reach)).toStrictEqual(['  go/close.go:13 close']);
+	});
+});
+
+/**
+ * The head a record writes over the run of matches it starts, as the compact grep writes it: the definition holding the
+ * run, unless the definition starts on the run's first line, or none where none holds a run after one did.
+ */
+function head(file: GrepFile, at: number): string[] {
+	const record = file.enclosing?.[at];
+	const holder = record?.definition;
+	if (record === undefined || holder?.line === record.line) {
+		return [];
+	}
+	if (holder === undefined) {
+		return at === 0 ? [] : ['in no named definition'];
+	}
+	return [`in ${holder.qualified_name} (${lines(holder)})`];
+}
+
+/**
+ * Grep's answer as the compact grep writes it for one pattern: the count, then each file with its match lines, each
+ * run of them headed by the definition holding it.
+ */
+function compactGrep(pattern: string, grep: Grep): string[] {
+	return [
+		`== ${pattern}: ${grep.lines} lines in ${grep.files.length} files`,
+		...grep.files.flatMap((file) => [
+			file.path,
+			...file.lines.flatMap((line) => {
+				const at = file.enclosing?.findIndex((record) => record.line === line.number) ?? -1;
+				return [...head(file, at), `${line.number}:${line.text}`];
+			}),
+		]),
+	];
+}
+
+/** Whether a file carries anything the enclosing param asks for. */
+function enclosed(file: GrepFile): boolean {
+	return file.enclosing !== undefined || file.graphless !== undefined;
+}
+
+describe('compact grep', () => {
+	test('each run of matches is headed by the definition holding it, or by none after one', async () => {
+		const grep = await kartta.grep({patterns: ['helper'], limit: 300, enclosing: true});
+
+		expect(compactGrep('helper', grep)).toStrictEqual([
+			'== helper: 5 lines in 3 files',
+			'go/later.go',
+			'in main.later (3-7)',
+			'5:\t\thelper()',
+			'in no named definition',
+			'9:var hook = helper',
+			'go/run.go',
+			'in main.run (4-6)',
+			'5:\thelper()',
+			'8:func helper() {}',
+			'notes.txt',
+			'2:A helper in go/run.go calls nothing.',
+		]);
+		expect(grep.files.map((file) => file.graphless === true)).toStrictEqual([false, false, true]);
+	});
+
+	test('without enclosing a file carries no records', async () => {
+		const grep = await kartta.grep({patterns: ['helper'], limit: 300});
+
+		expect(grep.files.some((file) => enclosed(file))).toBe(false);
 	});
 });
