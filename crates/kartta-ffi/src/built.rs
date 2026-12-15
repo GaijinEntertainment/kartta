@@ -178,17 +178,28 @@ pub(crate) struct Matches<'b, T> {
     from_unmatched: Option<Wired<Unmatched<'b>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     to_unmatched: Option<Wired<Unmatched<'b>>>,
+    #[serde(serialize_with = "graphed", skip_serializing_if = "Vec::is_empty")]
+    suggested: Vec<(&'b str, Definition<'b>)>,
+    #[serde(serialize_with = "graphed", skip_serializing_if = "Vec::is_empty")]
+    from_suggested: Vec<(&'b str, Definition<'b>)>,
+    #[serde(serialize_with = "graphed", skip_serializing_if = "Vec::is_empty")]
+    to_suggested: Vec<(&'b str, Definition<'b>)>,
 }
+
+/// What a name that selected no symbol names instead: the definitions [`Unmatched`] counts, or else the close
+/// alternatives a search suggests.
+pub(crate) type Instead<'b> = (Option<Unmatched<'b>>, Vec<(&'b str, Definition<'b>)>);
 
 impl<'b, T> Matches<'b, T> {
     pub(crate) fn read(
         found: Vec<(&'b str, T)>,
         [read_as]: [Option<String>; 1],
-        unmatched: Option<Unmatched<'b>>,
+        (unmatched, suggested): Instead<'b>,
     ) -> Self {
         Self {
             read_as,
             unmatched: unmatched.map(Wired),
+            suggested,
             ..Self::new(found)
         }
     }
@@ -196,13 +207,18 @@ impl<'b, T> Matches<'b, T> {
     pub(crate) fn read_ends(
         found: Vec<(&'b str, T)>,
         [from_read_as, to_read_as]: [Option<String>; 2],
-        [from_unmatched, to_unmatched]: [Option<Unmatched<'b>>; 2],
+        [
+            (from_unmatched, from_suggested),
+            (to_unmatched, to_suggested),
+        ]: [Instead<'b>; 2],
     ) -> Self {
         Self {
             from_read_as,
             to_read_as,
             from_unmatched: from_unmatched.map(Wired),
             to_unmatched: to_unmatched.map(Wired),
+            from_suggested,
+            to_suggested,
             ..Self::new(found)
         }
     }
@@ -221,6 +237,9 @@ impl<'b, T> Matches<'b, T> {
             unmatched: None,
             from_unmatched: None,
             to_unmatched: None,
+            suggested: Vec::new(),
+            from_suggested: Vec::new(),
+            to_suggested: Vec::new(),
         }
     }
 
@@ -241,6 +260,9 @@ impl<'b, T> Matches<'b, T> {
             unmatched: self.unmatched,
             from_unmatched: self.from_unmatched,
             to_unmatched: self.to_unmatched,
+            suggested: self.suggested,
+            from_suggested: self.from_suggested,
+            to_suggested: self.to_suggested,
         }
     }
 }

@@ -31,6 +31,13 @@ type Matches[T any] struct {
 	// symbol.
 	FromUnmatched *Unmatched `json:"from_unmatched,omitempty"`
 	ToUnmatched   *Unmatched `json:"to_unmatched,omitempty"`
+	// Suggested lists, where Suggest asks for them and Matches is empty with no Unmatched, the close alternatives a word
+	// search of every graph asked finds for the name, or its reading, best first, none named the name itself, at most
+	// 5.
+	Suggested []GraphDefinition `json:"suggested,omitempty"`
+	// FromSuggested and ToSuggested list them for a call_path's From and To.
+	FromSuggested []GraphDefinition `json:"from_suggested,omitempty"`
+	ToSuggested   []GraphDefinition `json:"to_suggested,omitempty"`
 }
 
 // Unmatched is what a name that selected no symbol names instead, among the definitions of the kinds the method
@@ -92,6 +99,10 @@ type WalkParams struct {
 	Unbound int `json:"unbound,omitempty"`
 	// CandidateLimit caps the Candidates answered; nil answers them all, and 0 answers PassedOver alone.
 	CandidateLimit *int `json:"candidate_limit,omitempty"`
+	// Suggest asks a miss for close alternatives, which Suggested lists, where the name selects no symbol and names no
+	// definition Unmatched would count, at the cost of a word search of each graph asked. Left false, a miss searches
+	// nothing.
+	Suggest bool `json:"suggest,omitempty"`
 }
 
 // Walk is what a walk over calls reached in one graph, and what it left out.
@@ -240,6 +251,10 @@ type CallPathParams struct {
 	Unbound int `json:"unbound,omitempty"`
 	// CandidateLimit caps the Candidates answered for each end; nil answers them all, and 0 answers PassedOver alone.
 	CandidateLimit *int `json:"candidate_limit,omitempty"`
+	// Suggest asks each end that selects no symbol, and names no definition FromUnmatched or ToUnmatched would count,
+	// for close alternatives, which FromSuggested and ToSuggested list, at the cost of a word search of each graph asked.
+	// Left false, a miss searches nothing.
+	Suggest bool `json:"suggest,omitempty"`
 }
 
 // CallPath is what a search for a chain of calls between two symbols found in one graph, and what it left out.
@@ -326,6 +341,10 @@ type ReferencesParams struct {
 	Limit *int `json:"limit,omitempty"`
 	// CandidateLimit caps the Candidates answered; nil answers them all, and 0 answers PassedOver alone.
 	CandidateLimit *int `json:"candidate_limit,omitempty"`
+	// Suggest asks a miss for close alternatives, which Suggested lists, where the name selects no symbol and names no
+	// definition Unmatched would count, at the cost of a word search of each graph asked. Left false, a miss searches
+	// nothing.
+	Suggest bool `json:"suggest,omitempty"`
 }
 
 // References are the sites that call or use a symbol in one graph.
@@ -416,6 +435,10 @@ type DefinitionsParams struct {
 	From string `json:"from,omitempty"`
 	// Limit caps the definitions answered, and 0 answers the total alone. It is required: nil answers InvalidParams.
 	Limit *int `json:"limit,omitempty"`
+	// Suggest asks a miss for close alternatives, which Suggested lists, where the name selects no symbol and names no
+	// definition Unmatched would count, at the cost of a word search of each graph asked. Left false, a miss searches
+	// nothing.
+	Suggest bool `json:"suggest,omitempty"`
 }
 
 // SourcesParams are the params of the sources method: those of definitions, and the caps on each definition's text.
@@ -434,6 +457,10 @@ type SourcesParams struct {
 	MaxLines int `json:"max_lines,omitempty"`
 	// MaxLineBytes caps the bytes of each line; 0 answers lines whole.
 	MaxLineBytes int `json:"max_line_bytes,omitempty"`
+	// Suggest asks a miss for close alternatives, which Suggested lists, where the name selects no symbol and names no
+	// definition Unmatched would count, at the cost of a word search of each graph asked. Left false, a miss searches
+	// nothing.
+	Suggest bool `json:"suggest,omitempty"`
 }
 
 // Definitions is the answer of definitions and sources in one graph.
@@ -524,6 +551,10 @@ type ImplementationsParams struct {
 	Limit *int `json:"limit,omitempty"`
 	// CandidateLimit caps the Candidates answered; nil answers them all, and 0 answers PassedOver alone.
 	CandidateLimit *int `json:"candidate_limit,omitempty"`
+	// Suggest asks a miss for close alternatives, which Suggested lists, where the name selects no symbol and names no
+	// definition Unmatched would count, at the cost of a word search of each graph asked. Left false, a miss searches
+	// nothing.
+	Suggest bool `json:"suggest,omitempty"`
 }
 
 // Implementations are the types that implement or extend a type in one graph.

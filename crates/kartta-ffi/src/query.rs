@@ -1,9 +1,9 @@
 use kartta::{
     Graph, Index, Region, Selector, SourceOptions, SymbolKind, ask_reading, is_parent, is_referent,
-    selects_as_callers, unmatched,
+    selects_as_callers, suggestions, unmatched,
 };
 
-use crate::built::{Built, Matches};
+use crate::built::{Built, Instead, Matches};
 use crate::error::Error;
 use crate::wire::files::{FuzzyParams, FuzzyView, GlobParams, GlobView, ListParams, ListView};
 use crate::wire::graph::{
@@ -44,25 +44,54 @@ pub(crate) const QUERIES: &[(&str, Query)] = &[
 pub(crate) const FILE_QUERIES: &[(&str, FileQuery)] =
     &[("fuzzy", fuzzy), ("glob", glob), ("list", list)];
 
+/// A name a query asks the graphs for: its selector, the kinds of definition it selects, and whether a miss that
+/// names none of them suggests close alternatives.
+struct Asked<'s> {
+    named: Selector<'s>,
+    selects: fn(SymbolKind) -> bool,
+    suggest: bool,
+}
+
 /// What the `searched` graphs answer for `named`, as [`ask_reading`] asks them, and, where none answers, what the name
-/// names instead among the definitions of the kinds `selects` takes.
+/// names instead among the definitions of the kinds `selects` takes, as [`instead`] reads it.
 fn ask_named<'b, T>(
     searched: impl Iterator<Item = (&'b str, &'b Graph)> + Clone,
-    named: Selector<'_>,
-    selects: fn(SymbolKind) -> bool,
+    Asked {
+        named,
+        selects,
+        suggest,
+    }: Asked<'_>,
     ask: impl Fn((&'b str, &'b Graph), Selector<'_>) -> Option<(&'b str, T)>,
 ) -> Matches<'b, T> {
     let (found, read_as) = ask_reading(searched.clone(), [named], selects, |graph, [named]| {
         ask(graph, named)
     });
-    let unmatched = if found.is_empty() {
+    let instead = if found.is_empty() {
         let [read] = &read_as;
         let read = named.with_name(read.as_deref().unwrap_or(named.name));
-        unmatched(searched, read, selects, UNMATCHED_LISTED)
+        instead(searched, read, selects, suggest)
     } else {
-        None
+        (None, Vec::new())
     };
-    Matches::read(found, read_as, unmatched)
+    Matches::read(found, read_as, instead)
+}
+
+/// What `read`, a name that selected no symbol in the `searched` graphs, names instead among the definitions of the
+/// kinds `selects` takes, as [`unmatched`] finds them; where it finds none and `suggest` asks for them, the close
+/// alternatives [`suggestions`] finds, at most [`UNMATCHED_LISTED`].
+fn instead<'b>(
+    searched: impl Iterator<Item = (&'b str, &'b Graph)> + Clone,
+    read: Selector<'_>,
+    selects: fn(SymbolKind) -> bool,
+    suggest: bool,
+) -> Instead<'b> {
+    let unmatched = unmatched(searched.clone(), read, selects, UNMATCHED_LISTED);
+    let suggested = if suggest && unmatched.is_none() {
+        suggestions(searched, read.name, UNMATCHED_LISTED)
+    } else {
+        Vec::new()
+    };
+    (unmatched, suggested)
 }
 
 fn callers(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
@@ -70,8 +99,11 @@ fn callers(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let limits = params.limits();
     wire::ok(&ask_named(
         built.graphs(params.lang.as_deref())?,
-        params.selector(),
-        |_| true,
+        Asked {
+            named: params.selector(),
+            selects: |_| true,
+            suggest: params.suggest,
+        },
         |(name, graph), named| Some((name, CallersView::new(graph.callers(named, limits)?))),
     ))
 }
@@ -81,8 +113,11 @@ fn callees(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let limits = params.limits();
     wire::ok(&ask_named(
         built.graphs(params.lang.as_deref())?,
-        params.selector(),
-        |_| true,
+        Asked {
+            named: params.selector(),
+            selects: |_| true,
+            suggest: params.suggest,
+        },
         |(name, graph), named| Some((name, Wired(graph.callees(named, limits)?))),
     ))
 }
@@ -98,26 +133,25 @@ fn call_path(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
         |_| true,
         |(name, graph), [from, to]| Some((name, Wired(graph.call_path(from, to, limits)?))),
     );
-    let unmatched_ends = if found.is_empty() {
-        std::array::from_fn(|at| {
-            let end = written[at].with_name(read_as[at].as_deref().unwrap_or(written[at].name));
-            if selects_as_callers(searched.clone(), end) {
-                return None;
-            }
-            unmatched(searched.clone(), end, |_| true, UNMATCHED_LISTED)
-        })
-    } else {
-        [None, None]
-    };
-    wire::ok(&Matches::read_ends(found, read_as, unmatched_ends))
+    let instead_ends = std::array::from_fn(|at| {
+        let end = written[at].with_name(read_as[at].as_deref().unwrap_or(written[at].name));
+        if !found.is_empty() || selects_as_callers(searched.clone(), end) {
+            return (None, Vec::new());
+        }
+        instead(searched.clone(), end, |_| true, params.suggest)
+    });
+    wire::ok(&Matches::read_ends(found, read_as, instead_ends))
 }
 
 fn references(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let params: ReferencesParams = wire::params(params)?;
     let matches = ask_named(
         built.graphs(params.lang.as_deref())?,
-        params.selector(),
-        is_referent,
+        Asked {
+            named: params.selector(),
+            selects: is_referent,
+            suggest: params.suggest,
+        },
         |(name, graph), named| {
             let found = graph.references(named, params.query())?;
             Some((name, (found, graph.conventions())))
@@ -132,8 +166,11 @@ fn implementations(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let params: ImplementationsParams = wire::params(params)?;
     wire::ok(&ask_named(
         built.graphs(params.lang.as_deref())?,
-        params.selector(),
-        is_parent,
+        Asked {
+            named: params.selector(),
+            selects: is_parent,
+            suggest: params.suggest,
+        },
         |(name, graph), named| {
             let found = graph.implementations(named, params.depth, params.limit)?;
             Some((name, Wired(found)))
@@ -145,8 +182,11 @@ fn definitions(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let params: DefinitionsParams = wire::params(params)?;
     let matches = ask_named(
         built.graphs(params.lang.as_deref())?,
-        params.selector(),
-        |_| true,
+        Asked {
+            named: params.selector(),
+            selects: |_| true,
+            suggest: params.suggest,
+        },
         |(name, graph), named| {
             let found = graph.definitions(named, params.from.as_deref(), params.limit);
             (found.total > 0).then_some((name, found))
@@ -162,8 +202,11 @@ fn sources(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
         .max_line_bytes(params.max_line_bytes);
     let matches = ask_named(
         built.graphs(params.lang.as_deref())?,
-        params.selector(),
-        |_| true,
+        Asked {
+            named: params.selector(),
+            selects: |_| true,
+            suggest: params.suggest,
+        },
         |(name, graph), named| {
             let found = graph.definitions(named, params.from.as_deref(), params.limit);
             (found.total > 0).then_some((name, found))

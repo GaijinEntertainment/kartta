@@ -1,0 +1,83 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [],
+      "suggested": [
+        {
+          "definition": {
+            "end_line": 5,
+            "exported": true,
+            "file": "cpp/measure.cpp",
+            "kind": "func",
+            "line": 3,
+            "name": "measure",
+            "qualified_name": "measure",
+            "signature": "double measure(const Shape &shape)"
+          },
+          "graph": "cpp"
+        },
+        {
+          "definition": {
+            "end_line": 5,
+            "exported": true,
+            "file": "cpp/circle.cpp",
+            "kind": "method",
+            "line": 3,
+            "name": "area",
+            "owner": "Circle",
+            "qualified_name": "Circle::area",
+            "signature": "double Circle::area() const"
+          },
+          "graph": "cpp"
+        },
+        {
+          "definition": {
+            "end_line": 7,
+            "exported": true,
+            "file": "cpp/circle.h",
+            "kind": "method",
+            "line": 7,
+            "name": "area",
+            "owner": "Circle",
+            "qualified_name": "Circle::area",
+            "signature": "double area() const override"
+          },
+          "graph": "cpp"
+        },
+        {
+          "definition": {
+            "end_line": 5,
+            "exported": true,
+            "file": "cpp/shape.h",
+            "kind": "method",
+            "line": 5,
+            "name": "area",
+            "owner": "Shape",
+            "qualified_name": "Shape::area",
+            "signature": "virtual double area() const = 0"
+          },
+          "graph": "cpp"
+        },
+        {
+          "definition": {
+            "end_line": 7,
+            "exported": true,
+            "file": "cpp/start.cpp",
+            "kind": "func",
+            "line": 5,
+            "name": "begin_area",
+            "qualified_name": "begin_area",
+            "signature": "double begin_area()"
+          },
+          "graph": "cpp"
+        }
+      ]
+    }
+  },
+  "method": "references",
+  "params": {
+    "limit": 5,
+    "name": "measure_area",
+    "suggest": true
+  }
+}

@@ -26,9 +26,12 @@ import callPathCandidateLimit from '../../../crates/kartta-ffi/tests/golden/call
 import callPathCandidates from '../../../crates/kartta-ffi/tests/golden/call_path-candidates.json' with {type: 'json'};
 import callPathFromUnmatched from '../../../crates/kartta-ffi/tests/golden/call_path-from_unmatched.json' with {type: 'json'};
 import callPathReach from '../../../crates/kartta-ffi/tests/golden/call_path-reach.json' with {type: 'json'};
+import callPathSuggested from '../../../crates/kartta-ffi/tests/golden/call_path-suggested.json' with {type: 'json'};
+import callPathToSuggested from '../../../crates/kartta-ffi/tests/golden/call_path-to_suggested.json' with {type: 'json'};
 import callPathUnmatched from '../../../crates/kartta-ffi/tests/golden/call_path-unmatched.json' with {type: 'json'};
 import callPath from '../../../crates/kartta-ffi/tests/golden/call_path.json' with {type: 'json'};
 import calleesOffLine from '../../../crates/kartta-ffi/tests/golden/callees-off_line.json' with {type: 'json'};
+import calleesSuggested from '../../../crates/kartta-ffi/tests/golden/callees-suggested.json' with {type: 'json'};
 import calleesUnbound from '../../../crates/kartta-ffi/tests/golden/callees-unbound.json' with {type: 'json'};
 import callees from '../../../crates/kartta-ffi/tests/golden/callees.json' with {type: 'json'};
 import callersCandidateLimit from '../../../crates/kartta-ffi/tests/golden/callers-candidate_limit.json' with {type: 'json'};
@@ -38,6 +41,7 @@ import callersInClosure from '../../../crates/kartta-ffi/tests/golden/callers-in
 import callersInvalidParams from '../../../crates/kartta-ffi/tests/golden/callers-invalid_params.json' with {type: 'json'};
 import callersOneEdit from '../../../crates/kartta-ffi/tests/golden/callers-one_edit.json' with {type: 'json'};
 import callersSelfCall from '../../../crates/kartta-ffi/tests/golden/callers-self_call.json' with {type: 'json'};
+import callersSuggested from '../../../crates/kartta-ffi/tests/golden/callers-suggested.json' with {type: 'json'};
 import callersThrough from '../../../crates/kartta-ffi/tests/golden/callers-through.json' with {type: 'json'};
 import callersWholeDepth from '../../../crates/kartta-ffi/tests/golden/callers-whole_depth.json' with {type: 'json'};
 import callers from '../../../crates/kartta-ffi/tests/golden/callers.json' with {type: 'json'};
@@ -51,6 +55,7 @@ import definitionsOffLine from '../../../crates/kartta-ffi/tests/golden/definiti
 import definitionsOneEdit from '../../../crates/kartta-ffi/tests/golden/definitions-one_edit.json' with {type: 'json'};
 import definitionsOutsidePrefix from '../../../crates/kartta-ffi/tests/golden/definitions-outside_prefix.json' with {type: 'json'};
 import definitionsPathPrefix from '../../../crates/kartta-ffi/tests/golden/definitions-path_prefix.json' with {type: 'json'};
+import definitionsSuggested from '../../../crates/kartta-ffi/tests/golden/definitions-suggested.json' with {type: 'json'};
 import definitions from '../../../crates/kartta-ffi/tests/golden/definitions.json' with {type: 'json'};
 import dependentsBounds from '../../../crates/kartta-ffi/tests/golden/dependents-bounds.json' with {type: 'json'};
 import dependentsDeclined from '../../../crates/kartta-ffi/tests/golden/dependents-declined.json' with {type: 'json'};
@@ -71,6 +76,7 @@ import implementationsCandidateLimit from '../../../crates/kartta-ffi/tests/gold
 import implementationsCandidates from '../../../crates/kartta-ffi/tests/golden/implementations-candidates.json' with {type: 'json'};
 import implementationsMethodSet from '../../../crates/kartta-ffi/tests/golden/implementations-method_set.json' with {type: 'json'};
 import implementationsOtherKind from '../../../crates/kartta-ffi/tests/golden/implementations-other_kind.json' with {type: 'json'};
+import implementationsSuggested from '../../../crates/kartta-ffi/tests/golden/implementations-suggested.json' with {type: 'json'};
 import implementations from '../../../crates/kartta-ffi/tests/golden/implementations.json' with {type: 'json'};
 import mergeCache from '../../../crates/kartta-ffi/tests/golden/merge_cache.json' with {type: 'json'};
 import listCollapse from '../../../crates/kartta-ffi/tests/golden/list-collapse.json' with {type: 'json'};
@@ -86,6 +92,8 @@ import referencesCandidateLimit from '../../../crates/kartta-ffi/tests/golden/re
 import referencesFileScope from '../../../crates/kartta-ffi/tests/golden/references-file_scope.json' with {type: 'json'};
 import referencesInClosure from '../../../crates/kartta-ffi/tests/golden/references-in_closure.json' with {type: 'json'};
 import referencesLocalValue from '../../../crates/kartta-ffi/tests/golden/references-local_value.json' with {type: 'json'};
+import referencesSuggestUnmatched from '../../../crates/kartta-ffi/tests/golden/references-suggest_unmatched.json' with {type: 'json'};
+import referencesSuggested from '../../../crates/kartta-ffi/tests/golden/references-suggested.json' with {type: 'json'};
 import referencesType from '../../../crates/kartta-ffi/tests/golden/references-type.json' with {type: 'json'};
 import referencesUnmatched from '../../../crates/kartta-ffi/tests/golden/references-unmatched.json' with {type: 'json'};
 import referencesUnrecordedData from '../../../crates/kartta-ffi/tests/golden/references-unrecorded_data.json' with {type: 'json'};
@@ -100,6 +108,7 @@ import search from '../../../crates/kartta-ffi/tests/golden/search.json' with {t
 import sourcesCutLines from '../../../crates/kartta-ffi/tests/golden/sources-cut_lines.json' with {type: 'json'};
 import sourcesOutsidePrefix from '../../../crates/kartta-ffi/tests/golden/sources-outside_prefix.json' with {type: 'json'};
 import sourcesPathPrefix from '../../../crates/kartta-ffi/tests/golden/sources-path_prefix.json' with {type: 'json'};
+import sourcesSuggested from '../../../crates/kartta-ffi/tests/golden/sources-suggested.json' with {type: 'json'};
 import sources from '../../../crates/kartta-ffi/tests/golden/sources.json' with {type: 'json'};
 import stats from '../../../crates/kartta-ffi/tests/golden/stats.json' with {type: 'json'};
 import version from '../../../crates/kartta-ffi/tests/golden/version.json' with {type: 'json'};
@@ -152,8 +161,11 @@ const laterGoldens = {
 	'call_path-candidates': callPathCandidates,
 	'call_path-from_unmatched': callPathFromUnmatched,
 	'call_path-reach': callPathReach,
+	'call_path-suggested': callPathSuggested,
+	'call_path-to_suggested': callPathToSuggested,
 	'call_path-unmatched': callPathUnmatched,
 	'callees-off_line': calleesOffLine,
+	'callees-suggested': calleesSuggested,
 	'callees-unbound': calleesUnbound,
 	'callers-candidate_limit': callersCandidateLimit,
 	'callers-candidates': callersCandidates,
@@ -161,6 +173,7 @@ const laterGoldens = {
 	'callers-in_closure': callersInClosure,
 	'callers-one_edit': callersOneEdit,
 	'callers-self_call': callersSelfCall,
+	'callers-suggested': callersSuggested,
 	'callers-through': callersThrough,
 	'callers-whole_depth': callersWholeDepth,
 	'cancel-binding_id': cancelBindingId,
@@ -171,6 +184,7 @@ const laterGoldens = {
 	'definitions-one_edit': definitionsOneEdit,
 	'definitions-outside_prefix': definitionsOutsidePrefix,
 	'definitions-path_prefix': definitionsPathPrefix,
+	'definitions-suggested': definitionsSuggested,
 	'dependents-bounds': dependentsBounds,
 	'dependents-declined': dependentsDeclined,
 	'dependents-directory': dependentsDirectory,
@@ -184,6 +198,7 @@ const laterGoldens = {
 	'implementations-candidates': implementationsCandidates,
 	'implementations-method_set': implementationsMethodSet,
 	'implementations-other_kind': implementationsOtherKind,
+	'implementations-suggested': implementationsSuggested,
 	'list-collapse': listCollapse,
 	'outline-declined': outlineDeclined,
 	'outline-directory': outlineDirectory,
@@ -193,6 +208,8 @@ const laterGoldens = {
 	'references-file_scope': referencesFileScope,
 	'references-in_closure': referencesInClosure,
 	'references-local_value': referencesLocalValue,
+	'references-suggest_unmatched': referencesSuggestUnmatched,
+	'references-suggested': referencesSuggested,
 	'references-type': referencesType,
 	'references-unmatched': referencesUnmatched,
 	'references-unrecorded_data': referencesUnrecordedData,
@@ -203,6 +220,7 @@ const laterGoldens = {
 	'sources-cut_lines': sourcesCutLines,
 	'sources-outside_prefix': sourcesOutsidePrefix,
 	'sources-path_prefix': sourcesPathPrefix,
+	'sources-suggested': sourcesSuggested,
 };
 
 /** The goldens of the requests a method refuses, by file name, as `laterGoldens` holds the rest. */
