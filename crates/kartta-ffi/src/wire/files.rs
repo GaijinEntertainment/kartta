@@ -1,13 +1,14 @@
 use std::num::NonZeroUsize;
 
 use kartta::{
-    CancelToken, Case, EntryKind, Filter, FuzzyOptions, GlobOptions, GrepOptions, Index, LineKind,
-    ListError, ListOptions, Listing, Matches, Patterns,
+    CancelToken, Case, Definition, Enclosing, Engine, EntryKind, Filter, FuzzyOptions, GlobOptions,
+    GrepOptions, Index, LineKind, ListError, ListOptions, Listing, Matches, Patterns,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, ErrorCode};
 use crate::wire::StoppedView;
+use crate::wire::graph::Wired;
 
 fn filter(globs: Option<&[String]>) -> Result<Option<Filter>, Error> {
     globs
@@ -70,6 +71,8 @@ pub(crate) struct GrepParams {
     max_line_bytes: usize,
     #[serde(default)]
     max_file_bytes: u64,
+    #[serde(default)]
+    pub(crate) enclosing: bool,
     #[serde(default)]
     pub(crate) id: Option<u64>,
     #[serde(default)]
@@ -284,6 +287,17 @@ pub(crate) struct GrepView<'a> {
 struct GrepFileView<'a> {
     path: String,
     lines: Vec<GrepLineView<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    enclosing: Vec<EnclosingView<'a>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    graphless: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct EnclosingView<'a> {
+    line: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    definition: Option<Wired<Definition<'a>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -370,6 +384,8 @@ impl<'a> GrepView<'a> {
                             }),
                         })
                         .collect(),
+                    enclosing: Vec::new(),
+                    graphless: false,
                 })
                 .collect(),
             lines: matches.lines(),
@@ -395,6 +411,42 @@ impl<'a> GrepView<'a> {
                 })
                 .collect(),
             stopped_build: stopped,
+        }
+    }
+
+    /// Heads each file's runs of matches with the innermost definition holding them, as `engine`'s graphs name it: a
+    /// record for the first match and for each match whose holder differs from the previous match's. A file no graph
+    /// holds, as every file of a stopped build, which left no `engine`, is graphless instead.
+    pub(crate) fn enclose(&mut self, engine: Option<&'a Engine>) {
+        for file in &mut self.files {
+            let path = file.path.as_str();
+            let enclosing = engine
+                .and_then(|engine| engine.graph_of(path))
+                .and_then(|(_, graph)| graph.enclosing(path));
+            file.enclose(enclosing);
+        }
+    }
+}
+
+impl<'a> GrepFileView<'a> {
+    fn enclose(&mut self, enclosing: Option<Enclosing<'a>>) {
+        let Some(mut enclosing) = enclosing else {
+            self.graphless = true;
+            return;
+        };
+        let mut previous = None;
+        for line in self.lines.iter().filter(|line| line.kind == "match") {
+            let holder = u32::try_from(line.number)
+                .ok()
+                .and_then(|number| enclosing.at(number));
+            if previous == Some(holder) {
+                continue;
+            }
+            self.enclosing.push(EnclosingView {
+                line: line.number,
+                definition: holder.map(Wired),
+            });
+            previous = Some(holder);
         }
     }
 }

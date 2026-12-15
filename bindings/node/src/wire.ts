@@ -1479,6 +1479,8 @@ export type GrepParams = {
 	max_line_bytes?: number;
 	/** The size past which a file is not searched; absent or 0 searches every size. */
 	max_file_bytes?: number;
+	/** Names, for each file's matches, the innermost definition holding them, in its `enclosing`. */
+	enclosing?: boolean;
 };
 
 /** The options of {@link Kartta.grep}: the params of `grep` but the binding id the handle gives each grep. */
@@ -1486,7 +1488,7 @@ export type GrepOptions = Omit<GrepParams, 'binding_id'>;
 
 /** The answer of `grep`: the files holding a match with their lines, and the account of every candidate. */
 export type Grep = {
-	files: Array<{path: string; lines: GrepLine[]}>;
+	files: GrepFile[];
 	/** The matching lines answered. */
 	lines: number;
 	truncated: boolean;
@@ -1510,6 +1512,35 @@ export type Grep = {
 	failures: Array<{path: string; message: string}>;
 	/** Present when the answer reads a stopped build's index. */
 	stopped_build?: StoppedBuild;
+};
+
+/** A file holding a match, and its lines answered. */
+export type GrepFile = {
+	path: string;
+	lines: GrepLine[];
+	/**
+	 * When the params ask for it, a record for the first match and for each match whose innermost definition differs
+	 * from the previous match's; a record holds for every match after it up to the next. Absent without the params'
+	 * `enclosing`, and where `graphless`.
+	 */
+	enclosing?: Enclosing[];
+	/**
+	 * When the params ask for `enclosing`, true where no graph holds the file, as none does in a stopped build's index,
+	 * so no match names a definition.
+	 */
+	graphless?: boolean;
+};
+
+/** The head of a run of a file's matches: the innermost named definition holding them. */
+export type Enclosing = {
+	/** The line of the match the record heads. */
+	line: number;
+	/**
+	 * The innermost named definition holding `line`: a variable, a constant, a field or an enum variant does not hold
+	 * the line it starts on, and where two or more definitions of other kinds start on one line, none holds it. Absent
+	 * where none does: at file scope, in code that records none, or on such a line.
+	 */
+	definition?: Definition;
 };
 
 /** A matching line, or a line of context around one. */

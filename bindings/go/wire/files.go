@@ -112,6 +112,8 @@ type GrepParams struct {
 	MaxLineBytes int `json:"max_line_bytes,omitempty"`
 	// MaxFileBytes is the size past which a file is not searched; 0 searches every size.
 	MaxFileBytes uint64 `json:"max_file_bytes,omitempty"`
+	// Enclosing names, for each file's matches, the innermost definition holding them, in its Enclosing.
+	Enclosing bool `json:"enclosing,omitempty"`
 }
 
 // Grep is the answer of grep: the files holding a match with their lines, and the account of every candidate.
@@ -144,6 +146,23 @@ type Grep struct {
 type GrepFile struct {
 	Path  string     `json:"path"`
 	Lines []GrepLine `json:"lines"`
+	// Enclosing lists, when the params ask for it, a record for the first match and for each match whose innermost
+	// definition differs from the previous match's; a record holds for every match after it up to the next. Empty
+	// without the params' Enclosing, and where Graphless.
+	Enclosing []Enclosing `json:"enclosing,omitempty"`
+	// Graphless reports, when the params ask for Enclosing, that no graph holds the file, as none does in a stopped
+	// build's index, so no match names a definition.
+	Graphless bool `json:"graphless,omitempty"`
+}
+
+// Enclosing heads a run of a file's matches with the innermost named definition holding them.
+type Enclosing struct {
+	// Line is the line of the match the record heads.
+	Line int `json:"line"`
+	// Definition is the innermost named definition holding Line: a variable, a constant, a field or an enum variant
+	// does not hold the line it starts on, and where two or more definitions of other kinds start on one line, none
+	// holds it. nil where none does: at file scope, in code that records none, or on such a line.
+	Definition *Definition `json:"definition,omitempty"`
 }
 
 // GrepLine is a matching line, or a line of context around one.

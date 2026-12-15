@@ -472,6 +472,8 @@ How a site touches a symbol. A call reads it.
   `total_files`, which reads the rest of the tree.
 - `max_line_bytes` (integer, optional): Caps the bytes of each line answered. Absent or 0 answers lines whole.
 - `max_file_bytes` (integer, optional): The size past which a file is not searched. Absent or 0 searches every size.
+- `enclosing` (boolean, optional): Names, for each file's matches, the innermost definition holding them, in its
+  `enclosing`. False when absent.
 - `id` (integer, optional): Names the grep for a cancel.
 - `binding_id` (integer, optional): Names the grep for a cancel `by` `binding_id`, apart from `id`.
 
@@ -1300,6 +1302,19 @@ A candidate is a regular file the filter selected and the exclusion kept. Each l
 
 - `path` (string, always): The file.
 - `lines` (array of [`GrepLineView`](#greplineview), always): Its lines, in file order.
+- `enclosing` (array of [`EnclosingView`](#enclosingview), optional): When the params ask for it, a record for the
+  first match and for each match whose innermost definition differs from the previous match's; a record holds for
+  every match after it up to the next. Absent without the params' `enclosing`, and where `graphless`.
+- `graphless` (boolean, optional): When the params ask for `enclosing`, true where no graph holds the file, as none
+  does in a stopped build's index, so no match names a definition. Absent otherwise.
+
+### EnclosingView
+
+- `line` (integer, always): The line of the match the record heads.
+- `definition` ([`Definition`](#definition), optional): The innermost named definition holding `line`: a variable, a
+  constant, a field or an enum variant does not hold the line it starts on, and where two or more definitions of other
+  kinds start on one line, none holds it. Absent where none does: at file scope, in code that records none, or on such
+  a line.
 
 ### GrepLineView
 

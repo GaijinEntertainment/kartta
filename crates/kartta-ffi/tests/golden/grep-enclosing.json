@@ -1,0 +1,115 @@
+{
+  "answer": {
+    "ok": {
+      "binary": 0,
+      "cancelled": false,
+      "candidates": 16,
+      "excluded": 0,
+      "failures": [],
+      "files": [
+        {
+          "enclosing": [
+            {
+              "definition": {
+                "end_line": 7,
+                "exported": false,
+                "file": "go/later.go",
+                "kind": "func",
+                "line": 3,
+                "name": "later",
+                "qualified_name": "main.later",
+                "signature": "func later()"
+              },
+              "line": 5
+            },
+            {
+              "line": 9
+            }
+          ],
+          "lines": [
+            {
+              "kind": "match",
+              "number": 5,
+              "text": "\t\thelper()"
+            },
+            {
+              "kind": "match",
+              "number": 9,
+              "text": "var hook = helper"
+            }
+          ],
+          "path": "go/later.go"
+        },
+        {
+          "enclosing": [
+            {
+              "definition": {
+                "end_line": 6,
+                "exported": false,
+                "file": "go/run.go",
+                "kind": "func",
+                "line": 4,
+                "name": "run",
+                "qualified_name": "main.run",
+                "signature": "func run()"
+              },
+              "line": 5
+            },
+            {
+              "definition": {
+                "end_line": 8,
+                "exported": false,
+                "file": "go/run.go",
+                "kind": "func",
+                "line": 8,
+                "name": "helper",
+                "qualified_name": "main.helper",
+                "signature": "func helper()"
+              },
+              "line": 8
+            }
+          ],
+          "lines": [
+            {
+              "kind": "match",
+              "number": 5,
+              "text": "\thelper()"
+            },
+            {
+              "kind": "match",
+              "number": 8,
+              "text": "func helper() {}"
+            }
+          ],
+          "path": "go/run.go"
+        },
+        {
+          "graphless": true,
+          "lines": [
+            {
+              "kind": "match",
+              "number": 2,
+              "text": "A helper in go/run.go calls nothing."
+            }
+          ],
+          "path": "notes.txt"
+        }
+      ],
+      "lines": 5,
+      "narrowing": "narrowed",
+      "oversized": 0,
+      "ruled_out": 13,
+      "searched": 3,
+      "symlinks": 0,
+      "truncated": false,
+      "unsearched": 0
+    }
+  },
+  "method": "grep",
+  "params": {
+    "enclosing": true,
+    "patterns": [
+      "helper"
+    ]
+  }
+}
