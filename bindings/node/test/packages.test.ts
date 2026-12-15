@@ -149,7 +149,7 @@ test('the stage fails on a target with no addon built', () => {
 	expect(existsSync(path.join(directory, 'kartta.linux-riscv64-musl.node'))).toBe(false);
 });
 
-test('the package loads the addon from the package of its host when no build sits beside it', {timeout: 60_000}, () => {
+test('the package loads the addon from the package of its host when no build sits beside it', () => {
 	const directory = mkdtempSync(path.join(tmpdir(), 'kartta-load-'));
 	onTestFinished(() => {
 		rmSync(directory, {recursive: true, force: true});
@@ -184,7 +184,7 @@ test('the package loads the addon from the package of its host when no build sit
 	expect(stdout.trim()).toBe(root.version);
 });
 
-test('npm pack of the host package holds its addon, the notices and the licence', {timeout: 60_000}, () => {
+test('npm pack of the host package holds its addon, the notices and the licence', () => {
 	const addon = `kartta.${target()}.node`;
 	const staged = ['LICENSE', 'THIRD-PARTY-NOTICES.txt', addon];
 	const directory = fileURLToPath(new URL(`../npm/${target()}/`, import.meta.url));
