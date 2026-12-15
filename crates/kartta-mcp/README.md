@@ -28,6 +28,48 @@ Any other client launches the server from this command and these arguments:
 Neither line passes a root: a call of the default tool set answers for the git repository of the directory the client
 launched the server in, and builds its index on first use.
 
+## Standing instructions
+
+The server tells the agent what each tool answers when it connects. These lines go in the agent's own standing
+instructions, `CLAUDE.md` for Claude Code, and send its structural questions and repository searches to the compact
+set's tools ahead of the client's built-in text search, file listing and shell:
+
+```markdown
+## Code navigation: kartta
+- Who calls, uses, implements or imports a name or a file, and what an edit to it reaches: kartta find_usages,
+  before any text search of the name.
+- Whether one function reaches another, and through which functions: kartta find_call_path.
+- Where a name is defined, and its code: kartta read_definitions by name; a file's outline: read_definitions with
+  the file's path.
+- Text that is not a name, such as a message or a key: kartta grep, in place of the built-in text search and shell
+  grep or rg.
+- File names and directory listings: kartta glob, in place of the built-in file listing and shell find or ls.
+- Whether an index is built, building or failed: kartta index_stats.
+- Read a file only for code no kartta answer has shown, or to change it.
+```
+
+They name the tools of the compact set, so a client of the explicit set leaves them out.
+
+### Measured
+
+On 2026-12-15, one model at one effort answered impact questions on three private repositories in 12 runs: two
+questions a repository, two runs a question. Each question names a function or a type that a change alters and asks
+which files hold a function that reaches it within three levels of callers, tests and generated files left out. The same
+agent answered them with the compact set and the lines above in its standing instructions, and without kartta:
+
+| Over the 12 runs | With kartta | Without kartta | Difference | Noise floor |
+| --- | --- | --- | --- | --- |
+| Tokens, in total | 0.92M | 2.47M | 63% fewer | 23 points |
+| Seconds, mean a run | 12.7 | 31.6 | 60% fewer | 19 points |
+| Tool calls, mean a run | 3.3 | 9.7 | 66% fewer | 27 points |
+| Coverage | 1.00 | 0.96 | | |
+
+Coverage is the share of the files a question requires that the answer named. The noise floor is the larger spread
+between the two runs of one question in either setup, and every difference exceeds it. With the compact set and no
+lines, 12 runs of the same questions took 1.03M tokens, 13.5 s and 3.5 calls a run at coverage 0.99, and the lines
+changed none of those figures by more than the spread between the runs of one question. Nothing here measures other
+kinds of question, other repositories or other models.
+
 ## Run
 
 ```sh
