@@ -59,3 +59,26 @@ updates:
         update-types:
           - minor
           - patch
+
+  # The images the workflows run in. Their tags and digests move here, as the workflows take them from this Dockerfile.
+  - package-ecosystem: docker
+    directory: /.github/images
+    schedule:
+      interval: weekly
+    ignore:
+      # constraint: the rust and node tags carry the toolchain pins' versions, which a toolchain bump moves with its
+      # images (ADR 4.79), so only their digests move here
+      - dependency-name: rust
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # constraint: Debian 10 is the distribution at the glibc floor (ADR 4.55)
+      - dependency-name: debian
+        update-types:
+          - version-update:semver-major
