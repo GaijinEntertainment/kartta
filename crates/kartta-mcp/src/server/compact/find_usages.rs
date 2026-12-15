@@ -31,8 +31,8 @@
 //!   to pin.
 //! - **Ambiguous sites** ([ADR 4.12](/design-docs/adr/4.12-ambiguous-call-counts.md)) follow the bound ones in the
 //!   engine's order, nearest the definition first, alike sites of one line merged, 20 lines at most, and those in
-//!   vendored code counted apart for a definition that is not vendored. A callable lists the calls and counts the other
-//!   uses.
+//!   vendored code counted apart for a definition that is not vendored. A callable lists the calls, then the uses of
+//!   its name outside a call apart, by the same rules.
 //! - **A miss** answers what the engine reads the name as instead, else the nearest names a search finds.
 //! - **The budget.** About 20,000 bytes. An answer that fits is written whole; past it each section takes a share of
 //!   the budget by its estimated size, 600 bytes at least, passes what it leaves to the next, ends at a file, and names
@@ -298,8 +298,8 @@ pub(super) struct Usages<'g> {
     pub(super) ambiguous: Vec<Ambiguous<'g>>,
     /// How many of [`Self::ambiguous`] the engine counts, those it lists included.
     pub(super) ambiguous_total: usize,
-    /// For a callable, the uses of its name outside a call that bound no definition, counted and not listed.
-    pub(super) ambiguous_uses: usize,
+    /// For a callable, the uses of its name outside a call that bound no definition, in the engine's order.
+    pub(super) ambiguous_uses: Vec<Ambiguous<'g>>,
     /// The implementors past those listed, and the blanket impls that give the type to types they name none of.
     pub(super) implementors_unlisted: usize,
     pub(super) blanket_impls: usize,
@@ -610,7 +610,7 @@ impl<'g> Ask<'g, '_> {
             top_level,
             ambiguous_total: references.ambiguous - ambiguous_uses.len(),
             ambiguous,
-            ambiguous_uses: ambiguous_uses.len(),
+            ambiguous_uses,
             implementors_unlisted,
             blanket_impls,
             depth: self.depth,

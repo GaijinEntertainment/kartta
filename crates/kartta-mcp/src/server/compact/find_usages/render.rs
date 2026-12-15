@@ -494,8 +494,10 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
             counted(usages.blanket_impls, "blanket impl", "blanket impls")
         ));
     }
-    let silent =
-        usages.rows.is_empty() && usages.top_level.is_empty() && usages.ambiguous_total == 0;
+    let silent = usages.rows.is_empty()
+        && usages.top_level.is_empty()
+        && usages.ambiguous_total == 0
+        && usages.ambiguous_uses.is_empty();
     if let Some(unrecorded) = usages.unrecorded {
         draft.line(format!(
             "the {} graph records {unrecorded}, so grep finds those",
@@ -513,36 +515,46 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
         );
     }
     if usages.ambiguous_total > 0 {
-        draft.pieces.push(Piece::Unbound(unbound(usages)));
+        let noun = if usages.ambiguous.iter().all(|site| site.call) {
+            ("call", "calls")
+        } else {
+            ("call or use", "calls or uses")
+        };
+        let head = format!(
+            "{} of the name bound no definition, since several may be meant; nearest the definition first:",
+            counted(usages.ambiguous_total, noun.0, noun.1)
+        );
+        let sites = unbound(usages, &usages.ambiguous, usages.ambiguous_total, head);
+        draft.pieces.push(Piece::Unbound(sites));
     }
-    if usages.ambiguous_uses > 0 {
-        draft.line(format!(
-            "{} of the name outside a call bound nothing either, not listed",
-            counted(usages.ambiguous_uses, "use", "uses")
-        ));
+    if !usages.ambiguous_uses.is_empty() {
+        let uses = usages.ambiguous_uses.len();
+        let head = format!(
+            "{} of the name outside a call bound no definition, since several may be meant; nearest the definition \
+             first:",
+            counted(uses, "use", "uses")
+        );
+        let sites = unbound(usages, &usages.ambiguous_uses, uses, head);
+        draft.pieces.push(Piece::Unbound(sites));
     }
 }
 
-/// The sites of a symbol's name that bound no definition, those in vendored code counted apart when the symbol is
-/// not vendored.
-fn unbound<'s, 'g>(usages: &'s Usages<'g>) -> Unbound<'s, 'g> {
+/// The `sites` of a symbol's name that bound no definition under `head`, of the `total` the engine counts, those in
+/// vendored code counted apart when the symbol is not vendored.
+fn unbound<'s, 'g>(
+    usages: &Usages<'g>,
+    sites: &'s [Ambiguous<'g>],
+    total: usize,
+    head: String,
+) -> Unbound<'s, 'g> {
     let vendored_symbol = usages.symbol.flags.is_vendored();
-    let (sites, vendored): (Vec<&Ambiguous<'g>>, Vec<&Ambiguous<'g>>) = (usages.ambiguous.iter())
-        .partition(|site| vendored_symbol || !site.site_of.flags.is_vendored());
-    let calls = usages.ambiguous.iter().all(|site| site.call);
-    let noun = if calls {
-        ("call", "calls")
-    } else {
-        ("call or use", "calls or uses")
-    };
+    let (sites, vendored): (Vec<&Ambiguous<'g>>, Vec<&Ambiguous<'g>>) =
+        (sites.iter()).partition(|site| vendored_symbol || !site.site_of.flags.is_vendored());
     Unbound {
-        head: format!(
-            "{} of the name bound no definition, since several may be meant; nearest the definition first:",
-            counted(usages.ambiguous_total, noun.0, noun.1)
-        ),
+        head,
         sites,
         vendored: vendored.len(),
-        total: usages.ambiguous_total,
+        total,
     }
 }
 
