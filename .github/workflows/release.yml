@@ -10,6 +10,7 @@ on:
   # tag push publishes.
   pull_request:
     paths:
+      - .github/images/Dockerfile
       - .github/workflows/release.yml
       - .go-version
       - Cargo.lock
@@ -35,11 +36,8 @@ permissions:
   contents: read
 
 env:
-  # ADR 4.55: the floor the manylinux images hold, and a distribution at it that took no part in the build.
+  # ADR 4.55: the floor the manylinux images hold.
   GLIBC_FLOOR: "2.28"
-  GLIBC_FLOOR_HOST: debian:10.13-slim@sha256:bb3dc79fddbca7e8903248ab916bb775c96ec61014b3d02b4f06043b604726dc
-  # The Node of `.nvmrc` for the musl image, which holds none, as the `node-musl` job of ci.yml takes it.
-  NODE_MUSL: node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 
 jobs:
   versions:
@@ -71,21 +69,19 @@ jobs:
             os: windows-2025-vs2026
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
-            image: "quay.io/pypa/manylinux_2_28_x86_64:2026.12.11-1@\
-              sha256:a68affc83eb85ea2d53c3ae9a72166148da53633b0a0e78b09b4ada08d958f5e"
+            image: MANYLINUX_X86_64
             addon: linux-x64-gnu
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
-            image: "quay.io/pypa/manylinux_2_28_aarch64:2026.12.11-1@\
-              sha256:daedec8eee37001857cff8e048a301ccb6b70ac8e3c7200b6c431a8748028e96"
+            image: MANYLINUX_AARCH64
             addon: linux-arm64-gnu
           - target: x86_64-unknown-linux-musl
             os: ubuntu-24.04
-            image: rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
+            image: RUST_MUSL
             addon: linux-x64-musl
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-            image: rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
+            image: RUST_MUSL
             addon: linux-arm64-musl
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -94,6 +90,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The images of .github/images/Dockerfile, the row's own in the variable `matrix.image` names.
+      - if: matrix.image != ''
+        run: scripts/images.sh >> "$GITHUB_ENV"
       # The go job's MinGW-w64: its gcc builds the grammars and links the check, and its binutils hide the names.
       - name: install MinGW-w64
         if: endsWith(matrix.target, '-windows-gnu')
@@ -126,14 +125,14 @@ jobs:
       # The image brings the toolchain, and its C library and compiler build the grammars.
       - name: build in the musl image
         if: endsWith(matrix.target, '-musl')
-        run: docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} scripts/dist.sh ${{ matrix.target }}
+        run: docker run --rm -v "$PWD:/src" -w /src ${{ env[matrix.image] }} scripts/dist.sh ${{ matrix.target }}
       # The image brings glibc and the compiler. rustup and rustc run on it from the runner.
       - name: build in the glibc floor's image
         if: endsWith(matrix.target, '-linux-gnu')
         run: |
           rustup toolchain install
           docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.rustup:/rustup" -v "$HOME/.cargo:/cargo" \
-            -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo ${{ matrix.image }} \
+            -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo ${{ env[matrix.image] }} \
             sh -c 'PATH=/cargo/bin:$PATH exec scripts/dist.sh ${{ matrix.target }}'
       # The Go binding against the archive the row ships, which every publish waits on (ADR 4.80): ci.yml's `go` job
       # links a debug archive that keeps every name, and its `go-musl` job tests the musl archive on every pull request.
@@ -162,7 +161,7 @@ jobs:
         if: endsWith(matrix.target, '-musl')
         run: |
           docker run --rm -v node:/usr/local "$NODE_MUSL" true
-          docker run --rm -v "$PWD:/src" -v node:/opt/node:ro -w /src ${{ matrix.image }} \
+          docker run --rm -v "$PWD:/src" -v node:/opt/node:ro -w /src ${{ env[matrix.image] }} \
             /opt/node/bin/node bindings/node/scripts/build.ts --profile dist
       # The runner's Node runs in the image, whose glibc is the floor of Node 24 itself.
       - name: build the addon in the glibc floor's image
@@ -170,12 +169,12 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src -v "$HOME/.rustup:/rustup" -v "$HOME/.cargo:/cargo" \
             -v "$(dirname "$(dirname "$(command -v node)")"):/node:ro" -e RUSTUP_HOME=/rustup -e CARGO_HOME=/cargo \
-            ${{ matrix.image }} \
+            ${{ env[matrix.image] }} \
             sh -c 'PATH=/node/bin:/cargo/bin:$PATH exec node bindings/node/scripts/build.ts --profile dist'
       - name: prove the glibc floor
         if: endsWith(matrix.target, '-linux-gnu')
         run: |
-          docker run --rm -v "$PWD:/src" -w /src ${{ matrix.image }} scripts/glibc-floor.sh ${{ matrix.target }} \
+          docker run --rm -v "$PWD:/src" -w /src ${{ env[matrix.image] }} scripts/glibc-floor.sh ${{ matrix.target }} \
             "$GLIBC_FLOOR" target/artifacts/kartta-ffi-*.tar.gz target/floor \
             bindings/node/kartta.${{ matrix.addon }}.node
           docker run --rm -v "$PWD/target/floor:/floor" -v "$(dirname "$(dirname "$(command -v node)")"):/node:ro" \
