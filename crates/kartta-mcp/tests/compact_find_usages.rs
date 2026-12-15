@@ -305,6 +305,58 @@ fn the_calls_that_bound_none_count_those_in_vendored_code_apart() {
 }
 
 #[test]
+fn a_method_lists_the_uses_of_its_name_outside_a_call_that_bound_none() {
+    let tree = tree(&[(
+        "shapes.py",
+        "class A:\n    def size(self):\n        return 1\n\n\nclass B:\n    def size(self):\n        return 2\n\n\n\
+         def measure(x):\n    return x.size()\n\n\ndef keep(x):\n    return x.size\n\n\ndef put(x):\n    x.size = 3\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "A.size"}));
+
+    assert_eq!(
+        answer,
+        "== shapes.A.size (python method) shapes.py:2-3: no bound use\n\
+         1 call of the name bound no definition, since several may be meant; nearest the definition first:\n\
+         \x20 shapes.py:12: return x.size()  [call in shapes.measure]\n\
+         2 uses of the name outside a call bound no definition, since several may be meant; nearest the definition \
+         first:\n\
+         \x20 shapes.py:16: return x.size  [read in shapes.keep]\n\
+         \x20 shapes.py:20: x.size = 3  [write in shapes.put]"
+    );
+}
+
+#[test]
+fn the_uses_outside_a_call_list_twenty_lines_and_count_the_rest() {
+    use std::fmt::Write;
+
+    let mut keeps = String::new();
+    for at in 0..22 {
+        let _ = write!(keeps, "\n\ndef keep{at}(x):\n    return x.size\n");
+    }
+    let source = format!(
+        "class A:\n    def size(self):\n        return 1\n\n\nclass B:\n    def size(self):\n        return 2\n{keeps}"
+    );
+    let tree = tree(&[("shapes.py", source.as_str())]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "A.size"}));
+
+    let lines: Vec<&str> = answer.lines().collect();
+    assert!(
+        lines[1].starts_with("22 uses of the name outside a call"),
+        "{answer}"
+    );
+    assert_eq!(
+        lines[2],
+        "  shapes.py:12: return x.size  [read in shapes.keep0]"
+    );
+    assert_eq!(lines.len(), 23, "{answer}");
+    assert_eq!(lines[22], "  +2 more, further from the definition");
+}
+
+#[test]
 fn a_type_whose_language_records_no_use_of_a_type_says_so() {
     let tree = tree(&[(
         "src/lib.rs",
