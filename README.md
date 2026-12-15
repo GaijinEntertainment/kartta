@@ -9,30 +9,31 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue.svg" alt="MIT licence"></a>
 </p>
 
-Agents read text well and navigate code badly. Text is all they get: to learn who calls a function, an agent searches
-for its name, reads every file that matches, and tells the calls from the comments, the strings and the namesakes by
-itself. That is inefficient, to say the least: the agent pays with a context full of source for an answer a code graph
-holds as one edge. It is all the more so because nothing here is new, and the problem itself was solved long ago.
+An agent that wants to know who calls a function searches for its name. Then it reads every file that matched and
+sorts the calls from the comments, the strings and the namesakes by itself. It pays with a context full of source for
+an answer that a code graph holds as one edge. The problem is old and was solved long ago, only not for agents.
 
-kartta solves that once, for every language. One walk indexes a repository and builds a code graph for each supported
-language in it, so a repository of many languages answers through one set of tools: where a symbol is defined, who calls
-it and what it calls, where it is used, what implements a type, which files include a file, and what an edit reaches,
-beside path and content search.
+kartta indexes a repository in one walk and builds a code graph for each supported language in it. A repository of
+many languages then answers through one set of tools: where a symbol is defined, who calls it and what it calls, where
+it is used, what implements a type, which files include a file, and what an edit reaches. Path and content search
+come from the same index.
 
-Languages plug in. A language is a crate that implements one trait: it reads a file's bytes and hands the graph the
-definitions, calls and imports it finds there. How it parses them is its own business. The languages kartta ships parse
-with tree-sitter grammars, but Jam and Protocol Buffers with readers of their own, and a language it does not ship is
-one more such crate, with any parser and whatever semantics its author brings
-([`kartta-lang`](crates/kartta-lang/README.md)).
+It answers LLM agents first, through an MCP server. Rust, Go, Node and C programs use it as a library.
 
-kartta answers LLM agents first, through an MCP server, and serves Rust, Go, Node and C programs as a library.
+## What it saves
 
-Its languages are Go, C and C++, Objective-C and Objective-C++, TypeScript, TSX, JavaScript, the script of a Vue
-component, Rust, Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, HLSL, Java, Kotlin, C#, Jam and
-Protocol Buffers.
-TypeScript, TSX, JavaScript and Vue share one graph, and so do C, C++, Objective-C and Objective-C++, DSHL and HLSL,
-and Java and Kotlin; every other language has its own, and no answer follows a call from one graph into another, such
-as a call through FFI.
+We ran the same agent with kartta and without it: 12 runs each, on questions of the kind "which files does this change
+reach", in three private repositories (2026-12-15, one model at one effort).
+
+| Over the 12 runs | With kartta | Without | Difference |
+| --- | --- | --- | --- |
+| Tokens, in total | 0.96M | 2.47M | 61% fewer |
+| Seconds, mean a run | 12.8 | 31.6 | 60% fewer |
+| Tool calls, mean a run | 3.3 | 9.7 | 66% fewer |
+
+Each difference is larger than the spread between two runs of one question. The answers with kartta named more of
+the affected files or the same number, depending on the question. This says nothing about other kinds of question,
+other repositories or other models. The setup is in [the server's README](crates/kartta-mcp/README.md#measured).
 
 ## Quick start
 
@@ -41,17 +42,15 @@ cargo install --locked kartta-mcp
 claude mcp add --scope user kartta -- kartta-mcp
 ```
 
-Then ask the agent a question about the repository: the first call builds its index. Other clients, the library and
-the bindings are under [Install](#install).
+Then ask the agent a question about the repository. The first call builds the index.
 
-[The crate's README](crates/kartta-mcp/README.md#standing-instructions) holds lines for the agent's standing
-instructions that send its structural questions and repository searches to these tools, and what an agent measured with
-them.
+Two lines for the agent's standing instructions make it use these tools before its built-in search. They are in
+[the server's README](crates/kartta-mcp/README.md#standing-instructions). Other clients, the library and the bindings
+are under [Install](#install).
 
 ## What an agent gets
 
-The MCP server gives an agent six tools by default, and each answers a question the agent would otherwise answer by
-reading files:
+Six tools by default. Each answers a question the agent would otherwise answer by reading files:
 
 | The agent asks | Tool |
 | --- | --- |
@@ -63,26 +62,38 @@ reading files:
 | Which file has this name or matches this glob, and what is in this directory? | `glob` |
 
 `index_stats` shows what each index holds and whether it is still building. Every other call answers for the
-repository the server was launched in unless it names another, builds that repository's index on first use, and waits
-for a build under way.
+repository the server was launched in unless it names another one. It builds that repository's index on first use and
+waits for a build that is under way.
 
-A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit` for the explicit set: 19 tools, one
-per engine question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of_change` and
-`find_unused` among them ([the crate's README](crates/kartta-mcp/README.md)).
+The agent asks by name. It names a symbol, bare or qualified, and needs no file, line or column. A name that nothing
+defines gets what the index does hold. The answers are small: a caller or a use is one line with its file and line
+number. Where the graph bound a call through the module layout or by its name alone, the answer marks it.
 
-An agent asks by name. It names a symbol, bare or qualified, and needs no file, line or column; a name that nothing
-defines answers what the index holds instead. What comes back is small: a caller or a use is one line with its file and
-line number, so a list of sites is all the agent has to read. Where the graph bound a call through the module layout
-or by its name alone, the answer marks it.
+By default the index follows the tree: it takes in each edit as the operating system reports it, so an answer
+describes the code as it is now. On Kubernetes, a caller in a new file was listed 56 ms to 1.4 s after the write, over
+five writes.
 
-By default the index takes in each edit as the operating system reports it, so an answer describes the code as it is
-and not as it was when the session began. On Kubernetes, a caller in a new file was listed 56 ms to 1.4 s after the
-write, over five writes.
+Structure and text come from one index, so the agent needs no second tool for the lines a graph does not hold.
+Vendored code answers too: a dependency committed to the tree is in the graph and ranks after the repository's own
+code. One server holds several repositories, and `index_stats` lists them all.
 
-Structure and text come from one index: the same server answers path search, globs and regular expressions, so the
-agent needs no second tool for the lines a graph does not hold. Vendored code answers too: a dependency committed to
-the tree is in the graph with the rest, and ranks after the repository's own code. One server holds several
-repositories, and `index_stats` lists them all.
+A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit`. That gives 19 tools, one per engine
+question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of_change` and `find_unused` among them
+([the server's README](crates/kartta-mcp/README.md)).
+
+## Languages
+
+Go, C and C++, Objective-C and Objective-C++, TypeScript, TSX, JavaScript, the script of a Vue component, Rust,
+Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, HLSL, Java, Kotlin, C#, Jam and Protocol Buffers.
+
+Some share a graph: TypeScript, TSX, JavaScript and Vue; C, C++, Objective-C and Objective-C++; DSHL and HLSL; Java
+and Kotlin. Every other language has its own. No answer follows a call from one graph into another, such as a call
+through FFI.
+
+A language is a crate that implements one trait. It reads a file's bytes and hands the graph the definitions, calls
+and imports it finds there; how it parses them is its own business. Most of the shipped languages parse with
+tree-sitter grammars, Jam and Protocol Buffers with readers of their own. A language kartta does not ship is one more
+such crate, with any parser ([`kartta-lang`](crates/kartta-lang/README.md)).
 
 ## On real repositories
 
@@ -110,18 +121,17 @@ Queries, each the median of three:
 
 ## Beside a language server
 
-A language server is the more precise of the two: a compiler stands behind it, and it knows types, generics and
+A language server is the more precise of the two. A compiler stands behind it, and it knows types, generics and
 overloads. kartta reads the source without building it, so its graph is an approximation, and it marks the answers it
 is less sure of.
 
-What kartta adds is breadth. A language server answers one language, so a repository of Go, shell, Python and C++
-needs four of them, and kartta answers all four through the same tools from one index. It needs the files alone,
-with no dependencies fetched, no compilation database and no toolchain of the project's language. Because a language is
-a crate with any parser behind it, a language nobody wrote a server for can still have a graph. And where a language
-server answers about a position in an open file, as an editor needs, kartta answers about a name, across the
-repository.
+kartta is the broader one. A language server answers one language, so a repository of Go, shell, Python and C++ needs
+four of them. kartta answers all four through the same tools from one index. It needs the files alone: no
+dependencies fetched, no compilation database, no toolchain of the project's language. A language nobody wrote a
+server for can still have a graph. And a language server answers about a position in an open file, as an editor
+needs, where kartta answers about a name across the repository.
 
-The two work together: kartta for structure and search, a language server for the exact type under a position.
+They work together: kartta for structure and search, a language server for the exact type under a position.
 
 ## What kartta does not do
 
@@ -139,15 +149,8 @@ The two work together: kartta for structure and search, a language server for th
 
 ## Install
 
-The MCP server builds from its crate, and Claude Code adds it for every project of the user:
-
-```sh
-cargo install --locked kartta-mcp
-claude mcp add --scope user kartta -- kartta-mcp
-```
-
-Any other client launches it from `{ "command": "kartta-mcp", "args": [] }`. For the toolchain the build needs, the
-tools and the settings, see [the crate's README](crates/kartta-mcp/README.md).
+Any client other than Claude Code launches the server from `{ "command": "kartta-mcp", "args": [] }`. For the toolchain
+the build needs, the tools and the settings, see [the server's README](crates/kartta-mcp/README.md).
 
 The engine in a Rust program, with every language kartta ships:
 
