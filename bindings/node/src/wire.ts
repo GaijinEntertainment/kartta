@@ -249,7 +249,9 @@ export type MergeCacheParams = {
 	 * counts nothing.
 	 */
 	content_cache: string;
-	/** Seconds after the build that computed it began that a cache entry expires; absent or 0 is a week, as for a build. */
+	/**
+	 * Seconds after the build that computed it began that a cache entry expires; absent or 0 is a week, as for a build.
+	 */
 	content_cache_ttl_secs?: number;
 };
 
@@ -261,7 +263,9 @@ export type MergeCacheAnswer = {
 	expired: number;
 	/** The temporary files the merge removed, left by writers that never published. */
 	orphans: number;
-	/** The files with the pack extension the cache could not read, of another format or damaged, that the merge removed. */
+	/**
+	 * The files with the pack extension the cache could not read, of another format or damaged, that the merge removed.
+	 */
 	unreadable: number;
 	/** The files the merge meant to remove and could not, which stay in the directory. */
 	unremoved: number;
@@ -414,7 +418,10 @@ export type ContentCacheStats = {
 	hit_bytes: number;
 	/** The lookups no entry answered. */
 	misses: number;
-	/** The lookups whose key only entries hold whose payload lies outside their pack or fails its check, answered as misses. */
+	/**
+	 * The lookups whose key only entries hold whose payload lies outside their pack or fails its check, answered as
+	 * misses.
+	 */
 	damaged: number;
 	/** The entries the build and refreshes published. */
 	published: number;
@@ -497,7 +504,8 @@ export type Matches<T> = {
 	/**
 	 * Why `matches` is empty when the name, or its reading, names definitions of the kinds the method selects and picks
 	 * none of them, names definitions none of which is of such a kind, or names no definition while names one edit from
-	 * it do; absent for a name that matched or for which none holds. `callers`, `callees`, `references`, `implementations`, `definitions` and `sources` carry it.
+	 * it do; absent for a name that matched or for which none holds. `callers`, `callees`, `references`,
+	 * `implementations`, `definitions` and `sources` carry it.
 	 */
 	unmatched?: Unmatched;
 	/** The same for a `call_path`'s `from`, carried only when that end selects no symbol. */
@@ -757,7 +765,10 @@ export type CallPathParams = {
 	min_confidence?: number;
 	/** Caps the symbols the search reaches; absent or 0 sets no cap. */
 	max_symbols?: number;
-	/** How many of the calls a miss's `reach` counts as `unresolved` it lists; absent or 0 lists none and answers no `reach`. */
+	/**
+	 * How many of the calls a miss's `reach` counts as `unresolved` it lists; absent or 0 lists none and answers no
+	 * `reach`.
+	 */
 	unbound?: number;
 	/** Caps the `candidates` answered for each end; absent answers them all, and 0 answers `passed_over` alone. */
 	candidate_limit?: number;
@@ -800,8 +811,8 @@ export type CallPath = {
 };
 
 /**
- * What a walk over the callees of a call path's `from` found where no path joins the ends: how far it got, and the calls
- * along it the graph could not follow, past which a path the graph does not hold can run.
+ * What a walk over the callees of a call path's `from` found where no path joins the ends: how far it got, and the
+ * calls along it the graph could not follow, past which a path the graph does not hold can run.
  */
 export type Reach = {
 	/** The symbols `from` reaches through the calls the graph binds, each once, as `callees` walks them. */
@@ -873,7 +884,9 @@ export type References = {
 	graph: string;
 	symbol: Definition;
 	passed_over: number;
-	/** The most used of the symbols passed over, the most first, at most `candidate_limit`; `count` is each one's sites. */
+	/**
+	 * The most used of the symbols passed over, the most first, at most `candidate_limit`; `count` is each one's sites.
+	 */
 	candidates?: Candidate[];
 	sites: Site[];
 	/** The sites that pass the confidence floor and the access kept, before the limit. */
@@ -1431,7 +1444,9 @@ export type Seed = {
 	 * the params' `consumer_limit` or fewer; empty otherwise.
 	 */
 	consumers: Reached[];
-	/** Those direct users or callers by directory, the most first, when there are more than the params' `consumer_limit`. */
+	/**
+	 * Those direct users or callers by directory, the most first, when there are more than the params' `consumer_limit`.
+	 */
 	consumer_dirs: Array<{dir: string; count: number}>;
 	truncated: boolean;
 	turned_away: number;

@@ -666,8 +666,8 @@ let pipes = 0;
 
 /**
  * A pipe this process reads from libuv's pool and writes to from the JS thread, closed once the test finishes: the
- * descriptor a read takes, and the write that wakes the reads waiting on it. Windows has no FIFO, so there it is a named
- * pipe this process serves.
+ * descriptor a read takes, and the write that wakes the reads waiting on it. Windows has no FIFO, so there it is a
+ * named pipe this process serves.
  */
 async function pipe(): Promise<{fd: number; write: (bytes: Uint8Array) => void}> {
 	if (process.platform === 'win32') {
