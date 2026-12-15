@@ -37,6 +37,18 @@ either function names none of those crates.
 
 `NAMES` lists the names in this order, which is the order `all()` gives the languages in.
 
+## Families
+
+The languages of one family share a graph, in which their files resolve against each other. Four families hold more
+than one language:
+
+- `jsts`: `typescript`, `tsx`, `javascript` and `vue`.
+- `cpp`: `cpp`, which reads C as well, and `objc`, which reads Objective-C and Objective-C++.
+- `dshl`: `dshl` and `hlsl`.
+- `jvm`: `java` and `kotlin`.
+
+Every other language is a family of its own, with a graph of its own.
+
 ## Order
 
 Each language claims its files by extension, and Jam its `jamfile`s by name too, both in any letter case. No two claim
