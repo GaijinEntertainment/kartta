@@ -27,7 +27,10 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   at once.
 - `time query <rounds> <threads> <tree> <tag> <side>=<kartta-mcp>...` runs a whole query session per binary under a
   timing wrapper, after removing the tag's earlier rounds, and prints `time qtally`'s table: the held-index
-  `index_repo` ms, query ms, the slowest tools and the slowest call, for the 500 ms bar. `time cargo` builds a checkout
+  `index_repo` ms, query ms, the slowest tools and the slowest call, for the 500 ms bar, and the peak footprint and
+  instructions retired, each with its min-max range over the rounds (the instructions over the rounds whose `.time`
+  holds them, the others counted); with two sides a last line says whether their peak
+  ranges overlap, which `parity perf` reads the same way. `time cargo` builds a checkout
   cold under several cargo profiles (a failed step prints `FAILED exit N` and the command exits 1), `time symsize`
   compares two bins' text per function, `time resolve` alternates two `resolution` bins, the first flipping each round;
   a run that fails or prints no resolve line reads `FAILED exit N` and the command exits 1.
