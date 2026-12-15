@@ -36,6 +36,16 @@ set's tools ahead of the client's built-in text search, file listing and shell:
 
 ```markdown
 ## Code navigation: kartta
+- Follow the kartta MCP server's instructions for code navigation and search: its tools come before the built-in
+  text search, file listing and shell grep, rg, find and ls.
+- Read a file only for code no kartta answer has shown, or to change it.
+```
+
+These lines rely on the client loading the instructions the server sends when it connects, and a client that does not
+load them takes these lines instead, which name the tool for each kind of question:
+
+```markdown
+## Code navigation: kartta
 - Who calls, uses, implements or imports a name or a file, and what an edit to it reaches: kartta find_usages,
   before any text search of the name.
 - Whether one function reaches another, and through which functions: kartta find_call_path.
@@ -48,27 +58,27 @@ set's tools ahead of the client's built-in text search, file listing and shell:
 - Read a file only for code no kartta answer has shown, or to change it.
 ```
 
-They name the tools of the compact set, so a client of the explicit set leaves them out.
+Both blocks are written for the compact set, so a client of the explicit set leaves them out.
 
 ### Measured
 
 On 2026-12-15, one model at one effort answered impact questions on three private repositories in 12 runs: two
 questions a repository, two runs a question. Each question names a function or a type that a change alters and asks
 which files hold a function that reaches it within three levels of callers, tests and generated files left out. The same
-agent answered them with the compact set and the lines above in its standing instructions, and without kartta:
+agent answered them with the compact set and the first block above in its standing instructions, and without kartta:
 
 | Over the 12 runs | With kartta | Without kartta | Difference | Noise floor |
 | --- | --- | --- | --- | --- |
-| Tokens, in total | 0.92M | 2.47M | 63% fewer | 23 points |
-| Seconds, mean a run | 12.7 | 31.6 | 60% fewer | 19 points |
+| Tokens, in total | 0.96M | 2.47M | 61% fewer | 23 points |
+| Seconds, mean a run | 12.8 | 31.6 | 60% fewer | 18 points |
 | Tool calls, mean a run | 3.3 | 9.7 | 66% fewer | 27 points |
-| Coverage | 1.00 | 0.96 | | |
 
-Coverage is the share of the files a question requires that the answer named. The noise floor is the larger spread
-between the two runs of one question in either setup, and every difference exceeds it. With the compact set and no
-lines, 12 runs of the same questions took 1.03M tokens, 13.5 s and 3.5 calls a run at coverage 0.99, and the lines
-changed none of those figures by more than the spread between the runs of one question. Nothing here measures other
-kinds of question, other repositories or other models.
+The noise floor is the larger spread between the two runs of one question in either setup, and every difference
+exceeds it. The answers with kartta named measurably more of the affected files or the same number, depending on the
+question. With the compact set and no lines, 12 runs of the same questions took 0.89M tokens, 12.3 s and 3.1 calls a
+run, and the block changed none of those figures by more than the spread between the runs of one question. The second
+block was measured in its place too: 12 runs took 0.95M tokens, 13.1 s and 3.4 calls a run. Nothing here measures
+other kinds of question, other repositories or other models.
 
 ## Run
 
