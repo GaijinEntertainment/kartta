@@ -8,7 +8,7 @@ use std::{fmt, iter};
 use kartta::{
     CancelToken, ChangeQuery, Graph, Hit, Limits, OutsideImplementations, Region, Search,
     SegmentQuery, Selector, SiteQuery, SourceOptions, SymbolKind, UnmatchedKind, ask_reading,
-    is_parent, is_referent, selects_as_callers, suggestions,
+    is_parent, is_referent, nearest_definitions, selects_as_callers, suggestions,
 };
 use kartta_fs::{
     Case, EntryKind, Filter, FuzzyOptions, GlobOptions, GrepOptions, Index, ListError, ListOptions,
@@ -322,8 +322,8 @@ struct Selected<'g> {
 }
 
 /// The definitions `written` selects in the `searched` graphs, read as [`ask_reading`] reads a name: each graph's
-/// nearest to the file `from` as [`Graph::definitions`] ranks them, merged nearest first, the first `shown` of them
-/// and as many after those as the selector's candidate limit lists.
+/// nearest to the file `from` as [`Graph::definitions`] ranks them, merged as [`nearest_definitions`] merges them,
+/// the first `shown` of them and as many after those as the selector's candidate limit lists.
 fn selected_definitions<'g>(
     searched: &[(&'g str, &'g Graph)],
     written: Selector<'_>,
@@ -344,17 +344,7 @@ fn selected_definitions<'g>(
         .iter()
         .map(|(_, definitions)| definitions.total)
         .sum();
-    let mut found: Vec<Nearest<'g>> = selecting
-        .into_iter()
-        .flat_map(|(family, definitions)| {
-            definitions
-                .found
-                .into_iter()
-                .map(move |found| (family, found))
-        })
-        .collect();
-    found.sort_by_key(|(_, found)| found.nearness);
-    found.truncate(read);
+    let mut found = nearest_definitions(selecting, read);
     let others = found.split_off(shown.min(found.len()));
     Selected {
         total,

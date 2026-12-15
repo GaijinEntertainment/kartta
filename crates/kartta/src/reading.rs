@@ -1,4 +1,4 @@
-use kartta_graph::{Definition, Graph, Hit, References, Selector, SiteQuery};
+use kartta_graph::{Definition, Definitions, Found, Graph, Hit, References, Selector, SiteQuery};
 use kartta_lang::SymbolKind;
 
 /// The definitions that say why a query selected no symbol by a name: `total` of them, the first `listed`.
@@ -133,6 +133,27 @@ const fn tally<'g>(kind: UnmatchedKind) -> Unmatched<'g> {
         listed: Vec::new(),
         kinds: Vec::new(),
     }
+}
+
+/// The definitions a name selects in each of several graphs, as one list nearest first.
+///
+/// Each graph's own [`Definitions::found`] keep their order, merged by [`Found::nearness`], the graph that comes first
+/// ahead of another as near, and the first `limit` of them are kept.
+///
+/// A name read across the graphs a query asks, as [`ask_reading`] reads it, answers these as the definitions it
+/// selects, each with the name of the graph that holds it.
+pub fn nearest_definitions<'g>(
+    selected: impl IntoIterator<Item = (&'g str, Definitions<'g>)>,
+    limit: usize,
+) -> Vec<(&'g str, Found<'g>)> {
+    let mut found: Vec<(&'g str, Found<'g>)> = (selected.into_iter())
+        .flat_map(|(family, definitions)| {
+            (definitions.found.into_iter()).map(move |found| (family, found))
+        })
+        .collect();
+    found.sort_by_key(|(_, found)| found.nearness);
+    found.truncate(limit);
+    found
 }
 
 /// Up to `limit` close alternatives to `name` that a word search of each of the `searched` graphs finds, best first,

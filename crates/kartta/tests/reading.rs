@@ -4,7 +4,8 @@ use kartta_lang::{LocalCall, SymbolId};
 
 use kartta::{
     Conventions, Extraction, Graph, Limits, Selector, SiteQuery, Symbol, SymbolKind, UnmatchedKind,
-    ask_reading, is_parent, references_of_word, selects_as_callers, suggestions, unmatched,
+    ask_reading, is_parent, nearest_definitions, references_of_word, selects_as_callers,
+    suggestions, unmatched,
 };
 
 fn graph(files: &[(&str, Vec<Symbol>)]) -> Graph {
@@ -650,4 +651,50 @@ fn suggestions_rank_every_graph_s_hits_together_and_leave_out_the_name_itself() 
     };
     assert_eq!(listed, best_first);
     assert_eq!(one.len(), 1, "{one:?}");
+}
+
+#[test]
+fn the_nearest_definitions_of_several_graphs_come_first_and_the_limit_cuts_the_rest() {
+    let go = graph(&[
+        (
+            "app/parse.go",
+            vec![qualified("parse", "app.parse", SymbolKind::Function)],
+        ),
+        (
+            "lib/parse.go",
+            vec![qualified("parse", "lib.parse", SymbolKind::Function)],
+        ),
+        (
+            "cmd/parse.go",
+            vec![qualified("parse", "cmd.parse", SymbolKind::Function)],
+        ),
+    ]);
+    let python = graph(&[(
+        "app/parse.py",
+        vec![qualified("parse", "app.parse", SymbolKind::Function)],
+    )]);
+    let selected = |limit| {
+        let asked = [("go", &go), ("python", &python)]
+            .map(|(family, graph)| (family, graph.definitions("parse", Some("app/main.go"), 5)));
+        nearest_definitions(asked, limit)
+    };
+    let go_found = go.definitions("parse", Some("app/main.go"), 5).found;
+    let go_elsewhere = (go_found.into_iter())
+        .filter(|found| found.nearness == kartta::Nearness::Elsewhere)
+        .map(|found| ("go", found.definition.file));
+
+    let mut expected = vec![("go", "app/parse.go"), ("python", "app/parse.py")];
+    expected.extend(go_elsewhere);
+    assert_eq!(expected.len(), 4, "{expected:?}");
+    assert_eq!(placed(selected(5)), expected);
+    assert_eq!(
+        placed(selected(2)),
+        [("go", "app/parse.go"), ("python", "app/parse.py")]
+    );
+}
+
+fn placed<'g>(found: Vec<(&'g str, kartta::Found<'g>)>) -> Vec<(&'g str, &'g str)> {
+    (found.into_iter())
+        .map(|(family, found)| (family, found.definition.file))
+        .collect()
 }
