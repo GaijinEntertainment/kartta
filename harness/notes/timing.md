@@ -47,9 +47,6 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   later ones.
 - Watch a long run for sleep: a machine can sleep through a run, and a wall time across a sleep means nothing. Killing
   the server flushes the finished rounds; `parity call` under an alarm leaves its server running, so kill it by PID.
-- On macOS `/tmp`, the cache and every scratch directory sit on the data volume, so a fixture left there is part of the
-  next data-volume run. Delete a fixture in the step that ran it, and compare two data-volume runs on their common
-  paths.
 - A `sample` frame can read the caller where the loop is an inlined helper: `dsymutil` the bin and `atos -i` the
   address for every inlined frame. In a `sample` report a plain `rg` of a frame also counts the "Total number in
   stack" section.

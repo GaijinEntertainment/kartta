@@ -74,7 +74,7 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   harness.
 
 - **Which trees.** Run every proof below only on the trees that hold what the change can move. This narrows
-  CLAUDE.md's three-million-entry rule, which applies to structural work only.
+  CLAUDE.md's large-tree rule, which applies to structural work only.
   - **One language's extraction or binding:** the configured trees whose `languages` hold that language, private ones
     included. The figures below are from the configuration this brief was written against; `harness config check`
     lists yours.
@@ -98,7 +98,7 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
     however one-language the rule reads): the configured private trees and this repository.
     `harness dump families <main> <tip> <tree> --skip <the families meant to move>` shows
     that every other family is unchanged. Run it before the commit: a rule meant for one family can move another.
-  - **Structural work** (the index, walk, refresh, watch, graph storage): add the 16 copies and the data volume.
+  - **Structural work** (the index, walk, refresh, watch, graph storage): add the 16 copies.
 
 - **Every change that can move an MCP or wire answer**, an extraction or a binding change included: parity with
   `harness parity` (`harness/notes/mcp-answers.md`): `answers` for your branch's base
@@ -147,9 +147,7 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   `harness dump one <rev|checkout> --bin refresh --print-bin`. `harness refresh calls`
   reads a follow log's per-call refresh and resolver times, and `harness refresh gomod|jsts` classify a history's
   configuration changes, to pick the commits to replay.
-  A whole refresh of an unchanged tree: `--bin whole`. The 16 copies decide a whole refresh's cost. The data volume
-  holds `/private/tmp`, where other agents write all the time, so a whole refresh there resolves hundreds of thousands
-  of files again on both sides: run it too, and report it beside the copies as a tree that cannot isolate the change.
+  A whole refresh of an unchanged tree: `--bin whole`. The 16 copies decide a whole refresh's cost.
   A bin of your own built outside `harness dump one` has no `Cargo.lock`: add it to the harness through your feedback.
 
 - **Cost, measured only where the cost landscape changes:** a time or memory comparison needs one of these:
@@ -167,10 +165,10 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   measuring bin other than the server runs side by side through `harness time ab`. The heap:
   `harness dump one <rev|checkout> --bin dhat --print-bin` per side, run with `DHAT_OUT=<file>`, compared by
   `harness time dhat`. Extraction alone: `--bin extract-time` per side, compared by `harness time extract`. Structural
-  work is measured on the macOS data volume (`/System/Volumes/Data`, about 7.6M entries). Never measure time or memory
-  in a Linux container: it runs in a VM on this Mac, and its filesystem sits almost entirely in memory, so its figures
-  describe neither Linux nor macOS. A footprint gap gets a heap comparison before it is called binary layout. A cost
-  states its trade in the commit and the ADR.
+  work is measured on a large tree whose size holds still between runs, not on the data volume. Never measure time or
+  memory in a Linux container: it runs in a VM on this Mac, and its filesystem sits almost entirely in memory, so its
+  figures describe neither Linux nor macOS. A footprint gap gets a heap comparison before it is called binary layout. A
+  cost states its trade in the commit and the ADR.
 
   Any other change runs no perf comparison: a tier rule over the candidates a query already holds, a probe per import,
   a wire, answer-text, doc, ADR or test change. Instead, its report and its PR state in one line what extra work runs,
