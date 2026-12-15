@@ -360,20 +360,32 @@ fn symbol<'s, 'g>(usages: &'s Usages<'g>) -> Draft<'s, 'g> {
         draft.line(line);
     }
     for depth in 2..=usages.depth {
-        let level = blocks(
-            usages.rows.iter().filter(|row| row.depth == depth),
-            |block| block.file,
-        );
+        let (tests, callers): (Vec<&Row<'g>>, Vec<&Row<'g>>) = (usages.rows.iter())
+            .filter(|row| row.depth == depth)
+            .partition(|row| row.holder.flags.is_test());
+        let level = blocks(callers.into_iter(), |block| block.file);
         let callers = level.iter().map(|block| block.rows.len()).sum::<usize>();
         let top = top_level(usages, depth);
-        if level.is_empty() && top.is_none() {
+        if level.is_empty() && tests.is_empty() && top.is_none() {
             continue;
         }
-        draft.line(format!(
+        let mut head = format!(
             "-- {depth} calls away: {} in {}",
             counted(callers, "caller", "callers"),
             counted(level.len(), "file", "files")
-        ));
+        );
+        if !tests.is_empty() {
+            let mut files: Vec<&str> = tests.iter().map(|row| row.file).collect();
+            files.sort_unstable();
+            files.dedup();
+            let _ = write!(
+                head,
+                ", and {} in {} not listed",
+                counted(tests.len(), "test caller", "test callers"),
+                counted(files.len(), "file", "files")
+            );
+        }
+        draft.line(head);
         if !level.is_empty() {
             draft.pieces.push(Piece::Files(level));
         }

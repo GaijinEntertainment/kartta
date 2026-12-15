@@ -19,8 +19,9 @@
 //! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, then a
 //!   block per file, those of test code last and marked, a line per use: its line number, that line as the file holds
 //!   it now, trimmed and cut at 160 bytes, and the kind of use, the definition it sits in, the method a call binds
-//!   through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. `~` and `?`
-//!   mark the uses the explicit set marks `likely` and `guess`, and a legend ends an answer that holds a mark. The
+//!   through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. Past the
+//!   first level of callers, those in test code are counted on the level's line and not listed. `~` and `?` mark the
+//!   uses the explicit set marks `likely` and `guess`, and a legend ends an answer that holds a mark. The
 //!   files whose top level uses the symbol are named by file, as their line is not recorded
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)). What the symbol's language records nowhere, a type's
 //!   uses as one or a kind of value's reads and writes, is said. A file's or a span's section says what its language
