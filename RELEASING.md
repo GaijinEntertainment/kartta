@@ -42,14 +42,16 @@ commit is a lockstep `X.Y.(Z+1)` of every artifact**, cut from the start below, 
    cd "$scratch/project"
    export CLAUDE_CONFIG_DIR="$scratch/config" PATH="$scratch/bin:$PATH"
    claude mcp add --scope user kartta -- kartta-mcp
-   claude mcp list
    claude -p ok --output-format stream-json --verbose |
-     jq -r 'select(.subtype == "init") | .tools[] | select(startswith("mcp__kartta__"))'
+     jq -r 'select(.subtype == "init")
+       | (.mcp_servers[] | select(.name == "kartta") | .status), (.tools[] | select(startswith("mcp__kartta__")))'
    ```
 
-   `claude mcp list` shows `kartta` connected, and the last command prints one `mcp__kartta__` line per tool,
-   `mcp__kartta__index_root` among them. A line that fails is a defect in the README: fix it on the branch against
-   Claude Code's MCP documentation (`https://code.claude.com/docs/en/mcp`).
+   The last command prints `connected`, then one `mcp__kartta__` line per tool of the default set:
+   `find_call_path`, `find_usages`, `glob`, `grep`, `index_stats` and `read_definitions`. The `init` event
+   reports the server this session started. `claude mcp list` starts no user server in a folder nobody trusted, so in
+   the scratch project it shows `kartta` as not checked (`claude mcp list --help`). A line that fails is a defect in the
+   README: fix it on the branch against Claude Code's MCP documentation (`https://code.claude.com/docs/en/mcp`).
 
 3. Merge the pull request once the dry runs and the check pass.
 
