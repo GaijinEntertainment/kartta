@@ -3,7 +3,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 
-use kartta::{BuildError, CancelToken, Index, Language, Stopped};
+use kartta::{BuildError, CancelToken, Engine, Index, Language, Stopped};
 use serde::Serialize;
 
 use crate::ABI_VERSION;
@@ -157,7 +157,7 @@ impl Kartta {
             }
             _ => {
                 if let Some(&(_, query)) = FILE_QUERIES.iter().find(|(name, _)| *name == method) {
-                    return self.on_index(|index, stopped| query(index, stopped, params));
+                    return self.on_index(|index, _, stopped| query(index, stopped, params));
                 }
                 let Some(&(_, query)) = QUERIES.iter().find(|(name, _)| *name == method) else {
                     return Err(Error::new(
@@ -255,28 +255,33 @@ impl Kartta {
     }
 
     fn grep(&self, params: &GrepParams) -> Result<Vec<u8>, Error> {
-        self.on_index(|index, stopped| {
+        self.on_index(|index, engine, stopped| {
             let (ticket, token) = lock(&self.greps).enter(params.id, params.binding_id);
             let searched = panic::catch_unwind(AssertUnwindSafe(|| params.search(index, &token)));
             lock(&self.greps).leave(ticket);
 
             let matches =
                 searched.unwrap_or_else(|payload| Err(Error::panicked(payload.as_ref())))?;
-            wire::ok(&GrepView::new(index, &matches, stopped))
+            let mut view = GrepView::new(index, &matches, stopped);
+            if params.enclosing {
+                view.enclose(engine);
+            }
+            wire::ok(&view)
         })
     }
 
-    /// What `ask` answers from the index the handle holds, told when that index is a stopped build's.
+    /// What `ask` answers from the index the handle holds, with the engine of a build that finished, or told that the
+    /// index is a stopped build's, which left no engine.
     fn on_index(
         &self,
-        ask: impl FnOnce(&Index, Option<StoppedView>) -> Result<Vec<u8>, Error>,
+        ask: impl FnOnce(&Index, Option<&Engine>, Option<StoppedView>) -> Result<Vec<u8>, Error>,
     ) -> Result<Vec<u8>, Error> {
         match self.held()? {
             Held::Built(shared) => {
                 let built = read(&shared)?;
-                ask(built.engine.index(), None)
+                ask(built.engine.index(), Some(&built.engine), None)
             }
-            Held::Stopped(stopped) => ask(&stopped.index, Some(stopped.view())),
+            Held::Stopped(stopped) => ask(&stopped.index, None, Some(stopped.view())),
         }
     }
 
