@@ -174,13 +174,22 @@ impl Certainty {
         }
     }
 
+    /// Its word: `certain`, `likely` or `guess`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Certain => "certain",
+            Self::Likely => "likely",
+            Self::Guess => "guess",
+        }
+    }
+
     /// The mark an answer writes for it, `likely` or `guess`; none for a certain one, which answers leave unmarked.
     #[must_use]
     pub const fn mark(self) -> Option<&'static str> {
         match self {
             Self::Certain => None,
-            Self::Likely => Some("likely"),
-            Self::Guess => Some("guess"),
+            Self::Likely | Self::Guess => Some(self.label()),
         }
     }
 }

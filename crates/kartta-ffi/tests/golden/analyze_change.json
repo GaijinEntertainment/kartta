@@ -18,6 +18,7 @@
           "consumer_dirs": [],
           "consumers": [
             {
+              "certainty": "likely",
               "confidence": 75,
               "depth": 1,
               "in_closure": true,

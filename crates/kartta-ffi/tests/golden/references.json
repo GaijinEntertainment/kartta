@@ -37,6 +37,7 @@
             {
               "access": "read",
               "call": true,
+              "certainty": "likely",
               "confidence": 70,
               "line": 12,
               "site_of": {

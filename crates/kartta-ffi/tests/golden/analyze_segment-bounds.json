@@ -47,6 +47,7 @@
             "below_confidence": 0,
             "listed": [
               {
+                "certainty": "likely",
                 "confidence": 75,
                 "depth": 1,
                 "line": 4,
@@ -102,6 +103,7 @@
             "below_confidence": 0,
             "listed": [
               {
+                "certainty": "likely",
                 "confidence": 75,
                 "depth": 1,
                 "in_closure": true,

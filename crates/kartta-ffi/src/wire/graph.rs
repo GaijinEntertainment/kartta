@@ -11,6 +11,8 @@ use kartta::{
     UnmatchedKind, Walk,
 };
 
+use kartta::confidence::Certainty;
+use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 pub(crate) trait Wire {
@@ -197,6 +199,7 @@ struct ReachedDef<'g> {
     #[serde(with = "DefinitionDef")]
     symbol: Definition<'g>,
     depth: u32,
+    #[serde(flatten, serialize_with = "certainty")]
     confidence: u8,
     line: u32,
     #[serde(serialize_with = "present", skip_serializing_if = "Option::is_none")]
@@ -251,6 +254,7 @@ impl<'g> CallersView<'g> {
 #[derive(Serialize)]
 #[serde(remote = "SelfCall")]
 struct SelfCallDef {
+    #[serde(flatten, serialize_with = "certainty")]
     confidence: u8,
     line: u32,
 }
@@ -267,6 +271,7 @@ pub(crate) const fn is_zero(count: &usize) -> bool {
 #[serde(remote = "FileScope")]
 struct FileScopeDef<'g> {
     file: &'g str,
+    #[serde(flatten, serialize_with = "certainty")]
     confidence: u8,
     depth: u32,
     line: u32,
@@ -415,6 +420,7 @@ struct ReferenceDef<'g> {
     #[serde(with = "DefinitionDef")]
     site_of: Definition<'g>,
     line: u32,
+    #[serde(flatten, serialize_with = "certainty")]
     confidence: u8,
     call: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -910,9 +916,25 @@ struct ResolutionDef<'g> {
     unlisted: usize,
 }
 
+/// A confidence, and beside it below certain the mark [`Certainty`] gives it, as one record's two keys.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a field to serialize_with by reference"
+)]
+fn certainty<S: Serializer>(confidence: &u8, serializer: S) -> Result<S::Ok, S::Error> {
+    let mark = Certainty::of(*confidence).mark();
+    let mut record = serializer.serialize_map(Some(1 + usize::from(mark.is_some())))?;
+    record.serialize_entry("confidence", confidence)?;
+    if let Some(mark) = mark {
+        record.serialize_entry("certainty", mark)?;
+    }
+    record.end()
+}
+
 fn bound<S: Serializer>(bound: &[(u8, usize)], serializer: S) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
     struct Bound {
+        #[serde(flatten, serialize_with = "certainty")]
         confidence: u8,
         sites: usize,
     }
@@ -1007,4 +1029,21 @@ fn graphed<S: Serializer>(
             .iter()
             .map(|&(graph, definition)| GraphDefinition { graph, definition }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_confidence_reads_certain_from_80_likely_from_50_and_a_guess_below() {
+        let wired = super::bound(&[(80, 2), (50, 1), (49, 3)], serde_json::value::Serializer);
+
+        let expected = json!([
+            { "confidence": 80, "sites": 2 },
+            { "confidence": 50, "certainty": "likely", "sites": 1 },
+            { "confidence": 49, "certainty": "guess", "sites": 3 }
+        ]);
+        assert_eq!(wired.ok(), Some::<Value>(expected));
+    }
 }

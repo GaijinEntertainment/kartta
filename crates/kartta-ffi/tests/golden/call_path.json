@@ -23,6 +23,7 @@
           "graph": "go",
           "hops": [
             {
+              "certainty": "likely",
               "confidence": 75,
               "depth": 0,
               "line": 4,

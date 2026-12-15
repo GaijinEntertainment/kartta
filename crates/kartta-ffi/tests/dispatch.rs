@@ -1424,8 +1424,8 @@ fn callers_answers_the_files_whose_top_level_calls_the_root() {
     assert_eq!(
         included["matches"][0]["file_scope"],
         json!([
-            { "file": "bin/check.sh", "confidence": 70, "depth": 1, "line": 4 },
-            { "file": "bin/run.sh", "confidence": 70, "depth": 1, "line": 9 }
+            { "file": "bin/check.sh", "confidence": 70, "certainty": "likely", "depth": 1, "line": 4 },
+            { "file": "bin/run.sh", "confidence": 70, "certainty": "likely", "depth": 1, "line": 9 }
         ]),
         "the files come in path order"
     );
@@ -1456,7 +1456,7 @@ fn callers_answers_the_files_whose_top_level_calls_a_caller_at_the_depth_past_it
 
     assert_eq!(
         walk["matches"][0]["file_scope"],
-        json!([{ "file": "bin/tool.sh", "confidence": 70, "depth": 2, "line": 4 }]),
+        json!([{ "file": "bin/tool.sh", "confidence": 70, "certainty": "likely", "depth": 2, "line": 4 }]),
         "run calls shared, and the top level of bin/tool.sh calls run"
     );
     assert!(
