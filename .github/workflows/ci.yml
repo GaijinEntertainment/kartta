@@ -451,6 +451,31 @@ jobs:
       - run: python crates/kartta-lang-rust/library_methods.py
       - run: git diff --exit-code crates/kartta-lang-rust/src/runtime.rs
 
+  # The .NET library type table against the dotnet/runtime sources `library_types.py` pins. A change of the generator,
+  # its pin or the table fails here until `library_types.py` writes the table that goes with it.
+  library-types:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15.3"
+      - id: pin
+        working-directory: crates/kartta-lang-csharp
+        run: >-
+          python -B -c 'import library_types as t; print("commit=" + t.COMMIT, "sources<<EOF", *t.SOURCES, "EOF",
+          sep="\n")' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dotnet/runtime
+          ref: ${{ steps.pin.outputs.commit }}
+          path: dotnet-runtime
+          sparse-checkout: ${{ steps.pin.outputs.sources }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: python crates/kartta-lang-csharp/library_types.py dotnet-runtime
+      - run: git diff --exit-code crates/kartta-lang-csharp/src/library.rs
+
   npm-audit:
     runs-on: ubuntu-24.04
     steps:
@@ -485,6 +510,7 @@ jobs:
       - deny
       - notices
       - library-methods
+      - library-types
       - npm-audit
       - harness
     runs-on: ubuntu-24.04

@@ -4,8 +4,9 @@ dotnet/runtime's tag `TAG`, each with the types whose methods it inherits, the o
 and the methods a call written on its value or on the type itself finds, static ones included: each overload's name
 with the fewest and the most arguments it takes, once for the overloads that take the same counts.
 
-Run it with a checkout of dotnet/runtime at `TAG` as its one argument, a sparse one of the `SOURCES` directories
-enough. See design-docs/adr/3.247-csharp-library-types.md.
+Run it with a checkout of dotnet/runtime at `COMMIT`, the commit `TAG` names, as its one argument, a sparse one of the
+`SOURCES` files enough, as the `library-types` job of .github/workflows/ci.yml does. See
+design-docs/adr/3.247-csharp-library-types.md.
 """
 
 import re
@@ -17,6 +18,7 @@ LIBRARY = CRATE / "src" / "library.rs"
 OPENING = "pub(crate) const LIBRARY_TYPES: &[LibraryType] = &[\n"
 CLOSING = "];\n"
 TAG = "v10.0.1"
+COMMIT = "138d5fe8f32e954a3a834be6360a834688130d4f"
 SOURCES = (
     "src/libraries/System.Runtime/ref/System.Runtime.cs",
     "src/libraries/System.Collections/ref/System.Collections.cs",
