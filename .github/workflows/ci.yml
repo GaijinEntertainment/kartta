@@ -8,9 +8,10 @@ on:
   schedule:
     - cron: "17 5 * * 1"
 
+# A pull request's new commit replaces the run of the one before; a push's or the schedule's run finishes (ADR 4.67).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
