@@ -368,7 +368,7 @@ lost, and what would reopen it.
 - [4.84 Bound a find_implementations answer by the size of its records](/design-docs/adr/4.84-mcp-implementations-answer-size.md)
 - [4.86 Tell the user once a day when a newer kartta-mcp is released](/design-docs/adr/4.86-mcp-update-check.md)
 - [4.87 Bound a read_definitions answer by its size](/design-docs/adr/4.87-mcp-definitions-answer-size.md)
-- [4.91 Serve a compact tool set beside the explicit one, chosen when the server starts](/design-docs/adr/4.91-mcp-tool-sets.md)
+- [4.91 Serve a compact tool set by default and the explicit one when named, chosen when the server starts](/design-docs/adr/4.91-mcp-tool-sets.md)
 - [4.92 Answer each compact tool in plain lines from the explicit tool's engine query](/design-docs/adr/4.92-compact-tool-answers.md)
 
 ## crates/kartta-node
