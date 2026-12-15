@@ -16,11 +16,6 @@ concurrency:
 permissions:
   contents: read
 
-# The images the musl jobs run in, each pinned once.
-env:
-  RUST_MUSL: rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
-  NODE_MUSL: node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
-
 jobs:
   fmt:
     runs-on: ubuntu-24.04
@@ -150,6 +145,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/images.sh >> "$GITHUB_ENV"
       - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
       - run: >-
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_PROFILE_DEV_DEBUG=line-tables-only "$RUST_MUSL"
@@ -311,6 +307,7 @@ jobs:
         with:
           go-version: "1.27.5"
           cache: false
+      - run: scripts/images.sh >> "$GITHUB_ENV"
       - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
       - run: >-
           docker run --rm -v "$PWD:/src" -v "$(go env GOROOT):/usr/local/go:ro" -w /src "$RUST_MUSL"
@@ -361,6 +358,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/images.sh >> "$GITHUB_ENV"
       - run: scripts/retry.sh docker pull --quiet "$NODE_MUSL"
       - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
       - run: docker run --rm -v node:/usr/local "$NODE_MUSL" true
@@ -388,6 +386,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # constraint: Dependabot's docker ecosystem reads Dockerfiles, so a digest a workflow holds moves only by hand
+      - name: no workflow holds an image digest, which .github/images/Dockerfile holds instead
+        run: "! grep -rnE 'sha256:[0-9a-f]{64}' .github/workflows"
       - shell: bash
         run: |
           declare -A pin=([rust]="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"

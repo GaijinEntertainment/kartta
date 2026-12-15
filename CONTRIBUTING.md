@@ -73,8 +73,8 @@ you open the pull request.
   `vp run typecheck`, `vp run build` and `vp test`, with the `vp` of `node_modules/.bin`
   ([`.claude/rules/node.md`](/.claude/rules/node.md)).
 - After a dependency or toolchain bump, run `python3 notices/generate.py`, and commit the
-  `notices/THIRD-PARTY-NOTICES.txt` it writes. A Rust or Node bump also moves each `rust:` or `node:` image a workflow
-  names, its tag and its digest together, which the `toolchain-images` job of `ci.yml` checks
+  `notices/THIRD-PARTY-NOTICES.txt` it writes. A Rust or Node bump also moves each `rust:` or `node:` image of
+  `.github/images/Dockerfile`, its tag and its digest together, which the `toolchain-images` job of `ci.yml` checks
   ([ADR 4.79](/design-docs/adr/4.79-toolchain-images.md)).
 - After a version change, run `scripts/version.sh --check`.
 
