@@ -1,0 +1,76 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [],
+      "unmatched": {
+        "kind": "off_line",
+        "listed": [
+          {
+            "definition": {
+              "end_line": 5,
+              "exported": false,
+              "file": "go/close.go",
+              "kind": "method",
+              "line": 5,
+              "name": "close",
+              "owner": "file",
+              "qualified_name": "main.file.close",
+              "signature": "func (file) close()"
+            },
+            "graph": "go"
+          },
+          {
+            "definition": {
+              "end_line": 9,
+              "exported": false,
+              "file": "go/close.go",
+              "kind": "method",
+              "line": 9,
+              "name": "close",
+              "owner": "conn",
+              "qualified_name": "main.conn.close",
+              "signature": "func (conn) close()"
+            },
+            "graph": "go"
+          },
+          {
+            "definition": {
+              "end_line": 4,
+              "exported": false,
+              "file": "go/lib/closer.go",
+              "kind": "method",
+              "line": 4,
+              "name": "close",
+              "owner": "closer",
+              "qualified_name": "lib.closer.close",
+              "signature": "close()"
+            },
+            "graph": "go"
+          },
+          {
+            "definition": {
+              "end_line": 4,
+              "exported": false,
+              "file": "go/reach.go",
+              "kind": "method",
+              "line": 4,
+              "name": "close",
+              "owner": "closer",
+              "qualified_name": "main.closer.close",
+              "signature": "close()"
+            },
+            "graph": "go"
+          }
+        ],
+        "total": 4
+      }
+    }
+  },
+  "method": "definitions",
+  "params": {
+    "limit": 10,
+    "line": 7,
+    "name": "close",
+    "path_prefix": "go/close.go"
+  }
+}

@@ -360,6 +360,8 @@ How a site touches a symbol. A call reads it.
 ### DefinitionsParams
 
 - `name` (string, required): The name to look up.
+- `path_prefix` (string, optional): As in [`WalkParams`](#walkparams).
+- `line` (integer, optional): As in [`WalkParams`](#walkparams).
 - `lang` (string, optional): Names the graph to ask. Absent asks every graph.
 - `from` (string, optional): The file the lookup asks from: definitions in its directory rank first.
 - `limit` (integer, required): Caps the definitions answered, and 0 answers the total alone.
@@ -367,6 +369,8 @@ How a site touches a symbol. A call reads it.
 ### SourcesParams
 
 - `name` (string, required): The name to look up.
+- `path_prefix` (string, optional): As in [`WalkParams`](#walkparams).
+- `line` (integer, optional): As in [`WalkParams`](#walkparams).
 - `lang` (string, optional): Names the graph to ask. Absent asks every graph.
 - `from` (string, optional): The file the lookup asks from: definitions in its directory rank first.
 - `limit` (integer, required): Caps the definitions answered, and 0 answers the total alone.

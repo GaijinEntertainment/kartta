@@ -1,0 +1,35 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "found": [
+            {
+              "definition": {
+                "end_line": 9,
+                "exported": false,
+                "file": "go/close.go",
+                "kind": "method",
+                "line": 9,
+                "name": "close",
+                "owner": "conn",
+                "qualified_name": "main.conn.close",
+                "signature": "func (conn) close()"
+              },
+              "nearness": "elsewhere"
+            }
+          ],
+          "graph": "go",
+          "total": 1
+        }
+      ]
+    }
+  },
+  "method": "definitions",
+  "params": {
+    "limit": 10,
+    "line": 9,
+    "name": "close",
+    "path_prefix": "go/close.go"
+  }
+}

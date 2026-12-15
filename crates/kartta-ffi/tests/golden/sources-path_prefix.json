@@ -1,0 +1,43 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "found": [
+            {
+              "definition": {
+                "end_line": 5,
+                "exported": false,
+                "file": "go/close.go",
+                "kind": "method",
+                "line": 5,
+                "name": "close",
+                "owner": "file",
+                "qualified_name": "main.file.close",
+                "signature": "func (file) close()"
+              },
+              "nearness": "elsewhere",
+              "source": {
+                "cut_lines": [],
+                "doc_line": 5,
+                "first_line": 5,
+                "lines": 1,
+                "resized": false,
+                "text": "func (file) close() {}"
+              }
+            }
+          ],
+          "graph": "go",
+          "total": 1
+        }
+      ]
+    }
+  },
+  "method": "sources",
+  "params": {
+    "limit": 10,
+    "line": 5,
+    "name": "close",
+    "path_prefix": "go/"
+  }
+}
