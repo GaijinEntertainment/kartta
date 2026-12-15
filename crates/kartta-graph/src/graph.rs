@@ -676,7 +676,7 @@ impl Graph {
         let name = self.strings.resolve(body);
         (self.named_at_file_scope(body).iter())
             .flat_map(|&file| self.file(file).file_scope_names.iter())
-            .filter_map(move |&held| {
+            .filter_map(move |&(held, _)| {
                 (self.strings.resolve(held).strip_prefix(name)?).strip_prefix('@')
             })
     }
@@ -1131,7 +1131,7 @@ impl Graph {
             .collect()
     }
 
-    fn store_file_scope_names(&mut self, extraction: &Extraction) -> Box<[Str]> {
+    fn store_file_scope_names(&mut self, extraction: &Extraction) -> Box<[(Str, u32)]> {
         let mut keys = Vec::new();
         for call in &extraction.calls {
             if holds(extraction, call.site_of) {
@@ -1139,14 +1139,16 @@ impl Graph {
             }
             let callee = self.written_from_root(&call.callee).unwrap_or(&call.callee);
             let callee = self.strings.intern(callee);
-            keys.push(self.intern_listing_key(callee));
+            keys.push((self.intern_listing_key(callee), call.line));
         }
         for site in &extraction.uses {
             if !holds(extraction, site.site_of) {
-                keys.push(self.strings.intern(&site.name));
+                keys.push((self.strings.intern(&site.name), site.line));
             }
         }
-        distinct(keys).into_boxed_slice()
+        keys.sort_unstable();
+        keys.dedup_by_key(|&mut (key, _)| key);
+        keys.into_boxed_slice()
     }
 
     // constraint: a stored use keeps its site in the bits its marks leave, so a use inside a definition past the
@@ -1275,7 +1277,7 @@ impl Graph {
             self.included_by.entry(target).or_default().push(slot);
         }
         for at in 0..self.file(slot).file_scope_names.len() {
-            let key = self.file(slot).file_scope_names[at];
+            let (key, _) = self.file(slot).file_scope_names[at];
             self.named_at_file_scope.entry(key).or_default().push(slot);
         }
         if self.conventions.directory_packages {
@@ -1396,7 +1398,7 @@ impl Graph {
             unlist(&mut self.included_by, target, |&held| held != slot);
             unlist(&mut self.test_included_by, target, |&held| held != slot);
         }
-        for &key in &file.file_scope_names {
+        for &(key, _) in &file.file_scope_names {
             unlist(&mut self.named_at_file_scope, key, |&held| held != slot);
         }
         self.symbols -= file.symbols.len();
