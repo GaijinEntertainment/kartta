@@ -16,6 +16,11 @@ concurrency:
 permissions:
   contents: read
 
+# The images the musl jobs run in, each pinned once.
+env:
+  RUST_MUSL: rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
+  NODE_MUSL: node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+
 jobs:
   fmt:
     runs-on: ubuntu-24.04
@@ -145,9 +150,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
       - run: >-
-          docker run --rm -v "$PWD:/src" -w /src -e CARGO_PROFILE_DEV_DEBUG=line-tables-only
-          rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
+          docker run --rm -v "$PWD:/src" -w /src -e CARGO_PROFILE_DEV_DEBUG=line-tables-only "$RUST_MUSL"
           sh -c 'apk add --no-cache curl=8.23.0-r0
           && cargo test --locked --workspace --exclude kartta-node --all-features'
 
@@ -266,7 +271,8 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           archive=x86_64-15.2.0-release-posix-seh-ucrt-rt_v13-rev1.7z
-          curl -fsSLO "https://github.com/niXman/mingw-builds-binaries/releases/download/15.2.0-rt_v13-rev1/$archive"
+          curl -fsSLO --retry 3 --retry-all-errors \
+            "https://github.com/niXman/mingw-builds-binaries/releases/download/15.2.0-rt_v13-rev1/$archive"
           echo "029bd02b5bce7c10fd9476165b3fe178239fe1838ad62516b5c3e0921bb283cf  $archive" | sha256sum -c
           7z x -bd -y "$archive" | tail -3
           cygpath -w "$PWD/mingw64/bin" >> "$GITHUB_PATH"
@@ -305,9 +311,9 @@ jobs:
         with:
           go-version: "1.27.5"
           cache: false
+      - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
       - run: >-
-          docker run --rm -v "$PWD:/src" -v "$(go env GOROOT):/usr/local/go:ro" -w /src
-          rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
+          docker run --rm -v "$PWD:/src" -v "$(go env GOROOT):/usr/local/go:ro" -w /src "$RUST_MUSL"
           scripts/go-musl.sh ${{ matrix.target }}
 
   # The Node binding, loading the addon the same checkout builds. Its tests replay the golden files through every typed
@@ -353,14 +359,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: >-
-          docker run --rm -v node:/usr/local
-          node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
-          true
-      - run: >-
-          docker run --rm -v "$PWD:/src" -v node:/opt/node:ro -w /src
-          rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915
-          scripts/node-musl.sh
+      - run: scripts/retry.sh docker pull --quiet "$NODE_MUSL"
+      - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
+      - run: docker run --rm -v node:/usr/local "$NODE_MUSL" true
+      - run: docker run --rm -v "$PWD:/src" -v node:/opt/node:ro -w /src "$RUST_MUSL" scripts/node-musl.sh
 
   markdown:
     runs-on: ubuntu-24.04
@@ -394,7 +396,7 @@ jobs:
             name=${ref%%:*}
             tag=${ref#*:}
             tag=${tag%%@*}
-            held=$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}' |
+            held=$(scripts/retry.sh docker buildx imagetools inspect "$ref" --format '{{json .Image}}' |
               jq -r --arg key "${name^^}_VERSION=" \
               '[.. | .Env? // empty | .[] | select(startswith($key)) | ltrimstr($key)] | unique | join(" ")')
             if [[ ($tag != "${pin[$name]}" && $tag != "${pin[$name]}"-*) || $held != "${pin[$name]}" ]]; then
