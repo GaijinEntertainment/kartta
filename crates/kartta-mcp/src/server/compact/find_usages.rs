@@ -21,8 +21,9 @@
 //!   it now, trimmed and cut at 160 bytes, and the kind of use, the definition it sits in, the method a call binds
 //!   through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. Past the
 //!   first level of callers, those in test code are counted on the level's line and not listed. `~` and `?` mark the
-//!   uses the explicit set marks `likely` and `guess`, and a legend ends an answer that holds a mark. The
-//!   files whose top level uses the symbol are named by file, as their line is not recorded
+//!   uses the explicit set marks `likely` and `guess`, and a legend ends an answer that holds a mark. The files whose
+//!   top level uses the symbol, or calls a caller, follow their level's blocks under a line that counts them, a block
+//!   each with the first line that names it, as a use in file-level code
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)). What the symbol's language records nowhere, a type's
 //!   uses as one or a kind of value's reads and writes, is said. A file's or a span's section says what its language
 //!   counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language
@@ -293,7 +294,7 @@ pub(super) struct Usages<'g> {
     pub(super) symbol: Definition<'g>,
     /// Every bound site and implementor, each with the level it sits at: 1 for a site of the symbol itself.
     pub(super) rows: Vec<Row<'g>>,
-    /// The files whose top level calls or uses the symbol, or a caller of it, with no line recorded.
+    /// The files whose top level calls or uses the symbol, or a caller of it, each with its first such line.
     pub(super) top_level: Vec<FileScope<'g>>,
     /// The calls of its name that bound no definition, and for a symbol no walk over callers starts from, the uses too.
     pub(super) ambiguous: Vec<Ambiguous<'g>>,
