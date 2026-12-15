@@ -27,6 +27,13 @@ A method invocation is a call of its method's name. An object creation, `new Use
 and so is a base class written with arguments after a primary constructor. `base(...)` and `this(...)` call a
 constructor of the base class or of the caller's own class.
 
+A registration with Microsoft.Extensions.DependencyInjection that names its implementation by type is a call of that
+class, as `new Foo()` is. A registration is a call of `AddSingleton`, `AddScoped` or `AddTransient`, with `Try`
+before it, `Keyed` after `Add`, both or neither, read by its name alone, whatever its receiver. Its implementation is
+the last type argument of the generic form that passes no argument, `services.AddScoped<IFoo, Foo>()`, or the last
+`typeof` of the form whose every argument is a `typeof`; a keyed method's key counts as no argument in either. A
+registration that passes a factory or an instance records nothing.
+
 A call written on a type, `Strings.Join(a)`, or on a local, a parameter, a field or a property the file declares with
 its type, `user.Save()`, binds a member of that type or one it inherits. A call written on `this` or `base` binds a
 member of the caller's class or of its base. A call on a field or a property of another name, written in lower case or
