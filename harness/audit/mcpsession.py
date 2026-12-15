@@ -64,6 +64,7 @@ def main():
     args = parser.parse_args()
 
     env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
+    env["KARTTA_TOOLS"] = "explicit"
     env["KARTTA_CACHE_DIR"] = ""
     env["KARTTA_GREP_INDEX"] = ""
     env["KARTTA_THREADS"] = "2"

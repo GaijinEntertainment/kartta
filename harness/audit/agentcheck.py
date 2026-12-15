@@ -90,7 +90,8 @@ def grade(transcript, question):
 
 def run(binary, root, threads, cwd, out_dir, model, question):
     config = json.dumps({"mcpServers": {"kartta": {"command": binary, "args": [],
-                                                    "env": {"KARTTA_WATCH": "off", "KARTTA_THREADS": threads}}}})
+                                                    "env": {"KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off",
+                                                            "KARTTA_THREADS": threads}}}})
     prompt = f"Repository root: {root}\n\n{question['q']}\nAnswer in a few lines."
     proc = subprocess.run(["claude", "-p", prompt, "--model", model, "--mcp-config", config, "--strict-mcp-config",
                            "--tools", "", "--allowedTools", "mcp__kartta", "--setting-sources", "",

@@ -50,6 +50,9 @@
 
 - A server told nothing keeps a content cache under the user's cache directory: the harness sets `KARTTA_CACHE_DIR`
   and `KARTTA_GREP_INDEX` empty, so a cold run stays cold. Pass `--env` or `--warm` to ask for one.
+- Every script here but `handshake`, which reads the protocol version alone, starts the server with
+  `KARTTA_TOOLS=explicit`, the set its steps and measures speak; `client --env KARTTA_TOOLS=compact` drives the compact
+  set.
 - `client` sets `KARTTA_THREADS=2` unless `--env` overrides it; `sizes` fixes 2. Two sessions differ by about 40 ms
   on the same call: compare medians within one session.
 - `/usr/bin/time -l` over `audit client` measures the client's footprint, not the server's; only the max RSS covers

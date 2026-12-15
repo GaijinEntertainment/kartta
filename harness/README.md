@@ -175,12 +175,12 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   commit: `harness parity rev $(git -C <worktree> rev-parse HEAD)`. Uncommitted work: pass the checkout's path,
   `harness parity rev <worktree>`, which builds it as it stands into the shared target, keyed
   `targets/<head12>-<digest8>/`.
-- `answers` starts the server with every `KARTTA_*` variable removed and `KARTTA_WATCH=off`, runs `index_repo` on the
-  tree, then runs the plan below. A server that lists `index_root` (kartta #170 on) gets it as `index_root` and the
-  tree's root on every later call, through the `Dialect` `notes/mcp-answers.md` describes; the answers file keeps the
-  plan's words either way. An index call that fails stops the run with exit 1. It writes a `meta` line, one line per
-  call (`seq`, `key`, `tool`, `args`, `parents`, `error`, `ms`, `text`) and a `summary` line. stderr shows per-language
-  sampling and per-tool call counts and seconds.
+- `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit` and `KARTTA_WATCH=off`,
+  runs `index_repo` on the tree, then runs the plan below. A server that lists `index_root` (kartta #170 on) gets it as
+  `index_root` and the tree's root on every later call, through the `Dialect` `notes/mcp-answers.md` describes; the
+  answers file keeps the plan's words either way. An index call that fails stops the run with exit 1. It writes a `meta`
+  line, one line per call (`seq`, `key`, `tool`, `args`, `parents`, `error`, `ms`, `text`) and a `summary` line. stderr
+  shows per-language sampling and per-tool call counts and seconds.
 - `compare` lines calls up by `tool` plus canonical arguments, ignores `ms`, and prints a per-tool table: calls,
   differ, only-a, only-b. A call is one-sided when one run never asked it, because its inputs came from an answer that
   differed. compare follows its `parents` to the nearest answer both runs hold that differs, and counts it under that
@@ -188,13 +188,13 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   differing ancestor is listed as UNTRACED: that is a plan bug. Then for each tool it prints a unified diff of the
   first `--show` differences. It warns when the two runs differ in plan version, stride, sample, tree or grep index.
 - `perf` alternates a and b each round (a, b, a, b, ...). Each run starts `/usr/bin/time -l kartta-mcp` with
-  `KARTTA_WATCH=off` and times `index_repo` from the client. It waits `--settle` seconds, then reads the server's RSS
-  with `ps` (the child of `time`, not `time` itself) and quits. It prints each run, and per side the min, max and median
-  of build seconds, peak memory footprint, RSS after the build and max RSS. Its last five lines hold each field's two
-  medians and b's change against a's, the instructions retired first, so `tail -4` keeps time and memory and `tail -5`
-  adds the instructions, the figure that holds past a load of about 8, and `tail -17` also keeps each side's min and
-  max; `uptime` before and after. `--warm` gives each side its own `<cache>/perf-cache/<pid>/<side>` as
-  `KARTTA_CACHE_DIR`, filled by one run per side that is not counted.
+  `KARTTA_TOOLS=explicit` and `KARTTA_WATCH=off` and times `index_repo` from the client. It waits `--settle` seconds,
+  then reads the server's RSS with `ps` (the child of `time`, not `time` itself) and quits. It prints each run, and per
+  side the min, max and median of build seconds, peak memory footprint, RSS after the build and max RSS. Its last five
+  lines hold each field's two medians and b's change against a's, the instructions retired first, so `tail -4` keeps
+  time and memory and `tail -5` adds the instructions, the figure that holds past a load of about 8, and `tail -17` also
+  keeps each side's min and max; `uptime` before and after. `--warm` gives each side its own
+  `<cache>/perf-cache/<pid>/<side>` as `KARTTA_CACHE_DIR`, filled by one run per side that is not counted.
 - `call` is for chasing a difference by hand. It indexes once per restart, waits out a building index, logs the server's
   PID, asks each call `--repeat` times, and reports how many distinct answers each call got with their ms (min, median,
   max), with a diff between them. `--cost` adds a session asking each call once and prints one pass's instructions and

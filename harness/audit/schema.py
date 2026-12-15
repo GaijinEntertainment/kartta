@@ -15,6 +15,7 @@ import sys
 
 def main():
     env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
+    env["KARTTA_TOOLS"] = "explicit"
     proc = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 
     def rpc(ident, method, params):
