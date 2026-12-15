@@ -156,6 +156,56 @@ pub fn nearest_definitions<'g>(
     found
 }
 
+/// A definition a name selects in one graph: the graph's pick, or one of the definitions its query passed over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Namesake<'g> {
+    /// The position of its graph's [`References`] among those [`namesakes`] read.
+    pub part: usize,
+    /// The definition.
+    pub symbol: Definition<'g>,
+    /// How many sites its graph counts for it: [`References::total`] for the pick, a candidate's count for another.
+    pub sites: usize,
+    /// Whether it is its graph's pick, [`References::symbol`]; `false` for one of [`References::candidates`].
+    pub picked: bool,
+}
+
+/// Each graph's pick and the definitions its references list as passed over, by one name, in the order an answer
+/// reads them.
+///
+/// The definitions past a references query's candidate limit, which [`References::passed_over`] counts, are not
+/// among them. Those outside vendored code come first, then each graph's pick ahead of the definitions passed over,
+/// then the most sites first; a tie keeps the order of `found`, and within a graph that of its
+/// [`References::candidates`]. A name read across the graphs a query asks, as [`ask_reading`] reads it, answers each
+/// graph's references as `found`.
+pub fn namesakes<'r, 'g: 'r>(
+    found: impl IntoIterator<Item = &'r References<'g>>,
+) -> Vec<Namesake<'g>> {
+    let mut namesakes: Vec<Namesake<'g>> = Vec::new();
+    for (part, references) in found.into_iter().enumerate() {
+        namesakes.push(Namesake {
+            part,
+            symbol: references.symbol,
+            sites: references.total,
+            picked: true,
+        });
+        namesakes.extend(references.candidates.iter().map(|candidate| Namesake {
+            part,
+            symbol: candidate.symbol,
+            sites: candidate.count,
+            picked: false,
+        }));
+    }
+    namesakes.sort_by_key(|namesake| {
+        (
+            namesake.symbol.flags.is_vendored(),
+            !namesake.picked,
+            std::cmp::Reverse(namesake.sites),
+        )
+    });
+    namesakes
+}
+
 /// Up to `limit` close alternatives to `name` that a word search of each of the `searched` graphs finds, best first,
 /// none of them named `name` itself, each with the name of the graph that holds it.
 ///
