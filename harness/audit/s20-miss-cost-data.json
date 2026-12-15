@@ -1,5 +1,5 @@
 [
-  ["tool", "index_repo", {"root": "/System/Volumes/Data", "languages": []}],
+  ["tool", "index_repo", {"root": "{tree:linux}", "languages": []}],
   ["tool", "file_outline", {"file": "Users/nope/missing_file.rs"}],
   ["tool", "file_outline", {"file": "C:\\Users\\nope\\deeper\\missing_file.rs"}],
   ["tool", "file_outline", {"file": "/abs/root/zz/qq/xx/yy/missing_file_qqq.zzz"}],

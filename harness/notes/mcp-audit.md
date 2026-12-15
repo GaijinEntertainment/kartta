@@ -7,15 +7,17 @@
 - `audit client <binary> <script.json> [--root R] [--env K=V ...] [--cwd D] [--max-bytes N] [--as-written]` drives one
   server through a script of `["tool", name, args]`, `["raw", method, params]`, `["sleep", s]`, `["write", path, text]`
   and `["rm", path]`, and prints each tool call as sent, `isError`, the byte size and the answer, and each `raw` reply
-  whole, with `--- step N <tool> <args> (<seconds>s)`. In a script, `{fx}` stands for `audit/fx` and `{kartta}` for the
-  configured checkout; a script with `write` or `rm` steps runs on its own copy of `audit/fx`, removed when it ends, so
-  two such sessions never edit one fixture. An index step that answers `status="building"` is followed by `index_stats`
-  until the index is held. Tool steps go through the same dialect as `parity`; `--as-written` sends them as the script
-  holds them. `--root` starts a build the first step does not wait for: put `index_repo` first and leave `--root` out.
+  whole, with `--- step N <tool> <args> (<seconds>s)`. In a script, `{fx}` stands for `audit/fx`, `{kartta}` for the
+  configured checkout and `{tree:<name>}` for the configured tree of that name; a script with `write` or `rm` steps runs
+  on its own copy of `audit/fx`, removed when it ends, so two such sessions never edit one fixture. An index step that
+  answers `status="building"` is followed by `index_stats` until the index is held. Tool steps go through the same
+  dialect as `parity`; `--as-written` sends them as the script holds them. `--root` starts a build the first step does
+  not wait for: put `index_repo` first and leave `--root` out.
 - The sessions in `audit/`: `s01`-`s07` the tool list, first calls, wrong calls, the index lifecycle, paths and a hot
   symbol on the checkout; `s09`/`s10` follow and watch on `fx` with file edits; `s11`-`s13` and `s15`-`s18` assorted
-  shapes, slot states, null and zero arguments; `s20`/`s21` index macOS's `/System/Volumes/Data` with `"languages": []`
-  to time the file index's per-call cost without a graph; `filtered-build.json` a one-language build of `fx`. Run a
+  shapes, slot states, null and zero arguments; `s20`/`s21` index `{tree:linux}`, the pinned linux tree, with
+  `"languages": []` to time the file index's per-call cost without a graph, its size held still between runs; cite the
+  `files=` of the index step's answer beside each figure; `filtered-build.json` a one-language build of `fx`. Run a
   session on both binaries and diff their outputs.
 - The fixtures: `fx/` (Rust, Go, TS/JS, a build output and a vendored file), `fx-kinds/` (a directory, a file no
   language claims and three symlinks), `fx-graphless/` (one file per shape the go command treats apart),
