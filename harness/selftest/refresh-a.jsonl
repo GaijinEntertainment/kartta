@@ -1,0 +1,3 @@
+{"meta": {"plan": 2, "stride": 20, "sample": 120, "tree": "/t"}}
+{"seq": 1, "key": "index_repo {\"root\": \"/t\"}", "tool": "index_repo", "args": {"root": "/t"}, "parents": [], "error": false, "ms": 1, "text": "<index/>"}
+{"seq": 2, "key": "refresh {\"paths\": [\"kartta-parity/missing.rs\"]}", "tool": "refresh", "args": {"paths": ["kartta-parity/missing.rs"]}, "parents": [], "error": false, "ms": 1, "text": "<refresh walked=\"1\" elapsed_ms=\"0\">nothing changed - the index already matched the tree</refresh>"}

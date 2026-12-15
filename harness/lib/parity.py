@@ -608,6 +608,15 @@ def masker(names, patterns, drops=()):
     return masked
 
 
+REFRESH_TIME = re.compile(r' elapsed_ms="\d+"')
+
+
+def untimed(record):
+    """The answer's text without the time a refresh took, which two runs of one server never share."""
+    text = record["text"]
+    return REFRESH_TIME.sub("", text, count=1) if record["tool"] == "refresh" else text
+
+
 COUNT_ATTRIBUTES = ["total", "passed_over", "passed_over_from", "passed_over_to", "symbols", "calls", "uses", "live",
                     "entry", "uncertain", "count", "callers"]
 
@@ -635,14 +644,14 @@ def compare(args):
         print(f"note: a's server speaks {tools_a}, b's {tools_b}: calls line up by the plan's words")
     keys = list(a) + [key for key in b if key not in a]
     differ = {key for key in keys if key in a and key in b
-              and (a[key]["text"] != b[key]["text"] or a[key]["error"] != b[key]["error"])}
+              and (untimed(a[key]) != untimed(b[key]) or a[key]["error"] != b[key]["error"])}
     names = [name for group in args.mask for name in group.split(",") if name]
     names += COUNT_ATTRIBUTES if args.mask_counts else []
     args.mask_text += [pattern for language in args.mask_graph for pattern in graph_masks(language)]
     masked = masker(names, args.mask_text, args.drop_lines)
     floored = {key for key in differ if args.mask_floor and a[key]["args"].get("min_confidence", "any") != "any"}
     unexplained = {key for key in differ - floored
-                   if masked(a[key]["text"]) != masked(b[key]["text"]) or a[key]["error"] != b[key]["error"]}
+                   if masked(untimed(a[key])) != masked(untimed(b[key])) or a[key]["error"] != b[key]["error"]}
     masking = bool(names or args.mask_text or args.mask_floor or args.drop_lines)
 
     def origin(key, seen=()):

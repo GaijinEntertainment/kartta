@@ -15,7 +15,8 @@ difference consists of.
   repository's top is read.
 - `parity compare <a.jsonl> <b.jsonl>` prints `calls: a= b= differ= one-sided=`, a per-tool table and the first
   `--show` differences per tool; the last line is `IDENTICAL` or `DIFFERENT`, exit 0 or 1. It warns when the sides
-  differ in plan version, stride, sample, tree or grep index, and compares them all the same.
+  differ in plan version, stride, sample, tree or grep index, and compares them all the same. It reads a refresh
+  answer without its `elapsed_ms`, the time the refresh took, as it ignores each call's `ms`.
 - `parity pair [--threads N] [--stride N] [--sample N] <base> <tip> <out-dir> <tree>...` runs `rev`, `answers` and
   `compare` per tree. Each tree's whole report goes to `<out-dir>/<tree>-compare.txt`; the output keeps it up to the
   first diff and ends with one summary line per tree. Exit 1 when any tree differs or a run failed. Two trees whose
@@ -74,4 +75,5 @@ difference consists of.
   one and a scoped one at `context_lines` 50, and each family's `glob_files` with `max_results` 0 kept out of the key. A
   change to what the plan asks bumps `PLAN_VERSION` in `lib/parity.py`.
 - The selftest answers files (`selftest/a.jsonl`, `b.jsonl`) exercise `compare`'s tracing of one-sided calls:
-  `harness parity compare harness/selftest/a.jsonl harness/selftest/b.jsonl`.
+  `harness parity compare harness/selftest/a.jsonl harness/selftest/b.jsonl`. The answers of `refresh-a.jsonl` and
+  `refresh-b.jsonl` differ only in a refresh's `elapsed_ms`, which `compare` reads as `IDENTICAL`; CI runs them.
