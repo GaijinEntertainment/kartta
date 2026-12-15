@@ -866,8 +866,8 @@ The fields of [`References`](#references), and:
 - `ambiguous` (integer, always): The calls of the symbol's name that bound no definition because several definitions of
   the name may be meant, and the uses of a member's name on a value whose type the graph could not follow.
 - `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses the symbol's name
-  and sees the symbol, in path order. They are no sites: the graph keeps no line for them and no record of how they
-  touch the symbol, so neither `limit` nor `access` bounds them. Absent when none.
+  and sees the symbol, in path order. They are no sites: the wire carries no line for them (#1970), and the graph
+  keeps no record of how they touch the symbol, so neither `limit` nor `access` bounds them. Absent when none.
 
 ### Reference
 
