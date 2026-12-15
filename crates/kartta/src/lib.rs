@@ -125,7 +125,8 @@ pub use crate::engine::{
 #[cfg(feature = "watch")]
 pub use crate::follow::{Followed, Follower, Watch};
 pub use crate::reading::{
-    Unmatched, UnmatchedKind, ask_reading, references_of_word, selects_as_callers, unmatched,
+    Unmatched, UnmatchedKind, ask_reading, references_of_word, selects_as_callers, suggestions,
+    unmatched,
 };
 pub use crate::source::{CutLine, Source, SourceOptions};
 pub use crate::stats::{EngineMemory, EngineStats, LanguageFiles};

@@ -10,8 +10,8 @@ use std::path::Path;
 
 use kartta::confidence::Certainty;
 use kartta::{
-    Definition, Engine, EngineChange, Entry, EntryKind, Hit, Region, Resolution, Selector,
-    SymbolFlags, SymbolKind, Symlink, UnmatchedKind,
+    Definition, Engine, EngineChange, Entry, EntryKind, Region, Resolution, Selector, SymbolFlags,
+    SymbolKind, Symlink, UnmatchedKind,
 };
 
 pub(crate) use self::calls::{
@@ -345,13 +345,6 @@ fn qn<'g>(definition: &Definition<'g>) -> Option<&'g str> {
     (definition.qualified_name != definition.name).then_some(definition.qualified_name)
 }
 
-/// A close alternative to a name nothing selects, found by a search of one family's graph.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Suggestion<'g> {
-    pub(crate) family: &'g str,
-    pub(crate) hit: Hit<'g>,
-}
-
 fn suggestion(family: &str, definition: &Definition<'_>) -> String {
     named("suggestion", definition)
         .optional("role", role(definition.flags))
@@ -393,8 +386,8 @@ fn empty_languages_note(languages: Option<&str>) -> Option<&'static str> {
 pub(crate) enum Unmatched<'g> {
     /// The definitions that say why the name selected none: those it names, or those named one edit from it.
     Named(kartta::Unmatched<'g>),
-    /// The close alternatives a search found.
-    Suggested(Vec<Suggestion<'g>>),
+    /// The close alternatives a search found, each with its family, as [`kartta::suggestions`] lists them.
+    Suggested(Vec<(&'g str, Definition<'g>)>),
 }
 
 /// Starts a `<candidate>`: a symbol the name also selects, and where it is.
@@ -448,7 +441,7 @@ fn unresolved(
         Unmatched::Suggested(suggestions) => {
             let records = suggestions
                 .iter()
-                .map(|suggested| suggestion(suggested.family, &suggested.hit.definition));
+                .map(|(family, definition)| suggestion(family, definition));
             return did_you_mean(element, records);
         }
     };
