@@ -239,7 +239,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025-vs2026]
-        go: ["1.27.5"]
+        go: [.go-version]
         # The floor, the go directive of go.mod. setup-go keeps the toolchain from switching, so a directive raised past
         # this entry fails its first go command, and a symbol or a behavior newer than the floor fails its build or
         # its tests.
@@ -280,7 +280,8 @@ jobs:
       # The module has no dependencies to cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ matrix.go }}
+          go-version: ${{ matrix.floor && matrix.go || '' }}
+          go-version-file: ${{ !matrix.floor && matrix.go || '' }}
           cache: false
       - run: cargo build --locked -p kartta-ffi ${{ matrix.target && format('--target {0}', matrix.target) }}
       - run: go vet ./...
@@ -309,7 +310,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.5"
+          go-version-file: .go-version
           cache: false
       - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
       - run: >-
