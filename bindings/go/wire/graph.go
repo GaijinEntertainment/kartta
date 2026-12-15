@@ -6,6 +6,14 @@ import "encoding/json"
 // the one graph the params' Lang names, in the order of the engine's graphs. Each part names its graph.
 type Matches[T any] struct {
 	Matches []T `json:"matches"`
+	// Nearest lists, for definitions and sources where several graphs answer, every part's definitions as one list
+	// nearest the file From names first, each graph's own order kept and the graph that comes first ahead on a tie, cut
+	// to Limit; nil where one graph answers, whose part lists them in that order.
+	Nearest []GraphDefinition `json:"nearest,omitempty"`
+	// Namesakes lists, for references, each part's Symbol and the Candidates it lists, in the order to read them: those
+	// outside vendored code first, then each part's Symbol, then the most sites first, a tie in the order of the parts;
+	// nil when the parts select one definition in all.
+	Namesakes []Namesake `json:"namesakes,omitempty"`
 	// ReadAs is the name the parts answer for when the params' qualified name selects no symbol as written in the
 	// graphs asked: the name read with each "." as "::", or else each "::" as ".", as "Index.refresh" is read as Rust's
 	// "Index::refresh". A name that selects as written is never read, and ReadAs is then empty, as it is for search,
@@ -49,6 +57,16 @@ type Unmatched struct {
 type GraphDefinition struct {
 	Graph      string     `json:"graph"`
 	Definition Definition `json:"definition"`
+}
+
+// Namesake is a definition a name selects in one graph, as Matches.Namesakes orders them.
+type Namesake struct {
+	Graph      string     `json:"graph"`
+	Definition Definition `json:"definition"`
+	// Sites is its part's Total for the part's Symbol, a candidate's Count for another.
+	Sites int `json:"sites"`
+	// Picked is set for its part's Symbol, and clear for one of the part's Candidates.
+	Picked bool `json:"picked"`
 }
 
 // WalkParams are the params of the callers and callees methods.

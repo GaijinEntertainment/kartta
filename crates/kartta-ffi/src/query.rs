@@ -114,15 +114,18 @@ fn call_path(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
 
 fn references(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let params: ReferencesParams = wire::params(params)?;
-    wire::ok(&ask_named(
+    let matches = ask_named(
         built.graphs(params.lang.as_deref())?,
         params.selector(),
         is_referent,
         |(name, graph), named| {
             let found = graph.references(named, params.query())?;
-            Some((name, ReferencesView::new(found, graph.conventions())))
+            Some((name, (found, graph.conventions())))
         },
-    ))
+    );
+    wire::ok(
+        &matches.with_namesakes(|(found, conventions)| ReferencesView::new(found, conventions)),
+    )
 }
 
 fn implementations(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
@@ -140,15 +143,16 @@ fn implementations(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
 
 fn definitions(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let params: DefinitionsParams = wire::params(params)?;
-    wire::ok(&ask_named(
+    let matches = ask_named(
         built.graphs(params.lang.as_deref())?,
         params.selector(),
         |_| true,
         |(name, graph), named| {
             let found = graph.definitions(named, params.from.as_deref(), params.limit);
-            (found.total > 0).then(|| (name, DefinitionsView::new(&found, None)))
+            (found.total > 0).then_some((name, found))
         },
-    ))
+    );
+    wire::ok(&matches.nearest_first(params.limit, |found| DefinitionsView::new(&found, None)))
 }
 
 fn sources(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
@@ -156,20 +160,20 @@ fn sources(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
     let options = SourceOptions::default()
         .max_lines(params.max_lines)
         .max_line_bytes(params.max_line_bytes);
-    wire::ok(&ask_named(
+    let matches = ask_named(
         built.graphs(params.lang.as_deref())?,
         params.selector(),
         |_| true,
         |(name, graph), named| {
             let found = graph.definitions(named, params.from.as_deref(), params.limit);
-            if found.total == 0 {
-                return None;
-            }
-            let asked: Vec<_> = found.found.iter().map(|found| found.definition).collect();
-            let sources = built.engine.sources(&asked, options);
-            Some((name, DefinitionsView::new(&found, Some(sources))))
+            (found.total > 0).then_some((name, found))
         },
-    ))
+    );
+    wire::ok(&matches.nearest_first(params.limit, |found| {
+        let asked: Vec<_> = found.found.iter().map(|found| found.definition).collect();
+        let sources = built.engine.sources(&asked, options);
+        DefinitionsView::new(&found, Some(sources))
+    }))
 }
 
 fn search(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {

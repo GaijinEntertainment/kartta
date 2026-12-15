@@ -8,7 +8,7 @@ use kartta::{
     Implementor, LanguageFiles, Miss, Misses, Nearness, Reach, ReachBand, Reached, Reference,
     References, Resolution, Search, Seed, Segment, SegmentSymbol, SelfCall, SiteCounts, Source,
     Stats, SymbolFlags, SymbolKind, Symlink, TypeUses, Unbound, Undispatched, Unmatched,
-    UnmatchedKind, Walk,
+    UnmatchedKind, Walk, namesakes,
 };
 
 use kartta::confidence::Certainty;
@@ -1001,6 +1001,41 @@ struct StatsDef {
     includes: usize,
 }
 
+/// A definition a name selects in one graph, in the order [`namesakes`] reads every graph's.
+#[derive(Debug, Serialize)]
+pub(crate) struct NamesakeView<'g> {
+    graph: &'g str,
+    #[serde(with = "DefinitionDef")]
+    definition: Definition<'g>,
+    sites: usize,
+    picked: bool,
+}
+
+impl<'g> NamesakeView<'g> {
+    /// What each graph's references by one name select, in the order [`namesakes`] reads them; none where they select
+    /// one definition alone, which has no order to read.
+    pub(crate) fn of<'r>(
+        found: impl IntoIterator<Item = (&'g str, &'r References<'g>)>,
+    ) -> Vec<Self>
+    where
+        'g: 'r,
+    {
+        let (graphs, found): (Vec<&'g str>, Vec<&'r References<'g>>) = found.into_iter().unzip();
+        let read = namesakes(found);
+        if read.len() < 2 {
+            return Vec::new();
+        }
+        (read.into_iter())
+            .map(|namesake| Self {
+                graph: graphs[namesake.part],
+                definition: namesake.symbol,
+                sites: namesake.sites,
+                picked: namesake.picked,
+            })
+            .collect()
+    }
+}
+
 #[derive(Serialize)]
 #[serde(remote = "Unmatched")]
 struct UnmatchedDef<'g> {
@@ -1013,7 +1048,7 @@ struct UnmatchedDef<'g> {
     kinds: Vec<(SymbolKind, usize)>,
 }
 
-fn graphed<S: Serializer>(
+pub(crate) fn graphed<S: Serializer>(
     listed: &[(&str, Definition<'_>)],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {

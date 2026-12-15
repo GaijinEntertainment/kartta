@@ -472,6 +472,18 @@ export type Version = {
 export type Matches<T> = {
 	matches: T[];
 	/**
+	 * For `definitions` and `sources` where several graphs answer, every part's definitions as one list nearest the file
+	 * `from` names first, each graph's own order kept and the graph that comes first ahead on a tie, cut to `limit`;
+	 * absent where one graph answers, whose part lists them in that order.
+	 */
+	nearest?: GraphDefinition[];
+	/**
+	 * For `references`, each part's `symbol` and the `candidates` it lists, in the order to read them: those outside
+	 * vendored code first, then each part's `symbol`, then the most sites first, a tie in the order of the parts; absent
+	 * when the parts select one definition in all.
+	 */
+	namesakes?: Namesake[];
+	/**
 	 * The name the parts answer for when the params' qualified name selects no symbol as written in the graphs asked:
 	 * the name read with each `.` as `::`, or else each `::` as `.`, as `Index.refresh` is read as Rust's
 	 * `Index::refresh`. A name that selects as written is never read, and the key is then absent, as it is for `search`,
@@ -519,6 +531,16 @@ export type Unmatched = {
 export type GraphDefinition = {
 	graph: string;
 	definition: Definition;
+};
+
+/** A definition a name selects in one graph, as `namesakes` of `Matches` orders them. */
+export type Namesake = {
+	graph: string;
+	definition: Definition;
+	/** Its part's `total` for the part's `symbol`, a candidate's `count` for another. */
+	sites: number;
+	/** Whether it is its part's `symbol`; false for one of the part's `candidates`. */
+	picked: boolean;
 };
 
 /** A symbol a graph holds, where it is defined. */
