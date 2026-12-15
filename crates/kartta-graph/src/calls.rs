@@ -196,8 +196,10 @@ pub struct SelfCall {
     pub line: u32,
 }
 
-/// A file whose top level calls or uses a name, outside every definition. The graph keeps only the names a file's top
-/// level spells, so neither the line nor whether a call or a use spelled it is known.
+/// A file whose top level calls or uses a name, outside every definition.
+///
+/// The graph keeps the names a file's top level spells, each with the first line that spells it, so whether a call or
+/// a use spelled it is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct FileScope<'g> {
@@ -210,6 +212,9 @@ pub struct FileScope<'g> {
     /// file whose top level names the root, one past the depth of the caller it names otherwise. 1 in
     /// [`References::file_scope`], whose files name the symbol itself.
     pub depth: u32,
+    /// The one-based line, in the file, of the first call or use of its top level that spells the name the file is
+    /// listed through.
+    pub line: u32,
 }
 
 /// Which of a symbol's sites [`Graph::references`] answers, and how many of them.
@@ -355,8 +360,8 @@ pub struct References<'g> {
     /// The sites that pass the confidence floor, of each kind, whatever access the query keeps.
     pub counts: SiteCounts,
     /// The files whose top level, outside every definition, calls or uses the symbol's name and sees the symbol, in
-    /// path order, as [`Walk::file_scope`] lists them for a callable. They are no sites: the graph keeps no line for
-    /// them and not how they touch the symbol, so neither the limit nor the access the query keeps bounds them. A file
+    /// path order, as [`Walk::file_scope`] lists them for a callable. They are no sites: the graph keeps one line for
+    /// each and not how they touch the symbol, so neither the limit nor the access the query keeps bounds them. A file
     /// keeps no receiver for a name either, so for a member each file the name reaches through how the file sees it is
     /// a guess, at [`FIRST_PARTY`](crate::confidence::FIRST_PARTY). A file whose top level reads the name through the
     /// body the symbol's value names takes [`RECEIVER`](crate::confidence::RECEIVER) instead: that read carries its
@@ -609,7 +614,7 @@ impl Graph {
             .filter(|&(at, _)| calls.cascade.is_call_target(self.sym(at)))
             .flat_map(|(at, depth)| {
                 (calls.file_scope_callers(at))
-                    .map(move |(file, confidence)| (file, confidence, depth + 1))
+                    .map(move |(file, confidence, line)| (file, confidence, depth + 1, line))
             });
         let below_confidence;
         (walk.file_scope, below_confidence) = self.file_scope(listed, limits.min_confidence);
@@ -709,13 +714,15 @@ impl Graph {
         });
         sites.sort_unstable_by_key(by_file_and_line);
         let member = self.sym(root).owner.is_some();
-        let listed = calls.file_scope_callers(root).map(|(file, confidence)| {
-            if member && confidence <= confidence::SAME_FILE {
-                (file, confidence::FIRST_PARTY, 1)
-            } else {
-                (file, confidence, 1)
-            }
-        });
+        let listed = calls
+            .file_scope_callers(root)
+            .map(|(file, confidence, line)| {
+                if member && confidence <= confidence::SAME_FILE {
+                    (file, confidence::FIRST_PARTY, 1, line)
+                } else {
+                    (file, confidence, 1, line)
+                }
+            });
         let (file_scope, files_below_confidence) = self.file_scope(listed, query.min_confidence);
         let (passed_over, candidates) = calls.passed_over(selector, root, Calls::site_count);
         let ambiguous = calls.ambiguous(root, member, query);
@@ -776,18 +783,18 @@ impl Graph {
         Some(path)
     }
 
-    /// The files of `listed`, which comes nearest first, each with its confidence and depth, the first time it passes
-    /// `min_confidence` alone, nearest first, then in path order; and how many times one under the floor was left out
-    /// before it was listed.
+    /// The files of `listed`, which comes nearest first, each with its confidence, depth and line, the first time it
+    /// passes `min_confidence` alone, nearest first, then in path order; and how many times one under the floor was
+    /// left out before it was listed.
     fn file_scope(
         &self,
-        listed: impl Iterator<Item = (u32, u8, u32)>,
+        listed: impl Iterator<Item = (u32, u8, u32, u32)>,
         min_confidence: u8,
     ) -> (Vec<FileScope<'_>>, usize) {
-        let mut files: Vec<(u32, u8, u32)> = Vec::new();
+        let mut files: Vec<(u32, u8, u32, u32)> = Vec::new();
         let mut seen: HashSet<u32, FixedState> = HashSet::default();
         let mut below_confidence = 0;
-        for (file, confidence, depth) in listed {
+        for (file, confidence, depth, line) in listed {
             if seen.contains(&file) {
                 continue;
             }
@@ -796,15 +803,16 @@ impl Graph {
                 continue;
             }
             seen.insert(file);
-            files.push((file, confidence, depth));
+            files.push((file, confidence, depth, line));
         }
-        files.sort_unstable_by_key(|&(file, _, depth)| (depth, self.path_rank(file)));
+        files.sort_unstable_by_key(|&(file, _, depth, _)| (depth, self.path_rank(file)));
         let files = files
             .into_iter()
-            .map(|(file, confidence, depth)| FileScope {
+            .map(|(file, confidence, depth, line)| FileScope {
                 file: self.strings.resolve(self.file(file).path),
                 confidence,
                 depth,
+                line,
             })
             .collect();
         (files, below_confidence)
@@ -1648,42 +1656,49 @@ impl<'g> Calls<'g> {
     }
 
     /// The files whose top level calls or uses the name of the definition at `at` and see it, in the order the graph
-    /// indexes them, each with how sure the name is to mean it. A file keeps only the names its top level spells, so
-    /// neither the line nor whether a call or a use spelled it is known.
-    pub(crate) fn file_scope_callers(&self, at: SymbolAt) -> impl Iterator<Item = (u32, u8)> + '_ {
+    /// indexes them, each with how sure the name is to mean it and the first line that spells the name. A file keeps
+    /// only the names its top level spells and that line, so whether a call or a use spelled it is not known.
+    pub(crate) fn file_scope_callers(
+        &self,
+        at: SymbolAt,
+    ) -> impl Iterator<Item = (u32, u8, u32)> + '_ {
         let symbol = self.graph.sym(at);
-        let files = self
-            .graph
-            .listing_key(symbol.name)
-            .map_or(&[][..], |key| self.graph.named_at_file_scope(key));
+        let key = self.graph.listing_key(symbol.name);
+        let files = key.map_or(&[][..], |key| self.graph.named_at_file_scope(key));
         let pasted = (self.graph.file(at.file).value_types(at.index))
             .filter(|_| self.cascade.reads_pasted_bodies())
             .map_or_else(Vec::new, |body| self.read_through_a_body(body, symbol.name));
         let seen = files.iter().filter_map(move |&file| {
-            self.cascade
-                .seen_from(file, at)
-                .map(|confidence| (file, confidence))
+            let confidence = self.cascade.seen_from(file, at)?;
+            let line = key.map_or(0, |key| self.graph.file(file).file_scope_line(key));
+            Some((file, confidence, line))
         });
         let read_through_a_body = (pasted.into_iter())
-            .filter(move |&file| self.cascade.seen_from(file, at).is_none())
-            .map(|file| (file, confidence::RECEIVER));
+            .filter(move |&(file, _)| self.cascade.seen_from(file, at).is_none())
+            .map(|(file, line)| (file, confidence::RECEIVER, line));
         seen.chain(read_through_a_body)
     }
 
-    /// The files whose top level reads `name` through the body named `body`, by that name or a filter that pastes it.
-    fn read_through_a_body(&self, body: Str, name: Str) -> Vec<u32> {
+    /// The files whose top level reads `name` through the body named `body`, by that name or a filter that pastes it,
+    /// each once with the first line that reads it so.
+    fn read_through_a_body(&self, body: Str, name: Str) -> Vec<(u32, u32)> {
         let strings = &self.graph.strings;
         let name = strings.resolve(name);
-        let read = |spelled: &str| {
-            (strings.get(&format!("{spelled}#{name}")))
-                .map_or(&[][..], |read| self.graph.named_at_file_scope(read))
+        let mut files = Vec::new();
+        let mut read = |spelled: &str| {
+            if let Some(read) = strings.get(&format!("{spelled}#{name}")) {
+                files.extend(
+                    (self.graph.named_at_file_scope(read).iter())
+                        .map(|&file| (file, self.graph.file(file).file_scope_line(read))),
+                );
+            }
         };
-        let mut files = read(strings.resolve(body)).to_vec();
+        read(strings.resolve(body));
         for filter in self.graph.filters_pasting(body) {
-            files.extend_from_slice(read(&format!("@{filter}")));
+            read(&format!("@{filter}"));
         }
         files.sort_unstable();
-        files.dedup();
+        files.dedup_by_key(|&mut (file, _)| file);
         files
     }
 

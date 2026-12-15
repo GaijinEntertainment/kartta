@@ -708,6 +708,28 @@ fn a_file_scope_read_through_two_filters_or_a_filter_and_an_include_lists_its_fi
 }
 
 #[test]
+fn a_file_scope_read_through_a_shared_context_carries_the_first_line_that_reads_it() {
+    let job = "RSpec.describe \"job\" do\n\
+               \x20 include_context \"with value\"\n\
+               \n\
+               \x20 it \"reads\" do\n\
+               \x20   shared_value\n\
+               \x20   shared_value\n\
+               \x20 end\n\
+               end\n";
+    let (_tree, engine) = build(&[(SHARED, WITH_VALUE), (JOB_SPEC, job)]);
+
+    let (_, graph) = engine.graph_of(SHARED).expect("Ruby claims the file");
+    let walk = graph
+        .callers(Selector::new("shared_value", Some(SHARED)), Limits::new(1))
+        .expect("the file defines the name");
+    let lines: Vec<(&str, u32)> = (walk.file_scope.iter())
+        .map(|file| (file.file, file.line))
+        .collect();
+    assert_eq!(lines, [(JOB_SPEC, 5)]);
+}
+
+#[test]
 fn a_let_a_filter_reaches_binds_at_the_receiver_tier() {
     let job = "RSpec.describe \"job\", :with_value do\n\
                \x20 let(:derived) { shared_value }\n\

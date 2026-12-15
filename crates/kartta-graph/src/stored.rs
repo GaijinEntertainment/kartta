@@ -80,9 +80,10 @@ pub(crate) struct StoredFile {
     // stored call and a stored symbol keep their sizes
     pub(crate) argument_types: TypeTexts,
     pub(crate) parameter_types: TypeTexts,
-    // constraint: the listing keys of the calls and the names of the uses made at file scope, sorted and once each;
-    // they have no symbol to resolve from, so they are kept as names the file spells and not as sites
-    pub(crate) file_scope_names: Box<[Str]>,
+    // constraint: the listing keys of the calls and the names of the uses made at file scope, sorted and once each,
+    // each with the first line the file spells it on; they have no symbol to resolve from, so they are kept as names
+    // the file spells and not as sites
+    pub(crate) file_scope_names: Box<[(Str, u32)]>,
     pub(crate) local_calls: Box<[StoredLocalCall]>,
     pub(crate) uses: Box<[StoredUse]>,
     pub(crate) includes: Box<[Str]>,
@@ -135,6 +136,13 @@ impl StoredFile {
             + size_of_val(&**bindings)
             + size_of_val(&**assertions)
             + words.get().map_or(0, WordSet::allocated_bytes)
+    }
+
+    /// The first line on which the file's top level spells `name`, a call by its listing key; 0 for a name it does not
+    /// spell, which no file the graph lists under the name is.
+    pub(crate) fn file_scope_line(&self, name: Str) -> u32 {
+        let names = &self.file_scope_names;
+        (names.binary_search_by_key(&name, |&(held, _)| held)).map_or(0, |at| names[at].1)
     }
 
     pub(crate) fn argument_types(&self, call: u32) -> Option<Str> {

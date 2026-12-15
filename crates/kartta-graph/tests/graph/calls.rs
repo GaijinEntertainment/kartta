@@ -6808,6 +6808,65 @@ fn callers_list_the_files_whose_top_level_names_a_caller_at_the_depth_past_it_ea
 }
 
 #[test]
+fn file_scope_listings_carry_the_first_line_their_top_level_names_the_symbol_on() {
+    let script = |path: &str, calls: Vec<CallRef>| {
+        let mut script = file(path, Vec::new(), calls);
+        script
+            .includes
+            .push(IncludeRef::new("lib/common.sh".to_owned()));
+        script
+    };
+    let mut reading = script("bin/read.sh", vec![call(FILE_SCOPE.0, "run", 2)]);
+    reading.uses = vec![bare_use(FILE_SCOPE, "shared", 6)];
+    let graph = graph(&[
+        file(
+            "lib/common.sh",
+            vec![function("shared", 1), function("run", 5)],
+            vec![call(1, "shared", 6)],
+        ),
+        script(
+            "bin/zip.sh",
+            vec![
+                call(FILE_SCOPE.0, "shared", 9),
+                call(FILE_SCOPE.0, "shared", 4),
+            ],
+        ),
+        script("bin/tool.sh", vec![call(FILE_SCOPE.0, "run", 7)]),
+        reading,
+    ]);
+    let lines = |file_scope: &[kartta_graph::FileScope<'_>]| -> Vec<(String, u32, u32)> {
+        (file_scope.iter())
+            .map(|user| (user.file.to_owned(), user.depth, user.line))
+            .collect()
+    };
+
+    let walk = graph
+        .callers("shared", Limits::new(3))
+        .expect("shared is defined");
+    let references =
+        (graph.references("shared", SiteQuery::new(usize::MAX))).expect("the name selects shared");
+
+    assert_eq!(
+        lines(&walk.file_scope),
+        [
+            ("bin/read.sh".to_owned(), 1, 6),
+            ("bin/zip.sh".to_owned(), 1, 4),
+            ("bin/tool.sh".to_owned(), 2, 7)
+        ],
+        "each file at the first line that names what lists it: zip.sh's earlier of two calls, read.sh's read of \
+         shared and not its call of run, tool.sh's call of run"
+    );
+    assert_eq!(
+        lines(&references.file_scope),
+        [
+            ("bin/read.sh".to_owned(), 1, 6),
+            ("bin/zip.sh".to_owned(), 1, 4)
+        ],
+        "the files that name shared itself, each at its first line"
+    );
+}
+
+#[test]
 fn callers_list_a_package_file_whose_top_level_names_a_function_at_the_package_s_confidence() {
     let graph = graph_of(
         go(),
