@@ -83,17 +83,24 @@ the block changed none of those figures by more than the spread between the runs
 measured in its place too: 12 runs took 0.95M tokens, 13.1 s and 3.4 calls a run.
 
 These figures come from one kind of question: what a change reaches, where the agent starts from a place in the code and
-explores outward. On two other kinds, measured the same way in the same repositories, kartta saved time and not tokens:
-reviewing an incomplete change took 30% fewer seconds and planning a change from its description 27% fewer, with token
-use inside the spread between runs. In both, the agent reads the code it is judging, and kartta does not replace that
-reading. Code generation, where an agent starts from the repository root or a harness makes it read a file in full
-before editing, is not measured; expect the same there. kartta is still useful in that work: it shows the agent what a
-change touches, where it would otherwise find out file by file.
+explores outward. On other work in the same repositories kartta did not save tokens. Reviewing an incomplete change took
+30% fewer seconds and planning a change from its description 27% fewer, with token use inside the spread between runs.
+Coding tasks started from the repository root, in which the agent named the files to change and made no edit, showed no
+difference in tokens or time beyond the spread between runs; the runs with kartta named more of those files or the same
+number, depending on the task, a difference inside that spread too. In all of these the agent reads the code it is
+judging or changing, and kartta does not replace that reading; a harness that makes it read a file in full before
+editing adds to it. kartta is still useful in that work: it shows the agent what a change touches, where it would
+otherwise find out file by file.
 
-Each of those two kinds was measured on 2026-12-15 in 12 runs with kartta and 12 without, on the same three private
-repositories, by the same model at the same effort. The review took a mean of 32.3 s a run with kartta against 46.3 s
-without, and the plan 38.5 s against 53.0 s. Both differences exceed their noise floors, 14 and 24 points. Nothing here
-measures other repositories or other models.
+The review and the plan were each measured on 2026-12-15 in 12 runs with kartta and 12 without, on the same three
+private repositories, by the same model at the same effort. The review took a mean of 32.3 s a run with kartta against
+46.3 s without, and the plan 38.5 s against 53.0 s. Both differences exceed their noise floors, 14 and 24 points. The
+coding tasks were a smoke on the same day, by the same model at the same effort: one task in each of the three
+repositories, two runs of each with the compact set and the first block above and two without kartta. Each task asked
+for the files a change must touch, with edits denied. A run took a mean of 897k tokens with kartta against 876k without,
+90 s against 111 s, and 26.8 tool calls against 16.7. The runs with kartta named more of those files or the same number,
+depending on the task. Over the three tasks together, none of these differences exceeds the spread between the two runs
+of a task. Nothing here measures other repositories or other models.
 
 ## Run
 
