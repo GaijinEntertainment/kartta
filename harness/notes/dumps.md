@@ -43,6 +43,10 @@
   `origin/main` and a key a `dump one` run holds; it waits for a build that runs, and prints the cache's size and keys
   before and after. Run it after a unit lands, and not while a comparison reads the dumps of a key nothing holds: a
   run holds its key only until `dump one` exits, before `dump families` or `edges delta` reads the file.
+- `dump one` states the cache's size and keys on stderr after each bin it builds, the step that adds a bin to the
+  cache, and for a commit its checkout too, so a growing cache shows before the disk fills. A dump that reuses a built
+  bin adds its TSV without a size line. `dump many` passes the line on; `dump families` and `time dhatpair` keep a
+  build's stderr to themselves, and the line with it.
 
 ## Traps
 
