@@ -2,15 +2,22 @@
 
 usage: removed.py <base.tsv> <tip.tsv> <tree-root>
 
-A row is `reason, path:line, caller, callee, receiver`. Each removed row is sorted into: `new` when the site's line, or a
-line up to 3 above it, writes `new` of the receiver's last name and the tip keeps that class's own row; `explicit` when
-the line writes `::__construct(`; `other` for the rest, which is a defect of the change. Prints the tally and each
-explicit and other row.
+A row is `reason, path:line, caller, callee, receiver`, each field escaped as the `unbound` bin's header says. Each
+removed row is sorted into: `new` when the site's line, or a line up to 3 above it, writes `new` of the receiver's last
+name and the tip keeps that class's own row; `explicit` when the line writes `::__construct(`; `other` for the rest,
+which is a defect of the change. Prints the tally and each explicit and other row.
 """
 import collections
 import pathlib
 import re
 import sys
+
+
+UNESCAPES = {"\\\\": "\\", "\\t": "\t", "\\n": "\n", "\\r": "\r"}
+
+
+def unescaped(field):
+    return re.sub(r"\\[\\tnr]", lambda match: UNESCAPES[match.group()], field)
 
 
 def rows(path):
@@ -34,7 +41,7 @@ for row in removed:
     reason, site, caller, callee, receiver = row.split("\t")
     path, line = site.rsplit(":", 1)
     line = int(line)
-    lines = (root / path).read_text(errors="replace").splitlines()
+    lines = (root / unescaped(path)).read_text(errors="replace").splitlines()
     text = lines[line - 1] if line <= len(lines) else ""
     last = receiver.rsplit("\\", 1)[-1]
     callees[(reason, callee, receiver.startswith("\\"))] += 1

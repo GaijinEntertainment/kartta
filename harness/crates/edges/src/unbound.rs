@@ -1,10 +1,13 @@
 //! Lists every call site of one language family's graph that bound nothing, one per line: reason, file, line, caller,
 //! callee and receiver, sorted, so two sides diff with `comm` and the lines that differ are the sites whose reason
 //! moved. The languages of one family, as `java,kotlin`, build that family's graph from all of them; a family with no
-//! file in the tree lists nothing.
+//! file in the tree lists nothing. A backslash, tab, line feed or carriage return inside the file, caller, callee or
+//! receiver is written as `\\`, `\t`, `\n` or `\r`, so each site is one row of five tab-separated fields and each
+//! field reads back exactly.
 //!
 //! usage: unbound <root> <language[,language...]> <out.tsv>
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use kartta::{BuildOptions, Engine, IgnoreSources};
@@ -47,11 +50,11 @@ fn main() {
                     format!(
                         "{:?}\t{}:{}\t{}\t{}\t{}",
                         site.miss,
-                        site.caller.file,
+                        escaped(site.caller.file),
                         site.line,
-                        site.caller.qualified_name,
-                        site.callee,
-                        site.receiver.unwrap_or("<none>"),
+                        escaped(site.caller.qualified_name),
+                        escaped(site.callee),
+                        escaped(site.receiver.unwrap_or("<none>")),
                     )
                 })
                 .collect()
@@ -60,4 +63,16 @@ fn main() {
     rows.sort_unstable();
     let out = args.next().expect(usage);
     std::fs::write(&out, rows.join("\n") + "\n").expect("the output file");
+}
+
+fn escaped(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\\', '\t', '\n', '\r']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(
+        text.replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r"),
+    )
 }
