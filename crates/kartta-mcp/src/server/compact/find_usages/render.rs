@@ -40,6 +40,10 @@ const ROW_BYTES_LEAST: usize = 10;
 /// How many bytes of a subject or a name an answer echoes.
 const ECHO_BYTES: usize = 200;
 
+/// The most bytes a file-level user's block takes past its path: its row's line number, its line of code cut at
+/// [`LINE_BYTES`], its label and its mark.
+const TOP_LEVEL_ROW_BYTES_MOST: usize = LINE_BYTES + 46;
+
 /// How many bytes a line that names what a cut left out holds before it counts the rest.
 const NAMED_BYTES: usize = 1000;
 
@@ -222,6 +226,16 @@ enum Piece<'s, 'g> {
     Files(Vec<Block<'s, 'g>>),
     /// The sites that bound no definition, a line each, cut at a line.
     Unbound(Unbound<'s, 'g>),
+    /// The files whose top level uses the subject or a caller, a block each, cut at a block.
+    TopLevel(TopLevel<'s, 'g>),
+}
+
+/// The files of one level whose top level uses the subject, or calls a caller one level nearer, as a section lists
+/// them.
+#[derive(Debug)]
+struct TopLevel<'s, 'g> {
+    head: String,
+    files: Vec<&'s FileScope<'g>>,
 }
 
 /// One file's rows.
@@ -263,6 +277,12 @@ impl Draft<'_, '_> {
                 Piece::Unbound(unbound) => {
                     unbound.head.len()
                         + unbound.sites.len().min(AMBIGUOUS_LISTED) * (40 + TEXT_ESTIMATE)
+                }
+                Piece::TopLevel(top) => {
+                    (top.files.iter())
+                        .map(|scope| scope.file.len() + 40 + TEXT_ESTIMATE)
+                        .sum::<usize>()
+                        + top.head.len()
                 }
             })
             .sum()
@@ -356,9 +376,9 @@ fn symbol<'s, 'g>(usages: &'s Usages<'g>) -> Draft<'s, 'g> {
     if !direct.is_empty() {
         draft.pieces.push(Piece::Files(direct));
     }
-    if let Some(line) = top_level(usages, 1) {
-        draft.line(line);
-    }
+    draft
+        .pieces
+        .extend(top_level(usages, 1).map(Piece::TopLevel));
     for depth in 2..=usages.depth {
         let (tests, callers): (Vec<&Row<'g>>, Vec<&Row<'g>>) = (usages.rows.iter())
             .filter(|row| row.depth == depth)
@@ -389,7 +409,7 @@ fn symbol<'s, 'g>(usages: &'s Usages<'g>) -> Draft<'s, 'g> {
         if !level.is_empty() {
             draft.pieces.push(Piece::Files(level));
         }
-        draft.pieces.extend(top.map(Piece::Line));
+        draft.pieces.extend(top.map(Piece::TopLevel));
     }
     symbol_tail(&mut draft, usages);
     draft
@@ -457,12 +477,11 @@ fn symbol_head(usages: &Usages<'_>) -> String {
     head
 }
 
-/// The line that names the files whose top level uses the symbol, at `depth` 1, or calls a caller one level nearer,
-/// whose line the graph does not keep; `None` when there are none.
-fn top_level(usages: &Usages<'_>, depth: u32) -> Option<String> {
-    let files: Vec<String> = (usages.top_level.iter())
-        .filter(|scope: &&FileScope<'_>| scope.depth == depth)
-        .map(|scope| format!("{}{}", scope.file, mark(scope.confidence)))
+/// The files whose top level uses the symbol, at `depth` 1, or calls a caller one level nearer, under the line that
+/// counts them; `None` when there are none.
+fn top_level<'s, 'g>(usages: &'s Usages<'g>, depth: u32) -> Option<TopLevel<'s, 'g>> {
+    let files: Vec<&FileScope<'_>> = (usages.top_level.iter())
+        .filter(|scope| scope.depth == depth)
         .collect();
     if files.is_empty() {
         return None;
@@ -472,11 +491,13 @@ fn top_level(usages: &Usages<'_>, depth: u32) -> Option<String> {
     } else {
         "calls one of them"
     };
-    Some(format!(
-        "file-level code of {} {does}, its line not recorded: {}",
-        counted(files.len(), "file", "files"),
-        named(files.into_iter())
-    ))
+    Some(TopLevel {
+        head: format!(
+            "file-level code of {} {does}:",
+            counted(files.len(), "file", "files")
+        ),
+        files,
+    })
 }
 
 /// The lines that end a symbol's section: what the walk and the implementors left out, why it has no use, and the
@@ -715,7 +736,7 @@ impl Writer {
         let mut held_back: usize = (draft.pieces.iter())
             .map(|piece| match piece {
                 Piece::Line(line) => line.len() + 1,
-                Piece::Files(_) | Piece::Unbound(_) => 0,
+                Piece::Files(_) | Piece::Unbound(_) | Piece::TopLevel(_) => 0,
             })
             .sum();
         for piece in &draft.pieces {
@@ -730,6 +751,7 @@ impl Writer {
                 }
                 Piece::Files(blocks) => self.files(answer, blocks, room),
                 Piece::Unbound(unbound) => self.unbound(answer, unbound, room),
+                Piece::TopLevel(top) => self.top_level(answer, top, room),
             }
         }
     }
@@ -874,6 +896,46 @@ impl Writer {
         if unbound.vendored > 0 {
             let _ = write!(answer, "\n  +{} in vendored code", unbound.vendored);
         }
+    }
+
+    /// Writes the head of `top`, then a block per file, its file and its line as a row writes one, while `room` bytes
+    /// hold each at the most it can take, the first always, and a line that names the files left out, none of them
+    /// read.
+    fn top_level(&mut self, answer: &mut String, top: &TopLevel<'_, '_>, room: usize) {
+        let start = answer.len();
+        answer.push_str(&top.head);
+        let last = top.files.len().saturating_sub(1);
+        for (at, scope) in top.files.iter().enumerate() {
+            let reserve = if at < last { NAMED_BYTES + 64 } else { 0 };
+            let most = scope.file.len() + TOP_LEVEL_ROW_BYTES_MOST + reserve;
+            if at > 0 && answer.len() - start + 1 + most > room {
+                self.top_level_left_out(answer, &top.files[at..]);
+                return;
+            }
+            let text = self.texts.line(scope.file, scope.line);
+            let mark = mark(scope.confidence);
+            self.weak |= !mark.is_empty();
+            let _ = write!(
+                answer,
+                "\n{}\n  {}: {text}  [use in file-level code]{mark}",
+                scope.file, scope.line
+            );
+        }
+    }
+
+    /// Ends a cut list of file-level users with a line that names the files it left out, each with its mark.
+    fn top_level_left_out(&mut self, answer: &mut String, left_out: &[&FileScope<'_>]) {
+        self.weak |= (left_out.iter()).any(|scope| !mark(scope.confidence).is_empty());
+        let _ = write!(
+            answer,
+            "\nalso in {}: {}",
+            counted(left_out.len(), "file", "files"),
+            named((left_out.iter()).map(|scope| format!(
+                "{}{}",
+                scope.file,
+                mark(scope.confidence)
+            )))
+        );
     }
 
     /// Ends `answer` with what the marks it holds mean, one line for those it holds; nothing when it holds none.

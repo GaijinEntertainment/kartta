@@ -252,6 +252,79 @@ fn past_the_first_level_test_callers_are_counted_and_not_listed() {
 }
 
 #[test]
+fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
+    let tree = tree(&[
+        (
+            "lib/common.sh",
+            "shared() {\n\techo shared\n}\n\nrun() {\n\tshared\n}\n",
+        ),
+        ("bin/run.sh", "#!/bin/sh\n. lib/common.sh\n\nshared\nrun\n"),
+        ("bin/tool.sh", ". lib/common.sh\nrun\n"),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "shared", "depth": 2}),
+    );
+
+    assert_eq!(
+        answer,
+        "== shared (bash function) lib/common.sh:1-3: 1 call in 1 file; file-level code of 1 file\n\
+         lib/common.sh\n\
+         \x20 6: shared  [call in run]\n\
+         file-level code of 1 file uses it:\n\
+         bin/run.sh\n\
+         \x20 4: shared  [use in file-level code] ~\n\
+         -- 2 calls away: 0 callers in 0 files\n\
+         file-level code of 1 file calls one of them:\n\
+         bin/tool.sh\n\
+         \x20 2: run  [use in file-level code] ~\n\
+         ~ bound through the module layout, ? bound by name alone",
+        "run.sh's first line that names shared, though it calls run too, and tool.sh's call of run"
+    );
+}
+
+#[test]
+fn file_level_users_past_the_budget_are_cut_at_a_file_and_named() {
+    let scripts: Vec<(String, String)> = (0..300)
+        .map(|at| {
+            (
+                format!("bin/s{at:03}.sh"),
+                format!(". lib/common.sh\nshared {}\n", "x".repeat(90)),
+            )
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = scripts
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    files.push(("lib/common.sh", "shared() {\n\techo shared\n}\n"));
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "shared"}));
+    let listed = answer
+        .lines()
+        .filter(|line| line.starts_with("bin/s"))
+        .count();
+    let cut = (answer.lines())
+        .find(|line| line.starts_with("also in "))
+        .expect("a cut line");
+
+    assert!(answer.len() <= 20_000, "{} bytes", answer.len());
+    assert!(listed > 50 && listed < 300, "{listed} files listed");
+    assert!(
+        cut.starts_with(&format!(
+            "also in {} files: bin/s{listed:03}.sh ~, ",
+            300 - listed
+        )),
+        "{cut}"
+    );
+}
+
+#[test]
 fn a_function_that_calls_itself_lists_that_call() {
     let tree = tree(&[
         ("go.mod", "module example.com/r\n\ngo 1.22\n"),
