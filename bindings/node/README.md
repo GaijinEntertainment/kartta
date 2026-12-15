@@ -24,8 +24,9 @@ try {
 - A failure rejects with a `KarttaError`. Its `code` is the engine's (`not_built`, `building`, `invalid_glob` and the
   rest that `src/wire.ts` lists), `closed` for a call on a closed handle, or `internal` for a failure of the addon, such
   as a thread that cannot start, with the original error as its `cause`.
-- Each method of the wire has a typed call, its params and answer spelled as the wire spells them; `call(method,
-  params)` reaches the wire untyped.
+- Each method of the wire has a typed call, its params and answer spelled as the wire spells them;
+  `call(method, params)` reaches the wire untyped. [`WIRE.md`](../../crates/kartta-ffi/WIRE.md) lists every method,
+  field, default, error code and enumerated value of the wire.
 
 The addon is a native library per platform: macOS on arm64, Linux on x64 and arm64 each with glibc and with musl, and
 Windows on x64. Each ships in a package of its own, `@gaijin/kartta-<target>`, an optional dependency of this package,
