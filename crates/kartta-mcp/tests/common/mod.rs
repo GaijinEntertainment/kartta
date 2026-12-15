@@ -106,13 +106,13 @@ impl Client {
     }
 
     /// The command that starts the server with `arguments` and `KARTTA_WATCH` set to `watch`, in the environment every
-    /// test sets.
+    /// test sets, which serves the explicit set.
     pub(crate) fn command(arguments: &[&Path], watch: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kartta-mcp"));
         command
             .args(arguments)
             .env_remove("KARTTA_ROOT")
-            .env_remove("KARTTA_TOOLS")
+            .env("KARTTA_TOOLS", "explicit")
             .env("KARTTA_GREP_INDEX", "")
             .env("KARTTA_CACHE_DIR", "")
             .env("KARTTA_WATCH", watch)
