@@ -1,0 +1,68 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "band": "low",
+          "below_confidence": 0,
+          "graph": "go",
+          "passed_over": 0,
+          "reached": [
+            {
+              "confidence": 80,
+              "depth": 1,
+              "line": 16,
+              "symbol": {
+                "end_line": 16,
+                "exported": false,
+                "file": "go/reach.go",
+                "kind": "func",
+                "line": 16,
+                "name": "caller01",
+                "qualified_name": "main.caller01",
+                "signature": "func caller01()"
+              }
+            },
+            {
+              "confidence": 80,
+              "depth": 1,
+              "line": 17,
+              "symbol": {
+                "end_line": 17,
+                "exported": false,
+                "file": "go/reach.go",
+                "kind": "func",
+                "line": 17,
+                "name": "caller02",
+                "qualified_name": "main.caller02",
+                "signature": "func caller02()"
+              }
+            }
+          ],
+          "root": {
+            "end_line": 14,
+            "exported": false,
+            "file": "go/reach.go",
+            "kind": "func",
+            "line": 14,
+            "name": "shared",
+            "qualified_name": "main.shared",
+            "signature": "func shared()"
+          },
+          "truncated": true,
+          "turned_away": 29,
+          "unexpanded": 2,
+          "unresolved": 0,
+          "whole_depth": 0
+        }
+      ]
+    }
+  },
+  "method": "callers",
+  "params": {
+    "depth": 3,
+    "lang": "go",
+    "max_symbols": 3,
+    "name": "shared"
+  }
+}

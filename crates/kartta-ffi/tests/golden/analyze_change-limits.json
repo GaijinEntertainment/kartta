@@ -5,8 +5,8 @@
       "changed_symbols": 2,
       "declined": [],
       "directory_regions": 0,
-      "footprint": 2,
-      "footprint_files": 2,
+      "footprint": 3,
+      "footprint_files": 3,
       "hotspots": [],
       "missing_regions": 0,
       "regions_outside_symbols": 0,
@@ -14,15 +14,15 @@
         {
           "band": "low",
           "below_confidence": 0,
-          "caller_count": 1,
+          "caller_count": 2,
           "consumer_dirs": [
             {
-              "count": 1,
+              "count": 2,
               "dir": "go"
             }
           ],
           "consumers": [],
-          "reach": 2,
+          "reach": 3,
           "symbol": {
             "end_line": 8,
             "exported": false,
@@ -41,7 +41,7 @@
       "special_regions": 0,
       "symlink_regions": 0,
       "total_hotspots": 1,
-      "transitive_sum": 3,
+      "transitive_sum": 4,
       "truncated_seeds": 0,
       "unclaimed_regions": 0,
       "unheld_regions": 0

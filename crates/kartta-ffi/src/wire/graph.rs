@@ -196,6 +196,8 @@ struct ReachedDef<'g> {
     line: u32,
     #[serde(serialize_with = "present", skip_serializing_if = "Option::is_none")]
     through: Option<Definition<'g>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    in_closure: bool,
 }
 
 #[derive(Serialize)]
@@ -210,6 +212,7 @@ struct WalkDef<'g> {
     reached: Vec<Reached<'g>>,
     truncated: bool,
     turned_away: usize,
+    whole_depth: u32,
     unexpanded: usize,
     below_confidence: usize,
     unresolved: usize,
@@ -259,6 +262,7 @@ struct FileScopeDef<'g> {
     file: &'g str,
     confidence: u8,
     depth: u32,
+    line: u32,
 }
 
 #[derive(Serialize)]
@@ -367,6 +371,8 @@ struct ReferenceDef<'g> {
     line: u32,
     confidence: u8,
     call: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    in_closure: bool,
     #[serde(serialize_with = "label::access")]
     access: Access,
 }
@@ -667,6 +673,8 @@ struct SegmentSymbolDef<'g> {
     unresolved: usize,
     #[serde(with = "BlastDef")]
     blast: Blast,
+    #[serde(skip_serializing_if = "is_zero")]
+    value_reads: usize,
 }
 
 #[derive(Serialize)]

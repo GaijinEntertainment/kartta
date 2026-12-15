@@ -9,7 +9,8 @@
             {
               "confidence": 80,
               "depth": 1,
-              "file": "cpp/start.cpp"
+              "file": "cpp/start.cpp",
+              "line": 3
             }
           ],
           "graph": "cpp",
@@ -28,7 +29,8 @@
           "truncated": false,
           "turned_away": 0,
           "unexpanded": 0,
-          "unresolved": 0
+          "unresolved": 0,
+          "whole_depth": 3
         }
       ]
     }

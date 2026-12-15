@@ -3,10 +3,40 @@
     "ok": {
       "binary": 0,
       "cancelled": false,
-      "candidates": 14,
+      "candidates": 15,
       "excluded": 0,
       "failures": [],
       "files": [
+        {
+          "lines": [
+            {
+              "kind": "context",
+              "number": 4,
+              "text": "\tdefer func() {"
+            },
+            {
+              "kind": "match",
+              "number": 5,
+              "text": "\t\thelper()"
+            },
+            {
+              "kind": "context",
+              "number": 6,
+              "text": "\t}()"
+            },
+            {
+              "kind": "context",
+              "number": 8,
+              "text": ""
+            },
+            {
+              "kind": "match",
+              "number": 9,
+              "text": "var hook = helper"
+            }
+          ],
+          "path": "go/later.go"
+        },
         {
           "lines": [
             {
@@ -58,14 +88,14 @@
           "path": "notes.txt"
         }
       ],
-      "lines": 3,
+      "lines": 5,
       "narrowing": "narrowed",
       "oversized": 0,
       "ruled_out": 12,
-      "searched": 2,
+      "searched": 3,
       "symlinks": 0,
-      "total_files": 2,
-      "total_lines": 3,
+      "total_files": 3,
+      "total_lines": 5,
       "truncated": false,
       "unsearched": 0
     }

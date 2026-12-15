@@ -545,6 +545,13 @@ export type Reached = {
 	 * itself.
 	 */
 	through?: Definition;
+	/**
+	 * Present, and true, when a closure in the caller's code holds every call between the caller and the symbol that the
+	 * walk took: a function literal, a lambda or a closure, which runs when it is called and not when the caller runs.
+	 * `line` is then a call inside the closure; where a call outside every closure binds them too, it is absent and
+	 * `line` is that call's.
+	 */
+	in_closure?: boolean;
 };
 
 /** A symbol a name also selects that the answer passed over, and the count the query ranked it by. */
@@ -592,6 +599,11 @@ export type Walk = {
 	truncated: boolean;
 	/** The symbols the cap kept out. */
 	turned_away: number;
+	/**
+	 * How many calls from the root the walk reached every symbol within its bounds: the params' `depth`, or where the
+	 * symbol cap stopped the walk, the depth of the symbol whose calls it was taking.
+	 */
+	whole_depth: number;
 	/**
 	 * The symbols reached whose own calls were not followed: those at the depth bound, the root at a depth of 0, and those
 	 * the symbol cap left.
@@ -642,8 +654,8 @@ export type SelfCall = {
 };
 
 /**
- * A file whose top level, outside every definition, calls or uses a name. The graph keeps only the names a top level
- * spells, so it has no line.
+ * A file whose top level, outside every definition, calls or uses a name. The graph keeps the names a top level spells,
+ * each with the first line that spells it, so it does not say whether a call or a use spelled it.
  */
 export type FileScope = {
 	file: string;
@@ -658,6 +670,8 @@ export type FileScope = {
 	 * whose top level names the root, one past the depth of the caller it names otherwise. 1 in `References`.
 	 */
 	depth: number;
+	/** The line, in `file`, of the first call or use of its top level that spells the name it is listed through. */
+	line: number;
 };
 
 /** The params of `call_path`. */
@@ -762,7 +776,7 @@ export type References = {
 	ambiguous: number;
 	/**
 	 * The files whose top level calls or uses the symbol's name and sees the symbol, in path order. They are no sites:
-	 * the graph keeps no line for them and not how they touch the symbol, so neither `limit` nor `access` bounds them.
+	 * the graph keeps one line for each and not how it touches the symbol, so neither `limit` nor `access` bounds them.
 	 * `below_confidence` also counts the files the floor left out.
 	 */
 	file_scope?: FileScope[];
@@ -798,6 +812,8 @@ export type Site = {
 	confidence: number;
 	/** A call rather than a use. */
 	call: boolean;
+	/** Present, and true, when the site is a call that a closure in `site_of`'s code holds, as {@link Reached} says. */
+	in_closure?: boolean;
 	/** How the site touches the symbol: an `Access`, as `kind` is a `Definition`'s label. */
 	access: string;
 };
@@ -1130,6 +1146,12 @@ export type SegmentSymbol = {
 	callees: DirectCalls;
 	unresolved: number;
 	blast: Blast;
+	/**
+	 * For a function or a method, the recorded uses that read it as a value outside a call, at the confidence floor or
+	 * above, once for each line and each way that line reads it: code may call it through any of them, and neither
+	 * `callers` nor `blast` follows them; absent when none.
+	 */
+	value_reads?: number;
 };
 
 /**

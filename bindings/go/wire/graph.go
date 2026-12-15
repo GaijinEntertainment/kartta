@@ -87,6 +87,9 @@ type Walk struct {
 	Truncated bool `json:"truncated"`
 	// TurnedAway counts the symbols the cap kept out.
 	TurnedAway int `json:"turned_away"`
+	// WholeDepth is how many calls from the root the walk reached every symbol within its bounds: the params' Depth,
+	// or where the symbol cap stopped the walk, the depth of the symbol whose calls it was taking.
+	WholeDepth int `json:"whole_depth"`
 	// Unexpanded counts the symbols reached whose own calls were not followed: those at the depth bound, the root at a
 	// depth of 0, and those the symbol cap left.
 	Unexpanded int `json:"unexpanded"`
@@ -123,8 +126,8 @@ type SelfCall struct {
 	Line int `json:"line"`
 }
 
-// FileScope is a file whose top level, outside every definition, calls or uses a name. The graph keeps only the names a
-// top level spells, so it has no line.
+// FileScope is a file whose top level, outside every definition, calls or uses a name. The graph keeps the names a top
+// level spells, each with the first line that spells it, so it does not say whether a call or a use spelled it.
 type FileScope struct {
 	File string `json:"file"`
 	// Confidence is how the file sees the symbol: 80 in the same file, 75 in its package, 70 through an include; 85
@@ -134,6 +137,8 @@ type FileScope struct {
 	// Depth is how many calls away from the root of a walk over callers the file is, as Reached counts them: 1 for a
 	// file whose top level names the root, one past the depth of the caller it names otherwise. 1 in References.
 	Depth int `json:"depth"`
+	// Line is the line, in File, of the first call or use of its top level that spells the name it is listed through.
+	Line int `json:"line"`
 }
 
 // Candidate is a symbol a name also selects that the answer passed over, and the count the query ranked it by.
@@ -156,6 +161,11 @@ type Reached struct {
 	// that field, so the call runs whichever function the field holds. Nil for a call that binds the reached symbol
 	// itself.
 	Through *Definition `json:"through,omitempty"`
+	// InClosure is set when a closure in the caller's code holds every call between the caller and the symbol that the
+	// walk took: a function literal, a lambda or a closure, which runs when it is called and not when the caller runs.
+	// Line is then a call inside the closure; where a call outside every closure binds them too, it is unset and Line
+	// is that call's.
+	InClosure bool `json:"in_closure,omitempty"`
 }
 
 // Definition is a symbol a graph holds, where it is defined.
@@ -274,7 +284,7 @@ type References struct {
 	// definition: any of them may take this one.
 	Ambiguous int `json:"ambiguous"`
 	// FileScope lists the files whose top level calls or uses the symbol's name and sees the symbol, in path order. They
-	// are no sites: the graph keeps no line for them and not how they touch the symbol, so neither Limit nor Access
+	// are no sites: the graph keeps one line for each and not how it touches the symbol, so neither Limit nor Access
 	// bounds them. BelowConfidence also counts the files the floor left out.
 	FileScope []FileScope `json:"file_scope,omitempty"`
 	// TypeUsesUnrecorded is set when Symbol is a type and its graph records no use of a type where code names it as
@@ -305,6 +315,8 @@ type Site struct {
 	Confidence int        `json:"confidence"`
 	// Call reports a call rather than a use.
 	Call bool `json:"call"`
+	// InClosure is set when the site is a call that a closure in SiteOf's code holds, as Reached's InClosure says.
+	InClosure bool `json:"in_closure,omitempty"`
 	// Access is how the site touches the symbol: "read", "write", "update" or "type"; a call reads it.
 	Access string `json:"access"`
 }
@@ -737,6 +749,10 @@ type SegmentSymbol struct {
 	Callees    DirectCalls `json:"callees"`
 	Unresolved int         `json:"unresolved"`
 	Blast      Blast       `json:"blast"`
+	// ValueReads counts, for a function or a method, the recorded uses that read it as a value outside a call, at the
+	// confidence floor or above, once for each line and each way that line reads it: code may call it through any of
+	// them, and neither Callers nor Blast follows them. Absent when 0.
+	ValueReads int `json:"value_reads,omitempty"`
 }
 
 // DirectCalls are a symbol's direct callers or callees: at most the params' CallLimit listed, and Total of them that
