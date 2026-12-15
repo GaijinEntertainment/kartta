@@ -3210,3 +3210,59 @@ fn a_build_that_does_not_watch_follows_nothing_and_gives_no_reason() {
     );
     assert_eq!(refreshed["watch"], json!({ "following": false }));
 }
+
+#[test]
+fn a_references_part_lists_its_unbound_calls_nearest_the_symbol_first_up_to_its_limit() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::create_dir_all(tree.path().join("a")).expect("a/");
+    fs::write(
+        tree.path().join("a/zeta.go"),
+        "package a\n\ntype file struct{}\n\nfunc (file) close() {}\n\ntype conn struct{}\n\nfunc (conn) close() {}\n\n\
+         func own(open func() conn) {\n\topen().close()\n}\n",
+    )
+    .expect("a/zeta.go");
+    fs::write(
+        tree.path().join("a/alpha.go"),
+        "package a\n\nfunc other(open func() conn) {\n\topen().close()\n}\n",
+    )
+    .expect("a/alpha.go");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+    let asked = |limit: usize| {
+        let answer = ok(
+            &kartta,
+            "references",
+            &json!({ "name": "close", "path_prefix": "a/zeta.go", "line": 5, "limit": limit }),
+        );
+        part(&answer, "go").clone()
+    };
+
+    let every = asked(500);
+    let first = asked(1);
+
+    let places = |part: &Value| -> Vec<(String, u64)> {
+        part["ambiguous_sites"]
+            .as_array()
+            .map(|sites| {
+                sites
+                    .iter()
+                    .map(|site| {
+                        let file = site["site_of"]["file"].as_str().unwrap_or_default();
+                        (file.to_owned(), site["line"].as_u64().unwrap_or_default())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(every["ambiguous"], 2, "{every}");
+    assert_eq!(
+        places(&every),
+        [("a/zeta.go".to_owned(), 12), ("a/alpha.go".to_owned(), 4)],
+        "the symbol's own file before its package, whatever the path order: {every}"
+    );
+    assert_eq!(
+        first["ambiguous"], 2,
+        "the limit cuts the list, not the count: {first}"
+    );
+    assert_eq!(places(&first), [("a/zeta.go".to_owned(), 12)], "{first}");
+}

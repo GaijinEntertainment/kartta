@@ -3,7 +3,7 @@
     "ok": {
       "binary": 0,
       "cancelled": false,
-      "candidates": 15,
+      "candidates": 16,
       "excluded": 0,
       "failures": [],
       "files": [
@@ -91,7 +91,7 @@
       "lines": 5,
       "narrowing": "narrowed",
       "oversized": 0,
-      "ruled_out": 12,
+      "ruled_out": 13,
       "searched": 3,
       "symlinks": 0,
       "total_files": 3,

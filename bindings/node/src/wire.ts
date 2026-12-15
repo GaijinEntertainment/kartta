@@ -338,6 +338,15 @@ export type GraphStats = {
 	updates: number;
 	types: number;
 	includes: number;
+	/** What the graph records as including a file, as {@link Dependents}' `includers` states it; absent where none. */
+	includers?: string;
+	/** Present, and true, when the graph records no use of a type where code names it as one. */
+	type_uses_unrecorded?: boolean;
+	/**
+	 * The kinds among field, variable and constant whose reads and writes the graph records nowhere, by their labels;
+	 * absent when it records such uses of every kind it holds.
+	 */
+	unrecorded_data?: string[];
 };
 
 /**
@@ -794,6 +803,27 @@ export type References = {
 	 * an empty `sites` does not show that nothing uses the symbol.
 	 */
 	data_uses_unrecorded?: boolean;
+	/**
+	 * The first of the calls and uses `ambiguous` counts that `access` keeps, at most `limit`, those in the files that
+	 * see `symbol` first: its own file, then its package where a package is a directory, then the files that include or
+	 * import its file, then the rest, each part by file and line. The order ranks and rules none out.
+	 */
+	ambiguous_sites?: AmbiguousSite[];
+	/**
+	 * Present, and true, when `symbol` is a variable, a constant, a function or a type local to the body that declares
+	 * it: no use binds such a value, so `sites` hold only the calls of it from inside that body.
+	 */
+	local_value?: boolean;
+};
+
+/** A call or a use of a symbol's name that bound no definition, since several may be meant. */
+export type AmbiguousSite = {
+	site_of: Definition;
+	line: number;
+	/** A call rather than a use; a use takes a member of the name on a value. */
+	call: boolean;
+	/** How it touches the name: an `Access`; a call reads it. */
+	access: string;
 };
 
 /** A symbol's sites, counted by kind. */
@@ -944,6 +974,11 @@ export type Implementations = {
 	/** The implementors within the depth bound, before the limit. */
 	total: number;
 	unexpanded: number;
+	/**
+	 * The impls that give `root` to every type their bounds admit, as Rust's `impl<T: Display> Tr for T` does, in path
+	 * order: the types they give it are none of `found`.
+	 */
+	blanket_impls?: Array<{file: string; line: number}>;
 };
 
 /** The params of `dead_code`. */

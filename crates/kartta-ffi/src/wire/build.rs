@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use kartta::{
     BinaryExtensions, BuildError, BuildOptions, ContentIndexStorage, Engine, EngineMemory,
-    IgnoreSources, Index, IndexMemory, Language, LanguageFiles, PrunedNames, Stats, Watch,
+    IgnoreSources, Index, IndexMemory, Language, LanguageFiles, PrunedNames, Stats, SymbolKind,
+    TypeUses, Watch,
 };
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -297,6 +298,37 @@ struct GraphStats<'e> {
     name: &'e str,
     #[serde(flatten)]
     stats: Wired<Stats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    includers: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    type_uses_unrecorded: bool,
+    #[serde(
+        serialize_with = "kind_labels",
+        skip_serializing_if = "<[_]>::is_empty"
+    )]
+    unrecorded_data: &'static [SymbolKind],
+}
+
+impl<'e> GraphStats<'e> {
+    /// What the graph of the family `name` holds, `stats`, and what its language records nowhere.
+    fn new(engine: &Engine, name: &'e str, stats: Stats) -> Self {
+        let conventions = engine
+            .graphs()
+            .find(|(family, _)| *family == name)
+            .map(|(_, graph)| graph.conventions());
+        Self {
+            name,
+            stats: Wired(stats),
+            includers: conventions.and_then(|conventions| conventions.includers),
+            type_uses_unrecorded: conventions
+                .is_some_and(|conventions| conventions.type_uses == TypeUses::Nowhere),
+            unrecorded_data: conventions.map_or(&[], |conventions| conventions.unrecorded_data),
+        }
+    }
+}
+
+fn kind_labels<S: Serializer>(kinds: &&[SymbolKind], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(kinds.iter().map(|kind| kind.label()))
 }
 
 #[derive(Debug, Serialize)]
@@ -323,10 +355,7 @@ impl<'e> StatsAnswer<'e> {
             graphs: stats
                 .families
                 .into_iter()
-                .map(|(name, stats)| GraphStats {
-                    name,
-                    stats: Wired(stats),
-                })
+                .map(|(name, stats)| GraphStats::new(engine, name, stats))
                 .collect(),
             content_index: ContentIndexView::of(engine.index()),
             content_index_failure: engine.index().content_index_failure(),

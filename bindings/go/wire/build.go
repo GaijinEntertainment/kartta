@@ -224,6 +224,14 @@ type GraphStats struct {
 	Updates             int            `json:"updates"`
 	Types               int            `json:"types"`
 	Includes            int            `json:"includes"`
+	// Includers is what the graph records as including a file, as Dependents' Includers states it; empty where its
+	// language states none.
+	Includers string `json:"includers,omitempty"`
+	// TypeUsesUnrecorded is set when the graph records no use of a type where code names it as one.
+	TypeUsesUnrecorded bool `json:"type_uses_unrecorded,omitempty"`
+	// UnrecordedData lists the kinds among field, variable and constant whose reads and writes the graph records
+	// nowhere, as Definition's Kind spells them; nil when it records such uses of every kind it holds.
+	UnrecordedData []string `json:"unrecorded_data,omitempty"`
 }
 
 // ContentIndexStats counts what a content index holds.

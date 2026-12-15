@@ -544,6 +544,13 @@ since the counts follow the sizes the platform gives the engine's types and the 
 The fields of [`Stats`](#stats), and:
 
 - `name` (string, always): The family.
+- `includers` (string, optional): What the family's graph records as including a file, as `includers` of
+  [`DependentsView`](#dependentsview) states it. Absent where its language states none.
+- `type_uses_unrecorded` (boolean, optional): Present, and true, when the graph records no use of a type where code
+  names it as one, as `type_uses_unrecorded` of [`ReferencesView`](#referencesview) says of one type.
+- `unrecorded_data` (array of [`SymbolKind`](#symbolkind), optional): The kinds among field, variable and constant
+  whose reads and writes the graph records nowhere, so no site of a definition of such a kind shows that nothing reads
+  it. Absent when the graph records such uses of every kind it holds.
 
 ### Stats
 
@@ -878,6 +885,22 @@ The fields of [`References`](#references), and:
 - `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses the symbol's name
   and sees the symbol, in path order. They are no sites: the graph keeps one line for each and no record of how it
   touches the symbol, so neither `limit` nor `access` bounds them. Absent when none.
+- `ambiguous_sites` (array of [`Ambiguous`](#ambiguous), optional): The first of the calls and uses `ambiguous` counts
+  that `access` keeps, at most `limit`, those in the files that see the symbol first: its own file, then its package
+  where a package is a directory, then the files that include or import its file, then the rest, each part by file and
+  line. The order ranks and rules none out. `min_confidence` bounds none, since none binds. Absent when none.
+- `local_value` (boolean, optional): Present, and true, when `symbol` is a variable, a constant, a function or a type
+  local to the body that declares it: no use binds such a value, so `sites` hold only the calls of it from inside that
+  body. `data_uses_unrecorded` of [`ReferencesView`](#referencesview) is then true too.
+
+### Ambiguous
+
+A call or a use of the symbol's name that bound no definition, since several may be meant.
+
+- `site_of` ([`Definition`](#definition), always): The definition whose body holds the call or the use.
+- `line` (integer, always): The line of the call or the use.
+- `call` (boolean, always): A call rather than a use; a use takes a member of the name on a value.
+- `access` ([`AccessParam`](#accessparam), always): How the call or the use touches the name; a call reads it.
 
 ### Reference
 
@@ -950,6 +973,14 @@ The fields of [`References`](#references), and:
 - `total` (integer, always): The implementors within the depth bound, before the limit.
 - `unexpanded` (integer, always): The implementors at the depth bound whose own implementors were not followed, and the
   type asked about at a depth of 0.
+- `blanket_impls` (array of [`BlanketImpl`](#blanketimpl), optional): The impls that give the type asked about to every
+  type their bounds admit, as Rust's `impl<T: Display> Tr for T` does, in path order: the types they give it are none of
+  `found`. Absent when none.
+
+### BlanketImpl
+
+- `file` (string, always): The root-relative path of the file that holds the impl.
+- `line` (integer, always): The line it starts on.
 
 ### Implementor
 

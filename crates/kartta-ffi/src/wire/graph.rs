@@ -2,12 +2,12 @@ use std::io;
 use std::ops::RangeInclusive;
 
 use kartta::{
-    Access, Blast, CallPath, Candidate, Change, Conventions, CutLine, Dead, DeadCode, Definition,
-    Definitions, Dependent, Dependents, DirCount, DirectCalls, Engine, EngineChange, EntryKind,
-    Excluded, FileScope, Graph, Hit, Hotspot, Implementations, Implementor, LanguageFiles, Miss,
-    Misses, Nearness, ReachBand, Reached, Reference, References, Resolution, Search, Seed, Segment,
-    SegmentSymbol, SelfCall, SiteCounts, Source, Stats, SymbolFlags, SymbolKind, Symlink, TypeUses,
-    Unbound, Unmatched, UnmatchedKind, Walk,
+    Access, Ambiguous, BlanketImpl, Blast, CallPath, Candidate, Change, Conventions, CutLine, Dead,
+    DeadCode, Definition, Definitions, Dependent, Dependents, DirCount, DirectCalls, Engine,
+    EngineChange, EntryKind, Excluded, FileScope, Graph, Hit, Hotspot, Implementations,
+    Implementor, LanguageFiles, Miss, Misses, Nearness, ReachBand, Reached, Reference, References,
+    Resolution, Search, Seed, Segment, SegmentSymbol, SelfCall, SiteCounts, Source, Stats,
+    SymbolFlags, SymbolKind, Symlink, TypeUses, Unbound, Unmatched, UnmatchedKind, Walk,
 };
 
 use serde::{Serialize, Serializer};
@@ -51,6 +51,8 @@ wire!(
     CallPath<'_> => CallPathDef,
     Reference<'_> => ReferenceDef,
     References<'_> => ReferencesDef,
+    Ambiguous<'_> => AmbiguousDef,
+    BlanketImpl<'_> => BlanketImplDef,
     Source => SourceDef,
     CutLine => CutLineDef,
     Hit<'_> => HitDef,
@@ -339,6 +341,21 @@ struct ReferencesDef<'g> {
     ambiguous: usize,
     #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
     file_scope: Vec<FileScope<'g>>,
+    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    ambiguous_sites: Vec<Ambiguous<'g>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    local_value: bool,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "Ambiguous")]
+struct AmbiguousDef<'g> {
+    #[serde(with = "DefinitionDef")]
+    site_of: Definition<'g>,
+    line: u32,
+    call: bool,
+    #[serde(serialize_with = "label::access")]
+    access: Access,
 }
 
 #[derive(Serialize)]
@@ -485,6 +502,15 @@ struct ImplementationsDef<'g> {
     found: Vec<Implementor<'g>>,
     total: usize,
     unexpanded: usize,
+    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    blanket_impls: Vec<BlanketImpl<'g>>,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "BlanketImpl")]
+struct BlanketImplDef<'g> {
+    file: &'g str,
+    line: u32,
 }
 
 #[derive(Serialize)]

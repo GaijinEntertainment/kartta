@@ -4,6 +4,23 @@
       "matches": [
         {
           "ambiguous": 1,
+          "ambiguous_sites": [
+            {
+              "access": "read",
+              "call": true,
+              "line": 13,
+              "site_of": {
+                "end_line": 14,
+                "exported": false,
+                "file": "go/close.go",
+                "kind": "func",
+                "line": 11,
+                "name": "shut",
+                "qualified_name": "main.shut",
+                "signature": "func shut(f file, open func() conn)"
+              }
+            }
+          ],
           "below_confidence": 0,
           "candidates": [
             {

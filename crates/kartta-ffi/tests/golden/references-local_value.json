@@ -1,0 +1,58 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "ambiguous": 0,
+          "below_confidence": 0,
+          "counts": {
+            "calls": 1,
+            "reads": 0,
+            "types": 0,
+            "updates": 0,
+            "writes": 0
+          },
+          "data_uses_unrecorded": true,
+          "graph": "rust",
+          "local_value": true,
+          "passed_over": 0,
+          "sites": [
+            {
+              "access": "read",
+              "call": true,
+              "confidence": 80,
+              "line": 15,
+              "site_of": {
+                "end_line": 16,
+                "exported": true,
+                "file": "rust/shown.rs",
+                "kind": "func",
+                "line": 11,
+                "name": "twice",
+                "qualified_name": "twice",
+                "signature": "pub fn twice(value: u32) -> u32"
+              }
+            }
+          ],
+          "symbol": {
+            "end_line": 14,
+            "exported": false,
+            "file": "rust/shown.rs",
+            "kind": "func",
+            "line": 12,
+            "name": "double",
+            "qualified_name": "double",
+            "signature": "fn double(x: u32) -> u32"
+          },
+          "total": 1
+        }
+      ]
+    }
+  },
+  "method": "references",
+  "params": {
+    "lang": "rust",
+    "limit": 500,
+    "name": "double"
+  }
+}

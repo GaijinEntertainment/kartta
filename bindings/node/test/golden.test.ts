@@ -60,6 +60,7 @@ import grepCut from '../../../crates/kartta-ffi/tests/golden/grep-cut.json' with
 import grepNoTrigram from '../../../crates/kartta-ffi/tests/golden/grep-no_trigram.json' with {type: 'json'};
 import grepInvalidPattern from '../../../crates/kartta-ffi/tests/golden/grep-invalid_pattern.json' with {type: 'json'};
 import grep from '../../../crates/kartta-ffi/tests/golden/grep.json' with {type: 'json'};
+import implementationsBlanketImpls from '../../../crates/kartta-ffi/tests/golden/implementations-blanket_impls.json' with {type: 'json'};
 import implementationsCandidateLimit from '../../../crates/kartta-ffi/tests/golden/implementations-candidate_limit.json' with {type: 'json'};
 import implementationsCandidates from '../../../crates/kartta-ffi/tests/golden/implementations-candidates.json' with {type: 'json'};
 import implementationsMethodSet from '../../../crates/kartta-ffi/tests/golden/implementations-method_set.json' with {type: 'json'};
@@ -78,6 +79,7 @@ import referencesAccess from '../../../crates/kartta-ffi/tests/golden/references
 import referencesCandidateLimit from '../../../crates/kartta-ffi/tests/golden/references-candidate_limit.json' with {type: 'json'};
 import referencesFileScope from '../../../crates/kartta-ffi/tests/golden/references-file_scope.json' with {type: 'json'};
 import referencesInClosure from '../../../crates/kartta-ffi/tests/golden/references-in_closure.json' with {type: 'json'};
+import referencesLocalValue from '../../../crates/kartta-ffi/tests/golden/references-local_value.json' with {type: 'json'};
 import referencesType from '../../../crates/kartta-ffi/tests/golden/references-type.json' with {type: 'json'};
 import referencesUnmatched from '../../../crates/kartta-ffi/tests/golden/references-unmatched.json' with {type: 'json'};
 import referencesUnrecordedData from '../../../crates/kartta-ffi/tests/golden/references-unrecorded_data.json' with {type: 'json'};
@@ -163,6 +165,7 @@ const laterGoldens = {
 	'fuzzy-globs': fuzzyGlobs,
 	'grep-cut': grepCut,
 	'grep-no_trigram': grepNoTrigram,
+	'implementations-blanket_impls': implementationsBlanketImpls,
 	'implementations-candidate_limit': implementationsCandidateLimit,
 	'implementations-candidates': implementationsCandidates,
 	'implementations-method_set': implementationsMethodSet,
@@ -175,6 +178,7 @@ const laterGoldens = {
 	'references-candidate_limit': referencesCandidateLimit,
 	'references-file_scope': referencesFileScope,
 	'references-in_closure': referencesInClosure,
+	'references-local_value': referencesLocalValue,
 	'references-type': referencesType,
 	'references-unmatched': referencesUnmatched,
 	'references-unrecorded_data': referencesUnrecordedData,
