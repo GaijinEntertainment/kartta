@@ -14,6 +14,7 @@
 		"erasableSyntaxOnly": true,
 		"rewriteRelativeImportExtensions": true,
 		"resolveJsonModule": true,
+		"paths": {"#golden/*": ["../../crates/kartta-ffi/tests/golden/*"]},
 		"skipLibCheck": true,
 		"noEmit": true
 	},
