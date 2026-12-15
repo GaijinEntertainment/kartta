@@ -146,7 +146,7 @@ def live_unit_commits():
     for branch in branches:
         tips = [branch, *git("log", "-g", "--format=%H", branch).split()]
         listed = git("rev-list", "--boundary", *tips, "--not", "origin/main").split()
-        commits.update(commit.lstrip("-")[:12] for commit in listed)
+        commits.update(commit.lstrip("-")[:12] for commit in listed + git("rev-parse", *tips).split())
     return commits
 
 
