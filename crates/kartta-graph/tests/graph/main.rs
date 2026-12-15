@@ -10,6 +10,7 @@ mod analyze;
 mod arguments;
 mod assertions;
 mod calls;
+mod certainty;
 mod contract;
 mod dead_code;
 mod dependents;

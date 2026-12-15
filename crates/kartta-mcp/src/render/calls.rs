@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::iter;
 use std::ops::Range;
 
+use kartta::confidence::Certainty;
 use kartta::{
     Ambiguous, CallPath, Candidate, Conventions, Definition, DirectCalls, EngineChange, FileScope,
     Hotspot, Reach, Reached, Reference, References, Seed, Segment, SegmentSymbol, Selector,
@@ -10,9 +11,9 @@ use kartta::{
 };
 
 use super::{
-    Asked, Graphless, LIMIT_CUT, Unbuilt, Unmatched, candidate, candidates_cut, confidence,
-    edge_role, empty_languages_note, file_element, fixed_cut, flat, kind, lines, named, noted, qn,
-    role, span, unresolved,
+    Asked, Graphless, LIMIT_CUT, Unbuilt, Unmatched, candidate, candidates_cut, edge_role,
+    empty_languages_note, file_element, fixed_cut, flat, kind, lines, named, noted, qn, role, span,
+    unresolved,
 };
 use crate::llmxml::Element;
 
@@ -92,7 +93,7 @@ fn edge(tag: &'static str, reached: &Reached<'_>) -> Element {
     named(tag, symbol)
         .attr("loc", span(symbol))
         .attr("role", edge_role(symbol.flags))
-        .optional("confidence", confidence(reached.confidence))
+        .optional("confidence", Certainty::of(reached.confidence).mark())
         .optional(
             "through",
             reached.through.map(|parent| parent.qualified_name),
@@ -475,7 +476,7 @@ fn file_scope_records<'a>(
         .map(move |user| {
             Element::new("file_scope")
                 .attr("path", user.file)
-                .optional("confidence", confidence(user.confidence))
+                .optional("confidence", Certainty::of(user.confidence).mark())
                 .optional("hops", hops.then_some(user.depth))
                 .attr("at", user.line)
                 .close()
@@ -777,7 +778,7 @@ fn site_records<'g>(sites: &[Reference<'g>]) -> Vec<SiteRecord<'g>> {
         } else {
             site.access.label()
         };
-        let band = confidence(site.confidence);
+        let band = Certainty::of(site.confidence).mark();
         let key = (site.site_of, kind, band);
         if let Some(&at) = held.get(&key) {
             records[at].lines.push(site.line);
@@ -1710,7 +1711,7 @@ fn below_the_floor(empty: &str, dropped: usize, records: (&str, &str), retry: &s
 fn self_call(call: SelfCall) -> String {
     Element::new("self_call")
         .attr("at", call.line)
-        .optional("confidence", confidence(call.confidence))
+        .optional("confidence", Certainty::of(call.confidence).mark())
         .close()
 }
 

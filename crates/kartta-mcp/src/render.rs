@@ -8,6 +8,7 @@ mod unused;
 use std::fmt::{Display, Write};
 use std::path::Path;
 
+use kartta::confidence::Certainty;
 use kartta::{
     Definition, Engine, EngineChange, Entry, EntryKind, Hit, Region, Resolution, Selector,
     SymbolFlags, SymbolKind, Symlink, UnmatchedKind,
@@ -307,18 +308,6 @@ pub(crate) fn kind(kind: SymbolKind) -> &'static str {
         "variant" => "enum-variant",
         "type" => "defined-type",
         label => label,
-    }
-}
-
-/// The mark of a weakly resolved call: none at 80 or above, where a call binds by structure, `likely` from 50, where
-/// it binds by the module layout, to a definition a macro writes, to the first of the overloads its argument count
-/// leaves, or by its name alone to its one callable in the tree or in the caller's directory, and `guess` below, where
-/// it binds by its name alone otherwise.
-pub(crate) const fn confidence(confidence: u8) -> Option<&'static str> {
-    match confidence {
-        80.. => None,
-        50..=79 => Some("likely"),
-        _ => Some("guess"),
     }
 }
 
@@ -679,10 +668,10 @@ pub(crate) fn refresh(refreshed: &Refreshed) -> String {
 fn bound(family: &str, resolution: &Resolution<'_>) -> String {
     let mut bands = [0_usize; 3];
     for &(confidence, sites) in &resolution.bound {
-        let band = match self::confidence(confidence) {
-            None => 0,
-            Some("likely") => 1,
-            Some(_) => 2,
+        let band = match Certainty::of(confidence) {
+            Certainty::Certain => 0,
+            Certainty::Likely => 1,
+            Certainty::Guess => 2,
         };
         bands[band] += sites;
     }

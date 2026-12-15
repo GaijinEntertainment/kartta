@@ -144,3 +144,43 @@ pub const PARENT_DIR: u8 = 30;
 /// names the writer's file imports name: `self.readable()` in `a.Dispatcher.run` reaches `Chat.readable` as a guess
 /// under `from a import Dispatcher` and `class Chat(Dispatcher)`.
 pub const FIRST_PARTY: u8 = 15;
+
+/// How sure an answer reads a call or a use bound at a confidence.
+///
+/// It is certain from [`SAME_FILE`], where the call binds by structure; likely from [`SAME_DIR`], where it binds by
+/// the module layout, to a definition a macro writes, to the first of the overloads its argument count leaves, or by
+/// its name alone to its one callable in the tree or in the caller's directory; and a guess below, where it binds by
+/// its name alone otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Certainty {
+    /// Bound at [`SAME_FILE`] or above.
+    Certain,
+    /// Bound from [`SAME_DIR`] up to below [`SAME_FILE`].
+    Likely,
+    /// Bound below [`SAME_DIR`].
+    Guess,
+}
+
+impl Certainty {
+    /// How sure an answer reads a call or a use bound at `confidence`.
+    #[must_use]
+    pub const fn of(confidence: u8) -> Self {
+        if confidence >= SAME_FILE {
+            Self::Certain
+        } else if confidence >= SAME_DIR {
+            Self::Likely
+        } else {
+            Self::Guess
+        }
+    }
+
+    /// The mark an answer writes for it, `likely` or `guess`; none for a certain one, which answers leave unmarked.
+    #[must_use]
+    pub const fn mark(self) -> Option<&'static str> {
+        match self {
+            Self::Certain => None,
+            Self::Likely => Some("likely"),
+            Self::Guess => Some("guess"),
+        }
+    }
+}

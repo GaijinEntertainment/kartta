@@ -2,10 +2,11 @@
 
 use std::fmt::Write;
 
+use kartta::confidence::Certainty;
 use kartta::{CallPath, Candidate, Definition, Miss, Reach, Reached, Selector, UnmatchedKind};
 
 use super::{HOPS, PATH_MAX_SYMBOLS};
-use crate::render::{Unmatched, confidence, kind, span};
+use crate::render::{Unmatched, kind, span};
 use crate::server::compact::counted;
 
 /// How many of the calls a miss could not follow that name several definitions it lists.
@@ -118,8 +119,8 @@ fn marks(hop: &Reached<'_>, used: &mut [bool; MARKS.len()]) -> String {
         .through
         .map(|method| format!("through {}", method.qualified_name));
     let held = [
-        (confidence(hop.confidence) == Some("likely")).then(|| "likely".to_owned()),
-        (confidence(hop.confidence) == Some("guess")).then(|| "guess".to_owned()),
+        (Certainty::of(hop.confidence) == Certainty::Likely).then(|| "likely".to_owned()),
+        (Certainty::of(hop.confidence) == Certainty::Guess).then(|| "guess".to_owned()),
         through,
         hop.in_closure.then(|| "closure".to_owned()),
     ];

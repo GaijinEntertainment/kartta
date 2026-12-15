@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 
+use kartta::confidence::Certainty;
 use kartta::{
     Access, Ambiguous, Definition, Engine, FileScope, Graph, Selector, UnmatchedKind, is_referent,
 };
@@ -13,7 +14,7 @@ use kartta::{
 use super::{
     FileUsers, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject, Usages, Used, WALKED,
 };
-use crate::render::{Graphless, SUGGESTIONS, confidence, kind, span};
+use crate::render::{Graphless, SUGGESTIONS, kind, span};
 use crate::server::compact::{counted, left_out_line};
 use crate::server::suggestions;
 
@@ -203,11 +204,11 @@ fn named(names: impl ExactSizeIterator<Item = String>) -> String {
 
 /// The mark of a loosely bound site: `~` where the explicit set says `likely`, `?` where it says `guess`, none for
 /// one it leaves unmarked.
-fn mark(bound: u8) -> &'static str {
-    match confidence(bound) {
-        None => "",
-        Some("likely") => " ~",
-        Some(_) => " ?",
+const fn mark(bound: u8) -> &'static str {
+    match Certainty::of(bound) {
+        Certainty::Certain => "",
+        Certainty::Likely => " ~",
+        Certainty::Guess => " ?",
     }
 }
 
