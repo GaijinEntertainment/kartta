@@ -32,8 +32,8 @@ for a client that keeps one between runs. A run ends with its answer: the proces
 run writes <out-dir>/trees/<task>/<arm>/ (the checkouts), <out-dir>/runs/<task>.<arm>.<n>.jsonl (the transcripts),
 skips a run whose transcript already holds a result, and ends with score. score reads every transcript of the chosen
 tasks and arms, and prints one TSV row per run (task, arm, run, coverage, found/required, extra files, tokens, seconds,
-tool calls, calls of the arm's servers), one row per arm, and the environments the runs loaded, and writes
-<out-dir>/scores.json.
+tool calls, calls of the arm's servers), one row per arm, the tasks every run of every arm covers fully, and the
+environments the runs loaded, and writes <out-dir>/scores.json.
 """
 import argparse
 import fnmatch
@@ -254,25 +254,35 @@ def grade(task, arm, run, root, out_dir, ignore):
     }
 
 
-def report(rows, out_dir):
+def report(rows, out_dir, task_ids, arm_names, unfinished):
+    by_task = {}
+    for row in rows:
+        by_task.setdefault(row["task"], []).append(row)
+    saturated = [task for task in task_ids if task not in unfinished
+                 and {row["arm"] for row in by_task.get(task, [])} == set(arm_names)
+                 and all(row["found"] == row["required"] for row in by_task[task])]
     print("task\tarm\trun\tcoverage\tfound\textra\ttokens\tseconds\tcalls\town_calls")
     for row in rows:
         print("\t".join(str(value) for value in (
             row["task"], row["arm"], row["run"], f"{row['found'] / row['required']:.2f}",
             f"{row['found']}/{row['required']}", len(row["extra"]), row["tokens"],
             round(row["seconds"]), row["calls"], row["own_calls"])))
-    print("\narm\truns\tunanswered\tmean coverage\tfull coverage\truns that called the arm\t"
-          "median tokens\tmedian seconds\tmedian calls\tmean extra")
+    print("\narm\truns\tunanswered\tmean coverage\tmean coverage, unsaturated tasks\tfull coverage\t"
+          "runs that called the arm\tmedian tokens\tmedian seconds\tmedian calls\tmean extra")
     for arm in dict.fromkeys(row["arm"] for row in rows):
         of_arm = [row for row in rows if row["arm"] == arm]
+        unsaturated = [row["found"] / row["required"] for row in of_arm if row["task"] not in saturated]
         print("\t".join(str(value) for value in (
             arm, len(of_arm), sum(not row["answered"] for row in of_arm),
             f"{statistics.mean(row['found'] / row['required'] for row in of_arm):.2f}",
+            f"{statistics.mean(unsaturated):.2f}" if unsaturated else "-",
             sum(row["found"] == row["required"] for row in of_arm), sum(row["own_calls"] > 0 for row in of_arm),
             round(statistics.median(row["tokens"] for row in of_arm)),
             round(statistics.median(row["seconds"] for row in of_arm)),
             statistics.median(row["calls"] for row in of_arm),
             f"{statistics.mean(len(row['extra']) for row in of_arm):.1f}")))
+    print(f"\ntasks every run of every arm covers fully: {len(saturated)} of {len(task_ids)}"
+          + "".join(f"\n{task}" for task in saturated))
     print("\nenvironments the runs loaded beside each arm's own servers:")
     loaded = {}
     for row in rows:
@@ -307,11 +317,13 @@ def main():
         jobs = [(task, arm, run, root) for task, arm, root in cells for run in range(1, options.runs + 1)]
         with ThreadPoolExecutor(options.parallel) as pool:
             list(pool.map(lambda job: ask(*job, out_dir, options), jobs))
-    rows = [row for task, arm, root in cells for run in runs_made(out_dir, task, arm)
-            if (row := grade(task, arm, run, root, out_dir, suite.get("ignore", [])))]
+    graded = [(task["id"], grade(task, arm, run, root, out_dir, suite.get("ignore", [])))
+              for task, arm, root in cells for run in runs_made(out_dir, task, arm)]
+    rows = [row for _, row in graded if row]
     if not rows:
         sys.exit(f"harness eval: {out_dir} holds no finished run of these tasks and arms")
-    report(rows, out_dir)
+    report(rows, out_dir, [task["id"] for task in tasks], [arm["name"] for arm in chosen],
+           {task for task, row in graded if row is None})
     if options.action == "run":
         print("\nfiles written in a checkout since its setup:")
         for task, arm, root in cells:

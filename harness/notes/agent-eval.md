@@ -90,6 +90,10 @@ harness/harness eval score suite.json <out-dir>
 
 - `coverage` is the required files found over the required files. A required file exists in the checkout: where a new
   file goes is the implementer's choice, so the files an answer would create are not scored.
+- A task that every run of every arm covers fully separates no arm, and it pulls every arm's mean coverage towards 1.00.
+  The report counts such tasks and names them after the arm rows, and each arm row gives its mean coverage over the
+  other tasks beside the mean over all; it reads `-` when every task is such a task. A task some arm has no finished
+  run of, or a run without a result, is not such a task.
 - `own_calls` counts calls of the arm's servers, and the arm row counts the runs that made any: in a run that made
   none, the arm gave the agent only what it added to the prompt, its tool descriptions and its instruction text. Many
   such runs are a finding about the tool's description and not about its answers.
