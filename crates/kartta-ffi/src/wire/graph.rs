@@ -5,9 +5,10 @@ use kartta::{
     Access, Ambiguous, BlanketImpl, Blast, CallPath, Candidate, Change, Conventions, CutLine, Dead,
     DeadCode, Definition, Definitions, Dependent, Dependents, DirCount, DirectCalls, Engine,
     EngineChange, EntryKind, Excluded, FileScope, Graph, Hit, Hotspot, Implementations,
-    Implementor, LanguageFiles, Miss, Misses, Nearness, ReachBand, Reached, Reference, References,
-    Resolution, Search, Seed, Segment, SegmentSymbol, SelfCall, SiteCounts, Source, Stats,
-    SymbolFlags, SymbolKind, Symlink, TypeUses, Unbound, Unmatched, UnmatchedKind, Walk,
+    Implementor, LanguageFiles, Miss, Misses, Nearness, Reach, ReachBand, Reached, Reference,
+    References, Resolution, Search, Seed, Segment, SegmentSymbol, SelfCall, SiteCounts, Source,
+    Stats, SymbolFlags, SymbolKind, Symlink, TypeUses, Unbound, Undispatched, Unmatched,
+    UnmatchedKind, Walk,
 };
 
 use serde::{Serialize, Serializer};
@@ -49,6 +50,8 @@ wire!(
     FileScope<'_> => FileScopeDef,
     SelfCall => SelfCallDef,
     CallPath<'_> => CallPathDef,
+    Reach<'_> => ReachDef,
+    Undispatched<'_> => UndispatchedDef,
     Reference<'_> => ReferenceDef,
     References<'_> => ReferencesDef,
     Ambiguous<'_> => AmbiguousDef,
@@ -218,6 +221,8 @@ struct WalkDef<'g> {
     unexpanded: usize,
     below_confidence: usize,
     unresolved: usize,
+    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    unbound: Vec<Unbound<'g>>,
     #[serde(skip_serializing_if = "is_zero")]
     ambiguous: usize,
     #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
@@ -288,6 +293,30 @@ struct CallPathDef<'g> {
         skip_serializing_if = "no_path_candidates"
     )]
     candidates: PathCandidates<'g>,
+    #[serde(serialize_with = "present", skip_serializing_if = "Option::is_none")]
+    reach: Option<Reach<'g>>,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "Reach")]
+struct ReachDef<'g> {
+    symbols: usize,
+    truncated: bool,
+    unresolved: usize,
+    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    unbound: Vec<Unbound<'g>>,
+    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    undispatched: Vec<Undispatched<'g>>,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "Undispatched")]
+struct UndispatchedDef<'g> {
+    #[serde(with = "DefinitionDef")]
+    caller: Definition<'g>,
+    line: u32,
+    #[serde(with = "DefinitionDef")]
+    method: Definition<'g>,
 }
 
 fn passed_over<S: Serializer>(

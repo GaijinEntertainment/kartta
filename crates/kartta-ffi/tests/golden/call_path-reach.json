@@ -1,0 +1,71 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "at_depth_bound": 0,
+          "below_confidence": 0,
+          "found": false,
+          "from": {
+            "end_line": 14,
+            "exported": false,
+            "file": "go/close.go",
+            "kind": "func",
+            "line": 11,
+            "name": "shut",
+            "qualified_name": "main.shut",
+            "signature": "func shut(f file, open func() conn)"
+          },
+          "graph": "go",
+          "hops": [],
+          "passed_over": {
+            "from": 0,
+            "to": 0
+          },
+          "reach": {
+            "symbols": 1,
+            "truncated": false,
+            "unbound": [
+              {
+                "callee": "close",
+                "caller": {
+                  "end_line": 14,
+                  "exported": false,
+                  "file": "go/close.go",
+                  "kind": "func",
+                  "line": 11,
+                  "name": "shut",
+                  "qualified_name": "main.shut",
+                  "signature": "func shut(f file, open func() conn)"
+                },
+                "line": 13,
+                "miss": "ambiguous",
+                "receiver": ""
+              }
+            ],
+            "unresolved": 1
+          },
+          "to": {
+            "end_line": 8,
+            "exported": false,
+            "file": "go/run.go",
+            "kind": "func",
+            "line": 8,
+            "name": "helper",
+            "qualified_name": "main.helper",
+            "signature": "func helper()"
+          },
+          "truncated": false,
+          "turned_away": 0
+        }
+      ]
+    }
+  },
+  "method": "call_path",
+  "params": {
+    "depth": 3,
+    "from": "shut",
+    "to": "helper",
+    "unbound": 5
+  }
+}

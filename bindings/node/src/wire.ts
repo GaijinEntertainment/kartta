@@ -591,6 +591,8 @@ export type WalkParams = {
 	min_confidence?: number;
 	/** Caps the symbols the walk reaches, its root included; absent or 0 sets no cap. */
 	max_symbols?: number;
+	/** How many of the calls `unresolved` counts a walk over callees lists in `unbound`; absent or 0 lists none. */
+	unbound?: number;
 	/** Caps the `candidates` answered; absent answers them all, and 0 answers `passed_over` alone. */
 	candidate_limit?: number;
 };
@@ -622,6 +624,11 @@ export type Walk = {
 	below_confidence: number;
 	/** The calls that bound no symbol the graph holds, a construction of a class outside the graph as one. */
 	unresolved: number;
+	/**
+	 * For a walk over callees, the first of the `unresolved` calls, in the order the walk expanded their callers and each
+	 * caller's calls by name before its local calls, at most the params' `unbound`; absent when it lists none.
+	 */
+	unbound?: Unbound[];
 	/**
 	 * For a walk over callers, the calls of the root's name that bound no definition because several definitions of the
 	 * name may be meant: any of them may call the root, and none is in `reached`. It is the root's alone, so every depth
@@ -707,6 +714,8 @@ export type CallPathParams = {
 	min_confidence?: number;
 	/** Caps the symbols the search reaches; absent or 0 sets no cap. */
 	max_symbols?: number;
+	/** How many of the calls a miss's `reach` counts as `unresolved` it lists; absent or 0 lists none and answers no `reach`. */
+	unbound?: number;
 	/** Caps the `candidates` answered for each end; absent answers them all, and 0 answers `passed_over` alone. */
 	candidate_limit?: number;
 };
@@ -733,6 +742,46 @@ export type CallPath = {
 	 * one's callers. Absent when neither end passed one over.
 	 */
 	candidates?: {from: Candidate[]; to: Candidate[]};
+	/**
+	 * Where no path joins the ends and the symbol cap did not stop the search, what a walk over the callees of `from`
+	 * within the bounds found; absent when a path was found, when the cap stopped the search, and when the params'
+	 * `unbound` is absent or 0.
+	 */
+	reach?: Reach;
+};
+
+/**
+ * What a walk over the callees of a call path's `from` found where no path joins the ends: how far it got, and the calls
+ * along it the graph could not follow, past which a path the graph does not hold can run.
+ */
+export type Reach = {
+	/** The symbols `from` reaches through the calls the graph binds, each once, as `callees` walks them. */
+	symbols: number;
+	/** The symbol cap stopped the walk, so `from` reaches more than `symbols`. */
+	truncated: boolean;
+	/**
+	 * The calls of the symbols the walk expanded that the graph could not follow: those a `Walk`'s `unresolved` counts,
+	 * and those bound to a method an interface declares with no call of its own, of whose name the graph holds no
+	 * method outside an interface, so what runs is code the graph does not hold.
+	 */
+	unresolved: number;
+	/** The first of the calls that bound no definition, as a `Walk`'s `unbound` lists them. */
+	unbound?: Unbound[];
+	/**
+	 * The first of the calls bound to such an interface method, in the same order; with `unbound`, at most the params'
+	 * `unbound`.
+	 */
+	undispatched?: Undispatched[];
+};
+
+/** A call bound to a method an interface declares that no method the graph holds may implement. */
+export type Undispatched = {
+	/** The definition whose body makes the call. */
+	caller: Definition;
+	/** The one-based line of the call. */
+	line: number;
+	/** The interface's method the call binds. */
+	method: Definition;
 };
 
 /** The params of `references`. */
