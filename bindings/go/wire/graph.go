@@ -24,8 +24,8 @@ type Matches[T any] struct {
 	ToReadAs   string `json:"to_read_as,omitempty"`
 	// Unmatched says why Matches is empty when the name, or its reading, names definitions of the kinds the method
 	// selects and picks none of them, names definitions none of which is of such a kind, or names no definition while
-	// names one edit from it do; nil for a name that matched or for which none holds. callers, callees, references, implementations, definitions and sources set
-	// it.
+	// names one edit from it do; nil for a name that matched or for which none holds. callers, callees, references,
+	// implementations, definitions and sources set it.
 	Unmatched *Unmatched `json:"unmatched,omitempty"`
 	// FromUnmatched and ToUnmatched say it for a call_path's From and To, each set only for an end that selects no
 	// symbol.

@@ -74,8 +74,8 @@ func pinAgreeingScores(answer, golden any) {
 	}
 }
 
-// constraint: a byte count follows the sizes the platform gives the engine's types and the length of the root's path, so
-// only whether it is 0 is pinned
+// constraint: a byte count follows the sizes the platform gives the engine's types and the length of the root's path,
+// so only whether it is 0 is pinned
 func pinAgreeingBytes(answer, golden any) {
 	switch answer := answer.(type) {
 	case map[string]any:

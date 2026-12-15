@@ -1,6 +1,6 @@
 /**
- * Rebuilds, from wire calls alone, the facts that kartta-mcp's compact find_usages, read_definitions, find_call_path and
- * grep print for the wire's fixture tree: each place a subject is used, with its line, how it uses the subject, the
+ * Rebuilds, from wire calls alone, the facts that kartta-mcp's compact find_usages, read_definitions, find_call_path
+ * and grep print for the wire's fixture tree: each place a subject is used, with its line, how it uses the subject, the
  * definition it sits in, the confidence its mark reads and whether a closure holds the call; each definition a name
  * selects with its text; a chain of calls with each calling line and its marks, or how far a miss searched and the
  * calls it could not follow; and each run of grep matches headed by the definition holding it.

@@ -341,8 +341,8 @@ function scoresAgree(answer: unknown, pinned: unknown): boolean {
 	);
 }
 
-// constraint: a byte count follows the sizes the platform gives the engine's types and the length of the root's path, so
-// only whether it is 0 is pinned
+// constraint: a byte count follows the sizes the platform gives the engine's types and the length of the root's path,
+// so only whether it is 0 is pinned
 function pinAgreeingBytes(answer: unknown, golden: unknown): unknown {
 	if (typeof answer === 'number' && typeof golden === 'number' && (answer === 0) === (golden === 0)) {
 		return golden;
