@@ -7,10 +7,10 @@
         "hit_bytes": 0,
         "hits": 0,
         "merged": 0,
-        "misses": 28,
+        "misses": 30,
         "orphans": 0,
-        "published": 28,
-        "published_bytes": 6572,
+        "published": 30,
+        "published_bytes": 7046,
         "skipped_merges": 0,
         "unopened": 0,
         "unpublished": 0,
@@ -18,11 +18,11 @@
         "unremoved": 0
       },
       "content_index": {
-        "bytes": 788664,
-        "files": 15,
-        "trigrams": 670
+        "bytes": 788891,
+        "files": 16,
+        "trigrams": 737
       },
-      "entries": 19,
+      "entries": 20,
       "errors": {
         "listed": [],
         "total": 0
@@ -32,6 +32,7 @@
           "calls": 38,
           "files": 7,
           "files_without_symbols": 0,
+          "includers": "the files whose import names this file's package, the same ones for every file of the package and none for a _test.go file",
           "includes": 0,
           "kinds": {
             "const": 1,
@@ -54,6 +55,7 @@
           "calls": 3,
           "files": 5,
           "files_without_symbols": 0,
+          "includers": "the files whose #include names this file, and none through a #include of a macro",
           "includes": 3,
           "kinds": {
             "class": 2,
@@ -65,6 +67,7 @@
           "name": "cpp",
           "reads": 0,
           "symbols": 11,
+          "type_uses_unrecorded": true,
           "types": 0,
           "updates": 0,
           "uses": 0,
@@ -72,19 +75,26 @@
         },
         {
           "calls": 0,
-          "files": 1,
+          "files": 2,
           "files_without_symbols": 0,
+          "includers": "the files whose bodiless mod declaration loads this file, so a crate root has none, and not a file that only names its items in a use declaration or a path",
           "includes": 0,
           "kinds": {
             "field": 1,
-            "func": 1,
+            "func": 3,
+            "iface": 1,
+            "method": 2,
             "struct": 1
           },
-          "local_calls": 0,
+          "local_calls": 1,
           "name": "rust",
           "reads": 0,
-          "symbols": 3,
+          "symbols": 8,
+          "type_uses_unrecorded": true,
           "types": 0,
+          "unrecorded_data": [
+            "field"
+          ],
           "updates": 0,
           "uses": 0,
           "writes": 0
@@ -109,17 +119,17 @@
         },
         {
           "cached": 0,
-          "claimed": 1,
+          "claimed": 2,
           "family": "rust",
-          "held": 1,
+          "held": 2,
           "name": "rust",
-          "read": 1
+          "read": 2
         }
       ],
       "memory": {
-        "content_index": 788792,
-        "file_index": 6715,
-        "follow": 1217,
+        "content_index": 789019,
+        "file_index": 6748,
+        "follow": 1230,
         "graphs": [
           {
             "bytes": 16932,
@@ -130,7 +140,7 @@
             "name": "cpp"
           },
           {
-            "bytes": 3020,
+            "bytes": 4092,
             "name": "rust"
           }
         ]

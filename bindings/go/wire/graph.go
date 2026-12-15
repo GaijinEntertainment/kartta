@@ -297,6 +297,23 @@ type References struct {
 	// then hold only uses that spell the name as something else, such as a call, never one of its reads or writes, so
 	// an empty Sites does not show that nothing uses the symbol.
 	DataUsesUnrecorded bool `json:"data_uses_unrecorded,omitempty"`
+	// AmbiguousSites lists the first of the calls and uses Ambiguous counts that Access keeps, at most Limit, those in
+	// the files that see Symbol first: its own file, then its package where a package is a directory, then the files
+	// that include or import its file, then the rest, each part by file and line. The order ranks and rules none out.
+	AmbiguousSites []AmbiguousSite `json:"ambiguous_sites,omitempty"`
+	// LocalValue is set when Symbol is a variable, a constant, a function or a type local to the body that declares it:
+	// no use binds such a value, so Sites hold only the calls of it from inside that body.
+	LocalValue bool `json:"local_value,omitempty"`
+}
+
+// AmbiguousSite is a call or a use of a symbol's name that bound no definition, since several may be meant.
+type AmbiguousSite struct {
+	SiteOf Definition `json:"site_of"`
+	Line   int        `json:"line"`
+	// Call reports a call rather than a use; a use takes a member of the name on a value.
+	Call bool `json:"call"`
+	// Access is how it touches the name: "read", "write", "update" or "type"; a call reads it.
+	Access string `json:"access"`
 }
 
 // SiteCounts counts a symbol's sites by kind.
@@ -446,6 +463,15 @@ type Implementations struct {
 	// Total counts the implementors within the depth bound, before the limit.
 	Total      int `json:"total"`
 	Unexpanded int `json:"unexpanded"`
+	// BlanketImpls lists the impls that give Root to every type their bounds admit, as Rust's impl<T: Display> Tr for T
+	// does, in path order: the types they give it are none of Found.
+	BlanketImpls []BlanketImpl `json:"blanket_impls,omitempty"`
+}
+
+// BlanketImpl is an impl that names no type it gives its trait to, where it starts.
+type BlanketImpl struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
 }
 
 // Implementor is a type that implements or extends the root, Depth levels below it.
