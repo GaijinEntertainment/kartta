@@ -35,12 +35,14 @@ Each difference is larger than the spread between two runs of one question. The 
 the affected files or the same number, depending on the question.
 
 These figures come from one kind of question: what a change reaches, where the agent starts from a place in the code and
-explores outward. On two other kinds, measured the same way in the same repositories, kartta saved time and not tokens:
-reviewing an incomplete change took 30% fewer seconds and planning a change from its description 27% fewer, with token
-use inside the spread between runs. In both, the agent reads the code it is judging, and kartta does not replace that
-reading. Code generation, where an agent starts from the repository root or a harness makes it read a file in full
-before editing, is not measured; expect the same there. kartta is still useful in that work: it shows the agent what a
-change touches, where it would otherwise find out file by file.
+explores outward. On other work in the same repositories kartta did not save tokens. Reviewing an incomplete change took
+30% fewer seconds and planning a change from its description 27% fewer, with token use inside the spread between runs.
+Coding tasks started from the repository root, in which the agent named the files to change and made no edit, showed no
+difference in tokens or time beyond the spread between runs; the runs with kartta named more of those files or the same
+number, depending on the task, a difference inside that spread too. In all of these the agent reads the code it is
+judging or changing, and kartta does not replace that reading; a harness that makes it read a file in full before
+editing adds to it. kartta is still useful in that work: it shows the agent what a change touches, where it would
+otherwise find out file by file.
 
 This says nothing about other repositories or other models. The setup is in
 [the server's README](crates/kartta-mcp/README.md#measured).
