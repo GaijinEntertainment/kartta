@@ -197,6 +197,11 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   time and memory and `tail -5` adds the instructions, the figure that holds past a load of about 8, and `tail -17` also
   keeps each side's min and max; `uptime` before and after. `--warm` gives each side its own
   `<cache>/perf-cache/<pid>/<side>` as `KARTTA_CACHE_DIR`, filled by one run per side that is not counted.
+  It refuses a whole volume, the home directory and a directory above it, which grow between runs, with exit 2. Before
+  the first build it prints the tree's entries, counted for at most 10 s; it prints a line as each build starts, and
+  after the first build its seconds and the run's projected minutes. A build past `--limit` seconds (default 1800, 0
+  for none) is killed, and the run stops with exit 1 and names the side and round, or the fill, it stopped at.
+  `parity selftest`, which CI runs, checks these over stand-in builds.
 - `call` is for chasing a difference by hand. It indexes once per restart, waits out a building index, logs the server's
   PID, asks each call `--repeat` times, and reports how many distinct answers each call got with their ms (min, median,
   max), with a diff between them. `--cost` adds a session asking each call once and prints one pass's instructions and

@@ -27,10 +27,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -53,6 +55,8 @@ TYPES = {"class", "struct", "interface", "trait", "defined-type", "enum", "type-
 # The kinds find_implementations resolves; an enum or an alias only ever answers "did you mean".
 CONTRACTS = {"class", "struct", "interface", "trait"}
 DATA = {"field", "variable", "constant", "enum-variant"}
+
+PERF_COUNT_SECONDS = 10
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ATTR = re.compile(r'([a-z_]+)="((?:[^"\\]|\\.)*)"')
@@ -756,12 +760,40 @@ def child_of(pid):
     raise RuntimeError(f"no child process under {pid}")
 
 
-def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None):
+class BuildTimeout(Exception):
+    """A build still running at its time limit."""
+
+
+def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *, limit):
+    """One build's figures. A watchdog kills the server `limit` seconds after the build started unless one_build has
+    read the ready index and cancelled it first; the kill ends the read that waits on the server, the index call's own
+    wait included, however the read then fails, and raises BuildTimeout, since a killed server leaves nothing to
+    measure. A `limit` of 0 sets no watchdog."""
     server = Server(["/usr/bin/time", "-l", binary], server_env(cache_dir, threads, grep_index))
     pid = child_of(server.proc.pid)
     started = time.monotonic()
+    expired = threading.Event()
+
+    def expire():
+        expired.set()
+        os.kill(pid, signal.SIGKILL)
+
+    watchdog = threading.Timer(limit, expire) if limit else None
+    if watchdog:
+        watchdog.start()
     # A build past index_repo's 30 s wait answers status="building": time the build to the ready index instead.
-    text, error = wait_built(server.call, *server.call("index_repo", {"root": root}), pause=0.1)
+    try:
+        text, error = wait_built(server.call, *server.call("index_repo", {"root": root}), pause=0.1)
+    except Exception:
+        if not expired.is_set():
+            raise
+    finally:
+        if watchdog:
+            watchdog.cancel()
+            watchdog.join()
+    if expired.is_set():
+        server.proc.wait()
+        raise BuildTimeout()
     secs = time.monotonic() - started
     if error:
         raise RuntimeError(text)
@@ -784,28 +816,91 @@ def uptime():
     return subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip()
 
 
+def unmeasurable(root):
+    """Why a tree must not be measured, or None: CLAUDE.md's performance rules exclude a whole volume and a home
+    directory, which grow between runs and whose build does not finish."""
+    home = Path.home().resolve()
+    if root.parent == root or os.path.ismount(root):
+        return "is a whole volume"
+    if root == home or root in home.parents:
+        return f"is the home directory {home} or holds it"
+    return None
+
+
+def count_entries(root, budget):
+    """The files and directories under root, the directories it could not read, and whether the count finished
+    within `budget` seconds."""
+    deadline = time.monotonic() + budget
+    count, unreadable, pending = 0, 0, [root]
+    while pending:
+        if time.monotonic() > deadline:
+            return count, unreadable, False
+        try:
+            with os.scandir(pending.pop()) as listing:
+                for entry in listing:
+                    if time.monotonic() > deadline:
+                        return count, unreadable, False
+                    count += 1
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+        except OSError:
+            unreadable += 1
+    return count, unreadable, True
+
+
 def perf(args):
-    root = str(Path(args.tree).resolve())
+    root = Path(args.tree).resolve()
+    reason = unmeasurable(root)
+    if reason:
+        print(f"perf: refusing {root}: it {reason}; measure one repository or a fixed directory of several",
+              file=sys.stderr)
+        return 2
+    root = str(root)
     sides = {"a": args.binary_a, "b": args.binary_b}
     caches = {side: None for side in sides}
     print(f"uptime before: {uptime()}", flush=True)
+    entries, unreadable, finished = count_entries(root, PERF_COUNT_SECONDS)
+    print(f"tree {root}: {'' if finished and not unreadable else 'at least '}{entries} entries"
+          + (f", {unreadable} directories unreadable" if unreadable else "")
+          + ("" if finished else f" (count stopped after {PERF_COUNT_SECONDS} s)"), flush=True)
+    builds = 2 * args.rounds + (2 if args.warm else 0)
+    first = True
+
+    def build(side, binary, label):
+        nonlocal first
+        print(f"{side} {label} started {time.strftime('%H:%M:%S')}", flush=True)
+        try:
+            run = one_build(binary, root, caches[side], args.settle, args.grep_index, args.threads, limit=args.limit)
+        except BuildTimeout:
+            print(f"perf: stopped at {side} {label}: the build ran past --limit {args.limit:g} s", file=sys.stderr)
+            raise
+        if first:
+            first = False
+            print(f"first build {run['secs']:.2f} s: {builds} builds take about "
+                  f"{(run['secs'] + args.settle) * builds / 60:.1f} min", flush=True)
+        return run
+
     # constraint: one directory per run, so two runs at once do not wipe each other's caches
     run_cache = CACHE / "perf-cache" / str(os.getpid())
-    if args.warm:
-        for side, binary in sides.items():
-            caches[side] = run_cache / side
-            caches[side].mkdir(parents=True)
-            run = one_build(binary, root, caches[side], args.settle, args.grep_index, args.threads)
-            print(f"{side} fill (not counted) secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f}", flush=True)
     results = {side: [] for side in sides}
-    for round_ in range(args.rounds):
-        order = list(sides.items())
-        for side, binary in order[::-1] if round_ % 2 else order:
-            run = one_build(binary, root, caches[side], args.settle, args.grep_index, args.threads)
-            results[side].append(run)
-            print(f"{side} round {round_ + 1} secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f} "
-                  f"rss_after_build_mib={run['rss_mib']:.0f} maxrss_mib={run['maxrss_mib']:.0f}", flush=True)
-    shutil.rmtree(run_cache, ignore_errors=True)
+    try:
+        if args.warm:
+            for side, binary in sides.items():
+                caches[side] = run_cache / side
+                caches[side].mkdir(parents=True)
+                run = build(side, binary, "fill")
+                print(f"{side} fill (not counted) secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f}", flush=True)
+        for round_ in range(args.rounds):
+            order = list(sides.items())
+            for side, binary in order[::-1] if round_ % 2 else order:
+                run = build(side, binary, f"round {round_ + 1}")
+                results[side].append(run)
+                print(f"{side} round {round_ + 1} secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f} "
+                      f"rss_after_build_mib={run['rss_mib']:.0f} maxrss_mib={run['maxrss_mib']:.0f}", flush=True)
+    except BuildTimeout:
+        return 1
+    finally:
+        shutil.rmtree(run_cache, ignore_errors=True)
     print(f"uptime after: {uptime()}")
     print(f"tree {root}, {'warm' if args.warm else 'cold'} content cache, {args.rounds} rounds, "
           f"content index {args.grep_index or 'none'}, threads {args.threads or 'every core'}")
@@ -1118,6 +1213,9 @@ def main():
                               "one directory between the sides")
     command.add_argument("--threads", type=int,
                          help="KARTTA_THREADS for both sides (default: unset, every core)")
+    command.add_argument("--limit", type=float, default=1800,
+                         help="seconds one build may run before the run stops, naming the side and round; 0 for "
+                              "none (default 1800)")
     command = commands.add_parser("rev", help="build a revision's release kartta-mcp and print its path")
     command.add_argument("rev", help="a commit, or the path of a checkout to build as it stands, keyed by its HEAD and "
                                      "a digest of its uncommitted changes (targets/<head12>-<digest8>/)")

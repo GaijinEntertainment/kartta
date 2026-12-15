@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""usage: harness parity selftest
+
+Checks what `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
+refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
+starts and the first build's time, and stops at a build past --limit, naming its side and round. The build is a
+stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's limit runs against a
+stand-in server process.
+"""
+import argparse
+import contextlib
+import io
+import os
+import signal
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+
+def stand_in(fail_side=None):
+    """A one_build that records each call, what perf had printed before the first and the last line printed before
+    each, and raises BuildTimeout for `fail_side`."""
+    calls = []
+
+    def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *, limit):
+        if not calls:
+            calls.append(sys.stdout.getvalue())
+        one_build.last_lines.append(sys.stdout.getvalue().splitlines()[-1])
+        calls.append((binary, limit))
+        if binary == fail_side:
+            raise parity.BuildTimeout()
+        return {"instr_g": 1.0, "secs": 3.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
+                "index": "indexed"}
+
+    one_build.last_lines = []
+    return one_build, calls
+
+
+class Perf(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        held = tempfile.TemporaryDirectory(prefix="perf-selftest.")
+        cls.addClassCleanup(held.cleanup)
+        cls.root = Path(held.name).resolve()
+        (cls.root / "config.toml").write_text(
+            f'[kartta]\ncheckout = "{cls.root.as_posix()}"\n[paths]\ncache = "{(cls.root / "cache").as_posix()}"\n')
+        os.environ["HARNESS_CONFIG"] = str(cls.root / "config.toml")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        global parity
+        import parity
+        parity.uptime = lambda: "load averages: 0"
+        cls.tree = cls.root / "tree"
+        (cls.tree / "src").mkdir(parents=True)
+        for rel in ("README", "src/a.rs", "src/b.rs"):
+            (cls.tree / rel).write_text("fn a() {}\n")
+
+    def run_perf(self, tree, one_build, rounds=1, warm=False, limit=5.0, settle=0):
+        args = argparse.Namespace(binary_a="a-bin", binary_b="b-bin", tree=str(tree), rounds=rounds, warm=warm,
+                                  settle=settle, grep_index=None, threads=1, limit=limit)
+        real, parity.one_build = parity.one_build, one_build
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = parity.perf(args)
+            finally:
+                parity.one_build = real
+        return code, out.getvalue().splitlines(), err.getvalue()
+
+    def test_refuses_a_whole_volume_and_a_home_directory(self):
+        home = Path.home().resolve()
+        for tree in (Path(self.root.anchor), home, home.parent):
+            one_build, calls = stand_in()
+            code, out, err = self.run_perf(tree, one_build)
+            self.assertEqual(code, 2, tree)
+            self.assertIn("refusing", err)
+            self.assertEqual(calls, [], tree)
+
+    def test_counts_the_tree_and_marks_each_build_before_it_runs(self):
+        one_build, calls = stand_in()
+        code, out, err = self.run_perf(self.tree, one_build, rounds=2)
+        self.assertIn(code, (None, 0), err)
+        self.assertEqual(out[1], f"tree {self.tree}: 4 entries")
+        self.assertTrue(out[2].startswith("a round 1 started "), out[2])
+        self.assertEqual(out[3], "first build 3.00 s: 4 builds take about 0.2 min")
+        self.assertTrue(out[4].startswith("a round 1 secs=3.00"), out[4])
+        starts = [line.split(" started")[0] for line in one_build.last_lines]
+        self.assertEqual(starts, ["a round 1", "b round 1", "b round 2", "a round 2"])
+        self.assertEqual(calls[0], "\n".join(out[:3]) + "\n")
+        self.assertEqual(calls[1:], [("a-bin", 5.0), ("b-bin", 5.0), ("b-bin", 5.0), ("a-bin", 5.0)])
+
+    def test_projects_a_warm_run_with_its_fills_and_settle(self):
+        one_build, calls = stand_in()
+        code, out, err = self.run_perf(self.tree, one_build, rounds=2, warm=True, settle=3)
+        self.assertEqual(code, None, err)
+        self.assertTrue(out[2].startswith("a fill started "), out[2])
+        self.assertEqual(calls[1:3], [("a-bin", 5.0), ("b-bin", 5.0)])
+        self.assertEqual(out[3], "first build 3.00 s: 6 builds take about 0.6 min")
+
+    def test_stops_at_the_build_past_the_limit_naming_its_side_and_round(self):
+        one_build, calls = stand_in(fail_side="b-bin")
+        code, out, err = self.run_perf(self.tree, one_build, rounds=2)
+        self.assertEqual(code, 1)
+        self.assertIn("stopped at b round 1: the build ran past --limit 5 s", err)
+        self.assertEqual(out[-1].split(" started")[0], "b round 1")
+        self.assertEqual(calls[1:], [("a-bin", 5.0), ("b-bin", 5.0)])
+
+    def test_stops_at_a_warm_fill_past_the_limit(self):
+        one_build, calls = stand_in(fail_side="a-bin")
+        code, out, err = self.run_perf(self.tree, one_build, warm=True)
+        self.assertEqual(code, 1)
+        self.assertIn("stopped at a fill", err)
+        self.assertEqual(calls[1:], [("a-bin", 5.0)])
+
+    def test_refuses_a_mount_point(self):
+        one_build, calls = stand_in()
+        mounted = parity.os.path.ismount
+        parity.os.path.ismount = lambda path: Path(path) == self.tree
+        try:
+            code, out, err = self.run_perf(self.tree, one_build)
+        finally:
+            parity.os.path.ismount = mounted
+        self.assertEqual(code, 2)
+        self.assertIn("whole volume", err)
+        self.assertEqual(calls, [])
+
+    def test_count_stops_at_its_budget(self):
+        self.assertEqual(parity.count_entries(str(self.tree), 10), (4, 0, True))
+        self.assertEqual(parity.count_entries(str(self.tree), -1), (0, 0, False))
+        ticks = iter(range(100))
+        clock, parity.time = parity.time, argparse.Namespace(monotonic=lambda: next(ticks))
+        try:
+            self.assertEqual(parity.count_entries(str(self.tree), 3), (2, 0, False))
+        finally:
+            parity.time = clock
+
+    def test_marks_a_count_its_budget_stopped_as_partial(self):
+        count, parity.count_entries = parity.count_entries, lambda root, budget: (5, 0, False)
+        try:
+            code, out, err = self.run_perf(self.tree, stand_in()[0])
+        finally:
+            parity.count_entries = count
+        self.assertEqual(out[1], f"tree {self.tree}: at least 5 entries (count stopped after 10 s)")
+
+    def test_count_stops_at_its_budget_across_empty_directories(self):
+        empties = self.root / "empties"
+        for name in ("e1", "e2", "e3"):
+            (empties / name).mkdir(parents=True, exist_ok=True)
+        scans, scandir, clock = [0], parity.os.scandir, parity.time
+
+        def scanning(path):
+            scans[0] += 1
+            return scandir(path)
+
+        parity.os.scandir = scanning
+        parity.time = argparse.Namespace(monotonic=lambda: scans[0])
+        try:
+            self.assertEqual(parity.count_entries(str(empties), 2), (3, 0, False))
+        finally:
+            parity.os.scandir, parity.time = scandir, clock
+
+    def test_count_names_the_directories_it_could_not_read(self):
+        scandir = parity.os.scandir
+
+        def refusing(path):
+            if Path(path).name == "src":
+                raise PermissionError(path)
+            return scandir(path)
+
+        parity.os.scandir = refusing
+        try:
+            self.assertEqual(parity.count_entries(str(self.tree), 10), (2, 1, True))
+            code, out, err = self.run_perf(self.tree, stand_in()[0])
+        finally:
+            parity.os.scandir = scandir
+        self.assertEqual(out[1], f"tree {self.tree}: at least 2 entries, 1 directories unreadable")
+
+    def one_build_on(self, answer, delay, limit=0.5, timer=None, partial=False):
+        """one_build on a stand-in server that answers every tool call `answer` after `delay` seconds, run as the child
+        of a wrapper process as a server runs under /usr/bin/time, and with `partial` writes the start of its answer
+        before the delay: the wrapper, which ends only once the server has, the BuildTimeout one_build raised or None,
+        and its figures or None. It fails when one_build is still waiting 10 s after it started, and with no limit when
+        one_build arms a watchdog."""
+        script = self.root / "stand_in_server.py"
+        script.write_text(
+            "import json, sys, time\n"
+            "for line in sys.stdin:\n"
+            "    message = json.loads(line)\n"
+            "    if 'id' not in message:\n"
+            "        continue\n"
+            "    if message['method'] == 'tools/list':\n"
+            "        result = {'tools': [{'name': 'index_repo'}, {'name': 'index_stats'}]}\n"
+            "    elif message['method'] == 'tools/call':\n"
+            "        if len(sys.argv) > 3:\n"
+            "            sys.stdout.write(json.dumps({'jsonrpc': '2.0'})[:-1])\n"
+            "            sys.stdout.flush()\n"
+            "        time.sleep(float(sys.argv[2]))\n"
+            "        result = {'content': [{'type': 'text', 'text': sys.argv[1]}]}\n"
+            "    else:\n"
+            "        result = {}\n"
+            "    print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)\n")
+        wrapper = self.root / "wrapper.py"
+        wrapper.write_text(
+            "import subprocess, sys\n"
+            "child = subprocess.Popen([sys.executable] + sys.argv[2:])\n"
+            "with open(sys.argv[1], 'w') as handle:\n"
+            "    handle.write(str(child.pid))\n"
+            "sys.exit(child.wait())\n")
+        child_pid = self.root / "child.pid"
+        child_pid.unlink(missing_ok=True)
+        started, raised, figures = [], [], []
+        real = parity.Server, parity.child_of, parity.signal, parity.subprocess, parity.threading
+
+        def spawn(command, env):
+            started.append(real[0]([sys.executable, str(wrapper), str(child_pid), str(script), answer, str(delay)]
+                                   + (["partial"] if partial else []),
+                                   env))
+            return started[-1]
+
+        def child_of(pid):
+            for _ in range(100):
+                if child_pid.exists() and child_pid.read_text():
+                    return int(child_pid.read_text())
+                threading.Event().wait(0.05)
+            raise AssertionError("the wrapper wrote no child pid")
+
+        parity.Server = spawn
+        parity.child_of = child_of
+        self.intervals = []
+
+        def recording(interval, function):
+            self.intervals.append(interval)
+            return threading.Timer(interval, function)
+
+        parity.threading = argparse.Namespace(Event=threading.Event,
+                                              Timer=timer or (recording if limit else self.no_watchdog))
+        parity.subprocess = argparse.Namespace(Popen=real[3].Popen, PIPE=real[3].PIPE,
+                                               run=lambda *_, **__: argparse.Namespace(stdout="1024"))
+        if not hasattr(signal, "SIGKILL"):
+            parity.signal = argparse.Namespace(SIGKILL=signal.SIGTERM)
+
+        def build():
+            try:
+                figures.append(parity.one_build("server", str(self.tree), None, 0, limit=limit))
+            except parity.BuildTimeout as timeout:
+                raised.append(timeout)
+
+        try:
+            builder = threading.Thread(target=build, daemon=True)
+            builder.start()
+            builder.join(10)
+            self.assertFalse(builder.is_alive(), "one_build still waits on its server")
+        finally:
+            parity.Server, parity.child_of, parity.signal, parity.subprocess, parity.threading = real
+            for server in started:
+                with contextlib.suppress(OSError):
+                    server.proc.stdin.close()
+                server.proc.stdout.close()
+                server.stderr.close()
+        return started[0], (raised or [None])[0], (figures or [None])[0]
+
+    def no_watchdog(self, *_):
+        raise AssertionError("one_build armed a watchdog with no limit")
+
+    def test_one_build_kills_a_server_still_building_past_its_limit(self):
+        server, timeout, figures = self.one_build_on('<index status="building"/>', 0)
+        self.assertIsInstance(timeout, parity.BuildTimeout)
+        self.assertEqual(self.intervals, [0.5])
+        self.assertIsNotNone(server.proc.poll())
+
+    def test_one_build_kills_a_server_whose_index_call_outlives_its_limit(self):
+        server, timeout, figures = self.one_build_on('<index status="ready"/>', 20)
+        self.assertIsInstance(timeout, parity.BuildTimeout)
+        self.assertEqual(self.intervals, [0.5])
+        self.assertIsNotNone(server.proc.poll())
+
+    def test_one_build_kills_a_server_past_its_limit_in_the_middle_of_an_answer(self):
+        server, timeout, figures = self.one_build_on('<index status="ready"/>', 20, partial=True)
+        self.assertIsInstance(timeout, parity.BuildTimeout)
+        self.assertIsNotNone(server.proc.poll())
+
+    def test_one_build_with_limit_0_waits_for_a_slow_build(self):
+        server, timeout, figures = self.one_build_on('<index status="ready"/>', 1, limit=0)
+        self.assertIsNone(timeout)
+        self.assertGreaterEqual(figures["secs"], 1)
+
+    def test_one_build_waits_out_a_watchdog_that_fires_as_it_is_cancelled(self):
+        class Late:
+            """A watchdog whose function already passed its cancel check: it runs when joined."""
+
+            def __init__(self, limit, function):
+                self.function = function
+
+            def start(self):
+                pass
+
+            def cancel(self):
+                pass
+
+            def join(self):
+                self.function()
+
+        server, timeout, figures = self.one_build_on('<index status="ready"/>', 0, timer=Late)
+        self.assertIsInstance(timeout, parity.BuildTimeout)
+        self.assertIsNone(figures)
+
+    def test_limit_defaults_to_1800_seconds(self):
+        one_build, calls = stand_in()
+        real, parity.one_build = parity.one_build, one_build
+        argv, sys.argv = sys.argv, ["parity.py", "perf", "a-bin", "b-bin", str(self.tree), "1"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                parity.main()
+        finally:
+            parity.one_build, sys.argv = real, argv
+        self.assertEqual(calls[1:], [("a-bin", 1800), ("b-bin", 1800)])
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0], "-v"])

@@ -12,6 +12,8 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   so `tail -4` keeps time and memory and `tail -5` adds the instructions. `--warm` gives each side its own content
   cache, filled by one uncounted run. The `b vs a median` lines say whether the two ranges overlap: a median gap whose
   ranges overlap is the run's spread, so rerun with more rounds before calling it a cost.
+  Its first lines give the tree's entry count and, after the first build, the run's projected length; a build past
+  `--limit` (default 1800 s) stops the run, and a whole volume or a home directory is refused before any build.
 - `time ab <rounds> <bin-a> <bin-b> [--env K=V] -- <args...>` runs two measuring bins on the same arguments, the sides
   taking turns going first, and prints wall seconds, instructions retired and peak footprint per run, then the medians
   (`tail -3`). For a build's cost time `dump one --bin build-time --print-bin` with the languages named; for the walk or

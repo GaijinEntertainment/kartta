@@ -231,6 +231,8 @@ jobs:
         env:
           HARNESS_CONFIG: harness/config.example.toml
         run: harness/harness parity compare harness/selftest/refresh-a.jsonl harness/selftest/refresh-b.jsonl
+      - name: parity perf refuses a whole volume, counts the tree, marks each build and stops at its time limit
+        run: harness/harness parity selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race
