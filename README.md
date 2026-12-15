@@ -66,12 +66,14 @@ repository the server was launched in unless it names another one. It builds tha
 waits for a build that is under way.
 
 The agent asks by name. It names a symbol, bare or qualified, and needs no file, line or column. A name that nothing
-defines gets what the index does hold. The answers are small: a caller or a use is one line with its file and line
-number. Where the graph bound a call through the module layout or by its name alone, the answer marks it.
+defines gets what the index does hold.
 
-By default the index follows the tree: it takes in each edit as the operating system reports it, so an answer
-describes the code as it is now. On Kubernetes, a caller in a new file was listed 56 ms to 1.4 s after the write, over
-five writes.
+The answers are small: a caller or a use is one line with its file and line number. Where the graph bound a call
+through the module layout or by its name alone, the answer marks it.
+
+The index is current. By default it follows the tree: it takes in each edit as the operating system reports it, so an
+answer describes the code as it is now. On Kubernetes, a caller in a new file was listed 56 ms to 1.4 s after the
+write, over five writes.
 
 Structure and text come from one index, so the agent needs no second tool for the lines a graph does not hold.
 Vendored code answers too: a dependency committed to the tree is in the graph and ranks after the repository's own
@@ -81,14 +83,38 @@ A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit
 question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of_change` and `find_unused` among them
 ([the server's README](crates/kartta-mcp/README.md)).
 
+## What kartta is after
+
+- One call answers the agent's question, in as few tokens as the answer needs.
+- Every language of a repository answers through the same tools. A language is a plug-in.
+- It needs the files and nothing else: no build, no fetched dependencies, no toolchain.
+- It reads syntax, so its graph is an approximation, and it says so. An answer marks what it bound loosely and counts
+  what it left out. It prefers a false edge, which costs the agent one read, to a missing edge, which leaves the agent
+  blind.
+- It stays fast and small on very large trees, and follows the tree as it changes.
+- It has two surfaces: the MCP server for agents, and the engine for a program that embeds it.
+
+## What it is not
+
+- Not a compiler or a language server. It reads the types the source spells and infers no others, so it checks no types
+  and cannot tell what a compiler would deduce. For the exact type under a position, use a language server; the two
+  work together.
+- Not an editor. It answers questions about code and changes none of it: no edit, no rename, no refactoring.
+- Not a semantic search. It answers from structure and text, so the same question gets the same answer.
+- Not a framework model. It follows no HTTP route to its handler, no event emitter and no dependency injection
+  container.
+- Not a cross-language linker. No answer follows a call from one language's graph into another, such as a call through
+  FFI. Answering that well has so far taken a model's inference, and nothing cheap enough has shown a use. That can
+  change.
+- Not a database. The index lives in memory, and a new server rebuilds it over a cache.
+
 ## Languages
 
 Go, C and C++, Objective-C and Objective-C++, TypeScript, TSX, JavaScript, the script of a Vue component, Rust,
 Python, PHP, Ruby, Lua, Bash, Puppet, daslang, Quirrel, BLK, DSHL, HLSL, Java, Kotlin, C#, Jam and Protocol Buffers.
 
-Some share a graph: TypeScript, TSX, JavaScript and Vue; C, C++, Objective-C and Objective-C++; DSHL and HLSL; Java
-and Kotlin. Every other language has its own. No answer follows a call from one graph into another, such as a call
-through FFI.
+Some of them share a graph ([`kartta-languages`](crates/kartta-languages/README.md#families)). A file of a language
+kartta does not ship is still found by path and by `grep`.
 
 A language is a crate that implements one trait. It reads a file's bytes and hands the graph the definitions, calls
 and imports it finds there; how it parses them is its own business. Most of the shipped languages parse with
@@ -118,34 +144,6 @@ Queries, each the median of three:
 - The callers of `kfree` in Linux at two hops, which a node cap stops at 499 direct callers with 27,906 turned
   away: 114 ms.
 - A `grep` of the whole Linux tree for `spin_lock_irqsave`, 15,892 lines in 3,439 files: 34-35 ms.
-
-## Beside a language server
-
-A language server is the more precise of the two. A compiler stands behind it, and it knows types, generics and
-overloads. kartta reads the source without building it, so its graph is an approximation, and it marks the answers it
-is less sure of.
-
-kartta is the broader one. A language server answers one language, so a repository of Go, shell, Python and C++ needs
-four of them. kartta answers all four through the same tools from one index. It needs the files alone: no
-dependencies fetched, no compilation database, no toolchain of the project's language. A language nobody wrote a
-server for can still have a graph. And a language server answers about a position in an open file, as an editor
-needs, where kartta answers about a name across the repository.
-
-They work together: kartta for structure and search, a language server for the exact type under a position.
-
-## What kartta does not do
-
-- It ships no Swift, Scala or Dart, among other languages. A file of such a language is still found by path and by
-  `grep`.
-- It knows no framework. It follows no HTTP route to its handler and no event emitter, and of dependency injection it
-  reads only a C# `AddSingleton`, `AddScoped` or `AddTransient` registration that names its implementation by type, as
-  a construction of that class. A registration by factory or by instance records nothing.
-- No answer crosses from one graph into another, such as a call through FFI.
-- Some calls it cannot bind yet: a Go type that satisfies an interface through a method an embedded field promotes, a
-  Go call on a field of function type to a function literal or to a function another package assigns to the field, and
-  a C or C++ call inside a body that a function-like macro heads.
-- It has no edit, rename or semantic search tools. kartta answers questions about code and changes none of it.
-- Its index lives in memory. A new server builds it again over its cache, in the time the table above gives.
 
 ## Install
 
