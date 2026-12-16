@@ -233,7 +233,8 @@ jobs:
       - name: the ambiguous-count and unbound readers name each definition or site that moved and no other
         run: harness/harness edges selftest
       - name: answers classify sorts apart the calls an edges delta explains and lists the lines it leaves; answers
-          sample pools each moved match once per tree and prints its records' source lines
+          sample pools each moved match once per tree and prints its records' source lines; answers get finds the
+          answers of a symbol by its location
         run: harness/harness answers selftest
       - name: parity compare reads two answers that differ only in a refresh's elapsed_ms as identical
         env:
