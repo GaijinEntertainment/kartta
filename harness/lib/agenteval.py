@@ -34,11 +34,13 @@ skips a run whose transcript already holds a result, and ends with score. score 
 tasks and arms, and prints one TSV row per run (task, arm, run, coverage, found/required, extra files, tokens, seconds,
 tool calls, calls of the arm's servers), one row per arm, the tasks every run of every arm covers fully, the finished
 runs that named a path outside their checkout, and the environments the runs loaded, and writes
-<out-dir>/scores.json. A Read, Grep or Glob call counts by its path arguments, Glob's pattern among them and Grep's
+<out-dir>/scores.json. The file keeps the rows an earlier score wrote for the tasks and arms this one does not grade,
+while their transcripts remain, and the report counts them by arm. A Read, Grep or Glob call counts by its path arguments, Glob's pattern among them and Grep's
 not, a Bash call by the absolute and ~ paths its text holds, /dev/ aside: a command can leave the checkout without
 naming a path, and a search pattern in a command that starts with / reads as one.
 """
 import argparse
+import collections
 import fnmatch
 import json
 import os
@@ -276,6 +278,14 @@ def grade(task, arm, run, root, out_dir, ignore):
     }
 
 
+def kept_rows(out_dir, cells):
+    """The rows of scores.json for the tasks and arms this command does not grade, while their transcripts remain."""
+    path = out_dir / "scores.json"
+    return [row for row in (json.loads(path.read_text()) if path.exists() else [])
+            if (row["task"], row["arm"]) not in cells
+            and transcript_path(out_dir, {"id": row["task"]}, {"name": row["arm"]}, row["run"]).exists()]
+
+
 def report(rows, out_dir, task_ids, arm_names, unfinished):
     by_task = {}
     for row in rows:
@@ -317,7 +327,12 @@ def report(rows, out_dir, task_ids, arm_names, unfinished):
         loaded.setdefault(json.dumps(row["environment"], sort_keys=True), []).append(row)
     for environment, of_environment in loaded.items():
         print(f"{len(of_environment)} runs: {environment}")
-    (out_dir / "scores.json").write_text(json.dumps(rows, indent=1))
+    kept = kept_rows(out_dir, {(task, arm) for task in task_ids for arm in arm_names})
+    if kept:
+        by_arm = collections.Counter(row["arm"] for row in kept)
+        print(f"\nscores.json keeps {len(kept)} rows an earlier score wrote for the tasks and arms this one did not "
+              f"grade: {', '.join(f'{arm} {count}' for arm, count in by_arm.items())}")
+    (out_dir / "scores.json").write_text(json.dumps(kept + rows, indent=1))
 
 
 def main():

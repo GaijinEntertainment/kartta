@@ -89,6 +89,11 @@ harness/harness eval score suite.json <out-dir>
   reads. It is an instruction too.
 - A run whose transcript holds a result is not asked again, so a stopped `run` continues where it ended and more
   `--runs` add to the ones made.
+- `scores.json` holds every task and arm scored in the out-dir. A `run` or `score` of some of them replaces the rows of
+  those it grades and keeps the others' rows while their transcripts remain, and the report counts the kept rows by
+  arm. A kept row was graded against the suite and the arms as they were then: after editing either, `score` every
+  task and arm, and remove the transcripts of a task or arm they no longer name, whose rows stay while the transcripts
+  do.
 - One run per cell cannot separate two arms: compare them on several runs of several tasks.
 
 ## Reading the report

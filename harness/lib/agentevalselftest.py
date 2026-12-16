@@ -228,6 +228,26 @@ class Eval(unittest.TestCase):
         row, = (row for row in json.loads((self.root / "out" / "scores.json").read_text()) if row["outside"])
         self.assertEqual(row["outside"][-1], "/tmp/outside file")
 
+    def test_score_of_one_arm_keeps_the_rows_of_the_others_while_their_transcripts_remain(self):
+        both = ["svc/api/handler.go", "svc/store/store.go"]
+        self.score({("t1", "base", 1): both, ("t1", "tool", 1): both, ("t1", "tool", 2): ["svc/doc.go"],
+                    ("t2", "base", 1): ["svc/doc.go"]})
+        scores = self.root / "out" / "scores.json"
+        earlier = {(row["task"], row["arm"], row["run"]): row for row in json.loads(scores.read_text())}
+        transcript = self.root / "out" / "runs" / "t1.base.1.jsonl"
+        transcript.write_text(transcript.read_text().replace('"svc/store/store.go"', '"svc/unrelated.go"'))
+        done = self.eval("score", "--arms", "base", "--only", "t1")
+        earlier[("t1", "base", 1)] |= {"found": 1, "missed": ["svc/store/store.go"], "extra": ["svc/unrelated.go"]}
+        self.assertEqual(sorted(json.dumps(row, sort_keys=True) for row in json.loads(scores.read_text())),
+                         sorted(json.dumps(row, sort_keys=True) for row in earlier.values()))
+        self.assertIn("\nscores.json keeps 3 rows an earlier score wrote for the tasks and arms this one did not "
+                      "grade: tool 2, base 1\n", done.stdout)
+        (self.root / "out" / "runs" / "t1.tool.2.jsonl").unlink()
+        self.eval("score", "--arms", "base", "--only", "t1")
+        self.assertEqual(sorted(json.dumps(row, sort_keys=True) for row in json.loads(scores.read_text())),
+                         sorted(json.dumps(row, sort_keys=True) for key, row in earlier.items()
+                                if key != ("t1", "tool", 2)))
+
     def test_mine_drafts_a_task_from_a_commit_that_changes_existing_files_in_several_places(self):
         wide = self.commit({"svc/api/handler.go": "3", "svc/store/store.go": "3", "svc/api/handler_test.go": "3",
                             "svc/doc.go": "3", "svc/new/added.go": "3"},
