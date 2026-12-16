@@ -7,9 +7,11 @@
 - `dump one <rev|checkout> <tree> --bin B [--language L,...] [--threads N]` builds the bins of `crates/edges` against
   the revision once, dumps the tree once, and prints the dump's path on the last line. `B` is `edges` (call pairs,
   self-calls included), `sites` (uses outside calls, one row per site and access), `implementors` (one-deep
-  implementor pairs in the `edges` columns), `includes` (each resolved include as an including/included pair) or
-  `extracts` (each claimed file's raw extraction, hashed whole and per field). A change to a symbol's parents runs
-  `edges`, `sites` and `implementors`, because the last two read parents that `edges` does not.
+  implementor pairs in the `edges` columns), `includes` (each resolved include as an including/included pair),
+  `extracts` (each claimed file's raw extraction, hashed whole and per field) or `ambiguous` (each definition whose
+  name's calls or uses bound none because several may be meant, with that count, its calls and uses, and the first
+  sites the answer lists). A change to a symbol's parents runs
+  `edges`, `sites`, `implementors` and `ambiguous`, because the last three read parents that `edges` does not.
 - `dump one <rev|checkout> --bin B --print-bin` builds a measuring bin and prints its path: `extract <file>...` (a
   file's raw extraction, printed whole), `extract-time`, `build-time <root> [languages]` (one build and no query; it
   builds Rust only unless given languages), `dhat <root> [cache-dir]`, `resolution <root> <languages> <runs>`,
@@ -65,5 +67,9 @@
   bundle holds, answer as one. An `edges` row gives the confidence that bound a pair, not the tier.
 - A `sites` dump costs, per name, its sites times its definitions: on wasmtime at one thread `sites` runs 33 s where
   `edges` runs 3.9 s. A full `sites` dump of linux takes about 17 minutes at 8 threads.
+- An `ambiguous` dump asks each definition the query `sites` asks, so it costs what `sites` costs: on tokio
+  (tokio-1.43.0, 789 files, 722 of them Rust) at 8 threads on Windows, the median of six rounds each, alternating, was
+  464 ms for `ambiguous` (440 to 625), 465 ms for `sites` (438 to 473) and 288 ms for `edges` (274 to 308). Their peak
+  footprint waits for a macOS run.
 - A rule with nine variants is nine builds: to compare them in one build, read an environment variable in a scratch
   checkout, and subtract a dump with no variant on.
