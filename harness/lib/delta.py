@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Compare two dumps of `edges` or `sites`: pairs added, removed, and moved between confidences; sample each kind.
 
-usage: harness edges delta <base.tsv> <head.tsv> [--show added|removed|moved] [--sample N] [--tier T] [--root TREE]
+usage: harness edges delta <base.tsv> <head.tsv> [--show POOL[,POOL...]|all] [--sample N] [--tier T] [--root TREE]
                 [--brief] [--by-target N] [--by-caller N] [--caller-path REGEX] [--caller-skip REGEX]
                 [--callee-path REGEX] [--target REGEX]
                 [--unbound] [--seed S]
@@ -12,8 +12,9 @@ base, under any caller of that file, so a pair whose caller was renamed shows it
 sampled pair's source line from the tree; an `includes` pair, which records no line, prints the first line of the
 including file that names the included file's name, with its number. --sample N with N past the pool prints all of it.
 --unbound narrows the removed pool, for --by-target and --sample, to the pairs whose line binds nothing in head.
---sample, --by-target and --by-caller draw from the --show pool, `added` by default; the sample opens with a line naming
-that pool, its size and how many it drew.
+--sample, --by-target and --by-caller draw from each --show pool in turn: `added`, `removed` or `moved`, a
+comma-separated list of them, or `all`, `added` by default. Each pool's sample opens with a line naming that pool, its
+size and how many it drew, and draws as a call with that pool alone would.
 """
 
 import argparse
@@ -92,13 +93,25 @@ def pair_line(root, key, line):
     return named or "?"
 
 
+POOLS = ("added", "removed", "moved")
+
+
+def pools_named(text):
+    names = POOLS if text == "all" else text.split(",")
+    unknown = [name for name in names if name not in POOLS]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"no pool {', '.join(unknown)}; pass all or a list of {', '.join(POOLS)}")
+    return list(dict.fromkeys(names))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("base")
     parser.add_argument("head")
     parser.add_argument("--sample", type=int, default=0)
     parser.add_argument("--seed", type=int, default=203)
-    parser.add_argument("--show", default="added", choices=["added", "removed", "moved"])
+    parser.add_argument("--show", default=["added"], type=pools_named, metavar="POOL[,POOL...]|all",
+                        help="the pools to tally and sample, of added, removed and moved (default added)")
     parser.add_argument("--tier", type=int)
     parser.add_argument("--root", help="the dumped tree, to print each sampled pair's source line")
     parser.add_argument("--brief", action="store_true", help="print each sampled pair alone, not the other side's")
@@ -145,16 +158,17 @@ def main():
     print(f"removed pairs whose line binds the same target under another caller: {renamed}")
 
     if args.unbound:
-        if args.show != "removed":
+        if "removed" not in args.show:
             parser.error("--unbound narrows the removed pairs; pass --show removed")
         bound = {(key[0], line) for key, (_, line) in unfiltered.items()}
         removed = [key for key in removed if (key[0], base[key][1]) not in bound]
         print(f"removed pairs whose line binds nothing in head: {len(removed)}")
 
-    if args.by_target or args.by_caller:
-        pool = {"added": added, "removed": removed, "moved": moved}[args.show]
+    pools = {"added": added, "removed": removed, "moved": moved}
+    for show in args.show:
+        pool = pools[show]
+        source = base if show == "removed" else head
         if args.tier is not None:
-            source = base if args.show == "removed" else head
             pool = [key for key in pool if source[key][0] == args.tier]
         tallies = (
             (args.by_caller, "caller file", lambda key: key[0]),
@@ -164,27 +178,23 @@ def main():
         )
         for largest, label, part in tallies:
             if largest:
-                print(f"{args.show} by {label}:")
+                print(f"{show} by {label}:")
                 for name, count in Counter(part(key) for key in pool).most_common(largest):
                     print(f"  {count:>6} {name}")
-
-    if args.sample:
-        pool = {"added": added, "removed": removed, "moved": moved}[args.show]
-        source = base if args.show == "removed" else head
-        if args.tier is not None:
-            pool = [key for key in pool if source[key][0] == args.tier]
-        other = {"added": by_site(base), "removed": by_site(head)}.get(args.show)
+        if not args.sample:
+            continue
+        other = by_site(base) if show == "added" else by_site(head) if show == "removed" else None
         picked = random.Random(args.seed).sample(sorted(pool), min(args.sample, len(pool)))
         at_tier = f" at tier {args.tier}" if args.tier is not None else ""
-        print(f"{args.show} sample: {len(picked)} of {len(pool)} pairs{at_tier}")
+        print(f"{show} sample: {len(picked)} of {len(pool)} pairs{at_tier}")
         for key in picked:
             confidence, line = source[key]
             extra = ""
-            if args.show == "moved":
+            if show == "moved":
                 extra = f"  (was {base[key][0]})"
             elif not args.brief:
                 there = other.get((key[0], line), [])
-                label = "now" if args.show == "removed" else "was"
+                label = "now" if show == "removed" else "was"
                 extra = f"  {label}: {targets(there)}"
             print(fmt(key, confidence, line) + extra)
             if args.root:
