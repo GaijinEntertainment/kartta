@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""usage: harness edges selftest
+
+Runs `edges ambiguous` over pairs of `ambiguous` dumps written under a temporary directory, one pair as the bin wrote it
+for a Rust fixture before and after a third method joins an ambiguous call, and checks the definitions it counts as
+moved, by direction, and those it samples. It builds and dumps nothing, reads no configured tree and needs no
+configuration.
+"""
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+READER = Path(__file__).resolve().parent / "ambiguousdiff.py"
+SOURCE = """\
+pub struct Alpha {
+    pub size: usize,
+}
+pub struct Beta {
+    pub size: usize,
+}
+
+impl Alpha {
+    pub fn go(&self) {}
+}
+
+impl Beta {
+    pub fn go(&self, step: u8) {}
+}
+
+pub fn drive<T>(value: T) {
+    value.go();
+    let _ = value.size;
+}
+
+pub struct Gamma;
+
+impl Gamma {
+    pub fn go(&self) {}
+}
+"""
+BASE = (
+    "src/lib.rs\tAlpha::go\t9\t1\t1\t0\tcall:src/lib.rs:17\n"
+    "src/lib.rs\tBeta::go\t13\t1\t1\t0\tcall:src/lib.rs:17\n"
+)
+TIP = BASE + "src/lib.rs\tGamma::go\t24\t1\t1\t0\tcall:src/lib.rs:17\n"
+
+
+class Ambiguous(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        self.write("tree/src/lib.rs", SOURCE)
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def compare(self, base, tip, *args):
+        done = subprocess.run([sys.executable, str(READER), self.write("base.tsv", base), self.write("tip.tsv", tip),
+                               *args], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_the_one_definition_whose_count_moved_is_named_alone(self):
+        lines = self.compare(BASE, TIP, "--sample", "30", "--root", str(self.root / "tree"))
+        self.assertEqual(lines[0], "definitions base=2 tip=3 moved=1 up=0 down=0 from_0=1 to_0=0")
+        self.assertEqual(lines[3:], [
+            "sampled 1 of 1 moved, seed 203",
+            "from_0 src/lib.rs:24 Gamma::go ambiguous 0->1 calls 0->1 uses 0->0",
+            "    | pub fn go(&self) {}",
+            "  + call src/lib.rs:17 | value.go();",
+        ])
+
+    def test_an_unchanged_pair_reports_no_move(self):
+        lines = self.compare(TIP, TIP, "--sample", "30")
+        self.assertEqual(lines, [
+            "definitions base=3 tip=3 moved=0 up=0 down=0 from_0=0 to_0=0",
+            "base ambiguous=3 calls=3 uses=0",
+            "tip ambiguous=3 calls=3 uses=0",
+        ])
+
+    def test_each_direction_is_counted_and_sampled(self):
+        base = ("a.py\tup\t1\t1\t1\t0\tcall:a.py:9\n"
+                "a.py\tdown\t2\t3\t1\t2\tcall:a.py:9\tread:a.py:10\twrite:a.py:11\n"
+                "a.py\tgone\t3\t2\t0\t2\tread:a.py:10\twrite:a.py:11\n"
+                "a.py\tkept\t4\t5\t5\t0\tcall:a.py:9\n")
+        tip = ("a.py\tup\t1\t2\t2\t0\tcall:a.py:9\tcall:a.py:12\n"
+               "a.py\tdown\t2\t1\t1\t0\tcall:a.py:9\n"
+               "a.py\tnew\t5\t1\t0\t1\tupdate:a.py:13\n"
+               "a.py\tkept\t4\t5\t5\t0\tcall:a.py:9\n")
+        lines = self.compare(base, tip, "--sample", "30")
+        self.assertEqual(lines[:3], [
+            "definitions base=4 tip=4 moved=4 up=1 down=1 from_0=1 to_0=1",
+            "base ambiguous=11 calls=7 uses=4",
+            "tip ambiguous=9 calls=8 uses=1",
+        ])
+        self.assertEqual(lines[4:], [
+            "down a.py:2 down ambiguous 3->1 calls 1->1 uses 2->0",
+            "  - read a.py:10",
+            "  - write a.py:11",
+            "to_0 a.py:3 gone ambiguous 2->0 calls 0->0 uses 2->0",
+            "  - read a.py:10",
+            "  - write a.py:11",
+            "from_0 a.py:5 new ambiguous 0->1 calls 0->0 uses 0->1",
+            "  + update a.py:13",
+            "up a.py:1 up ambiguous 1->2 calls 1->2 uses 0->0",
+            "  + call a.py:12",
+        ])
+        drawn = self.compare(base, tip, "--sample", "1", "--seed", "1")
+        self.assertEqual(drawn[3], "sampled 1 of 4 moved, seed 1")
+        rows = [line for line in drawn[4:] if not line.startswith(" ")]
+        self.assertEqual(len(rows), 1)
+        self.assertIn(rows[0].split()[2], {"up", "down", "gone", "new"})
+
+    def test_root_reads_an_escaped_path(self):
+        self.write("tree/d\\e.py", "def f():\n    g()\n")
+        lines = self.compare("", "d\\\\e.py\tf\t1\t1\t1\t0\tcall:d\\\\e.py:2\n", "--sample", "1", "--root",
+                             str(self.root / "tree"))
+        self.assertEqual(lines[-3:], [
+            "from_0 d\\\\e.py:1 f ambiguous 0->1 calls 0->1 uses 0->0",
+            "    | def f():",
+            "  + call d\\\\e.py:2 | g()",
+        ])
+
+    def test_a_site_splits_at_its_first_and_last_colon(self):
+        lines = self.compare("", "d:x/a.rs\tf\\tg\t1\t1\t0\t1\tread:d:x/a.rs:7\n", "--sample", "1")
+        self.assertEqual(lines[-2:], [
+            "from_0 d:x/a.rs:1 f\\tg ambiguous 0->1 calls 0->0 uses 0->1",
+            "  + read d:x/a.rs:7",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

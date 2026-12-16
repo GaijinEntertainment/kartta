@@ -14,8 +14,8 @@ directory holds `state.txt`, the changes that made it. The key is taken on each 
 checkout takes it once with --print-key and passes it to each call as --expect-key, which refuses a checkout edited
 since; a checkout edited while its bin builds is refused after the build.
 
-The dump bins write a TSV that `harness edges delta` (edges, sites, implementors, includes) or
-`harness symbols extracts` (extracts) compares:
+The dump bins write a TSV that `harness edges delta` (edges, sites, implementors, includes),
+`harness symbols extracts` (extracts) or `harness edges ambiguous` (ambiguous) compares:
   edges     every call pair of one language family, self-calls included
   sites     every use outside a call of one language family, one row per site and access
   implementors  every one-deep implementor pair of one language family, the implementor as the caller

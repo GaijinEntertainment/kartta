@@ -33,6 +33,11 @@ figure is judged on.
   copies. `edges onlyin <has.tsv> <lacks.tsv> <out.tsv>`: rows of one dump absent from another. `edges passed` and
   `edges declsite` print a sampled pair's target line and the nearest line that writes the callee's name. `edges
   readpool` reads a pooled pair on a minified line. `edges unbound <base> <tip> <root>` diffs two `unbound` lists.
+- `edges ambiguous <base.tsv> <tip.tsv> [--sample N --seed S --root TREE]` joins two `ambiguous` dumps on the
+  definition and counts the definitions whose ambiguous count moved, by direction (`up`, `down`, `from_0`, `to_0`),
+  beside each side's sums. `--sample` prints each drawn definition's counts on both sides and the listed sites only one
+  side lists, and `--root` their source lines. A definition with no row counts 0, so one that a change adds or removes
+  reads `from_0` or `to_0`. `edges selftest` checks it over fixture dumps.
 
 ## Extractions
 
