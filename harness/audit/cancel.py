@@ -45,6 +45,7 @@ def main():
     env["KARTTA_GREP_INDEX"] = ""
     env["KARTTA_THREADS"] = "2"
     env["KARTTA_WATCH"] = "off"
+    env["KARTTA_UPDATE_CHECK"] = "off"
 
     for run in range(3):
         proc = server(binary, env)

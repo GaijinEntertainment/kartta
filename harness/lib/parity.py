@@ -72,15 +72,16 @@ def log(message):
 
 
 def server_env(cache_dir=None, threads=None, grep_index=None):
-    """The caller's environment less every KARTTA_ variable, with the explicit tool set the plan speaks, the watch off,
-    the content cache and the grep index off unless given (a server told nothing defaults both on), and, when given, a
-    content cache, a thread count and a grep content index, a file or mmap one kept under the harness's own
-    directory."""
+    """The caller's environment less every KARTTA_ variable, with the explicit tool set the plan speaks, the watch and
+    the check for a newer release off, the content cache and the grep index off unless given (a server told nothing
+    defaults both on), and, when given, a content cache, a thread count and a grep content index, a file or mmap one
+    kept under the harness's own directory."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
     env["KARTTA_TOOLS"] = "explicit"
     env["KARTTA_CACHE_DIR"] = ""
     env["KARTTA_GREP_INDEX"] = ""
     env["KARTTA_WATCH"] = "off"
+    env["KARTTA_UPDATE_CHECK"] = "off"
     if cache_dir is not None:
         env["KARTTA_CACHE_DIR"] = str(cache_dir)
     if threads is not None:

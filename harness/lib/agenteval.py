@@ -114,6 +114,16 @@ def rooted(value, root):
     return value
 
 
+def arm_servers(arm, root):
+    """The arm's MCP servers rooted in the checkout, each one started by a command given KARTTA_UPDATE_CHECK=off
+    unless the arm's own env sets it."""
+    servers = rooted(arm.get("mcp", {}), root)
+    for server in servers.values():
+        if "command" in server:
+            server["env"] = {"KARTTA_UPDATE_CHECK": "off", **server.get("env", {})}
+    return servers
+
+
 def load_suite(path):
     with open(path) as handle:
         suite = json.load(handle)
@@ -190,7 +200,7 @@ def ask(task, arm, run, root, out_dir, options):
     path = transcript_path(out_dir, task, arm, run)
     if any(event.get("type") == "result" for event in events(path)):
         return
-    servers = rooted(arm.get("mcp", {}), root)
+    servers = arm_servers(arm, root)
     prompt = PROMPT + (NO_MEMORY_WRITES if options.no_memory_writes else "") + task["statement"]
     command = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
                "--setting-sources", "", "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers}),

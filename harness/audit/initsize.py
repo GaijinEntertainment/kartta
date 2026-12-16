@@ -9,7 +9,8 @@ import sys
 
 for binary in sys.argv[1:]:
     proc = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env={"KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off", "KARTTA_CACHE_DIR": "",
+                            env={"KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off", "KARTTA_UPDATE_CHECK": "off",
+                                 "KARTTA_CACHE_DIR": "",
                                  "KARTTA_GREP_INDEX": ""})
     message = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "audit", "version": "1"}}}

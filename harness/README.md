@@ -180,7 +180,9 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   `targets/<head12>-<digest8>/`. A build made by hand, outside `rev` and `dump one`, takes a `CARGO_TARGET_DIR` of
   its own per revision: two revisions built by hand into one target reused each other's path-crate artifacts and
   failed to compile (#1627).
-- `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit` and `KARTTA_WATCH=off`,
+- `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off`
+  and `KARTTA_UPDATE_CHECK=off`, the default of every server the harness starts, which `audit client --env` and an
+  eval arm's `env` can change,
   runs `index_repo` on the tree, then runs the plan below. A server that lists `index_root` (kartta #170 on) gets it as
   `index_root` and the tree's root on every later call, through the `Dialect` `notes/mcp-answers.md` describes; the
   answers file keeps the plan's words either way. An index call that fails stops the run with exit 1. It writes a `meta`
@@ -195,7 +197,8 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   `--timing` adds per tool the ms each run's calls took, summed over the calls both runs asked, and lists each such
   call of 500 ms or more on either side, slowest first; the verdict ignores `ms` either way.
 - `perf` alternates a and b each round (a, b, a, b, ...). Each run starts `/usr/bin/time -l kartta-mcp` with
-  `KARTTA_TOOLS=explicit` and `KARTTA_WATCH=off` and times `index_repo` from the client. It waits `--settle` seconds,
+  `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off` and `KARTTA_UPDATE_CHECK=off` and times `index_repo` from the client.
+  It waits `--settle` seconds,
   then reads the server's RSS with `ps` (the child of `time`, not `time` itself) and quits. It prints each run, and per
   side the min, max and median of build seconds, peak memory footprint, RSS after the build and max RSS. Its last five
   lines hold each field's two medians and b's change against a's, the instructions retired first, so `tail -4` keeps

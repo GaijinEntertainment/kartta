@@ -71,6 +71,7 @@ def main():
     env["KARTTA_CACHE_DIR"] = ""
     env["KARTTA_GREP_INDEX"] = ""
     env["KARTTA_THREADS"] = "2"
+    env["KARTTA_UPDATE_CHECK"] = "off"
     for pair in args.env:
         key, value = pair.split("=", 1)
         env[key] = value
