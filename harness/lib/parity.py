@@ -797,6 +797,7 @@ def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *,
     secs = time.monotonic() - started
     if error:
         raise RuntimeError(text)
+    load = load_averages()
     if settle:
         time.sleep(settle)
     rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip())
@@ -808,12 +809,17 @@ def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *,
         "instr_g": int(retired.group(1)) / 1e9 if retired else float("nan"),
         "secs": secs, "peak_mib": int(peak.group(1)) / 2**20 if peak else float("nan"),
         "rss_mib": rss / 1024, "maxrss_mib": int(maxrss.group(1)) / 2**20 if maxrss else float("nan"),
-        "index": text.splitlines()[0][:160],
+        "index": text.splitlines()[0][:160], "load": load,
     }
 
 
 def uptime():
     return subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip()
+
+
+def load_averages():
+    """The 1, 5 and 15-minute load averages, as a build's line prints them."""
+    return "/".join(f"{average:.2f}" for average in os.getloadavg())
 
 
 def unmeasurable(root):
@@ -889,14 +895,16 @@ def perf(args):
                 caches[side] = run_cache / side
                 caches[side].mkdir(parents=True)
                 run = build(side, binary, "fill")
-                print(f"{side} fill (not counted) secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f}", flush=True)
+                print(f"{side} fill (not counted) secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f} "
+                      f"load={run['load']}", flush=True)
         for round_ in range(args.rounds):
             order = list(sides.items())
             for side, binary in order[::-1] if round_ % 2 else order:
                 run = build(side, binary, f"round {round_ + 1}")
                 results[side].append(run)
                 print(f"{side} round {round_ + 1} secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f} "
-                      f"rss_after_build_mib={run['rss_mib']:.0f} maxrss_mib={run['maxrss_mib']:.0f}", flush=True)
+                      f"rss_after_build_mib={run['rss_mib']:.0f} maxrss_mib={run['maxrss_mib']:.0f} "
+                      f"load={run['load']}", flush=True)
     except BuildTimeout:
         return 1
     finally:

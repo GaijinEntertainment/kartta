@@ -3,9 +3,9 @@
 
 Checks what `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
-starts and the first build's time, and stops at a build past --limit, naming its side and round. The build is a
-stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's limit runs against a
-stand-in server process.
+starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
+and round. The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
+limit runs against a stand-in server process.
 """
 import argparse
 import contextlib
@@ -32,7 +32,7 @@ def stand_in(fail_side=None):
         if binary == fail_side:
             raise parity.BuildTimeout()
         return {"instr_g": 1.0, "secs": 3.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
-                "index": "indexed"}
+                "index": "indexed", "load": "1.00/0.50/0.25"}
 
     one_build.last_lines = []
     return one_build, calls
@@ -51,6 +51,7 @@ class Perf(unittest.TestCase):
         global parity
         import parity
         parity.uptime = lambda: "load averages: 0"
+        parity.load_averages = lambda: "1.00/0.50/0.25"
         cls.tree = cls.root / "tree"
         (cls.tree / "src").mkdir(parents=True)
         for rel in ("README", "src/a.rs", "src/b.rs"):
@@ -97,6 +98,14 @@ class Perf(unittest.TestCase):
         self.assertTrue(out[2].startswith("a fill started "), out[2])
         self.assertEqual(calls[1:3], [("a-bin", 5.0), ("b-bin", 5.0)])
         self.assertEqual(out[3], "first build 3.00 s: 6 builds take about 0.6 min")
+
+    def test_prints_the_load_with_each_build(self):
+        one_build, calls = stand_in()
+        code, out, err = self.run_perf(self.tree, one_build, rounds=2, warm=True)
+        builds = [line for line in out if " secs=" in line]
+        self.assertEqual(len(builds), 6, out)
+        for line in builds:
+            self.assertTrue(line.endswith(" load=1.00/0.50/0.25"), line)
 
     def test_stops_at_the_build_past_the_limit_naming_its_side_and_round(self):
         one_build, calls = stand_in(fail_side="b-bin")
@@ -176,7 +185,7 @@ class Perf(unittest.TestCase):
             parity.os.scandir = scandir
         self.assertEqual(out[1], f"tree {self.tree}: at least 2 entries, 1 directories unreadable")
 
-    def one_build_on(self, answer, delay, limit=0.5, timer=None, partial=False):
+    def one_build_on(self, answer, delay, limit=0.5, timer=None, partial=False, settle=0):
         """one_build on a stand-in server that answers every tool call `answer` after `delay` seconds, run as the child
         of a wrapper process as a server runs under /usr/bin/time, and with `partial` writes the start of its answer
         before the delay: the wrapper, which ends only once the server has, the BuildTimeout one_build raised or None,
@@ -242,7 +251,7 @@ class Perf(unittest.TestCase):
 
         def build():
             try:
-                figures.append(parity.one_build("server", str(self.tree), None, 0, limit=limit))
+                figures.append(parity.one_build("server", str(self.tree), None, settle, limit=limit))
             except parity.BuildTimeout as timeout:
                 raised.append(timeout)
 
@@ -284,6 +293,17 @@ class Perf(unittest.TestCase):
         server, timeout, figures = self.one_build_on('<index status="ready"/>', 1, limit=0)
         self.assertIsNone(timeout)
         self.assertGreaterEqual(figures["secs"], 1)
+
+    def test_one_build_reads_the_load_as_the_build_ends_before_it_settles(self):
+        events, real = [], (parity.load_averages, parity.time)
+        parity.load_averages = lambda: events.append("load") or "2.00/1.00/0.50"
+        parity.time = argparse.Namespace(monotonic=real[1].monotonic, sleep=lambda secs: events.append("settle"))
+        try:
+            server, timeout, figures = self.one_build_on('<index status="ready"/>', 0, limit=0, settle=3)
+        finally:
+            parity.load_averages, parity.time = real
+        self.assertEqual(events, ["load", "settle"])
+        self.assertEqual(figures["load"], "2.00/1.00/0.50")
 
     def test_one_build_waits_out_a_watchdog_that_fires_as_it_is_cancelled(self):
         class Late:

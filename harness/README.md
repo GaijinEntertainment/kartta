@@ -201,6 +201,7 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   the first build it prints the tree's entries, counted for at most 10 s; it prints a line as each build starts, and
   after the first build its seconds and the run's projected minutes. A build past `--limit` seconds (default 1800, 0
   for none) is killed, and the run stops with exit 1 and names the side and round, or the fill, it stopped at.
+  Each run's line, a fill's included, ends with the 1, 5 and 15-minute load averages as its build ended (`load=`).
   `parity selftest`, which CI runs, checks these over stand-in builds.
 - `call` is for chasing a difference by hand. It indexes once per restart, waits out a building index, logs the server's
   PID, asks each call `--repeat` times, and reports how many distinct answers each call got with their ms (min, median,
