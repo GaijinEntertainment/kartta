@@ -38,7 +38,10 @@ figure is judged on.
   sample misses. `edges acrosstrees` lists the directory pairs an added pair crosses, for a bind across vendored
   copies. `edges onlyin <has.tsv> <lacks.tsv> <out.tsv>`: rows of one dump absent from another. `edges passed` and
   `edges declsite` print a sampled pair's target line and the nearest line that writes the callee's name. `edges
-  readpool` reads a pooled pair on a minified line. `edges unbound <base> <tip> <root>` diffs two `unbound` lists.
+  readpool` reads a pooled pair on a minified line.
+- `edges unbound <base.tsv> <tip.tsv> [--show added|removed|moved --reason RE --sample N --seed S --root TREE]` keys
+  two `unbound` lists by site (path, line, callee and receiver) and counts each move between reasons, `-` on the side
+  where a site misses nothing, then samples the `--show` pool.
 - `edges ambiguous <base.tsv> <tip.tsv> [--sample N --seed S --root TREE]` joins two `ambiguous` dumps on the
   definition and counts the definitions whose ambiguous count moved, by direction (`up`, `down`, `from_0`, `to_0`),
   beside each side's sums. `--sample` prints each drawn definition's counts on both sides and the listed sites only one
@@ -72,7 +75,7 @@ figure is judged on.
   negative lookahead. A sample from an old base holds only if the per-tier counts match on the new one.
 - `pooled --show moved` reads `moved=0` for a change of access, since a `sites` row keys on it: draw from `--show
   added`. `pooled` piped to `head` dies on a broken pipe and leaves no `--out` file.
-- A read that moves between misses shows in no `edges` or `sites` dump: compare two `unbound` runs with `comm -3`.
+- A read that moves between misses shows in no `edges` or `sites` dump: compare two `unbound` runs with `edges unbound`.
   A file-scope call has no caller symbol, so it shows in no dump: ask its name with `parity diffcall ... find_callers`.
 - `symfield --field signature` reads `moved=0`, since it takes a field's first `Debug` line: use `sigdiff`.
   `usediff`, `symfield` and `symdiff` parse the `Debug` text, so they break when a record changes shape, and

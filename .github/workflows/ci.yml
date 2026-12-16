@@ -230,7 +230,7 @@ jobs:
         run: harness/harness leak selftest
       - name: the families check dumps every family whose crate builds from a differing crate
         run: harness/harness dump selftest
-      - name: the ambiguous-count reader names each definition whose count moved and no other
+      - name: the ambiguous-count and unbound readers name each definition or site that moved and no other
         run: harness/harness edges selftest
       - name: answers classify sorts apart the calls an edges delta explains and lists the lines it leaves
         run: harness/harness answers selftest
