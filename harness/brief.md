@@ -297,10 +297,12 @@ runs at the provider and does not count against N.
 Use `mcp__kartta__*` for navigation. Every agent shares one server, and the server holds one index per root.
 
 - Pass `root` on every call, as an absolute path: your worktree for the code you are changing, the main checkout for
-  the code as it is on `main`.
-- A call on a root the server holds no index of is a tool error that names `index_root`. Call `index_root` with that
-  root, then repeat the call. The server holds 4 roots and drops the one asked least recently, so the same error can
-  return for a root you indexed before.
+  the code as it is on `main`. A call that names no `root` and no absolute path answers for the server's launch root,
+  else for the git repository the server started in.
+- A call of any tool but `index_stats` on a root the server holds no index of starts the build of the index and waits
+  for it, 15 minutes at most. The server holds 4 roots and drops the one asked least recently, so a call on a root you
+  used before can wait for a build again. While all 4 roots are building, a call on another root answers `not indexed`
+  instead: repeat the call once one is built.
 - Report every wrong, missing, or partial-without-saying-so answer: the tool and its arguments, what it answered, what
   was true, and how you checked.
 
