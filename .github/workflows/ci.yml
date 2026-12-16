@@ -241,6 +241,8 @@ jobs:
             --drop-lines '^<ambiguous ' --drop-lines '^</match>$' --mask-text '(?m)/?>$'
       - name: parity perf refuses a whole volume, counts the tree, marks each build and stops at its time limit
         run: harness/harness parity selftest
+      - name: proof substitute names each substitution file that would not apply and applies one file at a time
+        run: harness/harness proof selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race
