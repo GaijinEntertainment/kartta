@@ -89,9 +89,9 @@ GROUPS = {
         "onlyin": ("onlyin.py", [], (), "rows of one dump absent from another"),
         "passed": ("passed.py", [], (), "per sampled pair, the target's line and the lines that write its name"),
         "declsite": ("declsite.py", [], (), "the nearest line above a site that writes the callee's name"),
-        "unbound": ("unbounddiff.py", [], (), "diff two unbound-call lists against the source"),
+        "unbound": ("unbounddiff.py", [], (), "unbound sites kept, moved between reasons, added and removed, sampled"),
         "ambiguous": ("ambiguousdiff.py", [], (), "definitions whose ambiguous count moved, by direction, sampled"),
-        "selftest": ("edgesselftest.py", [], (), "check what edges ambiguous counts and samples over two dumps"),
+        "selftest": ("edgesselftest.py", [], (), "check what edges ambiguous and edges unbound count and sample"),
     }),
     "symbols": ("compare extractions: symbols, fields, uses", {
         "extracts": ("extracts.py", [], (), "changed extractions per language and field"),

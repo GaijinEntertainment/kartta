@@ -4,8 +4,9 @@
 Runs `edges ambiguous` over pairs of `ambiguous` dumps written under a temporary directory, one pair as the bin wrote it
 for a Rust fixture before and after a third method joins an ambiguous call, and checks the definitions it counts as
 moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and
-checks the counts, pools, classes and samples they print. It builds and dumps nothing, reads no configured tree and
-needs no configuration.
+checks the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists, and
+checks the sites it keeps, the moves it counts between reasons and those it samples. It builds and dumps nothing,
+reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import unittest
 from pathlib import Path
 
 READER = Path(__file__).resolve().parent / "ambiguousdiff.py"
+UNBOUND = Path(__file__).resolve().parent / "unbounddiff.py"
 SOURCE = """\
 pub struct Alpha {
     pub size: usize,
@@ -238,6 +240,138 @@ class Delta(unittest.TestCase):
         lines = self.compare(EDGENORM, base=base, head=head)
         for line in ("rebound: 2", "callee-renamed: 0"):
             self.assertIn(line, lines)
+
+
+APP = """\
+def run(store):
+    store.save()
+    helper()
+    store.save()
+    print("x")
+    log(); log()
+"""
+UNBOUND_BASE = (
+    "Ambiguous\tapp.py:2\trun\tsave\tstore\n"
+    "Undefined\tapp.py:3\trun\thelper\t<none>\n"
+    "Ambiguous\tapp.py:4\trun\tsave\tstore\n"
+    "Undefined\tapp.py:6\trun\tlog\t<none>\n"
+    "Undefined\tapp.py:6\trun\tlog\t<none>\n"
+)
+UNBOUND_TIP = (
+    "Undefined\tapp.py:2\trun\tsave\tstore\n"
+    "Ambiguous\tapp.py:4\tRunner.run\tsave\tstore\n"
+    "NotAdmitted\tapp.py:5\tRunner.run\tprint\t<none>\n"
+    "Ambiguous\tapp.py:6\tRunner.run\tlog\t<none>\n"
+    "Undefined\tapp.py:6\tRunner.run\tlog\t<none>\n"
+)
+
+
+class Unbound(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        self.write("tree/app.py", APP)
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def compare(self, base, tip, *args):
+        done = subprocess.run([sys.executable, str(UNBOUND), self.write("base.tsv", base), self.write("tip.tsv", tip),
+                               *args], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_each_move_between_reasons_is_counted_by_site(self):
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP), [
+            "sites base=5 tip=5 kept=2 moved=2 added=1 removed=1",
+            "moves base -> tip:",
+            "       1 - -> NotAdmitted",
+            "       1 Ambiguous -> Undefined",
+            "       1 Undefined -> -",
+            "       1 Undefined -> Ambiguous",
+        ])
+
+    def test_a_site_is_its_path_line_callee_and_receiver(self):
+        base = "Ambiguous\ta.py:1\tf\tsave\tone\nUndefined\tb.py:1\tf\tsave\tone\n"
+        tip = ("Ambiguous\ta.py:1\tf\tsave\ttwo\nAmbiguous\ta.py:1\tf\tload\tone\n"
+               "Undefined\tc.py:1\tf\tsave\tone\n")
+        self.assertEqual(self.compare(base, tip)[0], "sites base=2 tip=3 kept=0 moved=0 added=3 removed=2")
+        base = "Ambiguous\ta.py:2\tf\tsave\tone\nUndefined\ta.py:3\tf\tsave\tone\n"
+        tip = "Undefined\ta.py:2\tf\tsave\tone\nAmbiguous\ta.py:3\tf\tsave\tone\n"
+        self.assertEqual(self.compare(base, tip)[0], "sites base=2 tip=2 kept=0 moved=2 added=0 removed=0")
+
+    def test_each_pool_is_sampled_with_its_source_line(self):
+        tree = str(self.root / "tree")
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--show", "moved", "--sample", "30", "--root",
+                                      tree)[6:], [
+            "sampled 2 of 2 moved, seed 203",
+            "Ambiguous -> Undefined app.py:2 run calls save on store",
+            "    | store.save()",
+            "Undefined -> Ambiguous app.py:6 Runner.run calls log",
+            "    | log(); log()",
+        ])
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--sample", "30", "--root", tree)[6:], [
+            "sampled 1 of 1 added, seed 203",
+            "- -> NotAdmitted app.py:5 Runner.run calls print",
+            '    | print("x")',
+        ])
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--show", "removed", "--sample", "30", "--root",
+                                      tree)[6:], [
+            "sampled 1 of 1 removed, seed 203",
+            "Undefined -> - app.py:3 run calls helper",
+            "    | helper()",
+        ])
+
+    def test_a_sample_below_the_pool_draws_by_its_seed(self):
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--show", "moved", "--sample", "1")[6:], [
+            "sampled 1 of 2 moved, seed 203",
+            "Ambiguous -> Undefined app.py:2 run calls save on store",
+        ])
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--show", "moved", "--sample", "1", "--seed",
+                                      "5")[6:], [
+            "sampled 1 of 2 moved, seed 5",
+            "Undefined -> Ambiguous app.py:6 Runner.run calls log",
+        ])
+
+    def test_root_reads_an_escaped_path(self):
+        self.write("tree/d\\e.py", "def f():\n    g()\n")
+        lines = self.compare("", "Undefined\td\\\\e.py:2\tf\tg\t<none>\n", "--sample", "1", "--root",
+                             str(self.root / "tree"))
+        self.assertEqual(lines[-2:], ["- -> Undefined d\\\\e.py:2 f calls g", "    | g()"])
+
+    def test_a_move_names_the_caller_whose_reason_moved(self):
+        base = "Ambiguous\ta.py:1\tone\tsave\tx\nAmbiguous\ta.py:1\ttwo\tsave\tx\n"
+        tip = "Ambiguous\ta.py:1\tone\tsave\tx\nUndefined\ta.py:1\ttwo\tsave\tx\n"
+        self.assertEqual(self.compare(base, tip, "--show", "moved", "--sample", "5")[-2:], [
+            "sampled 1 of 1 moved, seed 203",
+            "Ambiguous -> Undefined a.py:1 two calls save on x",
+        ])
+        base = "Ambiguous\ta.py:1\tone\tsave\tx\nUndefined\ta.py:1\ttwo\tsave\tx\n"
+        tip = "Undefined\ta.py:1\tone\tsave\tx\nAmbiguous\ta.py:1\ttwo\tsave\tx\n"
+        self.assertEqual(self.compare(base, tip, "--show", "moved", "--sample", "5"), [
+            "sites base=2 tip=2 kept=0 moved=2 added=0 removed=0",
+            "moves base -> tip:",
+            "       1 Ambiguous -> Undefined",
+            "       1 Undefined -> Ambiguous",
+            "sampled 2 of 2 moved, seed 203",
+            "Ambiguous -> Undefined a.py:1 one calls save on x",
+            "Undefined -> Ambiguous a.py:1 two calls save on x",
+        ])
+
+    def test_reason_narrows_the_pool_and_an_empty_pool_is_named(self):
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--show", "moved", "--reason", "^Undefined",
+                                      "--sample", "30")[6:], [
+            "sampled 1 of 1 moved matching ^Undefined, seed 203",
+            "Undefined -> Ambiguous app.py:6 Runner.run calls log",
+        ])
+        self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--show", "removed", "--reason", "Ambiguous",
+                                      "--sample", "30")[6:], [
+            "sampled 0 of 0 removed matching Ambiguous, seed 203",
+        ])
 
 
 if __name__ == "__main__":
