@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """usage: harness parity selftest
 
-Checks what `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
+Checks that `parity compare --timing` sums each tool's ms and lists the slow calls of two answers files, and what
+`parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
 starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
 and round. The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
@@ -10,6 +11,7 @@ limit runs against a stand-in server process.
 import argparse
 import contextlib
 import io
+import json
 import os
 import signal
 import sys
@@ -324,6 +326,53 @@ class Perf(unittest.TestCase):
         server, timeout, figures = self.one_build_on('<index status="ready"/>', 0, timer=Late)
         self.assertIsInstance(timeout, parity.BuildTimeout)
         self.assertIsNone(figures)
+
+    def compare_runs(self, calls, *flags):
+        """`parity compare` over two answers files of `calls`, each a tool, a key and its ms in run a and in run b,
+        None where the run did not ask it, every answer's text the same: its exit code and its lines."""
+        with tempfile.TemporaryDirectory(prefix="compare-selftest.") as held:
+            files = []
+            for side in (0, 1):
+                lines = [json.dumps({"meta": {"plan": 8, "tree": "/t"}})]
+                for seq, (tool, key, *ms) in enumerate(calls):
+                    if ms[side] is not None:
+                        lines.append(json.dumps({"seq": seq, "key": key, "tool": tool, "args": {}, "parents": [],
+                                                 "error": False, "ms": ms[side], "text": "same"}))
+                files.append(Path(held) / f"{'ab'[side]}.jsonl")
+                files[-1].write_text("\n".join(lines) + "\n")
+            argv, sys.argv = sys.argv, ["parity.py", "compare", *map(str, files), *flags]
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as exited:
+                    parity.main()
+            finally:
+                sys.argv = argv
+        return exited.exception.code, out.getvalue().splitlines()
+
+    TIMED = [("grep", "grep 1", 100, 300), ("grep", "grep 2", 700, 200), ("find_callers", "find_callers 1", 50, 450),
+             ("find_callers", "find_callers 2", 50, 500), ("list_dir", "list_dir 1", 900, None)]
+
+    def test_compare_timing_sums_each_tool_and_lists_the_slow_calls(self):
+        code, lines = self.compare_runs(self.TIMED, "--timing")
+        start = lines.index("ms of the calls both runs asked, per tool:")
+        self.assertEqual(lines[start + 2:start + 7], [
+            f"{'find_callers':22} {2:6} {100:10.1f} {950:10.1f} {'+850.0%':>7}",
+            f"{'grep':22} {2:6} {800:10.1f} {500:10.1f} {'-37.5%':>7}",
+            "calls of 500 ms or more on either side: 2",
+            f"  a {700:9.1f}  b {200:9.1f}  grep 2",
+            f"  a {50:9.1f}  b {500:9.1f}  find_callers 2",
+        ])
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_prints_no_timing_unless_asked(self):
+        code, lines = self.compare_runs(self.TIMED)
+        self.assertNotIn("ms of the calls both runs asked, per tool:", lines)
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_timing_leaves_the_verdict_to_the_answers(self):
+        code, lines = self.compare_runs(self.TIMED[:4], "--timing")
+        self.assertIn("calls of 500 ms or more on either side: 2", lines)
+        self.assertEqual(code, 0, lines)
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()

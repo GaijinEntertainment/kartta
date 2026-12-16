@@ -16,7 +16,8 @@ difference consists of.
 - `parity compare <a.jsonl> <b.jsonl>` prints `calls: a= b= differ= one-sided=`, a per-tool table and the first
   `--show` differences per tool; the last line is `IDENTICAL` or `DIFFERENT`, exit 0 or 1. It warns when the sides
   differ in plan version, stride, sample, tree or grep index, and compares them all the same. It reads a refresh
-  answer without its `elapsed_ms`, the time the refresh took, as it ignores each call's `ms`.
+  answer without its `elapsed_ms`, the time the refresh took, as it ignores each call's `ms`. `--timing` prints the
+  latency of the two runs: per tool the ms summed over the calls both asked, and each call of 500 ms or more.
 - `parity pair [--threads N] [--stride N] [--sample N] <base> <tip> <out-dir> <tree>...` runs `rev`, `answers` and
   `compare` per tree. Each tree's whole report goes to `<out-dir>/<tree>-compare.txt`; the output keeps it up to the
   first diff and ends with one summary line per tree. Exit 1 when any tree differs or a run failed. Two trees whose

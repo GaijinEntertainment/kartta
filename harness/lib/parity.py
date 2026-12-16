@@ -635,6 +635,32 @@ def graph_masks(language):
             rf'(?:(?:<(?:/?(?:{tags})\b|/match\b|match lang="{language}")[^\n]*|(?:{no_records})[^\n]*)\n?)+']
 
 
+SLOW_MS = 500
+
+
+def timing(a, b):
+    """Per tool the ms of the calls both runs asked, summed per side, and each such call that took SLOW_MS or more on
+    either side, slowest first."""
+    sums = collections.defaultdict(lambda: [0, 0.0, 0.0])
+    slow = []
+    for key in a.keys() & b.keys():
+        ms_a, ms_b = a[key]["ms"], b[key]["ms"]
+        row = sums[a[key]["tool"]]
+        row[0] += 1
+        row[1] += ms_a
+        row[2] += ms_b
+        if max(ms_a, ms_b) >= SLOW_MS:
+            slow.append((max(ms_a, ms_b), ms_a, ms_b, key))
+    print("ms of the calls both runs asked, per tool:")
+    print(f"{'tool':22} {'calls':>6} {'ms-a':>10} {'ms-b':>10} {'b vs a':>7}")
+    for tool, (calls, ms_a, ms_b) in sorted(sums.items()):
+        change = f"{(ms_b - ms_a) / ms_a * 100:+6.1f}%" if ms_a else "      -"
+        print(f"{tool:22} {calls:6} {ms_a:10.1f} {ms_b:10.1f} {change}")
+    print(f"calls of {SLOW_MS} ms or more on either side: {len(slow)}")
+    for _, ms_a, ms_b, key in sorted(slow, reverse=True):
+        print(f"  a {ms_a:9.1f}  b {ms_b:9.1f}  {key[:300]}")
+
+
 def compare(args):
     meta_a, a = load(args.a)
     meta_b, b = load(args.b)
@@ -713,6 +739,8 @@ def compare(args):
         print("differing answers by tool and the languages their records name (- when none does):")
         for (tool, language), count in sorted(languages.items(), key=lambda item: (item[0][0], -item[1])):
             print(f"  {tool:22} {language:10} {count:6}")
+    if args.timing:
+        timing(a, b)
     if traced:
         print("one-sided queries, by the tool whose differing answer they came from (already counted there):")
         for tool, count in traced.most_common():
@@ -1204,6 +1232,9 @@ def main():
                               "count them: a change that only moves confidence changes what a floor drops")
     command.add_argument("--by-language", action="store_true",
                          help="count the differing answers per tool by the lang= their records name")
+    command.add_argument("--timing", action="store_true",
+                         help="print per tool the ms each run's calls took, summed over the calls both runs asked, and "
+                              f"each call of {SLOW_MS} ms or more on either side; the verdict ignores ms either way")
     command.add_argument("--drop-lines", action="append", default=[], metavar="REGEX",
                          help="delete every answer line this pattern matches on both sides before comparing, so a "
                               "record, note or cut line a change adds or drops compares equal; repeatable")
