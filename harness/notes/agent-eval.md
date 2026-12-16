@@ -34,8 +34,9 @@ to prepare a change that was really made, and counts how much of that change it 
 - A tool is usually two arms: its server alone, and its server with `instructions` set to the text its installer
   writes for the agent. The first shows what the agent does unprompted; the second shows the tool as its users run it.
   Take that text from the installer as it is. A text written for the evaluation measures the text.
-- Give a server its root where it takes one. `kartta-mcp {root}` indexes at launch; without the root, every session
-  spends two calls on finding out that nothing is indexed.
+- Give a server its root where it takes one. `kartta-mcp {root}` indexes at launch. A `kartta-mcp` given no root, as
+  its argument or as `KARTTA_ROOT`, answers for the git repository that holds the directory it starts in, and a
+  checkout holds the files of the task's parent commit with no `.git`.
 - `setup` runs once per checkout, before any agent, so the time a tool takes to index is paid outside the runs. A
   setup that exits non-zero stops the command and prints the end of its output.
 - A third-party server reads the checkout. For a private tree, turn its telemetry off and deny it the network in the
