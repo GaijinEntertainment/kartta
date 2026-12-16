@@ -70,7 +70,9 @@ difference consists of.
   each line it moved, counts dropped, is a record naming an added pair, at its loc= or lines= and at=, a lost
   `<unresolved/>` record the pair replaces, or a closing tag; a call whose counts alone moved stays `counts`. It lists
   each call it leaves with at most four of its other lines, each cut at 220 characters; `answers selftest`, which CI
-  runs, checks this over fixtures.
+  runs, checks this over fixtures. `answers classify` takes several answers pairs, one per tree, and its `--symbols`
+  prints each symbol whose answers gained a line in any of them, a line the delta leaves under `--delta`, with the
+  answers and tools.
   `answers capcheck` checks every difference of a capped tool is a cut of the base's answer that keeps
   the cut line, and `answers importercut` the same for `find_importers`.
   `answers cutcount` checks `cut_lines` counts. `answers notemask <base> <tip> <tool> <phrase> [<replaced>]` counts
