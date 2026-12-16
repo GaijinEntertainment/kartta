@@ -84,7 +84,10 @@ difference consists of.
   `answers sample (--pair <base> <tip> [<root>])... [--tool T] [--show added|removed] [--sample N] [--seed S]` draws a
   sample of the `<match>` elements whose records a change moved, keyed per tree by `lang=` and `loc=`, and of the
   `grep` lines, keyed by file and line, over several trees' answers, and prints each with the records it gained or
-  lost and, under a root, their source lines; `answers selftest` checks it over two trees' fixture answers.
+  lost and, under a root, their source lines. `answers get <answers.jsonl>... --loc <path>:<line> [--tool T]`
+  prints the whole answer of each call whose `<match>` starts at that line, so a symbol the plan asked about needs no
+  `parity call`, and names the nearest locations its matches start at when none does. `answers selftest` checks
+  `sample` over two trees' fixture answers and `get` over fixture answers.
 
 ## Traps
 

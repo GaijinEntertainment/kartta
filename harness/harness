@@ -64,7 +64,8 @@ GROUPS = {
         "attrmove": ("attrmove.py", [], (), "check every moved attribute against the rules a change states"),
         "madehits": ("madehits.py", [], (), "find_symbols answers that list a {...} class"),
         "sample": ("answersample.py", [], (), "one seeded sample of the matches a change moved, over several trees"),
-        "selftest": ("classifyselftest.py", [], (), "what classify sorts with and without --delta and sample draws"),
+        "get": ("answerget.py", [], (), "the answers whose match holds the symbol at a path and line"),
+        "selftest": ("classifyselftest.py", [], (), "what classify sorts, sample draws and get finds, over fixtures"),
     }),
     "dump": ("graph and extraction dumps per revision and tree, and the measuring bins", {
         "one": ("dumpcache.py", [], BASE, "a cached dump of one revision or checkout on one tree; --print-bin builds a bin"),
