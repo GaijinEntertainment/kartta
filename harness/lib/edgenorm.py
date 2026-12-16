@@ -7,6 +7,7 @@ usage: harness edges edgenorm <base.tsv> <head.tsv> [--root TREE] [--show CLASS]
 starts reads as every call of it removed and added. Here a pair is (caller file, caller, site line, callee file,
 callee), so a line that moved is no difference, and each site's sides split as:
 - caller-renamed: the same callee from the same site under another caller name, a symbol that gained an owner;
+- callee-renamed: a callee in the same file at the same definition line under another name;
 - relinked: the same callee name in another file;
 - rebound: another callee name at that site;
 - new-site, gone-site: a pair with no counterpart at its site.
@@ -52,6 +53,7 @@ def main():
         olds, news = list(gone.get(site, [])), list(new.get(site, []))
         for test, name in (
             (lambda a, b: a[3] == b[3] and a[4] == b[4], "caller-renamed"),
+            (lambda a, b: a[3] == b[3] and base[a][5] == head[b][5], "callee-renamed"),
             (lambda a, b: a[4] == b[4], "relinked"),
         ):
             for old in list(olds):
@@ -69,7 +71,7 @@ def main():
         if base[key][6] != head[key][6]:
             tiers[(int(base[key][6]), int(head[key][6]))] += 1
     print("pairs base", len(base), "head", len(head), "both", len(base.keys() & head.keys()))
-    for name in ("new-site", "gone-site", "rebound", "relinked", "caller-renamed"):
+    for name in ("new-site", "gone-site", "rebound", "relinked", "caller-renamed", "callee-renamed"):
         print(f"{name}: {len(classes[name])}")
     print("tier moved on held pairs", sum(tiers.values()), tiers.most_common(8))
     gone_conf = collections.Counter(int(base[pair[0]][6]) for pair in classes["gone-site"])

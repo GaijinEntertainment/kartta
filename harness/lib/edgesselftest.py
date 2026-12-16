@@ -3,8 +3,9 @@
 
 Runs `edges ambiguous` over pairs of `ambiguous` dumps written under a temporary directory, one pair as the bin wrote it
 for a Rust fixture before and after a third method joins an ambiguous call, and checks the definitions it counts as
-moved, by direction, and those it samples. It runs `edges delta` over hand-written dumps and checks the counts,
-pools and samples it prints. It builds and dumps nothing, reads no configured tree and needs no configuration.
+moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and
+checks the counts, pools, classes and samples they print. It builds and dumps nothing, reads no configured tree and
+needs no configuration.
 """
 import subprocess
 import sys
@@ -64,6 +65,7 @@ EDGES_HEAD = (
 )
 SITES_BASE = "a.rs\tmain\t1\tb.rs\tOld\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
 SITES_HEAD = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
+EDGENORM = Path(__file__).resolve().parent / "edgenorm.py"
 
 
 class Ambiguous(unittest.TestCase):
@@ -224,6 +226,18 @@ class Delta(unittest.TestCase):
         head = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\na.rs\tmain\t1\tb.rs\tNew\t10\t3\t9\n"
         lines = self.compare(DELTA, "--show", "renamed", "--sample", "5", base=base, head=head)
         self.assertEqual(lines[-1], "  3 a.rs:4 main -> New @ b.rs:10  was:   3 a.rs:4 main -> Old @ b.rs:10")
+
+    def test_edgenorm_sets_a_renamed_callee_aside(self):
+        lines = self.compare(EDGENORM)
+        for line in ("rebound: 0", "caller-renamed: 1", "callee-renamed: 1"):
+            self.assertIn(line, lines)
+
+    def test_edgenorm_reads_a_callee_moved_to_another_place_as_rebound(self):
+        base = "a.rs\tmain\t1\tb.rs\tbefore\t20\t3\t5\na.rs\tmain\t1\tb.rs\tstays\t30\t3\t6\n"
+        head = "a.rs\tmain\t1\tb.rs\tafter\t40\t3\t5\na.rs\tmain\t1\tc.rs\tmoved\t30\t3\t6\n"
+        lines = self.compare(EDGENORM, base=base, head=head)
+        for line in ("rebound: 2", "callee-renamed: 0"):
+            self.assertIn(line, lines)
 
 
 if __name__ == "__main__":
