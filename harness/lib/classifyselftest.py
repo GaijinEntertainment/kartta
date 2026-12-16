@@ -4,7 +4,8 @@
 Runs `answers classify` over answers files and `edges` and `sites` dumps written under a temporary directory, and
 checks how it sorts the calls that differ with and without --delta, and the symbols --symbols names over two pairs.
 Runs `answers sample` over the answers files of two trees and the sources of one, and checks the matches it pools,
-draws and prints. It builds and runs no server, reads no configured tree and needs no configuration.
+draws and prints; runs `answers get` over fixture answers files, and checks the answers it finds by a location and
+the locations it names on a miss. It builds and runs no server, reads no configured tree and needs no configuration.
 """
 import json
 import subprocess
@@ -194,6 +195,10 @@ MAIN_READS = '<ref name="Main" lines="2" role="consumer" site="read" at="2"/>'
 RUN_READS = '<ref name="Run" lines="3-7" role="consumer" site="read" at="4"/>'
 IN_RUN = '<in name="Run" kind="method" lines="3-7"/>'
 SAVE_UNSURE = '<ambiguous name="Save" qn="Lib.Save" loc="b.cs:2-2" at="2"/>'
+CALL_PATH = ('<call_path from="App.Run" to="Lib.Load" total="1">\n'
+             '<match lang="csharp" from="App.Run" from_loc="a.cs:3-7" to="Lib.Load" to_loc="b.cs:7-9" hops="1" '
+             'max_hops="5">\n'
+             '<ref name="Run" qn="App.Run" loc="a.cs:3-7" at="6"/>\n</match>\n</call_path>')
 # tool, args, base text, tip text
 SAMPLE_CALLS = [
     ("find_callers", {"name": "Lib.Load"},
@@ -215,6 +220,7 @@ SAMPLE_CALLS = [
     ("grep", {"pattern": "Load"},
      '<grep pattern="Load" total="1">\n<file path="a.cs" total="1">\n6:    lib.Load();\n</file>\n</grep>',
      f'<grep pattern="Load" total="1">\n<file path="a.cs" total="1">\n{IN_RUN}\n6:    lib.Load();\n</file>\n</grep>'),
+    ("find_call_path", {"from": "App.Run", "to": "Lib.Load"}, CALL_PATH, CALL_PATH),
     ("index_stats", {}, '<index files="2"/>', '<index files="2"/>'),
 ]
 MAIN_PATH = '<match lang="{}" from="App.Main" from_loc="a.cs:2-2" to="Lib.Save" to_loc="b.cs:2-2" hops="1" max_hops="5"'
@@ -378,6 +384,67 @@ class Sample(TwoTrees):
         self.assertEqual(counts, [f"[{self.tree}] added: 2 find_references=1 grep=1", "[/two] added: 0",
                                   "pool added: 2 find_references=1 grep=1"])
         self.assertEqual(drawn, [])
+
+
+class Get(TwoTrees):
+    def test_get_prints_the_whole_answer_of_each_call_whose_match_starts_at_the_location(self):
+        tip = self.files["one", 1]
+        for loc in ("b.cs:7", "b.cs:7-9"):
+            done = self.run_reader("get", tip, "--loc", loc, "--tool", "find_callers", "--tool", "find_call_path")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout, "".join(f"== {tip} {tool} {json.dumps(args, sort_keys=True)}\n{text}\n"
+                                                  for tool, args, _, text in SAMPLE_CALLS
+                                                  if tool in ("find_callers", "find_call_path")))
+
+    def test_get_reads_each_file_in_turn_and_a_call_path_by_either_end(self):
+        longer = CALL_PATH.replace('hops="1"', 'hops="2"')
+        other = self.root / "other.jsonl"
+        other.write_text(answers(1, [("find_call_path", {"from": "App.Run", "to": "Lib.Load"}, "", longer)]),
+                         encoding="utf-8")
+        tip = self.files["one", 1]
+        done = self.run_reader("get", tip, str(other), "--loc", "a.cs:3", "--tool", "find_call_path")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        key = 'find_call_path {"from": "App.Run", "to": "Lib.Load"}'
+        self.assertEqual(done.stdout, "".join(f"== {name} {key}\n{text}\n"
+                                              for name, text in ((tip, CALL_PATH), (other, longer))))
+
+    def test_get_reads_a_location_the_answer_wrote_escaped(self):
+        quoted = self.root / "quoted.jsonl"
+        quoted.write_text(answers(1, [("find_callers", {"name": "Q"}, "",
+                                       '<callers of="Q" total="1">\n<match lang="csharp" of="Q" loc="q\\"x.cs:5-6" '
+                                       'total="0"/>\n</callers>')]), encoding="utf-8")
+        done = self.run_reader("get", str(quoted), "--loc", 'q"x.cs:5')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[0], f'== {quoted} find_callers {{"name": "Q"}}')
+
+    def test_get_names_the_nearest_locations_when_no_match_starts_there(self):
+        done = self.run_reader("get", self.files["one", 1], "--loc", "b.cs:8")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout.splitlines(), [
+            f"no match starts at b.cs:8 in {self.files['one', 1]} (7 calls)",
+            "  b.cs:7 find_call_path,find_callers",
+            "  b.cs:11 find_references",
+        ])
+        done = self.run_reader("get", self.files["one", 1], "--loc", "b.cs:7", "--tool", "grep")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout.splitlines(), [f"no match starts at b.cs:7 in {self.files['one', 1]} (1 calls)",
+                                                    "  no match of these calls starts in b.cs"])
+
+    def test_get_refuses_a_location_without_a_line(self):
+        done = self.run_reader("get", self.files["one", 1], "--loc", "b.cs:no")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--loc takes <path>:<line>, not b.cs:no", done.stderr)
+
+    def test_get_lists_five_locations_and_counts_the_rest(self):
+        calls = [("find_callers", {"name": f"Lib.F{n}"}, "",
+                  f'<callers of="Lib.F{n}" total="1">\n<match lang="csharp" of="F{n}" loc="c.cs:{n}0-{n}1" total="0"/>'
+                  '\n</callers>') for n in range(1, 8)]
+        path = self.root / "many.jsonl"
+        path.write_text(answers(1, calls), encoding="utf-8")
+        done = self.run_reader("get", str(path), "--loc", "c.cs:42")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout.splitlines()[1:], [f"  c.cs:{n}0 find_callers" for n in (4, 5, 3, 6, 2)]
+                         + ["  (2 more locations of c.cs)"])
 
 
 if __name__ == "__main__":
