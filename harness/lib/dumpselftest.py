@@ -2,7 +2,8 @@
 """usage: harness dump selftest
 
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
-commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks which
+commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
+refuses one state on both sides. Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. It builds and
 dumps nothing, reads no configured tree and needs no configuration.
 """
@@ -209,6 +210,54 @@ class Prune(unittest.TestCase):
             time.sleep(1)
             self.assertIsNone(waiting.poll())
         self.assertEqual(waiting.wait(timeout=60), 0)
+
+
+class OneStateOnBothSides(unittest.TestCase):
+    """`dump families` run through the router with one state on both sides, which no comparison can tell apart."""
+
+    @classmethod
+    def setUpClass(cls):
+        held = tempfile.TemporaryDirectory(prefix="families-same-selftest.")
+        cls.addClassCleanup(held.cleanup)
+        root = Path(held.name)
+        cls.repo = root / "kartta"
+        cls.repo.mkdir()
+        git = ["git", "-C", str(cls.repo), "-c", "user.name=selftest", "-c", "user.email=selftest@x"]
+        subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+        (cls.repo / "Cargo.toml").write_text("[workspace]\n")
+        subprocess.run([*git, "add", "Cargo.toml"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "the root"], check=True)
+        (cls.repo / "README.md").write_text("no crate builds from this\n")
+        subprocess.run([*git, "add", "README.md"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "a readme"], check=True)
+        cls.first, cls.head = subprocess.run([*git, "rev-parse", "HEAD~1", "HEAD"], check=True, capture_output=True,
+                                             text=True).stdout.split()
+        config = root / "config.toml"
+        config.write_text(f"[kartta]\ncheckout = {json.dumps(cls.repo.as_posix())}\n"
+                          f"[paths]\ncache = {json.dumps((root / 'cache').as_posix())}\n")
+        cls.families = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "families"]
+        cls.env = dict(os.environ, HARNESS_CONFIG=str(config))
+
+    def families_of(self, rev_a, rev_b):
+        return subprocess.run([*self.families, rev_a, rev_b, str(self.repo)], capture_output=True, text=True,
+                              env=self.env)
+
+    def test_a_revision_named_twice_is_refused_before_any_dump(self):
+        done = self.families_of(self.head, self.head)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(f"one state, key {self.head[:12]}", done.stderr)
+        self.assertEqual(done.stdout, "")
+
+    def test_a_clean_checkout_and_its_head_are_one_state(self):
+        done = self.families_of(str(self.repo), self.head)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("one state", done.stderr)
+
+    def test_two_states_whose_built_sources_match_read_every_family_same(self):
+        done = self.families_of(self.first, self.head)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("sources that differ: none", done.stdout)
+        self.assertIn(" DIFF=0", done.stdout)
 
 
 def main():
