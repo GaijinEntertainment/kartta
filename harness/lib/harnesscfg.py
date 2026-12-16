@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "config.example.toml"
 TREE_KEYS = {"name", "url", "rev", "path", "languages", "private", "repo", "public_name", "public_prefixes",
              "third_party", "closed_dirs", "closed_vendor", "subroots", "public_copy"}
-USAGE = "usage: harness config check | get <dotted.key> | tree <name> [field]"
+USAGE = "usage: harness config check | get <dotted.key> | tree <name|preset> [field]"
 _loaded = None
 
 
@@ -115,8 +115,31 @@ def tree(name):
     fail(f"{config_path()} names no tree `{name}`: the trees are {', '.join(t['name'] for t in configured) or 'none'}")
 
 
+def presets():
+    """Each preset by name, as the names of its trees: configured trees, at least one and each once, under no tree's
+    name."""
+    named = get("presets", default={}, required=False)
+    if not isinstance(named, dict):
+        fail(f"{config_path()}: `presets` is not a table: {EXAMPLE} documents it")
+    configured = [each["name"] for each in trees()]
+    for preset, members in named.items():
+        if preset in configured:
+            fail(f"{config_path()}: preset `{preset}` has the name of a tree")
+        if not isinstance(members, list) or not members or not all(isinstance(each, str) for each in members):
+            fail(f"{config_path()}: preset `{preset}` is not a list of tree names: {EXAMPLE} documents it")
+        repeated = sorted({each for each in members if members.count(each) > 1})
+        if repeated:
+            fail(f"{config_path()}: preset `{preset}` names {', '.join(repeated)} more than once")
+        unknown = [each for each in members if each not in configured]
+        if unknown:
+            fail(f"{config_path()}: preset `{preset}` names no tree {', '.join(unknown)}: "
+                 f"the trees are {', '.join(configured) or 'none'}")
+    return named
+
+
 def main(argv):
-    """`harness config get KEY` prints one value; `harness config check` validates the file and prints the trees."""
+    """`harness config get KEY` prints one value; `harness config check` validates the file and prints the trees and
+    presets; `harness config tree NAME` prints a tree's field, or each field of a preset's trees, one per line."""
     if "-h" in argv or "--help" in argv:
         print(USAGE)
     elif argv[:1] == ["get"] and len(argv) == 2:
@@ -124,8 +147,9 @@ def main(argv):
         print(expand(value) if isinstance(value, str) else " ".join(map(str, value)) if isinstance(value, list) else value)
     elif argv[:1] == ["tree"] and len(argv) in (2, 3):
         field = argv[2] if len(argv) == 3 else "path"
-        value = tree(argv[1]).get(field, "")
-        print(",".join(value) if isinstance(value, list) else expand(value) if field == "repo" and value else value)
+        for name in presets().get(argv[1]) or [argv[1]]:
+            value = tree(name).get(field, "")
+            print(",".join(value) if isinstance(value, list) else expand(value) if field == "repo" and value else value)
     elif argv == ["check"]:
         print(f"config: {config_path()}")
         for key in ("kartta.checkout", "kartta.github", "paths.cache", "paths.work"):
@@ -134,6 +158,8 @@ def main(argv):
             state = "present" if each["path"].exists() else "missing"
             kind = "private" if each["private"] else f"public {each.get('rev', '?')[:12]}"
             print(f"tree {each['name']}: {each['path']} ({kind}, {','.join(each['languages'])}, {state})")
+        for preset, members in presets().items():
+            print(f"preset {preset}: {','.join(members)}")
     else:
         print(USAGE, file=sys.stderr)
         return 2

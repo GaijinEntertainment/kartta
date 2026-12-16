@@ -223,7 +223,8 @@ jobs:
           harness/harness config check
       - name: the harness's language table holds every language the crates ship
         run: harness/harness config languages
-      - name: a harness in a worktree with no configuration of its own reads the main checkout's
+      - name: a harness in a worktree with no configuration of its own reads the main checkout's; config tree prints
+          each tree of a preset, and a preset naming no configured tree stops the command
         run: harness/harness config selftest
       - name: the leak check flags what throwaway private trees hold and passes what they publish
         run: harness/harness leak selftest
