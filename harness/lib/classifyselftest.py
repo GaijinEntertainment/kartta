@@ -2,8 +2,9 @@
 """usage: harness answers selftest
 
 Runs `answers classify` over answers files and `edges` and `sites` dumps written under a temporary directory, and
-checks how it sorts the calls that differ with and without --delta, and the symbols --symbols names over two pairs. It
-builds and runs no server, reads no configured tree and needs no configuration.
+checks how it sorts the calls that differ with and without --delta, and the symbols --symbols names over two pairs.
+Runs `answers sample` over the answers files of two trees and the sources of one, and checks the matches it pools,
+draws and prints. It builds and runs no server, reads no configured tree and needs no configuration.
 """
 import json
 import subprocess
@@ -176,6 +177,207 @@ class Classify(unittest.TestCase):
                               capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(done.returncode, 2)
         self.assertIn("answers files come in pairs", done.stderr)
+
+
+SAMPLE_TREE = {
+    "a.cs": "class App {\n  void Main() {}\n  void Run() {\n    var x = 1;\n    lib.Save();\n    lib.Load();\n  }\n}\n",
+    "b.cs": "class Lib {\n  void Save() {}\n}\n",
+}
+LOAD = '<match lang="csharp" of="Load" qn="Lib.Load" loc="b.cs:7-9" total="{}"'
+RUN_CALLS_LOAD = '<ref name="Run" qn="App.Run" loc="a.cs:3-7" role="consumer" hops="1" at="6"/>'
+RUN = '<match lang="csharp" of="Run" qn="App.Run" loc="a.cs:3-7" total="{}">'
+SAVE_AT_5 = '<ref name="Save" qn="Lib.Save" loc="b.cs:2-2" role="consumer" hops="1" at="5"/>'
+UNBOUND_LOAD = '<unresolved name="Load" receiver="lib" at="6" miss="no_definition"/>'
+BOUND_LOAD = '<ref name="Load" qn="Lib.Load" loc="b.cs:7-9" role="consumer" hops="1" at="6"/>'
+MODE = '<match lang="csharp" of="Mode" qn="Lib.Mode" loc="b.cs:11" total="{}">'
+MAIN_READS = '<ref name="Main" lines="2" role="consumer" site="read" at="2"/>'
+RUN_READS = '<ref name="Run" lines="3-7" role="consumer" site="read" at="4"/>'
+IN_RUN = '<in name="Run" kind="method" lines="3-7"/>'
+SAVE_UNSURE = '<ambiguous name="Save" qn="Lib.Save" loc="b.cs:2-2" at="2"/>'
+# tool, args, base text, tip text
+SAMPLE_CALLS = [
+    ("find_callers", {"name": "Lib.Load"},
+     '<callers of="Lib.Load" total="2">\n<match lang="rust" of="Load" loc="b.cs:7-9" total="0"/>\n'
+     + LOAD.format(0) + '/>\n</callers>',
+     '<callers of="Lib.Load" total="2">\n<match lang="rust" of="Load" loc="b.cs:7-9" total="0"/>\n'
+     + LOAD.format(1) + f'>\n{RUN_CALLS_LOAD}\n</match>\n</callers>'),
+    ("find_callers", {"name": "Lib.Load", "path_prefix": "b.cs"},
+     f'<callers of="Lib.Load" total="1">\n{LOAD.format(0)}/>\n</callers>',
+     f'<callers of="Lib.Load" total="1">\n{LOAD.format(1)}>\n{RUN_CALLS_LOAD}\n</match>\n</callers>'),
+    ("find_callees", {"name": "App.Run"},
+     f'<callees of="App.Run" total="1">\n{RUN.format(2)}\n{SAVE_AT_5}\n{UNBOUND_LOAD}\n</match>\n</callees>',
+     f'<callees of="App.Run" total="1">\n{RUN.format(2)}\n{SAVE_AT_5}\n{BOUND_LOAD}\n</match>\n</callees>'),
+    ("find_references", {"name": "Lib.Mode"},
+     f'<references of="Lib.Mode" total="1">\n{MODE.format(1)}\n<file path="a.cs" total="1">\n{MAIN_READS}\n'
+     '</file>\n</match>\n</references>',
+     f'<references of="Lib.Mode" total="1">\n{MODE.format(2)}\n<file path="a.cs" total="2">\n{MAIN_READS}\n'
+     f'{RUN_READS}\n</file>\n{SAVE_UNSURE}\n</match>\n</references>'),
+    ("grep", {"pattern": "Load"},
+     '<grep pattern="Load" total="1">\n<file path="a.cs" total="1">\n6:    lib.Load();\n</file>\n</grep>',
+     f'<grep pattern="Load" total="1">\n<file path="a.cs" total="1">\n{IN_RUN}\n6:    lib.Load();\n</file>\n</grep>'),
+    ("index_stats", {}, '<index files="2"/>', '<index files="2"/>'),
+]
+MAIN_PATH = '<match lang="{}" from="App.Main" from_loc="a.cs:2-2" to="Lib.Save" to_loc="b.cs:2-2" hops="1" max_hops="5"'
+MAIN_HOP = '<ref name="Main" qn="App.Main" loc="a.cs:2-2" at="2"/>'
+OTHER_TREE_CALLS = [
+    ("find_callees", {"name": "App.Main"},
+     '<callees of="App.Main" total="1">\n<match lang="csharp" of="Main" loc="a.cs:2-2" total="0"/>\n</callees>',
+     '<callees of="App.Main" total="1">\n<match lang="csharp" of="Main" loc="a.cs:2-2" total="1">\n'
+     f'{SAVE_AT_5}\n</match>\n</callees>'),
+    ("index_stats", {}, '<index files="1"/>', '<index files="2"/>'),
+    ("index_stats", {"coverage": True}, '<index files="1" edges="3"/>', '<index files="2" edges="3"/>'),
+    ("find_call_path", {"from": "App.Main", "to": "Lib.Save"},
+     f'<call_path from="App.Main" to="Lib.Save" total="2">\n{MAIN_PATH.format("rust")}>\n{MAIN_HOP}\n</match>\n'
+     + MAIN_PATH.format("csharp").replace('hops="1"', 'found="false"') + '/>\n</call_path>',
+     f'<call_path from="App.Main" to="Lib.Save" total="2">\n{MAIN_PATH.format("rust")}>\n{MAIN_HOP}\n</match>\n'
+     f'{MAIN_PATH.format("csharp")}>\n{MAIN_HOP}\n</match>\n</call_path>'),
+]
+
+
+class TwoTrees(unittest.TestCase):
+    """The answers files of two trees, the first with its sources."""
+
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="sample-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        self.tree = self.root / "tree"
+        self.tree.mkdir()
+        for name, text in SAMPLE_TREE.items():
+            (self.tree / name).write_text(text, encoding="utf-8")
+        self.files = {}
+        for name, calls in (("one", SAMPLE_CALLS), ("two", OTHER_TREE_CALLS)):
+            for side in (0, 1):
+                text = answers(side, calls).replace('{"plan": 5}', f'{{"plan": 5, "tree": "/{name}"}}')
+                path = self.root / f"{name}=@{side}.jsonl"
+                path.write_text(text, encoding="utf-8")
+                self.files[name, side] = str(path)
+
+    def run_reader(self, action, *args):
+        return subprocess.run([sys.executable, str(READER.parent.parent / "harness"), "answers", action, *args],
+                              capture_output=True, text=True, encoding="utf-8")
+
+
+class Sample(TwoTrees):
+    def sample(self, *args):
+        pairs = ["--pair", self.files["one", 0], self.files["one", 1], str(self.tree),
+                 "--pair", self.files["two", 0], self.files["two", 1]]
+        done = self.run_reader("sample", *pairs, *args)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        head, _, drawn = done.stdout.partition("\n\n")
+        return head.splitlines(), sorted(drawn.strip().split("\n\n")) if drawn else []
+
+    def test_sample_draws_the_same_matches_again_from_one_seed_and_keeps_them_in_out(self):
+        out = self.root / "drawn.txt"
+        first = self.sample("--sample", "2", "--seed", "7", "--out", str(out))
+        self.assertEqual([block.split("\n")[0] for block in first[1]],
+                         sorted(["[/two] index_stats {}", f'[{self.tree}] find_callees {{"name": "App.Run"}}']))
+        self.assertEqual(sorted(out.read_text(encoding="utf-8").strip().split("\n\n")), first[1])
+        self.assertEqual(self.sample("--sample", "2", "--seed", "7"), first)
+
+    def test_sample_without_a_root_names_the_file_a_record_is_listed_under(self):
+        done = self.run_reader("sample", "--pair", self.files["one", 0], self.files["one", 1],
+                               "--tool", "find_references")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.partition("\n\n")[2].splitlines(), [
+            '[/one] find_references {"name": "Lib.Mode"}', f"  {MODE.format(2)}", f"  + {RUN_READS}", "      in a.cs",
+            f"  + {SAVE_UNSURE}",
+        ])
+
+    def test_sample_reads_an_escaped_path_as_the_answer_wrote_it(self):
+        moved_call = [("find_callers", {"name": "Q"}, '<callers of="Q" total="0"/>',
+                       '<callers of="Q" total="1">\n<match lang="csharp" of="Q" loc="b.cs:1-3" total="1">\n'
+                       '<ref name="R" loc="r\\"s.cs:2-2" at="2"/>\n</match>\n</callers>'),
+                      ("grep", {"pattern": "Q"}, '<grep pattern="Q" total="0"/>',
+                       '<grep pattern="Q" total="1">\n<file path="g\\"h.cs" total="1">\n3:Q\n</file>\n</grep>')]
+        for side in (0, 1):
+            (self.root / f"quoted-{side}.jsonl").write_text(answers(side, moved_call), encoding="utf-8")
+        done = self.run_reader("sample", "--pair", str(self.root / "quoted-0.jsonl"),
+                               str(self.root / "quoted-1.jsonl"), str(self.tree))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        printed = done.stdout.splitlines()
+        self.assertIn('      r"s.cs:2: (no such file under the root)', printed)
+        self.assertIn('  <file path="g\\"h.cs" total="1">', printed)
+
+    def test_sample_keeps_apart_grep_lines_of_one_number_in_two_files(self):
+        grep = [("grep", {"pattern": "x"},
+                 '<grep pattern="x" total="2">\n<file path="a.cs" total="1">\n4:    var x = 1;\n</file>\n'
+                 '<file path="c.cs" total="1">\n4:x\n</file>\n</grep>',
+                 f'<grep pattern="x" total="2">\n<file path="a.cs" total="1">\n{IN_RUN}\n4:    var x = 1;\n</file>\n'
+                 '<file path="c.cs" total="1">\n<in name="Y" kind="field" lines="2-5"/>\n4:x\n</file>\n</grep>')]
+        for side in (0, 1):
+            (self.root / f"grep-{side}.jsonl").write_text(answers(side, grep), encoding="utf-8")
+        done = self.run_reader("sample", "--pair", str(self.root / "grep-0.jsonl"), str(self.root / "grep-1.jsonl"),
+                               "--sample", "0")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-1], "pool added: 2 grep=2")
+
+    def test_sample_reads_an_at_in_the_file_of_its_caller_loc(self):
+        walk = [("find_callees", {"name": "App.Run", "hops": 2},
+                 f'<callees of="App.Run" total="1">\n{RUN.format(0)}\n</match>\n</callees>',
+                 f'<callees of="App.Run" total="1">\n{RUN.format(1)}\n'
+                 '<unresolved name="Flush" at="2" caller_loc="b.cs:1-3" miss="no_definition"/>\n</match>\n</callees>')]
+        for side in (0, 1):
+            (self.root / f"walk-{side}.jsonl").write_text(answers(side, walk), encoding="utf-8")
+        done = self.run_reader("sample", "--pair", str(self.root / "walk-0.jsonl"),
+                               str(self.root / "walk-1.jsonl"), str(self.tree))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-2:], [
+            '  + <unresolved name="Flush" at="2" caller_loc="b.cs:1-3" miss="no_definition"/>',
+            "      b.cs:2: void Save() {}",
+        ])
+
+    def test_sample_refuses_a_negative_count_and_empties_out_when_it_draws_none(self):
+        out = self.root / "drawn.txt"
+        out.write_text("a stale sample\n", encoding="utf-8")
+        self.sample("--sample", "0", "--out", str(out))
+        self.assertEqual(out.read_text(encoding="utf-8"), "")
+        done = self.run_reader("sample", "--pair", self.files["two", 0], self.files["two", 1],
+                               "--sample", "-1")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--sample takes 0 or more", done.stderr)
+
+    def test_sample_pools_each_moved_match_once_per_tree_and_prints_its_gained_records_with_their_source(self):
+        tree = str(self.tree)
+        counts, drawn = self.sample("--seed", "7")
+        self.assertEqual(counts, [
+            f"[{tree}] added: 4 find_callees=1 find_callers=1 find_references=1 grep=1",
+            "[/two] added: 4 find_call_path=1 find_callees=1 index_stats=2",
+            "pool added: 8 find_call_path=1 find_callees=2 find_callers=1 find_references=1 grep=1 index_stats=2",
+            "sample 8 of 8, seed 7",
+        ])
+        self.assertEqual(drawn, sorted([
+            f'[/two] find_callees {{"name": "App.Main"}}\n'
+            '  <match lang="csharp" of="Main" loc="a.cs:2-2" total="1">\n'
+            f'  + {SAVE_AT_5}',
+            '[/two] index_stats {}\n  <index files="2"/>\n  + <index files="2"/>',
+            f'[/two] find_call_path {{"from": "App.Main", "to": "Lib.Save"}}\n  {MAIN_PATH.format("csharp")}>\n'
+            f'  + {MAIN_HOP}',
+            '[/two] index_stats {"coverage": true}\n  <index files="2" edges="3"/>\n  + <index files="2" edges="3"/>',
+            f'[{tree}] find_callees {{"name": "App.Run"}}\n  {RUN.format(2)}\n  + {BOUND_LOAD}\n'
+            '      a.cs:6: lib.Load();',
+            f'[{tree}] find_callers {{"name": "Lib.Load"}}\n  {LOAD.format(1)}>\n  + {RUN_CALLS_LOAD}\n'
+            '      a.cs:6: lib.Load();',
+            f'[{tree}] find_references {{"name": "Lib.Mode"}}\n  {MODE.format(2)}\n  + {RUN_READS}\n'
+            f'      a.cs:4: var x = 1;\n  + {SAVE_UNSURE}\n      b.cs:2: void Save() {{}}',
+            f'[{tree}] grep {{"pattern": "Load"}}\n  <file path="a.cs" total="1">\n  + {IN_RUN}\n'
+            '      a.cs:3: void Run() {',
+        ]))
+
+    def test_sample_of_removed_records_reads_an_unbound_call_in_the_match_file(self):
+        counts, drawn = self.sample("--show", "removed")
+        self.assertEqual(counts[-2:], ["pool removed: 3 find_callees=1 index_stats=2", "sample 3 of 3, seed 203"])
+        self.assertEqual(drawn, sorted(['[/two] index_stats {"coverage": true}\n  <index files="1" edges="3"/>\n'
+                                 '  - <index files="1" edges="3"/>',
+                                 '[/two] index_stats {}\n  <index files="1"/>\n  - <index files="1"/>',
+                                 f'[{self.tree}] find_callees {{"name": "App.Run"}}\n  {RUN.format(2)}\n'
+                                 f'  - {UNBOUND_LOAD}\n      a.cs:6: lib.Load();']))
+
+    def test_sample_keeps_the_tools_asked_and_counts_alone_at_zero(self):
+        counts, drawn = self.sample("--tool", "grep", "--tool", "find_references", "--sample", "0")
+        self.assertEqual(counts, [f"[{self.tree}] added: 2 find_references=1 grep=1", "[/two] added: 0",
+                                  "pool added: 2 find_references=1 grep=1"])
+        self.assertEqual(drawn, [])
 
 
 if __name__ == "__main__":
