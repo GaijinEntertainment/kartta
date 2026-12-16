@@ -23,8 +23,10 @@ figure is judged on.
   and `--from-tier` take a set of confidences, `95,90`, or a floor, `85+`, so one draw weighs several tiers. Draw each
   side's sample this way, not per tree: it weighs each tree by what it moves. `--from -` reads `dump many`'s lines on
   stdin. `--sample 0` prints counts alone, and ends in a blank line, so select `^all` rather than `tail -1`.
-- `edges between <edges.tsv> [--caller-path RE --callee-path RE]`: the pairs one dump holds between two parts of a
-  tree, with the caller files, a count per confidence and the most-bound callees.
+- `edges between <edges.tsv> [--caller-path RE --callee-path RE --tier T[,T...]|T+ --source RE --root TREE]`: the
+  pairs one dump holds between two parts of a tree, with the caller files, a count per confidence and the most-bound
+  callees. `--source` keeps the pairs whose call line matches, over the whole dump rather than a delta's pool, and
+  counts as `unread=N` the pairs whose call line it cannot read.
 - `edges selfpairs <edges.tsv> [<root>] [--sample N --tier T --seed S]`: the self pairs per confidence, those on an
   operand other than `this`, and a seeded sample with each call line.
 - Keyed for a change that moves symbols: `edges rehomed` splits a delta by what moved at each site (`rehomed`,

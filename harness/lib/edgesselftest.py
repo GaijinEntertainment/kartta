@@ -6,8 +6,9 @@ for a Rust fixture before and after a third method joins an ambiguous call, and 
 moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and checks
 the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and `edges`
 dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it joins to a
-miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the pairs its tier sets and floors keep.
-It builds and dumps nothing, reads no configured tree and needs no configuration.
+miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the pairs its tier sets and floors keep,
+and `edges between` over one such dump and checks the pairs its source and tier filters keep and the rows it cannot
+read. It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -74,6 +75,7 @@ POOLED = Path(__file__).resolve().parent / "pooled.py"
 TREE = {
     "src/a.rs": "fn main() {\n    std::mem::take(x);\n    helper();\n    Thing::new();\n}\n",
     "src/b.rs": "pub fn helper() {}\nimpl Ext for Foo { fn take() {} }\npub enum Thing { A }\nfn new() {}\n",
+    "src/long.rs": "fn f() { " + "x" * 200 + "(); needle(); }\n",
 }
 POOLED_BASE = (
     "src/a.rs\tmain\t1\tsrc/b.rs\thelper\t1\t95\t3\n"
@@ -86,6 +88,7 @@ POOLED_HEAD = (
     "src/a.rs\tmain\t1\tsrc/b.rs\tThing\t3\t90\t4\n"
     "src/a.rs\tmain\t1\tsrc/b.rs\tExt::take\t2\t95\t2\n"
 )
+BETWEEN = Path(__file__).resolve().parent / "between.py"
 
 
 class Ambiguous(unittest.TestCase):
@@ -459,6 +462,42 @@ class Pooled(Tree):
         self.assertEqual(lines[0], "tree: moved=1")
         lines = self.pooled("--sample", "0", "--show", "moved", "--from-tier", "95+")
         self.assertEqual(lines[0], "tree: moved=0")
+
+
+class Between(Tree):
+    def between(self, dump, *args):
+        return self.lines(BETWEEN, self.write("edges.tsv", dump), *args)
+
+    def test_source_filters_a_whole_dump(self):
+        lines = self.between(POOLED_HEAD, "--source", "std::", "--root", str(self.root / "tree"))
+        self.assertEqual(lines[:3], ["pairs=1 caller-files=1", "confidence 95: 1", "      1 Ext::take"])
+
+    def test_tier_keeps_the_pairs_at_its_confidences(self):
+        lines = self.between(POOLED_HEAD + "src/a.rs\tmain\t1\tsrc/b.rs\thelper\t1\t85\t3\n", "--tier", "85,90")
+        self.assertEqual(lines[:3], ["pairs=2 caller-files=1", "confidence 90: 1", "confidence 85: 1"])
+
+    def test_source_counts_a_row_it_cannot_read(self):
+        gone = POOLED_HEAD.splitlines(keepends=True)[0] + (
+            "src/gone.rs\tmain\t1\tsrc/b.rs\thelper\t1\t95\t3\n"
+            "src/gone.rs\tmain\t1\tsrc/b.rs\thelper\t1\t95\t4\n"
+            "src/a.rs\tmain\t1\tsrc/b.rs\thelper\t1\t95\t99\n"
+        )
+        lines = self.between(gone, "--source", ".", "--root", str(self.root / "tree"))
+        self.assertEqual(lines[0], "pairs=1 caller-files=1 unread=3")
+
+    def test_source_keeps_the_dump_order(self):
+        dump = (
+            "src/a.rs\tmain\t1\tsrc/b.rs\tfirst\t1\t95\t2\n"
+            "src/long.rs\tf\t1\tsrc/b.rs\tsecond\t1\t95\t1\n"
+            "src/a.rs\tmain\t1\tsrc/b.rs\tthird\t1\t95\t3\n"
+        )
+        lines = self.between(dump, "--source", ".", "--root", str(self.root / "tree"), "--show", "3")
+        self.assertEqual([line.split()[3] for line in lines[-3:]], ["first", "second", "third"])
+
+    def test_source_searches_the_whole_line(self):
+        lines = self.between("src/long.rs\tf\t1\tsrc/b.rs\thelper\t1\t95\t1\n", "--source", "needle", "--root",
+                             str(self.root / "tree"))
+        self.assertEqual(lines[0], "pairs=1 caller-files=1")
 
 
 if __name__ == "__main__":
