@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """usage: harness parity selftest
 
-Checks that `parity compare --timing` sums each tool's ms and lists the slow calls of two answers files, and what
+Checks that the servers parity and eval start get KARTTA_UPDATE_CHECK=off, that `parity compare --timing` sums each
+tool's ms and lists the slow calls of two answers files, and what
 `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
 starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
@@ -100,6 +101,26 @@ class Perf(unittest.TestCase):
         self.assertTrue(out[2].startswith("a fill started "), out[2])
         self.assertEqual(calls[1:3], [("a-bin", 5.0), ("b-bin", 5.0)])
         self.assertEqual(out[3], "first build 3.00 s: 6 builds take about 0.6 min")
+
+    def test_parity_servers_start_with_the_update_check_off(self):
+        os.environ["KARTTA_UPDATE_CHECK"] = "on"
+        try:
+            for env in (parity.server_env(), parity.server_env(cache_dir="c", threads=2, grep_index="memory")):
+                self.assertEqual(env["KARTTA_UPDATE_CHECK"], "off")
+        finally:
+            del os.environ["KARTTA_UPDATE_CHECK"]
+
+    def test_eval_servers_start_with_the_update_check_off_unless_the_arm_sets_it(self):
+        import agenteval
+        arm = {"mcp": {"kartta": {"command": "kartta-mcp", "args": ["{root}"]},
+                       "own": {"command": "own", "env": {"KARTTA_UPDATE_CHECK": "on", "X": "{root}"}},
+                       "remote": {"type": "http", "url": "https://example.invalid/mcp"}}}
+        servers = agenteval.arm_servers(arm, "/r")
+        self.assertEqual(servers["kartta"],
+                         {"command": "kartta-mcp", "args": ["/r"], "env": {"KARTTA_UPDATE_CHECK": "off"}})
+        self.assertEqual(servers["own"]["env"], {"KARTTA_UPDATE_CHECK": "on", "X": "/r"})
+        self.assertNotIn("env", servers["remote"])
+        self.assertNotIn("env", arm["mcp"]["kartta"])
 
     def test_prints_the_load_with_each_build(self):
         one_build, calls = stand_in()

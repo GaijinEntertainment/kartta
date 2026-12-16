@@ -7,8 +7,8 @@ usage: harness audit defaults <binary> <tree> <threads> [--cache DIR] [--index m
 Prints one `build` line (secs, peak footprint, RSS after the build, max RSS, instructions retired), one `grep` line per
 pattern (ms, the answer's first line), and the bytes the cache and index directories hold after the build, by
 `du -sk` and by the sum of file sizes. The server's environment drops every KARTTA_ variable, then sets
-KARTTA_WATCH=off, KARTTA_THREADS and the options given; without --cache the binary keeps its own cache default (no
-KARTTA_CACHE_DIR set at all). An index or a grep call that fails stops it.
+KARTTA_WATCH=off, KARTTA_UPDATE_CHECK=off, KARTTA_THREADS and the options given; without --cache the binary keeps
+its own cache default (no KARTTA_CACHE_DIR set at all). An index or a grep call that fails stops it.
 """
 import argparse
 import os
@@ -64,6 +64,7 @@ def main():
     env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
     env["KARTTA_TOOLS"] = "explicit"
     env["KARTTA_WATCH"] = "off"
+    env["KARTTA_UPDATE_CHECK"] = "off"
     env["KARTTA_THREADS"] = args.threads
     if args.cache is not None:
         env["KARTTA_CACHE_DIR"] = args.cache

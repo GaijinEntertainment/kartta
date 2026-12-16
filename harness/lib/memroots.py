@@ -24,7 +24,8 @@ import time
 class Server:
     def __init__(self, binary, threads):
         env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
-        env.update({"KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off", "KARTTA_CACHE_DIR": "",
+        env.update({"KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off", "KARTTA_UPDATE_CHECK": "off",
+                    "KARTTA_CACHE_DIR": "",
                     "KARTTA_GREP_INDEX": "", "KARTTA_THREADS": str(threads)})
         self.stderr = tempfile.TemporaryFile()
         self.proc = subprocess.Popen(["/usr/bin/time", "-l", binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

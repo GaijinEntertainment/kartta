@@ -4,11 +4,13 @@
 usage: harness audit handshake <binary>
 """
 import json
+import os
 import subprocess
 import sys
 
 for version in ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28", "2099-01-01"]:
-    proc = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=dict(os.environ, KARTTA_UPDATE_CHECK="off"))
     message = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": version, "capabilities": {"roots": {"listChanged": True}},
         "clientInfo": {"name": "audit", "version": "1"}}}

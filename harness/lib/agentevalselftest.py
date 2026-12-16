@@ -96,7 +96,8 @@ class Eval(unittest.TestCase):
         self.assertEqual((checkout / "svc/api/handler.go").read_text(), "old")
         self.assertFalse((checkout / "svc/added.go").exists())
         servers = json.loads(by_arm["tool"]["args"][by_arm["tool"]["args"].index("--mcp-config") + 1])
-        self.assertEqual(servers, {"mcpServers": {"graph": {"command": "serve", "args": [str(checkout)]}}})
+        self.assertEqual(servers, {"mcpServers": {"graph": {"command": "serve", "args": [str(checkout)],
+                                                            "env": {"KARTTA_UPDATE_CHECK": "off"}}}})
 
     def test_a_second_run_keeps_the_checkouts_and_the_finished_transcripts(self):
         self.eval("run", "--arms", "tool")

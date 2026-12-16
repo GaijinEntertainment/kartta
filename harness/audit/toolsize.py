@@ -25,6 +25,7 @@ def listing(binary):
     """The raw tools/list line, the initialize result and the tools, from one server that indexes nothing."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
     env["KARTTA_TOOLS"] = "explicit"
+    env["KARTTA_UPDATE_CHECK"] = "off"
     proc = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 
     def rpc(ident, method, params):
