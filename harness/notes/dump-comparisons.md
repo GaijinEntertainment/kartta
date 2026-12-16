@@ -39,9 +39,11 @@ figure is judged on.
   copies. `edges onlyin <has.tsv> <lacks.tsv> <out.tsv>`: rows of one dump absent from another. `edges passed` and
   `edges declsite` print a sampled pair's target line and the nearest line that writes the callee's name. `edges
   readpool` reads a pooled pair on a minified line.
-- `edges unbound <base.tsv> <tip.tsv> [--show added|removed|moved --reason RE --sample N --seed S --root TREE]` keys
-  two `unbound` lists by site (path, line, callee and receiver) and counts each move between reasons, `-` on the side
-  where a site misses nothing, then samples the `--show` pool.
+- `edges unbound <base.tsv> <tip.tsv> [--show added|removed|moved --reason RE --sample N --seed S --root TREE
+  --edges <base-edges.tsv> <tip-edges.tsv>]` keys two `unbound` lists by site (path, line, callee and receiver) and
+  counts each move between reasons, `-` on the side where a site misses nothing, then samples the `--show` pool.
+  `--edges` tallies the rows (a pair at one call line) `edges delta` removes and adds, by the reason their line misses
+  with on the other side.
 - `edges ambiguous <base.tsv> <tip.tsv> [--sample N --seed S --root TREE]` joins two `ambiguous` dumps on the
   definition and counts the definitions whose ambiguous count moved, by direction (`up`, `down`, `from_0`, `to_0`),
   beside each side's sums. `--sample` prints each drawn definition's counts on both sides and the listed sites only one

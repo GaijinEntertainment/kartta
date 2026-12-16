@@ -4,9 +4,9 @@
 Runs `edges ambiguous` over pairs of `ambiguous` dumps written under a temporary directory, one pair as the bin wrote it
 for a Rust fixture before and after a third method joins an ambiguous call, and checks the definitions it counts as
 moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and
-checks the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists, and
-checks the sites it keeps, the moves it counts between reasons and those it samples. It builds and dumps nothing,
-reads no configured tree and needs no configuration.
+checks the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and
+`edges` dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it
+joins to a miss. It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -371,6 +371,29 @@ class Unbound(unittest.TestCase):
         self.assertEqual(self.compare(UNBOUND_BASE, UNBOUND_TIP, "--show", "removed", "--reason", "Ambiguous",
                                       "--sample", "30")[6:], [
             "sampled 0 of 0 removed matching Ambiguous, seed 203",
+        ])
+
+    def test_the_rows_a_delta_moves_are_joined_to_the_miss_on_their_line(self):
+        edges = (self.write("base-edges.tsv", "app.py\trun\t1\tlib.py\tStore.save\t3\t2\t2\n"
+                                              "app.py\trun\t1\tlib.py\tStore.save\t3\t2\t4\n"
+                                              "d\\e.py\trun\t1\tlib.py\tgo\t3\t2\t2\n"
+                                              "app.py\trun\t1\tlib.py\thelper\t1\t2\t3\n"
+                                              "app.py\trun\t1\tlib.py\told\t9\t2\t7\n"
+                                              "app.py\trun\t1\tlib.py\tStore.load\t4\t2\t8\n"
+                                              "app.py\trun\t1\tlib.py\tStore.fetch\t5\t2\t9\n"
+                                              "app.py\trun\t1\tlib.py\tStore.keep\t2\t2\t10\n"),
+                 self.write("tip-edges.tsv", "app.py\trun\t1\tlib.py\thelper2\t5\t2\t3\n"
+                                             "app.py\trun\t1\tlib.py\temit\t7\t2\t5\n"
+                                             "app.py\trun\t1\tlib.py\tOther.keep\t6\t2\t8\n"
+                                             "app.py\trun\t1\tlib.py\tStore.keep\t2\t2\t10\n"))
+        lines = self.compare("Ambiguous\tapp.py:5\trun\temit\t<none>\n",
+                             "NotAdmitted\tapp.py:2\trun\tprint\t<none>\nUndefined\tapp.py:2\trun\tsave\tstore\n"
+                             "NotAdmitted\tapp.py:8\trun\tmiss\t<none>\nUndefined\tapp.py:9\trun\tmiss\t<none>\n"
+                             "Ambiguous\tapp.py:4\trun\tsave\tstore\nUndefined\td\\\\e.py:2\trun\tgo\t<none>\n",
+                             "--edges", *edges)
+        self.assertEqual(lines[-2:], [
+            "removed rows=7 (pairs=6) by their line in tip: Undefined=2 binds=2 -=1 Ambiguous=1 unmatched:Undefined=1",
+            "added rows=3 (pairs=3) by their line in base: binds=2 Ambiguous=1",
         ])
 
 
