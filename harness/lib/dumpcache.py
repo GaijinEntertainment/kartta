@@ -20,7 +20,7 @@ The dump bins write a TSV that `harness edges delta` (edges, sites, implementors
   sites     every use outside a call of one language family, one row per site and access
   implementors  every one-deep implementor pair of one language family, the implementor as the caller
   includes  every resolved include of one language family, as an including/included pair
-  extracts  every claimed file's raw extraction, hashed whole and per field
+  extracts  every claimed file's raw extraction, hashed whole and per field, with `exports_only` as it resolves
   ambiguous every definition of one language family with calls or uses that bound none because several may be meant
 --language takes a family's languages comma-separated, as typescript,tsx,javascript; extracts reads every language.
 A dump is cached per tree path, with the tree's state beside it in `<dump>.tree`: a checkout's HEAD, or, for a tree
