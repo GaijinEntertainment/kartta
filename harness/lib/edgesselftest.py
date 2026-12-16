@@ -7,9 +7,9 @@ moved, by direction, and those it samples. It runs `edges delta` and `edges edge
 the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and `edges`
 dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it joins to a
 miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
-counts and those its tier sets, floors, source and declaration filters keep, and `edges between` over one such dump and
-checks the pairs its source and tier filters keep and the rows it cannot read. It builds and dumps nothing, reads no
-configured tree and needs no configuration.
+counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it carries from an earlier
+`pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its source and tier filters keep
+and the rows it cannot read. It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -91,6 +91,13 @@ POOLED_HEAD = (
     "src/a.rs\tmain\t1\tsrc/b.rs\tExt::take\t2\t95\t2\n"
 )
 INCLUDES = "src/inc.c\tincludes\t0\tsrc/b.h\tfile\t0\t0\t0\nsrc/gone.c\tincludes\t0\tsrc/b.h\tfile\t0\t0\t0\n"
+VERDICTS = (
+    " 85 src/a.rs:4 main -> Thing @ src/b.rs:7  was: nothing at that line => wrong\n"
+    "      | Thing::new();\n"
+    "[tree]  95 src/a.rs:2 main -> Ext::take @ src/b.rs:2  was: nothing at that line => right\n"
+    "[other]  95 src/a.rs:2 main -> Ext::take @ src/b.rs:2  was: nothing at that line => wrong\n"
+    " 95 src/a.rs:2 main -> Ext::take @ src/b.rs:2  now: nothing at that line => wrong\n"
+)
 BETWEEN = Path(__file__).resolve().parent / "between.py"
 
 
@@ -486,6 +493,59 @@ class Pooled(Tree):
     def test_target_decl_drops_includes_pairs_uncounted(self):
         lines = self.pooled("--sample", "0", "--target-decl", ".", base="", head=INCLUDES)
         self.assertEqual(lines[0], "tree: added=0 removed=0 moved=0")
+
+    def verdicts(self, text, *args):
+        return self.pooled("--verdicts", self.write("verdicts.txt", text), *args)
+
+    def test_verdicts_carry_from_pooled_and_delta_lines(self):
+        lines = self.verdicts(VERDICTS)
+        self.assertIn("verdicts carried: 2 of 2", lines)
+        self.assertIn("[tree]  90 src/a.rs:4 main -> Thing @ src/b.rs:3  was:  90 src/a.rs:4 main -> new @ src/b.rs:4"
+                      " => wrong", lines)
+        self.assertIn("[tree]  95 src/a.rs:2 main -> Ext::take @ src/b.rs:2  was:  85 src/a.rs:2 main -> Foo::take"
+                      " @ src/b.rs:2 => right", lines)
+
+    def test_a_delta_sample_carries(self):
+        sample = self.lines(DELTA, self.write("base.tsv", POOLED_BASE), self.write("head.tsv", POOLED_HEAD),
+                            "--sample", "5")
+        self.assertIn("verdicts carried: 2 of 2", self.verdicts("".join(f"{line} => right\n" for line in sample
+                                                                          if " -> " in line)))
+
+    def test_a_verdict_keeps_to_its_target_file(self):
+        other = "[tree]  95 src/a.rs:2 main -> Ext::take @ src/c.rs:2  was: nothing at that line => right\n"
+        self.assertIn("verdicts carried: 0 of 2", self.verdicts(other))
+
+    def test_a_verdict_keeps_to_its_tree_and_kind(self):
+        other = "[other]  95 src/a.rs:2 main -> Ext::take @ src/b.rs:2  was: nothing at that line => wrong\n"
+        self.assertIn("verdicts carried: 0 of 2", self.verdicts(other))
+        moved = "[tree]  95 src/a.rs:4 main -> new @ src/b.rs:4  (was 90) => right\n"
+        self.assertIn("verdicts carried: 1 of 1", self.verdicts(moved, "--show", "moved"))
+        removed = "[tree]  85 src/a.rs:2 main -> Foo::take @ src/b.rs:2  now: nothing at that line => right\n"
+        self.assertIn("verdicts carried: 1 of 1", self.verdicts(removed, "--show", "removed"))
+
+    def test_a_line_that_names_no_kind_carries_nothing(self):
+        self.assertIn("verdicts carried: 0 of 2", self.verdicts(" 90 src/a.rs:4 main -> Thing @ src/b.rs:3 => wrong\n"))
+
+    def test_a_line_with_no_verdict_carries_nothing(self):
+        blank = "[tree]  95 src/a.rs:2 main -> Ext::take @ src/b.rs:2  was: nothing at that line => \n"
+        self.assertIn("verdicts carried: 0 of 2", self.verdicts(blank))
+
+    def test_counts_alone_carry_nothing(self):
+        lines = self.verdicts(VERDICTS, "--sample", "0")
+        self.assertFalse([line for line in lines if line.startswith("verdicts carried")])
+
+    def test_a_sampled_line_names_its_pair(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from pooled import sampled_pair; "
+                "print(sampled_pair(sys.argv[2]))")
+        for line, named in (
+            ("[tree]  95 src/a b.rs:2 main -> take @ src/b c.rs:2  was: 85 src/a b.rs:2 main -> x @ y.rs:1",
+             "('tree', 'added', ('src/a b.rs', '2', 'main', 'take', 'src/b c.rs'))"),
+            ("[src]copy]  90 a.cc:3 f -> ns::operator == @ b.h:7  was: -",
+             "('src]copy', 'added', ('a.cc', '3', 'f', 'ns::operator ==', 'b.h'))"),
+        ):
+            done = subprocess.run([sys.executable, "-c", code, str(POOLED.parent), line], capture_output=True,
+                                  text=True, encoding="utf-8")
+            self.assertEqual(done.stdout.strip(), named, done.stderr)
 
 
 class Between(Tree):

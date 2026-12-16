@@ -18,18 +18,21 @@ figure is judged on.
   `--show` pools, keeps the removed pairs whose line binds nothing now, `--caller-skip
   '(\.min\.|/lib/|\.bundle|vendor|node_modules|dist/)'` drops bundled callers.
 - `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
-  --from-tier T --target RE --source RE --target-decl RE --owners N --exclude-path RE]` draws one random sample over
-  the pairs several trees move, tagged by tree (the tree directory's name), after printing each tree's pool and the
-  union's. `--tier` and `--from-tier` take a set of confidences, `95,90`, or a floor, `85+`, so one draw weighs several
-  tiers. `--source` and `--target-decl` read each tree's root, so every pair needs its `@<root>` with them, and
+  --from-tier T --target RE --source RE --target-decl RE --owners N --exclude-path RE --verdicts FILE]` draws one random
+  sample over the pairs several trees move, tagged by tree (the tree directory's name), after printing each tree's pool
+  and the union's. `--tier` and `--from-tier` take a set of confidences, `95,90`, or a floor, `85+`, so one draw weighs
+  several tiers. `--source` and `--target-decl` read each tree's root, so every pair needs its `@<root>` with them, and
   a pair whose line they cannot read is dropped and counted as `unread=N` on its tree's line.
   `--target-decl` keeps the pairs whose target's declaration line matches, read in the root as it stands, so with
   `--sample 0` it counts the pairs bound to an enum, an alias or an extension method; it drops an `includes` pair,
-  which records no declaration line, without counting it. Draw each
-  side's sample this way, not per tree: it weighs each tree by what it moves. `--from -` reads `dump many`'s lines on
-  stdin. Each tree's line and the `all` line count the added, removed and moved pairs that pass the filters, and the
-  sample draws from the `--show` pool. `--sample 0` prints counts alone, and ends in a blank line, so select `^all`
-  rather than `tail -1`.
+  which records no declaration line, without counting it. Draw each side's
+  sample this way, not per tree: it weighs each tree by what it moves. `--from -` reads `dump many`'s lines on stdin.
+  Each tree's line and the `all` line count the added, removed and moved pairs that pass the filters, and the sample
+  draws from the `--show` pool. `--verdicts` reads lines of an earlier `pooled` or `delta` sample, each classified
+  with `=> <verdict>` at its end, and ends each sampled pair of the same tree (a `delta` line matches any), kind (an
+  added, removed or renamed line of `delta --brief` names none and carries nothing), caller, site, target and target
+  file with that verdict, so a classified sample carries to the next delta.
+  `--sample 0` prints counts alone, and ends in a blank line, so select `^all` rather than `tail -1`.
 - `edges between <edges.tsv> [--caller-path RE --callee-path RE --tier T[,T...]|T+ --source RE --root TREE]`: the
   pairs one dump holds between two parts of a tree, with the caller files, a count per confidence and the most-bound
   callees. `--source` keeps the pairs whose call line matches, over the whole dump rather than a delta's pool, and
