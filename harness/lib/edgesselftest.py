@@ -3,10 +3,11 @@
 
 Runs `edges ambiguous` over pairs of `ambiguous` dumps written under a temporary directory, one pair as the bin wrote it
 for a Rust fixture before and after a third method joins an ambiguous call, and checks the definitions it counts as
-moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and
-checks the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and
-`edges` dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it
-joins to a miss. It builds and dumps nothing, reads no configured tree and needs no configuration.
+moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and checks
+the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and `edges`
+dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it joins to a
+miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the pairs its tier sets and floors keep.
+It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -68,6 +69,23 @@ EDGES_HEAD = (
 SITES_BASE = "a.rs\tmain\t1\tb.rs\tOld\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
 SITES_HEAD = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
 EDGENORM = Path(__file__).resolve().parent / "edgenorm.py"
+
+POOLED = Path(__file__).resolve().parent / "pooled.py"
+TREE = {
+    "src/a.rs": "fn main() {\n    std::mem::take(x);\n    helper();\n    Thing::new();\n}\n",
+    "src/b.rs": "pub fn helper() {}\nimpl Ext for Foo { fn take() {} }\npub enum Thing { A }\nfn new() {}\n",
+}
+POOLED_BASE = (
+    "src/a.rs\tmain\t1\tsrc/b.rs\thelper\t1\t95\t3\n"
+    "src/a.rs\tmain\t1\tsrc/b.rs\tFoo::take\t2\t85\t2\n"
+    "src/a.rs\tmain\t1\tsrc/b.rs\tnew\t4\t90\t4\n"
+)
+POOLED_HEAD = (
+    "src/a.rs\tmain\t1\tsrc/b.rs\thelper\t1\t95\t3\n"
+    "src/a.rs\tmain\t1\tsrc/b.rs\tnew\t4\t95\t4\n"
+    "src/a.rs\tmain\t1\tsrc/b.rs\tThing\t3\t90\t4\n"
+    "src/a.rs\tmain\t1\tsrc/b.rs\tExt::take\t2\t95\t2\n"
+)
 
 
 class Ambiguous(unittest.TestCase):
@@ -395,6 +413,52 @@ class Unbound(unittest.TestCase):
             "removed rows=7 (pairs=6) by their line in tip: Undefined=2 binds=2 -=1 Ambiguous=1 unmatched:Undefined=1",
             "added rows=3 (pairs=3) by their line in base: binds=2 Ambiguous=1",
         ])
+
+
+class Tree(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        for rel, text in TREE.items():
+            self.write(f"tree/{rel}", text)
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def lines(self, script, *args):
+        done = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def pooled(self, *args, base=POOLED_BASE, head=POOLED_HEAD):
+        pair = f"{self.write('base.tsv', base)}={self.write('head.tsv', head)}@{self.root / 'tree'}"
+        return self.lines(POOLED, pair, *args)
+
+
+class Pooled(Tree):
+    def test_tier_takes_a_set_or_a_floor(self):
+        lines = self.pooled("--sample", "5", "--tier", "85,95")
+        self.assertEqual(lines[0], "tree: added=1")
+        sampled = [line for line in lines if line.startswith("[tree]")]
+        self.assertEqual(len(sampled), 1)
+        self.assertIn(" -> Ext::take @ ", sampled[0])
+        self.assertEqual(self.pooled("--sample", "0", "--tier", "95+")[0], "tree: added=1")
+        lines = self.pooled("--sample", "0", "--show", "removed", "--tier", "85")
+        self.assertEqual(lines[0], "tree: removed=1")
+        lines = self.pooled("--sample", "0", "--show", "removed", "--tier", "90")
+        self.assertEqual(lines[0], "tree: removed=0")
+
+    def test_from_tier_takes_a_set_or_a_floor(self):
+        lines = self.pooled("--sample", "0", "--show", "removed", "--from-tier", "85,90")
+        self.assertEqual(lines[0], "tree: removed=1")
+        lines = self.pooled("--sample", "0", "--show", "moved", "--from-tier", "85,90")
+        self.assertEqual(lines[0], "tree: moved=1")
+        lines = self.pooled("--sample", "0", "--show", "moved", "--from-tier", "95+")
+        self.assertEqual(lines[0], "tree: moved=0")
 
 
 if __name__ == "__main__":

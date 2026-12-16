@@ -19,7 +19,8 @@ figure is judged on.
   '(\.min\.|/lib/|\.bundle|vendor|node_modules|dist/)'` drops bundled callers.
 - `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
   --from-tier T --target RE --source RE --owners N --exclude-path RE]` draws one random sample over the pairs several
-  trees move, tagged by tree (the tree directory's name), after printing each tree's pool and the union's. Draw each
+  trees move, tagged by tree (the tree directory's name), after printing each tree's pool and the union's. `--tier`
+  and `--from-tier` take a set of confidences, `95,90`, or a floor, `85+`, so one draw weighs several tiers. Draw each
   side's sample this way, not per tree: it weighs each tree by what it moves. `--from -` reads `dump many`'s lines on
   stdin. `--sample 0` prints counts alone, and ends in a blank line, so select `^all` rather than `tail -1`.
 - `edges between <edges.tsv> [--caller-path RE --callee-path RE]`: the pairs one dump holds between two parts of a
