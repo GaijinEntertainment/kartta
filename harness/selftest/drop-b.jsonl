@@ -1,0 +1,3 @@
+{"meta": {"plan": 2, "stride": 20, "sample": 120, "tree": "/t"}}
+{"seq": 1, "key": "index_repo {\"root\": \"/t\"}", "tool": "index_repo", "args": {"root": "/t"}, "parents": [], "error": false, "ms": 1, "text": "<index/>"}
+{"seq": 2, "key": "find_callers {\"name\": \"Old\"}", "tool": "find_callers", "args": {"name": "Old"}, "parents": ["index_repo {\"root\": \"/t\"}"], "error": false, "ms": 1, "text": "<callers of=\"Old\" total=\"0\">\n<match lang=\"jsts\" of=\"Old\" qn=\"Old\" loc=\"a.ts:1-2\" total=\"0\">\n<ambiguous name=\"run\" loc=\"b.ts:1-3\" at=\"2\"/>\n<ambiguous name=\"use\" loc=\"c.ts:1-3\" at=\"2\"/>\n</match>\n</callers>"}

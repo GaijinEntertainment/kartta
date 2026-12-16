@@ -276,7 +276,7 @@ harness/
   audit/                MCP audit scripts, session scripts and fixtures
   probes/               example probes
   compilers/            the language references' manifest and pins
-  selftest/             tiny answers files that exercise compare's tracing of one-sided queries and its timing mask
+  selftest/             tiny answers files that exercise compare's one-sided tracing, timing mask and line drops
   notes/                the details, traps and figures of each flow
 <cache>/
   targets/<sha12>/      a revision's kartta-mcp; targets/shared/ is the one CARGO_TARGET_DIR they build in
