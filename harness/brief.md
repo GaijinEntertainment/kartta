@@ -269,8 +269,8 @@ runs at the provider and does not count against N.
   cannot see a private fact in plain words, so read them too.
 - Lines at 120 characters at most. Markdown goes through `rumdl fmt <file>` and `rumdl check <file>`
   (`.claude/rules/markdown.md`), with `--config <worktree>/.rumdl.toml` for a file outside the repository, your PR text
-  included; other text is checked with `rg -n '^.{121,}$' <files>` (rg counts characters). Pinned
-  versions; `Cargo.lock` under `--locked`.
+  included, and with `--disable MD041` for the PR text, whose first line is its title, not a heading; other text is
+  checked with `rg -n '^.{121,}$' <files>` (rg counts characters). Pinned versions; `Cargo.lock` under `--locked`.
 - Leave the measured trees as you found them. Kill only processes you started, by PID. Every container runs with
   `--rm`; before the report, remove any of yours still listed (`docker rm -f -v <id>`), never another's.
 - Delete the scratch target directories you created; shared harnesses stay. What you wrote under
