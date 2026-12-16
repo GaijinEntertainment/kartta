@@ -50,6 +50,13 @@
   `cargo fmt` rewrapped its lines, reads `STALE` and counts as unpinned. Write blocks from the committed text.
 - `proof mutate` prints PASSED on a mutation no input reaches: read a survivor before calling it a gap. A mutant that
   aborts the test binary (a stack overflow) reads BROKEN.
+- The graph's candidate lookups change form at 64 symbols of one name (`INDEXED_FROM`,
+  `crates/kartta-graph/src/candidates.rs`): below it each lookup scans the name's symbols, and from it they are indexed
+  and shared, a call's candidates per name, call form and package (`candidates` in `resolve.rs`), a use's fields per
+  name alone (`data_named` in `members.rs`); a call that sees a body-local of the name scans even then. A mutation of
+  the shared form, its cache key included, reads PASSED on a fixture with fewer: give the fixture 64 or more symbols of
+  the name, and to pin a key, two lookups the key tells apart, the one whose entry the other would reuse resolving
+  first.
 - `proof mutate` tests the commit its scratch worktree stands on, so after a fold it tests the old hash; the
   `== testing <sha>` line shows which. It passes `--locked -q --no-fail-fast` itself.
 - The target directory keeps the last mutation's artifacts, and cargo takes them as fresh in another worktree of the

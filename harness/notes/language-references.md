@@ -9,6 +9,12 @@
   fetches each under `<cache>/compilers/<name>` at its pinned commit, shallow; a row with no pin is cloned at its ref
   and pinned. They are read and never built. `compilers/git` answers how git lays out a repository, a worktree or a
   gitfile.
+- `typescript` at `v7.0.2` holds two compilers: the one written in TypeScript under `src` (`src/compiler`) and
+  TypeScript 7's Go port under `tsc` (`tsc/internal`, `tsc/README.md`). Its test cases lie under two roots,
+  `tests/cases` and `tsc/testdata/tests/cases`, their expected outputs under `tests/baselines/reference` and
+  `tsc/testdata/baselines/reference`. Vendored: `tsc/_packages/native-preview/vendor/vscode-jsonrpc`, and React's type
+  definitions in `tests/lib`; the `node_modules` directories under `tests/cases/projects` are test inputs, and the
+  submodule `tsc/_submodules/TypeScript` stays empty, since the fetch takes no submodule.
 - A claim about a language cites one of these, read or run: a `path:line` or a section. A source that does not settle
   the claim is stated as unsettled.
 
