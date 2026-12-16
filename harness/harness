@@ -91,6 +91,7 @@ GROUPS = {
         "declsite": ("declsite.py", [], (), "the nearest line above a site that writes the callee's name"),
         "unbound": ("unbounddiff.py", [], (), "unbound sites kept, moved between reasons, added and removed, sampled"),
         "ambiguous": ("ambiguousdiff.py", [], (), "definitions whose ambiguous count moved, by direction, sampled"),
+        "fields": ("fields.py", [], (), "a delta's rows by the caller's owner and the field their line reads"),
         "selftest": ("edgesselftest.py", [], (), "check what edges ambiguous and edges unbound count and sample"),
     }),
     "symbols": ("compare extractions: symbols, fields, uses", {

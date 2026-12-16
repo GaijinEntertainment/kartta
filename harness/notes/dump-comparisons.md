@@ -62,6 +62,11 @@ figure is judged on.
   beside each side's sums. `--sample` prints each drawn definition's counts on both sides and the listed sites only one
   side lists, and `--root` their source lines. A definition with no row counts 0, so one that a change adds or removes
   reads `from_0` or `to_0`. `edges selftest` checks it over fixture dumps.
+- `edges fields <base.tsv> <head.tsv> <root> [--show added|removed --field RE --top N]` keys each row a delta adds (or
+  removes) whose line reads one field of `self` or `this` before the target's name on the caller's owner and that field,
+  and counts the other rows apart (`no_field`, `mixed`, `unread`). It counts the files of the pool side's dump that
+  declare each owner as a type: a key whose owner two or more files declare holds the pairs a same-named type could have
+  answered.
 
 ## Extractions
 
