@@ -182,9 +182,10 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
 ## Landing
 
 - One kind of work per commit, through `git-commit:commit`, each message in a `/tmp` file of your own.
-- Review each commit: `kensai-local review --commit <sha> --provider codex --model gpt-6-luna --reasoning-effort high
-  --format json`, run as a background command whose output you read from the task, never redirected to a file and
-  never piped: `| tail` cuts the JSON's head, and the verdict tool then finds none. This overrides the `kensai-local`
+- Review each commit: `kensai-local review --commit <sha> --provider codex --model gpt-6-luna
+  --reasoning-effort <effort> --format json`, with `<effort>` the reasoning effort the `kensai-local` skill sets, run
+  as a background command whose output you read from the task, never redirected to a file and never piped: `| tail`
+  cuts the JSON's head, and the verdict tool then finds none. This overrides the `kensai-local`
   skill's redirect example. The task's output mixes the progress log with the JSON, so read the verdict from
   `kensai-local review state <session> --format json`, with `<session>` the `session` the output names: a `status`
   of `complete` and a `score` of 1 is a +1, and any other pair is not.
