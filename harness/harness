@@ -149,6 +149,8 @@ GROUPS = {
         "calls": ("refresh_calls.py", [], (), "per-language refresh and resolver ms from a follow log's CALL lines"),
         "gomod": ("gomod_commits.py", [], (), "a history's go.mod changes, by the directive they change"),
         "jsts": ("jsts_commits.py", [], (), "commits touching JS/TS configuration that change a key the resolver reads"),
+        "revisions": ("revisions.py", [], (), "K revisions of HEAD in a local clone, each changing M files"),
+        "selftest": ("refreshselftest.py", [], (), "what revisions commits and refuses over a throwaway repository"),
     }),
     "audit": ("MCP server audits through scripted sessions", {
         "client": ("mcpsession.py", [], ("kartta.checkout",), "drive one server through a JSON session script"),
