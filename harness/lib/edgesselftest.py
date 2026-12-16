@@ -179,6 +179,24 @@ class Delta(unittest.TestCase):
         lines = self.compare(DELTA, "--show", "moved", "--tier", "1", "--sample", "5")
         self.assertEqual(lines[-1], "moved sample: 0 of 0 pairs at tier 1")
 
+    def headers(self, *args):
+        return [line for line in self.compare(DELTA, *args, "--sample", "5") if " sample: " in line]
+
+    def test_show_takes_a_list_or_all(self):
+        self.assertEqual(self.headers("--show", "removed,moved"),
+                         ["removed sample: 3 of 3 pairs", "moved sample: 1 of 1 pairs"])
+        self.assertEqual(self.headers("--show", "all"), [
+            "added sample: 3 of 3 pairs",
+            "removed sample: 3 of 3 pairs",
+            "moved sample: 1 of 1 pairs",
+        ])
+
+    def test_each_pool_draws_as_it_does_alone(self):
+        alone = self.compare(DELTA, "--show", "removed", "--sample", "2")
+        listed = self.compare(DELTA, "--show", "added,removed", "--sample", "2")
+        header = "removed sample: 2 of 3 pairs"
+        self.assertEqual(listed[listed.index(header):], alone[alone.index(header):])
+
 
 if __name__ == "__main__":
     unittest.main()
