@@ -4,7 +4,7 @@ covers each tree in proportion to the pairs it moves.
 
 usage: harness edges pooled <base.tsv>=<head.tsv>[@<root>]... [--show added|removed|moved] [--sample N=30] [--seed S]
            [--tier T[,T...]|T+] [--from-tier T[,T...]|T+] [--target REGEX] [--exclude-path REGEX]... [--source REGEX]
-           [--owners N] [--out FILE]
+           [--target-decl REGEX] [--owners N] [--out FILE]
        dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side)\t' | pooled.py --from - ...
 
 Each argument pairs two `edges` or `sites` dumps of one tree, with the tree's root after `@` to print each sampled
@@ -16,8 +16,9 @@ name matches (on an `includes` dump, the included file's path), for a pool one t
 at a confidence of the side the pool reads, the base for removed pairs and the head otherwise, and --from-tier those at
 a base confidence, as the pairs a demotion moved from one tier, each a set of confidences, `95,90`, or a floor, `85+`;
 --exclude-path, repeatable, drops the pairs whose caller's file matches any of its patterns; --source keeps those
-whose source line matches, for a rare shape, which needs each tree's root. --owners N prints the --show pool's N
-most-bound target owners. --sample 0 prints the counts alone.
+whose source line matches, for a rare shape, which needs each tree's root, and --target-decl those whose target's
+declaration line matches, as an enum or an extension method, which reads the line in the same root. --owners N
+prints the --show pool's N most-bound target owners. --sample 0 prints the counts alone.
 """
 
 import argparse
@@ -93,11 +94,14 @@ def main():
     parser.add_argument("--exclude-path", action="append", default=[], metavar="REGEX",
                         help="drop the pairs whose caller's file matches; repeatable")
     parser.add_argument("--source", metavar="REGEX", help="keep only the pairs whose source line matches")
+    parser.add_argument("--target-decl", metavar="REGEX",
+                        help="keep only the pairs whose target's declaration line in the root matches")
     parser.add_argument("--owners", type=int, default=0, metavar="N", help="print the N most-bound target owners")
     parser.add_argument("--out", metavar="FILE", help="also write the sampled pairs to FILE, to classify and keep")
     args = parser.parse_args()
     target = re.compile(args.target) if args.target else None
     written = re.compile(args.source) if args.source is not None else None
+    declared = re.compile(args.target_decl) if args.target_decl is not None else None
     excluded = [re.compile(pattern) for pattern in args.exclude_path]
     pairs = args.pairs + (listed_pairs(args.listing) if args.listing else [])
     if not pairs:
@@ -136,6 +140,12 @@ def main():
                 called = [key for key in keys if key[1] != "includes"]
                 matched, missed = whose_line_matches(called, root, lambda key: (key[0], source[key][1]), written)
                 keys, unread = included + matched, unread + missed
+            if declared:
+                if not root:
+                    parser.error(f"--target-decl needs a root: {pair}")
+                declarations = [key for key in keys if key[1] != "includes"]
+                keys, missed = whose_line_matches(declarations, root, lambda key: (key[3], int(key[5])), declared)
+                unread += missed
             counts[kind] = len(keys)
             totals[kind] += len(keys)
             if kind == args.show:
