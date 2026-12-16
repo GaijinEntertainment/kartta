@@ -7,9 +7,9 @@ moved, by direction, and those it samples. It runs `edges delta` and `edges edge
 the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and `edges`
 dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it joins to a
 miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
-counts and those its tier sets, floors and source filter keep, and `edges between` over one such dump and checks the
-pairs its source and tier filters keep and the rows it cannot read. It builds and dumps nothing, reads no configured
-tree and needs no configuration.
+counts and those its tier sets, floors, source and declaration filters keep, and `edges between` over one such dump and
+checks the pairs its source and tier filters keep and the rows it cannot read. It builds and dumps nothing, reads no
+configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -477,6 +477,15 @@ class Pooled(Tree):
     def test_source_counts_an_includes_pair_whose_file_cannot_be_read(self):
         lines = self.pooled("--sample", "0", "--source", ".", base="", head=INCLUDES)
         self.assertEqual(lines[0], "tree: added=1 removed=0 moved=0 unread=1")
+
+    def test_target_decl_reads_the_target_line_in_the_root(self):
+        self.assertEqual(self.pooled("--sample", "0", "--target-decl", "enum")[0], "tree: added=1 removed=0 moved=0")
+        lines = self.pooled("--sample", "0", "--target-decl", "^impl Ext")
+        self.assertEqual(lines[0], "tree: added=1 removed=1 moved=0")
+
+    def test_target_decl_drops_includes_pairs_uncounted(self):
+        lines = self.pooled("--sample", "0", "--target-decl", ".", base="", head=INCLUDES)
+        self.assertEqual(lines[0], "tree: added=0 removed=0 moved=0")
 
 
 class Between(Tree):
