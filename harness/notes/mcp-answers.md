@@ -22,11 +22,19 @@ difference consists of.
   first diff and ends with one summary line per tree. Exit 1 when any tree differs or a run failed. Two trees whose
   last path components match are refused before any build, since their files would share names. Its `--stride` and
   `--sample` hold for every tree: run it once per tree to give each its own.
-- `parity call <binary> <tree> <tool> '<json>' [--repeat N] [--cost]` asks calls by hand, logs the server's PID, and
-  reports the distinct answers and their ms; `--cost` adds one pass's instructions and user seconds. An index that fails
-  stops it.
+- `parity call <binary> <tree> <tool> '<json>' [--repeat N] [--restarts N] [--threads T] [--quiet] [--cost]` asks calls
+  by hand, logs the server's PID, and reports the distinct answers and their ms. `--restarts` starts and indexes that
+  many servers and pools their answers, so a call that differs between index builds reads as several distinct answers;
+  `--threads` sets each server's `KARTTA_THREADS`; `--quiet` leaves the answers out and prints each call's counts line
+  alone, so the `--cost` line follows at once, not after a large answer; `--cost` takes `--repeat 2` or more and adds
+  one pass's instructions and user seconds for each server. An index that fails stops it.
   `parity diffcall <bin-a> <bin-b> <tree> <tool> '<json>' [--text]` lists the record lines only one answer holds;
   exit 2 when either answer is an error.
+- A throwaway graph fixture needs no test appended to a tracked file: put its files in a directory of their own, build
+  the checkout with `parity rev <worktree>`, and give `parity call <binary> <fixture-dir>` a `find_references` and a
+  `find_callers` pair, as `find_callers '{"name":"..."}'`. Each site prints with its holder and `at=` line, a reference
+  also with its `site=` access, and a `confidence=` where the edge is not certain. It covers the sites an answer
+  shows; a fact no answer carries still needs a test.
 - `parity raw <bin-a> <bin-b>` compares the raw `initialize` and `tools/list` replies byte for byte, for a bump of the
   MCP SDK that moves no answer, and prints each side's `tools/list` bytes against the `LIST_BYTES` budget of the
   configured checkout's `crates/kartta-mcp/tests/stdio.rs` (`KARTTA_REPO` names another checkout).
@@ -39,6 +47,12 @@ difference consists of.
   `--mask-counts` what every added or removed symbol moves (an extraction change), `--mask-graph LANG` an edge change
   of one language, `--mask-floor` the calls whose `min_confidence` floor drops a demoted edge, and `--by-language`
   splits differing answers by the `lang=` of their records.
+- `--drop-lines` deletes the matching lines and nothing else, so an element whose child lines it drops stays open on one
+  side against the other side's self-closing form, and the call still differs. Answers that differ only by
+  `<ambiguous .../>` children of a `<match>` read `IDENTICAL once masked` under
+  `--drop-lines '^<ambiguous ' --drop-lines '^</match>$' --mask-text '(?m)/?>$'`: the second drops the element's own
+  closing tag, and the third masks the end of each line, which reads `/>` or `>`. That mask hides the difference on
+  every other element's line too. CI runs this recipe over `selftest/drop-a.jsonl` and `drop-b.jsonl`.
 - A one-sided call is one only one run asked, because its inputs came from an answer that differed; `compare` counts it
   under that answer. A one-sided call with no differing ancestor is `UNTRACED`: a change to the symbol list shifted the
   plan's sample, or, with no such change, the plan is not deterministic.
