@@ -227,6 +227,8 @@ jobs:
         run: harness/harness leak selftest
       - name: the families check dumps every family whose crate builds from a differing crate
         run: harness/harness dump selftest
+      - name: the ambiguous-count reader names each definition whose count moved and no other
+        run: harness/harness edges selftest
       - name: parity compare reads two answers that differ only in a refresh's elapsed_ms as identical
         env:
           HARNESS_CONFIG: harness/config.example.toml

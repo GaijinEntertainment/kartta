@@ -71,7 +71,7 @@ GROUPS = {
         "prune": ("dumpprune.py", [], BASE, "remove every key no pin, live unit or main's tip holds"),
         "selftest": ("dumpselftest.py", [], (), "what families reads as unchanged and what prune removes"),
     }),
-    "edges": ("compare two edges, sites or implementors dumps and sample what moved", {
+    "edges": ("compare two edges, sites, implementors or ambiguous dumps and sample what moved", {
         "delta": ("delta.py", [], (), "pairs added, removed and moved, sampled with source lines"),
         "pooled": ("pooled.py", [], (), "one seeded sample pooled over several trees"),
         "between": ("between.py", [], (), "the pairs of one dump between two parts of a tree"),
@@ -88,6 +88,8 @@ GROUPS = {
         "passed": ("passed.py", [], (), "per sampled pair, the target's line and the lines that write its name"),
         "declsite": ("declsite.py", [], (), "the nearest line above a site that writes the callee's name"),
         "unbound": ("unbounddiff.py", [], (), "diff two unbound-call lists against the source"),
+        "ambiguous": ("ambiguousdiff.py", [], (), "definitions whose ambiguous count moved, by direction, sampled"),
+        "selftest": ("edgesselftest.py", [], (), "check what edges ambiguous counts and samples over two dumps"),
     }),
     "symbols": ("compare extractions: symbols, fields, uses", {
         "extracts": ("extracts.py", [], (), "changed extractions per language and field"),
