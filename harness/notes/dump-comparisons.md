@@ -6,11 +6,12 @@ figure is judged on.
 ## Edges, sites and implementors
 
 - `edges delta <base.tsv> <head.tsv> [--sample N --show added|removed|moved --tier T --root TREE --brief --by-target N
-  --unbound --caller-path RE --caller-skip RE --callee-path RE --target RE --seed S]` keys a pair by its caller's and
-  its callee's file, name and definition line (a `sites` row adds its line and access), and counts the pairs
-  added, removed and moved (a pair whose confidence changed). With `--root` each sampled pair prints its source line
-  and what the line binds on the other side. With no `--show` it prints counts alone; `--brief` holds its figures in
-  `tail -6 | head -4`. `--unbound` keeps the removed pairs whose line binds nothing now,
+  --by-caller N --unbound --caller-path RE --caller-skip RE --callee-path RE --target RE --seed S]` keys a pair by its
+  caller's and its callee's file, name and definition line (a `sites` row adds its line and access), and counts the
+  pairs added, removed and moved (a pair whose confidence changed). With `--root` each sampled pair prints its source
+  line and what the line binds on the other side. With no `--sample` it prints the counts and any `--by-target` or
+  `--by-caller` tally, and no sample rows; the sample draws from the `--show` pool, `added` by default, under a line
+  naming the pool, its size and how many it drew. `--unbound` keeps the removed pairs whose line binds nothing now,
   `--caller-skip '(\.min\.|/lib/|\.bundle|vendor|node_modules|dist/)'` drops bundled callers.
 - `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
   --from-tier T --target RE --source RE --owners N --exclude-path RE]` draws one random sample over the pairs several

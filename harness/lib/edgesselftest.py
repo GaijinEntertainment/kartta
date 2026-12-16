@@ -3,8 +3,8 @@
 
 Runs `edges ambiguous` over pairs of `ambiguous` dumps written under a temporary directory, one pair as the bin wrote it
 for a Rust fixture before and after a third method joins an ambiguous call, and checks the definitions it counts as
-moved, by direction, and those it samples. It builds and dumps nothing, reads no configured tree and needs no
-configuration.
+moved, by direction, and those it samples. It runs `edges delta` over hand-written dumps and checks the counts,
+pools and samples it prints. It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -45,6 +45,23 @@ BASE = (
     "src/lib.rs\tBeta::go\t13\t1\t1\t0\tcall:src/lib.rs:17\n"
 )
 TIP = BASE + "src/lib.rs\tGamma::go\t24\t1\t1\t0\tcall:src/lib.rs:17\n"
+
+DELTA = Path(__file__).resolve().parent / "delta.py"
+EDGES_BASE = (
+    "a.rs\tmain\t1\tb.rs\thelper\t10\t3\t2\n"
+    "a.rs\tmain\t1\tb.rs\thelper\t10\t3\t4\n"
+    "a.rs\tmain\t1\tb.rs\told_name\t20\t3\t5\n"
+    "a.rs\trun\t30\tb.rs\thelper\t10\t2\t31\n"
+    "a.rs\tmain\t1\tc.rs\tgone\t5\t1\t6\n"
+    "a.rs\tmain\t1\tc.rs\ttiered\t7\t1\t7\n"
+)
+EDGES_HEAD = (
+    "a.rs\tmain\t1\tb.rs\thelper\t10\t3\t2\n"
+    "a.rs\tmain\t1\tb.rs\tnew_name\t20\t3\t5\n"
+    "a.rs\tRunner::run\t30\tb.rs\thelper\t10\t2\t31\n"
+    "a.rs\tmain\t1\tc.rs\ttiered\t7\t3\t7\n"
+    "a.rs\tmain\t1\tc.rs\tfresh\t9\t2\t8\n"
+)
 
 
 class Ambiguous(unittest.TestCase):
@@ -133,6 +150,34 @@ class Ambiguous(unittest.TestCase):
             "from_0 d:x/a.rs:1 f\\tg ambiguous 0->1 calls 0->0 uses 0->1",
             "  + read d:x/a.rs:7",
         ])
+
+
+class Delta(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+
+    def compare(self, script, *args, base=EDGES_BASE, head=EDGES_HEAD):
+        paths = []
+        for name, text in (("base.tsv", base), ("head.tsv", head)):
+            path = self.root / name
+            path.write_text(text, encoding="utf-8")
+            paths.append(str(path))
+        done = subprocess.run([sys.executable, str(script), *paths, *args], capture_output=True, text=True,
+                              encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_an_all_removed_delta_says_its_added_sample_is_empty(self):
+        self.assertEqual(self.compare(DELTA, "--sample", "2", head="")[-1], "added sample: 0 of 0 pairs")
+
+    def test_a_sample_names_its_pool_and_size(self):
+        self.assertIn("removed sample: 1 of 3 pairs", self.compare(DELTA, "--show", "removed", "--sample", "1"))
+
+    def test_an_empty_pool_says_so(self):
+        lines = self.compare(DELTA, "--show", "moved", "--tier", "1", "--sample", "5")
+        self.assertEqual(lines[-1], "moved sample: 0 of 0 pairs at tier 1")
 
 
 if __name__ == "__main__":
