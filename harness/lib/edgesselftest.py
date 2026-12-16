@@ -62,6 +62,8 @@ EDGES_HEAD = (
     "a.rs\tmain\t1\tc.rs\ttiered\t7\t3\t7\n"
     "a.rs\tmain\t1\tc.rs\tfresh\t9\t2\t8\n"
 )
+SITES_BASE = "a.rs\tmain\t1\tb.rs\tOld\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
+SITES_HEAD = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
 
 
 class Ambiguous(unittest.TestCase):
@@ -196,6 +198,12 @@ class Delta(unittest.TestCase):
         listed = self.compare(DELTA, "--show", "added,removed", "--sample", "2")
         header = "removed sample: 2 of 3 pairs"
         self.assertEqual(listed[listed.index(header):], alone[alone.index(header):])
+
+    def test_rows_are_counted_beside_pairs(self):
+        self.assertEqual(self.compare(DELTA)[0], "pairs base=5 head=5 added=3 removed=3 moved=1; "
+                         "rows (pair and line) base=6 head=5 added=3 removed=4")
+        self.assertEqual(self.compare(DELTA, base=SITES_BASE, head=SITES_HEAD)[0], "pairs base=2 head=2 added=1 "
+                         "removed=1 moved=0; rows (pair and line) base=2 head=2 added=1 removed=1")
 
 
 if __name__ == "__main__":

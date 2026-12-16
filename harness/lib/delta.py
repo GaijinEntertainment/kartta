@@ -7,7 +7,9 @@ usage: harness edges delta <base.tsv> <head.tsv> [--show POOL[,POOL...]|all] [--
                 [--unbound] [--seed S]
 
 A `sites` row carries the use's access in a ninth column, and is keyed by its line and access as well, so each site
-compares on its own. A sampled removed pair lists what its line binds in head, an added one what its line bound in
+compares on its own. An `edges` pair is keyed without its call line, so the first line counts the rows, each a pair at
+one line of its dump, beside the pairs: a call line dropped from a pair that keeps another is a removed row alone.
+A sampled removed pair lists what its line binds in head, an added one what its line bound in
 base, under any caller of that file, so a pair whose caller was renamed shows its new caller. --root prints each
 sampled pair's source line from the tree; an `includes` pair, which records no line, prints the first line of the
 including file that names the included file's name, with its number. --sample N with N past the pool prints all of it.
@@ -23,7 +25,9 @@ import re
 from collections import Counter
 
 
-def load(path):
+def load(path, rows=None):
+    """The pairs of a dump, each with its confidence and one of its lines; `rows`, if given, gains each (pair, line)
+    of an `edges` dump, whose key holds no line."""
     edges = {}
     with open(path, encoding="utf-8") as handle:
         for line in handle:
@@ -34,7 +38,10 @@ def load(path):
                 key = (*parts[:6], parts[7], parts[8])
             else:
                 continue
-            edges[key] = (int(parts[6]), int(parts[7]))
+            at = int(parts[7])
+            edges[key] = (int(parts[6]), at)
+            if rows is not None and len(parts) == 8:
+                rows.add((key, at))
     return edges
 
 
@@ -127,7 +134,8 @@ def main():
                         help="with --show removed, keep only the pairs whose line binds nothing in head")
     args = parser.parse_args()
 
-    base, head = load(args.base), load(args.head)
+    base_rows, head_rows = set(), set()
+    base, head = load(args.base, base_rows), load(args.head, head_rows)
     unfiltered = head
     for flag, column in ((args.caller_path, 0), (args.callee_path, 3), (args.target, 4)):
         if flag:
@@ -138,10 +146,21 @@ def main():
         pattern = re.compile(args.caller_skip)
         base = {key: value for key, value in base.items() if not pattern.search(key[0])}
         head = {key: value for key, value in head.items() if not pattern.search(key[0])}
+    if args.caller_path or args.callee_path or args.target or args.caller_skip:
+        base_rows = {row for row in base_rows if row[0] in base}
+        head_rows = {row for row in head_rows if row[0] in head}
     added = [key for key in head if key not in base]
     removed = [key for key in base if key not in head]
     moved = [key for key in head if key in base and head[key][0] != base[key][0]]
-    print(f"base={len(base)} head={len(head)} added={len(added)} removed={len(removed)} moved={len(moved)}")
+    if base_rows or head_rows:
+        rows = (len(base_rows), len(head_rows), sum(row not in base_rows for row in head_rows),
+                sum(row not in head_rows for row in base_rows))
+    else:
+        rows = (len(base), len(head), len(added), len(removed))
+    print(
+        f"pairs base={len(base)} head={len(head)} added={len(added)} removed={len(removed)} moved={len(moved)}; "
+        "rows (pair and line) base={} head={} added={} removed={}".format(*rows)
+    )
     print("added by tier", sorted(Counter(head[key][0] for key in added).items(), reverse=True))
     print("removed by tier", sorted(Counter(base[key][0] for key in removed).items(), reverse=True))
     print(
