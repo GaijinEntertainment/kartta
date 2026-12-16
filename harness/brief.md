@@ -185,8 +185,9 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
 - Review each commit: `kensai-local review --commit <sha> --provider codex --model gpt-6-luna --reasoning-effort high
   --format json`, run as a background command whose output you read from the task, never redirected to a file and
   never piped: `| tail` cuts the JSON's head, and the verdict tool then finds none. This overrides the `kensai-local`
-  skill's redirect example. Read the verdict from the JSON's `verdict` object, not
-  with a pattern over its text.
+  skill's redirect example. The task's output mixes the progress log with the JSON, so read the verdict from
+  `kensai-local review state <session> --format json`, with `<session>` the `session` the output names: a `status`
+  of `complete` and a `score` of 1 is a +1, and any other pair is not.
   - `--commit` reads the tree at the commit, so a code commit is judged against the ADR before the `[adr]` commit that
     follows it. Pass `-m` in the code commit's round with the commit's own
     message and a line that names that commit: `-m` replaces the narrative, so a text that names only the ADR commit
