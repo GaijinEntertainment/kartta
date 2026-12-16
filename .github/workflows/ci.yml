@@ -233,6 +233,12 @@ jobs:
         env:
           HARNESS_CONFIG: harness/config.example.toml
         run: harness/harness parity compare harness/selftest/refresh-a.jsonl harness/selftest/refresh-b.jsonl
+      - name: parity compare reads a match that gains children as identical under --drop-lines and --mask-text
+        env:
+          HARNESS_CONFIG: harness/config.example.toml
+        run: |
+          harness/harness parity compare harness/selftest/drop-a.jsonl harness/selftest/drop-b.jsonl \
+            --drop-lines '^<ambiguous ' --drop-lines '^</match>$' --mask-text '(?m)/?>$'
       - name: parity perf refuses a whole volume, counts the tree, marks each build and stops at its time limit
         run: harness/harness parity selftest
 
