@@ -1,7 +1,8 @@
-"""usage: harness answers classify <base.jsonl> <tip.jsonl> [--delta <base.tsv> <tip.tsv>]...
+"""usage: harness answers classify <base.jsonl> <tip.jsonl> [<base.jsonl> <tip.jsonl>...]
+                                 [--delta <base.tsv> <tip.tsv>]... [--symbols]
 Per tool, sorts the calls whose answers differ: `added` when the tip holds every base line once counts are dropped and
 only adds lines, `through` when every added line is a through= caller, `lost` when a base line is gone; prints the
-lost lines' calls.
+lost lines' calls. Several answers pairs, one per tree, add up; a call is matched only inside its own pair.
 
 --delta reads an `edges` or `sites` dump of each side, the two files `edges delta` takes, and sorts a call `delta`
 when each line it gains or loses, counts dropped, is a closing tag, a record that names an added pair, or a lost
@@ -10,8 +11,13 @@ as `edges delta` keys it, so a moved `edges` call line adds no pair. A record na
 either end's file and line and one of its at= lines is the pair's call line; a lines= record, which names no file,
 matches by its start, an at= line and its name. An `<unresolved/>` record is replaced when an added `edges` pair's call
 line is its at= and its name ends the callee's qualified name, and the caller is the one its caller_loc starts at or,
-without one, the one whose name ends as the answer's of= does. Pass one --delta per family: they pool. The calls the
-delta leaves print their other lines, in place of the lost lines' calls."""
+without one, the one whose name ends as the answer's of= does. Pass one --delta per family and tree: they pool, so a
+pair of one tree can mark a record of another that names the same file, lines and name. The calls the delta leaves
+print their other lines, in place of the lost lines' calls.
+
+--symbols prints, in place of the table, each symbol a call asks about (its name or names, find_symbols' query, and
+find_call_path's from and to) whose answer gained a line in any pair, a line the delta does not mark under --delta, as
+`<symbol> <answers> <tools>`, tab-separated; <answers> counts the answers, one per call and pair, that gained one."""
 import argparse
 import collections
 import json
@@ -111,57 +117,80 @@ class Delta:
         return any((file, first) == start(attributes["caller_loc"]) for file, first, _ in callers)
 
 
+def record_lines(text):
+    return collections.Counter(COUNTS.sub("", line).removesuffix("/>").removesuffix(">") for line in text.splitlines())
+
+
+def symbols(tool, args):
+    named = {"find_call_path": ("from", "to"), "find_symbols": ("query",)}.get(tool, ("name",))
+    return [args[side] for side in named if side in args] + list(args.get("names", []))
+
+
 parser = argparse.ArgumentParser(prog="harness answers classify")
-parser.add_argument("base")
-parser.add_argument("tip")
+parser.add_argument("answers", nargs="+", metavar="<base.jsonl> <tip.jsonl>")
 parser.add_argument("--delta", action="append", nargs=2, default=[], metavar=("<base.tsv>", "<tip.tsv>"))
+parser.add_argument("--symbols", action="store_true")
 options = parser.parse_args()
+if len(options.answers) % 2:
+    parser.error("answers files come in pairs: <base.jsonl> <tip.jsonl>")
 delta = Delta(options.delta) if options.delta else None
 tally = collections.Counter()
 lost = []
 left = []
 marked = collections.Counter()
-base, tip = load(options.base), load(options.tip)
-for key, (tool, text, error) in base.items():
-    if key not in tip:
-        tally[tool, "one-sided"] += 1
-        continue
-    other, other_error = tip[key][1:]
-    if text == other:
-        if error != other_error:
-            tally[tool, "error"] += 1
-        continue
-    a = collections.Counter(COUNTS.sub("", line).removesuffix("/>").removesuffix(">") for line in text.splitlines())
-    b = collections.Counter(COUNTS.sub("", line).removesuffix("/>").removesuffix(">") for line in other.splitlines())
-    gone, new = a - b, b - a
-    if delta:
-        root = last_name(dict(ATTRIBUTE.findall(text.partition("\n")[0])).get("of", ""))
-        gains = {line: delta.gained(line) for line in new}
-        losses = {line: delta.lost(line, root) for line in gone}
-        unmarked = [f"+ {line}" for line, held in gains.items() if not held]
-        unmarked += [f"- {line}" for line, held in losses.items() if not held]
-        marked["gained"] += sum(held and not line.startswith("</") for line, held in gains.items())
-        marked["unresolved"] += sum(held and line.startswith("<unresolved ") for line, held in losses.items())
-        if unmarked:
-            left.append((tool, key, len(unmarked), unmarked[:4]))
-        elif gone or new:
-            tally[tool, "delta"] += 1
+gainers = collections.defaultdict(lambda: [0, set()])
+for base_path, tip_path in zip(options.answers[::2], options.answers[1::2]):
+    base, tip = load(base_path), load(tip_path)
+    for key, (tool, text, error) in base.items():
+        if key not in tip:
+            tally[tool, "one-sided"] += 1
             continue
-    gone = collections.Counter({line: n for line, n in gone.items() if line.startswith(ITEM)})
-    if gone:
-        tally[tool, "lost"] += 1
-        if not delta:
-            lost.append((tool, key, list(gone)[:4], len(gone), len(new)))
-    elif not new:
-        tally[tool, "counts"] += 1
-    elif all("through=" in line or line.startswith(("</", "<callers", "<callees", "<seed", "<path", "<hop"))
-             for line in new):
-        tally[tool, "through"] += 1
-    else:
-        tally[tool, "added"] += 1
-for key, (tool, _, _) in tip.items():
-    if key not in base:
-        tally[tool, "one-sided"] += 1
+        other, other_error = tip[key][1:]
+        if text == other:
+            if error != other_error:
+                tally[tool, "error"] += 1
+            continue
+        a, b = record_lines(text), record_lines(other)
+        new = b - a
+        if options.symbols:
+            if any(not (delta and delta.gained(line)) for line in new):
+                for symbol in dict.fromkeys(symbols(tool, json.loads(key.partition(" ")[2]))):
+                    gainers[symbol][0] += 1
+                    gainers[symbol][1].add(tool)
+            continue
+        gone = a - b
+        if delta:
+            root = last_name(dict(ATTRIBUTE.findall(text.partition("\n")[0])).get("of", ""))
+            gains = {line: delta.gained(line) for line in new}
+            losses = {line: delta.lost(line, root) for line in gone}
+            unmarked = [f"+ {line}" for line, held in gains.items() if not held]
+            unmarked += [f"- {line}" for line, held in losses.items() if not held]
+            marked["gained"] += sum(held and not line.startswith("</") for line, held in gains.items())
+            marked["unresolved"] += sum(held and line.startswith("<unresolved ") for line, held in losses.items())
+            if unmarked:
+                left.append((tool, key, len(unmarked), unmarked[:4]))
+            elif gone or new:
+                tally[tool, "delta"] += 1
+                continue
+        gone = collections.Counter({line: n for line, n in gone.items() if line.startswith(ITEM)})
+        if gone:
+            tally[tool, "lost"] += 1
+            if not delta:
+                lost.append((tool, key, list(gone)[:4], len(gone), len(new)))
+        elif not new:
+            tally[tool, "counts"] += 1
+        elif all("through=" in line or line.startswith(("</", "<callers", "<callees", "<seed", "<path", "<hop"))
+                 for line in new):
+            tally[tool, "through"] += 1
+        else:
+            tally[tool, "added"] += 1
+    for key, (tool, _, _) in tip.items():
+        if key not in base:
+            tally[tool, "one-sided"] += 1
+if options.symbols:
+    for symbol, (answers, tools) in sorted(gainers.items()):
+        print(f"{symbol}\t{answers}\t{','.join(sorted(tools))}")
+    raise SystemExit(0)
 for (tool, kind), n in sorted(tally.items()):
     print(f"{tool:20} {kind:10} {n}")
 if delta:
