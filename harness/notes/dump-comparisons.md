@@ -30,7 +30,8 @@ figure is judged on.
   `relinked`, `rebound`, `only-added`, `only-removed`): a fold moves pairs from a declaration to its definition,
   which `delta` reads as added and removed, so sample `only-added` on its own. `edges edgenorm` keys on the caller,
   the site line and the callee, since a change that moves where a symbol starts reads in `delta` as all its calls
-  removed and added. `edges bare` strips owners, for a change that gives a caller or callee an owner. `edges interact`
+  removed and added; it sets a callee renamed at its file and definition line aside as `callee-renamed`.
+  `edges bare` strips owners, for a change that gives a caller or callee an owner. `edges interact`
   takes two bases' deltas after a rebase and lists what the unit moves on one and not the other.
 - `edges lost <base> <head> [min-tier]`: removed pairs whose callee's name no longer appears in head, the calls a change
   leaves unbound. `edges addedshape` tallies what added pairs reach by shape, which finds self-binding pairs a 30-pair
