@@ -7,7 +7,8 @@ usage: harness dump families <rev|checkout-a> <rev|checkout-b> <tree> [--bin edg
 Dumps each family with `harness dump one` on both sides (cached as usual) and prints `SAME` or `DIFF` per family, with
 each side's row count and, for a DIFF, how many rows only one side holds and the paths of both dumps. --skip leaves out
 the families a change means to move, so the rest reads as one check that it moved nothing else. Exit status 1 when any
-family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages.
+family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages, and 2
+before any dump when both sides are one state, as a revision named twice or a checkout without changes and its HEAD.
 
 A family whose dumps build from no source the sides differ in is `SAME by source`, with no dump: when at least one
 side is a commit, and every differing crate is a frontend (`kartta-mcp`, `kartta-ffi`, `kartta-node`) or another
@@ -135,12 +136,16 @@ def main():
     if unknown:
         parser.error(f"unknown families {sorted(unknown)}; the families are {', '.join(FAMILIES)}")
 
+    # a checkout edited mid-run would give later families another state, so every dump holds the key taken here
+    keys = {rev: subprocess.run([*DUMPCACHE, rev, "--print-key"], capture_output=True, text=True,
+                                check=True).stdout.split()[-1] for rev in dict.fromkeys((args.rev_a, args.rev_b))}
+    if keys[args.rev_a] == keys[args.rev_b]:
+        print(f"dump families: {args.rev_a} and {args.rev_b} are one state, key {keys[args.rev_a]}, and every family "
+              "of a state compared with itself reads SAME: name two revisions", file=sys.stderr)
+        sys.exit(2)
     differing, unchanged = unchanged_by_source(args.rev_a, args.rev_b)
     if differing is not None:
         print(f"sources that differ: {', '.join(sorted(differing)) or 'none'}", flush=True)
-    # a checkout edited mid-run would give later families another state, so every dump holds the key taken here
-    keys = {rev: subprocess.run([*DUMPCACHE, rev, "--print-key"], capture_output=True, text=True,
-                                check=True).stdout.split()[-1] for rev in (args.rev_a, args.rev_b)}
     same = different = 0
     for family in FAMILIES:
         if family in skipped:

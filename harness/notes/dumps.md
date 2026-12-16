@@ -29,7 +29,8 @@
   `SAME by source`, with no dump: its sources are its `kartta-lang-<family>` crate and every workspace crate that
   crate's `dependencies` and `build-dependencies` reach by path, so the dshl family is dumped when `kartta-lang-cpp`
   differs. A shared crate such as `kartta-graph` dumps every family. `dump selftest` checks this reading over a
-  throwaway workspace.
+  throwaway workspace. Two sides of one state, a revision named twice or a checkout without changes beside its HEAD,
+  stop it with exit 2 before any dump, since every family of a state compared with itself reads `SAME`.
 
 ## Keys and the cache
 
