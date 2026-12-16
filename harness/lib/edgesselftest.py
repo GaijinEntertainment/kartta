@@ -191,6 +191,7 @@ class Delta(unittest.TestCase):
             "added sample: 3 of 3 pairs",
             "removed sample: 3 of 3 pairs",
             "moved sample: 1 of 1 pairs",
+            "renamed sample: 2 of 2 pairs",
         ])
 
     def test_each_pool_draws_as_it_does_alone(self):
@@ -204,6 +205,25 @@ class Delta(unittest.TestCase):
                          "rows (pair and line) base=6 head=5 added=3 removed=4")
         self.assertEqual(self.compare(DELTA, base=SITES_BASE, head=SITES_HEAD)[0], "pairs base=2 head=2 added=1 "
                          "removed=1 moved=0; rows (pair and line) base=2 head=2 added=1 removed=1")
+
+    def test_renames_are_counted_by_kind(self):
+        self.assertEqual(self.compare(DELTA)[6], "removed pairs whose caller or target kept its file and definition "
+                         "line under another name (renamed): 2 (caller 1, target 1, both 0)")
+
+    def test_a_renamed_pair_shows_the_pair_it_replaces(self):
+        self.assertEqual(self.compare(DELTA, "--show", "renamed", "--sample", "5")[-3:], [
+            "renamed sample: 2 of 2 pairs",
+            "  2 a.rs:31 Runner::run -> helper @ b.rs:10  was:   2 a.rs:31 run -> helper @ b.rs:10",
+            "  3 a.rs:5 main -> new_name @ b.rs:20  was:   3 a.rs:5 main -> old_name @ b.rs:20",
+        ])
+        lines = self.compare(DELTA, "--show", "renamed", "--sample", "5", base=SITES_BASE, head=SITES_HEAD)
+        self.assertEqual(lines[-1], "  3 a.rs:4 main -> read New @ b.rs:10  was:   3 a.rs:4 main -> read Old @ b.rs:10")
+
+    def test_a_renamed_pair_prints_at_the_line_it_shares(self):
+        base = "a.rs\tmain\t1\tb.rs\tOld\t10\t3\t4\na.rs\tmain\t1\tb.rs\tOld\t10\t3\t7\n"
+        head = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\na.rs\tmain\t1\tb.rs\tNew\t10\t3\t9\n"
+        lines = self.compare(DELTA, "--show", "renamed", "--sample", "5", base=base, head=head)
+        self.assertEqual(lines[-1], "  3 a.rs:4 main -> New @ b.rs:10  was:   3 a.rs:4 main -> Old @ b.rs:10")
 
 
 if __name__ == "__main__":
