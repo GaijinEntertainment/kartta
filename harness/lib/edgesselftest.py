@@ -9,7 +9,9 @@ dumps, and checks the sites it keeps, the moves it counts between reasons, those
 miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
 counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it carries from an earlier
 `pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its source and tier filters keep
-and the rows it cannot read. It builds and dumps nothing, reads no configured tree and needs no configuration.
+and the rows it cannot read. It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
+by owner and field, the rows it sets apart and the owners it finds declared twice. It builds and dumps nothing, reads
+no configured tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -582,6 +584,86 @@ class Between(Tree):
         lines = self.between("src/long.rs\tf\t1\tsrc/b.rs\thelper\t1\t95\t1\n", "--source", "needle", "--root",
                              str(self.root / "tree"))
         self.assertEqual(lines[0], "pairs=1 caller-files=1")
+
+
+FIELDS = Path(__file__).resolve().parent / "fields.py"
+FIELD_TREE = {
+    "a.rs": "pub struct Pack { writer: Writer }\nimpl Pack {\n    fn send(&self) {\n        self.writer.publish();\n"
+            "        helper();\n        self.writer.flush(); self.other.flush();\n        helper2();\n"
+            "        self.writer.close(); self.other.open();\n    }\n}\n",
+    "b.rs": "pub struct Pack;\nimpl Pack { fn new() { helper(); } }\n",
+    "c.rs": "struct Solo { writer: Cache }\nimpl Solo {\n    fn run(&self) { self.writer.child().get(1); }\n"
+            "    fn other(&self) { get(); self.writer.get(2); }\n    fn bare(&self) { self.writer.get(3); go(); }\n"
+            "}\n",
+}
+FIELDS_BASE = "a.rs\tPack::send\t3\th.rs\thelper\t1\t3\t5\nb.rs\tPack::new\t2\th.rs\thelper\t1\t3\t2\n"
+FIELDS_HEAD = FIELDS_BASE + (
+    "a.rs\tPack::send\t3\tw.rs\tWriter::publish\t2\t2\t4\n"
+    "a.rs\tPack::send\t3\tw.rs\tWriter::flush\t3\t2\t6\n"
+    "a.rs\tPack::send\t3\th.rs\thelper2\t2\t3\t7\n"
+    "a.rs\tPack::send\t3\th.rs\thelper\t1\t3\t6\n"
+    "a.rs\tPack::send\t3\tw.rs\tWriter::close\t4\t2\t8\n"
+    "a.rs\tPack::send\t3\tw.rs\tWriter::publish\t2\t2\t8\n"
+    "c.rs\tSolo::run\t3\tk.rs\tCache::get\t1\t2\t3\n"
+    "c.rs\tSolo::other\t4\tk.rs\tCache::get\t1\t2\t4\n"
+    "c.rs\tSolo::bare\t5\tk.rs\tCache::get\t1\t2\t5\n"
+    "c.rs\tSolo::bare\t5\tk.rs\tgo\t2\t2\t5\n"
+    "gone.rs\tLost::run\t1\tk.rs\tCache::get\t1\t2\t2\n"
+)
+
+
+class Fields(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        for name, text in FIELD_TREE.items():
+            (self.root / name).write_text(text, encoding="utf-8")
+
+    def tally(self, base, head, *args, command=None):
+        paths = []
+        for name, text in (("base.tsv", base), ("head.tsv", head)):
+            path = self.root / name
+            path.write_text(text, encoding="utf-8")
+            paths.append(str(path))
+        done = subprocess.run([sys.executable, *(command or (str(FIELDS),)), *paths, str(self.root), *args],
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_added_rows_are_keyed_on_the_owner_and_the_field_before_the_target(self):
+        self.assertEqual(self.tally(FIELDS_BASE, FIELDS_HEAD), [
+            "added pairs=10 rows=11 read_a_field=4 keys=2 no_field=4 mixed=2 unread=1",
+            "keys whose owner two or more files declare: 1, rows=2",
+            "       2 Pack .writer declared_in=2 -> close, publish",
+            "       2 Solo .writer declared_in=1 -> get",
+        ])
+
+    def test_removed_rows_count_declarations_in_the_files_the_base_dump_names(self):
+        self.assertEqual(self.tally(FIELDS_HEAD, FIELDS_BASE, "--show", "removed"), [
+            "removed pairs=10 rows=11 read_a_field=4 keys=2 no_field=4 mixed=2 unread=1",
+            "keys whose owner two or more files declare: 1, rows=2",
+            "       2 Pack .writer declared_in=2 -> close, publish",
+            "       2 Solo .writer declared_in=1 -> get",
+        ])
+
+    def test_top_names_the_keys_it_leaves_out(self):
+        self.assertEqual(self.tally(FIELDS_BASE, FIELDS_HEAD, "--top", "1")[2:], [
+            "       2 Pack .writer declared_in=2 -> close, publish",
+            "(1 more keys, rows=2)",
+        ])
+
+    def test_the_router_runs_it_and_refuses_a_negative_top(self):
+        command = (str(FIELDS.parent.parent / "harness"), "edges", "fields")
+        self.assertEqual(self.tally(FIELDS_BASE, FIELDS_HEAD, "--top", "0", command=command), [
+            "added pairs=10 rows=11 read_a_field=4 keys=2 no_field=4 mixed=2 unread=1",
+            "keys whose owner two or more files declare: 1, rows=2",
+            "(2 more keys, rows=4)",
+        ])
+        done = subprocess.run([sys.executable, str(FIELDS), "a", "b", "c", "--top", "-1"], capture_output=True,
+                              text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--top takes 0 or more", done.stderr)
 
 
 if __name__ == "__main__":
