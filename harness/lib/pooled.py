@@ -38,6 +38,29 @@ def tiers(spec):
     return {int(tier) for tier in spec.split(",")}.__contains__
 
 
+def whose_line_matches(items, root, place, pattern):
+    """The items whose line in the tree at `root` matches `pattern`, `place(item)` naming the line as `(path, number)`,
+    and the count of items whose file or line cannot be read, which are dropped. The items keep their order. Each file
+    is read once, up to the last line asked of it, and the whole stripped line is searched."""
+    placed = [(item, place(item)) for item in items]
+    by_path = collections.defaultdict(set)
+    for _, (path, number) in placed:
+        by_path[path].add(number)
+    read = {}
+    for path, wanted in by_path.items():
+        try:
+            with open(f"{root}/{path}", encoding="utf-8", errors="replace") as handle:
+                for number, text in enumerate(handle, 1):
+                    if number in wanted:
+                        read[path, number] = bool(pattern.search(text.strip()))
+                        wanted.discard(number)
+                        if not wanted:
+                            break
+        except OSError:
+            pass
+    return [item for item, at in placed if read.get(at)], sum(at not in read for _, at in placed)
+
+
 def listed_pairs(listing):
     """The `<base>=<head>@<root>` pairs of a dumps.sh listing, whose lines are tab-separated `<side> <tree> <dump>`."""
     sides, trees = [], {}
