@@ -28,7 +28,9 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree>` runs a cold and
   a warm dhat build per side and diffs each pair.
 - `time roots [--at-once] <kartta-mcp> <threads> <root>...`: one server's memory as it indexes each root in turn, or all
-  at once.
+  at once. `$(harness/harness config tree build-ab)` gives it the example configuration's preset of pinned public trees,
+  whose entries hold still between runs while each checkout stays at its pin, for a build-setting A/B; a configuration
+  copied before the preset existed needs the example's `[presets]` table added first.
 - `time query <rounds> <threads> <tree> <tag> <side>=<kartta-mcp>...` runs a whole query session per binary under a
   timing wrapper, after removing the tag's earlier rounds, and prints `time qtally`'s table: the held-index
   `index_repo` ms, query ms, the slowest tools and the slowest call, for the 500 ms bar, and the peak footprint and

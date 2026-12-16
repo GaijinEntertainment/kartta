@@ -286,6 +286,17 @@ rev = "3e8c18a3aaf0fa3197fef7701cff9faa4e603056"
 languages = ["java", "kotlin"]
 private = false
 
+# Named sets of configured trees. `harness config tree <preset> [field]` prints the field (default path) of each of its
+# trees, one per line, so `harness time roots <kartta-mcp> <threads> $(harness/harness config tree <preset>)` indexes
+# them all in one session. A preset lists configured trees' names, at least one and each once, and shares no tree's
+# name.
+[presets]
+# Pinned public trees for a build-setting A/B: while each checkout stays at its `rev`, their entries hold still between
+# runs, where a whole volume grows. They hold every language above but Go, JavaScript, Quirrel, Jam, DSHL and Blk,
+# which only kubernetes, SillyTavern and the published Dagor Engine hold here.
+build-ab = ["tree-sitter", "tokio", "rubocop", "koreader", "laravel", "element-plus", "newtonsoft-json",
+  "kotlinx-coroutines", "dascript", "wickedengine", "texture"]
+
 [leak]
 # Words that mark a line on sight, case-insensitive whole words: the products' names, and a private tree's directory
 # name or `name` that a public source holds as a word, which the check leaves out and names in its closing line.
