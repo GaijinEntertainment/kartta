@@ -3,7 +3,7 @@
 between.
 
 usage: harness edges unbound <base.tsv> <tip.tsv> [--show added|removed|moved] [--reason REGEX] [--sample N] [--seed S]
-                             [--root TREE]
+                             [--root TREE] [--edges <base-edges.tsv> <tip-edges.tsv>]
 
 A row is `reason, path:line, caller, callee, receiver`, each field escaped as the `unbound` bin's header says. A site is
 keyed by its path, line, callee and receiver, so a renamed caller keeps its site, and the calls of one key on one line
@@ -13,7 +13,11 @@ reason, added (they miss in tip alone) and removed (they miss in base alone), th
 
 --show picks the pool, `added` by default, that --reason narrows to the moves it matches (as `Ambiguous -> -`) and
 --sample N draws from, seeded, every site when N is past the pool; the sample's first line names its pool and size.
---root adds each sampled site's source line.
+--root adds each sampled site's source line. --edges joins the two sides' `edges` dumps: each row (a pair at one call
+line) that `edges delta` counts removed, by the reason its line misses with in tip, and each row it counts added, by
+the reason its line missed with in base, counting the sites on that line whose callee's last word is the target's. A
+line with none of them is `binds` where it binds another pair, else `unmatched:` with the reasons its other sites miss
+with, else `-`.
 """
 
 import argparse
@@ -21,7 +25,7 @@ import random
 import re
 from collections import Counter, defaultdict
 
-from delta import source_line
+from delta import load, source_line
 
 UNESCAPES = {"\\\\": "\\", "\\t": "\t", "\\n": "\n", "\\r": "\r"}
 NONE = "-"
@@ -93,6 +97,37 @@ def pool_of(move):
     return "added" if move[0] == NONE else "removed" if move[1] == NONE else "moved"
 
 
+def last_word(name):
+    words = re.findall(r"\w+", name)
+    return words[-1] if words else name
+
+
+def misses_by_line(held):
+    lines = defaultdict(set)
+    for (place, line, callee, _), rows in held.items():
+        site, word = (unescaped(place), line), last_word(callee)
+        for reason, _ in rows:
+            lines[site].add((reason, word))
+    return lines
+
+
+def joined(rows, misses, bound):
+    """Each row by the reason its line misses with on the other side, `binds`, `unmatched:` or `-`."""
+    tally = Counter()
+    for key, line in rows:
+        site = (key[0], line)
+        there = misses.get(site, [])
+        word = last_word(key[4])
+        named = {reason for reason, callee in there if callee == word}
+        if named:
+            tally["|".join(sorted(named))] += 1
+        elif site in bound:
+            tally["binds"] += 1
+        else:
+            tally["unmatched:" + "|".join(sorted({reason for reason, _ in there})) if there else NONE] += 1
+    return tally
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("base")
@@ -102,6 +137,8 @@ def main():
     parser.add_argument("--sample", type=int, default=0)
     parser.add_argument("--seed", type=int, default=203)
     parser.add_argument("--root", help="the listed tree, to print each sampled site's source line")
+    parser.add_argument("--edges", nargs=2, metavar=("BASE_EDGES", "TIP_EDGES"),
+                        help="the two sides' edges dumps, to tally the pairs added and removed by their line's miss")
     args = parser.parse_args()
 
     base, tip = sites(args.base), sites(args.tip)
@@ -112,6 +149,20 @@ def main():
     print("moves base -> tip:")
     for (before, after), count in ranked(Counter(move[:2] for move in moves)):
         print(f"  {count:>6} {before} -> {after}")
+
+    if args.edges:
+        base_rows, tip_rows = set(), set()
+        base_pairs, tip_pairs = load(args.edges[0], base_rows), load(args.edges[1], tip_rows)
+        for label, rows, other_rows, pairs, other_pairs, held in (
+                ("removed", base_rows, tip_rows, base_pairs, tip_pairs, tip),
+                ("added", tip_rows, base_rows, tip_pairs, base_pairs, base)):
+            lost = [row for row in rows if row not in other_rows]
+            bound = {(key[0], line) for key, line in other_rows}
+            tally = joined(lost, misses_by_line(held), bound)
+            side = "tip" if label == "removed" else "base"
+            gone = sum(key not in other_pairs for key in pairs)
+            print(f"{label} rows={len(lost)} (pairs={gone}) by their line in {side}: "
+                  + " ".join(f"{name}={count}" for name, count in ranked(tally)))
 
     if not args.sample:
         return
