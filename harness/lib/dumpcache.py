@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Build a harness bin at a revision once, dump a tree with it once, and serve every later ask from the cache.
 
-usage: harness dump one <rev|checkout> <tree-root> [--bin edges|sites|implementors|includes|extracts]
+usage: harness dump one <rev|checkout> <tree-root> [--bin edges|sites|implementors|includes|extracts|ambiguous]
                          [--language L[,L...]] [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --bin <any bin> --print-bin [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --print-key
@@ -21,6 +21,7 @@ The dump bins write a TSV that `harness edges delta` (edges, sites, implementors
   implementors  every one-deep implementor pair of one language family, the implementor as the caller
   includes  every resolved include of one language family, as an including/included pair
   extracts  every claimed file's raw extraction, hashed whole and per field
+  ambiguous every definition of one language family with calls or uses that bound none because several may be meant
 --language takes a family's languages comma-separated, as typescript,tsx,javascript; extracts reads every language.
 A dump is cached per tree path, with the tree's state beside it in `<dump>.tree`: a checkout's HEAD, or, for a tree
 outside git such as a probe crate, every file's path, size and modification time. A tree whose state moved is dumped
@@ -74,6 +75,7 @@ SOURCES = {
     "implementors": EDGES / "src" / "implementors.rs",
     "includes": EDGES / "src" / "includes.rs",
     "extracts": EDGES / "src" / "extracts.rs",
+    "ambiguous": EDGES / "src" / "ambiguous.rs",
     "extract": EDGES / "src" / "extract.rs",
     "extract-time": EDGES / "src" / "extract_time.rs",
     "build-time": EDGES / "src" / "build_time.rs",
@@ -86,8 +88,8 @@ SOURCES = {
     "whole": EDGES / "src" / "whole.rs",
     "refresh": REFRESH / "src" / "main.rs",
 }
-DUMPS = {"edges", "sites", "implementors", "includes", "extracts"}
-PER_FAMILY = {"edges", "sites", "implementors", "includes"}
+DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous"}
+PER_FAMILY = {"edges", "sites", "implementors", "includes", "ambiguous"}
 # only what the bins build from keys a checkout, so an uncommitted ADR or README edit reuses the built bins
 BUILT_FROM = ["--", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]
 
