@@ -4,7 +4,7 @@ covers each tree in proportion to the pairs it moves.
 
 usage: harness edges pooled <base.tsv>=<head.tsv>[@<root>]... [--show added|removed|moved] [--sample N=30] [--seed S]
            [--tier T[,T...]|T+] [--from-tier T[,T...]|T+] [--target REGEX] [--exclude-path REGEX]... [--source REGEX]
-           [--target-decl REGEX] [--owners N] [--out FILE]
+           [--target-decl REGEX] [--owners N] [--out FILE] [--verdicts FILE]
        dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side)\t' | pooled.py --from - ...
 
 Each argument pairs two `edges` or `sites` dumps of one tree, with the tree's root after `@` to print each sampled
@@ -18,7 +18,12 @@ a base confidence, as the pairs a demotion moved from one tier, each a set of co
 --exclude-path, repeatable, drops the pairs whose caller's file matches any of its patterns; --source keeps those
 whose source line matches, for a rare shape, which needs each tree's root, and --target-decl those whose target's
 declaration line matches, as an enum or an extension method, which reads the line in the same root. --owners N
-prints the --show pool's N most-bound target owners. --sample 0 prints the counts alone.
+prints the --show pool's N most-bound target owners. --sample 0 prints the counts alone. --verdicts carries the
+verdicts of earlier classified lines, each a sampled line of this script or of delta.py with ` => <verdict>` at its end,
+to the sampled pairs they name: the same tree, where the line carries one, the same kind, which its tail shows (an
+added, removed or renamed line of `delta --brief` names none and carries nothing), and the same caller, site, access,
+target and target file, whatever the confidence and the target's line. A carried verdict ends the sampled line in the
+same form, so the output, once classified, is the next run's verdicts file.
 """
 
 import argparse
@@ -63,6 +68,36 @@ def whose_line_matches(items, root, place, pattern):
     return [item for item, at in placed if read.get(at)], sum(at not in read for _, at in placed)
 
 
+SAMPLED = re.compile(
+    r"^(?:\[(?P<tree>.+?)\] )?\s*\d+ (?P<file>.+?):(?P<line>\d+) (?P<caller>.+?)"
+    r" -> (?P<called>.+?) @ (?P<at>.+?):\d+(?P<tail>(?:  .*)?)$"
+)
+KIND_MARKS = (("  was:", "added"), ("  now:", "removed"), ("  (was ", "moved"))
+
+
+def sampled_pair(text):
+    """The tree, kind and pair a sampled line names, the tree and kind None where the line does not carry them."""
+    found = SAMPLED.match(text)
+    if not found:
+        return None
+    kind = next((kind for mark, kind in KIND_MARKS if found["tail"].startswith(mark)), None)
+    pair = (found["file"], found["line"], found["caller"], found["called"], found["at"])
+    return found["tree"], kind, pair
+
+
+def earlier_verdicts(path):
+    """The verdict of each classified line of a file, by the tree, kind and pair `sampled_pair` reads."""
+    verdicts = {}
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            text, separator, verdict = line.rstrip("\n").rpartition(" => ")
+            verdict = verdict.strip()
+            named = sampled_pair(text) if separator and verdict else None
+            if named and named[1]:
+                verdicts[named] = verdict
+    return verdicts
+
+
 def listed_pairs(listing):
     """The `<base>=<head>@<root>` pairs of a dumps.sh listing, whose lines are tab-separated `<side> <tree> <dump>`."""
     sides, trees = [], {}
@@ -98,6 +133,7 @@ def main():
                         help="keep only the pairs whose target's declaration line in the root matches")
     parser.add_argument("--owners", type=int, default=0, metavar="N", help="print the N most-bound target owners")
     parser.add_argument("--out", metavar="FILE", help="also write the sampled pairs to FILE, to classify and keep")
+    parser.add_argument("--verdicts", metavar="FILE", help="carry the verdicts of earlier classified lines in FILE")
     args = parser.parse_args()
     target = re.compile(args.target) if args.target else None
     written = re.compile(args.source) if args.source is not None else None
@@ -162,7 +198,8 @@ def main():
     for owner, count in owners.most_common(args.owners):
         print(f"{count:>7} {owner}")
 
-    sampled = []
+    verdicts = earlier_verdicts(args.verdicts) if args.verdicts else {}
+    sampled, carried = [], 0
     for tree, key, source, base, other, root in random.Random(args.seed).sample(pool, min(args.sample, len(pool))):
         confidence, line = source[key]
         if args.show == "moved":
@@ -171,9 +208,18 @@ def main():
             there = other.get((key[0], line), [])
             label = "now" if args.show == "removed" else "was"
             extra = f"  {label}: {targets(there)}"
-        sampled.append(f"[{tree}] {fmt(key, confidence, line)}{extra}")
+        text = f"[{tree}] {fmt(key, confidence, line)}{extra}"
+        if verdicts:
+            pair = (key[0], str(line), key[1], f"{key[7]} {key[4]}" if len(key) == 8 else key[4], key[3])
+            nearest = ((tree, args.show, pair), (None, args.show, pair))
+            verdict = next((verdicts[named] for named in nearest if named in verdicts), None)
+            if verdict is not None:
+                text, carried = f"{text} => {verdict}", carried + 1
+        sampled.append(text)
         if root:
             sampled.append(f"      | {pair_line(root, key, line)}")
+    if args.verdicts and args.sample:
+        print(f"verdicts carried: {carried} of {min(args.sample, len(pool))}")
     print("\n".join(sampled))
     if args.out:
         Path(args.out).write_text("\n".join(sampled) + "\n", encoding="utf-8")
