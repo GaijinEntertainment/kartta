@@ -74,7 +74,7 @@ GROUPS = {
         "selftest": ("dumpselftest.py", [], (), "what families reads as unchanged and what prune removes"),
     }),
     "edges": ("compare two edges, sites, implementors or ambiguous dumps and sample what moved", {
-        "delta": ("delta.py", [], (), "pairs added, removed and moved, sampled with source lines"),
+        "delta": ("delta.py", [], (), "pairs added, removed, moved and renamed, sampled with source lines"),
         "pooled": ("pooled.py", [], (), "one seeded sample pooled over several trees"),
         "between": ("between.py", [], (), "the pairs of one dump between two parts of a tree"),
         "selfpairs": ("selfpairs.py", [], (), "self pairs per confidence, sampled"),

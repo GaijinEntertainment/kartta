@@ -9,11 +9,13 @@ figure is judged on.
   --by-caller N --unbound --caller-path RE --caller-skip RE --callee-path RE --target RE --seed S]` keys a pair by its
   caller's and its callee's file, name and definition line (a `sites` row adds its line and access), and counts the
   pairs added, removed and moved (a pair whose confidence changed), and beside them the rows added and removed, each a
-  pair at one line of its dump, the call line of an `edges` pair. With `--root` each sampled pair prints its source line
-  and what the line binds on the other side. With no `--sample` it prints the counts and any `--by-target` or
-  `--by-caller` tally, and no sample rows; the sample draws from each `--show` pool (`added`, `removed` or `moved`, a
-  comma-separated list of them, or `all`), `added` by default, under a line naming the pool, its size and how many it
-  drew. `--unbound` keeps the removed pairs whose line binds nothing now, `--caller-skip
+  pair at one line of its dump, the call line of an `edges` pair. `renamed` pairs an added pair with the removed one it
+  replaces at one call line, under a caller and a target that kept their files and definition lines and changed a name.
+  With `--root` each sampled pair prints its source line, and without `--brief` what the line binds on the other side.
+  With no `--sample` it prints the counts and any `--by-target` or `--by-caller` tally, and no sample rows; the sample
+  draws from each `--show` pool (`added`, `removed`, `moved` or `renamed`, a comma-separated list of them, or `all`),
+  `added` by default, under a line naming the pool, its size and how many it drew. `--unbound`, with `removed` among the
+  `--show` pools, keeps the removed pairs whose line binds nothing now, `--caller-skip
   '(\.min\.|/lib/|\.bundle|vendor|node_modules|dist/)'` drops bundled callers.
 - `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
   --from-tier T --target RE --source RE --owners N --exclude-path RE]` draws one random sample over the pairs several

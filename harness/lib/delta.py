@@ -14,8 +14,11 @@ base, under any caller of that file, so a pair whose caller was renamed shows it
 sampled pair's source line from the tree; an `includes` pair, which records no line, prints the first line of the
 including file that names the included file's name, with its number. --sample N with N past the pool prints all of it.
 --unbound narrows the removed pool, for --by-target and --sample, to the pairs whose line binds nothing in head.
---sample, --by-target and --by-caller draw from each --show pool in turn: `added`, `removed` or `moved`, a
-comma-separated list of them, or `all`, `added` by default. Each pool's sample opens with a line naming that pool, its
+A renamed pair is an added pair that takes a removed pair's place: at one call line, under a caller and a target that
+each kept its file and definition line, one name or both changed; it counts in added and removed as well, and a
+sampled one shows the removed pair it replaces unless --brief.
+--sample, --by-target and --by-caller draw from each --show pool in turn: `added`, `removed`, `moved` or `renamed`,
+a comma-separated list of them, or `all`, `added` by default. Each pool's sample opens with a line naming that pool, its
 size and how many it drew, and draws as a call with that pool alone would.
 """
 
@@ -100,7 +103,37 @@ def pair_line(root, key, line):
     return named or "?"
 
 
-POOLS = ("added", "removed", "moved")
+POOLS = ("added", "removed", "moved", "renamed")
+
+
+def place(key, line):
+    """Where a row sits with its names left out: the caller's file and definition line, the target's, and the call."""
+    return (key[0], key[2], key[3], key[5], *key[7:], line)
+
+
+def renames(base_rows, head_rows, base, head):
+    """Each added pair that takes the place of a removed one: at one call line, its caller and its target each kept
+    their file and definition line, and one name or both changed. Maps the added pair to the removed one and the line
+    they share."""
+    gained = {}
+    for key, line in head_rows:
+        if key not in base:
+            gained.setdefault(place(key, line), []).append(key)
+    if not gained:
+        return {}
+    for candidates in gained.values():
+        candidates.sort(reverse=True)
+    found, taken = {}, set()
+    for key, line in sorted(row for row in base_rows if row[0] not in head):
+        candidates = gained.get(place(key, line))
+        if key in taken or not candidates:
+            continue
+        while candidates and candidates[-1] in found:
+            candidates.pop()
+        if candidates:
+            found[candidates.pop()] = (key, line)
+            taken.add(key)
+    return found
 
 
 def pools_named(text):
@@ -118,7 +151,7 @@ def main():
     parser.add_argument("--sample", type=int, default=0)
     parser.add_argument("--seed", type=int, default=203)
     parser.add_argument("--show", default=["added"], type=pools_named, metavar="POOL[,POOL...]|all",
-                        help="the pools to tally and sample, of added, removed and moved (default added)")
+                        help=f"the pools to tally and sample, of {', '.join(POOLS)} (default added)")
     parser.add_argument("--tier", type=int)
     parser.add_argument("--root", help="the dumped tree, to print each sampled pair's source line")
     parser.add_argument("--brief", action="store_true", help="print each sampled pair alone, not the other side's")
@@ -175,6 +208,20 @@ def main():
     head_targets = {(key[0], head[key][1], *key[3:]) for key in added}
     renamed = sum(1 for key in removed if (key[0], base[key][1], *key[3:]) in head_targets)
     print(f"removed pairs whose line binds the same target under another caller: {renamed}")
+    renamed_from = renames(
+        base_rows or [(key, base[key][1]) for key in removed],
+        head_rows or [(key, head[key][1]) for key in added],
+        base,
+        head,
+    )
+    kinds = Counter(
+        "both" if old[1] != new[1] and old[4] != new[4] else "caller" if old[1] != new[1] else "target"
+        for new, (old, _) in renamed_from.items()
+    )
+    print(
+        "removed pairs whose caller or target kept its file and definition line under another name (renamed): "
+        f"{len(renamed_from)} (caller {kinds['caller']}, target {kinds['target']}, both {kinds['both']})"
+    )
 
     if args.unbound:
         if "removed" not in args.show:
@@ -183,7 +230,7 @@ def main():
         removed = [key for key in removed if (key[0], base[key][1]) not in bound]
         print(f"removed pairs whose line binds nothing in head: {len(removed)}")
 
-    pools = {"added": added, "removed": removed, "moved": moved}
+    pools = {"added": added, "removed": removed, "moved": moved, "renamed": list(renamed_from)}
     for show in args.show:
         pool = pools[show]
         source = base if show == "removed" else head
@@ -211,6 +258,9 @@ def main():
             extra = ""
             if show == "moved":
                 extra = f"  (was {base[key][0]})"
+            elif show == "renamed":
+                old, line = renamed_from[key]
+                extra = "" if args.brief else f"  was: {fmt(old, base[old][0], line)}"
             elif not args.brief:
                 there = other.get((key[0], line), [])
                 label = "now" if show == "removed" else "was"
