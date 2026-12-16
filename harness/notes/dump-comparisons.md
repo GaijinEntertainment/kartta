@@ -73,3 +73,9 @@ figure is judged on.
   `extracts` hashes `Debug` text, field names included: a field rename moves every file with that field.
 - A sampled pair is judged against the source: an added pair is right when the source holds the relation, a removed one
   when it does not (root `CLAUDE.md` `<answers>`). Save each classified sample under `<cache>/scratch/<branch>/`.
+- A `sites` pair of a member use, `E.I`, is judged by member lookup in the static type, an `edges` pair by what can run;
+  a row of another access, as `type`, keeps its own lookup. A member use names the member that lookup finds in the type
+  its expression has (C# standard `expressions.md`:2089, as [ADR 3.248](/design-docs/adr/3.248-narrowed-receivers.md)
+  reads it), so a use bound to an override below that type is wrong; a virtual call runs the most derived
+  implementation for the value's run-time type (`classes.md`:2852), so a call pair to that override is right where the
+  receiver's class can run it ([ADR 3.227](/design-docs/adr/3.227-receiver-class-dispatch.md)).

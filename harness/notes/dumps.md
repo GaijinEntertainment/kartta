@@ -22,6 +22,8 @@
 - `dump many [--bin B --language L --threads N] <side>=<rev|checkout>... -- <tree>...` runs `one` for every side and
   tree and prints one tab-separated `<side> <tree> <dump>` line each, `<side> <tree> FAILED` for a side that failed.
   Build progress is mixed into its output: select the dumps with `rg '^<side> '`, not `tail`.
+- A script that starts several harness commands and returns before they end may run only the first: await each
+  command inside the script that starts it, or give one `dump many` every side and tree.
 - `dump recount <bin> <language> <base> <head> <threads> <tree>...` feeds both sides of each tree to `edges delta`.
 - `dump families <rev-a> <rev-b> <tree> [--bin B] [--skip F,...]` dumps every family on both sides and prints `SAME` or
   `DIFF` per family; exit 1 when any differs. `--skip` leaves out the families the change means to move, so the rest
@@ -57,8 +59,9 @@
   site. A family name such as `jsts` panics the bin. A bin that fails ends `dump one` with the last lines of its log.
 - `--bin extracts` reads every language whatever `--language` says, so its dump is named `-all`. Over a commit, filter
   `dump many`'s output with `rg '^(base|tip)\t'` and run `symbols extracts` once per tree.
-- `dump one` keeps a bin's stderr in `<name>.log` beside the dump and prints it after the dump, from that log on a
-  cached one. Run `extract` with `xargs -n 200`, never `-P`: parallel runs interleave its lines.
+- `dump one` keeps a bin's stderr beside the dump in `<dump>.log`, the dump's whole file name with `.log` added after
+  its `.tsv`, and prints it after the dump, from that log on a cached one. Run `extract` with `xargs -n 200`, never
+  `-P`: parallel runs interleave its lines.
 - A zero delta reads the same as a dump that missed the change: dump a small tree that holds the shape as a control,
   and show it moves.
 - The bins follow the current kartta API, so they may fail to build at an old revision: to measure an old change, turn
@@ -67,6 +70,10 @@
   bundle holds, answer as one. An `edges` row gives the confidence that bound a pair, not the tier.
 - A `sites` dump costs, per name, its sites times its definitions: on wasmtime at one thread `sites` runs 33 s where
   `edges` runs 3.9 s. A full `sites` dump of linux takes about 17 minutes at 8 threads.
+- The TypeScript compiler's clone, `<cache>/compilers/typescript`, is no configured tree, and 31,933 of its 52,529
+  TS/JS files are expected outputs under `tests/baselines/reference` and `tsc/testdata/baselines/reference`: dump its
+  `src` or one of its test-case roots as a tree of its own, never the whole clone. `language-references.md` names its
+  parts.
 - An `ambiguous` dump asks each definition the query `sites` asks, so it costs what `sites` costs: on tokio
   (tokio-1.43.0, 789 files, 722 of them Rust) at 8 threads on Windows, the median of six rounds each, alternating, was
   464 ms for `ambiguous` (440 to 625), 465 ms for `sites` (438 to 473) and 288 ms for `edges` (274 to 308). Their peak
