@@ -37,6 +37,7 @@ GROUPS = {
         "get": ("harnesscfg.py", ["get"], (), "print one value by its dotted key"),
         "tree": ("harnesscfg.py", ["tree"], (), "print a configured tree's path"),
         "languages": ("languages.py", [], (), "check the language families table against the languages kartta ships"),
+        "selftest": ("configselftest.py", [], (), "which configuration file a harness reads, in a worktree too"),
     }),
     "parity": ("MCP answers of two kartta revisions: build, run the query plan, compare, call by hand", {
         "rev": ("parity.py", ["rev"], BASE, "build a revision's kartta-mcp (or an example) and print its path"),

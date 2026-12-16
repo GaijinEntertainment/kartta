@@ -1,9 +1,14 @@
-"""The harness configuration, read once from `harness/config.toml` (or the file `HARNESS_CONFIG` names).
+"""The harness configuration, read once from `harness/config.toml` (or the file `HARNESS_CONFIG` names). A harness in a
+linked worktree that holds no `config.toml` reads the main checkout's, since git ignores the file and so no worktree
+holds one of its own. The main checkout is the first worktree `git worktree list` names, and its file sits in the
+directory at its top named as this harness's own. A bare repository has none, and git records no path for a checkout
+whose git directory lives apart, so their worktrees read their own.
 
 `config.example.toml` beside the router documents every key. A missing file or key stops the command with a message
 that names the key and points at the example; nothing falls back to a path of one machine.
 """
 import os
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -17,7 +22,19 @@ _loaded = None
 
 
 def config_path():
-    return Path(os.environ.get("HARNESS_CONFIG") or ROOT / "config.toml")
+    named = os.environ.get("HARNESS_CONFIG")
+    if named:
+        return Path(named)
+    own = ROOT / "config.toml"
+    if own.is_file():
+        return own
+    listed = subprocess.run(["git", "-C", str(ROOT), "worktree", "list", "--porcelain", "-z"],
+                            capture_output=True, text=True)
+    first = listed.stdout.split("\0\0")[0].split("\0")
+    if listed.returncode or "bare" in first:
+        return own
+    main = Path(first[0].removeprefix("worktree ")) / ROOT.name / own.name
+    return main if main.is_file() else own
 
 
 def fail(message):
