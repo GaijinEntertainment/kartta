@@ -176,7 +176,9 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   `rev` asked for in 48 hours is pruned. A worktree of a unit branch shares the repository's objects, so pass its
   commit: `harness parity rev $(git -C <worktree> rev-parse HEAD)`. Uncommitted work: pass the checkout's path,
   `harness parity rev <worktree>`, which builds it as it stands into the shared target, keyed
-  `targets/<head12>-<digest8>/`.
+  `targets/<head12>-<digest8>/`. A build made by hand, outside `rev` and `dump one`, takes a `CARGO_TARGET_DIR` of
+  its own per revision: two revisions built by hand into one target reused each other's path-crate artifacts and
+  failed to compile (#1627).
 - `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit` and `KARTTA_WATCH=off`,
   runs `index_repo` on the tree, then runs the plan below. A server that lists `index_root` (kartta #170 on) gets it as
   `index_root` and the tree's root on every later call, through the `Dialect` `notes/mcp-answers.md` describes; the
