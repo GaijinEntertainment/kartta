@@ -22,6 +22,7 @@ proofs a change owes; this manual says how to run each one and how to read what 
 `harness help` lists the groups, `harness help <group>` a group's actions, and `harness <group> <action> --help` one
 action's usage. A command that needs the configuration reads `harness/config.toml`, or the file
 `HARNESS_CONFIG` names, and stops on a missing file or key with a message that names the key.
+The harness of a unit's worktree, which holds no `config.toml`, reads the main checkout's.
 
 ## Flows
 
