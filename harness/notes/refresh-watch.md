@@ -26,6 +26,12 @@ tests and a fresh dependency resolve.
 - Several copies of one tree, for a whole-refresh or multi-root figure, come from the `refresh` bin:
   `COPIES=16 KEEP=1 <refresh-bin> follow <tree> <dir> 1` writes `c00`..`c15` once and reuses them, and `whole <dir>
   <rounds>` refreshes them as one root.
+- `refresh revisions <repo> <out> <K> <M> [--seed S] [-- <pathspec>...]` gives a tree with no history to replay, such as
+  a one-commit clone, revisions of its own: it clones `<repo>` into `<out>` and commits a chain over HEAD tagged `rev-1`
+  to `rev-K` (HEAD is `rev-0`), each revision appending a line feed to M regular files drawn with the seed. Check a tag
+  out in `<out>` to refresh to it, or clone `<out>` once per slot for N builds that each need a revision of their own.
+  No line moves, so the answers stay the base's while M files' bytes change. `refresh selftest`, which CI runs, checks
+  it over a throwaway repository.
 
 ## Flakes and races
 

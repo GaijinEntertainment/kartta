@@ -112,6 +112,9 @@ on a six-file fixture; `calls` reads a follow log's per-call refresh and resolve
 a history's configuration changes, to pick the commits to replay. `gates flake` and `gates fresh` measure a flaky
 test's rate and a fresh dependency resolve.
 
+`revisions` commits K synthetic revisions of a repository's HEAD in a local clone, each changing M files, for a cache or
+refresh measurement on a tree with no history to replay; `selftest` checks it over a throwaway repository.
+
 ### MCP audits: `harness audit` (`notes/mcp-audit.md`)
 
 What one server does with a scripted session the plan never asks: `client` drives a server through a JSON script of
