@@ -209,9 +209,9 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   test `clippy` refuses, and each such refusal at the gates costs another round. Run `rumdl check` on each Markdown
   file a fix touched before its round too: a reworded ADR line past 120 characters fails CI's `markdown` job.
 - Gates on each commit alone, in a scratch worktree (`git worktree add --detach`, removed after) built into one
-  `CARGO_TARGET_DIR` that you keep warm for all of the unit's gate runs, `/tmp/<unit>-gate-target`, and delete at the
-  unit's end. Only scratch worktrees build into it: your unit's worktree builds elsewhere, because a mutation's
-  artifacts left there read as fresh. The gates are those of `.claude/rules/rust.md`, which
+  `CARGO_TARGET_DIR` that you keep warm for all of the unit's gate runs, `<cache>/scratch/<branch>/gate-target`, and
+  delete at the unit's end. Only scratch worktrees build into it: your unit's worktree builds elsewhere, because a
+  mutation's artifacts left there read as fresh. The gates are those of `.claude/rules/rust.md`, which
   `harness gates rust` runs on each commit in turn; `go vet`, `go test -race`, `govulncheck` when Go
   changes; `vp fmt --check`, `vp lint`, `vp run typecheck`, `vp run build`, `vp test` when Node changes;
   `cargo deny check` when dependencies change. CI's `clippy`, `test`, `go` and `node` jobs run on Linux, macOS and

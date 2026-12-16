@@ -99,7 +99,7 @@ locally. `proof mutate` applies each change that disables a behaviour and report
 
 ```sh
 git -C <checkout> worktree add --detach /tmp/gate-wt
-harness/harness gates rust /tmp/gate-wt /tmp/gate-target 4 <commit>...
+harness/harness gates rust /tmp/gate-wt <cache>/scratch/<branch>/gate-target 4 <commit>...
 ```
 
 ### Refresh: `harness refresh` (`notes/refresh-watch.md`)
