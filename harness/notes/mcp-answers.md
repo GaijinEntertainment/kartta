@@ -66,7 +66,12 @@ difference consists of.
   masks twice on the tip. Eat the newline instead: `--mask-text '( \[\.\.\. omitted \d+ bytes\])?\n'`.
 - `answers classify` sorts differing calls per tool into counts only, added `through=` lines, other added lines, lost
   item lines, an error state that changed while the text did not (`error`), and calls only one run holds
-  (`one-sided`). `answers capcheck` checks every difference of a capped tool is a cut of the base's answer that keeps
+  (`one-sided`). `--delta <base.tsv> <tip.tsv>`, once per `edges` or `sites` dump pair, sorts a call `delta` when
+  each line it moved, counts dropped, is a record naming an added pair, at its loc= or lines= and at=, a lost
+  `<unresolved/>` record the pair replaces, or a closing tag; a call whose counts alone moved stays `counts`. It lists
+  each call it leaves with at most four of its other lines, each cut at 220 characters; `answers selftest`, which CI
+  runs, checks this over fixtures.
+  `answers capcheck` checks every difference of a capped tool is a cut of the base's answer that keeps
   the cut line, and `answers importercut` the same for `find_importers`.
   `answers cutcount` checks `cut_lines` counts. `answers notemask <base> <tip> <tool> <phrase> [<replaced>]` counts
   answers that differ only by a note a change adds.

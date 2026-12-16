@@ -231,6 +231,8 @@ jobs:
         run: harness/harness dump selftest
       - name: the ambiguous-count reader names each definition whose count moved and no other
         run: harness/harness edges selftest
+      - name: answers classify sorts apart the calls an edges delta explains and lists the lines it leaves
+        run: harness/harness answers selftest
       - name: parity compare reads two answers that differ only in a refresh's elapsed_ms as identical
         env:
           HARNESS_CONFIG: harness/config.example.toml
