@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """usage: harness proof selftest
 
-Runs `proof substitute` over substitution files in a temporary directory and checks its exit status, its output and
-the file it changes. It reads no configured tree and needs no configuration.
+Runs `proof substitute` over substitution files, and `proof reduce` over fixtures with a stand-in predicate, in a
+temporary directory, and checks their exit status, their output and the file they change. It reads no configured tree
+and needs no configuration.
 """
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,7 @@ import unittest
 from pathlib import Path
 
 SUBSTITUTE = Path(__file__).resolve().parent / "substitute.py"
+ROUTER = Path(__file__).resolve().parent.parent / "harness"
 SOURCE = "fn a() {}\nfn b() {}\nfn b() {}\n"
 
 
@@ -71,6 +74,45 @@ class Substitute(unittest.TestCase):
         done = self.run_substitute("--reverse", str(self.root), once)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual((self.root / "src/lib.rs").read_text(encoding="utf-8"), SOURCE)
+
+
+class Reduce(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="reduce-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        self.fixture = self.root / "fixture.txt"
+
+    def reduce(self, text, predicate):
+        self.fixture.write_bytes(text.encode())
+        script = self.root / "predicate.py"
+        script.write_text("import sys\ntext = open(sys.argv[1], encoding='utf-8', newline='').read()\n"
+                          "print('predicate-out')\nprint('predicate-err', file=sys.stderr)\n"
+                          f"sys.exit(0 if {predicate} else 1)\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, "-I", str(ROUTER), "proof", "reduce", str(self.fixture), "--",
+                               sys.executable, "-I", str(script), str(self.fixture)], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
+        self.assertNotIn("predicate-", done.stdout + done.stderr)
+        return done
+
+    def test_reduce_keeps_only_the_lines_the_predicate_needs(self):
+        text = "".join(f"filler {n}\r\n" if n not in (4, 13) else ("open\r\n" if n == 4 else "needle\r\n")
+                       for n in range(20))
+        done = self.reduce(text, "text.find('open') != -1 and text.find('open') < text.find('needle')")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout, rf"^reduced {re.escape(str(self.fixture))}: 20 -> 2 lines, \d+ runs\n$")
+        self.assertEqual(self.fixture.read_bytes(), b"open\r\nneedle\r\n")
+
+    def test_reduce_repeats_single_lines_until_none_can_go(self):
+        done = self.reduce("a\nb\nc\n", "'c' in text and ('b' not in text or 'a' in text)")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.fixture.read_text(encoding="utf-8"), "c\n")
+
+    def test_reduce_refuses_a_file_the_predicate_fails_on(self):
+        done = self.reduce("a\nb\n", "'needle' in text")
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+        self.assertIn("fails on the file as it is", done.stderr)
+        self.assertEqual(self.fixture.read_text(encoding="utf-8"), "a\nb\n")
 
 
 def main():

@@ -135,7 +135,8 @@ GROUPS = {
     "proof": ("show a test pins a behaviour", {
         "mutate": ("mutate.sh", [], (), "apply each disabling change and report which tests fail"),
         "substitute": ("substitute.py", [], (), "apply or reverse a substitution file"),
-        "selftest": ("substituteselftest.py", [], (), "check, apply and reverse substitution files"),
+        "reduce": ("reduce.py", [], (), "delete lines of a fixture while a command still passes on it"),
+        "selftest": ("substituteselftest.py", [], (), "check, apply and reverse substitution files; reduce a fixture"),
         "tests-on-base": ("testsonbase.sh", [], ("kartta.checkout",), "a tip's tests on the base's code"),
         "layouts": ("gitlayouts.sh", [], (), "ten git repository layouts for root-discovery changes"),
     }),

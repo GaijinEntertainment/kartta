@@ -37,6 +37,11 @@
   to find and the lines that replace them, which applies wherever the lines moved and refuses lines that occur nowhere
   or more than once. Join changes with `+` to apply them as one mutation. `proof substitute --check <worktree>
   <file.sub>...` checks several at once, naming each that would not apply; `proof selftest` checks it, and CI runs it.
+- `proof reduce <file> -- <command>...` cuts a fixture down in place: it deletes runs of lines, from half the file to
+  one line, while the command still exits 0 on the file, until no single line can go, and prints
+  `reduced <file>: <before> -> <after> lines, <runs> runs`. It exits 2, changing nothing, when the command fails on the
+  file as it is. A predicate on the walk's output pipes the `extract` bin's `Debug` form of the file into `rg -q`;
+  `proof selftest` checks the reduction too.
 - `proof tests-on-base <base> <tip> <crate> [<test-filter>]` takes the tip's tests of one crate onto the base's code in
   a scratch worktree and lists each target's failing tests; `NO TESTS RAN` and exit 1 when the filter matched no test
   name (it matches test names, not file names). `KARTTA_REPO` names a checkout other than the configured one.

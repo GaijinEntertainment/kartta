@@ -247,7 +247,8 @@ jobs:
       - name: parity perf refuses a whole volume, counts the tree, marks each build and stops at its time limit; parity
           compare sums each tool's ms
         run: harness/harness parity selftest
-      - name: proof substitute names each substitution file that would not apply and applies one file at a time
+      - name: proof substitute names each substitution file that would not apply and applies one file at a time; proof
+          reduce deletes every line a stand-in predicate does not need
         run: harness/harness proof selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
