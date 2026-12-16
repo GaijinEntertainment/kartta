@@ -22,7 +22,9 @@ figure is judged on.
   trees move, tagged by tree (the tree directory's name), after printing each tree's pool and the union's. `--tier`
   and `--from-tier` take a set of confidences, `95,90`, or a floor, `85+`, so one draw weighs several tiers. Draw each
   side's sample this way, not per tree: it weighs each tree by what it moves. `--from -` reads `dump many`'s lines on
-  stdin. `--sample 0` prints counts alone, and ends in a blank line, so select `^all` rather than `tail -1`.
+  stdin. Each tree's line and the `all` line count the added, removed and moved pairs that pass the filters, and the
+  sample draws from the `--show` pool. `--sample 0` prints counts alone, and ends in a blank line, so select `^all`
+  rather than `tail -1`.
 - `edges between <edges.tsv> [--caller-path RE --callee-path RE --tier T[,T...]|T+ --source RE --root TREE]`: the
   pairs one dump holds between two parts of a tree, with the caller files, a count per confidence and the most-bound
   callees. `--source` keeps the pairs whose call line matches, over the whole dump rather than a delta's pool, and

@@ -6,9 +6,10 @@ for a Rust fixture before and after a third method joins an ambiguous call, and 
 moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and checks
 the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and `edges`
 dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it joins to a
-miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the pairs its tier sets and floors keep,
-and `edges between` over one such dump and checks the pairs its source and tier filters keep and the rows it cannot
-read. It builds and dumps nothing, reads no configured tree and needs no configuration.
+miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
+counts and those its tier sets, floors and source filter keep, and `edges between` over one such dump and checks the
+pairs its source and tier filters keep and the rows it cannot read. It builds and dumps nothing, reads no configured
+tree and needs no configuration.
 """
 import subprocess
 import sys
@@ -75,6 +76,7 @@ POOLED = Path(__file__).resolve().parent / "pooled.py"
 TREE = {
     "src/a.rs": "fn main() {\n    std::mem::take(x);\n    helper();\n    Thing::new();\n}\n",
     "src/b.rs": "pub fn helper() {}\nimpl Ext for Foo { fn take() {} }\npub enum Thing { A }\nfn new() {}\n",
+    "src/inc.c": '#include "b.h"\n',
     "src/long.rs": "fn f() { " + "x" * 200 + "(); needle(); }\n",
 }
 POOLED_BASE = (
@@ -88,6 +90,7 @@ POOLED_HEAD = (
     "src/a.rs\tmain\t1\tsrc/b.rs\tThing\t3\t90\t4\n"
     "src/a.rs\tmain\t1\tsrc/b.rs\tExt::take\t2\t95\t2\n"
 )
+INCLUDES = "src/inc.c\tincludes\t0\tsrc/b.h\tfile\t0\t0\t0\nsrc/gone.c\tincludes\t0\tsrc/b.h\tfile\t0\t0\t0\n"
 BETWEEN = Path(__file__).resolve().parent / "between.py"
 
 
@@ -445,23 +448,35 @@ class Tree(unittest.TestCase):
 class Pooled(Tree):
     def test_tier_takes_a_set_or_a_floor(self):
         lines = self.pooled("--sample", "5", "--tier", "85,95")
-        self.assertEqual(lines[0], "tree: added=1")
+        self.assertEqual(lines[0], "tree: added=1 removed=1 moved=1")
         sampled = [line for line in lines if line.startswith("[tree]")]
         self.assertEqual(len(sampled), 1)
         self.assertIn(" -> Ext::take @ ", sampled[0])
-        self.assertEqual(self.pooled("--sample", "0", "--tier", "95+")[0], "tree: added=1")
+        self.assertEqual(self.pooled("--sample", "0", "--tier", "95+")[0], "tree: added=1 removed=0 moved=1")
         lines = self.pooled("--sample", "0", "--show", "removed", "--tier", "85")
-        self.assertEqual(lines[0], "tree: removed=1")
+        self.assertEqual(lines[0], "tree: added=0 removed=1 moved=0")
         lines = self.pooled("--sample", "0", "--show", "removed", "--tier", "90")
-        self.assertEqual(lines[0], "tree: removed=0")
+        self.assertEqual(lines[0], "tree: added=1 removed=0 moved=0")
 
     def test_from_tier_takes_a_set_or_a_floor(self):
         lines = self.pooled("--sample", "0", "--show", "removed", "--from-tier", "85,90")
-        self.assertEqual(lines[0], "tree: removed=1")
+        self.assertEqual(lines[0], "tree: added=0 removed=1 moved=1")
         lines = self.pooled("--sample", "0", "--show", "moved", "--from-tier", "85,90")
-        self.assertEqual(lines[0], "tree: moved=1")
+        self.assertEqual(lines[0], "tree: added=0 removed=1 moved=1")
         lines = self.pooled("--sample", "0", "--show", "moved", "--from-tier", "95+")
-        self.assertEqual(lines[0], "tree: moved=0")
+        self.assertEqual(lines[0], "tree: added=0 removed=0 moved=0")
+
+    def test_each_tree_counts_its_added_removed_and_moved_pairs(self):
+        lines = self.pooled("--sample", "0")
+        self.assertEqual(lines[:2], ["tree: added=2 removed=1 moved=1", "all: added=2 removed=1 moved=1"])
+
+    def test_source_narrows_each_count(self):
+        lines = self.pooled("--sample", "0", "--source", "std::")
+        self.assertEqual(lines[:2], ["tree: added=1 removed=1 moved=0", "all: added=1 removed=1 moved=0"])
+
+    def test_source_counts_an_includes_pair_whose_file_cannot_be_read(self):
+        lines = self.pooled("--sample", "0", "--source", ".", base="", head=INCLUDES)
+        self.assertEqual(lines[0], "tree: added=1 removed=0 moved=0 unread=1")
 
 
 class Between(Tree):

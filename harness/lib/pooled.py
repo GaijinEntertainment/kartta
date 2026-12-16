@@ -8,15 +8,16 @@ usage: harness edges pooled <base.tsv>=<head.tsv>[@<root>]... [--show added|remo
        dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side)\t' | pooled.py --from - ...
 
 Each argument pairs two `edges` or `sites` dumps of one tree, with the tree's root after `@` to print each sampled
-pair's source line. Prints the pool of each tree and of all of them, then N pairs drawn from the union, each tagged
+pair's source line. Prints the added, removed and moved pools of each tree and of all of them, each through the same
+filters, then N pairs drawn from the union of the --show pools, each tagged
 with its tree and, as delta.py prints it, what its line binds on the other side. --from reads the pairs from the lines
 of a dumps.sh run, a file or `-`, the first side named being the base. --target keeps the pairs whose target's qualified
 name matches (on an `includes` dump, the included file's path), for a pool one target dominates; --tier keeps the pairs
 at a confidence of the side the pool reads, the base for removed pairs and the head otherwise, and --from-tier those at
 a base confidence, as the pairs a demotion moved from one tier, each a set of confidences, `95,90`, or a floor, `85+`;
 --exclude-path, repeatable, drops the pairs whose caller's file matches any of its patterns; --source keeps those
-whose source line matches, for a rare shape, which needs each tree's root. --owners N prints the pool's N most-bound
-target owners. --sample 0 prints the counts alone.
+whose source line matches, for a rare shape, which needs each tree's root. --owners N prints the --show pool's N
+most-bound target owners. --sample 0 prints the counts alone.
 """
 
 import argparse
@@ -96,43 +97,57 @@ def main():
     parser.add_argument("--out", metavar="FILE", help="also write the sampled pairs to FILE, to classify and keep")
     args = parser.parse_args()
     target = re.compile(args.target) if args.target else None
-    written = re.compile(args.source) if args.source else None
+    written = re.compile(args.source) if args.source is not None else None
     excluded = [re.compile(pattern) for pattern in args.exclude_path]
     pairs = args.pairs + (listed_pairs(args.listing) if args.listing else [])
     if not pairs:
         parser.error("no pairs: pass BASE=HEAD arguments or --from")
 
-    pool = []
+    pool, totals = [], {"added": 0, "removed": 0, "moved": 0}
     for pair in pairs:
         dumps, _, root = pair.partition("@")
         base_path, separator, head_path = dumps.partition("=")
         if not separator:
             parser.error(f"not a BASE=HEAD pair: {pair}")
         base, head = load(base_path), load(head_path)
-        if args.show == "added":
-            keys = [key for key in head if key not in base]
-        elif args.show == "removed":
-            keys = [key for key in base if key not in head]
-        else:
-            keys = [key for key in head if key in base and head[key][0] != base[key][0]]
+        added, moved = [], []
+        for key, (confidence, _) in head.items():
+            if key not in base:
+                added.append(key)
+            elif base[key][0] != confidence:
+                moved.append(key)
+        counts, unread = {}, 0
+        for kind, keys in (("added", added), ("removed", [key for key in base if key not in head]), ("moved", moved)):
+            source = base if kind == "removed" else head
+            if args.tier is not None:
+                keys = [key for key in keys if args.tier(source[key][0])]
+            if args.from_tier is not None:
+                keys = [key for key in keys if key in base and args.from_tier(base[key][0])]
+            if target:
+                keys = [key for key in keys if target.search(key[3] if key[1] == "includes" else key[4])]
+            if excluded:
+                keys = [key for key in keys if not any(pattern.search(key[0]) for pattern in excluded)]
+            if written:
+                if not root:
+                    parser.error(f"--source needs a root: {pair}")
+                lines = {key: pair_line(root, key, 0) for key in keys if key[1] == "includes"}
+                unread += sum(text == "?" for text in lines.values())
+                included = [key for key, text in lines.items() if text != "?" and written.search(text)]
+                called = [key for key in keys if key[1] != "includes"]
+                matched, missed = whose_line_matches(called, root, lambda key: (key[0], source[key][1]), written)
+                keys, unread = included + matched, unread + missed
+            counts[kind] = len(keys)
+            totals[kind] += len(keys)
+            if kind == args.show:
+                shown = keys
+        del added, moved
         source = base if args.show == "removed" else head
-        if args.tier is not None:
-            keys = [key for key in keys if args.tier(source[key][0])]
-        if args.from_tier is not None:
-            keys = [key for key in keys if key in base and args.from_tier(base[key][0])]
-        if target:
-            keys = [key for key in keys if target.search(key[3] if key[1] == "includes" else key[4])]
-        if excluded:
-            keys = [key for key in keys if not any(pattern.search(key[0]) for pattern in excluded)]
-        if written:
-            if not root:
-                parser.error(f"--source needs a root: {pair}")
-            keys = [key for key in keys if written.search(pair_line(root, key, source[key][1]) or "")]
         other = {"added": lambda: by_site(base), "removed": lambda: by_site(head)}.get(args.show, dict)()
         tree = Path(root).name if root else Path(head_path).stem
-        print(f"{tree}: {args.show}={len(keys)}")
-        pool.extend((tree, key, source, base, other, root) for key in sorted(keys))
-    print(f"all: {args.show}={len(pool)}")
+        print(f"{tree}: " + " ".join(f"{kind}={count}" for kind, count in counts.items())
+              + (f" unread={unread}" if unread else ""))
+        pool.extend((tree, key, source, base, other, root) for key in sorted(shown))
+    print("all: " + " ".join(f"{kind}={count}" for kind, count in totals.items()))
     owners = collections.Counter(re.sub(r"(::|\.|#)[^.:#]*$", "", entry[1][4]) for entry in pool)
     for owner, count in owners.most_common(args.owners):
         print(f"{count:>7} {owner}")
