@@ -12,6 +12,9 @@
   name's calls or uses bound none because several may be meant, with that count, its calls and uses, and the first
   sites the answer lists). A change to a symbol's parents runs
   `edges`, `sites`, `implementors` and `ambiguous`, because the last three read parents that `edges` does not.
+  Each `extracts` row ends with `exports_only` as the file's family resolves it, so `rg 'exports_only=false$'` over
+  a dump's JS/TS rows lists the files the extraction reads as scripts, with the declaration files (`.d.ts`, `.d.mts`,
+  `.d.cts`), which read `false` too (#1627).
 - `dump one <rev|checkout> --bin B --print-bin` builds a measuring bin and prints its path: `extract <file>...` (a
   file's raw extraction, printed whole), `extract-time`, `build-time <root> [languages]` (one build and no query; it
   builds Rust only unless given languages), `dhat <root> [cache-dir]`, `resolution <root> <languages> <runs>`,
