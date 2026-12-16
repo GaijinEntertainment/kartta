@@ -81,6 +81,10 @@ difference consists of.
   a change states (`+ATTR=T`, `-ATTR` and `<OLD>NEW` for an attribute added, dropped or an element renamed) and prints
   the values that moved another way; about 3 s per 60 MB pair. `answers sizes` prints bytes per tool, against another
   file with `--against`. `answers madehits` lists `find_symbols` answers that hold a `{...}` class.
+  `answers sample (--pair <base> <tip> [<root>])... [--tool T] [--show added|removed] [--sample N] [--seed S]` draws a
+  sample of the `<match>` elements whose records a change moved, keyed per tree by `lang=` and `loc=`, and of the
+  `grep` lines, keyed by file and line, over several trees' answers, and prints each with the records it gained or
+  lost and, under a root, their source lines; `answers selftest` checks it over two trees' fixture answers.
 
 ## Traps
 

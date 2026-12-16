@@ -50,7 +50,7 @@ binaries, `raw` compares the raw `initialize` and `tools/list` replies, and `bui
 index. `stats` builds once with a content cache and prints `index_stats` with coverage and the cache's bytes, and
 `replay` times one tool's calls from an answers file per pass, on an index of some languages or all.
 `harness answers <reader>` explains a difference: `classify`, `capcheck`, `importercut`, `cutcount`, `notemask`,
-`sizes`, `attrmove` and `madehits`.
+`sizes`, `attrmove`, `madehits` and `sample`.
 
 ### Graph and extraction dumps: `harness dump` (`notes/dumps.md`)
 
