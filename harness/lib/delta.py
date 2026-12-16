@@ -1,9 +1,9 @@
 #!/usr/bin/env -S python3 -I
 """Compare two dumps of `edges` or `sites`: pairs added, removed, and moved between confidences; sample each kind.
 
-usage: harness edges delta <base.tsv> <head.tsv> [--sample N] [--show added|removed|moved] [--tier T] [--root TREE] [--brief]
-                [--by-target N] [--by-caller N] [--caller-path REGEX] [--caller-skip REGEX] [--callee-path REGEX]
-                [--target REGEX]
+usage: harness edges delta <base.tsv> <head.tsv> [--show added|removed|moved] [--sample N] [--tier T] [--root TREE]
+                [--brief] [--by-target N] [--by-caller N] [--caller-path REGEX] [--caller-skip REGEX]
+                [--callee-path REGEX] [--target REGEX]
                 [--unbound] [--seed S]
 
 A `sites` row carries the use's access in a ninth column, and is keyed by its line and access as well, so each site
@@ -12,6 +12,8 @@ base, under any caller of that file, so a pair whose caller was renamed shows it
 sampled pair's source line from the tree; an `includes` pair, which records no line, prints the first line of the
 including file that names the included file's name, with its number. --sample N with N past the pool prints all of it.
 --unbound narrows the removed pool, for --by-target and --sample, to the pairs whose line binds nothing in head.
+--sample, --by-target and --by-caller draw from the --show pool, `added` by default; the sample opens with a line naming
+that pool, its size and how many it drew.
 """
 
 import argparse
@@ -173,6 +175,8 @@ def main():
             pool = [key for key in pool if source[key][0] == args.tier]
         other = {"added": by_site(base), "removed": by_site(head)}.get(args.show)
         picked = random.Random(args.seed).sample(sorted(pool), min(args.sample, len(pool)))
+        at_tier = f" at tier {args.tier}" if args.tier is not None else ""
+        print(f"{args.show} sample: {len(picked)} of {len(pool)} pairs{at_tier}")
         for key in picked:
             confidence, line = source[key]
             extra = ""
