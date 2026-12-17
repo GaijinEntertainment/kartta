@@ -19,7 +19,7 @@ dir=$(mktemp -d)
 trap 'rm -rf $dir' EXIT
 ask() {
   { print -r -- $init; print -r -- $inited; print -r -- $list; sleep 2 } |
-    env -i PATH=/usr/bin:/bin HOME=$dir KARTTA_TOOLS=explicit $1 >$2
+    env -i PATH=/usr/bin:/bin HOME=$dir KARTTA_TOOLS=explicit KARTTA_UPDATE_CHECK=off $1 >$2
 }
 ask $1 $dir/a
 ask $2 $dir/b
