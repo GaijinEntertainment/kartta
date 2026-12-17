@@ -1,8 +1,18 @@
 #!/usr/bin/env python3
 """usage: harness leak selftest
+       harness leak scratch [--tree <key>=<value>]... [--leak <key>=<value>]... <file>[=<text>]... -- <check arguments>
 
 Runs the leak check over throwaway private trees under a temporary directory, each case with a configuration of its
 own, and checks its exit status and output. It reads no configured tree and needs no configuration.
+
+`scratch` runs the check over a throwaway tree and its configuration, which it builds from a file list and removes
+after, to reproduce what the check does without a private tree. Each file is a path under the throwaway root, written
+with <text> or a one-line stand-in: the private tree `engine` lives in `engine/`, and the checkout `kartta/`, whose
+`crates` holds an empty `lib.rs`, is a public source. `--tree` sets a key of the tree and `--leak` one of `[leak]`,
+each value read as JSON where it parses and as a string where it does not, and a null, which TOML lacks, stops the
+action. `path` and `public_copy` name a directory under the root. A file, `path` or `public_copy` that leads outside
+the root stops the action before it writes. The arguments after `--` go to `leak check` as they are; its output and
+exit status are the action's.
 """
 import json
 import os
@@ -12,9 +22,31 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 CHECK = Path(__file__).resolve().parent / 'leakcheck.py'
+
+
+def write(root, rel, text=''):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def configure(root, leak=None, others=(), **tree):
+    """Writes `config.toml` under the root: the checkout `kartta`, the cache and the lexicon under it, and the private
+    tree `engine` at `engine/` unless the keys name another, then each tree of `others`."""
+    spec = {'name': 'engine', 'path': str(root / 'engine'), 'languages': ['go'], 'private': True, **tree}
+    lines = ['[kartta]', f'checkout = {json.dumps(str(root / "kartta"))}', '[paths]',
+             f'cache = {json.dumps(str(root / "cache"))}', '[leak]']
+    lines += [f'{key} = {json.dumps(value)}'
+              for key, value in {'lexicon': str(root / 'lexicon.json'), **(leak or {})}.items()]
+    for each in (spec, *({'languages': ['go'], 'private': True, **other} for other in others)):
+        lines += ['[[trees]]']
+        lines += [f'{key} = {json.dumps(value)}' for key, value in each.items()]
+    write(root, 'config.toml', '\n'.join(lines) + '\n')
 
 
 class LeakCheck(unittest.TestCase):
@@ -26,10 +58,7 @@ class LeakCheck(unittest.TestCase):
         self.engine = self.write_tree('engine', ['pub/open/handler.go', 'closed/secret/vault.go'])
 
     def write(self, rel, text=''):
-        path = self.root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        return path
+        return write(self.root, rel, text)
 
     def write_tree(self, name, files):
         for rel in files:
@@ -37,16 +66,7 @@ class LeakCheck(unittest.TestCase):
         return self.root / name
 
     def configure(self, leak=None, others=(), **tree):
-        spec = {'name': 'engine', 'path': str(self.engine), 'languages': ['go'], 'private': True,
-                'public_prefixes': ['pub'], **tree}
-        lines = ['[kartta]', f'checkout = {json.dumps(str(self.root / "kartta"))}', '[paths]',
-                 f'cache = {json.dumps(str(self.root / "cache"))}', '[leak]',
-                 f'lexicon = {json.dumps(str(self.root / "lexicon.json"))}']
-        lines += [f'{key} = {json.dumps(value)}' for key, value in (leak or {}).items()]
-        for each in (spec, *({'languages': ['go'], 'private': True, **other} for other in others)):
-            lines += ['[[trees]]']
-            lines += [f'{key} = {json.dumps(value)}' for key, value in each.items()]
-        self.write('config.toml', '\n'.join(lines) + '\n')
+        configure(self.root, leak, others, **{'public_prefixes': ['pub'], **tree})
 
     def check(self, *lines):
         text = self.write('text.md', ''.join(line + '\n' for line in lines))
@@ -324,6 +344,49 @@ class LeakCheck(unittest.TestCase):
         self.assertEqual(same.stderr.splitlines(), ['HEAD: flagged: 2 of 2 lines read, 1 private tree checked'] * 2
                          + ['0 hit lines only at HEAD, 0 only at HEAD'])
 
+    def test_scratch_builds_a_tree_and_its_configuration_from_a_file_list(self):
+        def scratch(*args):
+            return self.run_check('scratch', *args, script=CHECK.parent / 'leakselftest.py')
+
+        text = self.write('text.md', 'It sits in closed/secret.\nIt sits in pub/open.\nIt calls `VaultSecret`.\n'
+                                     'Its extra code sits in pub/extra.\n')
+        done = scratch('engine/pub/open/handler.go', 'engine/pub/extra/vendored.go',
+                       'engine/closed/secret/vault.go=package secret\n\nfunc VaultSecret() {}',
+                       'engine-public/pub/open/handler.go', '--tree', 'public_prefixes=["pub"]',
+                       '--tree', 'public_copy=engine-public', '--', '--why', str(text))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{text}:1: closed/secret (outside public_prefixes in engine)',
+                                                    f'{text}:3: VaultSecret (identifier declared only in engine)',
+                                                    f'{text}:4: pub/extra (not in public_copy in engine)'])
+        clean = scratch('open/pub/handler.go', '--tree', 'name=open', '--tree', 'path=open', '--tree',
+                        'public_prefixes=["pub"]', '--', str(self.write('clean.md', 'It sits in pub/handler.go.\n')))
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        named = scratch('open/pub/handler.go', '--tree', 'name=open', '--tree', 'path=open', '--',
+                        str(self.write('named.md', 'The open tree holds it.\n')))
+        self.assertEqual(named.returncode, 1, named.stdout + named.stderr)
+        worded = scratch('engine/a.go', '--leak', 'words=["sealed"]', '--', '--why',
+                         str(self.write('worded.md', 'It stays sealed.\n')))
+        self.assertEqual(worded.returncode, 1, worded.stdout + worded.stderr)
+        self.assertIn('sealed (leak.words)', worded.stdout)
+        escaped = Path(tempfile.gettempdir(), f'{self.root.name}-escaped.go')
+        for args in ([f'../{escaped.name}'], ['engine/a.go', '--tree', f'path={self.root}'],
+                     ['engine/a.go', '--tree', 'public_copy=..'], ['engine/a.go', '--tree', 'path=$SCRATCH_ESCAPE']):
+            with mock.patch.dict(os.environ, SCRATCH_ESCAPE='..'):
+                refused = scratch(*args, '--', str(text))
+            self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+            self.assertIn('leads outside the scratch root', refused.stderr)
+        self.assertFalse(escaped.exists())
+        nulled = scratch('engine/a.go', '--leak', 'words=null', '--', str(text))
+        self.assertEqual(nulled.returncode, 1, nulled.stdout + nulled.stderr)
+        self.assertIn('words=null has no TOML form', nulled.stderr)
+        trailing = scratch('engine/a.go', '--leak', '--', str(text))
+        self.assertEqual((trailing.returncode, trailing.stdout), (1, ''), trailing.stderr)
+        self.assertIn('throwaway tree', trailing.stderr)
+        lexicon = self.root / 'own-lexicon.json'
+        own = scratch('engine/a.go', '--leak', f'lexicon={lexicon}', '--', str(self.write('own.md', 'Plain text.\n')))
+        self.assertEqual(own.returncode, 0, own.stdout + own.stderr)
+        self.assertTrue(lexicon.is_file())
+
     def test_threads_reach_every_ripgrep_run(self):
         self.configure()
         calls = self.root / 'rg-calls'
@@ -355,7 +418,48 @@ class LeakCheck(unittest.TestCase):
             self.assertNotIn('Traceback', done.stderr)
 
 
+def scratch(args):
+    if '--' not in args:
+        sys.exit(__doc__)
+    own, check = args[:args.index('--')], args[args.index('--') + 1:]
+    keys, files = {'--tree': {}, '--leak': {}}, []
+    while own:
+        arg = own.pop(0)
+        if arg in keys:
+            if not own:
+                sys.exit(__doc__)
+            key, _, value = own.pop(0).partition('=')
+            try:
+                keys[arg][key] = json.loads(value)
+            except json.JSONDecodeError:
+                keys[arg][key] = value
+            if keys[arg][key] is None:
+                sys.exit(f'harness leak scratch: {key}=null has no TOML form')
+        else:
+            files.append(arg.partition('='))
+    if not files or not check:
+        sys.exit(__doc__)
+    with tempfile.TemporaryDirectory(prefix='leak-scratch.') as held:
+        root = Path(held).resolve()
+        named = [rel for rel, _, _ in files] + [os.path.expandvars(str(keys['--tree'][key]))
+                                                 for key in ('path', 'public_copy') if key in keys['--tree']]
+        outside = [rel for rel in named if not (root / rel).resolve().is_relative_to(root)]
+        if outside:
+            sys.exit(f'harness leak scratch: {", ".join(outside)} leads outside the scratch root')
+        write(root, 'kartta/crates/lib.rs')
+        for rel, given, text in files:
+            write(root, rel, text + '\n' if given else 'package x\n')
+        tree = {key: str(root / value) if key in ('path', 'public_copy') else value
+                for key, value in keys['--tree'].items()}
+        configure(root, keys['--leak'], **tree)
+        done = subprocess.run([sys.executable, str(CHECK), *check],
+                              env=dict(os.environ, HARNESS_CONFIG=str(root / 'config.toml')))
+    sys.exit(done.returncode)
+
+
 def main():
+    if sys.argv[1:2] == ['scratch']:
+        scratch(sys.argv[2:])
     if '--help' in sys.argv[1:] or '-h' in sys.argv[1:]:
         print(__doc__)
         sys.exit(0)

@@ -48,6 +48,9 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   refuses the configuration does, stops the diff with exit 2.
 - `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
   configuration of its own, and checks its exit status and output.
+- `leak scratch [--tree <key>=<value>]... [--leak <key>=<value>]... <file>[=<text>]... -- <check arguments>` builds one
+  such tree and its configuration from a file list and runs `leak check` over the arguments after `--`, to reproduce
+  what the check does without a private tree; `leak scratch --help` says where each file lands.
 
 ## Landing
 
