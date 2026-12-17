@@ -34,6 +34,8 @@ public text may use with a count; without one it is "a private tree". `setup` ne
 - A tree's directory name or `name` that a public source also holds as a whole word would flag public text, so the
   check leaves it to `leak.words` and its closing line names it: `; tree names left to leak.words: <names>`.
 - It reads code outside backticks as prose and cannot see a private fact in plain words: read what it passes.
+- `--threads N` on `leak check` and `leak lexicon` runs ripgrep, which a lexicon build runs over the public sources, on
+  N threads; without it, ripgrep's default or the file `RIPGREP_CONFIG_PATH` names sets the count.
 - `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
   configuration of its own, and checks its exit status and output.
 
