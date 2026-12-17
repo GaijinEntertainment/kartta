@@ -39,7 +39,7 @@ while (( $# > 0 )) && [[ $1 != -- ]]; do
   patches+=("${(j:+:)parts}")
   shift
 done
-[[ ${1:-} == -- ]] || { print -u2 -- "$usage"; exit 64; }
+[[ ${1:-} == -- ]] && (( ${#patches} )) || { print -u2 -- "$usage"; exit 64; }
 shift
 if [[ -n $(git -C "$wt" status --porcelain) ]]; then
   print -u2 -- "$wt has changes; pass a clean scratch worktree"
@@ -58,13 +58,18 @@ for patch in "${patches[@]}"; do
   done
 done
 substitute=("${HARNESS:?run through harness/harness}" proof substitute)
-# Each substitution is checked before anything builds, so a stale one costs no build.
+# Each substitution is checked before anything builds: every stale one is named here and reads STALE in its turn,
+# and a run whose every change is stale stops before the build.
+any_fresh=0
 for patch in "${patches[@]}"; do
+  fresh=1
   for part in ${(s:+:)patch}; do
     [[ $part == *.sub ]] || continue
-    $substitute --check "$wt" "$part" || { print -u2 -- "STALE before any build: $part"; exit 2; }
+    $substitute --check "$wt" "$part" || { print -u2 -- "STALE before any build: $part"; fresh=0; }
   done
+  (( fresh )) && any_fresh=1
 done
+(( any_fresh )) || { print -u2 -- "every change is stale, so nothing is left to test"; exit 2; }
 # Takes back one mutation whole: the worktree was clean before it, so its HEAD is the state to return to.
 undo() {
   git -C "$wt" checkout -q -- . && git -C "$wt" clean -fdq || { print -u2 -- "cannot restore $wt"; exit 2; }
