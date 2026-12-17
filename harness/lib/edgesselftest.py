@@ -9,7 +9,10 @@ dumps, and checks the sites it keeps, the moves it counts between reasons, those
 miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
 counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it carries from an earlier
 `pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its source and tier filters keep
-and the rows it cannot read. It runs `edges interact` over four `edges` dumps and checks the pairs one base alone adds.
+and the rows it cannot read. It runs `edges delta --context` over a C# fixture of the field, property, parameter, local
+and cast receivers ADR 3.242 lists, and over a Rust local call and a Go method, with a stand-in for the `extract` bin,
+and checks the receiver, target and owner it prints under each pair, what it says of a file, a call or a definition
+missing, and the bin's runs. It runs `edges interact` over four `edges` dumps and checks the pairs one base alone adds.
 It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
 by owner and field, the rows it sets apart and the owners it finds declared twice. It runs `edges reach` over a
 hand-written delta, `includes` dump and tree, and checks the class each pair lands in, the unresolved includes it
@@ -20,6 +23,7 @@ It runs `edges builds` over a hand-written delta and a throwaway tree of C# file
 gives each row's call and target lines over the builds of their projects, and what it counts as not followed.
 It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
+import os
 import subprocess
 import sys
 import tempfile
@@ -1267,6 +1271,330 @@ class Reach(unittest.TestCase):
                                   text=True, encoding="utf-8")
             self.assertEqual(done.returncode, 2)
             self.assertIn("--sample and --top take 0 or more", done.stderr)
+
+
+CS_BOX = """\
+namespace Shop
+{
+    public interface IBox<T> { void Put(T item); }
+    public class Item { }
+    public class Crate { }
+    public class ItemBox : Crate, IBox<Item> { public void Put(Item item) { } }
+    public static class BoxExtensions
+    {
+        public static int Count<T>(this IBox<T> box) => 0;
+    }
+}
+"""
+CS_SHELF = """\
+namespace Shop
+{
+    public class Shelf
+    {
+        private IBox<Item> field;
+        public IBox<Item> Property { get; set; }
+        public void ByField() => field.Put(new Item());
+        public int ByProperty() => Property.Count();
+        public void ByParameter(IBox<Item> parameter) => parameter.Put(new Item());
+        public int ByLocal()
+        {
+            IBox<Item> local = field;
+            return local.Count();
+        }
+        public void ByCast(object any) => ((IBox<Item>)any).Put(new Item());
+    }
+}
+"""
+# constraint: the rows extract --rows wrote at b7b3a87e for CS_BOX, CS_SHELF, RS_LIB, GO_FILES, CPP_OUTER and CS_BIN,
+# less the fields context does not read
+CS_ROWS = {
+    "src/Box.cs": [
+        'symbol\tShop.IBox`1\t-\t3\t-\tsignature=Some("public interface IBox<T>")',
+        'symbol\tShop.IBox`1.Put\t-\t3\t-\towner=Some("IBox`1")\tsignature=Some("void Put(T item)")',
+        'symbol\tShop.Item\t-\t4\t-\tsignature=Some("public class Item")',
+        'symbol\tShop.Crate\t-\t5\t-\tsignature=Some("public class Crate")',
+        'symbol\tShop.ItemBox\t-\t6\t-\tparents=["Crate", "IBox`1"]\t'
+        'signature=Some("public class ItemBox : Crate, IBox<Item>")',
+        'symbol\tShop.ItemBox.Put\t-\t6\t-\towner=Some("ItemBox")\tsignature=Some("public void Put(Item item)")',
+        'symbol\tShop.BoxExtensions\t-\t7\t-\tsignature=Some("public static class BoxExtensions")',
+        'symbol\tShop.BoxExtensions.Count\t-\t9\t-\towner=Some("BoxExtensions")\tparents=["IBox`1"]\t'
+        'signature=Some("public static int Count<T>(this IBox<T> box)")',
+    ],
+    "src/Shelf.cs": [
+        'symbol\tShop.Shelf\t-\t3\t-\tsignature=Some("public class Shelf")',
+        'symbol\tShop.Shelf.field\t-\t5\t-\towner=Some("Shelf")\tsignature=Some("private IBox<Item> field")',
+        'call\tPut\tpath:IBox`1<Item>\t7\tShop.Shelf.ByField\tcalls_a_method=true\targuments=2',
+        'call\tItem\t-\t7\tShop.Shelf.ByField\targuments=0',
+        'call\tCount\tpath:IBox`1<Item>\t8\tShop.Shelf.ByProperty\tcalls_a_method=true\targuments=1',
+        'call\tPut\tpath:IBox`1<Item>\t9\tShop.Shelf.ByParameter\tcalls_a_method=true\targuments=2',
+        'call\tItem\t-\t9\tShop.Shelf.ByParameter\targuments=0',
+        'call\tCount\tpath:IBox`1<Item>\t13\tShop.Shelf.ByLocal\tcalls_a_method=true\targuments=1',
+        'call\tPut\tpath:IBox`1<Item>\t15\tShop.Shelf.ByCast\tcalls_a_method=true\targuments=2',
+        'call\tItem\t-\t15\tShop.Shelf.ByCast\targuments=0',
+        'use\tfield\t-\t7\tShop.Shelf.ByField\taccess=Read',
+    ],
+    "rs/lib.rs": [
+        'symbol\touter\t-\t1\t-\tsignature=Some("pub fn outer() -> u8")',
+        'symbol\tinner\t-\t2\t-\tsignature=Some("fn inner() -> u8")',
+        "local\tinner\t-\t5\touter",
+    ],
+    "go/put.go": ['symbol\tshop.Box.Put\t-\t3\t-\towner=Some("Box")\tsignature=Some("func (b *Box) Put()")'],
+    "go/box.go": [
+        "symbol\tshop.Box\t-\t3\t-",
+        'symbol\tshop.Fill\t-\t5\t-\tsignature=Some("func Fill(b *Box)")',
+        "call\tPut\tpath:Box\t5\tshop.Fill\targuments=0",
+    ],
+    "cpp/outer.cpp": [
+        "symbol\tns::Outer\t-\t2\t-",
+        'symbol\tOuter::make\t-\t3\t-\towner=Some("Outer")\tsignature=Some("static int make()")',
+        'symbol\tbuild\t-\t6\t-\tsignature=Some("int build()")',
+        "call\tns::Outer<int>::make\t-\t6\tbuild\targuments=0",
+    ],
+    "cs/Bin.cs": [
+        'symbol\tYard.Bin\t-\t3\t-\tsignature=Some("public record Bin(int Size)")',
+        'symbol\tYard.Bin.Size\t-\t3\t-\towner=Some("Bin")\tsignature=Some("int Size")',
+        'symbol\tYard.Bin.Bin\t-\t3\t-\towner=Some("Bin")\tsignature=Some("public Bin() : this(0)")',
+        'symbol\tYard.Use\t-\t4\t-\tsignature=Some("public class Use")',
+        'symbol\tYard.Use.Fill\t-\t6\t-\towner=Some("Use")\tsignature=Some("public object Fill()")',
+        "call\tBin\tpath:this\t3\tYard.Bin.Bin\targuments=2",
+        "call\tBin\t-\t6\tYard.Use.Fill\targuments=0",
+    ],
+}
+# constraint: the rows and pairs the extract and edges bins wrote at b7b3a87e for RS_LIB and GO_FILES, each tree alone
+RS_LIB = "pub fn outer() -> u8 {\n    fn inner() -> u8 {\n        1\n    }\n    inner()\n}\n"
+GO_FILES = {"go/put.go": "package shop\n\nfunc (b *Box) Put() {}\n",
+            "go/box.go": "package shop\n\ntype Box struct{}\n\nfunc Fill(b *Box) { b.Put() }\n"}
+LOCAL_AND_GO = (
+    "rs/lib.rs\touter\t1\trs/lib.rs\tinner\t2\t80\t5\tfunc\n"
+    "go/box.go\tshop.Fill\t5\tgo/put.go\tshop.Box.Put\t3\t85\t5\tmethod\n"
+)
+# constraint: the pairs the edges bin dumped at b7b3a87e for CPP_OUTER and CS_BIN, each tree alone
+CPP_OUTER = ("namespace ns {\ntemplate <typename T> struct Outer {\n    static int make() { return 1; }\n};\n}\n"
+             "int build() { return ns::Outer<int>::make(); }\n")
+CS_BIN = ("namespace Yard\n{\n    public record Bin(int Size) { public Bin() : this(0) { } }\n"
+          "    public class Use\n    {\n        public object Fill() => new Bin();\n    }\n}\n")
+TEMPLATE_AND_RECORD = (
+    "cpp/outer.cpp\tbuild\t6\tcpp/outer.cpp\tOuter::make\t3\t88\t6\tmethod\n"
+    "cs/Bin.cs\tYard.Use.Fill\t6\tcs/Bin.cs\tYard.Bin\t3\t80\t6\tclass\n"
+    "cs/Bin.cs\tYard.Use.Fill\t6\tcs/Bin.cs\tYard.Bin.Bin\t3\t80\t6\tmethod\n"
+)
+CS_STAND_IN = """import sys
+ROWS = {rows!r}
+with open(__file__ + ".runs", "a", encoding="utf-8") as runs:
+    runs.write(" ".join(sys.argv[1:]) + "\\n")
+for path in sys.argv[2:]:
+    for row in ROWS.get(path, []):
+        print(path + "\\t" + row)
+"""
+# constraint: the pairs the edges bin dumped for CS_BOX and CS_SHELF at b7b3a87e
+CS_EDGES = (
+    "src/Shelf.cs\tShop.Shelf.ByField\t7\tsrc/Box.cs\tShop.IBox`1.Put\t3\t85\t7\tmethod\n"
+    "src/Shelf.cs\tShop.Shelf.ByField\t7\tsrc/Box.cs\tShop.Item\t4\t95\t7\tclass\n"
+    "src/Shelf.cs\tShop.Shelf.ByField\t7\tsrc/Box.cs\tShop.ItemBox.Put\t6\t85\t7\tmethod\n"
+    "src/Shelf.cs\tShop.Shelf.ByProperty\t8\tsrc/Box.cs\tShop.BoxExtensions.Count\t9\t60\t8\tmethod\n"
+    "src/Shelf.cs\tShop.Shelf.ByParameter\t9\tsrc/Box.cs\tShop.IBox`1.Put\t3\t85\t9\tmethod\n"
+    "src/Shelf.cs\tShop.Shelf.ByParameter\t9\tsrc/Box.cs\tShop.Item\t4\t95\t9\tclass\n"
+    "src/Shelf.cs\tShop.Shelf.ByParameter\t9\tsrc/Box.cs\tShop.ItemBox.Put\t6\t85\t9\tmethod\n"
+    "src/Shelf.cs\tShop.Shelf.ByLocal\t10\tsrc/Box.cs\tShop.BoxExtensions.Count\t9\t60\t13\tmethod\n"
+    "src/Shelf.cs\tShop.Shelf.ByCast\t15\tsrc/Box.cs\tShop.IBox`1.Put\t3\t85\t15\tmethod\n"
+    "src/Shelf.cs\tShop.Shelf.ByCast\t15\tsrc/Box.cs\tShop.Item\t4\t95\t15\tclass\n"
+    "src/Shelf.cs\tShop.Shelf.ByCast\t15\tsrc/Box.cs\tShop.ItemBox.Put\t6\t85\t15\tmethod\n"
+)
+CS_CLASSES = "".join(row + "\n" for row in CS_EDGES.splitlines() if row.endswith("\tclass"))
+CS_GONE = (
+    "src/Gone.cs\tShop.Gone.Run\t3\tsrc/Box.cs\tShop.Item\t4\t95\t4\tclass\n"
+    "src/Shelf.cs\tShop.Shelf.ByField\t7\tsrc/Box.cs\tShop.Crate\t5\t70\t7\tclass\n"
+    "src/Shelf.cs\tShop.Shelf.ByLocal\t10\tsrc/Gone.cs\tShop.Gone\t1\t50\t12\tclass\n"
+    "src/Shelf.cs\tShop.Shelf.ByCast\t15\tsrc/Box.cs\tShop.Moved\t5\t50\t15\tclass\n"
+    "src/Shelf.cs\tShop.Shelf.ByField\t7\tsrc/Shelf.cs\tShop.Shelf.field\t5\t95\t7\tread\tfield\n"
+)
+PUT_ON_ITEM_BOX = [
+    "> call Put receiver path:IBox`1<Item>",
+    '> target Shop.ItemBox.Put signature=Some("public void Put(Item item)") parents=[]',
+    '> owner Shop.ItemBox signature=Some("public class ItemBox : Crate, IBox<Item>") parents=["Crate", "IBox`1"]',
+]
+COUNT_ON_THE_BOX = [
+    "> call Count receiver path:IBox`1<Item>",
+    '> target Shop.BoxExtensions.Count signature=Some("public static int Count<T>(this IBox<T> box)") '
+    'parents=["IBox`1"]',
+    '> owner Shop.BoxExtensions signature=Some("public static class BoxExtensions") parents=[]',
+]
+
+
+def sampled_blocks(lines):
+    """Each sampled pair's line with the lines printed under it, stripped."""
+    blocks, pair = {}, None
+    for line in lines:
+        if line.startswith("      ") and pair:
+            blocks[pair].append(line.strip())
+        elif " -> " in line:
+            pair = line
+            blocks[pair] = []
+    return blocks
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in runs by its shebang line")
+class Context(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        self.tree = self.root / "tree"
+        for rel, text in (("src/Box.cs", CS_BOX), ("src/Shelf.cs", CS_SHELF)):
+            (self.tree / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / rel).write_text(text, encoding="utf-8")
+        self.bin = self.root / "extract"
+        self.bin.write_text(f"#!{sys.executable}\n" + CS_STAND_IN.format(rows=CS_ROWS), encoding="utf-8")
+        self.bin.chmod(0o755)
+
+    def dumps(self, base, head):
+        (self.root / "base.tsv").write_text(base, encoding="utf-8")
+        (self.root / "head.tsv").write_text(head, encoding="utf-8")
+        return str(self.root / "base.tsv"), str(self.root / "head.tsv")
+
+    def run_script(self, script, *args, cwd=None):
+        done = subprocess.run([sys.executable, str(script), *args], capture_output=True, encoding="utf-8", cwd=cwd)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def runs(self):
+        return Path(f"{self.bin}.runs").read_text(encoding="utf-8").splitlines()
+
+    def test_delta_shows_the_receiver_target_and_owner_of_each_receiver_form(self):
+        lines = self.run_script(DELTA, *self.dumps(CS_CLASSES, CS_EDGES), "--sample", "99", "--brief", "--root",
+                                str(self.tree), "--context", self.bin.name, cwd=self.root)
+        blocks = sampled_blocks(lines)
+        self.assertEqual(len(blocks), 8)
+        for pair, written, shown in (
+            (" 85 src/Shelf.cs:7 Shop.Shelf.ByField -> Shop.ItemBox.Put @ src/Box.cs:6",
+             "public void ByField() => field.Put(new Item());", PUT_ON_ITEM_BOX),
+            (" 85 src/Shelf.cs:9 Shop.Shelf.ByParameter -> Shop.ItemBox.Put @ src/Box.cs:6",
+             "public void ByParameter(IBox<Item> parameter) => parameter.Put(new Item());", PUT_ON_ITEM_BOX),
+            (" 85 src/Shelf.cs:15 Shop.Shelf.ByCast -> Shop.ItemBox.Put @ src/Box.cs:6",
+             "public void ByCast(object any) => ((IBox<Item>)any).Put(new Item());", PUT_ON_ITEM_BOX),
+            (" 60 src/Shelf.cs:8 Shop.Shelf.ByProperty -> Shop.BoxExtensions.Count @ src/Box.cs:9",
+             "public int ByProperty() => Property.Count();", COUNT_ON_THE_BOX),
+            (" 60 src/Shelf.cs:13 Shop.Shelf.ByLocal -> Shop.BoxExtensions.Count @ src/Box.cs:9",
+             "return local.Count();", COUNT_ON_THE_BOX),
+        ):
+            self.assertEqual(blocks[pair], [f"| {written}", *shown])
+        self.assertEqual(blocks[" 85 src/Shelf.cs:9 Shop.Shelf.ByParameter -> Shop.IBox`1.Put @ src/Box.cs:3"][1:], [
+            "> call Put receiver path:IBox`1<Item>",
+            '> target Shop.IBox`1.Put signature=Some("void Put(T item)") parents=[]',
+            '> owner Shop.IBox`1 signature=Some("public interface IBox<T>") parents=[]',
+        ])
+        self.assertEqual(self.runs(), ["--rows src/Box.cs src/Shelf.cs"])
+
+    def test_delta_runs_the_bin_on_200_files_at_a_time(self):
+        callers = [f"many/{number:03}.cs" for number in range(201)]
+        for caller in callers:
+            (self.tree / caller).parent.mkdir(exist_ok=True)
+            (self.tree / caller).write_text("class C { }\n", encoding="utf-8")
+        head = "".join(f"{caller}\tC.Run\t1\tsrc/Box.cs\tShop.Item\t4\t95\t1\tclass\n" for caller in callers)
+        lines = self.run_script(DELTA, *self.dumps("", head), "--sample", "999", "--brief", "--root", str(self.tree),
+                                "--context", str(self.bin))
+        blocks = sampled_blocks(lines)
+        self.assertEqual(len(blocks), 201)
+        for pair, shown in blocks.items():
+            self.assertEqual(shown, ["| class C { }", f"> call: none at {pair.split(' ')[2]}",
+                                     '> target Shop.Item signature=Some("public class Item") parents=[]'])
+        self.assertEqual([run.split(" ")[1:] for run in self.runs()],
+                         [callers[:200], [callers[200], "src/Box.cs"]])
+
+    def test_delta_shows_a_local_call_and_an_owner_its_target_file_does_not_declare(self):
+        (self.tree / "rs").mkdir()
+        (self.tree / "rs/lib.rs").write_text(RS_LIB, encoding="utf-8")
+        for rel, text in GO_FILES.items():
+            (self.tree / rel).parent.mkdir(exist_ok=True)
+            (self.tree / rel).write_text(text, encoding="utf-8")
+        lines = self.run_script(DELTA, *self.dumps("", LOCAL_AND_GO), "--sample", "9", "--brief", "--root",
+                                str(self.tree), "--context", str(self.bin))
+        self.assertEqual(sampled_blocks(lines), {
+            " 80 rs/lib.rs:5 outer -> inner @ rs/lib.rs:2": [
+                "| inner()",
+                "> local inner receiver -",
+                '> target inner signature=Some("fn inner() -> u8") parents=[]',
+            ],
+            " 85 go/box.go:5 shop.Fill -> shop.Box.Put @ go/put.go:3": [
+                "| func Fill(b *Box) { b.Put() }",
+                "> call Put receiver path:Box",
+                '> target shop.Box.Put signature=Some("func (b *Box) Put()") parents=[]',
+                "> owner shop.Box: not declared in go/put.go",
+            ],
+        })
+
+    def test_delta_names_a_scoped_template_call_and_a_constructor_on_its_type_line(self):
+        for rel, text in (("cpp/outer.cpp", CPP_OUTER), ("cs/Bin.cs", CS_BIN)):
+            (self.tree / rel).parent.mkdir(exist_ok=True)
+            (self.tree / rel).write_text(text, encoding="utf-8")
+        lines = self.run_script(DELTA, *self.dumps("", TEMPLATE_AND_RECORD), "--sample", "9", "--brief", "--root",
+                                str(self.tree), "--context", str(self.bin))
+        self.assertEqual(sampled_blocks(lines), {
+            " 88 cpp/outer.cpp:6 build -> Outer::make @ cpp/outer.cpp:3": [
+                "| int build() { return ns::Outer<int>::make(); }",
+                "> call ns::Outer<int>::make receiver -",
+                '> target Outer::make signature=Some("static int make()") parents=[]',
+                "> owner Outer signature=None parents=[]",
+            ],
+            " 80 cs/Bin.cs:6 Yard.Use.Fill -> Yard.Bin @ cs/Bin.cs:3": [
+                "| public object Fill() => new Bin();",
+                "> call Bin receiver -",
+                '> target Yard.Bin signature=Some("public record Bin(int Size)") parents=[]',
+            ],
+            " 80 cs/Bin.cs:6 Yard.Use.Fill -> Yard.Bin.Bin @ cs/Bin.cs:3": [
+                "| public object Fill() => new Bin();",
+                "> call Bin receiver -",
+                '> target Yard.Bin.Bin signature=Some("public Bin() : this(0)") parents=[]',
+                '> owner Yard.Bin signature=Some("public record Bin(int Size)") parents=[]',
+            ],
+        })
+
+    def test_delta_says_what_the_extraction_does_not_hold(self):
+        (self.tree / "src/Inc.h").write_text("int x;\n", encoding="utf-8")
+        includes = "src/Box.cs\tincludes\t0\tsrc/Inc.h\tfile\t0\t0\t0\n"
+        lines = self.run_script(DELTA, *self.dumps(CS_EDGES + CS_GONE + includes, CS_EDGES), "--show", "removed",
+                                "--sample", "99", "--brief", "--root", str(self.tree), "--context", str(self.bin))
+        self.assertEqual(sampled_blocks(lines), {
+            "  0 src/Box.cs:0 includes -> file @ src/Inc.h:0": ["| ?"],
+            " 95 src/Gone.cs:4 Shop.Gone.Run -> Shop.Item @ src/Box.cs:4": [
+                "| ?",
+                "> src/Gone.cs: no such file under the root",
+                '> target Shop.Item signature=Some("public class Item") parents=[]',
+            ],
+            " 70 src/Shelf.cs:7 Shop.Shelf.ByField -> Shop.Crate @ src/Box.cs:5": [
+                "| public void ByField() => field.Put(new Item());",
+                "> call Put receiver path:IBox`1<Item> (not Crate)",
+                "> call Item receiver - (not Crate)",
+                '> target Shop.Crate signature=Some("public class Crate") parents=[]',
+            ],
+            " 50 src/Shelf.cs:12 Shop.Shelf.ByLocal -> Shop.Gone @ src/Gone.cs:1": [
+                "| IBox<Item> local = field;",
+                "> call: none at src/Shelf.cs:12",
+                "> src/Gone.cs: no such file under the root",
+            ],
+            " 50 src/Shelf.cs:15 Shop.Shelf.ByCast -> Shop.Moved @ src/Box.cs:5": [
+                "| public void ByCast(object any) => ((IBox<Item>)any).Put(new Item());",
+                "> call Put receiver path:IBox`1<Item> (not Moved)",
+                "> call Item receiver - (not Moved)",
+                "> target: no definition of Moved at src/Box.cs:5",
+            ],
+            " 95 src/Shelf.cs:7 Shop.Shelf.ByField -> read Shop.Shelf.field @ src/Shelf.cs:5": [
+                "| public void ByField() => field.Put(new Item());",
+                "> use field receiver -",
+                '> target Shop.Shelf.field signature=Some("private IBox<Item> field") parents=[]',
+                '> owner Shop.Shelf signature=Some("public class Shelf") parents=[]',
+            ],
+        })
+        self.assertEqual(self.runs(), ["--rows src/Box.cs src/Shelf.cs"])
+
+
+class ContextNeedsARoot(Tree):
+    def test_delta_refuses_context_without_a_root(self):
+        base, head = self.write("base.tsv", POOLED_BASE), self.write("head.tsv", POOLED_HEAD)
+        done = subprocess.run([sys.executable, str(DELTA), base, head, "--sample", "1", "--context", "extract"],
+                              capture_output=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--context reads the sampled pairs' files: pass --root", done.stderr)
 
 
 if __name__ == "__main__":
