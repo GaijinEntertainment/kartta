@@ -3,8 +3,8 @@
 # lines hold each tree's call counts and verdict, so a caller that bounds the output with `tail` keeps every tree. Each
 # tree's whole compare report, its diffs included, goes to <out-dir>/<tree>-compare.txt, named by the tree's last path
 # component, so two trees named alike are refused; the output keeps the report up to its first diff (counts, per-tool
-# table, one-sided traces) and that file's path. Exit 1 when any tree's pair reads DIFFERENT, 0 when every pair is
-# IDENTICAL.
+# table, one-sided traces) and that file's path. The summary lines also go to <out-dir>/summary.txt. Exit 1 when
+# any tree's pair reads DIFFERENT, 0 when every pair is IDENTICAL.
 set -eu
 # An answers run that fails must stop the pair, not be read through the `| tail -1` that bounds its output.
 setopt pipe_fail
@@ -62,4 +62,5 @@ for tree in "$@"; do
 done
 print -r -- "== summary"
 print -rl -- "${summary[@]}"
+print -rl -- "${summary[@]}" >"$out/summary.txt"
 exit $rc
