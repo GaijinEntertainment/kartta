@@ -15,10 +15,20 @@ import unittest
 from pathlib import Path
 
 READER = Path(__file__).resolve().parent / "classify.py"
-SITES_BASE = "a.cs\tApp.Run\t3\tb.cs\tLib.Mode\t11\t100\t4\tread\n"
-EDGES_BASE = "a.cs\tApp.Run\t3\tb.cs\tLib.Save\t2\t100\t5\n"
-EDGES_TIP = "a.cs\tApp.Run\t3\tb.cs\tLib.Save\t2\t100\t15\na.cs\tApp.Run\t3\tb.cs\tLib.Load\t7\t100\t6\n"
-SITES_TIP = "a.cs\tApp.Run\t3\tb.cs\tLib.Mode\t11\t100\t9\tread\na.cs\tApp.Else\t20\tb.cs\tLib.Load\t7\t100\t6\tread\n"
+SITES_BASE = (
+    "a.cs\tApp.Run\t3\tb.cs\tLib.Mode\t11\t100\t4\tread\tfield\n"
+    "a.cs\tApp.Run\t3\tb.cs\tLib.Size\t12\t100\t4\tread\tfield\n"
+)
+EDGES_BASE = "a.cs\tApp.Run\t3\tb.cs\tLib.Save\t2\t100\t5\tmethod\n"
+EDGES_TIP = (
+    "a.cs\tApp.Run\t3\tb.cs\tLib.Save\t2\t100\t15\tfunc\n"
+    "a.cs\tApp.Run\t3\tb.cs\tLib.Load\t7\t100\t6\tmethod\n"
+)
+SITES_TIP = (
+    "a.cs\tApp.Run\t3\tb.cs\tLib.Mode\t11\t100\t9\tread\tfield\n"
+    "a.cs\tApp.Else\t20\tb.cs\tLib.Load\t7\t100\t6\tread\tmethod\n"
+    "a.cs\tApp.Run\t3\tb.cs\tLib.Size\t12\t100\t4\tread\tconst\n"
+)
 SAVE = '<ref name="Save" qn="Lib.Save" loc="b.cs:2-4" role="consumer" hops="1" at="5"/>'
 # tool, args, base text, tip text
 CALLS = [
@@ -97,6 +107,14 @@ class Classify(unittest.TestCase):
     def deltas(self):
         return ["--delta", self.write("edges-base.tsv", EDGES_BASE), self.write("edges-tip.tsv", EDGES_TIP),
                 "--delta", self.write("sites-base.tsv", SITES_BASE), self.write("sites-tip.tsv", SITES_TIP)]
+
+    def test_a_sites_dump_without_its_kind_is_refused(self):
+        legacy = self.write("legacy.tsv", "a.cs\tApp.Run\t3\tb.cs\tLib.Mode\t11\t100\t4\tread\n")
+        files = [self.write(f"0-{side}.jsonl", answers(side)) for side in (0, 1)]
+        done = subprocess.run([sys.executable, str(READER), *files, "--delta", legacy, legacy],
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("dump it again", done.stderr)
 
     def test_without_a_delta_each_call_sorts_by_what_moved(self):
         self.assertEqual(self.classify(), [

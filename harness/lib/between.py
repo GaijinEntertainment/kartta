@@ -41,7 +41,9 @@ def main():
     with open(args.dump, encoding="utf-8", errors="replace") as dump:
         for line in dump:
             fields = line.rstrip("\n").split("\t")
-            if len(fields) == 8 and caller.search(fields[0]) and callee.search(fields[3]):
+            if len(fields) == 9 and fields[8] in ("read", "write", "update"):
+                sys.exit(f"{args.dump}: a `sites` dump without the kind column, written before it; dump it again")
+            if len(fields) in (8, 9) and caller.search(fields[0]) and callee.search(fields[3]):
                 if args.tier is None or args.tier(int(fields[6])):
                     rows.append(fields)
     unread = 0

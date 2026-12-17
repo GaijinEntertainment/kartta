@@ -10,6 +10,7 @@ side with its source line. Pairs are keyed as delta.py keys an `edges` dump.
 
 import argparse
 import random
+import sys
 
 
 def load(path):
@@ -17,7 +18,9 @@ def load(path):
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             parts = line.rstrip("\n").split("\t")
-            if len(parts) == 8:
+            if len(parts) == 9 and parts[8] in ("read", "write", "update"):
+                sys.exit(f"{path}: a `sites` dump without the kind column, written before it; dump it again")
+            if len(parts) in (8, 9):
                 edges[tuple(parts[:6])] = (int(parts[6]), int(parts[7]))
     return edges
 

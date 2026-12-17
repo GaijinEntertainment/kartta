@@ -6,6 +6,8 @@
 //! usage: edges <root> <out.tsv> [language[,language...]=rust]
 //! The languages of one family, as `typescript,tsx,javascript`, build that family's graph from all of them.
 //! out.tsv: caller_file \t caller_qn \t caller_line \t callee_file \t callee_qn \t callee_line \t confidence \t line
+//! \t kind
+//! kind is the callee's kind as answers label it: func, method, class, field, alias and the rest.
 //! stderr: build time, resolution summary.
 
 use std::collections::HashSet;
@@ -82,7 +84,7 @@ fn main() {
                 for reached in &walk.reached {
                     let callee = reached.symbol;
                     lines.push(format!(
-                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         root.file,
                         root.qualified_name,
                         root.line,
@@ -90,12 +92,13 @@ fn main() {
                         callee.qualified_name,
                         callee.line,
                         reached.confidence,
-                        reached.line
+                        reached.line,
+                        callee.kind.label()
                     ));
                 }
                 if let Some(itself) = walk.self_call {
                     lines.push(format!(
-                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         root.file,
                         root.qualified_name,
                         root.line,
@@ -103,7 +106,8 @@ fn main() {
                         root.qualified_name,
                         root.line,
                         itself.confidence,
-                        itself.line
+                        itself.line,
+                        root.kind.label()
                     ));
                 }
             }

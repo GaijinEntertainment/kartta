@@ -25,8 +25,10 @@ def rows(path):
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
             fields = line.rstrip("\n").split("\t")
-            if len(fields) == 8:
-                yield tuple(fields)
+            if len(fields) == 9 and fields[8] in ("read", "write", "update"):
+                sys.exit(f"{path}: a `sites` dump without the kind column, written before it; dump it again")
+            if len(fields) in (8, 9):
+                yield tuple(fields[:8])
 
 
 class Timeout(Exception):

@@ -22,6 +22,7 @@ import argparse
 import collections
 import json
 import re
+import sys
 
 COUNTS = re.compile(
     r' (callers|callees|reach|reach_files|reach_band|shown|of|count|footprint|footprint_files|unexpanded|hops|'
@@ -84,9 +85,11 @@ class Delta:
         with open(path, encoding="utf-8") as handle:
             for line in handle:
                 parts = line.rstrip("\n").split("\t")
-                if len(parts) == 8:
+                if len(parts) == 9 and parts[8] in ("read", "write", "update"):
+                    sys.exit(f"{path}: a `sites` dump without the kind column, written before it; dump it again")
+                if len(parts) in (8, 9):
                     yield tuple(parts[:6]), parts[7]
-                elif len(parts) == 9:
+                elif len(parts) == 10:
                     yield (*parts[:6], parts[7], parts[8]), parts[7]
 
     def gained(self, line):

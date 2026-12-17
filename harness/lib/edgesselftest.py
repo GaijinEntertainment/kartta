@@ -9,7 +9,8 @@ dumps, and checks the sites it keeps, the moves it counts between reasons, those
 miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
 counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it carries from an earlier
 `pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its source and tier filters keep
-and the rows it cannot read. It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
+and the rows it cannot read. It runs `edges interact` over four `edges` dumps and checks the pairs one base alone adds.
+It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
 by owner and field, the rows it sets apart and the owners it finds declared twice. It runs `edges reach` over a
 hand-written delta, `includes` dump and tree, and checks the class each pair lands in, the unresolved includes it
 tallies as reaching a callee and what its sample prints per class.
@@ -79,9 +80,16 @@ EDGES_HEAD = (
     "a.rs\tmain\t1\tc.rs\ttiered\t7\t3\t7\n"
     "a.rs\tmain\t1\tc.rs\tfresh\t9\t2\t8\n"
 )
-SITES_BASE = "a.rs\tmain\t1\tb.rs\tOld\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
-SITES_HEAD = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\tread\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\n"
+SITES_BASE = "a.rs\tmain\t1\tb.rs\tOld\t10\t3\t4\tread\tfield\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\tfield\n"
+SITES_HEAD = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\tread\tfield\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\tconst\n"
 EDGENORM = Path(__file__).resolve().parent / "edgenorm.py"
+
+
+def kinded(dump, kind):
+    """Rows of eight columns as the `edges` bin writes them, with the target's kind last."""
+    return "".join(f"{row}\t{kind}\n" for row in dump.splitlines())
+
+
 
 POOLED = Path(__file__).resolve().parent / "pooled.py"
 TREE = {
@@ -251,6 +259,18 @@ class Delta(unittest.TestCase):
                          "rows (pair and line) base=6 head=5 added=3 removed=4")
         self.assertEqual(self.compare(DELTA, base=SITES_BASE, head=SITES_HEAD)[0], "pairs base=2 head=2 added=1 "
                          "removed=1 moved=0; rows (pair and line) base=2 head=2 added=1 removed=1")
+
+    def test_an_edges_row_keys_without_its_kind(self):
+        base, head = kinded(EDGES_BASE, "func"), kinded(EDGES_HEAD, "method")
+        self.assertEqual(self.compare(DELTA, base=base, head=head)[0], self.compare(DELTA)[0])
+
+    def test_a_sites_dump_without_its_kind_is_refused(self):
+        legacy = self.root / "legacy.tsv"
+        legacy.write_text("".join(row.rsplit("\t", 1)[0] + "\n" for row in SITES_BASE.splitlines()), encoding="utf-8")
+        done = subprocess.run([sys.executable, str(DELTA), str(legacy), str(legacy)], capture_output=True, text=True,
+                              encoding="utf-8")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("dump it again", done.stderr)
 
     def test_renames_are_counted_by_kind(self):
         self.assertEqual(self.compare(DELTA)[6], "removed pairs whose caller or target kept its file and definition "
@@ -593,6 +613,14 @@ class Between(Tree):
         lines = self.between(POOLED_HEAD + "src/a.rs\tmain\t1\tsrc/b.rs\thelper\t1\t85\t3\n", "--tier", "85,90")
         self.assertEqual(lines[:3], ["pairs=2 caller-files=1", "confidence 90: 1", "confidence 85: 1"])
 
+    def test_a_row_with_its_kind_is_a_pair(self):
+        self.assertEqual(self.between(kinded(POOLED_HEAD, "func"))[0], self.between(POOLED_HEAD)[0])
+
+    def test_a_sites_dump_without_its_kind_is_refused(self):
+        legacy = self.write("legacy.tsv", "".join(row.rsplit("\t", 1)[0] + "\n" for row in SITES_BASE.splitlines()))
+        done = subprocess.run([sys.executable, str(BETWEEN), legacy], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual((done.returncode, "dump it again" in done.stderr), (1, True), done.stderr)
+
     def test_source_counts_a_row_it_cannot_read(self):
         gone = POOLED_HEAD.splitlines(keepends=True)[0] + (
             "src/gone.rs\tmain\t1\tsrc/b.rs\thelper\t1\t95\t3\n"
@@ -615,6 +643,25 @@ class Between(Tree):
         lines = self.between("src/long.rs\tf\t1\tsrc/b.rs\thelper\t1\t95\t1\n", "--source", "needle", "--root",
                              str(self.root / "tree"))
         self.assertEqual(lines[0], "pairs=1 caller-files=1")
+
+
+INTERACT = Path(__file__).resolve().parent / "interact.py"
+
+
+class Interact(Tree):
+    def test_a_pair_only_the_new_base_adds_is_counted(self):
+        pair = "a.rs\tmain\t1\tb.rs\thelper\t10\t3\t2\tfunc\n"
+        other = "a.rs\tmain\t1\tb.rs\tother\t20\t3\t4\tmethod\n"
+        sides = (("old-base.tsv", ""), ("old-tip.tsv", pair), ("new-base.tsv", ""),
+                 ("new-tip.tsv", pair.replace("func", "method") + other))
+        dumps = [self.write(name, text) for name, text in sides]
+        self.assertEqual(self.lines(INTERACT, *dumps, "--sample", "0")[0], "added on the new base only: 1")
+
+    def test_a_sites_dump_without_its_kind_is_refused(self):
+        legacy = self.write("legacy.tsv", "".join(row.rsplit("\t", 1)[0] + "\n" for row in SITES_BASE.splitlines()))
+        done = subprocess.run([sys.executable, str(INTERACT), *[legacy] * 4], capture_output=True, text=True,
+                              encoding="utf-8")
+        self.assertEqual((done.returncode, "dump it again" in done.stderr), (1, True), done.stderr)
 
 
 FIELDS = Path(__file__).resolve().parent / "fields.py"
@@ -957,7 +1004,7 @@ class Builds(unittest.TestCase):
             "call=2 target=1 both=- 2 lib/A.cs:5 N.A.Run -> B.Go @ loose/B.cs:3",
             "(10 more rows scored below 2)",
         ])
-        sites = "lib/A.cs\tN.A.Run\t5\tloose/B.cs\tB.Go\t3\t3\t5\tcall\n"
+        sites = "lib/A.cs\tN.A.Run\t5\tloose/B.cs\tB.Go\t3\t3\t5\tcall\tmethod\n"
         self.assertEqual(self.score("", sites)[2:], [
             "       1 call=2 target=1 both=-",
             "call=2 target=1 both=- 3 lib/A.cs:5 N.A.Run -> call B.Go @ loose/B.cs:3",

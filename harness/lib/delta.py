@@ -6,8 +6,10 @@ usage: harness edges delta <base.tsv> <head.tsv> [--show POOL[,POOL...]|all] [--
                 [--callee-path REGEX] [--target REGEX]
                 [--unbound] [--seed S]
 
-A `sites` row carries the use's access in a ninth column, and is keyed by its line and access as well, so each site
-compares on its own. An `edges` pair is keyed without its call line, so the first line counts the rows, each a pair at
+An `edges` row ends with its target's kind in a ninth column, and a `sites` row with the use's access and the target's
+kind in a ninth and a tenth; an `implementors` or `includes` row holds eight, and a `sites` dump written before the
+kind column is refused. A `sites` row is keyed by its line and access as well, so each site compares on its own; the
+kind keys no row. An `edges` pair is keyed without its call line, so the first line counts the rows, each a pair at
 one line of its dump, beside the pairs: a call line dropped from a pair that keeps another is a removed row alone.
 A sampled removed pair lists what its line binds in head, an added one what its line bound in
 base, under any caller of that file, so a pair whose caller was renamed shows its new caller. --root prints each
@@ -25,7 +27,11 @@ size and how many it drew, and draws as a call with that pool alone would.
 import argparse
 import random
 import re
+import sys
 from collections import Counter
+
+# constraint: a `sites` row of nine columns holds its access last, which no kind label but `type` spells
+ACCESSES = ("read", "write", "update")
 
 
 def load(path, rows=None):
@@ -35,15 +41,17 @@ def load(path, rows=None):
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             parts = line.rstrip("\n").split("\t")
-            if len(parts) == 8:
+            if len(parts) == 9 and parts[8] in ACCESSES:
+                sys.exit(f"{path}: a `sites` dump without the kind column, written before it; dump it again")
+            if len(parts) in (8, 9):
                 key = tuple(parts[:6])
-            elif len(parts) == 9:
+            elif len(parts) == 10:
                 key = (*parts[:6], parts[7], parts[8])
             else:
                 continue
             at = int(parts[7])
             edges[key] = (int(parts[6]), at)
-            if rows is not None and len(parts) == 8:
+            if rows is not None and len(key) == 6:
                 rows.add((key, at))
     return edges
 

@@ -4,9 +4,10 @@
 //!
 //! usage: sites <root> <out.tsv> [language[,language...]=rust]
 //! out.tsv: site_file \t site_qn \t site_line \t target_file \t target_qn \t target_line \t confidence \t line
-//! \t access
+//! \t access \t kind
 //! site_line is the line the using definition starts on; line is the line of the use; access is read, write, update
-//! or type. `harness edges delta` keys these rows by the use's line and access, so each site compares on its own.
+//! or type; kind is the target's kind as answers label it: func, method, class, field, alias and the rest.
+//! `harness edges delta` keys these rows by the use's line and access, so each site compares on its own.
 //! stderr: build time, resolution summary, and the sum over definitions of the uses no definition took.
 
 use std::collections::HashSet;
@@ -79,7 +80,7 @@ fn main() {
                 for reference in references.sites.iter().filter(|reference| !reference.call) {
                     let user = reference.site_of;
                     uses.push(format!(
-                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         user.file,
                         user.qualified_name,
                         user.line,
@@ -88,7 +89,8 @@ fn main() {
                         target.line,
                         reference.confidence,
                         reference.line,
-                        reference.access.label()
+                        reference.access.label(),
+                        target.kind.label()
                     ));
                 }
             }
