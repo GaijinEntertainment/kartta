@@ -1,0 +1,56 @@
+path: crates/kartta-lang-cpp/src/lib.rs
+--- find
+/// The extraction of C or C++ `source`, or of the C++ copy of an Objective-C file where `objc_copy` is true.
+fn extract(source: &[u8], objc_copy: bool) -> RawExtraction {
+    let grammar = grammar();
+    let repaired = repair::for_parse(source);
+    let parsed = repaired.as_deref().unwrap_or(source);
+    let Some(tree) = parse(&grammar, parsed) else {
+        return RawExtraction::default();
+    };
+
+    let Some(second) = repair::after_recovery(&tree, parsed) else {
+        return walk::raw_walk(&tree, source, objc_copy);
+    };
+    drop(tree);
+    parse(&grammar, &second)
+        .or_else(|| parse(&grammar, parsed))
+        .map_or_else(RawExtraction::default, |tree| {
+            walk::raw_walk(&tree, source, objc_copy)
+        })
+}
+--- replace
+/// The extraction of C or C++ `source`, or of the C++ copy of an Objective-C file where `objc_copy` is true.
+fn extract(source: &[u8], objc_copy: bool) -> RawExtraction {
+    let grammar = grammar();
+    let repaired = repair::for_parse(source);
+    let parsed = repaired.as_deref().unwrap_or(source);
+    let Some(tree) = parse(&grammar, parsed) else {
+        return RawExtraction::default();
+    };
+
+    let Some(second) = repair::after_recovery(&tree, parsed) else {
+        return walk::raw_walk(&tree, source, objc_copy);
+    };
+    drop(tree);
+    parse(&grammar, &second)
+        .or_else(|| parse(&grammar, parsed))
+        .map_or_else(RawExtraction::default, |tree| {
+            walk::raw_walk(&tree, source, objc_copy)
+        })
+}
+
+/// Probe: the copies the extraction of `source` parses, `[for_parse, after_recovery]` with `None` where a pass makes no
+/// copy, as [`extract`] makes them; `None` for a file [`Cpp`] extracts as Objective-C.
+#[doc(hidden)]
+#[must_use]
+pub fn probe_repair_copies(source: &[u8]) -> Option<[Option<Vec<u8>>; 2]> {
+    if objc::declares_a_class(source) {
+        return None;
+    }
+    let repaired = repair::for_parse(source);
+    let parsed = repaired.as_deref().unwrap_or(source);
+    let recovered =
+        parse(&grammar(), parsed).and_then(|tree| repair::after_recovery(&tree, parsed));
+    Some([repaired, recovered])
+}
