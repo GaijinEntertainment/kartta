@@ -5,13 +5,15 @@ covers each tree in proportion to the pairs it moves.
 usage: harness edges pooled <base.tsv>=<head.tsv>[@<root>]... [--show added|removed|moved] [--sample N=30] [--seed S]
            [--tier T[,T...]|T+] [--from-tier T[,T...]|T+] [--target REGEX] [--exclude-path REGEX]... [--source REGEX]
            [--target-decl REGEX] [--owners N] [--out FILE] [--verdicts FILE]
-       dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side)\t' | pooled.py --from - ...
+       dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side|SKIPPED)\t'
+           | pooled.py --from - ...
 
 Each argument pairs two `edges` or `sites` dumps of one tree, with the tree's root after `@` to print each sampled
 pair's source line. Prints the added, removed and moved pools of each tree and of all of them, each through the same
 filters, then N pairs drawn from the union of the --show pools, each tagged
 with its tree and, as delta.py prints it, what its line binds on the other side. --from reads the pairs from the lines
-of a dumps.sh run, a file or `-`, the first side named being the base. --target keeps the pairs whose target's qualified
+of a dumps.sh run, a file or `-`, the first side named being the base, and counts its `SKIPPED` rows, the trees
+`--skip-same-extracts` dumped no pair for, as `skipped_trees`. --target keeps the pairs whose target's qualified
 name matches (on an `includes` dump, the included file's path), for a pool one target dominates; --tier keeps the pairs
 at a confidence of the side the pool reads, the base for removed pairs and the head otherwise, and --from-tier those at
 a base confidence, as the pairs a demotion moved from one tier, each a set of confidences, `95,90`, or a floor, `85+`;
@@ -99,18 +101,21 @@ def earlier_verdicts(path):
 
 
 def listed_pairs(listing):
-    """The `<base>=<head>@<root>` pairs of a dumps.sh listing, whose lines are tab-separated `<side> <tree> <dump>`."""
-    sides, trees = [], {}
+    """The `<base>=<head>@<root>` pairs of a dumps.sh listing, whose lines are tab-separated `<side> <tree> <dump>`,
+    and the number of its `SKIPPED` rows, the trees `--skip-same-extracts` dumped no pair for."""
+    sides, trees, skipped = [], {}, 0
     with (sys.stdin if listing == "-" else open(listing, encoding="utf-8")) as lines:
         for line in lines:
             words = line.rstrip("\n").split("\t")
+            if words[0] == "SKIPPED" and len(words) == 4:
+                skipped += 1
             if len(words) != 3:
                 continue
             side, tree, dump = words
             if side not in sides:
                 sides.append(side)
             trees.setdefault(tree, {})[side] = dump
-    return [f"{dumps[sides[0]]}={dumps[sides[1]]}@{tree}" for tree, dumps in trees.items()]
+    return [f"{dumps[sides[0]]}={dumps[sides[1]]}@{tree}" for tree, dumps in trees.items()], skipped
 
 
 def main():
@@ -139,7 +144,12 @@ def main():
     written = re.compile(args.source) if args.source is not None else None
     declared = re.compile(args.target_decl) if args.target_decl is not None else None
     excluded = [re.compile(pattern) for pattern in args.exclude_path]
-    pairs = args.pairs + (listed_pairs(args.listing) if args.listing else [])
+    listed, skipped = listed_pairs(args.listing) if args.listing else ([], 0)
+    pairs = args.pairs + listed
+    if not pairs and skipped:
+        print(f"no pairs: --from lists {skipped} SKIPPED trees and no dumps, each skipped by dump many "
+              "--skip-same-extracts because its sides' extracts dumps are equal")
+        return
     if not pairs:
         parser.error("no pairs: pass BASE=HEAD arguments or --from")
 
@@ -193,7 +203,8 @@ def main():
         print(f"{tree}: " + " ".join(f"{kind}={count}" for kind, count in counts.items())
               + (f" unread={unread}" if unread else ""))
         pool.extend((tree, key, source, base, other, root) for key in sorted(shown))
-    print("all: " + " ".join(f"{kind}={count}" for kind, count in totals.items()))
+    print("all: " + " ".join(f"{kind}={count}" for kind, count in totals.items())
+          + (f" skipped_trees={skipped}" if skipped else ""))
     owners = collections.Counter(re.sub(r"(::|\.|#)[^.:#]*$", "", entry[1][4]) for entry in pool)
     for owner, count in owners.most_common(args.owners):
         print(f"{count:>7} {owner}")

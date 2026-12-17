@@ -505,6 +505,28 @@ class Pooled(Tree):
         lines = self.pooled("--sample", "0", "--target-decl", ".", base="", head=INCLUDES)
         self.assertEqual(lines[0], "tree: added=0 removed=0 moved=0")
 
+    def test_a_listing_whose_every_tree_was_skipped_says_so(self):
+        row = "SKIPPED\t{}\tsame extracts on every side\t/dumps/{}.tsv\n"
+        listing = self.write("listing.tsv", row.format("/trees/a", "a") + row.format("/trees/b", "b"))
+        self.assertEqual(self.lines(POOLED, "--from", listing),
+                         ["no pairs: --from lists 2 SKIPPED trees and no dumps, each skipped by dump many "
+                          "--skip-same-extracts because its sides' extracts dumps are equal"])
+
+    def test_a_listing_counts_its_skipped_trees_beside_its_pairs(self):
+        tree = self.root / "tree"
+        listing = self.write("listing.tsv", f"base\t{tree}\t{self.write('base.tsv', POOLED_BASE)}\n"
+                             f"head\t{tree}\t{self.write('head.tsv', POOLED_HEAD)}\n"
+                             "SKIPPED\t/trees/b\tsame extracts on every side\t/dumps/b.tsv\n")
+        lines = self.lines(POOLED, "--from", listing, "--sample", "0")
+        self.assertEqual(lines[:2], ["tree: added=2 removed=1 moved=1",
+                                     "all: added=2 removed=1 moved=1 skipped_trees=1"])
+
+    def test_a_row_that_only_starts_with_skipped_is_no_skipped_tree(self):
+        listing = self.write("listing.tsv", "SKIPPED\n")
+        done = subprocess.run([sys.executable, str(POOLED), "--from", listing], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("no pairs: pass BASE=HEAD arguments or --from", done.stderr)
+
     def verdicts(self, text, *args):
         return self.pooled("--verdicts", self.write("verdicts.txt", text), *args)
 

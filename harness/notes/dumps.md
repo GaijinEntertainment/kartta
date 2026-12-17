@@ -29,7 +29,8 @@
   three columns `edges pooled --from` and `dump recount` read.
   `--skip-same-extracts` dumps each side's `extracts` of a tree first, stopping at the first that differs from the first
   side's, and skips the tree's `--bin` dumps where none differs, with one
-  `SKIPPED <tree> same extracts on every side <extracts dump>` line of four columns, which those readers pass over.
+  `SKIPPED <tree> same extracts on every side <extracts dump>` line of four columns. `dump recount` passes over it,
+  and `edges pooled --from` counts such rows as `skipped_trees`.
   Pass it only for sides that differ in extraction alone, such as a C++ repair: equal extraction says nothing of
   resolution.
   A side `<name>=<rev>+a.sub+b.sub` is the commit with each substitution file applied, built in a scratch worktree that
