@@ -32,6 +32,10 @@
   `SKIPPED <tree> same extracts on every side <extracts dump>` line of four columns, which those readers pass over.
   Pass it only for sides that differ in extraction alone, such as a C++ repair: equal extraction says nothing of
   resolution.
+  A side `<name>=<rev>+a.sub+b.sub` is the commit with each substitution file applied, built in a scratch worktree that
+  the run removes as it exits, so a candidate needs no worktree of its own. Its key is a checkout's, HEAD plus the
+  changes, so a later run with the same substitutions on the same commit reuses the bins and dumps. A substitution that
+  does not apply stops the run with exit 2 before any dump.
   Build progress is mixed into its output: select the dumps with `rg '^<side> '`, not `tail`.
 - A script that starts several harness commands and returns before they end may run only the first: await each
   command inside the script that starts it, or give one `dump many` every side and tree.
