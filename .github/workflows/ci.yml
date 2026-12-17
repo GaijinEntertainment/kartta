@@ -270,6 +270,9 @@ jobs:
       - name: time ab rotates its sides so each takes each place over a cycle of rounds, names each side, prints each
           side's median, keeps each run's figures in its --out file as the run ends and runs --before ahead of each run
         run: harness/harness time selftest
+      - name: search subjects picks a throwaway history's commits by scope, source file count and path, and counts the
+          changed files a stand-in server's answers name at each commit's parent
+        run: harness/harness search selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race
