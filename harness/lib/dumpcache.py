@@ -47,6 +47,8 @@ The measuring bins are not cached: --print-bin prints the built binary's path to
   warm          builds from a content cache: warm <root> <cache-dir> <runs>
   fsindex       kartta-fs index builds alone, with a content index and cache: fsindex <root> <cache-dir|none> <runs>
                 [--skip-merge]
+  merge         kartta_cache::Store::merge alone, over a copy of a cache directory:
+                merge <cache-dir> <rounds> [ttl-seconds]
   follow        a followed engine's refresh of one manifest: follow <root> <manifest> <rounds>
   whole         whole refreshes of an unchanged tree, time and heap per call: whole <root> <rounds>
   fingerprints  the fingerprint of every shipped language and of kartta-lang, a row each, to diff two revisions':
@@ -83,7 +85,7 @@ REFRESH = harnesscfg.ROOT / "crates" / "refresh"
 CACHE = harnesscfg.cache("dumps")
 REPO = harnesscfg.kartta()
 KEEP_SECONDS = 48 * 3600
-CRATES = ["kartta", "kartta-fs", "kartta-lang", "kartta-lang-rust", "kartta-languages"]
+CRATES = ["kartta", "kartta-cache", "kartta-fs", "kartta-lang", "kartta-lang-rust", "kartta-languages"]
 SOURCES = {
     "edges": EDGES / "src" / "main.rs",
     "sites": EDGES / "src" / "sites.rs",
@@ -102,6 +104,7 @@ SOURCES = {
     "fingerprints": EDGES / "src" / "fingerprints.rs",
     "implementations": EDGES / "src" / "implementations.rs",
     "fsindex": EDGES / "src" / "fsindex.rs",
+    "merge": EDGES / "src" / "merge.rs",
     "warm": EDGES / "src" / "warm.rs",
     "follow": EDGES / "src" / "follow.rs",
     "whole": EDGES / "src" / "whole.rs",
@@ -150,7 +153,9 @@ def manifest(checkout):
     bins = "".join(
         f'[[bin]]\nname = "{name}"\npath = "{source}"\n\n' for name, source in SOURCES.items()
     )
-    deps = "".join(f'{crate} = {{ path = "{checkout / "crates" / crate}" }}\n' for crate in CRATES)
+    # constraint: a revision that predates a crate has no path to it, so only the bins that use it fail to build there
+    deps = "".join(f'{crate} = {{ path = "{checkout / "crates" / crate}" }}\n' for crate in CRATES
+                   if (checkout / "crates" / crate).is_dir())
     return (
         '[package]\nname = "kartta-dumpcache"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
         f'{bins}[dependencies]\n{deps}dhat = "=0.3.3"\nfoldhash = "0.2.0"\nlibc = "0.2.191"\nrayon = "1.12.0"\n'
