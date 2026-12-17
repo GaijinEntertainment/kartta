@@ -41,6 +41,11 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   identifier only a private tree declares, each with its tree, or for a path the rule that closes it (`closed_dirs`,
   outside `public_prefixes`, `closed_vendor`, or not in `public_copy`) with its tree and the subroot the text writes
   it from.
+- `leak diff <rev-a> <rev-b> <check arguments>` runs the check as two revisions of the configured checkout hold it,
+  or as a checkout directory holds it on disk, over the same text, and prints each hit line only one side prints,
+  prefixed `-` for the first and `+` for the second; exit 1 when they differ. Each side builds its own lexicon beside
+  `leak.lexicon`, so the check's own stays as it was. A side that ends without its closing line, as a revision that
+  refuses the configuration does, stops the diff with exit 2.
 - `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
   configuration of its own, and checks its exit status and output.
 
