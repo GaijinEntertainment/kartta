@@ -9,6 +9,9 @@ starts, the first build's time and each build's load averages, and stops at a bu
 and round. The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
 limit runs against a stand-in server process. Through the router, `parity <command> --help` prints that command's own
 usage, and an action that has a file of its own prints that file's docstring, both without a configuration.
+`parity replay` runs against a stand-in server too, on a clock each call
+moves: its line per call under --each, its count of the calls past --bound, its --stride, and the server's stderr it
+prints at close.
 """
 import argparse
 import contextlib
@@ -546,6 +549,109 @@ class Help(unittest.TestCase):
     def test_an_action_of_a_file_of_its_own_prints_its_docstring(self):
         done = self.help("selftest")
         self.assertEqual((done.returncode, done.stdout), (0, inspect.cleandoc(__doc__) + "\n"), done.stderr)
+
+
+STAND_IN_SERVER = """import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    result = {}
+    if message["method"] == "tools/list":
+        result = {"tools": [{"name": name} for name in ("index_repo", "index_stats", "find_callers")]}
+    elif message["method"] == "tools/call":
+        arguments = message["params"]["arguments"]
+        text = '<index status="ready"/>' if message["params"]["name"] == "index_repo" else json.dumps(arguments)
+        result = {"content": [{"type": "text", "text": text}], "isError": arguments.get("fail", False)}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+sys.stderr.write("counted 7 visits\\n")
+"""
+
+
+class Replay(unittest.TestCase):
+    """`parity replay` against a stand-in server, on a clock that each call moves by the ms its arguments name."""
+
+    CALLS = [{"name": "a", "ms": 10}, {"name": "b", "ms": 600}, {"name": "c", "ms": 5, "fail": True},
+             {"name": "d", "ms": 30}]
+
+    @classmethod
+    def setUpClass(cls):
+        held = tempfile.TemporaryDirectory(prefix="replay-selftest.")
+        cls.addClassCleanup(held.cleanup)
+        cls.root = Path(held.name).resolve()
+        (cls.root / "config.toml").write_text(
+            f'[kartta]\ncheckout = "{cls.root.as_posix()}"\n[paths]\ncache = "{(cls.root / "cache").as_posix()}"\n')
+        os.environ["HARNESS_CONFIG"] = str(cls.root / "config.toml")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        global replay
+        import replay
+        cls.server = cls.root / "stand_in_server.py"
+        cls.server.write_text(STAND_IN_SERVER)
+        cls.answers = cls.root / "answers.jsonl"
+        records = [{"meta": {}}, {"tool": "grep", "args": {"pattern": "x", "ms": 1}}]
+        records += [{"tool": "find_callers", "args": arguments} for arguments in cls.CALLS]
+        cls.answers.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    def replay(self, *flags, passes=1):
+        """`parity replay` of the answers file's find_callers calls: its exit value, its lines and its stderr."""
+        clock, started, real = [0.0], [], (replay.parity.Server, replay.time)
+        self.shown = []
+
+        def spawn(command, env):
+            server = real[0]([sys.executable, str(self.server)], env)
+            ask = server.call
+
+            def call(tool, arguments):
+                answer = ask(tool, arguments)
+                if tool == "find_callers":
+                    self.shown.append(len(out.getvalue().splitlines()))
+                clock[0] += arguments.get("ms", 0) / 1000
+                return answer
+
+            server.call = call
+            started.append(server)
+            return server
+
+        replay.parity.Server = spawn
+        replay.time = argparse.Namespace(monotonic=lambda: clock[0])
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = replay.main(["kartta-mcp", str(self.root), str(self.answers), "find_callers", "1", str(passes),
+                                    *flags])
+        finally:
+            replay.parity.Server, replay.time = real
+            for server in started:
+                server.proc.stdout.close()
+                server.stderr.close()
+        return code, out.getvalue().splitlines(), err.getvalue()
+
+    def test_prints_each_call_as_it_lands_and_counts_the_calls_past_the_bound(self):
+        code, out, err = self.replay("--each")
+        self.assertIsNone(code, err)
+        self.assertEqual(out, [
+            'indexed: <index status="ready"/>',
+            'pass 1 call 1/4: 10.0 ms {"name": "a", "ms": 10}',
+            'pass 1 call 2/4: 600.0 ms {"name": "b", "ms": 600}',
+            'pass 1 call 3/4: failed 5.0 ms {"name": "c", "ms": 5, "fail": true}',
+            'pass 1 call 4/4: 30.0 ms {"name": "d", "ms": 30}',
+            "pass 1: calls=4 failed=1 sum_s=0.64 p50=30.0 p90=600.0 max=600.0 over_500ms=1",
+        ])
+        self.assertEqual(self.shown, [1, 2, 3, 4])
+
+    def test_strides_over_the_calls_and_counts_past_the_bound_given(self):
+        code, out, err = self.replay("--stride", "3", "--bound", "20", passes=2)
+        self.assertIsNone(code, err)
+        self.assertEqual(out[1:], [f"pass {number}: calls=2 failed=0 sum_s=0.04 p50=10.0 p90=30.0 max=30.0 over_20ms=1"
+                                   for number in (1, 2)])
+
+    def test_prints_the_server_stderr_once_it_closes(self):
+        code, out, err = self.replay()
+        self.assertTrue(err.endswith("server stderr:\ncounted 7 visits\n"), err)
+
+    def test_starts_no_server_for_an_answers_file_without_the_tool(self):
+        code = replay.main(["kartta-mcp", str(self.root), str(self.answers), "find_symbols", "1", "1"])
+        self.assertEqual(code, f"harness parity replay: {self.answers} holds no find_symbols call")
 
 
 if __name__ == "__main__":
