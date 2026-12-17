@@ -99,11 +99,11 @@ if (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
   exit 2
 elif (( rc != 0 )); then
   print -- "the unchanged tree fails these tests, so no mutation can show that it pins anything:"
-  if print -r -- "$out" | rg -q "${failing[@]}"; then
-    print -r -- "$out" | rg -m 5 "${failing[@]}" | sed 's/^/   /'
+  if rg -q "${failing[@]}" <<< "$out"; then
+    rg -m 5 "${failing[@]}" <<< "$out" | sed 's/^/   /'
   else
     print -- "   no test failed: the test command refused an argument or the tree does not build:"
-    print -r -- "$out" | rg -m 3 -e '^error' -e '^\s*Caused by' | sed 's/^/   /'
+    rg -m 3 -e '^error' -e '^\s*Caused by' <<< "$out" | sed 's/^/   /'
   fi
   exit 2
 fi
@@ -135,17 +135,17 @@ for patch in "${patches[@]}"; do
     (( fail += 1 ))
   elif (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
     print -- "HUNG $patch (the run outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s and was killed: a test hangs under it)"
-    print -r -- "$out" | rg -m 5 -e '^test .* has been running' -e '^running' | sed 's/^/   /'
+    rg -m 5 -e '^test .* has been running' -e '^running' <<< "$out" | sed 's/^/   /'
     (( hung += 1 ))
   elif [[ $1 == (sh|bash|zsh) ]]; then
     print -- "FAILED $patch (pinned: the script exited $rc)"
     [[ -n $out ]] && print -r -- "$out" | tail -3 | sed 's/^/   /'
-  elif print -r -- "$out" | rg -q "${failing[@]}"; then
+  elif rg -q "${failing[@]}" <<< "$out"; then
     print -- "FAILED $patch (pinned)"
-    print -r -- "$out" | rg -m 5 "${failing[@]}" | sed 's/^/   /'
+    rg -m 5 "${failing[@]}" <<< "$out" | sed 's/^/   /'
   else
     print -- "BROKEN $patch (the run fails with no failing test, so it proves nothing)"
-    print -r -- "$out" | rg -m 3 '^error' | sed 's/^/   /'
+    rg -m 3 '^error' <<< "$out" | sed 's/^/   /'
     (( fail += 1 ))
   fi
   undo
