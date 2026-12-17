@@ -77,6 +77,17 @@ mod tests {
     }
 
     #[test]
+    fn every_kartta_language_has_a_grammar_or_says_what_parses_it() {
+        let mut ours: Vec<&str> = (GRAMMARS.iter().map(|(name, _)| *name))
+            .chain(UNPARSED.iter().map(|(name, _)| *name))
+            .collect();
+        let mut kartta = kartta_languages::NAMES.to_vec();
+        ours.sort_unstable();
+        kartta.sort_unstable();
+        assert_eq!(ours, kartta);
+    }
+
+    #[test]
     fn a_language_without_a_grammar_says_what_parses_it_instead() {
         let error = grammar("hlsl").expect_err("hlsl has no grammar of its own");
         assert!(

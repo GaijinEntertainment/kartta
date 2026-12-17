@@ -11,6 +11,9 @@ path = "src/grammars.rs"
 # constraint: `harness probe build` resolves these against a copy of the checkout's Cargo.lock and refuses a package
 # that lock does not pin, so each grammar builds at the version kartta parses with
 [dependencies]
+kartta-fs = { path = "../../../crates/kartta-fs" }
+kartta-lang = { path = "../../../crates/kartta-lang" }
+kartta-languages = { path = "../../../crates/kartta-languages" }
 tree-sitter = "0.27.3"
 tree-sitter-bash = "0.25.1"
 tree-sitter-blk = "1.0.1"
@@ -31,5 +34,8 @@ tree-sitter-quirrel = "4.43.3"
 tree-sitter-ruby = "0.23.1"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [workspace]
