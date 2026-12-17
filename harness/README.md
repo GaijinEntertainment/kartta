@@ -80,8 +80,8 @@ harness/harness edges pooled <base.tsv>=<tip.tsv>@<tree-path>... --show added --
 
 ### Time and memory: `harness time`, `harness parity perf` (`notes/timing.md`)
 
-Whether a change costs time or memory, measured as two builds alternating under the same thread cap: `parity perf`
-for the server's index build, `time ab` for any two measuring bins (`dump one --bin build-time --print-bin`), `time
+Whether a change costs time or memory, measured as runs alternating under the same thread cap: `parity perf`
+for the server's index build, `time ab` for two or more measuring bins (`dump one --bin build-time --print-bin`), `time
 extract` for extraction alone, `time dhat` and `dhatpair` for the heap, `time roots` for several roots, `time query`
 for a whole query session. Report every figure with its thread cap and the `uptime` load; past a load of about 8,
 read the instructions retired, not the wall time.
