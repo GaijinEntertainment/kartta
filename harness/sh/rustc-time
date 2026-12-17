@@ -1,0 +1,4 @@
+#!/bin/zsh
+# The RUSTC_WRAPPER of harness time cargo: runs one rustc under /usr/bin/time -l, whose rusage lands in a file of its
+# own under HARNESS_RUSTC_TIMES, since /usr/bin/time over cargo counts cargo's own instructions and footprint alone.
+exec /usr/bin/time -l -o "$HARNESS_RUSTC_TIMES/$$" "$@"
