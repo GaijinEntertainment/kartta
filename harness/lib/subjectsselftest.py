@@ -4,15 +4,19 @@
 Runs `search subjects` over throwaway repositories under a temporary directory, with a configuration naming each as a
 tree: which commits it picks, newest first, with their questions and changed files, and why it leaves each other one
 out; and, asked of a stand-in MCP server that answers each word of a question with the files holding it, what it asks
-on which tree. It needs no configured tree, no kartta server and no network.
+on which tree, how it counts the hits and how it reads the files an answer names. It needs no configured tree, no
+kartta server and no network.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from subjects import answer_files
 
 LIB = Path(__file__).resolve().parent
 
@@ -232,29 +236,34 @@ class Asked(unittest.TestCase):
         (self.stand_in.parent / "calls.jsonl").unlink(missing_ok=True)
 
     def ask(self, *args, **env):
-        """The question of each row, newest first, and the two closing lines."""
+        """The hits of each row by its question, and the four closing lines."""
         done = subjects(self.config, "asked", *args, "--", sys.executable, str(self.stand_in), **env)
         self.assertEqual(done.returncode, 0, done.stderr)
         lines = done.stdout.splitlines()
-        for row in lines[:-2]:
-            self.assertRegex(row, r"^[0-9a-f]{12} \d+ ms ")
-        self.assertRegex(lines[-1], r" slowest \d+ ms$")
-        return [row.split(" ms ", 1)[1] for row in lines[:-2]], lines[-2:]
+        for row in lines[:-4]:
+            self.assertRegex(row, r"^[0-9a-f]{12} \d+/\d+ \d+ ms ")
+        self.assertRegex(lines[-3], r" slowest \d+ ms$")
+        return {row.split(" ms ", 1)[1]: row.split()[1] for row in lines[:-4]}, lines[-4:]
 
     def calls(self):
         return [json.loads(line) for line in (self.stand_in.parent / "calls.jsonl").read_text().splitlines()]
 
-    def test_asks_each_subject_on_a_checkout_of_its_parent_apart_from_the_tree(self):
+    def test_asks_each_subject_on_a_checkout_of_its_parent_and_counts_the_hits_in_the_first_ten_files(self):
         rows, closing = self.ask()
-        self.assertEqual(rows, ["fail on purpose (error: no such words)", "Quiet the noise", "Drop the brace",
-                                "Fix the parser"])
+        self.assertEqual(list(rows.items()), [
+            ("fail on purpose (error: no such words)", "0/1"),
+            ("Quiet the noise", "0/1"),
+            ("Drop the brace", "1/2"),
+            ("Fix the parser", "1/2"),
+        ])
         asked = [call for call in self.calls() if call["tool"] == "find_symbols"]
         self.assertEqual([call["head"] for call in asked], self.parents)
         self.assertEqual([call["args"]["query"] for call in asked],
                          ["fail on purpose", "Quiet the noise", "Drop the brace", "Fix the parser"])
         self.assertEqual({(call["served"], call["stray"]) for call in asked}, {(3, False)})
-        self.assertTrue(closing[1].startswith('asked find_symbols {"query": "{subject}", "limit": 200}: 1 errors, '
-                                              'slowest '), closing[1])
+        self.assertTrue(closing[1].startswith('asked find_symbols {"query": "{subject}", "limit": 200} for the '
+                                              'first 10 non-test files: 1 errors, slowest '), closing[1])
+        self.assertEqual(closing[2:], ["changed files hit: 2 of 6", "commits with a hit: 2 of 4"])
         self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.head)
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
 
@@ -275,11 +284,33 @@ class Asked(unittest.TestCase):
             "KARTTA_GREP_INDEX": "", "KARTTA_THREADS": "3",
         })
 
+    def test_the_depth_and_the_tests_pattern_bound_the_files_read(self):
+        rows, _ = self.ask("--depth", "11")
+        self.assertEqual(rows["Quiet the noise"], "1/1")
+        rows, _ = self.ask("--depth", "11", "--file-attrs", "loc,at")
+        self.assertEqual(rows["Quiet the noise"], "1/1")
+        rows, _ = self.ask("--depth", "1")
+        self.assertEqual(rows["Fix the parser"], "1/2")
+        rows, _ = self.ask("--depth", "1", "--tests", "^$")
+        self.assertEqual(rows["Fix the parser"], "0/2")
+
+    def test_the_attributes_that_name_a_file_are_options(self):
+        rows, _ = self.ask("--file-attrs", "at")
+        self.assertEqual(rows["Drop the brace"], "1/2")
+        rows, _ = self.ask("--file-attrs", "name")
+        self.assertEqual(rows["Drop the brace"], "0/2")
+
+    def test_a_depth_below_one_is_refused(self):
+        done = subjects(self.config, "asked", "--depth", "0", "--", sys.executable, str(self.stand_in))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("0 is not a positive count", done.stderr)
+        self.assertFalse((self.stand_in.parent / "calls.jsonl").exists())
+
     def test_another_tool_is_asked_and_one_that_takes_no_root_gets_none(self):
         _, closing = self.ask("--count", "1", "--tool", "echo", "--args", '{"query": "{subject}"}')
         self.assertEqual(self.calls()[-1], {"tool": "echo", "args": {"query": "fail on purpose"}})
-        self.assertEqual(closing[1], 'asked echo {"query": "{subject}"}: 0 errors, slowest '
-                                     + closing[1].rsplit(" ", 2)[1] + " ms")
+        self.assertEqual(closing[1], 'asked echo {"query": "{subject}"} for the first 10 non-test files: 0 errors, '
+                                     'slowest ' + closing[1].rsplit(" ", 2)[1] + " ms")
 
     def test_a_server_that_lists_index_repo_indexes_with_it(self):
         self.ask("--count", "1", STAND_IN_INDEX="index_repo")
@@ -301,13 +332,35 @@ class Asked(unittest.TestCase):
 
     def test_a_server_that_lists_no_index_tool_is_asked_in_its_working_directory(self):
         rows, _ = self.ask("--count", "1", "--range", "HEAD~2", STAND_IN_UNINDEXED="1")
-        self.assertEqual(rows, ["Drop the brace"])
+        self.assertEqual(rows, {"Drop the brace": "1/2"})
         self.assertEqual([(call["tool"], call["head"]) for call in self.calls()], [("find_symbols", self.parents[2])])
 
     def test_a_tool_the_server_does_not_list_stops_the_command(self):
         done = subjects(self.config, "asked", "--tool", "grep", "--", sys.executable, str(self.stand_in))
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("lists no tool grep: it lists echo, find_symbols, index_root, index_stats", done.stderr)
+
+
+class Answers(unittest.TestCase):
+    def test_a_value_is_read_with_its_escapes_decoded(self):
+        text = (r'<hit loc="src/\ttab.rs:1-2" at="C:\\repo\\a.rs:3" q="say \"hi\".rs" u="src/\u{200b}x.rs"'
+                r' r="a\rb.rs" n="a\nb.rs" z="a\0b.rs"/>')
+        self.assertEqual(answer_files(text, {"loc", "at", "q", "u", "r", "n", "z"}, re.compile("^$"), 10),
+                         ["src/\ttab.rs", "C:\\repo\\a.rs", 'say "hi".rs', "src/\u200bx.rs", "a\rb.rs", "a\nb.rs",
+                          "a\0b.rs"])
+
+    def test_a_body_line_names_no_file(self):
+        text = '<definition path="src/a.rs">\n    report(path="src/fixture.rs")\n</definition>\n<hit path="src/b.rs"/>'
+        self.assertEqual(answer_files(text, {"path"}, re.compile("^$"), 2), ["src/a.rs", "src/b.rs"])
+
+    def test_each_named_attribute_is_read_and_a_repeated_path_takes_one_slot(self):
+        text = '<hit loc="src/a.rs:1-2" at="src/b.rs:3"/>\n<hit loc="src/a.rs:4-5"/>\n<hit loc="src/c.rs:1-1"/>'
+        self.assertEqual(answer_files(text, {"at"}, re.compile("^$"), 10), ["src/b.rs"])
+        self.assertEqual(answer_files(text, {"loc"}, re.compile("^$"), 2), ["src/a.rs", "src/c.rs"])
+
+    def test_an_attribute_name_holds_capitals_and_digits(self):
+        self.assertEqual(answer_files('<hit filePath="src/a.rs" path2="src/b.rs"/>', {"filePath", "path2"},
+                                      re.compile("^$"), 10), ["src/a.rs", "src/b.rs"])
 
 
 def main():
