@@ -33,10 +33,14 @@
 - `gates deps <repo> <sha>...`: the `deny` job's `cargo deny --locked check` per commit, all four checks, with
   cargo-deny at the version CI's pinned action installs, built once into the cache.
 - `gates links [--urls] <checkout> <file.md>...` prints each link that resolves to nothing.
-- `gates flake <checkout> <target-dir> <runs> [cargo test args]` prints one block per run with the load, each
-  failing test and the run's exit status, then `== finished failed_runs=N`, and exits 1 when a run failed; `gates fresh
-  <scratch-worktree> <target-dir> <commit>` runs `cargo update` and builds and tests as the `fresh-resolve` CI job does,
-  and exits 1 when `cargo update`, the build or the tests fail.
+- `gates flake [--vitest <filter>] <checkout> <target-dir> <runs> [cargo test or vitest args]` prints one block per run
+  with the load, each failing test and the run's exit status, then `== finished failed_runs=N`, and exits 1 when a run
+  failed. `--vitest` runs the Node binding's test files that match `<filter>` instead, after `npm ci` in
+  `bindings/node`, on an addon built once with `<target-dir>` as cargo's target directory; the addon lands beside the
+  binding's `package.json`, and the run puts back what was there before it. It keeps each failing run's output in the
+  directory the last line names as `logs=`.
+  `gates fresh <scratch-worktree> <target-dir> <commit>` runs `cargo update` and builds and tests as the `fresh-resolve`
+  CI job does, and exits 1 when `cargo update`, the build or the tests fail.
 
 ## Mutation
 
