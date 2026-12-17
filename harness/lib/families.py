@@ -2,7 +2,7 @@
 """Whether every language family's dump is unchanged between two revisions on one tree, one line per family and bin.
 
 usage: harness dump families <rev|checkout-a> <rev|checkout-b> <tree> [--bin B[,B...]] [--skip F,...]
-                   [--threads N] [--timeout S]
+                   [--threads N] [--timeout S] [--plan]
 
 Dumps each family with `harness dump one` on both sides (cached as usual) in each bin --bin names, `edges` alone by
 default, and prints `SAME` or `DIFF` per family and bin, each line naming both, with each side's row count and, for
@@ -12,6 +12,8 @@ names the tree and the bins, `SAME=N DIFF=M tree=<tree> bin=<bins>`, so the log 
 passes ended. Exit status 1 when any
 family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages, and 2
 before any dump when both sides are one state, as a revision named twice or a checkout without changes and its HEAD.
+--plan dumps nothing: it prints the sources that differ, where a side is a commit, a `DUMP` line for each family and
+bin the run would dump, the `SAME by source` lines, and `SAME=N DUMP=M tree=<tree> bin=<bins>` last, and exits 0.
 --timeout S stops one side's dump of a family after S seconds, the build of its bin included: the dump is killed with
 every process it started, and the run exits 2 naming the family, the bin and the side.
 
@@ -163,6 +165,7 @@ def main():
     parser.add_argument("--skip", default="", help="families to leave out, comma-separated, as cpp,jsts")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--timeout", type=float, metavar="S", help="seconds one side's dump of a family may run")
+    parser.add_argument("--plan", action="store_true", help="print what the run would dump, and dump nothing")
     args = parser.parse_args()
     skipped = set(filter(None, args.skip.split(",")))
     unknown = skipped - FAMILIES.keys()
@@ -179,7 +182,10 @@ def main():
     differing, unchanged = unchanged_by_source(args.rev_a, args.rev_b)
     if differing is not None:
         print(f"sources that differ: {', '.join(sorted(differing)) or 'none'}", flush=True)
-    same = different = 0
+    else:
+        print("sources that differ: not read, since both sides are checkouts, so no family reads SAME by source",
+              flush=True)
+    same = different = planned = 0
     for kind in args.bin:
         for family in FAMILIES:
             if family in skipped:
@@ -187,6 +193,10 @@ def main():
             if family in unchanged:
                 print(f"SAME {family:8} {kind:12} by source: no crate it builds from differs", flush=True)
                 same += 1
+                continue
+            if args.plan:
+                print(f"DUMP {family:8} {kind:12} on both sides", flush=True)
+                planned += 1
                 continue
             a = dump(args.rev_a, "a", keys[args.rev_a], args.tree, kind, family, args.threads, args.timeout)
             b = dump(args.rev_b, "b", keys[args.rev_b], args.tree, kind, family, args.threads, args.timeout)
@@ -200,6 +210,9 @@ def main():
             only_a, only_b = set(rows_a) - set(rows_b), set(rows_b) - set(rows_a)
             print(f"DIFF {family:8} {kind:12} {len(rows_a)} -> {len(rows_b)} rows, {len(only_a)} only in a, "
                   f"{len(only_b)} only in b  ({a} {b})", flush=True)
+    if args.plan:
+        print(f"SAME={same} DUMP={planned} tree={args.tree} bin={','.join(args.bin)}", flush=True)
+        sys.exit(0)
     print(f"SAME={same} DIFF={different} tree={args.tree} bin={','.join(args.bin)}", flush=True)
     sys.exit(1 if different else 0)
 
