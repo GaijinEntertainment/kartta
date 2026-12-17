@@ -21,7 +21,10 @@ each kept its file and definition line, one name or both changed; it counts in a
 sampled one shows the removed pair it replaces unless --brief.
 --defs takes each side's `defs` dump, and splits the removed pairs whose line binds the same target under another caller
 by where the new caller's span sits against the old one's: the same span, enclosing it, as when a closure's calls move
-to the function around it, elsewhere, or unknown where a dump lacks either caller.
+to the function around it, elsewhere, or unknown where a dump lacks either caller. It also counts the added and removed
+pairs whose selected definition, a `sites` row's target or an `edges` row's caller, shares its file, name and start line
+with another definition on either side, which the dump selected as one, and marks each sampled one `[shares its line]`:
+such a pair can move when the selection does, with no change in what the graph holds.
 --sample, --by-target and --by-caller draw from each --show pool in turn: `added`, `removed`, `moved` or `renamed`,
 a comma-separated list of them, or `all`, `added` by default. Each pool's sample opens with a line naming that pool, its
 size and how many it drew, and draws as a call with that pool alone would.
@@ -253,15 +256,24 @@ def unescaped(field):
 
 def spans(path):
     """Each definition of a `defs` dump by its file, qualified name and start line, as `edges` keys a caller, with the
-    line it ends on: the latest, where several definitions share the key."""
-    found = {}
+    line it ends on: the latest, where several definitions share the key; and the keys several definitions share, of
+    which the dumps select one."""
+    found, shared = {}, set()
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             parts = line.rstrip("\n").split("\t")
             if len(parts) == 5:
                 key = (unescaped(parts[0]), unescaped(parts[1]), parts[3])
+                if key in found:
+                    shared.add(key)
                 found[key] = max(found.get(key, 0), int(parts[4]))
-    return found
+    return found, shared
+
+
+def selected(key):
+    """The definition a dump selects one of where several share its file, name and start line: a `sites` row's
+    target, an `edges` row's caller."""
+    return key[3:6] if len(key) == 8 else key[:3]
 
 
 def caller_moves(removed, added, base, head, base_spans, head_spans):
@@ -368,10 +380,16 @@ def main():
     head_targets = {(key[0], head[key][1], *key[3:]) for key in added}
     renamed = sum(1 for key in removed if (key[0], base[key][1], *key[3:]) in head_targets)
     print(f"removed pairs whose line binds the same target under another caller: {renamed}")
+    shared = set()
     if args.defs:
-        kinds = caller_moves(removed, added, base, head, *map(spans, args.defs))
+        (base_spans, base_shared), (head_spans, head_shared) = map(spans, args.defs)
+        shared = base_shared | head_shared
+        kinds = caller_moves(removed, added, base, head, base_spans, head_spans)
         print(f"  of those, the new caller's span against the old one's: same {kinds['same']}, enclosing "
               f"{kinds['enclosing']}, elsewhere {kinds['elsewhere']}, unknown {kinds['unknown']}")
+        counts = [sum(selected(key) in shared for key in pool) for pool in (added, removed)]
+        print("pairs whose selected definition shares its file, name and start line with another: added "
+              "{}, removed {}".format(*counts))
     renamed_from = renames(
         base_rows or [(key, base[key][1]) for key in removed],
         head_rows or [(key, head[key][1]) for key in added],
@@ -433,6 +451,8 @@ def main():
                 there = other.get((key[0], line), [])
                 label = "now" if show == "removed" else "was"
                 extra = f"  {label}: {targets(there)}"
+            if selected(key) in shared:
+                extra += "  [shares its line]"
             print(fmt(key, confidence, line) + extra)
             if args.root:
                 print(f"      | {pair_line(args.root, key, line)}")
