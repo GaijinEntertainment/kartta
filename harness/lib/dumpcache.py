@@ -45,6 +45,8 @@ The measuring bins are not cached: --print-bin prints the built binary's path to
   warm          builds from a content cache: warm <root> <cache-dir> <runs>
   follow        a followed engine's refresh of one manifest: follow <root> <manifest> <rounds>
   whole         whole refreshes of an unchanged tree, time and heap per call: whole <root> <rounds>
+  fingerprints  the fingerprint of every shipped language and of kartta-lang, a row each, to diff two revisions':
+                fingerprints
   refresh       resolver and refresh costs: refresh configs|follow|gomod ... (crates/refresh/src/main.rs)
 Each bin's own header (crates/edges/src, crates/refresh/src) states its output.
 Prints the dump's or the binary's path on the last line of stdout. After a build, stderr states the dump cache's size
@@ -93,6 +95,7 @@ SOURCES = {
     "resolver": EDGES / "src" / "resolver.rs",
     "unbound": EDGES / "src" / "unbound.rs",
     "defs": EDGES / "src" / "defs.rs",
+    "fingerprints": EDGES / "src" / "fingerprints.rs",
     "warm": EDGES / "src" / "warm.rs",
     "follow": EDGES / "src" / "follow.rs",
     "whole": EDGES / "src" / "whole.rs",
