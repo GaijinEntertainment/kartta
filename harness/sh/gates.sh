@@ -3,13 +3,26 @@
 # there, so it refuses a worktree on a branch: pass one made with `git worktree add --detach`. A commit that passes
 # every gate is recorded in <target-dir>/gates-passed by its tree, its parent's tree and this script, and a commit that
 # matches a record is skipped; delete the file to run them again. --width runs the width check alone, in any checkout
-# of the repository, with no checkout of the commits and no build.
+# of the repository, with no checkout of the commits and no build. --log <file> appends each result line to the file as
+# it is printed, so a caller killed in the middle of a series keeps the results of the commits gated so far.
 set -u
-usage="usage: harness gates rust <detached-scratch-worktree> <target-dir> <jobs> <commit>...
-       harness gates rust --width <repo> <commit>..."
+usage="usage: harness gates rust [--log <file>] <detached-scratch-worktree> <target-dir> <jobs> <commit>...
+       harness gates rust [--log <file>] --width <repo> <commit>..."
 [[ ${1:-} == (-h|--help) ]] && { print -- "$usage"; exit 0; }
-width_only=0
-[[ ${1:-} == --width ]] && { width_only=1; shift; }
+width_only=0 log=
+while (( $# > 0 )); do
+  case $1 in
+    --width) width_only=1; shift ;;
+    --log) (( $# >= 2 )) || { print -u2 -- "$usage"; exit 64; }; log=${2:A}; shift 2 ;;
+    *) break ;;
+  esac
+done
+say() {
+  if [[ -n $log ]]; then
+    print -r -- "$1" >> "$log" || { print -u2 -- "cannot append to $log"; exit 2; }
+  fi
+  print -r -- "$1"
+}
 if (( width_only )); then
   (( $# >= 2 )) || { print -u2 -- "$usage"; exit 64; }
   cd "$1" || exit 2
@@ -50,34 +63,35 @@ long_added_lines() {
 fail=0
 for c in "$@"; do
   git rev-parse -q --verify "$c^{commit}" >/dev/null || { print -u2 -- "no such commit: $c"; exit 2; }
-  echo "== $c $(git log -1 --format=%s "$c")"
+  say "== $c $(git log -1 --format=%s "$c")"
   if (( ! width_only )); then
     key="$self $(git rev-parse -q --verify "$c^^{tree}") $(git rev-parse "$c^{tree}")"
     if [[ -r $passed ]] && grep -qxF -- "$key" "$passed"; then
-      echo "SKIP $c: it passed every gate before, as $passed records"
+      say "SKIP $c: it passed every gate before, as $passed records"
       continue
     fi
     git checkout -q --detach "$c" || exit 2
   fi
   failed=0
-  if long_added_lines "$c"; then echo "FAIL width $c"; failed=1; fi
+  if long=$(long_added_lines "$c"); then say "$long"; say "FAIL width $c"; failed=1; fi
   if (( width_only )); then
     (( fail |= failed ))
     continue
   fi
-  cargo fmt --all --check || { echo "FAIL fmt $c"; failed=1; }
-  if [ -f notices/generate.py ]; then python3 notices/generate.py >/dev/null 2>&1 && git diff --quiet -- notices/ || { echo "FAIL notices $c"; failed=1; git checkout -q -- notices/ 2>/dev/null; }; fi
-  cargo clippy --locked --workspace --all-targets --all-features -q -- -D warnings || { echo "FAIL clippy $c"; failed=1; }
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps -q || { echo "FAIL doc $c"; failed=1; }
+  cargo fmt --all --check || { say "FAIL fmt $c"; failed=1; }
+  if [ -f notices/generate.py ]; then python3 notices/generate.py >/dev/null 2>&1 && git diff --quiet -- notices/ || { say "FAIL notices $c"; failed=1; git checkout -q -- notices/ 2>/dev/null; }; fi
+  cargo clippy --locked --workspace --all-targets --all-features -q -- -D warnings || { say "FAIL clippy $c"; failed=1; }
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps -q || { say "FAIL doc $c"; failed=1; }
   out=$(cargo test --locked --workspace --all-features -q 2>&1)
   test_status=$?
-  print -r -- "$out" | rg -e '^test result: FAILED' -e 'panicked' -e '^error' -e 'FAILED'
-  print -r -- "$out" | awk '/^test result:/ { suites++
+  failing=$(print -r -- "$out" | rg -e '^test result: FAILED' -e 'panicked' -e '^error' -e 'FAILED')
+  [[ -z $failing ]] || say "$failing"
+  say "$(print -r -- "$out" | awk '/^test result:/ { suites++
       for (i = 2; i <= NF; i++) { if ($i ~ /^passed;/) passed += $(i-1); if ($i ~ /^failed;/) failed += $(i-1) } }
-    END { printf "tests passed=%d failed=%d suites=%d\n", passed, failed, suites }'
-  (( test_status == 0 )) || { echo "FAIL test $c"; failed=1; }
+    END { printf "tests passed=%d failed=%d suites=%d\n", passed, failed, suites }')"
+  (( test_status == 0 )) || { say "FAIL test $c"; failed=1; }
   (( failed )) || print -r -- "$key" >> "$passed"
   (( fail |= failed ))
 done
-echo "== done fail=$fail"
+say "== done fail=$fail"
 exit $fail

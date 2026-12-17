@@ -13,6 +13,8 @@
   tree, its parent's tree and the script's own blob, and a later run prints `SKIP <commit>` for a commit that matches,
   a reworded one or an unchanged prefix of a folded series; delete the file to run them all again. `gates rust --width
   <repo> <commit>...` runs the width check alone, in any checkout, with no checkout of the commits and no build.
+  `--log <file>`, before the other arguments, appends each line of the result to the file as it is printed, so a
+  caller killed or a reader gone in the middle of a series leaves the results of the commits gated so far.
 - `gates lint <repo> <sha>...`: a non-Rust change's gates per commit, in seconds: `actionlint`, `shellcheck
   scripts/*.sh`, `rumdl check .`, `gates links` on the Markdown the commit changes, and `scripts/version.sh --check`.
 - `gates go <repo> <target-dir> <threads> <sha>...`: builds `libkartta_ffi.a`, then `go vet`, `go test -race` and
