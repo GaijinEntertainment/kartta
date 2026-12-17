@@ -5,7 +5,8 @@ usage: harness probe list
 
 A crate probe is copied to <cache>/probes/<name> with its paths into `../../../crates` pointed at the configured
 checkout, and built there into its own target with the checkout's toolchain pin unless the probe pins its own; the last
-line printed is the release directory. A probe of kind
+line printed is the release directory. A crate probe with no committed Cargo.lock resolves against a copy of the
+checkout's, and its build stops on a registry package that lock does not pin. A probe of kind
 `scratch` is a source file to place in a scratch worktree of kartta, as its line says; a `script` probe runs as it is.
 """
 import os
@@ -13,12 +14,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 
 import harnesscfg
 
 PROBES = harnesscfg.ROOT / "probes"
 # name: (kind, what it shows and how it runs)
 CATALOGUE = {
+    "tstree": ("crate", "parse tree of a file under a kartta language's grammar, at the checkout's lock, one node per "
+               "line: tstree <language> <file> [word,...]"),
     "cpptree": ("crate", "tree-sitter-cpp parse tree of a file, one node per line: cpptree <file> [word,...]"),
     "phptree": ("crate", "tree-sitter-php parse tree of a file: phptree <file>"),
     "gotree": ("crate", "tree-sitter Go parse tree of a file: gotree <file>"),
@@ -59,13 +63,18 @@ CATALOGUE = {
 }
 
 
+def registry_packages(lock):
+    return {(package["name"], package["version"]) for package in tomllib.loads(lock.read_text())["package"]
+            if package.get("source", "").startswith("registry+")}
+
+
 def build(name):
     kind, _ = CATALOGUE.get(name, (None, None))
     if kind not in ("crate", "go"):
         sys.exit(f"harness probe build: {name!r} is not a crate or Go probe; harness probe list says how to run it")
     work = harnesscfg.cache("probes", name)
     shutil.rmtree(work, ignore_errors=True)
-    shutil.copytree(PROBES / name, work, ignore=shutil.ignore_patterns("target"))
+    shutil.copytree(PROBES / name, work, ignore=shutil.ignore_patterns("target", "Cargo.lock"))
     if kind == "go":
         subprocess.run(["go", "build", "-o", str(work / name), "."], cwd=work, check=True,
                        env=dict(os.environ, GOPROXY="off"))
@@ -79,7 +88,23 @@ def build(name):
     target = work / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     env.setdefault("CARGO_BUILD_JOBS", "4")
-    subprocess.run(["cargo", "build", "--release", "--manifest-path", str(manifest)], cwd=work, env=env, check=True)
+    command = ["cargo", "build", "--release", "--manifest-path", str(manifest)]
+    lock = work / "Cargo.lock"
+    committed = subprocess.run(["git", "ls-files", "--error-unmatch", "Cargo.lock"], cwd=PROBES / name,
+                               capture_output=True).returncode == 0
+    if committed:
+        shutil.copy(PROBES / name / "Cargo.lock", lock)
+    else:
+        checkout_lock = harnesscfg.kartta() / "Cargo.lock"
+        shutil.copy(checkout_lock, lock)
+        subprocess.run(["cargo", "fetch", "--manifest-path", str(manifest)], cwd=work, env=env, check=True)
+        stray = sorted(registry_packages(lock) - registry_packages(checkout_lock))
+        if stray:
+            names = ", ".join(f"{package} {version}" for package, version in stray)
+            sys.exit(f"harness probe build: {name} resolves {names}, which the checkout's Cargo.lock does not pin; "
+                     "write its requirement at the lock's version, or commit a Cargo.lock for the probe")
+        command.append("--locked")
+    subprocess.run(command, cwd=work, env=env, check=True)
     print(target / "release")
 
 
