@@ -13,8 +13,10 @@
 # `go` runs as given in `bindings/go` in place of `cargo test`, for a mutation of the Go binding: `-- go test -race
 # -run Test_X ./...`, with `CGO_LDFLAGS` naming a built `libkartta_ffi.a` in the environment. One that starts with `vp`
 # runs in `bindings/node`, for the Node binding (`-- vp test run <file>`; the worktree needs its node_modules and built
-# addon), and vitest's `FAIL` and `×` lines name the failing tests. One that starts with `sh`, `bash` or `zsh` runs as
-# given in the worktree, for a script, and any non-zero exit reads as pinned.
+# addon), and vitest's `FAIL` and `×` lines name the failing tests. A Go package that does not build (`[build failed]`)
+# and a vitest run that collects no test (a file that does not transform) read BROKEN, with their compiler lines. One
+# that starts with `sh`, `bash` or `zsh` runs as given in the worktree, for a script, and any non-zero exit reads as
+# pinned.
 # MUTATE_TIMEOUT=<seconds> bounds each test run: a run past it is killed with its whole process group and reads HUNG, a
 # test the change deadlocks (one that waits on a handle the mutated code never releases). A hang is not counted as
 # pinned, since CI shows it only as its own timeout: read the hanging test. The last line is `== done unpinned=N
@@ -93,8 +95,15 @@ run_tests() {
         2>&1) ;;
   esac
 }
-# The lines that name a failing test, in cargo's, Go's and vitest's output (vitest's may carry colour codes).
-failing=(-e '^---- ' -e 'panicked at' -e '^--- FAIL' -e '^(\x1b\[[0-9;]*m)*\s*(FAIL\s|×)')
+# The lines that name a failing test, in cargo's, Go's and vitest's output (vitest's may carry colour codes): a vitest
+# `FAIL` line names a test (`file > test`) or a file (`file [ file ]`), where Go's names a package.
+failing=(-e '^---- ' -e 'panicked at' -e '^--- FAIL' -e '^(\x1b\[[0-9;]*m)*\s*(FAIL\s.*( > | \[ )|×)')
+# vitest's tally when it collected no test.
+no_tests='^(\x1b\[[0-9;]*m)*\s*Tests\s.*no tests'
+# The lines that say why a run built nothing: cargo's and rustc's errors, Go's compiler lines, and vitest's errors with
+# the transform's diagnostic.
+build_errors=(-e '^error' -e '^\s*Caused by' -e '^\S+\.go:\d+:\d+: ' -e '^(\x1b\[[0-9;]*m)*\w*Error(\x1b\[[0-9;]*m)*: '
+  -e '^\[[A-Z_]+\] ')
 export CARGO_TARGET_DIR=$target
 print -- "== testing $(git -C "$wt" log -1 --format='%h %s')"
 out=$(run_tests "$@")
@@ -108,7 +117,7 @@ elif (( rc != 0 )); then
     rg -m 5 "${failing[@]}" <<< "$out" | sed 's/^/   /'
   else
     print -- "   no test failed: the test command refused an argument or the tree does not build:"
-    rg -m 3 -e '^error' -e '^\s*Caused by' <<< "$out" | sed 's/^/   /'
+    rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /'
   fi
   exit 2
 fi
@@ -149,12 +158,12 @@ for patch in "${patches[@]}"; do
   elif [[ $1 == (sh|bash|zsh) ]]; then
     print -- "FAILED $patch (pinned: the script exited $rc)"
     [[ -n $out ]] && print -r -- "$out" | tail -3 | sed 's/^/   /'
-  elif rg -q "${failing[@]}" <<< "$out"; then
+  elif rg -q "${failing[@]}" <<< "$out" && ! rg -q "$no_tests" <<< "$out"; then
     print -- "FAILED $patch (pinned)"
     rg -m 5 "${failing[@]}" <<< "$out" | sed 's/^/   /'
   else
     print -- "BROKEN $patch (the run fails with no failing test, so it proves nothing)"
-    rg -m 3 '^error' <<< "$out" | sed 's/^/   /'
+    rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /'
     (( fail += 1 ))
   fi
   undo
