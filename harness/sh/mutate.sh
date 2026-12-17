@@ -22,18 +22,25 @@
 # pinned, since CI shows it only as its own timeout: read the hanging test. The last line is `== done unpinned=N
 # hung=M`, and the exit status is N + M. --rev <commit> first checks the scratch worktree out at that commit,
 # detached, so a rerun after a fold tests the folded commit; without it the run tests the worktree's HEAD as it stands.
+# --log <file> appends each line the run prints to stdout to the file as it prints it, so a caller killed before the
+# end keeps every result so far.
 set -u
-usage="usage: harness proof mutate [--rev <commit>] <scratch-worktree> <target-dir> <patch|substitution>...
-       -- <cargo test args | go test ... | vp test ... | sh <script> ...>"
+usage="usage: harness proof mutate [--rev <commit>] [--log <file>] <scratch-worktree> <target-dir>
+       <patch|substitution>... -- <cargo test args | go test ... | vp test ... | sh <script> ...>"
 [[ ${1:-} == (-h|--help) ]] && { print -- "$usage"; exit 0; }
-rev=
-if [[ ${1:-} == --rev ]]; then
-  rev=${2:-}
+rev= log=/dev/null
+while [[ ${1:-} == (--rev|--log) ]]; do
+  case $1 in
+    --rev) rev=${2:-} ;;
+    --log) log=${2:-} ;;
+  esac
   shift $(( $# < 2 ? $# : 2 ))
-fi
-(( $# >= 4 )) || { print -u2 -- "$usage"; exit 64; }
+done
+(( $# >= 4 )) && [[ -n $log ]] || { print -u2 -- "$usage"; exit 64; }
 wt=$1 target=$2
 shift 2
+[[ ${log:A} != ${wt:A}/* ]] || { print -u2 -- "--log $log lies in $wt, whose restore would delete it"; exit 64; }
+print -n >> "$log" || { print -u2 -- "cannot append to --log $log"; exit 64; }
 patches=()
 while (( $# > 0 )) && [[ $1 != -- ]]; do
   parts=("${(@s:+:)1}")
@@ -116,20 +123,22 @@ print_failing() {
   (( ${#panics} <= 5 )) || print -- "   ... $(( ${#panics} - 5 )) more panic lines"
 }
 export CARGO_TARGET_DIR=$target
-print -- "== testing $(git -C "$wt" log -1 --format='%h %s')"
+print -- "== testing $(git -C "$wt" log -1 --format='%h %s')" | tee -a "$log"
 out=$(run_tests "$@")
 rc=$?
 if (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
-  print -- "the unchanged tree's tests outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s, so no mutation can be read against it"
+  print -- "the unchanged tree's tests outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s, so no mutation can be read" \
+    "against it" | tee -a "$log"
   exit 2
 elif (( rc != 0 )); then
   read_failing
-  print -- "the unchanged tree fails these tests, so no mutation can show that it pins anything: failing=${#names}"
+  print -- "the unchanged tree fails these tests, so no mutation can show that it pins anything: failing=${#names}" \
+    | tee -a "$log"
   if (( ${#names} )); then
-    print_failing
+    print_failing | tee -a "$log"
   else
-    print -- "   no test failed: the test command refused an argument or the tree does not build:"
-    rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /'
+    print -- "   no test failed: the test command refused an argument or the tree does not build:" | tee -a "$log"
+    rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /' | tee -a "$log"
   fi
   exit 2
 fi
@@ -154,31 +163,32 @@ for patch in "${patches[@]}"; do
   done
   if [[ -n $stale ]]; then
     undo
-    print -- "STALE $stale (its lines occur nowhere or more than once, so it proves nothing)"
+    print -- "STALE $stale (its lines occur nowhere or more than once, so it proves nothing)" | tee -a "$log"
     (( fail += 1 ))
     continue
   fi
   out=$(run_tests "$@")
   rc=$?
   if (( rc == 0 )); then
-    print -- "PASSED $patch (the tests do not pin it)"
+    print -- "PASSED $patch (the tests do not pin it)" | tee -a "$log"
     (( fail += 1 ))
   elif (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
-    print -- "HUNG $patch (the run outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s and was killed: a test hangs under it)"
-    rg -m 5 -e '^test .* has been running' -e '^running' <<< "$out" | sed 's/^/   /'
+    print -- "HUNG $patch (the run outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s and was killed: a test hangs under it)" \
+      | tee -a "$log"
+    rg -m 5 -e '^test .* has been running' -e '^running' <<< "$out" | sed 's/^/   /' | tee -a "$log"
     (( hung += 1 ))
   elif [[ $1 == (sh|bash|zsh) ]]; then
-    print -- "FAILED $patch (pinned: the script exited $rc)"
-    [[ -n $out ]] && print -r -- "$out" | tail -3 | sed 's/^/   /'
+    print -- "FAILED $patch (pinned: the script exited $rc)" | tee -a "$log"
+    [[ -n $out ]] && print -r -- "$out" | tail -3 | sed 's/^/   /' | tee -a "$log"
   elif read_failing; (( ${#names} )) && ! rg -q "$no_tests" <<< "$out"; then
-    print -- "FAILED $patch (pinned) failing=${#names}"
-    print_failing
+    print -- "FAILED $patch (pinned) failing=${#names}" | tee -a "$log"
+    print_failing | tee -a "$log"
   else
-    print -- "BROKEN $patch (the run fails with no failing test, so it proves nothing)"
-    rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /'
+    print -- "BROKEN $patch (the run fails with no failing test, so it proves nothing)" | tee -a "$log"
+    rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /' | tee -a "$log"
     (( fail += 1 ))
   fi
   undo
 done
-print -- "== done unpinned=$fail hung=$hung"
+print -- "== done unpinned=$fail hung=$hung" | tee -a "$log"
 exit $(( fail + hung ))
