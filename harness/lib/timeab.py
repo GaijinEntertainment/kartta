@@ -3,7 +3,7 @@
 cannot run (`resolution`, `resolver`, `warm`, `whole` ...).
 
 usage: harness time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [[<name>=]<bin-c> ...] [--env K=V ...] [--out FILE]
-                       -- <args...>
+                       [--before CMD] -- <args...>
 
 A side is named by the text before the first `=` of its argument, a revision or a label, or else by its letter, a,
 b, c ... in the order given; an argument that names an existing file is a bin, whatever it holds. Round r runs the
@@ -12,9 +12,11 @@ goes first and last equally often.
 Prints each run's wall seconds, instructions retired and peak memory footprint, then per side the min, max and median
 of each, and a last three lines with each field's medians and each later side's change against the first's, so
 `tail -3` keeps them.
-`uptime` before and after. --out FILE keeps the figures as JSON, written again after each run: the arguments, the
-uptimes, each side's name and bin, and each run's round, place in the round and figures. The binaries' own output goes
-to /dev/null; run one by hand to read it.
+`uptime` before and after. --out FILE keeps the figures as JSON, written again after each run: the arguments and the
+--before command, the uptimes, each side's name and bin, and each run's round, place in the round and figures. The
+binaries' own output goes to /dev/null; run one by hand to read it.
+--before CMD runs CMD through `sh -c` before each run, outside its measurement, with the run's environment and
+TIMEAB_SIDE set to the side's name, to drop a cache or reset a side's state; a CMD that fails stops the run.
 """
 
 import argparse
@@ -81,6 +83,7 @@ def main():
     parser.add_argument("bins", nargs="+", metavar="bin")
     parser.add_argument("--env", action="append", default=[], metavar="K=V")
     parser.add_argument("--out", metavar="FILE")
+    parser.add_argument("--before", metavar="CMD")
     args = parser.parse_args(sys.argv[1:split])
     if not 2 <= len(args.bins) <= len(string.ascii_lowercase):
         parser.error(f"give 2 to {len(string.ascii_lowercase)} bins, not {len(args.bins)}")
@@ -90,12 +93,19 @@ def main():
     sides = name_sides(args.bins)
     names = list(sides)
     results = {side: [] for side in sides}
-    record = {"args": rest, "env": args.env, "rounds": args.rounds, "uptime_before": uptime(), "uptime_after": None,
+    record = {"args": rest, "env": args.env, "before": args.before, "rounds": args.rounds, "uptime_before": uptime(),
+              "uptime_after": None,
               "sides": [{"name": side, "bin": binary, "runs": results[side]} for side, binary in sides.items()]}
     print(f"uptime before: {record['uptime_before']}", flush=True)
     for round_ in range(args.rounds):
         turn = round_ % len(names)
         for place, side in enumerate(names[turn:] + names[:turn], 1):
+            if args.before:
+                before = subprocess.run(["sh", "-c", args.before], capture_output=True, text=True,
+                                        env=dict(env, TIMEAB_SIDE=side))
+                if before.returncode != 0:
+                    sys.exit(f"--before exited {before.returncode} before {side} round {round_ + 1}:\n"
+                             f"{(before.stdout + before.stderr)[-2000:]}")
             found = run(sides[side], rest, env)
             results[side].append(dict(found, round=round_ + 1, place=place))
             keep(args.out, record)
