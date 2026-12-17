@@ -22,6 +22,8 @@ It checks which lines of hand-written C# the directive reader of `builds.py` sel
 project reader finds in throwaway projects, with each symbol's state in them.
 It runs `edges builds` over a hand-written delta and a throwaway tree of C# files and projects, and checks the score it
 gives each row's call and target lines over the builds of their projects, and what it counts as not followed.
+It runs `edges uncalled` over a hand-written `defs` and `edges` dump, and checks the definitions it counts per kind as
+called by none but themselves and those it samples.
 It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import os
@@ -89,6 +91,7 @@ EDGES_HEAD = (
 SITES_BASE = "a.rs\tmain\t1\tb.rs\tOld\t10\t3\t4\tread\tfield\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\tfield\n"
 SITES_HEAD = "a.rs\tmain\t1\tb.rs\tNew\t10\t3\t4\tread\tfield\na.rs\tmain\t1\tb.rs\tKeep\t12\t3\t5\tread\tconst\n"
 EDGENORM = Path(__file__).resolve().parent / "edgenorm.py"
+UNCALLED = Path(__file__).resolve().parent / "uncalled.py"
 
 
 def kinded(dump, kind):
@@ -314,6 +317,53 @@ class Delta(unittest.TestCase):
         self.assertEqual(lines[6], "  of those, the new caller's span against the old one's: same 1, enclosing 1, "
                          "elsewhere 1, unknown 1")
         self.assertNotIn("of those", "\n".join(self.compare(DELTA, base=base, head=head)))
+
+    def uncalled(self, *args):
+        (self.root / "defs.tsv").write_text(
+            "a.rs\tmain\tfunc\t1\t9\na.rs\tnever\tfunc\t20\t25\na.rs\tselfish\tfunc\t30\t35\n"
+            "b.rs\thelper\tfunc\t10\t12\nb.rs\t\\\\SHAPE\tmacro\t40\t44\nb.rs\thelper\tfunc\t50\t52\n",
+            encoding="utf-8")
+        (self.root / "edges.tsv").write_text(
+            "a.rs\tmain\t1\tb.rs\thelper\t10\t3\t2\tfunc\na.rs\tselfish\t30\ta.rs\tselfish\t30\t3\t31\tfunc\n"
+            "a.rs\tmain\t1\tb.rs\t\\SHAPE\t40\t3\t4\n", encoding="utf-8")
+        tree = self.root / "tree"
+        (tree / "a.rs").parent.mkdir(exist_ok=True)
+        (tree / "a.rs").write_text("\n" * 19 + "fn never() {}\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(UNCALLED), str(self.root / "defs.tsv"), str(self.root / "edges.tsv"),
+                               *args], capture_output=True, text=True, encoding="utf-8")
+        return done
+
+    def test_uncalled_counts_each_kind_s_definitions_no_other_caller_calls(self):
+        done = self.uncalled("--kind", "func,macro,method")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["func: definitions=5 uncalled=4", "macro: definitions=1 uncalled=0",
+                                                    "method: definitions=0 uncalled=0"])
+
+    def test_uncalled_samples_with_source_lines_and_refuses_a_negative_sample(self):
+        done = self.uncalled("--kind", "func", "--sample", "1", "--seed", "1", "--root", str(self.root / "tree"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[1:], ["func uncalled sample: 1 of 4", "a.rs:20 never func",
+                                                        "      | fn never() {}"])
+        both = self.uncalled("--kind", "func,macro", "--sample", "1", "--seed", "1")
+        self.assertEqual(both.stdout.splitlines()[2:], ["func uncalled sample: 1 of 4", "a.rs:20 never func",
+                                                        "macro uncalled sample: 0 of 0"])
+        everything = self.uncalled("--kind", "func", "--sample", "9", "--root", str(self.root / "tree"))
+        self.assertEqual(everything.stdout.splitlines()[1:], [
+            "func uncalled sample: 4 of 4", "a.rs:1 main func", "      | ", "a.rs:20 never func",
+            "      | fn never() {}", "a.rs:30 selfish func", "      | ?", "b.rs:50 helper func", "      | ?"])
+        self.assertEqual(self.uncalled("--kind", "func", "--sample", "-1").returncode, 2)
+
+    def test_uncalled_matches_a_callee_by_the_kind_its_row_names(self):
+        (self.root / "defs.tsv").write_text("a.rs\tm\tfunc\t1\t2\na.rs\tm\tmacro\t1\t2\n", encoding="utf-8")
+        counts = []
+        for row in ("b.rs\tmain\t1\ta.rs\tm\t1\t3\t5\tfunc\n", "b.rs\tmain\t1\ta.rs\tm\t1\t3\t5\n"):
+            (self.root / "edges.tsv").write_text(row, encoding="utf-8")
+            done = subprocess.run([sys.executable, str(UNCALLED), str(self.root / "defs.tsv"),
+                                   str(self.root / "edges.tsv"), "--kind", "func,macro"],
+                                  capture_output=True, text=True, encoding="utf-8")
+            counts.append(done.stdout.splitlines())
+        self.assertEqual(counts, [["func: definitions=1 uncalled=0", "macro: definitions=1 uncalled=1"],
+                                  ["func: definitions=1 uncalled=0", "macro: definitions=1 uncalled=0"]])
 
     def test_edgenorm_sets_a_renamed_callee_aside(self):
         lines = self.compare(EDGENORM)
