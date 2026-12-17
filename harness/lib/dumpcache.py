@@ -27,7 +27,8 @@ compares:
   extracts  every claimed file's raw extraction, hashed whole and per field, with `exports_only` as it resolves
   ambiguous every definition of one language family with calls or uses that bound none because several may be meant
   unbound   every call site of one language family that bound nothing, with its reason
---language takes a family's languages comma-separated, as typescript,tsx,javascript; extracts reads every language.
+--language takes a family's languages comma-separated, as typescript,tsx,javascript, in any order and keyed sorted;
+extracts reads every language.
 A dump is cached per tree path, with the tree's state beside it in `<dump>.tree`: a checkout's HEAD, or, for a tree
 outside git such as a probe crate, every file's path, size and modification time. A tree whose state moved is dumped
 again.
@@ -66,6 +67,7 @@ import time
 from pathlib import Path
 
 import harnesscfg
+from languages import FAMILIES
 
 EDGES = harnesscfg.ROOT / "crates" / "edges"
 REFRESH = harnesscfg.ROOT / "crates" / "refresh"
@@ -276,6 +278,16 @@ def tree_root(given):
     return configured.resolve()
 
 
+def family_languages(given):
+    """`--language` sorted and each once, so every spelling of one family's list keys one dump. A list over two
+    families is refused: the bin dumps the family of the list's first language, which the sort would change."""
+    wanted = set(given.split(","))
+    families = sorted({family for family, held in FAMILIES.items() if held.keys() & wanted})
+    if len(families) > 1:
+        sys.exit(f"dump one: --language {given} spans the families {', '.join(families)}; a dump reads one family")
+    return ",".join(sorted(wanted))
+
+
 def write_state(revision, checkout):
     """`state.txt` in a checkout state's directory: the checkout, its HEAD and the changes its key digests."""
     state = revision / "state.txt"
@@ -330,7 +342,7 @@ def main():
         return
     tree = tree_root(args.tree)
     source = SOURCES[args.bin].read_text()
-    language = args.language if args.bin in PER_FAMILY else "all"
+    language = family_languages(args.language) if args.bin in PER_FAMILY else "all"
     name = f"{args.bin}-{digest(source, 10)}-{tree.name}-{digest(str(tree), 8)}-{language.replace(',', '+')}.tsv"
     out = revision / name
     recorded = revision / f"{name}.tree"

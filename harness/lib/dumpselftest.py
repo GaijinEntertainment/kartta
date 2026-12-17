@@ -298,6 +298,22 @@ class DumpOne(unittest.TestCase):
         dumped = Path(done.stdout.splitlines()[-1])
         self.assertTrue(dumped.is_file() and dumped.suffix == ".tsv", done.stdout)
 
+    def test_a_family_s_languages_in_any_order_or_repeated_share_one_dump(self):
+        tree = self.tree("spelled")
+        first, called = self.dump(tree, "--language", "typescript,tsx")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(called[-1], "tsx,typescript")
+        again, called = self.dump(tree, "--language", "tsx,typescript,tsx")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIsNone(called)
+        self.assertEqual(again.stdout.splitlines()[-1], first.stdout.splitlines()[-1])
+
+    def test_languages_of_two_families_are_refused_before_any_dump(self):
+        done, called = self.dump(self.tree("mixed"), "--language", "rust,cpp")
+        self.assertNotEqual(done.returncode, 0, done.stderr)
+        self.assertIn("rust,cpp spans the families cpp, rust", done.stderr)
+        self.assertIsNone(called)
+
 
 class OneStateOnBothSides(unittest.TestCase):
     """`dump families` run through the router with one state on both sides, which no comparison can tell apart."""
