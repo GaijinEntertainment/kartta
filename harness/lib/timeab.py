@@ -2,23 +2,30 @@
 """Two or more binaries on the same arguments under `/usr/bin/time -l`, in turn, for a measuring bin `parity.py perf`
 cannot run (`resolution`, `resolver`, `warm`, `whole` ...).
 
-usage: harness time ab <rounds> <bin-a> <bin-b> [<bin-c> ...] [--env K=V ...] -- <args...>
+usage: harness time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [[<name>=]<bin-c> ...] [--env K=V ...] [--out FILE]
+                       -- <args...>
 
-The sides are a, b, c ... in the order given. Round r runs them in that order rotated by r, so two sides alternate
-and, over a multiple of the side count of rounds, each side goes first and last equally often.
+A side is named by the text before the first `=` of its argument, a revision or a label, or else by its letter, a,
+b, c ... in the order given; an argument that names an existing file is a bin, whatever it holds. Round r runs the
+sides in their order rotated by r, so two sides alternate and, over a multiple of the side count of rounds, each side
+goes first and last equally often.
 Prints each run's wall seconds, instructions retired and peak memory footprint, then per side the min, max and median
-of each, and a last three lines with each field's medians and each later side's change against a's, so `tail -3`
-keeps them.
-`uptime` before and after. The binaries' own output goes to /dev/null; run one by hand to read it.
+of each, and a last three lines with each field's medians and each later side's change against the first's, so
+`tail -3` keeps them.
+`uptime` before and after. --out FILE keeps the figures as JSON, written again after each run: the arguments, the
+uptimes, each side's name and bin, and each run's round, place in the round and figures. The binaries' own output goes
+to /dev/null; run one by hand to read it.
 """
 
 import argparse
+import json
 import os
 import re
 import statistics
 import string
 import subprocess
 import sys
+import tempfile
 
 FIELDS = {
     "secs": re.compile(r"^\s*([\d.]+) real"),
@@ -46,6 +53,25 @@ def run(binary, args, env):
     return found
 
 
+def name_sides(bins):
+    """Each side's name and bin, in the order given."""
+    sides = {}
+    for letter, arg in zip(string.ascii_lowercase, bins):
+        name, binary = (letter, arg) if os.path.exists(arg) or "=" not in arg else arg.split("=", 1)
+        if not name or name in sides:
+            sys.exit(f"each side needs a name of its own: {arg!r}")
+        sides[name] = binary
+    return sides
+
+
+def keep(path, record):
+    if path:
+        handle, held = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".timeab.")
+        with os.fdopen(handle, "w") as out:
+            json.dump(record, out, indent=1)
+        os.replace(held, path)
+
+
 def main():
     if "--" not in sys.argv:
         sys.exit(__doc__)
@@ -54,24 +80,30 @@ def main():
     parser.add_argument("rounds", type=int)
     parser.add_argument("bins", nargs="+", metavar="bin")
     parser.add_argument("--env", action="append", default=[], metavar="K=V")
+    parser.add_argument("--out", metavar="FILE")
     args = parser.parse_args(sys.argv[1:split])
     if not 2 <= len(args.bins) <= len(string.ascii_lowercase):
         parser.error(f"give 2 to {len(string.ascii_lowercase)} bins, not {len(args.bins)}")
     rest = sys.argv[split + 1:]
     env = dict(os.environ, **dict(pair.split("=", 1) for pair in args.env))
 
-    print(f"uptime before: {uptime()}", flush=True)
-    sides = dict(zip(string.ascii_lowercase, args.bins))
+    sides = name_sides(args.bins)
     names = list(sides)
     results = {side: [] for side in sides}
+    record = {"args": rest, "env": args.env, "rounds": args.rounds, "uptime_before": uptime(), "uptime_after": None,
+              "sides": [{"name": side, "bin": binary, "runs": results[side]} for side, binary in sides.items()]}
+    print(f"uptime before: {record['uptime_before']}", flush=True)
     for round_ in range(args.rounds):
         turn = round_ % len(names)
-        for side in names[turn:] + names[:turn]:
+        for place, side in enumerate(names[turn:] + names[:turn], 1):
             found = run(sides[side], rest, env)
-            results[side].append(found)
+            results[side].append(dict(found, round=round_ + 1, place=place))
+            keep(args.out, record)
             print(f"{side} round {round_ + 1} secs={found['secs']:.2f} instructions={found['instructions'] / 1e9:.2f}G "
                   f"footprint={found['footprint_mb']:.0f}MB", flush=True)
-    print(f"uptime after: {uptime()}")
+    record["uptime_after"] = uptime()
+    keep(args.out, record)
+    print(f"uptime after: {record['uptime_after']}")
     medians = {}
     for side, binary in sides.items():
         print(f"{side}: {binary}")

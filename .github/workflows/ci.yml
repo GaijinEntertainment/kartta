@@ -263,7 +263,8 @@ jobs:
       - name: refresh revisions commits a chain of revisions over a throwaway repository, each appending a line feed to
           M drawn regular files, and refuses what it cannot draw
         run: harness/harness refresh selftest
-      - name: time ab rotates its sides so each takes each place over a cycle of rounds, and prints each side's median
+      - name: time ab rotates its sides so each takes each place over a cycle of rounds, names each side, prints each
+          side's median and keeps each run's figures in its --out file as the run ends
         run: harness/harness time selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the

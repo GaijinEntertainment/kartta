@@ -6,7 +6,9 @@ its last lines. The runs are stand-ins, so it needs no /usr/bin/time, no uptime 
 """
 import contextlib
 import io
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -26,15 +28,17 @@ SPREAD = (1.5, 1.0, 0.9)
 
 
 class TimeAb(unittest.TestCase):
-    def ab(self, *argv):
-        """`time ab` with `argv` over a stand-in run that answers each bin's FIGURES times SPREAD's entry for the bin's
-        how-manieth run: the bins it ran in order, its exit code, its lines and its stderr."""
+    def ab(self, *argv, on_run=lambda: None):
+        """`time ab` with `argv` over a stand-in run that calls `on_run` and answers each bin's FIGURES, p-bin's for a
+        bin they do not name, times SPREAD's entry for the bin's how-manieth run: the bins it ran in order, its exit
+        code, its lines and its stderr."""
         calls = []
 
         def run(binary, args, env):
+            on_run()
             scale = SPREAD[calls.count(binary) % len(SPREAD)]
             calls.append(binary)
-            return {field: value * scale for field, value in FIGURES[binary].items()}
+            return {field: value * scale for field, value in FIGURES.get(binary, FIGURES["p-bin"]).items()}
 
         real = timeab.run, timeab.uptime, sys.argv
         timeab.run, timeab.uptime, sys.argv = run, lambda: "load averages: 0", ["timeab.py", *argv]
@@ -73,6 +77,59 @@ class TimeAb(unittest.TestCase):
     def test_two_sides_keep_one_change_per_line(self):
         calls, code, out, err = self.ab("3", "p-bin", "q-bin", "--", "tree")
         self.assertEqual(out[-3], f"b vs a median {'secs':13} a {10:14.2f}  b {12:14.2f}  {20:+6.2f}%")
+
+    def test_names_each_side_by_the_text_before_its_equals_sign(self):
+        calls, code, out, err = self.ab("3", "base=p-bin", "tip=q-bin", "--", "tree")
+        self.assertIsNone(code, err)
+        self.assertEqual(calls, ["p-bin", "q-bin", "q-bin", "p-bin", "p-bin", "q-bin"])
+        self.assertEqual([line.split(" secs=")[0] for line in out if " secs=" in line],
+                         ["base round 1", "tip round 1", "tip round 2", "base round 2", "base round 3", "tip round 3"])
+        self.assertIn("base: p-bin", out)
+        self.assertEqual(out[-3], f"tip vs base median {'secs':13} base {10:14.2f}  tip {12:14.2f}  {20:+6.2f}%")
+
+    def test_reads_an_existing_file_as_a_bin_whatever_it_holds(self):
+        with tempfile.TemporaryDirectory(prefix="timeab-selftest.") as held:
+            path = Path(held) / "x=y"
+            path.touch()
+            calls, code, out, err = self.ab("1", str(path), "q-bin", "--", "tree")
+        self.assertIsNone(code, err)
+        self.assertEqual(calls, [str(path), "q-bin"])
+        self.assertIn(f"a: {path}", out)
+
+    def test_refuses_two_sides_of_one_name(self):
+        calls, code, out, err = self.ab("1", "b=p-bin", "q-bin", "--", "tree")
+        self.assertEqual(code, "each side needs a name of its own: 'q-bin'")
+        self.assertEqual(calls, [])
+
+    def test_refuses_an_empty_name(self):
+        calls, code, out, err = self.ab("1", "=p-bin", "q-bin", "--", "tree")
+        self.assertEqual(code, "each side needs a name of its own: '=p-bin'")
+        self.assertEqual(calls, [])
+
+    def test_out_keeps_each_run_as_it_ends(self):
+        with tempfile.TemporaryDirectory(prefix="timeab-selftest.") as held:
+            out_file = Path(held) / "ab.json"
+            kept = []
+
+            def count_kept():
+                if out_file.exists():
+                    kept.append(sum(len(side["runs"]) for side in json.loads(out_file.read_text())["sides"]))
+
+            calls, code, out, err = self.ab("2", "base=p-bin", "q-bin", "--env", "K=V", "--out", str(out_file), "--",
+                                            "tree", "rust", on_run=count_kept)
+            record = json.loads(out_file.read_text())
+        self.assertIsNone(code, err)
+        self.assertEqual(kept, [1, 2, 3])
+        self.assertEqual({key: record[key] for key in ("args", "env", "rounds", "uptime_before", "uptime_after")},
+                         {"args": ["tree", "rust"], "env": ["K=V"], "rounds": 2,
+                          "uptime_before": "load averages: 0", "uptime_after": "load averages: 0"})
+        self.assertEqual([(side["name"], side["bin"]) for side in record["sides"]], [("base", "p-bin"), ("b", "q-bin")])
+        runs = {bin_: [{field: value * scale for field, value in FIGURES[bin_].items()} for scale in SPREAD[:2]]
+                for bin_ in ("p-bin", "q-bin")}
+        self.assertEqual(record["sides"][0]["runs"], [dict(runs["p-bin"][0], round=1, place=1),
+                                                      dict(runs["p-bin"][1], round=2, place=2)])
+        self.assertEqual(record["sides"][1]["runs"], [dict(runs["q-bin"][0], round=1, place=2),
+                                                      dict(runs["q-bin"][1], round=2, place=1)])
 
     def test_refuses_a_single_bin(self):
         calls, code, out, err = self.ab("2", "p-bin", "--", "tree")
