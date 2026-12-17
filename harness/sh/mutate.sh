@@ -23,20 +23,40 @@
 # hung=M`, and the exit status is N + M. --rev <commit> first checks the scratch worktree out at that commit,
 # detached, so a rerun after a fold tests the folded commit; without it the run tests the worktree's HEAD as it stands.
 # --log <file> appends each line the run prints to stdout to the file as it prints it, so a caller killed before the
-# end keeps every result so far.
+# end keeps every result so far. --dump <tree> shows whether a change the tests do not pin moves a real tree's dump:
+# it dumps the unchanged scratch worktree, then each change that reads PASSED, through `harness dump one
+# <scratch-worktree> <tree>` with --bin (edges by default), --language and --threads passed on, and prints under the
+# PASSED line whether the mutant's dump equals the unchanged one's, row for row, and when it does not, the delta that
+# the bin's comparer prints. Each mutant's bins build under their own dump cache key.
 set -u
-usage="usage: harness proof mutate [--rev <commit>] [--log <file>] <scratch-worktree> <target-dir>
+usage="usage: harness proof mutate [--rev <commit>] [--log <file>] [--dump <tree>
+       [--bin edges|sites|implementors|includes|extracts|ambiguous|unbound] [--language L[,L...]] [--threads N]]
+       <scratch-worktree> <target-dir>
        <patch|substitution>... -- <cargo test args | go test ... | vp test ... | sh <script> ...>"
 [[ ${1:-} == (-h|--help) ]] && { print -- "$usage"; exit 0; }
-rev= log=/dev/null
-while [[ ${1:-} == (--rev|--log) ]]; do
+rev= log=/dev/null tree= bin=edges dump_args=()
+while [[ ${1:-} == (--rev|--log|--dump|--bin|--language|--threads) ]]; do
   case $1 in
     --rev) rev=${2:-} ;;
     --log) log=${2:-} ;;
+    --dump) tree=${2:-}; [[ -n $tree ]] || { print -u2 -- "--dump takes a tree"; exit 64; } ;;
+    *)
+      [[ $1 == --bin ]] && bin=${2:-}
+      dump_args+=("$1" "${2:-}") ;;
   esac
   shift $(( $# < 2 ? $# : 2 ))
 done
 (( $# >= 4 )) && [[ -n $log ]] || { print -u2 -- "$usage"; exit 64; }
+if [[ -z $tree ]] && (( ${#dump_args} )); then
+  print -u2 -- "--bin, --language and --threads go with --dump <tree>"
+  exit 64
+fi
+case $bin in
+  edges | sites | implementors | includes) compare=(edges delta) ;;
+  extracts) compare=(symbols extracts) ;;
+  ambiguous | unbound) compare=(edges "$bin") ;;
+  *) print -u2 -- "--bin $bin is no dump bin"; exit 64 ;;
+esac
 wt=$1 target=$2
 shift 2
 [[ ${log:A} != ${wt:A}/* ]] || { print -u2 -- "--log $log lies in $wt, whose restore would delete it"; exit 64; }
@@ -79,6 +99,23 @@ for patch in "${patches[@]}"; do
   (( fresh )) && any_fresh=1
 done
 (( any_fresh )) || { print -u2 -- "every change is stale, so nothing is left to test"; exit 2; }
+# Dumps the scratch worktree as it stands and sets $dumped to the dump's path; dump one's stderr says why it failed.
+dump_tree() {
+  dumped=$("$HARNESS" dump one "$wt" "$tree" "${dump_args[@]}") || return
+  dumped=${dumped##*$'\n'}
+}
+# Prints whether the mutant's dump equals the unchanged tree's, and the delta the bin's comparer reads when it does not.
+report_dump() {
+  if ! dump_tree; then
+    print -- "   the mutant's $bin dump of $tree failed: dump one's stderr says why" | tee -a "$log"
+  elif cmp -s "$sorted_tip" <(LC_ALL=C sort -- "$dumped"); then
+    print -- "   the mutant's $bin dump of $tree equals the unchanged tree's: the change moves no row of it" \
+      | tee -a "$log"
+  else
+    print -- "   the mutant moves the $bin dump of $tree: harness ${compare[*]} $tip $dumped" | tee -a "$log"
+    "$HARNESS" "${compare[@]}" "$sorted_tip" "$dumped" 2>&1 | sed 's/^/   /' | tee -a "$log"
+  fi
+}
 # Takes back one mutation whole: the worktree was clean before it, so its HEAD is the state to return to.
 undo() {
   git -C "$wt" checkout -q -- . && git -C "$wt" clean -fdq || { print -u2 -- "cannot restore $wt"; exit 2; }
@@ -142,10 +179,19 @@ elif (( rc != 0 )); then
   fi
   exit 2
 fi
+if [[ -n $tree ]]; then
+  if ! dump_tree; then
+    print -- "the unchanged tree's $bin dump of $tree failed: dump one's stderr says why" | tee -a "$log"
+    exit 2
+  fi
+  tip=$dumped
+  sorted_tip=$(mktemp /tmp/mutate-tip.XXXXXX) || exit 2
+  LC_ALL=C sort -o "$sorted_tip" -- "$tip" || { rm -f -- "$sorted_tip"; exit 2; }
+fi
 fail=0
 hung=0
 done_changes=0
-trap undo EXIT
+trap '[[ -z ${sorted_tip:-} ]] || rm -f -- "$sorted_tip"; undo' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -172,6 +218,7 @@ for patch in "${patches[@]}"; do
   if (( rc == 0 )); then
     print -- "PASSED $patch (the tests do not pin it)" | tee -a "$log"
     (( fail += 1 ))
+    [[ -z $tree ]] || report_dump
   elif (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
     print -- "HUNG $patch (the run outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s and was killed: a test hangs under it)" \
       | tee -a "$log"
