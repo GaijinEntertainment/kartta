@@ -21,6 +21,10 @@ figure is judged on.
   prints under the pair the call at its line with the receiver's type as extracted, type arguments included, the
   target's signature and parents, an extension's first parent naming the type its `this` extends, and a member's owner's
   signature and parents: how the receiver's declared type, a type argument or an extension bound the pair.
+  `--defs <base-defs> <head-defs>` takes each side's `defs` dump: it splits the removed pairs whose line binds the same
+  target under another caller by the new caller's span against the old one's (same, enclosing, elsewhere, unknown), and
+  counts the added and removed pairs whose selected definition, a `sites` target or an `edges` caller, shares its file,
+  name and start line with another, marking each sampled one `[shares its line]`.
 - `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
   --from-tier T --target RE --source RE --target-decl RE --owners N --exclude-path RE --verdicts FILE]` draws one random
   sample over the pairs several trees move, tagged by tree (the tree directory's name), after printing each tree's pool
@@ -63,6 +67,10 @@ figure is judged on.
   counts each move between reasons, `-` on the side where a site misses nothing, then samples the `--show` pool.
   `--edges` tallies the rows (a pair at one call line) `edges delta` removes and adds, by the reason their line misses
   with on the other side.
+- `edges uncalled <defs.tsv> <edges.tsv> --kind K[,K...] [--sample N --seed S --root TREE]` counts per kind the
+  definitions of a `defs` dump that no pair of the `edges` dump of the same revision, tree and languages calls, a
+  self-call left out, and samples each kind's on its own. An `edges` row whose path holds a tab splits into more fields
+  and is skipped, so its callee can read as uncalled.
 - `edges ambiguous <base.tsv> <tip.tsv> [--sample N --seed S --root TREE]` joins two `ambiguous` dumps on the
   definition and counts the definitions whose ambiguous count moved, by direction (`up`, `down`, `from_0`, `to_0`),
   beside each side's sums. `--sample` prints each drawn definition's counts on both sides and the listed sites only one

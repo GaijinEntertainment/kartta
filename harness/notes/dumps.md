@@ -11,8 +11,11 @@
   resolved include as an including/included pair),
   `extracts` (each claimed file's raw extraction, hashed whole and per field) or `ambiguous` (each definition whose
   name's calls or uses bound none because several may be meant, with that count, its calls and uses, and the first
-  sites the answer lists). A change to a symbol's parents runs
-  `edges`, `sites`, `implementors` and `ambiguous`, because the last three read parents that `edges` does not.
+  sites the answer lists). `defs` lists each definition with its kind and its start and end lines, keyed as `edges`
+  keys one, for `edges uncalled` and `edges delta --defs`; `implementations` writes a row per type with implementors
+  or blanket impls, as `find_usages` reads it: listed, total, by method set, and each blanket impl's place, which
+  `find_usages` only counts. A change to a symbol's parents runs `edges`, `sites`, `implementors`, `ambiguous` and
+  `implementations`, because the last four read parent relations past the dispatch `edges` follows.
   Each `extracts` row ends with `exports_only` as the file's family resolves it, so `rg 'exports_only=false$'` over
   a dump's JS/TS rows lists the files the extraction reads as scripts, with the declaration files (`.d.ts`, `.d.mts`,
   `.d.cts`), which read `false` too (#1627).
@@ -21,9 +24,13 @@
   builds Rust only unless given languages), `dhat <root> [cache-dir]`, `resolution <root> <languages> <runs>`,
   `resolver`, `warm`, `follow`, `refresh`, `whole <root> <rounds>` and `unbound <root> <languages> <out.tsv>` (each
   unbound call site of the family's graph with its reason: `edges unbound` over two sides counts the sites whose reason
-  moved). Each bin's header in `crates/edges/src` states its output. `languages` are one family's, comma-separated, as
-  `--language` takes them. The `edges` and `sites` bins, run by hand as `<bin> <root> <out.tsv> <languages> <ms.tsv>`,
-  also write each file's query time in milliseconds, to find the files a long dump spends its time on.
+  moved), `fingerprints` (each shipped language's fingerprint and `kartta-lang`'s, to diff two revisions'),
+  `fsindex <root> <cache-dir|none> <runs> [--skip-merge]` (kartta-fs index builds alone, with a content index and,
+  unless `none`, a content cache) and `merge <cache-dir> <rounds> [ttl-seconds]` (`Store::merge` alone, over a copy of a
+  cache directory no build writes meanwhile). Each bin's header in `crates/edges/src` states its output. `languages`
+  are one family's, comma-separated, as `--language` takes them. The `edges` and `sites` bins, run by hand as
+  `<bin> <root> <out.tsv> <languages> <ms.tsv>`, also write each file's query time in milliseconds, to find the files a
+  long dump spends its time on.
 - `dump many [--bin B --language L --threads N] <side>=<rev|checkout>... -- <tree>...` runs `one` for every side and
   tree and prints one tab-separated `<side> <tree> <dump>` line each, `<side> <tree> FAILED` for a side that failed.
   A line on stderr names each side and tree as its dump starts, so a dump that runs for an hour shows it is alive, and
