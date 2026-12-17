@@ -13,13 +13,15 @@ and the rows it cannot read. It runs `edges fields` over a hand-written delta an
 by owner and field, the rows it sets apart and the owners it finds declared twice. It runs `edges reach` over a
 hand-written delta, `includes` dump and tree, and checks the class each pair lands in, the unresolved includes it
 tallies as reaching a callee and what its sample prints per class.
-It checks which lines of hand-written C# the directive reader of `builds.py` selects in a build.
+It checks which lines of hand-written C# the directive reader of `builds.py` selects in a build, and the builds its
+project reader finds in throwaway projects, with each symbol's state in them.
 It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import builds
@@ -697,6 +699,66 @@ class Directives(unittest.TestCase):
         self.assertEqual(self.select("#if A\na\n#elif A\nb\n#endif\n", A=None)[0][3], None)
         text = "#if false\n#if true\ns\n#endif\n#endif\n#endif\nt\n"
         self.assertEqual(self.select(text)[0][2:], [False, False, True, True, True])
+
+
+class ProjectBuilds(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name).resolve()
+
+    def builds(self, files, project):
+        for name, text in files:
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+        counts, empty = Counter(), set()
+        return builds.project_builds(self.root / project, self.root, {}, counts, empty), counts, empty
+
+    def states(self, found, *names):
+        return [tuple(build.state(name) for name in names) for build in found]
+
+    def test_each_configuration_and_framework_is_a_build_with_its_symbols(self):
+        found, counts, _ = self.builds((
+            ("Directory.Build.props", "<Project><PropertyGroup><DefineConstants>$(DefineConstants);SHARED"
+                                      "</DefineConstants></PropertyGroup></Project>\n"),
+            ("common.props", "<Project><PropertyGroup><DefineConstants>$(DefineConstants);COMMON</DefineConstants>"
+                             "</PropertyGroup></Project>\n"),
+            ("p/P.csproj", '<Project Sdk="Microsoft.NET.Sdk"><Import Project="../common.props" /><PropertyGroup>'
+                           "<TargetFrameworks>net8.0;net472</TargetFrameworks></PropertyGroup><PropertyGroup "
+                           "Condition=\"'$(TargetFramework)' == 'net8.0'\"><DefineConstants>$(DefineConstants);FAST"
+                           "</DefineConstants></PropertyGroup></Project>\n"),
+        ), "p/P.csproj")
+        names = ("DEBUG", "FAST", "SHARED", "COMMON", "NETFRAMEWORK", "NET8_0_OR_GREATER", "TRACE")
+        self.assertEqual(self.states(found, *names), [
+            (True, False, True, True, True, False, None),
+            (True, True, True, True, False, True, None),
+            (False, False, True, True, True, False, None),
+            (False, True, True, True, False, True, None),
+        ])
+        self.assertEqual((counts["builds"], counts["builds_unknown"], counts["imports_not_followed"]), (4, 0, 0))
+        found, _, _ = self.builds((("d/D.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>'
+                                                  "net8.0-android</TargetFramework></PropertyGroup></Project>\n"),),
+                                  "d/D.csproj")
+        self.assertEqual(self.states(found, "ANDROID", "IOS", "NET8_0_ANDROID"), [(True, False, None)] * 2)
+
+    def test_what_the_evaluation_cannot_read_is_unknown_and_counted(self):
+        sdk = ('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework>'
+               "</PropertyGroup>")
+        found, counts, empty = self.builds((
+            ("m/M.csproj", sdk + "<PropertyGroup Condition=\"Exists('x')\"><DefineConstants>$(DefineConstants);MAYBE"
+                                 "</DefineConstants></PropertyGroup><PropertyGroup Condition=\"'$(Configuration)' == "
+                                 "'Nightly'\"><DefineConstants>$(DefineConstants);$(Extra)</DefineConstants>"
+                                 "</PropertyGroup></Project>\n"),
+        ), "m/M.csproj")
+        self.assertEqual(self.states(found, "MAYBE", "DEBUG", "NET8_0"),
+                         [(None, True, True), (None, None, True), (None, False, True)])
+        self.assertEqual((counts["conditions_unknown"], counts["builds_unknown"], empty), (1, 0, {"Extra"}))
+        lost = "<Import Project=\"$([MSBuild]::GetPathOfFileAbove('x.props'))\" />"
+        found, counts, _ = self.builds((("l/L.csproj", sdk + lost + lost + "</Project>\n"),), "l/L.csproj")
+        self.assertEqual(self.states(found, "ANY", "NET8_0"), [(None, None), (None, None)])
+        self.assertEqual((counts["imports_not_followed"], counts["builds_unknown"]), (2, 2))
+        found, counts, _ = self.builds((("b/B.csproj", "<Project>\n"),), "b/B.csproj")
+        self.assertEqual((found, counts["projects_unread"]), ([builds.OPEN], 1))
 
 
 REACH = Path(__file__).resolve().parent / "reach.py"
