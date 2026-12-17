@@ -74,6 +74,7 @@ GROUPS = {
         "many": ("dumps.sh", [], BASE, "one dump per side and tree"),
         "recount": ("recount.sh", [], BASE, "dumps of two sides fed to edges delta, per tree"),
         "families": ("families.py", [], BASE, "every language family SAME or DIFF between two revisions"),
+        "bisect": ("familybisect.py", [], BASE, "the commit of a range at which one family's dump changes"),
         "prune": ("dumpprune.py", [], BASE, "remove every key no pin, live unit or main's tip holds"),
         "selftest": ("dumpselftest.py", [], (), "what families reads as unchanged and what prune removes"),
     }),

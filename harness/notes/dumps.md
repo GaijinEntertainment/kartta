@@ -58,6 +58,11 @@
   beside its HEAD, stop it with exit 2 before any dump, since every family of a state compared with itself reads `SAME`.
   A line names the commits of `origin/main` between the two sides' merge bases with it, when those differ, as after a
   rebase onto a moved `main` compared against the old base: they can move the dumps too.
+- `dump bisect <rev-a> <rev-b> <tree> <family> [--bin B]` names the commit of a first-parent range at which the family's
+  dump changes. It keeps the commits that change a source the family builds from, as `families` reads them, and
+  bisects those, one dump a step, so a range of 64 such commits takes about 8 dumps, its two ends included. A dump
+  that changes at several commits has one of them named. Exit 1 when the dumps of both ends match, a range whose later
+  commits put the dump back as it was included.
 
 ## Keys and the cache
 
