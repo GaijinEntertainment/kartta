@@ -99,6 +99,11 @@ figure is judged on.
 - `symbols rewritten <extract-bin> <root> [--sub F]... [--glob G]... [--rows] [--out F] [file...]` runs the bin over a
   file set, each file a `--sub` names read from a rewritten scratch copy: one run per candidate of a parse repair over
   the files that hold its shape, and one with no `--sub` for the base. `symbols selftest` checks which copy it reads.
+- `symbols rowdiff <base.tsv> <head.tsv> [--kind K]... [--show added|removed|moved] [--sample N] [--seed S]` reads two
+  `--rows` outputs of `rewritten`: per kind, the rows added, removed and moved, which receivers and fields moved, and
+  each side's receivers with their bytes, the count and bytes a change that respells receivers states as its added work.
+  A row keys on its line, so a rewrite that adds or deletes lines reads every later row of its file as removed and
+  added.
 
 ## find_unused
 

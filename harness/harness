@@ -110,7 +110,8 @@ GROUPS = {
         "locals": ("localcount.sh", [], BASE, "body-local symbols by language and kind"),
         "structshape": ("structshape.py", [], (), "body-local Rust structs by shape"),
         "rewritten": ("rewritten.py", [], (), "the extract bin over a file set, rewritten by substitution files"),
-        "selftest": ("symbolsselftest.py", [], (), "which copy of each file rewritten gives a stand-in extract bin"),
+        "rowdiff": ("rowdiff.py", [], (), "rows of two extract --rows outputs: per kind, moves and receiver bytes"),
+        "selftest": ("symbolsselftest.py", [], (), "rewritten over a stand-in extract bin; rowdiff over fixture rows"),
     }),
     "unused": ("find_unused listings and their cost", {
         "list": ("listdead.py", [], BASE, "one row per definition find_unused lists"),
