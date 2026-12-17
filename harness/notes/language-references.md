@@ -9,6 +9,12 @@
   fetches each under `<cache>/compilers/<name>` at its pinned commit, shallow; a row with no pin is cloned at its ref
   and pinned. They are read and never built. `compilers/git` answers how git lays out a repository, a worktree or a
   gitfile.
+- `compilers/archives.tsv` pins the tools a probe runs, one row per archive and host (name, platform as
+  `<system>-<machine>` in lower case, version, sha256, the directory inside the archive that becomes the tool's home,
+  and the URL). The same `setup compilers` downloads the row for this host, refuses an archive whose sha256 differs
+  before it unpacks anything, and moves that directory to `<cache>/compilers/<name>`, with the checksum in its
+  `.sha256`. A name with no row for this host is skipped with a line that says so. `jdk` is Temurin, for
+  `darwin-arm64` alone: `<cache>/compilers/jdk/bin/java`. Nothing is installed outside the cache.
 - `typescript` at `v7.0.2` holds two compilers: the one written in TypeScript under `src` (`src/compiler`) and
   TypeScript 7's Go port under `tsc` (`tsc/internal`, `tsc/README.md`). Its test cases lie under two roots,
   `tests/cases` and `tsc/testdata/tests/cases`, their expected outputs under `tests/baselines/reference` and
