@@ -246,6 +246,13 @@ jobs:
         run: |
           harness/harness parity compare harness/selftest/drop-a.jsonl harness/selftest/drop-b.jsonl \
             --drop-lines '^<ambiguous ' --drop-lines '^</match>$' --mask-text '(?m)/?>$'
+      - name: parity compare reads answers that differ only in a graph's records, unjudged and unresolved among them,
+          as identical under --mask-graph
+        env:
+          HARNESS_CONFIG: harness/config.example.toml
+        run: |
+          harness/harness parity compare harness/selftest/graph-a.jsonl harness/selftest/graph-b.jsonl \
+            --mask-graph rust
       - name: parity perf refuses a whole volume, counts the tree, marks each build and stops at its time limit; parity
           compare sums each tool's ms
         run: harness/harness parity selftest

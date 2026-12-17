@@ -108,3 +108,8 @@ difference consists of.
 - The selftest answers files (`selftest/a.jsonl`, `b.jsonl`) exercise `compare`'s tracing of one-sided calls:
   `harness parity compare harness/selftest/a.jsonl harness/selftest/b.jsonl`. The answers of `refresh-a.jsonl` and
   `refresh-b.jsonl` differ only in a refresh's `elapsed_ms`, which `compare` reads as `IDENTICAL`; CI runs them.
+  Those of `graph-a.jsonl` and `graph-b.jsonl` differ only in Rust graph records, `<unjudged/>` and `<unresolved/>`
+  among them, which `compare --mask-graph rust` reads as `IDENTICAL once masked`; CI runs them too.
+- `--mask-graph LANG` masks the record lines inside every language's matches, since a record line names no language
+  and `<unjudged/>` sums every graph's, so a change to another language's records reads as masked too: `--by-language`
+  counts the differing answers per language.
