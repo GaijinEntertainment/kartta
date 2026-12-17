@@ -4,7 +4,7 @@
 usage: harness edges delta <base.tsv> <head.tsv> [--show POOL[,POOL...]|all] [--sample N] [--tier T] [--root TREE]
                 [--brief] [--by-target N] [--by-caller N] [--caller-path REGEX] [--caller-skip REGEX]
                 [--callee-path REGEX] [--target REGEX]
-                [--unbound] [--seed S] [--context BIN]
+                [--unbound] [--seed S] [--context BIN] [--defs BASE_DEFS HEAD_DEFS]
 
 An `edges` row ends with its target's kind in a ninth column, and a `sites` row with the use's access and the target's
 kind in a ninth and a tenth; an `implementors` or `includes` row holds eight, and a `sites` dump written before the
@@ -19,6 +19,9 @@ including file that names the included file's name, with its number. --sample N 
 A renamed pair is an added pair that takes a removed pair's place: at one call line, under a caller and a target that
 each kept its file and definition line, one name or both changed; it counts in added and removed as well, and a
 sampled one shows the removed pair it replaces unless --brief.
+--defs takes each side's `defs` dump, and splits the removed pairs whose line binds the same target under another caller
+by where the new caller's span sits against the old one's: the same span, enclosing it, as when a closure's calls move
+to the function around it, elsewhere, or unknown where a dump lacks either caller.
 --sample, --by-target and --by-caller draw from each --show pool in turn: `added`, `removed`, `moved` or `renamed`,
 a comma-separated list of them, or `all`, `added` by default. Each pool's sample opens with a line naming that pool, its
 size and how many it drew, and draws as a call with that pool alone would.
@@ -97,6 +100,7 @@ def source_line(root, path, line):
 
 
 INCLUDE_WORD = re.compile(r"\b(include|require|import|use)")
+UNESCAPES = {"\\\\": "\\", "\\t": "\t", "\\n": "\n", "\\r": "\r"}
 
 
 def pair_line(root, key, line):
@@ -242,6 +246,50 @@ def renames(base_rows, head_rows, base, head):
     return found
 
 
+def unescaped(field):
+    """A `defs` field as the source spells it, read back from the escapes the bin writes it with."""
+    return re.sub(r"\\[\\tnr]", lambda match: UNESCAPES[match.group()], field)
+
+
+def spans(path):
+    """Each definition of a `defs` dump by its file, qualified name and start line, as `edges` keys a caller, with the
+    line it ends on: the latest, where several definitions share the key."""
+    found = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 5:
+                key = (unescaped(parts[0]), unescaped(parts[1]), parts[3])
+                found[key] = max(found.get(key, 0), int(parts[4]))
+    return found
+
+
+def caller_moves(removed, added, base, head, base_spans, head_spans):
+    """Counts each removed pair whose line binds the same target under another caller by where that caller's span
+    sits against the old caller's: `same` span, `enclosing` it, `elsewhere`, or `unknown` where a span is missing."""
+    callers = {}
+    for key in added:
+        callers.setdefault((key[0], head[key][1], *key[3:]), []).append(key)
+    kinds = Counter()
+    for key in removed:
+        moved_to = callers.get((key[0], base[key][1], *key[3:]))
+        if not moved_to:
+            continue
+        old_end = base_spans.get(key[:3])
+        new = [(int(caller[2]), head_spans[caller[:3]]) for caller in moved_to if caller[:3] in head_spans]
+        if old_end is None or not new:
+            kinds["unknown"] += 1
+            continue
+        old = (int(key[2]), old_end)
+        if old in new:
+            kinds["same"] += 1
+        elif any(start <= old[0] and old[1] <= end for start, end in new):
+            kinds["enclosing"] += 1
+        else:
+            kinds["elsewhere"] += 1
+    return kinds
+
+
 def pools_named(text):
     names = POOLS if text == "all" else text.split(",")
     unknown = [name for name in names if name not in POOLS]
@@ -269,6 +317,8 @@ def main():
     parser.add_argument("--caller-skip", metavar="REGEX", help="drop the pairs whose caller's file matches")
     parser.add_argument("--callee-path", metavar="REGEX", help="keep only the pairs whose target's file matches")
     parser.add_argument("--target", metavar="REGEX", help="keep only the pairs whose target's qualified name matches")
+    parser.add_argument("--defs", nargs=2, metavar=("BASE_DEFS", "HEAD_DEFS"),
+                        help="each side's defs dump, to split the pairs moved to another caller by its span")
     parser.add_argument("--unbound", action="store_true",
                         help="with --show removed, keep only the pairs whose line binds nothing in head")
     parser.add_argument("--context", metavar="BIN",
@@ -318,6 +368,10 @@ def main():
     head_targets = {(key[0], head[key][1], *key[3:]) for key in added}
     renamed = sum(1 for key in removed if (key[0], base[key][1], *key[3:]) in head_targets)
     print(f"removed pairs whose line binds the same target under another caller: {renamed}")
+    if args.defs:
+        kinds = caller_moves(removed, added, base, head, *map(spans, args.defs))
+        print(f"  of those, the new caller's span against the old one's: same {kinds['same']}, enclosing "
+              f"{kinds['enclosing']}, elsewhere {kinds['elsewhere']}, unknown {kinds['unknown']}")
     renamed_from = renames(
         base_rows or [(key, base[key][1]) for key in removed],
         head_rows or [(key, head[key][1]) for key in added],
