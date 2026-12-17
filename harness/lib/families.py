@@ -7,7 +7,9 @@ usage: harness dump families <rev|checkout-a> <rev|checkout-b> <tree> [--bin B[,
 Dumps each family with `harness dump one` on both sides (cached as usual) in each bin --bin names, `edges` alone by
 default, and prints `SAME` or `DIFF` per family and bin, each line naming both, with each side's row count and, for
 a DIFF, how many rows only one side holds and the paths of both dumps. --skip leaves out the families a change means
-to move, so the rest reads as one check that it moved nothing else. Exit status 1 when any
+to move, so the rest reads as one check that it moved nothing else. The last line counts the lines of each kind and
+names the tree and the bins, `SAME=N DIFF=M tree=<tree> bin=<bins>`, so the log of a loop over trees shows which
+passes ended. Exit status 1 when any
 family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages, and 2
 before any dump when both sides are one state, as a revision named twice or a checkout without changes and its HEAD.
 --timeout S stops one side's dump of a family after S seconds, the build of its bin included: the dump is killed with
@@ -198,7 +200,7 @@ def main():
             only_a, only_b = set(rows_a) - set(rows_b), set(rows_b) - set(rows_a)
             print(f"DIFF {family:8} {kind:12} {len(rows_a)} -> {len(rows_b)} rows, {len(only_a)} only in a, "
                   f"{len(only_b)} only in b  ({a} {b})", flush=True)
-    print(f"SAME={same} DIFF={different}", flush=True)
+    print(f"SAME={same} DIFF={different} tree={args.tree} bin={','.join(args.bin)}", flush=True)
     sys.exit(1 if different else 0)
 
 

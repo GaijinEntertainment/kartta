@@ -4,7 +4,7 @@
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
 refuses one state on both sides, kills a dump past its --timeout with the bin it runs, and dumps and names each bin
-it is given. Checks which
+it is given, with the tree and the bins on its last line. Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
 `dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
 arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
@@ -487,6 +487,11 @@ class FamiliesDumped(unittest.TestCase):
         for commit in (self.base, self.head):
             dumped = {path.name.split("-")[0] for path in (self.root / "cache" / "dumps" / commit[:12]).glob("*.tsv")}
             self.assertTrue({"edges", "sites"} <= dumped, dumped)
+
+    def test_the_last_line_names_the_tree_and_the_bins(self):
+        done = self.families_of("--bin", "implementors,edges")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-1], f"SAME=2 DIFF=0 tree={self.tree} bin=implementors,edges")
 
     def test_a_bin_families_does_not_read_is_refused(self):
         done = self.families_of("--bin", "edges,includes")
