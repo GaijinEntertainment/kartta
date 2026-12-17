@@ -627,10 +627,13 @@ COUNT_ATTRIBUTES = ["total", "passed_over", "passed_over_from", "passed_over_to"
 
 
 def graph_masks(language):
-    """The patterns that leave only what is not a graph record of `language`: its coverage line, footprints, and one
-    pattern over each run of record lines, because `--mask-text` replaces each match by `<masked>` and a pattern per
-    line would still differ by the lines' count. The name of `lang=` as a language family prints it."""
-    tags = "ref|candidate|symbol|seed|seeds|file|self_call|note|callers|callees|step|hop|excluded|hotspot|hotspots"
+    """The patterns that leave only what is not a graph record: `language`'s coverage line and `<match>` lines,
+    footprints, and one pattern over each run of record lines, because `--mask-text` replaces each match by `<masked>`
+    and a pattern per line would still differ by the lines' count. A record line names no language of its own and
+    `<unjudged/>` sums every graph's, so the runs are masked inside every language's matches. The name of `lang=` as
+    a language family prints it."""
+    tags = ("ref|candidate|symbol|seed|seeds|file|self_call|note|callers|callees|step|hop|unjudged|unresolved|"
+            "hotspot|hotspots")
     no_records = "no call chain|no callees|no recorded site"
     return [f'<coverage lang="{language}"[^>]*/>', ' footprint="[^\n]*', "<unused [^\n]*",
             rf'(?:(?:<(?:/?(?:{tags})\b|/match\b|match lang="{language}")[^\n]*|(?:{no_records})[^\n]*)\n?)+']
