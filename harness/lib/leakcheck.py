@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """usage: harness leak check [--threads N] [--why] <file>... | [--threads N] [--why] --git <repo> <range>
        harness leak lexicon [--threads N]
+       harness leak diff <rev-a> <rev-b> <check arguments>
 
 Prints each line of text that names a private tree: read from the files or, with --git, from the commit messages of
 <range> and the lines its diff adds. A line is a hit when it holds a word of `leak.words`, a private tree's directory
@@ -33,6 +34,13 @@ which a lexicon build runs over the public sources, on N threads; without it, ri
 `--why` writes beside each token what holds it: `leak.words`, `tree name of <trees>`, `closed file name in <tree>`,
 `identifier declared only in <tree>`, or for a path the rule that closes it (`closed_dirs`, `outside public_prefixes`,
 `closed_vendor` or `not in public_copy`) `in <tree>`, with `under <subroot>/` where the text writes it from a subroot.
+
+`leak diff` runs the check as two revisions of the configured checkout hold it, or as a checkout directory holds it
+on disk, over the same arguments, and prints each hit line only one side prints: `- ` for <rev-a>, `+ ` for <rev-b>.
+Each side keeps a lexicon of its own beside `leak.lexicon` (`<lexicon>.diff-a.json`, `.diff-b.json`), so the diff
+leaves the check's own lexicon as it was. Stderr holds each side's closing line and the two counts; exit 1 when the
+sides differ. A side that ends without its `clean:` or `flagged:` closing line, as a revision does that refuses the
+configuration or predates that line, stops the diff with exit 2 and the side's output.
 """
 import hashlib
 import json
@@ -40,6 +48,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 import harnesscfg
 
@@ -313,11 +322,87 @@ def hits(line, lexicons, words, tree_of, trees, allow_paths):
     return found
 
 
+def toml(table, at=()):
+    """TOML text for a table as tomllib read it: its values, then each table and array of tables it holds."""
+    key = lambda name: name if re.fullmatch(r'[A-Za-z0-9_-]+', name) else json.dumps(name)
+    tables = lambda value: isinstance(value, list) and value and all(isinstance(each, dict) for each in value)
+    lines = [f'{key(name)} = {json.dumps(value)}' for name, value in table.items()
+             if not isinstance(value, dict) and not tables(value)]
+    for name, value in table.items():
+        header = '.'.join(map(key, (*at, name)))
+        if isinstance(value, dict):
+            lines += [f'[{header}]', toml(value, (*at, name))]
+        elif tables(value):
+            for each in value:
+                lines += [f'[[{header}]]', toml(each, (*at, name))]
+    return '\n'.join(lines)
+
+
+def side_code(rev, name):
+    """One harness library file as a checkout directory holds it on disk, or as a revision of the configured
+    checkout holds it."""
+    if os.path.isdir(rev):
+        with open(os.path.join(rev, 'harness', 'lib', name), 'rb') as code:
+            return code.read()
+    shown = subprocess.run(['git', '-C', str(harnesscfg.kartta()), 'show', f'{rev}:harness/lib/{name}'],
+                           capture_output=True)
+    if shown.returncode:
+        refuse(f'{rev} is neither a directory nor a revision of {harnesscfg.kartta()} that holds harness/lib/{name}: '
+               f'{shown.stderr.decode(errors="replace").strip()}')
+    return shown.stdout
+
+
+def refuse(message):
+    print(f'harness: leak diff: {message}', file=sys.stderr)
+    sys.exit(2)
+
+
+def diff(rev_a, rev_b, args):
+    lexicon_path = str(harnesscfg.expand(leak('lexicon', str(harnesscfg.cache('leak-lexicon.json')))))
+    sides = []
+    with tempfile.TemporaryDirectory(prefix='leak-diff.') as scratch:
+        for side, rev in (('a', rev_a), ('b', rev_b)):
+            lib = os.path.join(scratch, side)
+            os.makedirs(lib)
+            for name in ('leakcheck.py', 'harnesscfg.py'):
+                with open(os.path.join(lib, name), 'wb') as out:
+                    out.write(side_code(rev, name))
+            config = dict(harnesscfg.load())
+            own_lexicon = f'{os.path.splitext(lexicon_path)[0]}.diff-{side}.json'
+            config['leak'] = dict(config.get('leak', {}), lexicon=own_lexicon)
+            with open(os.path.join(lib, 'config.toml'), 'w') as out:
+                out.write(toml(config) + '\n')
+            done = subprocess.run([sys.executable, os.path.join(lib, 'leakcheck.py'), *args], capture_output=True,
+                                  text=True, env=dict(os.environ, HARNESS_CONFIG=os.path.join(lib, 'config.toml')))
+            closing = (done.stderr.strip().splitlines() or [''])[-1]
+            if done.returncode not in (0, 1) or not closing.startswith(('clean: ', 'flagged: ')):
+                refuse(f'the check at {rev} ended without its closing line, exit {done.returncode}:\n'
+                       f'{done.stdout}{done.stderr}')
+            sides.append((rev, done, closing))
+    (_, a, _), (_, b, _) = sides
+    old, new = a.stdout.splitlines(), b.stdout.splitlines()
+    kept_old, kept_new = set(old), set(new)
+    removed = [line for line in old if line not in kept_new]
+    added = [line for line in new if line not in kept_old]
+    for line in removed:
+        print(f'- {line}')
+    for line in added:
+        print(f'+ {line}')
+    for rev, _, closing in sides:
+        print(f'{rev}: {closing}', file=sys.stderr)
+    print(f'{len(removed)} hit lines only at {rev_a}, {len(added)} only at {rev_b}', file=sys.stderr)
+    sys.exit(1 if removed or added else 0)
+
+
 def main():
     args = sys.argv[1:]
     if '--help' in args or '-h' in args:
         print(__doc__)
         sys.exit(0)
+    if args[:1] == ['--diff']:
+        if len(args) < 4:
+            sys.exit(__doc__)
+        diff(args[1], args[2], args[3:])
     rg = []
     if '--threads' in args:
         at = args.index('--threads')

@@ -287,6 +287,43 @@ class LeakCheck(unittest.TestCase):
             'vault_store.go (closed file name in engine)',
             'VaultSecret (identifier declared only in engine)'), 1)])
 
+    def test_diff_prints_the_hit_lines_one_revision_adds_or_removes(self):
+        self.write_tree('engine', ['closed/secret/vault_store.go'])
+        self.configure()
+        checkout = self.root / 'kartta'
+        for name in ('leakcheck.py', 'harnesscfg.py'):
+            self.write(f'kartta/harness/lib/{name}', (CHECK.parent / name).read_text())
+            self.write(f'changed/harness/lib/{name}', (CHECK.parent / name).read_text())
+        git = ['git', '-C', str(checkout), '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+        for args in (['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'base']):
+            subprocess.run([*git, *args], check=True, capture_output=True)
+        changed = self.root / 'changed/harness/lib/leakcheck.py'
+        self.assertIn('len(f) > 8 ', changed.read_text())
+        changed.write_text(changed.read_text().replace('len(f) > 8 ', 'len(f) > 80 '))
+        text = str(self.write('text.md', 'It reads vault_store.go.\nThe handler sits in closed/secret.\n'))
+        done = self.run_check('--diff', 'HEAD', str(self.root / 'changed'), text)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'- {text}:1: vault_store.go'])
+        self.assertEqual(done.stderr.splitlines()[-1], f'1 hit lines only at HEAD, 0 only at {self.root / "changed"}')
+        reverse = self.run_check('--diff', str(self.root / 'changed'), 'HEAD', text)
+        self.assertEqual(reverse.returncode, 1, reverse.stdout + reverse.stderr)
+        self.assertEqual(reverse.stdout.splitlines(), [f'+ {text}:1: vault_store.go'])
+        self.assertFalse((self.root / 'lexicon.json').exists())
+        self.assertTrue(all((self.root / f'lexicon.diff-{side}.json').exists() for side in 'ab'))
+        self.write('broken/harness/lib/harnesscfg.py', (CHECK.parent / 'harnesscfg.py').read_text())
+        self.write('broken/harness/lib/leakcheck.py', 'import sys\nsys.exit("harness: no such key")\n')
+        for rev, says in ((str(self.root / 'broken'), 'ended without its closing line'),
+                          ('nosuchrev', 'neither a directory nor a revision')):
+            refused = self.run_check('--diff', 'HEAD', rev, text)
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertEqual(refused.stdout, '')
+            self.assertIn(says, refused.stderr)
+        same = self.run_check('--diff', 'HEAD', 'HEAD', text)
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
+        self.assertEqual(same.stdout, '')
+        self.assertEqual(same.stderr.splitlines(), ['HEAD: flagged: 2 of 2 lines read, 1 private tree checked'] * 2
+                         + ['0 hit lines only at HEAD, 0 only at HEAD'])
+
     def test_threads_reach_every_ripgrep_run(self):
         self.configure()
         calls = self.root / 'rg-calls'
