@@ -4,8 +4,9 @@
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
 refuses one state on both sides. Checks which
-keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. It builds and
-dumps nothing, reads no configured tree and needs no configuration.
+keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
+`dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
+arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
 """
 import fcntl
 import json
@@ -210,6 +211,80 @@ class Prune(unittest.TestCase):
             time.sleep(1)
             self.assertIsNone(waiting.poll())
         self.assertEqual(waiting.wait(timeout=60), 0)
+
+
+STAND_IN_CARGO = """#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  [ "$1" = --bin ] && bin=$2
+  shift
+done
+mkdir -p "$CARGO_TARGET_DIR/release"
+cp "$STAND_IN_BIN" "$CARGO_TARGET_DIR/release/$bin"
+"""
+STAND_IN_BIN = """#!/bin/sh
+printf '%s\\n' "$@" > "$STAND_IN_CALLS"
+: > "$2"
+"""
+
+
+class DumpOne(unittest.TestCase):
+    """`dump one` run through the router over a throwaway repository and configuration, with a stand-in cargo whose
+    every bin writes its arguments, one per line, to STAND_IN_CALLS, and an empty output."""
+
+    @classmethod
+    def setUpClass(cls):
+        held = tempfile.TemporaryDirectory(prefix="dumpone-selftest.")
+        cls.addClassCleanup(held.cleanup)
+        cls.root = Path(held.name).resolve()
+        repo = cls.root / "kartta"
+        repo.mkdir()
+        (repo / "Cargo.lock").write_text("")
+        git = ["git", "-C", str(repo), "-c", "user.name=selftest", "-c", "user.email=selftest@x"]
+        subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+        subprocess.run([*git, "add", "Cargo.lock"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "the root"], check=True)
+        cls.commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True,
+                                    text=True).stdout.strip()
+        cls.named = cls.tree("named")
+        stand_ins = cls.root / "bin"
+        stand_ins.mkdir()
+        for path, text in ((stand_ins / "cargo", STAND_IN_CARGO), (cls.root / "stand-in", STAND_IN_BIN)):
+            path.write_text(text)
+            path.chmod(0o755)
+        config = cls.root / "config.toml"
+        config.write_text(f"[kartta]\ncheckout = {json.dumps(repo.as_posix())}\n"
+                          f"[paths]\ncache = {json.dumps((cls.root / 'cache').as_posix())}\n"
+                          '[[trees]]\nname = "named"\nlanguages = ["rust"]\nprivate = false\n'
+                          f"path = {json.dumps(cls.named.as_posix())}\n")
+        cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
+                       STAND_IN_BIN=str(cls.root / "stand-in"))
+        cls.harness = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "one"]
+
+    @classmethod
+    def tree(cls, name):
+        path = cls.root / "trees" / name
+        path.mkdir(parents=True)
+        return path
+
+    def dump(self, tree, *args, **env):
+        """The finished run, and the arguments its bin was given, None when no bin ran."""
+        calls = self.root / f"{self.id()}.calls"
+        calls.unlink(missing_ok=True)
+        done = subprocess.run([*self.harness, self.commit, str(tree), "--threads", "1", *args], capture_output=True,
+                              text=True, cwd=self.root, env=dict(self.env, STAND_IN_CALLS=str(calls), **env))
+        return done, calls.read_text().splitlines() if calls.exists() else None
+
+    def test_a_configured_tree_dumps_by_its_name(self):
+        done, called = self.dump("named")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(called[0], str(self.named))
+
+    def test_a_tree_neither_a_directory_nor_configured_is_refused_before_any_build(self):
+        done, called = self.dump("nowhere", "--bin", "sites")
+        self.assertNotEqual(done.returncode, 0, done.stderr)
+        self.assertIn("names no tree `nowhere`: the trees are named", done.stderr)
+        self.assertIsNone(called)
+        self.assertEqual(list((self.root / "cache" / "dumps" / self.commit[:12] / "bin").glob("sites-*")), [])
 
 
 class OneStateOnBothSides(unittest.TestCase):
