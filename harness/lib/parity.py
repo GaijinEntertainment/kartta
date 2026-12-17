@@ -20,6 +20,7 @@ cache directory or at the paths it is given.
 
 import argparse
 import collections
+import ctypes
 import difflib
 import fcntl
 import hashlib
@@ -201,13 +202,6 @@ def wait_built(ask, answer, failed, pause=1.0):
         time.sleep(pause)
         answer, failed = ask("index_stats", {})
     return answer, failed or 'status="failed"' in answer
-
-
-def time_figures(stderr):
-    """The instructions retired and the user seconds /usr/bin/time -l reported in a server's stderr."""
-    retired = re.search(r"(\d+)\s+instructions retired", stderr)
-    user = re.search(r"([\d.]+)\s+user", stderr)
-    return int(retired.group(1)) if retired else float("nan"), float(user.group(1)) if user else float("nan")
 
 
 # --- reading answers --------------------------------------------------------------------------------------------------
@@ -1145,37 +1139,61 @@ def tools(args):
             print(f"  {parameter}: {kind or 'any'}{enum}{mark} — {text}")
 
 
+RUSAGE_INFO_V4 = 4
+
+
+class RusageInfoV4(ctypes.Structure):
+    """struct rusage_info_v4 of the macOS SDK's sys/resource.h: a 16-byte uuid, then 35 counters, of which
+    ri_user_time is the first and ri_instructions the 30th."""
+    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("counters", ctypes.c_uint64 * 35)]
+
+
+def rusage(pid):
+    """The instructions a live process has retired and its user seconds, read through macOS libproc's
+    proc_pid_rusage, whose ri_user_time counts Mach time units."""
+    info, timebase = RusageInfoV4(), (ctypes.c_uint32 * 2)()
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    if libproc.proc_pid_rusage(pid, RUSAGE_INFO_V4, ctypes.byref(info)) != 0:
+        raise RuntimeError(f"proc_pid_rusage of pid {pid} failed: errno {ctypes.get_errno()}")
+    ctypes.CDLL(None).mach_timebase_info(timebase)
+    return info.counters[29], info.counters[0] * timebase[0] / timebase[1] / 1e9
+
+
 def call(args):
     root = str(Path(args.tree).resolve())
     if len(args.calls) % 2:
         raise SystemExit("calls come in pairs: <tool> '<json arguments>'")
-    if args.cost and args.repeat < 2:
-        raise SystemExit("--cost takes --repeat 2 or more: it subtracts a session that asks each call once")
+    if args.cost and sys.platform != "darwin":
+        raise SystemExit("--cost reads the server's counters through macOS libproc, which this host lacks")
+    if args.cost and args.repeat < 1:
+        raise SystemExit("--cost takes --repeat 1 or more: it reads the cost of one pass")
     calls = [(args.calls[at], json.loads(args.calls[at + 1])) for at in range(0, len(args.calls), 2)]
     seen, took = collections.defaultdict(list), collections.defaultdict(list)
 
-    def session(repeat, keep):
-        """One server: index the tree, wait out its build, ask every call `repeat` times, keep the answers and their
-        ms when `keep`; returns the server's stderr, which holds /usr/bin/time's report under --cost."""
-        command = (["/usr/bin/time", "-l"] if args.cost else []) + [args.binary]
-        server = Server(command, server_env(threads=args.threads))
+    def session():
+        """One server: index the tree, wait out its build, ask every call --repeat times and keep the answers and
+        their ms; under --cost, the server's instructions and user seconds per pass of the calls, read before and
+        after the asks, so the build is left out."""
+        server = Server([args.binary], server_env(threads=args.threads))
         server.dialect.root = root
         check_calls([server.dialect.adapt(tool, arguments) for tool, arguments in calls], tool_schemas(server))
         text, failed = wait_built(server.call, *server.call("index_repo", {"root": root}))
         if failed:
             server.close()
             raise SystemExit(f"the index failed: {text.splitlines()[0][:300] if text else ''}")
-        log(f"server pid {child_of(server.proc.pid) if args.cost else server.proc.pid}: index held, asking")
-        for _ in range(repeat):
+        log(f"server pid {server.proc.pid}: index held, asking")
+        before = rusage(server.proc.pid) if args.cost else None
+        for _ in range(args.repeat):
             for tool, arguments in calls:
                 started = time.monotonic()
                 text, error = server.call(tool, arguments)
-                if keep:
-                    took[key_of(tool, arguments)].append((time.monotonic() - started) * 1000)
-                    seen[key_of(tool, arguments)].append(("ERROR " if error else "") + text)
-        return server.close()
+                took[key_of(tool, arguments)].append((time.monotonic() - started) * 1000)
+                seen[key_of(tool, arguments)].append(("ERROR " if error else "") + text)
+        after = rusage(server.proc.pid) if args.cost else None
+        server.close()
+        return None if before is None else [(end - start) / args.repeat for start, end in zip(before, after)]
 
-    reports = [session(args.repeat, True) for _ in range(args.restarts)]
+    costs = [session() for _ in range(args.restarts)]
     for key, texts in seen.items():
         distinct = list(dict.fromkeys(texts))
         ms = took[key]
@@ -1189,13 +1207,9 @@ def call(args):
             print("--- differs:")
             print("\n".join(difflib.unified_diff(distinct[0].splitlines(), other.splitlines(), n=1, lineterm="")))
     if args.cost:
-        once_instr, once_user = time_figures(session(1, False))
-        for number, report in enumerate(reports, 1):
-            instr, user = time_figures(report)
-            print(f"cost per pass of the calls, server {number}: "
-                  f"{(instr - once_instr) / (args.repeat - 1) / 1e9:.4f} G instructions, "
-                  f"{(user - once_user) / (args.repeat - 1):.3f} s user (R={args.repeat} minus R=1, over "
-                  f"{args.repeat - 1})")
+        for number, (instructions, user) in enumerate(costs, 1):
+            print(f"cost per pass of the calls, server {number}: {instructions / 1e9:.4f} G instructions, "
+                  f"{user * 1000:.2f} ms user (read in the session, R={args.repeat})")
 
 
 RECORD_LINE = re.compile(r"^<(\w+)(?: [^\n]*)?/>$", re.M)
@@ -1345,9 +1359,8 @@ def main():
     command.add_argument("--quiet", action="store_true", help="print only the count of distinct answers")
     command.add_argument("--threads", type=int, help="KARTTA_THREADS for the server (default: unset, every core)")
     command.add_argument("--cost", action="store_true",
-                         help="run each server under /usr/bin/time -l and one more that asks each call once, and "
-                              "print the instructions and user seconds of one pass of the calls: (R minus R=1) / "
-                              "(R - 1); takes --repeat 2 or more")
+                         help="print each server's instructions and user ms per pass of the calls, read through "
+                              "macOS libproc before and after the asks, so the index build is left out; macOS only")
     command = commands.add_parser("tools", help="list each MCP tool of a binary with its parameters")
     command.add_argument("binary")
     command.add_argument("names", nargs="*", help="only these tools (default: every tool)")

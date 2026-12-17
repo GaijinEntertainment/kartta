@@ -29,8 +29,9 @@ difference consists of.
   by hand, logs the server's PID, and reports the distinct answers and their ms. `--restarts` starts and indexes that
   many servers and pools their answers, so a call that differs between index builds reads as several distinct answers;
   `--threads` sets each server's `KARTTA_THREADS`; `--quiet` leaves the answers out and prints each call's counts line
-  alone, so the `--cost` line follows at once, not after a large answer; `--cost` takes `--repeat 2` or more and adds
-  one pass's instructions and user seconds for each server. An index that fails stops it.
+  alone, so the `--cost` line follows at once, not after a large answer; `--cost` adds, per server, one pass's
+  instructions and user ms, read in that server's session before and after the asks, on macOS alone. An index that
+  fails stops it.
   `parity diffcall <bin-a> <bin-b> <tree> <tool> '<json>' [--text]` lists the record lines only one answer holds;
   exit 2 when either answer is an error.
 - A throwaway graph fixture needs no test appended to a tracked file: put its files in a directory of their own, build
