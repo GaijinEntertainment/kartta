@@ -9,7 +9,10 @@
   adds to `.rs` files, the notices check where `notices/generate.py` exists, clippy, doc and the workspace tests with
   every feature, as CI runs them, in one warm target. It prints `tests passed=N failed=N suites=N` per commit,
   `FAIL <gate> <commit>` per failure, then `== done fail=<0|1>`, and exits with that value. Give it a target only
-  scratch worktrees build into.
+  scratch worktrees build into. A commit that passes every gate goes into `<target-dir>/gates-passed`, keyed by its
+  tree, its parent's tree and the script's own blob, and a later run prints `SKIP <commit>` for a commit that matches,
+  a reworded one or an unchanged prefix of a folded series; delete the file to run them all again. `gates rust --width
+  <repo> <commit>...` runs the width check alone, in any checkout, with no checkout of the commits and no build.
 - `gates lint <repo> <sha>...`: a non-Rust change's gates per commit, in seconds: `actionlint`, `shellcheck
   scripts/*.sh`, `rumdl check .`, `gates links` on the Markdown the commit changes, and `scripts/version.sh --check`.
 - `gates go <repo> <target-dir> <threads> <sha>...`: builds `libkartta_ffi.a`, then `go vet`, `go test -race` and
