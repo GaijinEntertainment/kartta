@@ -276,6 +276,9 @@ jobs:
       - name: time switches runs each switch with its own variables and the side with none with no switch's variable,
           rotates the sides and prints the instructions each switch turns off
         run: harness/harness time switches-selftest
+      - name: time linkmap counts each symbol of a link map in the section that holds it and against the crate of the
+          file that defines it
+        run: harness/harness time linkmap-selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race

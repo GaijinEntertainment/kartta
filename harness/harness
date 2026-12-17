@@ -132,6 +132,8 @@ GROUPS = {
         "qtally": ("qtally.py", [], (), "read the runs of query: held-index and query ms, slowest calls"),
         "cargo": ("candidates.sh", [], ("paths.cache",), "cold builds of a checkout under several cargo profiles"),
         "symsize": ("symsize.py", [], (), "two bins per function: symbols and text bytes"),
+        "linkmap": ("linkmap.py", [], (), "a bin's linked bytes per crate, object and section, from its ld64 link map"),
+        "linkmap-selftest": ("linkmapselftest.py", [], (), "what time linkmap attributes, over a fixture link map"),
         "resolve": ("ab.sh", [], (), "resolve-time A/B of two bins on one family, at the caller's thread count"),
         "selftest": ("timeabselftest.py", [], (), "what time ab runs in each round and prints, over a stand-in run"),
     }),
