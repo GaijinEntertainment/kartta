@@ -30,7 +30,8 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   `--keep DIR` keeps the two reports. Run it before trying blind candidates against a gap.
 - `time dhat <base.json> <head.json>`: two dhat profiles by bytes live at the peak, per kartta frame; the profiles come
   from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree>` runs a cold and
-  a warm dhat build per side and diffs each pair.
+  a warm dhat build per side and diffs each pair, in a directory of its own per pair and tree under
+  `<cache>/scratch/dhatpair/`, which it prints first.
 - `time roots [--at-once] <kartta-mcp> <threads> <root>...`: one server's memory as it indexes each root in turn, or all
   at once. `$(harness/harness config tree build-ab)` gives it the example configuration's preset of pinned public trees,
   whose entries hold still between runs while each checkout stays at its pin, for a build-setting A/B; a configuration
