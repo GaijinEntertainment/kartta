@@ -29,46 +29,59 @@ HISTORY = [
 ]
 
 
+def commit_history(repo, history):
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    for when, (subject, files) in enumerate(history):
+        for rel, text in files.items():
+            path = repo / rel
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text + "\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", subject, when=when)
+
+
+def git(repo, *args, when=0):
+    stamp = f"2026-01-01T00:{when:02d}:00Z"
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=selftest", "-c", "user.email=selftest@x", *args],
+                          check=True, capture_output=True, text=True,
+                          env=dict(os.environ, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp)).stdout
+
+
+def configure(root, *trees):
+    config = root / "config.toml"
+    config.write_text(f'[kartta]\ncheckout = "{root.as_posix()}"\n[paths]\ncache = "{root.as_posix()}/cache"\n'
+                      + "".join(f'[[trees]]\nname = "{tree.name}"\npath = "{tree.as_posix()}"\n'
+                                f'languages = ["rust"]\nprivate = false\n' for tree in trees))
+    return config
+
+
+def subjects(config, tree, *args):
+    return subprocess.run([sys.executable, str(LIB / "subjects.py"), tree, *args], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, env=dict(os.environ, HARNESS_CONFIG=str(config)))
+
+
 class Subjects(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         held = tempfile.TemporaryDirectory(prefix="subjects-selftest.", ignore_cleanup_errors=True)
         cls.addClassCleanup(held.cleanup)
         root = Path(held.name).resolve()
-        cls.repo = root / "tree"
-        cls.repo.mkdir()
-        cls.git("init", "-q", "-b", "main")
-        for when, (subject, files) in enumerate(HISTORY):
-            for rel, text in files.items():
-                path = cls.repo / rel
-                if text is None:
-                    path.unlink()
-                else:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(text + "\n")
-            cls.git("add", "-A")
-            cls.git("commit", "-q", "-m", subject, when=when)
-        cls.git("checkout", "-q", "-b", "side", "HEAD~1")
-        cls.git("commit", "-q", "--allow-empty", "-m", "an empty side commit", when=len(HISTORY))
-        (cls.repo / "src" / "b.rs").write_text("side\n")
-        cls.git("commit", "-q", "-am", "Change b on the side", when=len(HISTORY) + 1)
-        cls.git("checkout", "-q", "main")
-        cls.git("merge", "-q", "--no-ff", "-m", "Merge the side", "side", when=len(HISTORY) + 2)
-        cls.config = root / "config.toml"
-        cls.config.write_text(f'[kartta]\ncheckout = "{root.as_posix()}"\n[paths]\ncache = "{root.as_posix()}/cache"\n'
-                              f'[[trees]]\nname = "tree"\npath = "{cls.repo.as_posix()}"\nlanguages = ["rust"]\n'
-                              f'private = false\n')
-
-    @classmethod
-    def git(cls, *args, when=0):
-        stamp = f"2026-01-01T00:{when:02d}:00Z"
-        subprocess.run(["git", "-C", str(cls.repo), "-c", "user.name=selftest", "-c", "user.email=selftest@x", *args],
-                       check=True, capture_output=True,
-                       env=dict(os.environ, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp))
+        cls.repo = repo = root / "tree"
+        commit_history(repo, HISTORY)
+        git(repo, "checkout", "-q", "-b", "side", "HEAD~1")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "an empty side commit", when=len(HISTORY))
+        (repo / "src" / "b.rs").write_text("side\n")
+        git(repo, "commit", "-q", "-am", "Change b on the side", when=len(HISTORY) + 1)
+        git(repo, "checkout", "-q", "main")
+        git(repo, "merge", "-q", "--no-ff", "-m", "Merge the side", "side", when=len(HISTORY) + 2)
+        cls.config = configure(root, repo)
 
     def subjects(self, *args):
-        return subprocess.run([sys.executable, str(LIB / "subjects.py"), "tree", *args], capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL, env=dict(os.environ, HARNESS_CONFIG=str(self.config)))
+        return subjects(self.config, "tree", *args)
 
     def picked(self, *args):
         """The questions picked, newest first, each with its files, and the closing line."""
