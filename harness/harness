@@ -123,6 +123,8 @@ GROUPS = {
         "ab": ("timeab.py", [], (), "2 to 26 bins in turn: wall time, instructions, peak footprint"),
         "extract": ("extract_ab.py", [], (), "extraction alone on two extract-time bins, per language"),
         "samplediff": ("samplediff.py", [], (), "samples two extract-time bins on one root in turn: what a gap spends"),
+        "switches": ("switches.py", [], (), "one extract-time bin per named environment switch: what each turns off"),
+        "switches-selftest": ("switchesselftest.py", [], (), "what time switches runs and prints, over a stand-in run"),
         "dhat": ("dhatdiff.py", [], (), "two dhat profiles by bytes live at the peak, per frame"),
         "dhatpair": ("dhatpair.sh", [], BASE, "dhat runs of two revisions on one tree and their diff"),
         "roots": ("memroots.py", [], (), "one server's memory as it holds several roots"),
