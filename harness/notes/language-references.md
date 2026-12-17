@@ -10,11 +10,12 @@
   and pinned. They are read and never built. `compilers/git` answers how git lays out a repository, a worktree or a
   gitfile.
 - `compilers/archives.tsv` pins the tools a probe runs, one row per archive and host (name, platform as
-  `<system>-<machine>` in lower case, version, sha256, the directory inside the archive that becomes the tool's home,
-  and the URL). The same `setup compilers` downloads the row for this host, refuses an archive whose sha256 differs
-  before it unpacks anything, and moves that directory to `<cache>/compilers/<name>`, with the checksum in its
-  `.sha256`. A name with no row for this host is skipped with a line that says so. `jdk` is Temurin, for
-  `darwin-arm64` alone: `<cache>/compilers/jdk/bin/java`. Nothing is installed outside the cache.
+  `<system>-<machine>` in lower case, version, sha256, the directory inside the archive that becomes the tool's
+  home, and the URL). The same `setup compilers` downloads the row for this host, refuses an archive whose sha256
+  differs before it unpacks anything, and moves that directory to `<cache>/compilers/<name>`, with the checksum in its
+  `.sha256`. A name with no row for this host is skipped with a line that says so. `jdk` is Temurin, for `darwin-arm64`
+  alone: `<cache>/compilers/jdk/bin/java`. `kotlinc` is the Kotlin compiler's release archive, beside the JDK, at the
+  release `kotlin` is cloned at: raise both together. Nothing is installed outside the cache.
 - `typescript` at `v7.0.2` holds two compilers: the one written in TypeScript under `src` (`src/compiler`) and
   TypeScript 7's Go port under `tsc` (`tsc/internal`, `tsc/README.md`). Its test cases lie under two roots,
   `tests/cases` and `tsc/testdata/tests/cases`, their expected outputs under `tests/baselines/reference` and
@@ -34,7 +35,9 @@ configured checkout.
   kind, span and leaf text. Each pins the grammar version its `kartta-lang-*` crate uses: raise both together.
 - Censuses against a language's own toolchain: `rangecensus` (go/types, run with `GOPROXY=off`), `phpfieldcensus`
   (PHP on the pinned `php:8.5.12-cli` image: `docker run --rm --cpus N -v <dir>:/p:ro php:8.5.12-cli php /p/<file>`),
-  `rust` (impl census, impl sites and crate manifests) and `python` (an MRO check of a delta's pairs).
+  `rust` (impl census, impl sites and crate manifests), `python` (an MRO check of a delta's pairs) and `kotlin`
+  (`run.sh kotlinc` compiles a fixture with the pinned compiler on the pinned JDK, `run.sh kotlin` runs it; it runs
+  on `darwin-arm64` alone, the one host `archives.tsv` pins a JDK for, and refuses a tool at no pin).
 - Scratch-worktree probes, which no dump bin holds: `through` (callers a walk adds through a parent method),
   `filescope` (file-scope listings), `outside` (`find_implementations` of parents outside the graph) and
   `refreshprobe`. Each is a source file to place in a scratch worktree of kartta, with a `.sub` that adds the census

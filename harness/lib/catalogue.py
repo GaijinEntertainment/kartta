@@ -32,6 +32,8 @@ CATALOGUE = {
                   "<threads> <cap>; at.sh builds it against another checkout; wirepair.py and flagged.py read its "
                   "output"),
     "rangecensus": ("go", "go/types census of range statements of a Go tree: go run . <tree> (GOPROXY=off)"),
+    "kotlin": ("script", "the pinned Kotlin compiler on the pinned JDK, once setup compilers jdk kotlinc fetched them: "
+               "run.sh kotlinc <file.kt> -d <dir>, then run.sh kotlin -cp <dir> <class>"),
     "phpfieldcensus": ("script", "PHP field census: apply census-*.sub in a scratch worktree, run census.py, join.py"),
     "through": ("scratch", "callers a walk adds through a parent method: through.rs as crates/kartta-ffi/examples/; "
                 "runall.sh runs it per configured tree, sample.py draws rows"),
