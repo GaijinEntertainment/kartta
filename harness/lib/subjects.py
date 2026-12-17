@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """usage: harness search subjects <tree> [--range REVS] [--path PATHSPEC]... [--language L,...] [--files MIN-MAX]
                                  [--count N] [--skip-scopes S,...] [--tests REGEX]
-                                 [--tool NAME] [--args JSON] [--threads N]
+                                 [--tool NAME] [--args JSON] [--file-attrs A,...] [--depth N] [--threads N]
                                  [-- <server command>...]
 
-The commit-subject measurement: asks a tool call each picked commit's subject, on the tree at the commit's parent. It
-prints one row per commit with the call's time, then the call asked, the errors and the slowest call.
+The commit-subject measurement: asks a tool call each picked commit's subject, on the tree at the commit's parent, and
+counts the changed files among the first --depth (10) distinct non-test files of each answer. It prints one row per
+commit, then the call asked, the errors and the slowest call, and the two figures: the changed files hit, and the
+commits with a hit.
 
 It picks, newest first, from a configured tree's history: a commit outside merges whose scope is none of --skip-scopes
 and that changes between MIN and MAX source files (1-6) outside tests, up to --count commits (30). Without a server
@@ -24,6 +26,8 @@ commits scanned and why each one left out was left out.
   --tool, --args the call asked (find_symbols, {"query": "{subject}", "limit": 200}): each "{subject}" in a string of
                  the arguments becomes the question, and a tool that takes a root gets the checkout's, whatever --args
                  names
+  --file-attrs   the answer attributes that name a file, written name="value" with double quotes on the lines that open
+                 an element, each value read up to a trailing :line or :first-last (path,loc)
   --threads      the KARTTA_THREADS of the server
   <server command>  a kartta-mcp binary, or any MCP server over stdio; it starts with every KARTTA_ variable removed,
                  the explicit tool set, the watch, the update check, the content cache and the grep index off, once per
@@ -31,8 +35,9 @@ commits scanned and why each one left out was left out.
                  which leaves the tree alone, and indexes it with index_root or index_repo where the server lists one;
                  a relative path among its arguments is read from that clone
 
-A changed file is one the commit adds, modifies or deletes. The question is the subject without its scope: the
-scope is a leading [scope], or a leading word with no space that ends in a colon, as net/http: or fix(parser):.
+A changed file is one the commit adds, modifies or deletes. The score reads only the paths an answer names and does not
+check them against the parent, whose tree does not hold an added file. The question is the subject without its scope:
+the scope is a leading [scope], or a leading word with no space that ends in a colon, as net/http: or fix(parser):.
 """
 import argparse
 import json
@@ -50,6 +55,9 @@ import languages
 RECORD = "\x1e"
 FIELD = "\x1f"
 SCOPED = re.compile(r"\[(?P<bracket>[^\]]+)\]\s*(?P<rest>.*)|(?P<word>[^\s:\[]+):\s+(?P<after>.*)", re.S)
+ATTR = re.compile(r'([A-Za-z_][\w:.-]*)="((?:[^"\\]|\\.)*)"')
+ESCAPE = re.compile(r"\\(u\{([0-9a-fA-F]+)\}|.)")
+ESCAPED = {"t": "\t", "r": "\r", "n": "\n", "0": "\0"}
 TESTS = (r"(^|/)(tests?|testdata|__tests__|spec|benches)/|(^|/)tests?\.rs$|_test\.(go|py|rb)$|(^|/)test_[^/]*\.py$"
          r"|(^|/)conftest\.py$|\.(test|spec)\.[cm]?[jt]sx?$|_spec\.rb$")
 
@@ -217,19 +225,42 @@ def with_subject(value, asked):
     return value
 
 
-def ask(repo, picked, command, options):
-    """Asks each picked commit's question on a fresh server over the commit's parent; prints a row per commit with the
-    call's time and returns the error answers and the slowest call's ms."""
-    errors = slowest = 0
+def unescape(value):
+    """An attribute value as kartta-mcp writes it, a Rust string's Debug escapes, decoded."""
+    return ESCAPE.sub(lambda found: chr(int(found[2], 16)) if found[2] else ESCAPED.get(found[1], found[1]), value)
+
+
+def answer_files(text, attrs, tests, depth):
+    """The first `depth` distinct files outside tests that an answer's element lines name, in the order they name them;
+    a line that does not open with < is an element's body, as source code, and names none."""
+    files = []
+    for line in text.splitlines():
+        if not line.startswith("<"):
+            continue
+        for name, value in ATTR.findall(line):
+            if name in attrs:
+                path = re.sub(r":\d+(-\d+)?$", "", unescape(value))
+                if path not in files and not tests.search(path):
+                    files.append(path)
+                    if len(files) == depth:
+                        return files
+    return files
+
+
+def ask(repo, picked, command, options, tests):
+    """Asks each picked commit's question on a fresh server over the commit's parent; prints a row per commit and
+    returns the changed files hit, the commits with a hit, the error answers and the slowest call's ms."""
+    files_hit = commits_hit = errors = slowest = 0
     if not picked:
-        return errors, slowest
+        return files_hit, commits_hit, errors, slowest
     command = [os.path.abspath(shutil.which(command[0]) or command[0]), *command[1:]]
     template = json.loads(options.args)
+    attrs = set(options.file_attrs.split(","))
     with tempfile.TemporaryDirectory(prefix="subjects.", ignore_cleanup_errors=True) as held:
         clone = os.path.join(held, "tree")
         subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(repo), clone], check=True,
                        capture_output=True)
-        for commit, parent, asked, _ in picked:
+        for commit, parent, asked, changed in picked:
             subprocess.run(["git", "-C", clone, "clean", "-q", "-f", "-d", "-x"], check=True, capture_output=True)
             subprocess.run(["git", "-C", clone, "checkout", "-q", "--detach", "--force", parent], check=True,
                            capture_output=True)
@@ -253,10 +284,21 @@ def ask(repo, picked, command, options):
             if failed:
                 errors += 1
                 first = (text.strip().splitlines() or [""])[0]
-                print(f"{commit[:12]} {ms} ms {asked} (error: {first})", flush=True)
+                print(f"{commit[:12]} 0/{len(changed)} {ms} ms {asked} (error: {first})", flush=True)
                 continue
-            print(f"{commit[:12]} {ms} ms {asked}", flush=True)
-    return errors, slowest
+            found = answer_files(text, attrs, tests, options.depth)
+            hits = sum(path in found for path in changed)
+            files_hit += hits
+            commits_hit += hits > 0
+            print(f"{commit[:12]} {hits}/{len(changed)} {ms} ms {asked}", flush=True)
+    return files_hit, commits_hit, errors, slowest
+
+
+def positive(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value} is not a positive count")
+    return number
 
 
 def arguments():
@@ -271,6 +313,8 @@ def arguments():
     parser.add_argument("--tests", default=TESTS)
     parser.add_argument("--tool", default="find_symbols")
     parser.add_argument("--args", default='{"query": "{subject}", "limit": 200}')
+    parser.add_argument("--file-attrs", default="path,loc")
+    parser.add_argument("--depth", type=positive, default=10)
     parser.add_argument("--threads", type=int)
     argv = sys.argv[1:]
     split = argv.index("--") if "--" in argv else len(argv)
@@ -286,7 +330,7 @@ def main():
     picked, tally = select(tree["path"], options.range, options.path, source_claims(names), tests, fewest, most,
                            options.count, set(options.skip_scopes.split(",")) - {""})
     if command:
-        errors, slowest = ask(tree["path"], picked, command, options)
+        files_hit, commits_hit, errors, slowest = ask(tree["path"], picked, command, options, tests)
     else:
         for commit, _, asked, changed in picked:
             print(f"{commit[:12]} {asked}")
@@ -295,7 +339,10 @@ def main():
     print(f"{len(picked)} commits picked of {tally['scanned']} scanned in {options.range}: {tally['scope']} by scope, "
           f"{tally['files']} outside {fewest}-{most} source files and {tally['root']} with no parent left out")
     if command:
-        print(f"asked {options.tool} {options.args}: {errors} errors, slowest {slowest} ms")
+        print(f"asked {options.tool} {options.args} for the first {options.depth} non-test files: {errors} errors, "
+              f"slowest {slowest} ms")
+        print(f"changed files hit: {files_hit} of {sum(len(changed) for *_, changed in picked)}")
+        print(f"commits with a hit: {commits_hit} of {len(picked)}")
     return 0
 
 
