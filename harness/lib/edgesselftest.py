@@ -297,6 +297,24 @@ class Delta(unittest.TestCase):
         lines = self.compare(DELTA, "--show", "renamed", "--sample", "5", base=base, head=head)
         self.assertEqual(lines[-1], "  3 a.rs:4 main -> New @ b.rs:10  was:   3 a.rs:4 main -> Old @ b.rs:10")
 
+    def test_defs_split_the_pairs_moved_to_another_caller_by_its_span(self):
+        base = ("a.rs\t\\App\\run\t30\tb.rs\thelper\t10\t2\t31\na.rs\tinner\t40\tb.rs\thelper\t10\t2\t41\n"
+                "a.rs\tleft\t60\tb.rs\thelper\t10\t2\t61\na.rs\tlost\t90\tb.rs\thelper\t10\t2\t91\n")
+        head = ("a.rs\tRunner::run\t30\tb.rs\thelper\t10\t2\t31\na.rs\touter\t38\tb.rs\thelper\t10\t2\t41\n"
+                "a.rs\tright\t70\tb.rs\thelper\t10\t2\t61\na.rs\tghost\t88\tb.rs\thelper\t10\t2\t91\n")
+        defs = []
+        for name, text in (("base-defs.tsv", "a.rs\t\\\\App\\\\run\tfunc\t30\t35\na.rs\tinner\tfunc\t40\t42\n"
+                                             "a.rs\tleft\tfunc\t60\t62\na.rs\tlost\tfunc\t90\t92\n"),
+                           ("head-defs.tsv", "a.rs\tRunner::run\tmethod\t30\t35\na.rs\touter\tfunc\t38\t50\n"
+                                             "a.rs\tright\tfunc\t70\t80\n")):
+            (self.root / name).write_text(text, encoding="utf-8")
+            defs.append(str(self.root / name))
+        lines = self.compare(DELTA, "--defs", *defs, base=base, head=head)
+        self.assertEqual(lines[5], "removed pairs whose line binds the same target under another caller: 4")
+        self.assertEqual(lines[6], "  of those, the new caller's span against the old one's: same 1, enclosing 1, "
+                         "elsewhere 1, unknown 1")
+        self.assertNotIn("of those", "\n".join(self.compare(DELTA, base=base, head=head)))
+
     def test_edgenorm_sets_a_renamed_callee_aside(self):
         lines = self.compare(EDGENORM)
         for line in ("rebound: 0", "caller-renamed: 1", "callee-renamed: 1"):
