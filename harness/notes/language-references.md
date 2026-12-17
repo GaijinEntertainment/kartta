@@ -34,6 +34,9 @@ configured checkout, and one with no committed `Cargo.lock` against a copy of th
 - Parse trees: `tstree <language> <file> [word,...]` prints a file's tree-sitter parse one node per line with its
   field, kind, span and leaf text, under the grammar of the kartta language it names at the version the checkout's
   `Cargo.lock` pins, after it blanks each listed word to spaces; its build stops on a grammar that lock does not pin.
+- Syntax census: `census <root> <language>`, beside `tstree`, parses the files of a tree that kartta's walk keeps and
+  the language claims, and counts each named node kind by its parent's kind and its field. `--threads N` caps the
+  walk and the parses, which otherwise take every core.
 - Censuses against a language's own toolchain: `rangecensus` (go/types, run with `GOPROXY=off`), `phpfieldcensus`
   (PHP on the pinned `php:8.5.12-cli` image: `docker run --rm --cpus N -v <dir>:/p:ro php:8.5.12-cli php /p/<file>`),
   `rust` (impl census, impl sites and crate manifests), `python` (an MRO check of a delta's pairs) and `kotlin`
