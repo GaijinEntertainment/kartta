@@ -46,6 +46,9 @@ CATALOGUE = {
     "cpprepair": ("scratch", "each C++ repair pass's copy of a file and the parse errors it leaves: apply passes.sub "
                   "and example.sub, cargo build --release --locked --example cpprepair -p kartta-lang-cpp, then "
                   "cpprepair [--copy] <file>..., or cpprepair --tally < <list> for a row per file"),
+    "cppmarks": ("scratch", "the node that marks each C or C++ file as C++: apply marks.sub and example.sub, cargo "
+                 "build --release --locked --example cppmarks -p kartta-lang-cpp, then cppmarks <file>... or "
+                 "cppmarks < <list>"),
     "rust": ("script", "Rust impl census and sites over a tree, and crate manifests: implcensus.py, implsites.py, "
              "manifests.py"),
     "python": ("script", "Python MRO check of a delta's pairs: mrocheck.py"),

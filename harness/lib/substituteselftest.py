@@ -17,7 +17,7 @@ SUBSTITUTE = Path(__file__).resolve().parent / "substitute.py"
 ROUTER = Path(__file__).resolve().parent.parent / "harness"
 SOURCE = "fn a() {}\nfn b() {}\nfn b() {}\n"
 CHECKOUT = Path(__file__).resolve().parents[2]
-KEPT = ("cpprepair/passes.sub", "cpprepair/example.sub")
+KEPT = ("cpprepair/passes.sub", "cpprepair/example.sub", "cppmarks/marks.sub", "cppmarks/example.sub")
 
 
 class Substitute(unittest.TestCase):
