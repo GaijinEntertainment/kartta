@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Dump every side on every tree through dumpcache.py, one at a time, and print one tab-separated "<side> <tree> <dump>"
-# line each.
+# line each, and on stderr one line as each side and tree starts.
 # A checkout side's key is taken once, before the first dump, and a checkout edited since is refused.
 set -eu -o pipefail
 usage="usage: harness dump many [--bin B] [--language L] [--threads N] <side>=<rev|checkout>... -- <tree>..."
@@ -29,6 +29,7 @@ for side in "${sides[@]}"; do
 done
 for tree in "$@"; do
   for side in "${sides[@]}"; do
+    print -u2 -- "dump many: ${side%%=*} on $tree, $bin, started"
     dump=$(RAYON_NUM_THREADS=$threads $dumpcache "${side#*=}" "$tree" --bin "$bin" --language "$language" \
       --threads "$threads" --expect-key "${keys[$side]}" | tail -1) ||
       { printf '%s\t%s\tFAILED\n' "${side%%=*}" "$tree"; exit 1; }
