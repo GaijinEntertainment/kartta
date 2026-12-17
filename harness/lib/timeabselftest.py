@@ -120,8 +120,9 @@ class TimeAb(unittest.TestCase):
             record = json.loads(out_file.read_text())
         self.assertIsNone(code, err)
         self.assertEqual(kept, [1, 2, 3])
-        self.assertEqual({key: record[key] for key in ("args", "env", "rounds", "uptime_before", "uptime_after")},
-                         {"args": ["tree", "rust"], "env": ["K=V"], "rounds": 2,
+        self.assertEqual({key: record[key]
+                          for key in ("args", "env", "before", "rounds", "uptime_before", "uptime_after")},
+                         {"args": ["tree", "rust"], "env": ["K=V"], "before": None, "rounds": 2,
                           "uptime_before": "load averages: 0", "uptime_after": "load averages: 0"})
         self.assertEqual([(side["name"], side["bin"]) for side in record["sides"]], [("base", "p-bin"), ("b", "q-bin")])
         runs = {bin_: [{field: value * scale for field, value in FIGURES[bin_].items()} for scale in SPREAD[:2]]
@@ -130,6 +131,27 @@ class TimeAb(unittest.TestCase):
                                                       dict(runs["p-bin"][1], round=2, place=2)])
         self.assertEqual(record["sides"][1]["runs"], [dict(runs["q-bin"][0], round=1, place=2),
                                                       dict(runs["q-bin"][1], round=2, place=1)])
+
+    def test_before_runs_ahead_of_each_run_with_the_sides_name(self):
+        with tempfile.TemporaryDirectory(prefix="timeab-selftest.") as held:
+            log = Path(held) / "before.log"
+            seen = []
+            before, out_file = f'echo "$TIMEAB_SIDE $K" >> "{log}"', Path(held) / "ab.json"
+            calls, code, out, err = self.ab(
+                "2", "base=p-bin", "tip=q-bin", "--env", "K=V", "--before", before, "--out", str(out_file), "--",
+                "tree", on_run=lambda: seen.append(log.read_text().splitlines()))
+            kept = json.loads(out_file.read_text())["before"]
+        self.assertIsNone(code, err)
+        self.assertEqual(kept, before)
+        self.assertEqual(calls, ["p-bin", "q-bin", "q-bin", "p-bin"])
+        self.assertEqual(seen[-1], ["base V", "tip V", "tip V", "base V"])
+        self.assertEqual([lines[-1].split()[0] for lines in seen], ["base", "tip", "tip", "base"])
+        self.assertEqual([len(lines) for lines in seen], [1, 2, 3, 4])
+
+    def test_a_failing_before_stops_ahead_of_the_run(self):
+        calls, code, out, err = self.ab("2", "p-bin", "q-bin", "--before", "echo gone; exit 3", "--", "tree")
+        self.assertEqual(code, "--before exited 3 before a round 1:\ngone\n")
+        self.assertEqual(calls, [])
 
     def test_refuses_a_single_bin(self):
         calls, code, out, err = self.ab("2", "p-bin", "--", "tree")

@@ -15,14 +15,15 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   Each build's line ends with the 1, 5 and 15-minute load averages as the build ended (`load=`).
   Its first lines give the tree's entry count and, after the first build, the run's projected length; a build past
   `--limit` (default 1800 s) stops the run, and a whole volume or a home directory is refused before any build.
-- `time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [...] [--env K=V] [--out FILE] -- <args...>` runs two or more
-  measuring bins on the same arguments, each round rotating their order, so that over a multiple of the side count of
-  rounds each side takes each place equally often, and prints wall seconds, instructions retired and peak footprint per
-  run, then the medians (`tail -3`). A side goes by the name before its `=`, a revision or a label, or else by its
-  letter; `--out` keeps every run's figures as JSON, written again after each run, so a run stopped halfway keeps what
-  it measured. For a build's cost time `dump one --bin build-time --print-bin` with the languages named; for the walk or
-  the index give it the two probe bins `parity rev --example kartta-fs:probe` builds, one per revision, since a whole
-  engine build of a large tree takes many minutes and gigabytes.
+- `time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [...] [--env K=V] [--out FILE] [--before CMD] -- <args...>` runs
+  two or more measuring bins on the same arguments, each round rotating their order, so that over a multiple of the side
+  count of rounds each side takes each place equally often, and prints wall seconds, instructions retired and peak
+  footprint per run, then the medians (`tail -3`). A side goes by the name before its `=`, a revision or a label, or
+  else by its letter; `--out` keeps every run's figures as JSON, written again after each run, so a run stopped halfway
+  keeps what it measured; `--before` runs a shell command ahead of each run, outside its measurement, with
+  `TIMEAB_SIDE` set to the side's name. For a build's cost time `dump one --bin build-time --print-bin` with the
+  languages named; for the walk or the index give it the two probe bins `parity rev --example kartta-fs:probe` builds,
+  one per revision, since a whole engine build of a large tree takes many minutes and gigabytes.
 - `time extract <bin-a> <bin-b> <root> [--rounds N --language L --threads N]`: extraction alone on two
   `extract-time` bins, per language. `time samplediff <bin-a> <bin-b> <root>` runs each bin once on the root, in turn,
   under macOS `sample` and prints the frames whose share of the busy samples moved most, for what a gap spends; its
