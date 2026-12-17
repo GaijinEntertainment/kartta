@@ -177,7 +177,7 @@ for patch in "${patches[@]}"; do
       | tee -a "$log"
     rg -m 5 -e '^test .* has been running' -e '^running' <<< "$out" | sed 's/^/   /' | tee -a "$log"
     (( hung += 1 ))
-  elif [[ $1 == (sh|bash|zsh) ]]; then
+  elif [[ ${1:-} == (sh|bash|zsh) ]]; then
     print -- "FAILED $patch (pinned: the script exited $rc)" | tee -a "$log"
     [[ -n $out ]] && print -r -- "$out" | tail -3 | sed 's/^/   /' | tee -a "$log"
   elif read_failing; (( ${#names} )) && ! rg -q "$no_tests" <<< "$out"; then
