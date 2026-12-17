@@ -219,8 +219,9 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   `parity selftest`, which CI runs, checks these over stand-in builds.
 - `call` is for chasing a difference by hand. It indexes once per restart, waits out a building index, logs the server's
   PID, asks each call `--repeat` times, and reports how many distinct answers each call got with their ms (min, median,
-  max), with a diff between them. `--cost` adds a session asking each call once and prints one pass's instructions and
-  user seconds: (R minus R=1) / (R - 1). `diffcall` waits out a building index too, and exits 2 when either answer is an
+  max), with a diff between them. `--cost` prints each server's instructions and user ms per pass of the calls, read
+  through macOS libproc's `proc_pid_rusage` before and after the asks of that session, so the index build is left out
+  of the figure; it runs on macOS alone. `diffcall` waits out a building index too, and exits 2 when either answer is an
   error. `compare --drop-lines REGEX` deletes matching lines on both sides, for a record or note a change adds. Like
   `answers`, it removes every `KARTTA_*` variable, so cap the threads with `--threads`, not with the environment.
 

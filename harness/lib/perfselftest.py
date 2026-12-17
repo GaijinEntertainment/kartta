@@ -2,7 +2,8 @@
 """usage: harness parity selftest
 
 Checks that the servers parity and eval start get KARTTA_UPDATE_CHECK=off, that `parity compare --timing` sums each
-tool's ms and lists the slow calls of two answers files, and what
+tool's ms and lists the slow calls of two answers files, that `parity call --cost` reads a server's counters before and
+after the asks of its own session, through libproc on macOS, and what
 `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
 starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
@@ -517,6 +518,84 @@ class Perf(unittest.TestCase):
                 sys.argv = argv
             self.assertIn("+y", b.read_text().splitlines())
         self.assertEqual(exited.exception.code, 1)
+
+    def call_with_cost(self, counters, *flags):
+        """`parity call --cost` over stand-in servers whose counters read `counters` in turn: its exit code, each
+        server's start, index, asks and counter reads in order, and the lines it printed."""
+        events = []
+
+        class Server:
+            def __init__(self, command, env):
+                events.append(("start", *command))
+                self.dialect = parity.Dialect({"index_repo": {}, "find_callers": {"properties": {"name": {}}}})
+                self.proc = argparse.Namespace(pid=4242)
+
+            def call(self, tool, arguments):
+                events.append(("index",) if tool == "index_repo" else ("ask",))
+                return '<index status="ready"/>' if tool == "index_repo" else "answer", False
+
+            def close(self):
+                return ""
+
+        def rusage(pid):
+            events.append(("read",))
+            return next(readings)
+
+        real, readings = (parity.Server, parity.rusage, sys.platform), iter(counters)
+        parity.Server, parity.rusage, sys.platform = Server, rusage, "darwin"
+        argv, sys.argv = sys.argv, ["parity.py", "call", "kartta-mcp", str(self.tree), "find_callers", '{"name": "a"}',
+                                    "--quiet", "--cost", *flags]
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as end:
+                parity.main()
+        finally:
+            parity.Server, parity.rusage, sys.platform = real
+            sys.argv = argv
+        return end.exception.code, events, out.getvalue().splitlines()
+
+    def test_call_cost_reads_one_pass_inside_each_session(self):
+        code, events, lines = self.call_with_cost([(1e9, 1.0), (1.5e9, 1.2), (3e9, 2.0), (3.4e9, 2.1)],
+                                                  "--repeat", "2", "--restarts", "2")
+        session = [("start", "kartta-mcp"), ("index",), ("read",), ("ask",), ("ask",), ("read",)]
+        self.assertEqual((code, events), (0, session * 2))
+        self.assertEqual(lines[-2:], [
+            "cost per pass of the calls, server 1: 0.2500 G instructions, 100.00 ms user (read in the session, R=2)",
+            "cost per pass of the calls, server 2: 0.2000 G instructions, 50.00 ms user (read in the session, R=2)",
+        ])
+
+    def test_call_cost_takes_one_pass(self):
+        code, events, lines = self.call_with_cost([(1e9, 1.0), (1.1e9, 1.01)])
+        self.assertEqual(len(events), 5)
+        self.assertEqual(lines[-1], "cost per pass of the calls, server 1: 0.1000 G instructions, 10.00 ms user "
+                                    "(read in the session, R=1)")
+
+    def test_call_cost_refuses_no_pass(self):
+        code, events, lines = self.call_with_cost([], "--repeat", "0")
+        self.assertEqual((code, events), ("--cost takes --repeat 1 or more: it reads the cost of one pass", []))
+
+    @unittest.skipUnless(sys.platform == "darwin", "libproc is macOS's")
+    def test_rusage_reads_a_live_process_in_user_seconds(self):
+        import resource
+        child = subprocess.Popen([sys.executable, "-I", "-c", "import sys\nsys.stdin.readline()\n"
+                                  "sum(range(20_000_000))\nprint(flush=True)\nsys.stdin.readline()\n"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            spent = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+            before = parity.rusage(child.pid)
+            child.stdin.write(b"\n")
+            child.stdin.flush()
+            child.stdout.readline()
+            after = parity.rusage(child.pid)
+        finally:
+            child.stdin.close()
+            child.stdout.close()
+            child.wait()
+        spent = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - spent
+        self.assertGreater(after[0] - before[0], 100_000_000)
+        self.assertGreater(after[1], before[1])
+        self.assertAlmostEqual(after[1], spent, delta=0.05 + spent / 10)
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()
