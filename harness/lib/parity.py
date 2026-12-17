@@ -653,7 +653,7 @@ def graph_masks(language):
 SLOW_MS = 500
 
 
-def timing(a, b):
+def timing(a, b, say):
     """Per tool the ms of the calls both runs asked, summed per side, and each such call that took SLOW_MS or more on
     either side, slowest first."""
     sums = collections.defaultdict(lambda: [0, 0.0, 0.0])
@@ -666,27 +666,46 @@ def timing(a, b):
         row[2] += ms_b
         if max(ms_a, ms_b) >= SLOW_MS:
             slow.append((max(ms_a, ms_b), ms_a, ms_b, key))
-    print("ms of the calls both runs asked, per tool:")
-    print(f"{'tool':22} {'calls':>6} {'ms-a':>10} {'ms-b':>10} {'b vs a':>7}")
+    say("ms of the calls both runs asked, per tool:")
+    say(f"{'tool':22} {'calls':>6} {'ms-a':>10} {'ms-b':>10} {'b vs a':>7}")
     for tool, (calls, ms_a, ms_b) in sorted(sums.items()):
         change = f"{(ms_b - ms_a) / ms_a * 100:+6.1f}%" if ms_a else "      -"
-        print(f"{tool:22} {calls:6} {ms_a:10.1f} {ms_b:10.1f} {change}")
-    print(f"calls of {SLOW_MS} ms or more on either side: {len(slow)}")
+        say(f"{tool:22} {calls:6} {ms_a:10.1f} {ms_b:10.1f} {change}")
+    say(f"calls of {SLOW_MS} ms or more on either side: {len(slow)}")
     for _, ms_a, ms_b, key in sorted(slow, reverse=True):
-        print(f"  a {ms_a:9.1f}  b {ms_b:9.1f}  {key[:300]}")
+        say(f"  a {ms_a:9.1f}  b {ms_b:9.1f}  {key[:300]}")
 
 
 def compare(args):
+    """The compare report, whole on stdout, or with --out whole in the file, written once both answers files are read,
+    and on stdout without its per-call records: the counts and the verdict."""
+    report = []
+
+    def say(line="", detail=False):
+        if args.out:
+            report.append(line)
+        if not (args.out and detail):
+            print(line)
+
+    if args.out:
+        print(f"whole report: {args.out}")
+    code = compare_report(args, say)
+    if args.out:
+        Path(args.out).write_text("\n".join(report) + "\n", encoding="utf-8")
+    return code
+
+
+def compare_report(args, say):
     meta_a, a = load(args.a)
     meta_b, b = load(args.b)
     for field in ("plan", "stride", "sample", "tree", "grep_index", "below"):
         if meta_a.get(field) != meta_b.get(field):
-            print(f"warning: the runs differ in {field}: {meta_a.get(field)!r} vs {meta_b.get(field)!r}")
+            say(f"warning: the runs differ in {field}: {meta_a.get(field)!r} vs {meta_b.get(field)!r}")
     # A run before the field was recorded spoke index_repo. The keys stay in the plan's words either way, so the two
     # line up, and an answer that names the index tool differs as it should.
     tools_a, tools_b = (meta.get("index_tool", "index_repo") for meta in (meta_a, meta_b))
     if tools_a != tools_b:
-        print(f"note: a's server speaks {tools_a}, b's {tools_b}: calls line up by the plan's words")
+        say(f"note: a's server speaks {tools_a}, b's {tools_b}: calls line up by the plan's words")
     keys = list(a) + [key for key in b if key not in a]
     differ = {key for key in keys if key in a and key in b
               and (untimed(a[key]) != untimed(b[key]) or a[key]["error"] != b[key]["error"])}
@@ -742,41 +761,41 @@ def compare(args):
                 untraced.append(key)
             else:
                 traced[(a[source]["tool"])] += 1
-    print(f"calls: a={len(a)} b={len(b)} differ={len(differ)} one-sided={sum(traced.values()) + len(untraced)}")
+    say(f"calls: a={len(a)} b={len(b)} differ={len(differ)} one-sided={sum(traced.values()) + len(untraced)}")
     if masking:
         dropped = f", lines dropped {args.drop_lines}" if args.drop_lines else ""
-        print(f"masked: attributes {names or '-'}, patterns {args.mask_text or '-'}{dropped}; "
-              f"{len(unexplained)} still differ once masked")
+        say(f"masked: attributes {names or '-'}, patterns {args.mask_text or '-'}{dropped}; "
+            f"{len(unexplained)} still differ once masked")
         if args.mask_floor:
-            print(f"left out: {len(floored)} differing calls that set a confidence floor; read them with diffcall")
+            say(f"left out: {len(floored)} differing calls that set a confidence floor; read them with diffcall")
     extra = f" {'masked':>6}" if masking else ""
     extra += f" {'drop-a':>6} {'drop-b':>6} {'drop-only':>9}" if args.drop_lines else ""
-    print(f"{'tool':22} {'calls':>6} {'differ':>6} {'only-a':>6} {'only-b':>6}{extra}")
+    say(f"{'tool':22} {'calls':>6} {'differ':>6} {'only-a':>6} {'only-b':>6}{extra}")
     for tool in sorted(table):
         row = table[tool]
         extra = f" {row['unexplained']:6}" if masking else ""
         extra += " {:6} {:6} {:9}".format(*drops[tool]) if args.drop_lines else ""
-        print(f"{tool:22} {row['calls']:6} {row['differ']:6} {row['only_a']:6} {row['only_b']:6}{extra}")
+        say(f"{tool:22} {row['calls']:6} {row['differ']:6} {row['only_a']:6} {row['only_b']:6}{extra}")
     if args.by_language:
         languages = collections.Counter()
         for key in differ:
             found = set(LANG_ATTR.findall(a[key]["text"])) | set(LANG_ATTR.findall(b[key]["text"]))
             for language in found or {"-"}:
                 languages[(a[key]["tool"], language)] += 1
-        print("differing answers by tool and the languages their records name (- when none does):")
+        say("differing answers by tool and the languages their records name (- when none does):")
         for (tool, language), count in sorted(languages.items(), key=lambda item: (item[0][0], -item[1])):
-            print(f"  {tool:22} {language:10} {count:6}")
+            say(f"  {tool:22} {language:10} {count:6}")
     if args.timing:
-        timing(a, b)
+        timing(a, b, say)
     if traced:
-        print("one-sided queries, by the tool whose differing answer they came from (already counted there):")
+        say("one-sided queries, by the tool whose differing answer they came from (already counted there):")
         for tool, count in traced.most_common():
-            print(f"  {tool:22} {count:6}")
+            say(f"  {tool:22} {count:6}")
     if untraced:
-        print(f"UNTRACED one-sided queries: {len(untraced)} - a change of the symbol list shifts the plan's sample; "
-              "with no such change the plan is not deterministic, fix it:")
+        say(f"UNTRACED one-sided queries: {len(untraced)} - a change of the symbol list shifts the plan's sample; "
+            "with no such change the plan is not deterministic, fix it:")
         for key in untraced[:args.show]:
-            print(f"  {'a' if key in a else 'b'} only: {key[:300]}")
+            say(f"  {'a' if key in a else 'b'} only: {key[:300]}")
     shown = collections.Counter()
     for key in keys:
         if key not in unexplained:
@@ -785,21 +804,27 @@ def compare(args):
         shown[tool] += 1
         if shown[tool] > args.show:
             continue
-        print(f"\n=== {tool} #{shown[tool]}: {json.dumps(a[key]['args'], ensure_ascii=False)[:600]}")
+        say(f"\n=== {tool} #{shown[tool]}: {json.dumps(a[key]['args'], ensure_ascii=False)[:600]}", detail=True)
+        if args.records:
+            if a[key]["error"] != b[key]["error"]:
+                say(f"error: a {a[key]['error']}, b {b[key]['error']}", detail=True)
+            texts = (masked(drop(untimed(side[key]))[0]) for side in (a, b))
+            print_only_records(*texts, args.lines, args.width, lambda line: say(line, detail=True))
+            continue
         diff = list(difflib.unified_diff(
             (("ERROR " if a[key]["error"] else "") + a[key]["text"]).splitlines(),
             (("ERROR " if b[key]["error"] else "") + b[key]["text"]).splitlines(),
             fromfile=args.a, tofile=args.b, n=args.context, lineterm=""))
         for line in diff[:args.lines]:
-            print(line[:args.width])
+            say(line[:args.width], detail=True)
         if len(diff) > args.lines:
-            print(f"... {len(diff) - args.lines} more diff lines")
+            say(f"... {len(diff) - args.lines} more diff lines", detail=True)
     if masking:
         clean = not unexplained and not untraced
-        print("\nIDENTICAL once masked" if clean else "\nDIFFERENT once masked")
+        say("\nIDENTICAL once masked" if clean else "\nDIFFERENT once masked")
         return 0 if clean else 1
     clean = not differ and not traced and not untraced
-    print("\nIDENTICAL" if clean else "\nDIFFERENT")
+    say("\nIDENTICAL" if clean else "\nDIFFERENT")
     return 0 if clean else 1
 
 
@@ -1173,8 +1198,24 @@ def call(args):
                   f"{args.repeat - 1})")
 
 
-RECORD_LINE = re.compile(r"^<(\w+) [^\n]*/>$", re.M)
+RECORD_LINE = re.compile(r"^<(\w+)(?: [^\n]*)?/>$", re.M)
 KIND_ATTR = re.compile(r'\bkind="([^"]+)"')
+
+
+def print_only_records(text_a, text_b, show, width, say=print):
+    """The record lines only one of two answers holds, per side and grouped by tag and kind, largest group first:
+    each group's count and its first `show` lines, cut at `width` characters."""
+    records = [collections.Counter(match.group(0) for match in RECORD_LINE.finditer(text)) for text in (text_a, text_b)]
+    for label, only in (("only a", records[0] - records[1]), ("only b", records[1] - records[0])):
+        groups = collections.defaultdict(list)
+        for line, count in only.items():
+            kind = KIND_ATTR.search(line)
+            groups[(RECORD_LINE.match(line).group(1), kind.group(1) if kind else "-")].extend([line] * count)
+        say(f"{label}: {sum(only.values())} records")
+        for (tag, kind), lines in sorted(groups.items(), key=lambda item: -len(item[1])):
+            say(f"  {tag} kind={kind}: {len(lines)}")
+            for line in sorted(lines)[:show]:
+                say(f"    {line[:width]}")
 
 
 def diffcall(args):
@@ -1191,22 +1232,12 @@ def diffcall(args):
         server.close()
         answers.append(("ERROR " if error else "") + text)
         errors.append(error or failed)
-    records = [collections.Counter(match.group(0) for match in RECORD_LINE.finditer(text)) for text in answers]
     heads = [next(iter(text.splitlines()), "") for text in answers]
     print(f"a: {heads[0][:300]}\nb: {heads[1][:300]}")
     if args.text:
         for line in difflib.unified_diff(answers[0].splitlines(), answers[1].splitlines(), "a", "b", lineterm="", n=0):
             print(line[:args.width])
-    for label, only in (("only a", records[0] - records[1]), ("only b", records[1] - records[0])):
-        groups = collections.defaultdict(list)
-        for line, count in only.items():
-            kind = KIND_ATTR.search(line)
-            groups[(RECORD_LINE.match(line).group(1), kind.group(1) if kind else "-")].extend([line] * count)
-        print(f"{label}: {sum(only.values())} records")
-        for (tag, kind), lines in sorted(groups.items(), key=lambda item: -len(item[1])):
-            print(f"  {tag} kind={kind}: {len(lines)}")
-            for line in sorted(lines)[:args.show]:
-                print(f"    {line[:args.width]}")
+    print_only_records(*answers, args.show, args.width)
     if any(errors):
         print(f"ERROR: {' and '.join(side for side, error in zip('ab', errors) if error)} answered an error, so the "
               "records above compare nothing (exit 2)")
@@ -1240,7 +1271,9 @@ def main():
     command.add_argument("a")
     command.add_argument("b")
     command.add_argument("--show", type=int, default=3, help="differences printed per tool (default 3)")
-    command.add_argument("--lines", type=int, default=80, help="diff lines printed per difference (default 80)")
+    command.add_argument("--lines", type=int, default=80,
+                         help="diff lines printed per difference, or record lines per tag and kind under --records "
+                              "(default 80)")
     command.add_argument("--context", type=int, default=2, help="context lines in each diff (default 2)")
     command.add_argument("--width", type=int, default=400, help="characters printed per diff line (default 400)")
     command.add_argument("--mask", action="append", default=[], metavar="ATTR[,ATTR...]",
@@ -1268,6 +1301,12 @@ def main():
                               "then counts per tool the lines deleted from each side's differing answers (drop-a, "
                               "drop-b) and the answers that differ under every other mask and compare equal once "
                               "the lines are deleted (drop-only)")
+    command.add_argument("--out", metavar="FILE",
+                         help="write the whole report to FILE, once both answers files are read, and print it "
+                              "without the per-call diffs or records")
+    command.add_argument("--records", action="store_true",
+                         help="print for each differing call, in place of its diff, the record lines only one side "
+                              "holds once masked, grouped by tag and kind as diffcall groups them")
     command = commands.add_parser("perf", help="alternate two binaries building one tree")
     command.add_argument("binary_a")
     command.add_argument("binary_b")

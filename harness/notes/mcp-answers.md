@@ -49,7 +49,9 @@ difference consists of.
   change is meant to move, `--mask-text REGEX` the notes it rewords, `--drop-lines REGEX` a record or note it adds,
   `--mask-counts` what every added or removed symbol moves (an extraction change), `--mask-graph LANG` an edge change
   of one language, `--mask-floor` the calls whose `min_confidence` floor drops a demoted edge, and `--by-language`
-  splits differing answers by the `lang=` of their records.
+  splits differing answers by the `lang=` of their records. `--records` prints, in place of each differing call's diff,
+  the record lines only one side holds once masked, grouped by tag and kind as `diffcall` groups them, and `--out FILE`
+  writes the whole report to the file and prints it without the per-call diffs or records.
 - `--drop-lines` deletes the matching lines and nothing else, so an element whose child lines it drops stays open on one
   side against the other side's self-closing form, and the call still differs. Answers that differ only by
   `<ambiguous .../>` children of a `<match>` read `IDENTICAL once masked` under
