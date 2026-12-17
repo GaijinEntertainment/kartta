@@ -2,12 +2,14 @@
 //! symbol, with the confidence of the tier that bound it. Calls are the `edges` dump's. Each definition is selected by
 //! its file and its line, as `edges` selects it.
 //!
-//! usage: sites <root> <out.tsv> [language[,language...]=rust]
+//! usage: sites <root> <out.tsv> [language[,language...]=rust] [ms.tsv]
 //! out.tsv: site_file \t site_qn \t site_line \t target_file \t target_qn \t target_line \t confidence \t line
 //! \t access \t kind
 //! site_line is the line the using definition starts on; line is the line of the use; access is read, write, update
 //! or type; kind is the target's kind as answers label it: func, method, class, field, alias and the rest.
 //! `harness edges delta` keys these rows by the use's line and access, so each site compares on its own.
+//! ms.tsv, when given: path \t ms, the milliseconds each file of the family took to list its definitions' uses, in the
+//! index's order, for a dump that runs long.
 //! stderr: build time, resolution summary, and the sum over definitions of the uses no definition took.
 
 use std::collections::HashSet;
@@ -18,10 +20,12 @@ use kartta::{BuildOptions, Engine, IgnoreSources, Selector, SiteQuery};
 use rayon::prelude::*;
 
 fn main() {
+    let usage = "usage: sites <root> <out.tsv> [language,...] [ms.tsv]";
     let mut args = std::env::args().skip(1);
-    let root = args.next().expect("usage: sites <root> <out.tsv> [language,...]");
-    let out_path = args.next().expect("usage: sites <root> <out.tsv> [language,...]");
+    let root = args.next().expect(usage);
+    let out_path = args.next().expect(usage);
     let names = args.next().unwrap_or_else(|| "rust".to_owned());
+    let ms_path = args.next();
     let names: Vec<&str> = names.split(',').collect();
 
     let mut options = BuildOptions::default();
@@ -58,9 +62,11 @@ fn main() {
         .map(|entry| entry.path().to_owned())
         .filter(|path| engine.graph_of(path).is_some_and(|(name, _)| name == family))
         .collect();
-    let per_file: Vec<(Vec<String>, usize)> = paths
+    let timed = ms_path.is_some();
+    let per_file: Vec<_> = paths
         .par_iter()
         .map(|path| {
+            let started = timed.then(Instant::now);
             let mut uses = Vec::new();
             let mut ambiguous = 0;
             let mut seen = HashSet::new();
@@ -94,13 +100,17 @@ fn main() {
                     ));
                 }
             }
-            (uses, ambiguous)
+            (uses, ambiguous, started.map(|started| started.elapsed()))
         })
         .collect();
 
     let mut out = BufWriter::new(std::fs::File::create(&out_path).expect("the output file"));
+    let mut times = ms_path.map(|path| BufWriter::new(std::fs::File::create(path).expect("the ms file")));
     let (mut uses, mut ambiguous) = (0usize, 0usize);
-    for (lines, file_ambiguous) in per_file {
+    for (path, (lines, file_ambiguous, took)) in paths.iter().zip(per_file) {
+        if let (Some(times), Some(took)) = (&mut times, took) {
+            writeln!(times, "{path}\t{:.3}", took.as_secs_f64() * 1e3).expect("the ms file");
+        }
         ambiguous += file_ambiguous;
         for line in lines {
             uses += 1;
@@ -108,5 +118,8 @@ fn main() {
         }
     }
     out.flush().expect("the output file");
+    if let Some(mut times) = times {
+        times.flush().expect("the ms file");
+    }
     eprintln!("uses={uses} ambiguous_per_symbol_sum={ambiguous}");
 }
