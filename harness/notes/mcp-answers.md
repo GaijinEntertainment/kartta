@@ -18,11 +18,12 @@ difference consists of.
   differ in plan version, stride, sample, tree or grep index, and compares them all the same. It reads a refresh
   answer without its `elapsed_ms`, the time the refresh took, as it ignores each call's `ms`. `--timing` prints the
   latency of the two runs: per tool the ms summed over the calls both asked, and each call of 500 ms or more.
-- `parity pair [--threads N] [--stride N] [--sample N] <base> <tip> <out-dir> <tree>...` runs `rev`, `answers` and
-  `compare` per tree. Each tree's whole report goes to `<out-dir>/<tree>-compare.txt`; the output keeps it up to the
-  first diff and ends with one summary line per tree. Exit 1 when any tree differs or a run failed. Two trees whose
-  last path components match are refused before any build, since their files would share names. Its `--stride` and
-  `--sample` hold for every tree: run it once per tree to give each its own.
+- `parity pair [--threads N] [--stride N] [--sample N] [<compare options>] <base> <tip> <out-dir> <tree>...` runs `rev`,
+  `answers` and `compare` per tree, and hands `compare` its `--show`, `--mask`, `--mask-text`, `--mask-graph`,
+  `--mask-counts`, `--mask-floor` and `--drop-lines`. Each tree's whole report goes to `<out-dir>/<tree>-compare.txt`;
+  the output keeps it up to the first diff and ends with one summary line per tree. Exit 1 when any tree differs or a
+  run failed. Two trees whose last path components match are refused before any build, since their files would share
+  names. Its options hold for every tree: run it once per tree to give each its own.
 - `parity call <binary> <tree> <tool> '<json>' [--repeat N] [--restarts N] [--threads T] [--quiet] [--cost]` asks calls
   by hand, logs the server's PID, and reports the distinct answers and their ms. `--restarts` starts and indexes that
   many servers and pools their answers, so a call that differs between index builds reads as several distinct answers;
