@@ -3,7 +3,7 @@
 # worktree, with fmt, lint, the build and the tests capped at <jobs> threads.
 usage="usage: harness gates node <repo> <target-dir> <jobs> <sha>..."
 (( $# >= 4 )) || { print -u2 -- "$usage"; exit 64; }
-repo=$1 target=$2 jobs=$3
+repo=${1:a} target=${2:a} jobs=$3
 shift 3
 if [[ $jobs != <1-> ]] || git -C "$repo" rev-parse -q --verify "$jobs^{commit}" >/dev/null; then
   print -u2 -- "<jobs> is a thread count, and $jobs is not one or names a commit"

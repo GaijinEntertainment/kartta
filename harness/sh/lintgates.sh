@@ -6,7 +6,7 @@
 # with the number of failed gates.
 set -u
 (( $# >= 2 )) || { print -u2 -- "usage: harness gates lint <repo> <sha>..."; exit 64; }
-repo=$1
+repo=${1:a}
 shift
 worktree=$(mktemp -d /tmp/lintgates.XXXXXX)
 rmdir "$worktree"
