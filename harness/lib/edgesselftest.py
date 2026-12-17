@@ -15,6 +15,8 @@ hand-written delta, `includes` dump and tree, and checks the class each pair lan
 tallies as reaching a callee and what its sample prints per class.
 It checks which lines of hand-written C# the directive reader of `builds.py` selects in a build, and the builds its
 project reader finds in throwaway projects, with each symbol's state in them.
+It runs `edges builds` over a hand-written delta and a throwaway tree of C# files and projects, and checks the score it
+gives each row's call and target lines over the builds of their projects, and what it counts as not followed.
 It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
@@ -759,6 +761,312 @@ class ProjectBuilds(unittest.TestCase):
         self.assertEqual((counts["imports_not_followed"], counts["builds_unknown"]), (2, 2))
         found, counts, _ = self.builds((("b/B.csproj", "<Project>\n"),), "b/B.csproj")
         self.assertEqual((found, counts["projects_unread"]), ([builds.OPEN], 1))
+
+
+BUILDS = Path(__file__).resolve().parent / "builds.py"
+BUILD_TREE = {
+    "Directory.Build.props": "<Project><PropertyGroup><DefineConstants>$(DefineConstants);SHARED</DefineConstants>"
+                             "</PropertyGroup></Project>\n",
+    "common.props": "<Project><PropertyGroup><DefineConstants>$(DefineConstants);COMMON</DefineConstants>"
+                    "</PropertyGroup></Project>\n",
+    "lib/Lib.csproj": """\
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net472</TargetFrameworks>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'NET8.0'">
+    <DefineConstants>$(DefineConstants);FAST</DefineConstants>
+  </PropertyGroup>
+  <Choose>
+    <When Condition="'Shipping' == '$(Configuration)' or true and false">
+      <PropertyGroup><DefineConstants>$(DefineConstants);SHIP</DefineConstants></PropertyGroup>
+    </When>
+  </Choose>
+  <PropertyGroup Condition="Exists('x.txt')">
+    <DefineConstants>$(DefineConstants);MAYBE</DefineConstants>
+  </PropertyGroup>
+</Project>
+""",
+    "lib/A.cs": """\
+#define LOCAL
+namespace N {
+class A {
+    void Run() {
+        Helper();
+#if FAST
+        Helper();
+#endif
+#if NETFRAMEWORK && !(FAST || NEVER)
+        Fast();
+#elif FAST
+        Helper();
+#else
+        Helper();
+#endif
+#if DEBUG
+        Helper();
+#endif
+#if SHARED && LOCAL && NET8_0_OR_GREATER == FAST // net8.0 defines both, net472 neither
+        Helper();
+#endif
+#if MAYBE
+        Helper();
+#endif
+#if SHIP
+        Helper();
+#endif
+#if NETSTANDARD
+        Helper();
+#endif
+    }
+#if FAST
+    void Fast() {}
+#endif
+    void Helper() {}
+}}
+""",
+    "loose/B.cs": "class B {\n#if ANY\n    void Go() {}\n#endif\n}\n",
+    "app/App.csproj": """\
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\\common.props" />
+  <Import Project="$(Missing)/other.props" Condition="'$(Missing)' != ''" />
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <DefineConstants>OWN</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Missing)' == 'x'">
+    <DefineConstants>$(DefineConstants);GIVEN</DefineConstants>
+  </PropertyGroup>
+  <Import Project="nightly.props" />
+</Project>
+""",
+    "app/nightly.props": "<Project><PropertyGroup Condition=\"'$(Configuration)' == 'Nightly'\">"
+                         "<DefineConstants>$(DefineConstants);NIGHTLY</DefineConstants></PropertyGroup></Project>\n",
+    "app/G.cs": "#if GIVEN\nclass G {}\n#endif\n",
+    "app/C.cs": """\
+class C {
+#if OWN && NETSTANDARD2_0_OR_GREATER && !NETSTANDARD2_1 && !SHARED && !COMMON
+    void Own() {}
+#endif
+#if DEBUG
+    void Dbg() {}
+#endif
+#if OWN || (
+    void Bad() {}
+#endif
+#if OWN || (
+    void Worse() {}
+#endif
+}
+""",
+}
+CALLS = "".join(f"lib/A.cs\tN.A.Run\t4\tlib/A.cs\tN.A.Helper\t35\t3\t{line}\n"
+                for line in (5, 7, 12, 14, 17, 20, 23, 26, 29))
+BUILDS_HEAD = CALLS + (
+    "lib/A.cs\tN.A.Run\t4\tlib/A.cs\tN.A.Fast\t33\t3\t10\n"
+    "lib/A.cs\tN.A.Run\t4\tloose/B.cs\tB.Go\t3\t2\t5\n"
+    "app/C.cs\tC.Own\t3\tapp/C.cs\tC.Dbg\t6\t3\t3\n"
+    "app/C.cs\tC.Bad\t9\tapp/C.cs\tC.Own\t3\t3\t9\n"
+    "src/x.rs\tmain\t1\tsrc/y.rs\tf\t1\t3\t2\n"
+    "lib/Gone.cs\tGone.Run\t1\tlib/A.cs\tN.A.Helper\t35\t3\t2\n"
+)
+
+
+class Builds(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        self.write(BUILD_TREE.items())
+
+    def write(self, files):
+        for name, text in files:
+            (self.root / "tree" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / "tree" / name).write_text(text, encoding="utf-8")
+
+    def score(self, base, head, *args, command=None):
+        paths = []
+        for name, text in (("base.tsv", base), ("head.tsv", head)):
+            (self.root / name).write_text(text, encoding="utf-8")
+            paths.append(str(self.root / name))
+        done = subprocess.run([sys.executable, *(command or (str(BUILDS),)), *paths, str(self.root / "tree"), *args],
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_each_line_scores_over_the_builds_of_its_project(self):
+        self.assertEqual(self.score("", BUILDS_HEAD)[2:8], [
+            "       6 call=1 target=2 both=1",
+            "       2 call=0 target=2 both=0",
+            "       2 call=2 target=2 both=2",
+            "       1 call=1 target=1 both=0",
+            "       1 call=2 target=1 both=-",
+            "       1 call=2 target=1 both=1",
+        ])
+
+    def test_the_counts_name_what_the_evaluation_did_not_follow(self):
+        self.assertEqual(self.score("", BUILDS_HEAD)[:2], [
+            "added rows=15 pairs=7 csharp=13 other=1 unread=1",
+            "projects=2 builds=9 files_without_project=1 imports_not_followed=0 projects_unread=0 builds_unknown=0 "
+            "conditions_unknown=1 compile_items=0 directives_unread=2 read_empty=Missing",
+        ])
+        self.assertTrue(self.score("", BUILDS_HEAD, "--property", "Missing=x")[1].endswith(" read_empty=-"))
+        self.assertTrue(self.score("", BUILDS_HEAD, "--property", "TargetFramework=net8.0")[1].startswith(
+            "projects=2 builds=6 "))
+        given = "app/G.cs\tG\t2\tapp/G.cs\tG\t2\t3\t2\n"
+        self.assertEqual(self.score("", given)[2], "       1 call=0 target=0 both=0")
+        self.assertEqual(self.score("", given, "--property", "Missing=x")[2], "       1 call=2 target=2 both=2")
+
+    def test_rows_below_2_are_listed_by_score(self):
+        self.assertEqual(self.score("", BUILDS_HEAD)[8:], [
+            "call=2 target=1 both=- 2 lib/A.cs:5 N.A.Run -> B.Go @ loose/B.cs:3",
+            "call=0 target=2 both=0 3 lib/A.cs:14 N.A.Run -> N.A.Helper @ lib/A.cs:35",
+            "call=0 target=2 both=0 3 lib/A.cs:29 N.A.Run -> N.A.Helper @ lib/A.cs:35",
+            "call=1 target=1 both=0 3 lib/A.cs:10 N.A.Run -> N.A.Fast @ lib/A.cs:33",
+            "call=1 target=2 both=1 3 app/C.cs:9 C.Bad -> C.Own @ app/C.cs:3",
+            "call=1 target=2 both=1 3 lib/A.cs:7 N.A.Run -> N.A.Helper @ lib/A.cs:35",
+            "call=1 target=2 both=1 3 lib/A.cs:12 N.A.Run -> N.A.Helper @ lib/A.cs:35",
+            "call=1 target=2 both=1 3 lib/A.cs:17 N.A.Run -> N.A.Helper @ lib/A.cs:35",
+            "call=1 target=2 both=1 3 lib/A.cs:23 N.A.Run -> N.A.Helper @ lib/A.cs:35",
+            "call=1 target=2 both=1 3 lib/A.cs:26 N.A.Run -> N.A.Helper @ lib/A.cs:35",
+            "call=2 target=1 both=1 3 app/C.cs:3 C.Own -> C.Dbg @ app/C.cs:6",
+        ])
+        self.assertEqual(self.score("", BUILDS_HEAD, "--top", "1")[8:], [
+            "call=2 target=1 both=- 2 lib/A.cs:5 N.A.Run -> B.Go @ loose/B.cs:3",
+            "(10 more rows scored below 2)",
+        ])
+        sites = "lib/A.cs\tN.A.Run\t5\tloose/B.cs\tB.Go\t3\t3\t5\tcall\n"
+        self.assertEqual(self.score("", sites)[2:], [
+            "       1 call=2 target=1 both=-",
+            "call=2 target=1 both=- 3 lib/A.cs:5 N.A.Run -> call B.Go @ loose/B.cs:3",
+        ])
+
+    def test_removed_and_moved_read_their_own_pools(self):
+        self.assertEqual(self.score(BUILDS_HEAD, "", "--show", "removed")[0],
+                         "removed rows=15 pairs=7 csharp=13 other=1 unread=1")
+        moved = self.score(CALLS.replace("\t3\t", "\t2\t"), BUILDS_HEAD, "--show", "moved")
+        self.assertEqual(moved[0], "moved rows=9 pairs=1 csharp=9 other=0 unread=0")
+        self.assertEqual(moved[2:5], ["       5 call=1 target=2 both=1", "       2 call=0 target=2 both=0",
+                                      "       2 call=2 target=2 both=2"])
+
+    def test_framework_symbols_come_from_the_sdk_and_its_table(self):
+        self.write((
+            ("old/Old.csproj", "<Project><PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup>"
+                               "</Project>\n"),
+            ("old/O.cs", "#if NETFRAMEWORK\nclass O {}\n#endif\n"),
+            ("new/New.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net481'
+                               "</TargetFramework></PropertyGroup></Project>\n"),
+            ("new/N.cs", "#if NET48_OR_GREATER\nclass N {}\n#endif\n#if NET481_OR_GREATER\nclass M {}\n#endif\n"
+                         "#if TRACE\nclass T {}\n#endif\n"),
+            ("core/Core.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>netcoreapp3.1'
+                                 "</TargetFramework></PropertyGroup></Project>\n"),
+            ("core/C.cs", "#if NETCOREAPP3_1_OR_GREATER\nclass C {}\n#endif\n"
+                          "#if NET5_0_OR_GREATER\nclass D {}\n#endif\n"),
+        ))
+        head = "new/N.cs\tN\t2\told/O.cs\tO\t2\t3\t2\nnew/N.cs\tM\t5\tnew/N.cs\tN\t2\t3\t5\n"
+        self.assertEqual(self.score("", head)[2:4], ["       1 call=1 target=2 both=1",
+                                                     "       1 call=2 target=0 both=-"])
+        self.assertEqual(self.score("", "new/N.cs\tT\t8\tnew/N.cs\tT\t8\t3\t8\n")[2], "       1 call=1 target=1 both=1")
+        core = "core/C.cs\tC\t2\tcore/C.cs\tD\t5\t3\t2\n"
+        self.assertEqual(self.score("", core)[2], "       1 call=2 target=0 both=0")
+
+    def test_each_framework_that_may_build_counts_and_an_undone_define_scores_0(self):
+        self.write((
+            ("opt/Opt.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                               "<TargetFrameworks>net8.0</TargetFrameworks>"
+                               "<TargetFrameworks Condition=\"Exists('x')\">net8.0;net472</TargetFrameworks>"
+                               "</PropertyGroup></Project>\n"),
+            ("opt/P.cs", "#if NET8_0_OR_GREATER\nclass P {}\n#endif\n"),
+            ("opt/D.cs", "#define GONE\n#undef GONE\nclass D {\n#if GONE\n    void Never() {}\n#endif\n}\n"),
+            ("two/Two.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                               "<TargetFramework>net8.0</TargetFramework>"
+                               "<TargetFramework Condition=\"Exists('x')\">net9.0</TargetFramework></PropertyGroup>"
+                               "</Project>\n"),
+            ("two/T.cs", "#if NET\nclass T {}\n#endif\n#if NET9_0\nclass U {}\n#endif\n"),
+            ("opt/Q.cs", "#if true\n#if false\nclass Q {}\n#endif\nclass R {}\n#endif\n"
+                         "#if false\n#if true\nclass S {}\n#endif\n#else\nclass T {}\n#endif\n"),
+            ("mix/Mix.csproj", '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+                               "<TargetFrameworks>net8.0;net472</TargetFrameworks>"
+                               "<TargetFrameworks Condition=\"Exists('y')\"></TargetFrameworks></PropertyGroup>"
+                               "<PropertyGroup Condition=\"'$(TargetFramework)' == 'net8.0'\">"
+                               "<DefineConstants>$(DefineConstants);FAST</DefineConstants></PropertyGroup>"
+                               "</Project>\n"),
+            ("mix/M.cs", "#if FAST\nclass M {}\n#endif\n#if NET8_0_OR_GREATER\nclass N {}\n#endif\n"),
+            ("mix/K.cs", "#if NETFRAMEWORK\nclass K {}\n#endif\n"),
+        ))
+        head = "opt/D.cs\tD.Never\t5\topt/P.cs\tP\t2\t3\t5\ntwo/T.cs\tT\t2\ttwo/T.cs\tU\t5\t3\t2\n"
+        self.assertEqual(self.score("", head)[2:], [
+            "       1 call=0 target=1 both=0",
+            "       1 call=2 target=1 both=1",
+            "call=0 target=1 both=0 3 opt/D.cs:5 D.Never -> P @ opt/P.cs:2",
+            "call=2 target=1 both=1 3 two/T.cs:2 T -> U @ two/T.cs:5",
+        ])
+        nested = "opt/Q.cs\tQ\t3\topt/Q.cs\tR\t5\t3\t3\nopt/Q.cs\tS\t9\topt/Q.cs\tT\t12\t3\t9\n"
+        self.assertEqual(self.score("", nested)[2], "       2 call=0 target=2 both=0")
+        mixed = "mix/M.cs\tM\t2\tmix/M.cs\tN\t5\t3\t2\n"
+        self.assertEqual(self.score("", mixed)[2], "       1 call=1 target=1 both=1")
+        self.assertEqual(self.score("", mixed, "--property", "TargetFramework=net8.0")[2],
+                         "       1 call=2 target=2 both=2")
+        apart = "mix/K.cs\tK\t2\tmix/M.cs\tM\t2\t3\t2\n"
+        self.assertEqual(self.score("", apart)[2], "       1 call=1 target=1 both=0")
+
+    def test_targets_platforms_and_what_the_evaluation_cannot_read(self):
+        sdk = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>'
+        self.write((
+            ("win/Win.csproj", sdk + "net8.0-windows10.0.19041.0</TargetFramework></PropertyGroup>"
+                               '<ItemGroup><Compile Remove="Old.cs" /></ItemGroup></Project>\n'),
+            ("win/Directory.Build.targets", "<Project><PropertyGroup><DefineConstants>$(DefineConstants);LATE"
+                                            "</DefineConstants></PropertyGroup></Project>\n"),
+            ("win/W.cs", "#if WINDOWS && LATE\nclass A {}\n#endif\n#if NET8_0_WINDOWS\nclass B {}\n#endif\n"),
+            ("odd/Odd.csproj", sdk + "net8.0</TargetFramework>"
+                               "<DisableImplicitFrameworkDefines Condition=\"Exists('x')\">true"
+                               "</DisableImplicitFrameworkDefines></PropertyGroup></Project>\n"),
+            ("odd/O.cs", "#if NET\nclass O {}\n#endif\n"),
+            ("bad/Bad.csproj", "<Project>\n"),
+            ("bad/E.cs", "class E {}\n"),
+            ("lost/Lost.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\">"
+                                 "<PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>"
+                                 "<Import Project=\"$([MSBuild]::GetPathOfFileAbove('x.props'))\" />"
+                                 "<Import Project=\"$([MSBuild]::GetPathOfFileAbove('x.props'))\" />"
+                                 "</Project>\n"),
+            ("lost/L.cs", "#if FEATURE\nclass L {}\n#endif\n#if NET8_0_OR_GREATER\nclass M {}\n#endif\n"
+                          "#if NETFRAMEWORK\nclass K {}\n#endif\n#if NET8_0_WINDOWS\nclass N {}\n#endif\n"),
+            ("pair/One.csproj", "<Project><PropertyGroup><DefineConstants>ONE</DefineConstants></PropertyGroup>"
+                                "</Project>\n"),
+            ("pair/Two.csproj", "<Project><PropertyGroup><DefineConstants>TWO</DefineConstants></PropertyGroup>"
+                                "</Project>\n"),
+            ("pair/P.cs", "#if ONE\nclass P {}\n#endif\n"),
+        ))
+        head = ("win/W.cs\tA\t2\twin/W.cs\tB\t5\t3\t2\nodd/O.cs\tO\t2\tbad/E.cs\tE\t1\t3\t2\n"
+                "lost/L.cs\tL\t2\tlost/L.cs\tM\t5\t3\t2\npair/P.cs\tP\t2\tpair/P.cs\tP\t2\t3\t2\n")
+        self.assertEqual(self.score("", head)[1:5], [
+            "projects=6 builds=10 files_without_project=0 imports_not_followed=2 projects_unread=1 builds_unknown=4 "
+            "conditions_unknown=1 compile_items=1 directives_unread=0 read_empty=-",
+            "       2 call=1 target=1 both=1",
+            "       1 call=1 target=2 both=-",
+            "       1 call=2 target=1 both=1",
+        ])
+        stale = "lost/L.cs\tK\t8\tlost/L.cs\tK\t8\t3\t8\n"
+        self.assertEqual(self.score("", stale, "--property", "DefineConstants=X")[2], "       1 call=1 target=1 both=1")
+        hyphen = "lost/L.cs\tN\t11\tlost/L.cs\tN\t11\t3\t11\n"
+        self.assertEqual(self.score("", hyphen, "--property", "DefineConstants=X")[2],
+                         "       1 call=1 target=1 both=1")
+
+    def test_the_router_runs_it_and_refuses_a_negative_top(self):
+        command = (str(BUILDS.parent.parent / "harness"), "edges", "builds")
+        lines = self.score("", BUILDS_HEAD, "--top", "0", command=command)
+        self.assertEqual(lines[-1], "(11 more rows scored below 2)")
+        self.assertEqual([line for line in lines if line.startswith("call=")], [])
+        done = subprocess.run([sys.executable, str(BUILDS), "a", "b", "c", "--top", "-1"], capture_output=True,
+                              text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--top takes 0 or more", done.stderr)
+        for spelled, error in (("Missing", "takes NAME=VALUE"), ("=x", "takes NAME=VALUE"),
+                               ("Configuration=Release", "cannot set Configuration")):
+            done = subprocess.run([sys.executable, str(BUILDS), "a", "b", "c", "--property", spelled],
+                                  capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("--property " + error, done.stderr)
 
 
 REACH = Path(__file__).resolve().parent / "reach.py"
