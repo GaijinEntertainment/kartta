@@ -23,9 +23,6 @@ PROBES = harnesscfg.ROOT / "probes"
 CATALOGUE = {
     "tstree": ("crate", "parse tree of a file under a kartta language's grammar, at the checkout's lock, one node per "
                "line: tstree <language> <file> [word,...]"),
-    "cpptree": ("crate", "tree-sitter-cpp parse tree of a file, one node per line: cpptree <file> [word,...]"),
-    "phptree": ("crate", "tree-sitter-php parse tree of a file: phptree <file>"),
-    "gotree": ("crate", "tree-sitter Go parse tree of a file: gotree <file>"),
     "jsclassexpr": ("crate", "JS/TS class expressions of a tree, by shape: rg --files <root> | classexpr <root> "
                     "[--list SHAPE]"),
     "argbench": ("crate", "ns per MCP argument read, serde_json against serde_path_to_error: argbench [iterations]"),
