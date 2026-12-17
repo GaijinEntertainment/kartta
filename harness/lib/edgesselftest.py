@@ -318,6 +318,21 @@ class Delta(unittest.TestCase):
                          "elsewhere 1, unknown 1")
         self.assertNotIn("of those", "\n".join(self.compare(DELTA, base=base, head=head)))
 
+    def test_defs_mark_the_pairs_whose_selected_definition_shares_its_line(self):
+        base = "a.js\tmain\t1\tb.js\tf\t1\t3\t4\tread\tfunc\na.js\tmain\t1\tb.js\tg\t2\t3\t5\tread\tfunc\n"
+        head = "a.js\tmain\t1\tb.js\tg\t2\t3\t5\tread\tfunc\na.js\tmain\t1\tb.js\th\t2\t3\t6\tread\tfunc\n"
+        defs = []
+        for name, text in (("base-defs.tsv", "b.js\tf\tfunc\t1\t1\nb.js\tf\tfunc\t1\t1\nb.js\tg\tfunc\t2\t2\n"),
+                           ("head-defs.tsv", "b.js\tg\tfunc\t2\t2\nb.js\th\tfunc\t2\t2\n")):
+            (self.root / name).write_text(text, encoding="utf-8")
+            defs.append(str(self.root / name))
+        lines = self.compare(DELTA, "--defs", *defs, "--show", "added,removed", "--sample", "5", "--brief",
+                             base=base, head=head)
+        self.assertIn("pairs whose selected definition shares its file, name and start line with another: added 0, "
+                      "removed 1", lines)
+        self.assertEqual(lines[-3:], ["  3 a.js:6 main -> read h @ b.js:2", "removed sample: 1 of 1 pairs",
+                                      "  3 a.js:4 main -> read f @ b.js:1  [shares its line]"])
+
     def uncalled(self, *args):
         (self.root / "defs.tsv").write_text(
             "a.rs\tmain\tfunc\t1\t9\na.rs\tnever\tfunc\t20\t25\na.rs\tselfish\tfunc\t30\t35\n"
