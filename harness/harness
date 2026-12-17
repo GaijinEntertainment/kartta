@@ -125,7 +125,7 @@ GROUPS = {
         "qtally": ("qtally.py", [], (), "read the runs of query: held-index and query ms, slowest calls"),
         "cargo": ("candidates.sh", [], ("paths.cache",), "cold builds of a checkout under several cargo profiles"),
         "symsize": ("symsize.py", [], (), "two bins per function: symbols and text bytes"),
-        "resolve": ("ab.sh", [], (), "resolve-time A/B of two bins"),
+        "resolve": ("ab.sh", [], (), "resolve-time A/B of two bins on one family, at the caller's thread count"),
     }),
     "gates": ("per-commit gates", {
         "rust": ("gates.sh", [], (), "fmt, width, notices, clippy, doc and tests per commit in one warm target"),

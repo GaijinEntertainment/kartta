@@ -1,6 +1,6 @@
 //! Times resolving every call site of one language family's graph: builds the engine once, then resolves the whole
-//! graph `runs` times and prints the fastest and the median. The languages of one family, as `java,kotlin`, build that
-//! family's graph from all of them.
+//! graph `runs` times and prints the call sites it resolved, the fastest and the median. The languages of one family,
+//! as `java,kotlin`, build that family's graph from all of them.
 //!
 //! usage: resolution <root> <language[,language...]> <runs>
 
@@ -36,17 +36,17 @@ fn main() {
         .find(|(name, _)| *name == family)
         .expect("a graph of the family: the tree holds none of its files otherwise");
 
+    let mut sites = 0;
     let mut times: Vec<f64> = (0..runs)
         .map(|_| {
             let started = Instant::now();
-            let resolution = graph.resolution(0);
-            std::hint::black_box(resolution.edges);
+            sites = std::hint::black_box(graph.resolution(0).sites);
             started.elapsed().as_secs_f64()
         })
         .collect();
     times.sort_by(f64::total_cmp);
     println!(
-        "sites resolved: best {:.4}s median {:.4}s over {runs} runs",
+        "{sites} call sites resolved: best {:.4}s median {:.4}s over {runs} runs",
         times[0],
         times[runs / 2]
     );

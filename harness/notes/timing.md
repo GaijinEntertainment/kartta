@@ -38,8 +38,9 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   holds them, the others counted); with two sides a last line says whether their peak
   ranges overlap, which `parity perf` reads the same way. `time cargo` builds a checkout
   cold under several cargo profiles (a failed step prints `FAILED exit N` and the command exits 1), `time symsize`
-  compares two bins' text per function, `time resolve` alternates two `resolution` bins, the first flipping each round;
-  a run that fails or prints no resolve line reads `FAILED exit N` and the command exits 1.
+  compares two bins' text per function, `time resolve` alternates two `resolution` bins on the family it is given,
+  at the caller's `RAYON_NUM_THREADS`, the first flipping each round; a run that fails, prints no resolve line or
+  resolves no call site reads `FAILED` and the command exits 1.
 - `unused ms <bin-a> <bin-b> <tree> <rounds> <repeats> <threads>`: `find_unused` time on two binaries, once each index
   is built; an index or a call that fails stops it.
 
