@@ -138,6 +138,18 @@ harness/harness eval mine <repo> --since 2026-06-01 > suite.json
 harness/harness eval run suite.json <out-dir> --arms base,kartta --runs 3
 ```
 
+### Search measured on commit subjects: `harness search` (`notes/search-subjects.md`)
+
+How near a search answer comes to the files a change touched. `subjects` picks commits from a configured tree's
+history, asks each one's subject, without its scope, of a tool call on the tree at the commit's parent, and counts the
+changed files among the first 10 distinct non-test files of each answer: the changed files hit and the commits with a
+hit. The tool and its arguments are options, so a new search entry is measured by the same command. `selftest` runs it
+over throwaway repositories with a stand-in server.
+
+```sh
+harness/harness search subjects <tree> --range <base>^..<tip> --path crates/ --threads 4 -- <kartta-mcp>
+```
+
 ### Private trees, the leak check and landing: `harness leak`, `harness land` (`notes/leaks-landing.md`)
 
 A tree the configuration marks `private` is measured like any other, and outside the machine is named only by its
