@@ -39,6 +39,11 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree>` runs a cold and
   a warm dhat build per side and diffs each pair, in a directory of its own per pair and tree under
   `<cache>/scratch/dhatpair/`, which it prints first.
+- `time cacheshare <wirecall> <cache-dir> <root>... [--processes N --threads T --build JSON --merger K]` starts N
+  wire builds at once over one content cache directory, each under `/usr/bin/time -l`, and prints each one's figures
+  and `content_cache` counts, the batch's wall time and the directory's packs and bytes before and after; `--merger`
+  leaves the merge to one process. `refresh revisions` tags revisions in one clone; each process builds a clone of its
+  own checked out at one tag.
 - `time roots [--at-once] <kartta-mcp> <threads> <root>...`: one server's memory as it indexes each root in turn, or all
   at once. `$(harness/harness config tree build-ab)` gives it the example configuration's preset of pinned public trees,
   whose entries hold still between runs while each checkout stays at its pin, for a build-setting A/B; a configuration

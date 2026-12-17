@@ -279,6 +279,9 @@ jobs:
       - name: time linkmap counts each symbol of a link map in the section that holds it and against the crate of the
           file that defines it
         run: harness/harness time linkmap-selftest
+      - name: time cacheshare builds each process's root into the one cache directory, counts its packs and bytes before
+          and after the batch and adds up the processes' cache counts
+        run: harness/harness time cacheshare-selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race
