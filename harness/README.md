@@ -220,10 +220,11 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off` and `KARTTA_UPDATE_CHECK=off` and times `index_repo` from the client.
   It waits `--settle` seconds,
   then reads the server's RSS with `ps` (the child of `time`, not `time` itself) and quits. It prints each run, and per
-  side the min, max and median of build seconds, peak memory footprint, RSS after the build and max RSS. A run's last
-  five lines hold each field's two medians and b's change against a's, the instructions retired first, so `tail -4`
-  keeps time and memory and `tail -5` adds the instructions, the figure that holds past a load of about 8, and
-  `tail -17` also keeps each side's min and max; `uptime` before and after. `--warm` gives each side its own
+  side the min, max and median of the milliseconds from launch to the `initialize` answer (`init_ms`), build seconds,
+  peak memory footprint, RSS after the build and max RSS. A run's last six lines hold each field's two medians and b's
+  change against a's, `init_ms` first and the instructions retired next, so `tail -4` keeps time and memory and
+  `tail -5` adds the instructions, the figure that holds past a load of about 8, `tail -6` adds `init_ms`, and
+  `tail -20` also keeps each side's min and max; `uptime` before and after. `--warm` gives each side its own
   `<cache>/perf-cache/<pid>/<side>` as `KARTTA_CACHE_DIR`, filled by one run per side that is not counted.
   It takes several trees and `--modes cold,warm` (default `cold`; `--warm` is `--modes warm`), and runs each tree
   in each mode in turn, each a run of its own with its own lines.
@@ -232,7 +233,9 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   the first build it prints the tree's entries, counted for at most 10 s; it prints a line as each build starts, and
   after the first build its seconds and the run's projected minutes. A build past `--limit` seconds (default 1800, 0
   for none) is killed, and the run stops with exit 1 and names the side and round, or the fill, it stopped at.
-  Each run's line, a fill's included, ends with the 1, 5 and 15-minute load averages as its build ended (`load=`).
+  Each run's line, a fill's included, gives `init_ms` after the build seconds and ends with the 1, 5 and 15-minute load
+  averages as its build ended (`load=`). `init_ms` ends at the `initialize` answer and the build seconds start at the
+  index call, so neither holds the client's work between them, the `tools/list` round trip among it.
   `parity selftest`, which CI runs, checks these over stand-in builds.
 - `call` is for chasing a difference by hand. It indexes once per restart, waits out a building index, logs the server's
   PID, asks each call `--repeat` times, and reports how many distinct answers each call got with their ms (min, median,

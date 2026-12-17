@@ -7,7 +7,8 @@ answers files differ in, that `parity answers` asks find_callers of a body-local
 reads a server's counters before and after the asks of its own session, through libproc on macOS, and what
 `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
-starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
+starts, the first build's time, each build's load averages and its milliseconds from launch to the initialize answer,
+first among the medians, and stops at a build past --limit, naming its side
 and round; it runs each tree in each of --modes in turn, and refuses every tree when one must not be measured.
 The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
 limit runs against a stand-in server process. Through the router, `parity <command> --help` prints that command's own
@@ -47,7 +48,7 @@ def stand_in(fail_side=None):
         calls.append((binary, limit))
         if binary == fail_side:
             raise parity.BuildTimeout()
-        return {"instr_g": 1.0, "secs": 3.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
+        return {"instr_g": 1.0, "secs": 3.0, "init_ms": 5.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
                 "index": "indexed", "load": "1.00/0.50/0.25"}
 
     one_build.last_lines = []
@@ -143,6 +144,16 @@ class Perf(unittest.TestCase):
         for line in builds:
             self.assertTrue(line.endswith(" load=1.00/0.50/0.25"), line)
 
+    def test_prints_launch_to_initialize_with_each_build_and_first_among_the_medians(self):
+        one_build, calls = stand_in()
+        code, out, err = self.run_perf(self.tree, one_build, rounds=2, warm=True)
+        builds = [line for line in out if " secs=" in line]
+        self.assertEqual(len(builds), 6, out)
+        for line in builds:
+            self.assertIn(" secs=3.00 init_ms=5.0 ", line)
+        self.assertEqual([line.split()[4] for line in out[-6:]],
+                         ["init_ms", "instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib"])
+
     def test_stops_at_the_build_past_the_limit_naming_its_side_and_round(self):
         one_build, calls = stand_in(fail_side="b-bin")
         code, out, err = self.run_perf(self.tree, one_build, rounds=2)
@@ -221,20 +232,22 @@ class Perf(unittest.TestCase):
             parity.os.scandir = scandir
         self.assertEqual(out[1], f"tree {self.tree}: at least 2 entries, 1 directories unreadable")
 
-    def one_build_on(self, answer, delay, limit=0.5, timer=None, partial=False, settle=0):
+    def one_build_on(self, answer, delay, limit=0.5, timer=None, partial=False, settle=0, launch_delay=0):
         """one_build on a stand-in server that answers every tool call `answer` after `delay` seconds, run as the child
         of a wrapper process as a server runs under /usr/bin/time, and with `partial` writes the start of its answer
-        before the delay: the wrapper, which ends only once the server has, the BuildTimeout one_build raised or None,
+        before the delay, and with `launch_delay` its Popen waits that long before it starts the wrapper: the wrapper,
+        which ends only once the server has, the BuildTimeout one_build raised or None,
         and its figures or None. It fails when one_build is still waiting 10 s after it started, and with no limit when
         one_build arms a watchdog."""
         script = self.root / "stand_in_server.py"
         script.write_text(
-            "import json, sys, time\n"
+            "import json, os, sys, time\n"
             "for line in sys.stdin:\n"
             "    message = json.loads(line)\n"
             "    if 'id' not in message:\n"
             "        continue\n"
             "    if message['method'] == 'tools/list':\n"
+            "        time.sleep(float(os.environ.get('STAND_IN_LIST_DELAY', '0')))\n"
             "        result = {'tools': [{'name': 'index_repo'}, {'name': 'index_stats'}]}\n"
             "    elif message['method'] == 'tools/call':\n"
             "        if len(sys.argv) > 3:\n"
@@ -243,6 +256,7 @@ class Perf(unittest.TestCase):
             "        time.sleep(float(sys.argv[2]))\n"
             "        result = {'content': [{'type': 'text', 'text': sys.argv[1]}]}\n"
             "    else:\n"
+            "        time.sleep(float(os.environ.get('STAND_IN_INIT_DELAY', '0')))\n"
             "        result = {}\n"
             "    print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)\n")
         wrapper = self.root / "wrapper.py"
@@ -280,7 +294,11 @@ class Perf(unittest.TestCase):
 
         parity.threading = argparse.Namespace(Event=threading.Event,
                                               Timer=timer or (recording if limit else self.no_watchdog))
-        parity.subprocess = argparse.Namespace(Popen=real[3].Popen, PIPE=real[3].PIPE,
+        def popen(*args, **kwargs):
+            threading.Event().wait(launch_delay)
+            return real[3].Popen(*args, **kwargs)
+
+        parity.subprocess = argparse.Namespace(Popen=popen, PIPE=real[3].PIPE,
                                                run=lambda *_, **__: argparse.Namespace(stdout="1024"))
         if not hasattr(signal, "SIGKILL"):
             parity.signal = argparse.Namespace(SIGKILL=signal.SIGTERM)
@@ -340,6 +358,15 @@ class Perf(unittest.TestCase):
             parity.load_averages, parity.time = real
         self.assertEqual(events, ["load", "settle"])
         self.assertEqual(figures["load"], "2.00/1.00/0.50")
+
+    def test_one_build_times_the_launch_to_the_initialize_answer_and_not_the_tools_list_after_it(self):
+        os.environ.update(STAND_IN_INIT_DELAY="0.3", STAND_IN_LIST_DELAY="1")
+        try:
+            server, timeout, figures = self.one_build_on('<index status="ready"/>', 0, limit=0, launch_delay=0.2)
+        finally:
+            del os.environ["STAND_IN_INIT_DELAY"], os.environ["STAND_IN_LIST_DELAY"]
+        self.assertGreaterEqual(figures["init_ms"], 500)
+        self.assertLess(figures["init_ms"], 1500)
 
     def test_one_build_waits_out_a_watchdog_that_fires_as_it_is_cancelled(self):
         class Late:
@@ -607,7 +634,7 @@ class Perf(unittest.TestCase):
 
         def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *, limit):
             builds.append((binary, Path(root).name, cache_dir is not None))
-            return {"instr_g": 1.0, "secs": 3.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
+            return {"instr_g": 1.0, "secs": 3.0, "init_ms": 5.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
                     "index": "indexed", "load": "1.00/0.50/0.25"}
 
         real, parity.one_build = parity.one_build, one_build
