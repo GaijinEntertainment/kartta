@@ -6,8 +6,9 @@
 
 - `dump one <rev|checkout> <tree> --bin B [--language L,...] [--threads N]` builds the bins of `crates/edges` against
   the revision once, dumps the tree once, and prints the dump's path on the last line. `B` is `edges` (call pairs,
-  self-calls included), `sites` (uses outside calls, one row per site and access), `implementors` (one-deep
-  implementor pairs in the `edges` columns), `includes` (each resolved include as an including/included pair),
+  self-calls included, each with its callee's kind), `sites` (uses outside calls, one row per site and access, each with
+  its target's kind), `implementors` (one-deep implementor pairs in the first eight `edges` columns), `includes` (each
+  resolved include as an including/included pair),
   `extracts` (each claimed file's raw extraction, hashed whole and per field) or `ambiguous` (each definition whose
   name's calls or uses bound none because several may be meant, with that count, its calls and uses, and the first
   sites the answer lists). A change to a symbol's parents runs
