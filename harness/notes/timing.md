@@ -30,6 +30,11 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   `extract-time` bins, per language. `time samplediff <bin-a> <bin-b> <root>` runs each bin once on the root, in turn,
   under macOS `sample` and prints the frames whose share of the busy samples moved most, for what a gap spends; its
   `--keep DIR` keeps the two reports. Run it before trying blind candidates against a gap.
+- `time switches <rev|checkout|bin> <root> <name>=<VAR>=<V>[,...]... [--language L --rounds N --threads N --out FILE]`
+  splits a gap by the work behind it when `samplediff` spreads it thin over inlined frames: add to a checkout one
+  environment variable per new piece of work that skips it, and the action builds the checkout's `extract-time` bin
+  once and runs it under `/usr/bin/time -l` with each switch and with none, and prints per switch the instructions
+  retired that the work it turns off costs.
 - `time dhat <base.json> <head.json>`: two dhat profiles by bytes live at the peak, per kartta frame; the profiles come
   from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree>` runs a cold and
   a warm dhat build per side and diffs each pair, in a directory of its own per pair and tree under
