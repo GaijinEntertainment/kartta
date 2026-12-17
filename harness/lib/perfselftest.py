@@ -11,7 +11,8 @@ limit runs against a stand-in server process. Through the router, `parity <comma
 usage, and an action that has a file of its own prints that file's docstring, both without a configuration.
 `parity replay` runs against a stand-in server too, on a clock each call
 moves: its line per call under --each, its count of the calls past --bound, its --stride, the server's PID, a stand-in
-sample run on that PID under --sample, and the server's stderr it prints at close.
+sample run on that PID under --sample, the server's stderr it prints at close, the calls --match keeps, and the
+servers --other asks in turn.
 """
 import argparse
 import contextlib
@@ -561,7 +562,8 @@ for line in sys.stdin:
         result = {"tools": [{"name": name} for name in ("index_repo", "index_stats", "find_callers")]}
     elif message["method"] == "tools/call":
         arguments = message["params"]["arguments"]
-        text = '<index status="ready"/>' if message["params"]["name"] == "index_repo" else json.dumps(arguments)
+        index = '<index status="failed"/>' if sys.argv[1:] == ["fail"] else '<index status="ready"/>'
+        text = index if message["params"]["name"] == "index_repo" else json.dumps(arguments)
         result = {"content": [{"type": "text", "text": text}], "isError": arguments.get("fail", False)}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
 sys.stderr.write("counted 7 visits\\n")
@@ -600,24 +602,26 @@ class Replay(unittest.TestCase):
         cls.sample.write_text(FAKE_SAMPLE)
         cls.answers = cls.root / "answers.jsonl"
         records = [{"meta": {}}, {"tool": "grep", "args": {"pattern": "x", "ms": 1}}]
-        records += [{"tool": "find_callers", "args": arguments} for arguments in cls.CALLS]
+        records += [{"tool": "find_callers", "args": arguments, "text": f"answer {arguments['name'].upper()}"}
+                    for arguments in cls.CALLS]
         cls.answers.write_text("".join(json.dumps(record) + "\n" for record in records))
 
     def replay(self, *flags, passes=1, sample=None):
         """`parity replay` of the answers file's find_callers calls, with `sample` as its sample command when given:
         its exit value, its lines, its stderr and the servers it started."""
         clock, started, real = [0.0], [], (replay.parity.Server, replay.time, replay.SAMPLE)
-        self.shown = []
+        self.shown, self.asked = [], []
 
         def spawn(command, env):
-            server = real[0]([sys.executable, str(self.server)], env)
+            server = real[0]([sys.executable, str(self.server), *(["fail"] if command[0] == "kartta-bad" else [])], env)
             ask = server.call
 
             def call(tool, arguments):
                 answer = ask(tool, arguments)
                 if tool == "find_callers":
                     self.shown.append(len(out.getvalue().splitlines()))
-                clock[0] += arguments.get("ms", 0) / 1000
+                    self.asked.append((command[0], arguments["name"]))
+                clock[0] += arguments.get("ms", 0) * (2 if command[0] == "kartta-b" else 1) / 1000
                 return answer
 
             server.call = call
@@ -695,6 +699,51 @@ class Replay(unittest.TestCase):
         code, out, err, started = self.replay("--sample", "3", sample=[str(self.root / "missing")])
         self.assertEqual(code, f"harness parity replay: --sample needs {self.root / 'missing'}, which macOS ships")
         self.assertEqual(started, [])
+
+    def test_keeps_the_calls_whose_arguments_or_answer_text_match(self):
+        code, out, err, _ = self.replay("--match", '"name": "b"|answer D', "--each")
+        self.assertIsNone(code, err)
+        self.assertEqual(out[1:], [
+            'pass 1 call 1/2: 600.0 ms {"name": "b", "ms": 600}',
+            'pass 1 call 2/2: 30.0 ms {"name": "d", "ms": 30}',
+            "pass 1: calls=2 failed=0 sum_s=0.63 p50=30.0 p90=600.0 max=600.0 over_500ms=1",
+        ])
+        code, out, err, started = self.replay("--match", "answer E")
+        self.assertEqual(code, f"harness parity replay: {self.answers} holds no find_callers call matching answer E")
+        self.assertEqual(started, [])
+
+    def test_asks_each_call_of_a_second_binary_in_turn_and_times_each_server_apart(self):
+        code, out, err, started = self.replay("--other", "kartta-b", "--each")
+        self.assertIsNone(code, err)
+        self.assertEqual(self.asked, [("kartta-mcp", "a"), ("kartta-b", "a"), ("kartta-b", "b"), ("kartta-mcp", "b"),
+                                      ("kartta-mcp", "c"), ("kartta-b", "c"), ("kartta-b", "d"), ("kartta-mcp", "d")])
+        self.assertEqual(out, [
+            'a indexed: <index status="ready"/>',
+            'b indexed: <index status="ready"/>',
+            'pass 1 call 1/4: a 10.0 ms, b 20.0 ms {"name": "a", "ms": 10}',
+            'pass 1 call 2/4: a 600.0 ms, b 1200.0 ms {"name": "b", "ms": 600}',
+            'pass 1 call 3/4: a failed 5.0 ms, b failed 10.0 ms {"name": "c", "ms": 5, "fail": true}',
+            'pass 1 call 4/4: a 30.0 ms, b 60.0 ms {"name": "d", "ms": 30}',
+            "pass 1 a: calls=4 failed=1 sum_s=0.64 p50=30.0 p90=600.0 max=600.0 over_500ms=1",
+            "pass 1 b: calls=4 failed=1 sum_s=1.28 p50=60.0 p90=1200.0 max=1200.0 over_500ms=1",
+        ])
+        lines = err.splitlines()
+        self.assertEqual(lines[:2], [f"a server pid {started[0].proc.pid}", f"b server pid {started[1].proc.pid}"])
+        self.assertEqual(lines[2:], ["a server stderr:", "counted 7 visits", "b server stderr:", "counted 7 visits"])
+
+    def test_turns_which_server_goes_first_from_pass_to_pass(self):
+        code, out, err, _ = self.replay("--other", "kartta-b", "--stride", "3", passes=2)
+        self.assertIsNone(code, err)
+        self.assertEqual(self.asked, [("kartta-mcp", "a"), ("kartta-b", "a"), ("kartta-b", "d"), ("kartta-mcp", "d"),
+                                      ("kartta-b", "a"), ("kartta-mcp", "a"), ("kartta-mcp", "d"), ("kartta-b", "d")])
+
+    def test_stops_before_the_first_call_when_the_second_index_fails(self):
+        code, out, err, started = self.replay("--other", "kartta-bad")
+        self.assertEqual(code, 'harness parity replay: the b index failed: <index status="failed"/>')
+        self.assertEqual(self.asked, [])
+        self.assertEqual(len(started), 2)
+        self.assertEqual(err.splitlines()[-4:], ["a server stderr:", "counted 7 visits", "b server stderr:",
+                                                 "counted 7 visits"])
 
     def test_starts_no_server_for_an_answers_file_without_the_tool(self):
         code = replay.main(["kartta-mcp", str(self.root), str(self.answers), "find_symbols", "1", "1"])
