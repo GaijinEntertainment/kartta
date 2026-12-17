@@ -37,6 +37,8 @@ figure is judged on.
   added, removed or renamed line of `delta --brief` names none and carries nothing), caller, site, target and target
   file with that verdict, so a classified sample carries to the next delta.
   `--sample 0` prints counts alone, and ends in a blank line, so select `^all` rather than `tail -1`.
+  `--context BIN` prints what `delta --context` prints under each sampled pair, running BIN per tree on 200 of its
+  sampled files at a time, and needs every `@<root>`.
 - `edges between <edges.tsv> [--caller-path RE --callee-path RE --tier T[,T...]|T+ --source RE --root TREE]`: the
   pairs one dump holds between two parts of a tree, with the caller files, a count per confidence and the most-bound
   callees. `--source` keeps the pairs whose call line matches, over the whole dump rather than a delta's pool, and

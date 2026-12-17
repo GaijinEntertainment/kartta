@@ -4,7 +4,7 @@ covers each tree in proportion to the pairs it moves.
 
 usage: harness edges pooled <base.tsv>=<head.tsv>[@<root>]... [--show added|removed|moved] [--sample N=30] [--seed S]
            [--tier T[,T...]|T+] [--from-tier T[,T...]|T+] [--target REGEX] [--exclude-path REGEX]... [--source REGEX]
-           [--target-decl REGEX] [--owners N] [--out FILE] [--verdicts FILE]
+           [--target-decl REGEX] [--owners N] [--out FILE] [--verdicts FILE] [--context BIN]
        dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side|SKIPPED)\t'
            | pooled.py --from - ...
 
@@ -25,7 +25,9 @@ verdicts of earlier classified lines, each a sampled line of this script or of d
 to the sampled pairs they name: the same tree, where the line carries one, the same kind, which its tail shows (an
 added, removed or renamed line of `delta --brief` names none and carries nothing), and the same caller, site, access,
 target and target file, whatever the confidence and the target's line. A carried verdict ends the sampled line in the
-same form, so the output, once classified, is the next run's verdicts file.
+same form, so the output, once classified, is the next run's verdicts file. --context BIN, which needs each tree's root,
+prints under each sampled pair what the `extract` bin BIN reads of its call and its target, as delta.py's --context
+does, running the bin per tree on 200 of the tree's sampled files at a time.
 """
 
 import argparse
@@ -36,7 +38,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from delta import by_site, fmt, load, pair_line, targets  # noqa: E402 -- a sibling script, imported by path
+from delta import by_site, context, extracted, fmt, load, pair_line, targets  # noqa: E402 -- a sibling script
 
 
 def tiers(spec):
@@ -139,6 +141,8 @@ def main():
     parser.add_argument("--owners", type=int, default=0, metavar="N", help="print the N most-bound target owners")
     parser.add_argument("--out", metavar="FILE", help="also write the sampled pairs to FILE, to classify and keep")
     parser.add_argument("--verdicts", metavar="FILE", help="carry the verdicts of earlier classified lines in FILE")
+    parser.add_argument("--context", metavar="BIN",
+                        help="print what the extract bin BIN reads of each sampled pair's call and target")
     args = parser.parse_args()
     target = re.compile(args.target) if args.target else None
     written = re.compile(args.source) if args.source is not None else None
@@ -159,6 +163,8 @@ def main():
         base_path, separator, head_path = dumps.partition("=")
         if not separator:
             parser.error(f"not a BASE=HEAD pair: {pair}")
+        if args.context and not root:
+            parser.error(f"--context needs a root: {pair}")
         base, head = load(base_path), load(head_path)
         added, moved = [], []
         for key, (confidence, _) in head.items():
@@ -211,7 +217,15 @@ def main():
 
     verdicts = earlier_verdicts(args.verdicts) if args.verdicts else {}
     sampled, carried = [], 0
-    for tree, key, source, base, other, root in random.Random(args.seed).sample(pool, min(args.sample, len(pool))):
+    picked = random.Random(args.seed).sample(pool, min(args.sample, len(pool)))
+    rows = {}
+    if args.context:
+        files = collections.defaultdict(list)
+        for _, key, _, _, _, root in picked:
+            if key[1] != "includes":
+                files[root] += (key[0], key[3])
+        rows = {root: extracted(args.context, root, paths) for root, paths in sorted(files.items())}
+    for tree, key, source, base, other, root in picked:
         confidence, line = source[key]
         if args.show == "moved":
             extra = f"  (was {base[key][0]})"
@@ -229,6 +243,8 @@ def main():
         sampled.append(text)
         if root:
             sampled.append(f"      | {pair_line(root, key, line)}")
+        if args.context:
+            sampled.extend(f"      > {said}" for said in context(rows.get(root, {}), key, line))
     if args.verdicts and args.sample:
         print(f"verdicts carried: {carried} of {min(args.sample, len(pool))}")
     print("\n".join(sampled))
