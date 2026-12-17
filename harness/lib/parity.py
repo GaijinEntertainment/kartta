@@ -3,7 +3,8 @@
 
 answers  run a fixed query plan derived from the tree's own answers and write one JSON line per call
 compare  diff two answers files, by tool, tracing queries one side could not ask to the answer they came from
-perf     alternate two binaries building one tree, the first side flipping each round: build seconds, peak footprint, resident memory after the build
+perf     alternate two binaries building each tree, cold or warm, the first side flipping each round: build seconds,
+         peak footprint, resident memory after the build
 rev      build a revision's release kartta-mcp in a detached worktree and print the binary's path
 call     index a tree and print the answers to a few calls, optionally repeated, to chase a difference by hand
 tools    list each MCP tool of a binary with its parameters, as `call` takes them
@@ -928,13 +929,35 @@ def count_entries(root, budget):
 
 
 def perf(args):
-    root = Path(args.tree).resolve()
-    reason = unmeasurable(root)
-    if reason:
-        print(f"perf: refusing {root}: it {reason}; measure one repository or a fixed directory of several",
-              file=sys.stderr)
-        return 2
-    root = str(root)
+    """Each tree in each of --modes in turn, a run of its own; a tree that must not be measured refuses the whole call
+    before any build."""
+    if args.warm and args.modes:
+        raise SystemExit("--warm is --modes warm: give one of them")
+    modes = args.modes or (["warm"] if args.warm else ["cold"])
+    roots = [Path(tree).resolve() for tree in args.tree]
+    for root in roots:
+        reason = unmeasurable(root)
+        if reason:
+            print(f"perf: refusing {root}: it {reason}; measure one repository or a fixed directory of several",
+                  file=sys.stderr)
+            return 2
+    for root in roots:
+        for mode in modes:
+            code = perf_tree(args, str(root), mode == "warm")
+            if code:
+                return code
+
+
+def cache_modes(text):
+    """The cache modes of --modes, as cold,warm."""
+    named = text.split(",")
+    if set(named) - {"cold", "warm"}:
+        raise argparse.ArgumentTypeError(f"modes are cold and warm, comma-separated, not {text!r}")
+    return named
+
+
+def perf_tree(args, root, warm):
+    """One tree's run: the two binaries alternating, cold or on a warm content cache."""
     sides = {"a": args.binary_a, "b": args.binary_b}
     caches = {side: None for side in sides}
     print(f"uptime before: {uptime()}", flush=True)
@@ -942,7 +965,7 @@ def perf(args):
     print(f"tree {root}: {'' if finished and not unreadable else 'at least '}{entries} entries"
           + (f", {unreadable} directories unreadable" if unreadable else "")
           + ("" if finished else f" (count stopped after {PERF_COUNT_SECONDS} s)"), flush=True)
-    builds = 2 * args.rounds + (2 if args.warm else 0)
+    builds = 2 * args.rounds + (2 if warm else 0)
     first = True
 
     def build(side, binary, label):
@@ -963,7 +986,7 @@ def perf(args):
     run_cache = harnesscfg.cache("perf-cache", str(os.getpid()))
     results = {side: [] for side in sides}
     try:
-        if args.warm:
+        if warm:
             for side, binary in sides.items():
                 caches[side] = run_cache / side
                 caches[side].mkdir(parents=True)
@@ -983,7 +1006,7 @@ def perf(args):
     finally:
         shutil.rmtree(run_cache, ignore_errors=True)
     print(f"uptime after: {uptime()}")
-    print(f"tree {root}, {'warm' if args.warm else 'cold'} content cache, {args.rounds} rounds, "
+    print(f"tree {root}, {'warm' if warm else 'cold'} content cache, {args.rounds} rounds, "
           f"content index {args.grep_index or 'none'}, threads {args.threads or 'every core'}")
     print(f"index: {results['a'][0]['index'] if results['a'] else ''}")
     medians = {}
@@ -1321,13 +1344,15 @@ def main():
     command.add_argument("--records", action="store_true",
                          help="print for each differing call, in place of its diff, the record lines only one side "
                               "holds once masked, grouped by tag and kind as diffcall groups them")
-    command = commands.add_parser("perf", help="alternate two binaries building one tree")
+    command = commands.add_parser("perf", help="alternate two binaries building each tree")
     command.add_argument("binary_a")
     command.add_argument("binary_b")
-    command.add_argument("tree")
+    command.add_argument("tree", nargs="+", help="the trees, each measured in turn")
     command.add_argument("rounds", type=int)
     command.add_argument("--warm", action="store_true",
-                         help="a KARTTA_CACHE_DIR per side, filled by a first run that is not counted")
+                         help="a KARTTA_CACHE_DIR per side, filled by a first run that is not counted; --modes warm")
+    command.add_argument("--modes", type=cache_modes, metavar="cold,warm",
+                         help="the cache modes each tree runs in, in this order, each a run of its own (default cold)")
     command.add_argument("--settle", type=float, default=1.0,
                          help="seconds to wait after the build before reading resident memory (default 1)")
     command.add_argument("--grep-index", choices=["memory"],
