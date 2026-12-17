@@ -6,6 +6,9 @@ usage: harness dump one <rev|checkout> <tree-root> [--bin edges|sites|implemento
        harness dump one <rev|checkout> --bin <any bin> --print-bin [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --print-key
 
+<tree-root> is a directory, or the name of a tree `harness config check` lists; anything else is refused before a
+build.
+
 <rev> is any commit the kartta repository's object store holds, a unit's own commits included. A path to a checkout
 (a unit's worktree, committed or not) builds that checkout as it stands: its key is its HEAD plus a digest of its
 uncommitted and untracked changes to what the bins build from (`crates/`, the manifests, the toolchain pin), so a
@@ -261,6 +264,17 @@ def binary(key, source_of, bin_name, threads):
     return built
 
 
+def tree_root(given):
+    """The tree to dump: `given` when it is a directory, else the path of the configured tree it names."""
+    path = Path(given)
+    if path.is_dir():
+        return path.resolve()
+    configured = harnesscfg.tree(given)["path"]
+    if not configured.is_dir():
+        sys.exit(f"dump one: tree {given} is configured at {configured}, which is no directory")
+    return configured.resolve()
+
+
 def write_state(revision, checkout):
     """`state.txt` in a checkout state's directory: the checkout, its HEAD and the changes its key digests."""
     state = revision / "state.txt"
@@ -276,7 +290,8 @@ def write_state(revision, checkout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("rev", help="a commit, or the path of a checkout to build as it stands")
-    parser.add_argument("tree", nargs="?", help="the tree to dump; not given with --print-bin")
+    parser.add_argument("tree", nargs="?",
+                        help="the tree to dump, or the name of a configured tree; not given with --print-bin")
     parser.add_argument("--bin", default="edges", choices=sorted(SOURCES))
     parser.add_argument("--language", default="rust", help="a family's languages, comma-separated (default rust)")
     parser.add_argument("--threads", type=int, default=2)
@@ -312,7 +327,7 @@ def main():
         print(binary(key, source_of, args.bin, args.threads))
         os.utime(revision)
         return
-    tree = Path(args.tree).resolve()
+    tree = tree_root(args.tree)
     source = SOURCES[args.bin].read_text()
     language = args.language if args.bin in PER_FAMILY else "all"
     name = f"{args.bin}-{digest(source, 10)}-{tree.name}-{digest(str(tree), 8)}-{language.replace(',', '+')}.tsv"
