@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """usage: harness search selftest
 
-Runs `search subjects` over a throwaway repository under a temporary directory, with a configuration naming it as a
+Runs `search subjects` over throwaway repositories under a temporary directory, with a configuration naming each as a
 tree: which commits it picks, newest first, with their questions and changed files, and why it leaves each other one
-out. It needs no configured tree and no network.
+out; and, asked of a stand-in MCP server that answers each word of a question with the files holding it, what it asks
+on which tree. It needs no configured tree, no kartta server and no network.
 """
+import json
 import os
 import subprocess
 import sys
@@ -27,7 +29,75 @@ HISTORY = [
     ("Make z faster: really", {"other/x.rs": "x"}),
     ("[core] Use the name", {"src/a.rs": "a4", "lib/x.go": "package x"}),
 ]
-
+# A history asked of the stand-in: each file holds the words a question finds it by.
+ASKED = [
+    ("[core] start", {"src/parse.rs": "parser", "src/lex.rs": "lexer", "src/old.rs": "brace", "spec/parse.rs": "parser",
+                      **{f"src/f{n:02d}.rs": "noise" for n in range(11)}}),
+    ("[core] Fix the parser", {"src/parse.rs": "parser fixed", "src/new.rs": "parser"}),
+    ("[core] Drop the brace", {"src/old.rs": None, "src/lex.rs": "lexer2"}),
+    ("[core] Quiet the noise", {"src/f10.rs": "noise2"}),
+    ("[core] fail on purpose", {"src/lex.rs": "lexer3"}),
+]
+# An MCP server over stdio that lists index_root, index_stats, find_symbols and echo, which takes no root. It answers
+# the first index call as building, logs each call to calls.jsonl beside it, with the commit checked out where
+# find_symbols reads, the calls its process served, its KARTTA_ environment and whether a stray file it leaves in the
+# root was there before, and answers find_symbols with a hit in each file of the root, in sorted order, that holds a
+# word of the query, up to its limit, its path in loc and in at; a query holding "fail" answers an error.
+# STAND_IN_INDEX renames its index tool, STAND_IN_INDEX_FAILS=index makes the index call fail and =stats the wait on
+# it, and STAND_IN_NO_STATS drops index_stats. With STAND_IN_UNINDEXED set it lists find_symbols alone and answers over
+# its working directory.
+STAND_IN = r'''
+import json, os, sys
+log = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calls.jsonl")
+index = os.environ.get("STAND_IN_INDEX", "index_root")
+served = 0
+tools = [{"name": index, "inputSchema": {"properties": {"root": {}}}},
+         {"name": "index_stats", "inputSchema": {"properties": {"root": {}}}},
+         {"name": "find_symbols", "inputSchema": {"properties": {"query": {}, "limit": {}, "root": {}}}},
+         {"name": "echo", "inputSchema": {"properties": {"query": {}}}}]
+if os.environ.get("STAND_IN_NO_STATS"):
+    tools = [tool for tool in tools if tool["name"] != "index_stats"]
+if os.environ.get("STAND_IN_UNINDEXED"):
+    tools = tools[2:3]
+    root = os.getcwd()
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    result = {}
+    if message["method"] == "tools/list":
+        result = {"tools": tools}
+    elif message["method"] == "tools/call":
+        name, args = message["params"]["name"], message["params"]["arguments"]
+        served += 1
+        logged = {"tool": name, "args": args}
+        text, error = 'status="ready"', False
+        if name == index:
+            root = args["root"]
+            text = 'status="failed"' if os.environ.get("STAND_IN_INDEX_FAILS") == "index" else 'status="building"'
+        elif name == "index_stats" and os.environ.get("STAND_IN_INDEX_FAILS") == "stats":
+            text = 'status="failed"'
+        elif name == "find_symbols":
+            stray = os.path.join(root, "stray")
+            logged.update(head=open(os.path.join(root, ".git", "HEAD")).read().strip(), served=served,
+                          stray=os.path.exists(stray),
+                          env={key: value for key, value in os.environ.items() if key.startswith("KARTTA_")})
+            words = args["query"].lower().split()
+            files = sorted(os.path.relpath(os.path.join(top, each), root).replace(os.sep, "/")
+                           for top, dirs, names in os.walk(root) if ".git" not in top.split(os.sep) for each in names)
+            held = [rel for rel in files if rel != ".git"
+                    and any(word in open(os.path.join(root, rel)).read() for word in words)]
+            text = "\n".join(['<symbols of="%s">' % args["query"]]
+                             + ['<hit name="f" kind="function" lang="rust" loc="%s:1-1" at="%s:1"/>' % (rel, rel)
+                                for rel in held[:args.get("limit", 200)]] + ["</symbols>"])
+            if "fail" in args["query"]:
+                text, error = "no such words", True
+            open(stray, "w").close()
+        with open(log, "a") as out:
+            out.write(json.dumps(logged) + "\n")
+        result = {"content": [{"type": "text", "text": text}], "isError": error}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+'''
 
 def commit_history(repo, history):
     repo.mkdir()
@@ -59,9 +129,9 @@ def configure(root, *trees):
     return config
 
 
-def subjects(config, tree, *args):
+def subjects(config, tree, *args, **env):
     return subprocess.run([sys.executable, str(LIB / "subjects.py"), tree, *args], capture_output=True, text=True,
-                          stdin=subprocess.DEVNULL, env=dict(os.environ, HARNESS_CONFIG=str(config)))
+                          stdin=subprocess.DEVNULL, env=dict(os.environ, HARNESS_CONFIG=str(config), **env))
 
 
 class Subjects(unittest.TestCase):
@@ -141,6 +211,103 @@ class Subjects(unittest.TestCase):
         done = self.subjects("--language", "klingon")
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("no language klingon", done.stderr)
+
+
+class Asked(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        held = tempfile.TemporaryDirectory(prefix="subjects-selftest.", ignore_cleanup_errors=True)
+        cls.addClassCleanup(held.cleanup)
+        cls.root = Path(held.name).resolve()
+        cls.repo = cls.root / "asked"
+        commit_history(cls.repo, ASKED)
+        cls.config = configure(cls.root, cls.repo)
+        cls.stand_in = cls.root / "server" / "stand_in.py"
+        cls.stand_in.parent.mkdir()
+        cls.stand_in.write_text(STAND_IN)
+        cls.head = git(cls.repo, "rev-parse", "HEAD")
+        cls.parents = [git(cls.repo, "rev-parse", f"HEAD~{n}").strip() for n in range(1, 5)]
+
+    def setUp(self):
+        (self.stand_in.parent / "calls.jsonl").unlink(missing_ok=True)
+
+    def ask(self, *args, **env):
+        """The question of each row, newest first, and the two closing lines."""
+        done = subjects(self.config, "asked", *args, "--", sys.executable, str(self.stand_in), **env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        lines = done.stdout.splitlines()
+        for row in lines[:-2]:
+            self.assertRegex(row, r"^[0-9a-f]{12} \d+ ms ")
+        self.assertRegex(lines[-1], r" slowest \d+ ms$")
+        return [row.split(" ms ", 1)[1] for row in lines[:-2]], lines[-2:]
+
+    def calls(self):
+        return [json.loads(line) for line in (self.stand_in.parent / "calls.jsonl").read_text().splitlines()]
+
+    def test_asks_each_subject_on_a_checkout_of_its_parent_apart_from_the_tree(self):
+        rows, closing = self.ask()
+        self.assertEqual(rows, ["fail on purpose (error: no such words)", "Quiet the noise", "Drop the brace",
+                                "Fix the parser"])
+        asked = [call for call in self.calls() if call["tool"] == "find_symbols"]
+        self.assertEqual([call["head"] for call in asked], self.parents)
+        self.assertEqual([call["args"]["query"] for call in asked],
+                         ["fail on purpose", "Quiet the noise", "Drop the brace", "Fix the parser"])
+        self.assertEqual({(call["served"], call["stray"]) for call in asked}, {(3, False)})
+        self.assertTrue(closing[1].startswith('asked find_symbols {"query": "{subject}", "limit": 200}: 1 errors, '
+                                              'slowest '), closing[1])
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.head)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+
+    def test_each_call_takes_the_question_and_the_root_of_the_checkout_and_none_of_the_callers_kartta_variables(self):
+        self.ask("--count", "1", "--threads", "3", "--args",
+                 '{"query": "{subject} words", "limit": 3, "root": "elsewhere", "also": {"asked": ["{subject}"]}}',
+                 KARTTA_SENTINEL="1")
+        calls = self.calls()
+        self.assertEqual([call["tool"] for call in calls], ["index_root", "index_stats", "find_symbols"])
+        indexed, waited, asked = (call["args"] for call in calls)
+        self.assertEqual(waited, indexed)
+        self.assertEqual(asked["root"], indexed["root"])
+        self.assertNotEqual(Path(asked["root"]).resolve(), self.repo)
+        self.assertEqual({key: asked[key] for key in ("query", "limit", "also")},
+                         {"query": "fail on purpose words", "limit": 3, "also": {"asked": ["fail on purpose"]}})
+        self.assertEqual(calls[2]["env"], {
+            "KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off", "KARTTA_UPDATE_CHECK": "off", "KARTTA_CACHE_DIR": "",
+            "KARTTA_GREP_INDEX": "", "KARTTA_THREADS": "3",
+        })
+
+    def test_another_tool_is_asked_and_one_that_takes_no_root_gets_none(self):
+        _, closing = self.ask("--count", "1", "--tool", "echo", "--args", '{"query": "{subject}"}')
+        self.assertEqual(self.calls()[-1], {"tool": "echo", "args": {"query": "fail on purpose"}})
+        self.assertEqual(closing[1], 'asked echo {"query": "{subject}"}: 0 errors, slowest '
+                                     + closing[1].rsplit(" ", 2)[1] + " ms")
+
+    def test_a_server_that_lists_index_repo_indexes_with_it(self):
+        self.ask("--count", "1", STAND_IN_INDEX="index_repo")
+        self.assertEqual([call["tool"] for call in self.calls()], ["index_repo", "index_stats", "find_symbols"])
+
+    def test_a_failed_index_stops_the_command_before_the_call(self):
+        for failing, called in (("index", ["index_root"]), ("stats", ["index_root", "index_stats"])):
+            with self.subTest(failing):
+                (self.stand_in.parent / "calls.jsonl").unlink(missing_ok=True)
+                done = subjects(self.config, "asked", "--count", "1", "--", sys.executable, str(self.stand_in),
+                                STAND_IN_INDEX_FAILS=failing)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn('failed:\nstatus="failed"', done.stderr)
+                self.assertEqual([call["tool"] for call in self.calls()], called)
+
+    def test_a_build_with_no_index_stats_to_wait_on_goes_on_to_the_call(self):
+        self.ask("--count", "1", STAND_IN_NO_STATS="1")
+        self.assertEqual([call["tool"] for call in self.calls()], ["index_root", "find_symbols"])
+
+    def test_a_server_that_lists_no_index_tool_is_asked_in_its_working_directory(self):
+        rows, _ = self.ask("--count", "1", "--range", "HEAD~2", STAND_IN_UNINDEXED="1")
+        self.assertEqual(rows, ["Drop the brace"])
+        self.assertEqual([(call["tool"], call["head"]) for call in self.calls()], [("find_symbols", self.parents[2])])
+
+    def test_a_tool_the_server_does_not_list_stops_the_command(self):
+        done = subjects(self.config, "asked", "--tool", "grep", "--", sys.executable, str(self.stand_in))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("lists no tool grep: it lists echo, find_symbols, index_root, index_stats", done.stderr)
 
 
 def main():

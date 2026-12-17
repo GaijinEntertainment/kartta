@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """usage: harness search subjects <tree> [--range REVS] [--path PATHSPEC]... [--language L,...] [--files MIN-MAX]
                                  [--count N] [--skip-scopes S,...] [--tests REGEX]
+                                 [--tool NAME] [--args JSON] [--threads N]
+                                 [-- <server command>...]
 
-Picks, newest first, the commits of a configured tree's history whose subjects the commit-subject measurement asks: a
-commit outside merges whose scope is none of --skip-scopes and that changes between MIN and MAX source files (1-6)
-outside tests, up to --count commits (30). It prints each commit with its question and its changed files, then a line
-that counts the commits scanned and why each one left out was left out.
+The commit-subject measurement: asks a tool call each picked commit's subject, on the tree at the commit's parent. It
+prints one row per commit with the call's time, then the call asked, the errors and the slowest call.
+
+It picks, newest first, from a configured tree's history: a commit outside merges whose scope is none of --skip-scopes
+and that changes between MIN and MAX source files (1-6) outside tests, up to --count commits (30). Without a server
+command it prints each picked commit with its question and its changed files instead. Either way a line counts the
+commits scanned and why each one left out was left out.
 
   <tree>         a configured tree's name; its repository needs the history of --range, where a shallow fetch holds
                  one commit
@@ -16,14 +21,28 @@ that counts the commits scanned and why each one left out was left out.
   --skip-scopes  the scopes whose commits are left out (adr,workspace,ci,release,tooling); a commit is left out when a
                  word of its scope is one of them
   --tests        the regular expression of test paths, searched in each path
+  --tool, --args the call asked (find_symbols, {"query": "{subject}", "limit": 200}): each "{subject}" in a string of
+                 the arguments becomes the question, and a tool that takes a root gets the checkout's, whatever --args
+                 names
+  --threads      the KARTTA_THREADS of the server
+  <server command>  a kartta-mcp binary, or any MCP server over stdio; it starts with every KARTTA_ variable removed,
+                 the explicit tool set, the watch, the update check, the content cache and the grep index off, once per
+                 commit, in a shared clone of the tree checked out at the commit's parent as its working directory,
+                 which leaves the tree alone, and indexes it with index_root or index_repo where the server lists one;
+                 a relative path among its arguments is read from that clone
 
 A changed file is one the commit adds, modifies or deletes. The question is the subject without its scope: the
 scope is a leading [scope], or a leading word with no space that ends in a colon, as net/http: or fix(parser):.
 """
 import argparse
+import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 import harnesscfg
 import languages
@@ -111,6 +130,135 @@ def select(repo, revs, paths, claims, tests, fewest, most, count, skipped_scopes
     return picked, tally
 
 
+class Server:
+    """One MCP server over stdio; stderr goes to an anonymous file so a chatty server never blocks."""
+
+    def __init__(self, command, env, cwd):
+        self.stderr = tempfile.TemporaryFile()
+        self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
+                                     env=env, cwd=cwd)
+        self.next_id = 1
+        try:
+            self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                        "clientInfo": {"name": "kartta-subjects", "version": "1"}})
+            self.proc.stdin.write(b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
+            listed = self.request("tools/list", {})
+        except BaseException:
+            self.close()
+            raise
+        self.schemas = {tool["name"]: tool.get("inputSchema") or {} for tool in listed.get("tools", [])}
+
+    def request(self, method, params):
+        ident = self.next_id
+        self.next_id += 1
+        self.proc.stdin.write((json.dumps({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+                               + "\n").encode())
+        self.proc.stdin.flush()
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError(f"the server closed stdout at {method}:\n{self.stderr_tail()}")
+            message = json.loads(line)
+            if message.get("id") == ident:
+                if "error" in message:
+                    raise RuntimeError(f"{method} failed: {json.dumps(message['error'])}\n{self.stderr_tail()}")
+                return message["result"]
+
+    def call(self, tool, arguments):
+        """The answer text of one call and whether it is an error."""
+        result = self.request("tools/call", {"name": tool, "arguments": arguments})
+        return "\n".join(part.get("text", "") for part in result.get("content", [])), bool(result.get("isError"))
+
+    def takes_root(self, tool):
+        return "root" in (self.schemas[tool].get("properties") or {})
+
+    def index(self, root):
+        """Indexes the root with the index tool the server lists, if any, waiting out a build the index call answers as
+        building where the server lists index_stats to wait on; None, or the failure."""
+        tool = next((name for name in ("index_root", "index_repo") if name in self.schemas), None)
+        if tool is None:
+            return None
+        answer, failed = self.call(tool, {"root": str(root)})
+        while not failed and 'status="building"' in answer and "index_stats" in self.schemas:
+            time.sleep(1)
+            answer, failed = self.call("index_stats", {"root": str(root)} if self.takes_root("index_stats") else {})
+        return answer if failed or 'status="failed"' in answer else None
+
+    def stderr_tail(self):
+        self.stderr.seek(max(0, self.stderr.seek(0, os.SEEK_END) - 4000))
+        return self.stderr.read().decode(errors="replace")
+
+    def close(self):
+        self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.stderr.close()
+
+
+def server_env(threads):
+    env = {name: value for name, value in os.environ.items() if not name.startswith("KARTTA_")}
+    env.update(KARTTA_TOOLS="explicit", KARTTA_WATCH="off", KARTTA_UPDATE_CHECK="off", KARTTA_CACHE_DIR="",
+               KARTTA_GREP_INDEX="")
+    if threads is not None:
+        env["KARTTA_THREADS"] = str(threads)
+    return env
+
+
+def with_subject(value, asked):
+    if isinstance(value, str):
+        return value.replace("{subject}", asked)
+    if isinstance(value, list):
+        return [with_subject(each, asked) for each in value]
+    if isinstance(value, dict):
+        return {key: with_subject(each, asked) for key, each in value.items()}
+    return value
+
+
+def ask(repo, picked, command, options):
+    """Asks each picked commit's question on a fresh server over the commit's parent; prints a row per commit with the
+    call's time and returns the error answers and the slowest call's ms."""
+    errors = slowest = 0
+    if not picked:
+        return errors, slowest
+    command = [os.path.abspath(shutil.which(command[0]) or command[0]), *command[1:]]
+    template = json.loads(options.args)
+    with tempfile.TemporaryDirectory(prefix="subjects.", ignore_cleanup_errors=True) as held:
+        clone = os.path.join(held, "tree")
+        subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", str(repo), clone], check=True,
+                       capture_output=True)
+        for commit, parent, asked, _ in picked:
+            subprocess.run(["git", "-C", clone, "clean", "-q", "-f", "-d", "-x"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", clone, "checkout", "-q", "--detach", "--force", parent], check=True,
+                           capture_output=True)
+            server = Server(command, server_env(options.threads), clone)
+            try:
+                if options.tool not in server.schemas:
+                    sys.exit(f"harness search subjects: the server lists no tool {options.tool}: it lists "
+                             f"{', '.join(sorted(server.schemas))}")
+                failure = server.index(clone)
+                if failure is not None:
+                    sys.exit(f"harness search subjects: indexing {parent[:12]} failed:\n{failure}")
+                arguments = with_subject(template, asked)
+                if server.takes_root(options.tool):
+                    arguments["root"] = clone
+                started = time.monotonic()
+                text, failed = server.call(options.tool, arguments)
+                ms = round((time.monotonic() - started) * 1000)
+            finally:
+                server.close()
+            slowest = max(slowest, ms)
+            if failed:
+                errors += 1
+                first = (text.strip().splitlines() or [""])[0]
+                print(f"{commit[:12]} {ms} ms {asked} (error: {first})", flush=True)
+                continue
+            print(f"{commit[:12]} {ms} ms {asked}", flush=True)
+    return errors, slowest
+
+
 def arguments():
     parser = argparse.ArgumentParser(prog="harness search subjects", usage=__doc__)
     parser.add_argument("tree")
@@ -121,23 +269,33 @@ def arguments():
     parser.add_argument("--count", type=int, default=30)
     parser.add_argument("--skip-scopes", default="adr,workspace,ci,release,tooling")
     parser.add_argument("--tests", default=TESTS)
-    return parser.parse_args()
+    parser.add_argument("--tool", default="find_symbols")
+    parser.add_argument("--args", default='{"query": "{subject}", "limit": 200}')
+    parser.add_argument("--threads", type=int)
+    argv = sys.argv[1:]
+    split = argv.index("--") if "--" in argv else len(argv)
+    return parser.parse_args(argv[:split]), argv[split + 1:]
 
 
 def main():
-    options = arguments()
+    options, command = arguments()
     tree = harnesscfg.tree(options.tree)
     names = options.language.split(",") if options.language else tree["languages"]
     fewest, most = map(int, options.files.split("-"))
-    picked, tally = select(tree["path"], options.range, options.path, source_claims(names),
-                           re.compile(options.tests), fewest, most, options.count,
-                           set(options.skip_scopes.split(",")) - {""})
-    for commit, _, asked, changed in picked:
-        print(f"{commit[:12]} {asked}")
-        for path in changed:
-            print(f"  {path}")
+    tests = re.compile(options.tests)
+    picked, tally = select(tree["path"], options.range, options.path, source_claims(names), tests, fewest, most,
+                           options.count, set(options.skip_scopes.split(",")) - {""})
+    if command:
+        errors, slowest = ask(tree["path"], picked, command, options)
+    else:
+        for commit, _, asked, changed in picked:
+            print(f"{commit[:12]} {asked}")
+            for path in changed:
+                print(f"  {path}")
     print(f"{len(picked)} commits picked of {tally['scanned']} scanned in {options.range}: {tally['scope']} by scope, "
           f"{tally['files']} outside {fewest}-{most} source files and {tally['root']} with no parent left out")
+    if command:
+        print(f"asked {options.tool} {options.args}: {errors} errors, slowest {slowest} ms")
     return 0
 
 
