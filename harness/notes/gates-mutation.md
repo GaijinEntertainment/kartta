@@ -22,10 +22,16 @@
 - `gates node <repo> <target-dir> <jobs> <sha>...`: the Node binding's gates per commit, with fmt, lint, the build and
   the tests capped at `<jobs>` threads: one line per step with its exit status (`npm ci`'s only when it fails), then
   `== done failed=N`, and exit 1 when any step failed.
-- `gates ci-step <workflow.yml> <job> <step-name-regex> <checkout>` runs one `run` step of a workflow under the runner's
-  shell flags and the step's `env`, in the step's working directory; a step without its own `shell` or
-  `working-directory` takes the job's `defaults.run`, then the workflow's. It serves a new CI check on the base and the
-  tip, and refuses a step with `${{ }}`.
+- `gates ci-step <workflow.yml> <job> <step-name-regex|#N|--all> <checkout>` runs one `run` step of a workflow under
+  the runner's shell flags and the step's `env`, in the step's working directory; a step without its own `shell` or
+  `working-directory` takes the job's `defaults.run`, then the workflow's. `#N` picks the job's Nth step as the file
+  lists it, a step without a name included; `--all` runs each `run` step of the job in order, carries `$GITHUB_ENV` and
+  `$GITHUB_PATH` from each step to the next, stops at the first that fails, and names each `uses` step and each step
+  with an `if` it skips. Steps write into `<checkout>` as they do on the runner, so give it a scratch worktree. It
+  serves a new CI check on the base and the tip, and refuses a step with `${{ }}`. A dependency or toolchain bump runs
+  `--all` on the `package`, `unsupported-watch`, `toolchain-images`, `notices` and `library-methods` jobs.
+- `gates deps <repo> <sha>...`: the `deny` job's `cargo deny --locked check` per commit, all four checks, with
+  cargo-deny at the version CI's pinned action installs, built once into the cache.
 - `gates links [--urls] <checkout> <file.md>...` prints each link that resolves to nothing.
 - `gates flake <checkout> <target-dir> <runs> [cargo test args]` prints one block per run with the load, each
   failing test and the run's exit status, then `== finished failed_runs=N`, and exits 1 when a run failed; `gates fresh
