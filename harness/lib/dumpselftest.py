@@ -227,12 +227,18 @@ for arg; do
   case $arg in *.partial) out=$arg ;; esac
 done
 : > "$out"
+case ${STAND_IN_ROWS:-1} in
+  0) ;;
+  line-break) printf '\\n' > "$out" ;;
+  *) printf 'caller\\tcallee\\n' > "$out" ;;
+esac
 """
 
 
 class DumpOne(unittest.TestCase):
     """`dump one` run through the router over a throwaway repository and configuration, with a stand-in cargo whose
-    every bin writes its arguments, one per line, to STAND_IN_CALLS, and an empty output."""
+    every bin writes its arguments, one per line, to STAND_IN_CALLS, and one row to its output: none under
+    STAND_IN_ROWS=0, and a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break."""
 
     @classmethod
     def setUpClass(cls):
@@ -260,7 +266,7 @@ class DumpOne(unittest.TestCase):
                           '[[trees]]\nname = "named"\nlanguages = ["rust"]\nprivate = false\n'
                           f"path = {json.dumps(cls.named.as_posix())}\n")
         cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
-                       STAND_IN_BIN=str(cls.root / "stand-in"))
+                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_ROWS="1")
         cls.harness = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "one"]
 
     @classmethod
@@ -313,6 +319,26 @@ class DumpOne(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stderr)
         self.assertIn("rust,cpp spans the families cpp, rust", done.stderr)
         self.assertIsNone(called)
+
+    def test_an_empty_dump_warns_each_time_it_is_served(self):
+        tree = self.tree("empty")
+        for served in ("dumped", "cached"):
+            done, _ = self.dump(tree, STAND_IN_ROWS="0")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(served, done.stderr)
+            self.assertIn(f"the edges dump of {tree} holds 0 rows for --language rust", done.stderr)
+            self.assertTrue(Path(done.stdout.splitlines()[-1]).is_file(), done.stdout)
+
+    def test_a_dump_of_a_lone_line_break_warns(self):
+        tree = self.tree("line-break")
+        done, _ = self.dump(tree, "--bin", "unbound", "--language", "rust", STAND_IN_ROWS="line-break")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(f"the unbound dump of {tree} holds 0 rows for --language rust", done.stderr)
+
+    def test_a_dump_with_rows_does_not_warn(self):
+        done, _ = self.dump(self.tree("rows"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("dump one:", done.stderr)
 
 
 class OneStateOnBothSides(unittest.TestCase):
