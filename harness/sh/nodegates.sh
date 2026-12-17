@@ -17,8 +17,12 @@ cd "$worktree/bindings/node" || exit 1
 failed=0
 step() { echo "$1 $2"; (( $2 == 0 )) || (( failed += 1 )); }
 for sha in "$@"; do
-  git -C "$worktree" checkout -q "$sha" || exit 1
-  echo "== gates on $sha"
+  if ! commit=$(git -C "$repo" rev-parse -q --verify "$sha^{commit}"); then
+    print -u2 -- "no such commit in $repo: $sha"
+    exit 1
+  fi
+  git -C "$worktree" checkout -q "$commit" || exit 1
+  echo "== gates on $sha: $(git -C "$worktree" log -1 --format='%h %s')"
   npm ci --ignore-scripts --no-audit --no-fund 2>&1 | tail -1
   ci=${pipestatus[1]}
   (( ci == 0 )) || { step "npm ci" $ci; continue; }

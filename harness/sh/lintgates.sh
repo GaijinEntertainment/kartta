@@ -13,7 +13,12 @@ rmdir "$worktree"
 git -C "$repo" worktree add -q --detach "$worktree" "$1" || exit 1
 failed=0
 for sha in "$@"; do
-  git -C "$worktree" checkout -q "$sha" || { (( failed += 1 )); continue; }
+  if ! commit=$(git -C "$repo" rev-parse -q --verify "$sha^{commit}"); then
+    print -u2 -- "no such commit in $repo: $sha"
+    (( failed += 1 ))
+    continue
+  fi
+  git -C "$worktree" checkout -q "$commit" || { (( failed += 1 )); continue; }
   print -- "== lint gates on $(git -C "$worktree" log -1 --format='%h %s')"
   cd "$worktree" || exit 1
   actionlint 2>&1 | tail -5; rc=${pipestatus[1]}; print -- "actionlint $rc"; (( failed += rc != 0 ))
