@@ -47,7 +47,10 @@
   fails with no failing test (a Go package that does not build, a vitest run that collects no test), or `HUNG` past
   `MUTATE_TIMEOUT` seconds. The last line is `== done unpinned=N hung=M`. `--log <file>` appends each of those lines to
   the file as it prints them, so a caller killed mid-run keeps the results so far; a file inside the scratch worktree is
-  refused. It runs the tests on the unchanged tree first and stops if they fail. `-- vp test run <file>` runs in
+  refused. `--dump <tree> [--bin B] [--language L] [--threads N]` (`edges` and `rust` by default) dumps the unchanged
+  worktree and each PASSED mutant through `dump one`, and prints under the PASSED line whether the mutant's dump equals
+  the unchanged one, with the bin's delta (`edges delta`, `symbols extracts`, `edges ambiguous`, `edges unbound`) when
+  it does not. It runs the tests on the unchanged tree first and stops if they fail. `-- vp test run <file>` runs in
   `bindings/node`, `-- go test ...` in `bindings/go`, `-- sh <script>` a script whose exit is the check, which reads
   `FAILED <change> (pinned: the script exited N)` with its last three lines.
 - A change is a `git diff` patch or a substitution file `*.sub` (`harness proof substitute --help`): a path, the lines
@@ -70,8 +73,8 @@
 - Gate a series before its reviews: a commit whose test calls a helper a later commit changes fails only per commit.
 - A `.sub`'s `find` block matches whole lines, exactly once: a block ending in part of a line, or copied before
   `cargo fmt` rewrapped its lines, reads `STALE` and counts as unpinned. Write blocks from the committed text.
-- `proof mutate` prints PASSED on a mutation no input reaches: read a survivor before calling it a gap. A mutant that
-  aborts the test binary (a stack overflow) reads BROKEN.
+- `proof mutate` prints PASSED on a mutation no input reaches: read a survivor, or pass `--dump <tree>`, before calling
+  it a gap. A mutant that aborts the test binary (a stack overflow) reads BROKEN.
 - The graph's candidate lookups change form at 64 symbols of one name (`INDEXED_FROM`,
   `crates/kartta-graph/src/candidates.rs`): below it each lookup scans the name's symbols, and from it they are indexed
   and shared, a call's candidates per name, call form and package (`candidates` in `resolve.rs`), a use's fields per
