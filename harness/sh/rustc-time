@@ -1,4 +1,9 @@
 #!/bin/zsh
 # The RUSTC_WRAPPER of harness time cargo: runs one rustc under /usr/bin/time -l, whose rusage lands in a file of its
-# own under HARNESS_RUSTC_TIMES, since /usr/bin/time over cargo counts cargo's own instructions and footprint alone.
-exec /usr/bin/time -l -o "$HARNESS_RUSTC_TIMES/$$" "$@"
+# own under HARNESS_RUSTC_TIMES, since /usr/bin/time over cargo counts cargo's own instructions and footprint alone. The
+# file is named <crate>.<pid> by the --crate-name the run compiles, "-" when it compiles none; every build script is
+# build_script_build, so its package's name goes ahead of it.
+i=${argv[(i)--crate-name]}
+crate=${argv[i+1]:--}
+[[ $crate == build_script_* ]] && crate=$CARGO_PKG_NAME.$crate
+exec /usr/bin/time -l -o "$HARNESS_RUSTC_TIMES/$crate.$$" "$@"
