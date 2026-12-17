@@ -7,7 +7,8 @@
 //! build golden's `content_cache` is replaced by a directory fresh for that golden, so its answer holds the counts of a
 //! cache no earlier run filled. Every value must match exactly, except a `score`, which must agree with the pinned one
 //! within a relative 1e-12, and a count under `memory`, which must be 0 where the pinned one is.
-//! `KARTTA_FFI_BLESS=1` writes the answers the dispatch gives now in place of the pinned ones.
+//! `KARTTA_FFI_BLESS=1` writes the answers the dispatch gives now in place of the pinned ones, but keeps each pinned
+//! byte count the new answer agrees with, so a bless on another platform rewrites none of them.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and an integration test crate is built \
@@ -85,6 +86,36 @@ fn scores_agree(answer: &Value, pinned: &Value) -> bool {
     (answer - pinned).abs() <= SCORE_TOLERANCE * answer.abs().max(pinned.abs())
 }
 
+/// `golden` with `answer` as its answer, each byte count under `memory` that agrees with the pinned one kept as
+/// pinned. A score is written as answered, so a golden pins the blessing OS's score to the last bit.
+fn blessed(golden: &mut Value, mut answer: Value) {
+    pin_agreeing_memory(&mut answer, &golden["answer"]);
+    golden["answer"] = answer;
+}
+
+fn pin_agreeing_memory(answer: &mut Value, golden: &Value) {
+    match (answer, golden) {
+        (Value::Object(answer), Value::Object(golden)) => {
+            for (key, value) in answer {
+                let Some(pinned) = golden.get(key) else {
+                    continue;
+                };
+                if key == "memory" {
+                    pin_agreeing_bytes(value, pinned);
+                } else {
+                    pin_agreeing_memory(value, pinned);
+                }
+            }
+        }
+        (Value::Array(answer), Value::Array(golden)) => {
+            for (item, pinned) in answer.iter_mut().zip(golden) {
+                pin_agreeing_memory(item, pinned);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn opened() -> Kartta {
     let fixture = here("tests/fixture");
     Kartta::open(json!({ "root": fixture }).to_string().as_bytes()).expect("the fixture opens")
@@ -128,7 +159,7 @@ fn every_method_answers_its_golden_request_as_pinned() {
         let method = golden["method"].as_str().expect("a method").to_owned();
         answered.push(method.clone());
         if bless {
-            golden["answer"] = answer;
+            blessed(&mut golden, answer);
             let text = serde_json::to_string_pretty(&golden).expect("JSON") + "\n";
             fs::write(path, text).expect("the golden is written");
         } else {
@@ -189,4 +220,28 @@ fn a_byte_count_agrees_with_any_pinned_one_but_0() {
     assert!(!bytes_agree(
         &json!({ "file_index": 4100, "graphs": [{ "name": "rust", "bytes": 1 }] })
     ));
+}
+
+#[test]
+fn a_bless_keeps_the_byte_counts_the_answer_agrees_with_and_writes_its_scores() {
+    let mut golden = json!({ "answer": { "ok": {
+        "hits": [{ "score": PINNED_SCORE }],
+        "memory": { "file_index": 4096, "graphs": [{ "name": "go", "bytes": 512 }] },
+    } } });
+
+    blessed(
+        &mut golden,
+        json!({ "ok": {
+            "hits": [{ "score": 3.579_907_375_813_988 }],
+            "memory": { "file_index": 4100, "graphs": [{ "name": "go", "bytes": 0 }] },
+        } }),
+    );
+
+    assert_eq!(
+        golden,
+        json!({ "answer": { "ok": {
+            "hits": [{ "score": 3.579_907_375_813_988 }],
+            "memory": { "file_index": 4096, "graphs": [{ "name": "go", "bytes": 0 }] },
+        } } })
+    );
 }
