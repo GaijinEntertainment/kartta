@@ -55,7 +55,10 @@ difference consists of.
   `<ambiguous .../>` children of a `<match>` read `IDENTICAL once masked` under
   `--drop-lines '^<ambiguous ' --drop-lines '^</match>$' --mask-text '(?m)/?>$'`: the second drops the element's own
   closing tag, and the third masks the end of each line, which reads `/>` or `>`. That mask hides the difference on
-  every other element's line too. CI runs this recipe over `selftest/drop-a.jsonl` and `drop-b.jsonl`.
+  every other element's line too. CI runs this recipe over `selftest/drop-a.jsonl` and `drop-b.jsonl`. The table then
+  counts per tool the lines the drops deleted from each side's differing answers, `drop-a` and `drop-b`, and in
+  `drop-only` the answers that differ under every other mask and compare equal once those lines go: what they differ by
+  is the dropped lines alone.
 - A one-sided call is one only one run asked, because its inputs came from an answer that differed; `compare` counts it
   under that answer. A one-sided call with no differing ancestor is `UNTRACED`: a change to the symbol list shifted the
   plan's sample, or, with no such change, the plan is not deterministic.

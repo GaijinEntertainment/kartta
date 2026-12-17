@@ -593,17 +593,28 @@ def load(path):
 LANG_ATTR = re.compile(r'\blang="([^"]+)"')
 
 
-def masker(names, patterns, drops=()):
-    """The answer text with every line one of `drops` matches deleted, the attributes `names` removed and each of
-    `patterns` replaced by `<masked>`, so a difference a change is meant to make compares equal, an attribute or a
-    line (an added record or note) only one side carries included."""
+def dropper(drops):
+    """A function of an answer text that deletes every line one of `drops` matches, so a record or a note only one
+    side carries compares equal, and returns the text left and the count of lines it deleted."""
+    patterns = [re.compile(pattern) for pattern in drops]
+
+    def dropped(text):
+        if not patterns:
+            return text, 0
+        lines = text.split("\n")
+        kept = [line for line in lines if not any(drop.search(line) for drop in patterns)]
+        return "\n".join(kept), len(lines) - len(kept)
+
+    return dropped
+
+
+def masker(names, patterns):
+    """The answer text with the attributes `names` removed and each of `patterns` replaced by `<masked>`, so a
+    difference a change is meant to make compares equal, an attribute only one side carries included."""
     attributes = [re.compile(rf'\s*\b{re.escape(name)}="(?:[^"\\]|\\.)*"') for name in names]
     texts = [re.compile(pattern) for pattern in patterns]
-    lines = [re.compile(pattern) for pattern in drops]
 
     def masked(text):
-        if lines:
-            text = "\n".join(line for line in text.split("\n") if not any(drop.search(line) for drop in lines))
         for attribute in attributes:
             text = attribute.sub("", text)
         for pattern in texts:
@@ -682,10 +693,20 @@ def compare(args):
     names = [name for group in args.mask for name in group.split(",") if name]
     names += COUNT_ATTRIBUTES if args.mask_counts else []
     args.mask_text += [pattern for language in args.mask_graph for pattern in graph_masks(language)]
-    masked = masker(names, args.mask_text, args.drop_lines)
+    masked, drop = masker(names, args.mask_text), dropper(args.drop_lines)
     floored = {key for key in differ if args.mask_floor and a[key]["args"].get("min_confidence", "any") != "any"}
-    unexplained = {key for key in differ - floored
-                   if masked(untimed(a[key])) != masked(untimed(b[key])) or a[key]["error"] != b[key]["error"]}
+    unexplained, drops = set(), collections.defaultdict(lambda: [0, 0, 0])
+    for key in differ:
+        (text_a, dropped_a), (text_b, dropped_b) = drop(untimed(a[key])), drop(untimed(b[key]))
+        row = drops[a[key]["tool"]]
+        row[0] += dropped_a
+        row[1] += dropped_b
+        if key in floored:
+            continue
+        if masked(text_a) != masked(text_b) or a[key]["error"] != b[key]["error"]:
+            unexplained.add(key)
+        elif dropped_a or dropped_b:
+            row[2] += masked(untimed(a[key])) != masked(untimed(b[key]))
     masking = bool(names or args.mask_text or args.mask_floor or args.drop_lines)
 
     def origin(key, seen=()):
@@ -729,10 +750,12 @@ def compare(args):
         if args.mask_floor:
             print(f"left out: {len(floored)} differing calls that set a confidence floor; read them with diffcall")
     extra = f" {'masked':>6}" if masking else ""
+    extra += f" {'drop-a':>6} {'drop-b':>6} {'drop-only':>9}" if args.drop_lines else ""
     print(f"{'tool':22} {'calls':>6} {'differ':>6} {'only-a':>6} {'only-b':>6}{extra}")
     for tool in sorted(table):
         row = table[tool]
         extra = f" {row['unexplained']:6}" if masking else ""
+        extra += " {:6} {:6} {:9}".format(*drops[tool]) if args.drop_lines else ""
         print(f"{tool:22} {row['calls']:6} {row['differ']:6} {row['only_a']:6} {row['only_b']:6}{extra}")
     if args.by_language:
         languages = collections.Counter()
@@ -1241,7 +1264,10 @@ def main():
                               f"each call of {SLOW_MS} ms or more on either side; the verdict ignores ms either way")
     command.add_argument("--drop-lines", action="append", default=[], metavar="REGEX",
                          help="delete every answer line this pattern matches on both sides before comparing, so a "
-                              "record, note or cut line a change adds or drops compares equal; repeatable")
+                              "record, note or cut line a change adds or drops compares equal; repeatable. The table "
+                              "then counts per tool the lines deleted from each side's differing answers (drop-a, "
+                              "drop-b) and the answers that differ under every other mask and compare equal once "
+                              "the lines are deleted (drop-only)")
     command = commands.add_parser("perf", help="alternate two binaries building one tree")
     command.add_argument("binary_a")
     command.add_argument("binary_b")

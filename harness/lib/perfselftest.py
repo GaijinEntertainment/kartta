@@ -349,16 +349,18 @@ class Perf(unittest.TestCase):
         self.assertIsNone(figures)
 
     def compare_runs(self, calls, *flags):
-        """`parity compare` over two answers files of `calls`, each a tool, a key and its ms in run a and in run b,
-        None where the run did not ask it, every answer's text the same: its exit code and its lines."""
+        """`parity compare` over two answers files of `calls`, each a tool, a key, its ms in run a and in run b, None
+        where the run did not ask it, its text in run a and in run b, the same on both where not given, and its
+        arguments, none where not given: its exit code and its lines."""
         with tempfile.TemporaryDirectory(prefix="compare-selftest.") as held:
             files = []
             for side in (0, 1):
                 lines = [json.dumps({"meta": {"plan": 8, "tree": "/t"}})]
                 for seq, (tool, key, *ms) in enumerate(calls):
+                    texts, arguments = ms[2:4] or ("same", "same"), (ms[4:] or [{}])[0]
                     if ms[side] is not None:
-                        lines.append(json.dumps({"seq": seq, "key": key, "tool": tool, "args": {}, "parents": [],
-                                                 "error": False, "ms": ms[side], "text": "same"}))
+                        lines.append(json.dumps({"seq": seq, "key": key, "tool": tool, "args": arguments, "parents": [],
+                                                 "error": False, "ms": ms[side], "text": texts[side]}))
                 files.append(Path(held) / f"{'ab'[side]}.jsonl")
                 files[-1].write_text("\n".join(lines) + "\n")
             argv, sys.argv = sys.argv, ["parity.py", "compare", *map(str, files), *flags]
@@ -394,6 +396,35 @@ class Perf(unittest.TestCase):
         code, lines = self.compare_runs(self.TIMED[:4], "--timing")
         self.assertIn("calls of 500 ms or more on either side: 2", lines)
         self.assertEqual(code, 0, lines)
+
+    DROPPED = [("find_callers", "find_callers 1", 1, 1, '<callers>\n<match total="0">\n</match>\n</callers>',
+                '<callers>\n<match total="0">\n<ambiguous name="run"/>\n<ambiguous name="use"/>\n</match>\n</callers>'),
+               ("find_callers", "find_callers 2", 1, 1, '<callers>\n<ambiguous name="x"/>\n<ref name="a"/>\n</callers>',
+                '<callers>\n<ref name="b"/>\n</callers>'),
+               ("grep", "grep 1", 1, 1, '<grep>\n<ambiguous name="x"/>\n</grep>',
+                '<grep>\n<ambiguous name="x"/>\n</grep>')]
+
+    def test_compare_counts_the_lines_drop_lines_deletes_and_the_answers_they_alone_explain(self):
+        code, lines = self.compare_runs(self.DROPPED, "--drop-lines", "^<ambiguous ")
+        start = lines.index(f"{'tool':22} {'calls':>6} {'differ':>6} {'only-a':>6} {'only-b':>6} {'masked':>6} "
+                            f"{'drop-a':>6} {'drop-b':>6} {'drop-only':>9}")
+        self.assertEqual(lines[start + 1:start + 3], [
+            f"{'find_callers':22} {2:6} {2:6} {0:6} {0:6} {1:6} {1:6} {2:6} {1:9}",
+            f"{'grep':22} {1:6} {0:6} {0:6} {0:6} {0:6} {0:6} {0:6} {0:9}",
+        ])
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_counts_the_lines_dropped_from_an_answer_its_confidence_floor_leaves_out(self):
+        floored = [("find_callers", "find_callers 1", 1, 1, "<callers>\n</callers>",
+                    '<callers>\n<ambiguous name="x"/>\n</callers>', {"min_confidence": "high"})]
+        code, lines = self.compare_runs(floored, "--mask-floor", "--drop-lines", "^<ambiguous ")
+        self.assertIn(f"{'find_callers':22} {1:6} {1:6} {0:6} {0:6} {0:6} {0:6} {1:6} {0:9}", lines)
+        self.assertEqual(code, 0, lines)
+
+    def test_compare_counts_no_dropped_lines_unless_asked(self):
+        code, lines = self.compare_runs(self.DROPPED)
+        self.assertIn(f"{'tool':22} {'calls':>6} {'differ':>6} {'only-a':>6} {'only-b':>6}", lines)
+        self.assertEqual(code, 1, lines)
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()
