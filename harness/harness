@@ -186,6 +186,10 @@ GROUPS = {
         "mine": ("evalmine.py", [], (), "draft a suite from the commits of a repository's history"),
         "selftest": ("agentevalselftest.py", [], (), "run eval over a throwaway repository with a stand-in agent"),
     }),
+    "search": ("how near a search answer comes to the files a change touched", {
+        "subjects": ("subjects.py", [], (), "ask each picked commit's subject of a tool call and count the files hit"),
+        "selftest": ("subjectsselftest.py", [], (), "pick and ask over throwaway repositories with a stand-in server"),
+    }),
     "leak": ("find text that names a private tree", {
         "check": ("leakcheck.py", [], BASE, "lines of files or of a git range that name a private tree"),
         "lexicon": ("leakcheck.py", ["--rebuild"], BASE, "rebuild the lexicon from the private trees"),

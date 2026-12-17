@@ -18,7 +18,7 @@ from pathlib import Path
 
 from subjects import answer_files
 
-LIB = Path(__file__).resolve().parent
+ROUTER = Path(__file__).resolve().parent.parent / "harness"
 
 # Each commit, oldest first: its subject, then each file it writes (text) or deletes (None).
 HISTORY = [
@@ -134,8 +134,8 @@ def configure(root, *trees):
 
 
 def subjects(config, tree, *args, **env):
-    return subprocess.run([sys.executable, str(LIB / "subjects.py"), tree, *args], capture_output=True, text=True,
-                          stdin=subprocess.DEVNULL, env=dict(os.environ, HARNESS_CONFIG=str(config), **env))
+    return subprocess.run([sys.executable, "-I", str(ROUTER), "search", "subjects", tree, *args], capture_output=True,
+                          text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, HARNESS_CONFIG=str(config), **env))
 
 
 class Subjects(unittest.TestCase):
