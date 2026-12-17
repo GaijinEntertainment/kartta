@@ -24,7 +24,9 @@
   `--language` takes them.
 - `dump many [--bin B --language L --threads N] <side>=<rev|checkout>... -- <tree>...` runs `one` for every side and
   tree and prints one tab-separated `<side> <tree> <dump>` line each, `<side> <tree> FAILED` for a side that failed.
-  A line on stderr names each side and tree as its dump starts, so a dump that runs for an hour shows it is alive.
+  A line on stderr names each side and tree as its dump starts, so a dump that runs for an hour shows it is alive, and
+  another gives its wall time in seconds as it ends, a build of the bin included. The wall time stays off stdout, whose
+  three columns `edges pooled --from` and `dump recount` read.
   Build progress is mixed into its output: select the dumps with `rg '^<side> '`, not `tail`.
 - A script that starts several harness commands and returns before they end may run only the first: await each
   command inside the script that starts it, or give one `dump many` every side and tree.

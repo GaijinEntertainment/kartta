@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Dump every side on every tree through dumpcache.py, one at a time, and print one tab-separated "<side> <tree> <dump>"
-# line each, and on stderr one line as each side and tree starts.
+# line each, and on stderr one line as each side and tree starts and another with its wall time as it ends.
 # A checkout side's key is taken once, before the first dump, and a checkout edited since is refused.
 set -eu -o pipefail
 usage="usage: harness dump many [--bin B] [--language L] [--threads N] <side>=<rev|checkout>... -- <tree>..."
@@ -27,12 +27,19 @@ typeset -A keys
 for side in "${sides[@]}"; do
   keys[$side]=$($dumpcache "${side#*=}" --print-key)
 done
+# Prints the path of one side's dump of one tree, with its start and its wall time on stderr.
+dump_side() {
+  local side=$1 tree=$2 started=$SECONDS out rc=0
+  print -u2 -- "dump many: ${side%%=*} on $tree, $bin, started"
+  out=$(RAYON_NUM_THREADS=$threads $dumpcache "${side#*=}" "$tree" --bin "$bin" --language "$language" \
+    --threads "$threads" --expect-key "${keys[$side]}" | tail -1) || rc=$?
+  print -u2 -- "dump many: ${side%%=*} on $tree, $bin, took $(( SECONDS - started ))s"
+  (( rc == 0 )) || return $rc
+  print -r -- "$out"
+}
 for tree in "$@"; do
   for side in "${sides[@]}"; do
-    print -u2 -- "dump many: ${side%%=*} on $tree, $bin, started"
-    dump=$(RAYON_NUM_THREADS=$threads $dumpcache "${side#*=}" "$tree" --bin "$bin" --language "$language" \
-      --threads "$threads" --expect-key "${keys[$side]}" | tail -1) ||
-      { printf '%s\t%s\tFAILED\n' "${side%%=*}" "$tree"; exit 1; }
+    dump=$(dump_side "$side" "$tree") || { printf '%s\t%s\tFAILED\n' "${side%%=*}" "$tree"; exit 1; }
     printf '%s\t%s\t%s\n' "${side%%=*}" "$tree" "$dump"
   done
 done
