@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Shows that a test pins a behavior: applies a change that disables the behavior in a clean scratch worktree, runs the
-# tests, restores the tree, and reports whether the tests failed, which is the wanted outcome, with the failing tests'
-# panic lines; a run that fails with no failing test (a change that does not build, or a cargo argument it refuses)
-# reports BROKEN and counts as unpinned. A change is a `git diff` patch, or a substitution file
+# tests, restores the tree, and reports whether the tests failed, which is the wanted outcome, with every failing test
+# (`failing=N`) and five panic lines; a run that fails with no failing test (a change that does not build, or a cargo
+# argument it refuses) reports BROKEN and counts as unpinned. A change is a `git diff` patch, or a substitution file
 # (`*.sub`, see substitute.py), which still applies after an edit moves its lines. Changes joined by `+`
 # (`a.sub+b.sub`) apply together as one mutation, for a control that needs both at once. The target directory holds the
 # last mutation's artifacts, and cargo takes them as fresh in another worktree of the same sources, so never build your
@@ -97,13 +97,24 @@ run_tests() {
 }
 # The lines that name a failing test, in cargo's, Go's and vitest's output (vitest's may carry colour codes): a vitest
 # `FAIL` line names a test (`file > test`) or a file (`file [ file ]`), where Go's names a package.
-failing=(-e '^---- ' -e 'panicked at' -e '^--- FAIL' -e '^(\x1b\[[0-9;]*m)*\s*(FAIL\s.*( > | \[ )|×)')
+failing=(-e '^---- ' -e '^\s*--- FAIL' -e '^(\x1b\[[0-9;]*m)*\s*(FAIL\s.*( > | \[ )|×)')
 # vitest's tally when it collected no test.
 no_tests='^(\x1b\[[0-9;]*m)*\s*Tests\s.*no tests'
 # The lines that say why a run built nothing: cargo's and rustc's errors, Go's compiler lines, and vitest's errors with
 # the transform's diagnostic.
 build_errors=(-e '^error' -e '^\s*Caused by' -e '^\S+\.go:\d+:\d+: ' -e '^(\x1b\[[0-9;]*m)*\w*Error(\x1b\[[0-9;]*m)*: '
   -e '^\[[A-Z_]+\] ')
+# Reads the run's failing tests out of $out: every line that names one, a vitest file that fails whole counting as
+# one test, and every panic line.
+read_failing() {
+  names=(${(f)"$(rg "${failing[@]}" <<< "$out")"})
+  panics=(${(f)"$(rg 'panicked at' <<< "$out")"})
+}
+# Prints every failing test's line, then five panic lines and how many more there are.
+print_failing() {
+  print -rl -- "${names[@]}" ${panics[1,5]} | sed 's/^/   /'
+  (( ${#panics} <= 5 )) || print -- "   ... $(( ${#panics} - 5 )) more panic lines"
+}
 export CARGO_TARGET_DIR=$target
 print -- "== testing $(git -C "$wt" log -1 --format='%h %s')"
 out=$(run_tests "$@")
@@ -112,9 +123,10 @@ if (( rc == 124 && ${MUTATE_TIMEOUT:-0} > 0 )); then
   print -- "the unchanged tree's tests outlived MUTATE_TIMEOUT=$MUTATE_TIMEOUT s, so no mutation can be read against it"
   exit 2
 elif (( rc != 0 )); then
-  print -- "the unchanged tree fails these tests, so no mutation can show that it pins anything:"
-  if rg -q "${failing[@]}" <<< "$out"; then
-    rg -m 5 "${failing[@]}" <<< "$out" | sed 's/^/   /'
+  read_failing
+  print -- "the unchanged tree fails these tests, so no mutation can show that it pins anything: failing=${#names}"
+  if (( ${#names} )); then
+    print_failing
   else
     print -- "   no test failed: the test command refused an argument or the tree does not build:"
     rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /'
@@ -158,9 +170,9 @@ for patch in "${patches[@]}"; do
   elif [[ $1 == (sh|bash|zsh) ]]; then
     print -- "FAILED $patch (pinned: the script exited $rc)"
     [[ -n $out ]] && print -r -- "$out" | tail -3 | sed 's/^/   /'
-  elif rg -q "${failing[@]}" <<< "$out" && ! rg -q "$no_tests" <<< "$out"; then
-    print -- "FAILED $patch (pinned)"
-    rg -m 5 "${failing[@]}" <<< "$out" | sed 's/^/   /'
+  elif read_failing; (( ${#names} )) && ! rg -q "$no_tests" <<< "$out"; then
+    print -- "FAILED $patch (pinned) failing=${#names}"
+    print_failing
   else
     print -- "BROKEN $patch (the run fails with no failing test, so it proves nothing)"
     rg -m 3 "${build_errors[@]}" <<< "$out" | sed 's/^/   /'
