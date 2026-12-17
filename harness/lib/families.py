@@ -1,16 +1,17 @@
 #!/usr/bin/env -S python3 -I
-"""Whether every language family's dump is unchanged between two revisions on one tree, one line per family.
+"""Whether every language family's dump is unchanged between two revisions on one tree, one line per family and bin.
 
-usage: harness dump families <rev|checkout-a> <rev|checkout-b> <tree> [--bin edges|sites|implementors] [--skip F,...]
+usage: harness dump families <rev|checkout-a> <rev|checkout-b> <tree> [--bin B[,B...]] [--skip F,...]
                    [--threads N] [--timeout S]
 
-Dumps each family with `harness dump one` on both sides (cached as usual) and prints `SAME` or `DIFF` per family, with
-each side's row count and, for a DIFF, how many rows only one side holds and the paths of both dumps. --skip leaves out
-the families a change means to move, so the rest reads as one check that it moved nothing else. Exit status 1 when any
+Dumps each family with `harness dump one` on both sides (cached as usual) in each bin --bin names, `edges` alone by
+default, and prints `SAME` or `DIFF` per family and bin, each line naming both, with each side's row count and, for
+a DIFF, how many rows only one side holds and the paths of both dumps. --skip leaves out the families a change means
+to move, so the rest reads as one check that it moved nothing else. Exit status 1 when any
 family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages, and 2
 before any dump when both sides are one state, as a revision named twice or a checkout without changes and its HEAD.
 --timeout S stops one side's dump of a family after S seconds, the build of its bin included: the dump is killed with
-every process it started, and the run exits 2 naming the family and the side.
+every process it started, and the run exits 2 naming the family, the bin and the side.
 
 A family whose dumps build from no source the sides differ in is `SAME by source`, with no dump: when at least one
 side is a commit, and every differing crate is a frontend (`kartta-mcp`, `kartta-ffi`, `kartta-node`) or another
@@ -36,6 +37,7 @@ from languages import FAMILIES
 
 DUMPCACHE = [os.environ["HARNESS"], "dump", "one"]
 FRONTENDS = {"kartta-mcp", "kartta-ffi", "kartta-node"}
+BINS = ("edges", "sites", "implementors")
 NOT_BUILT = re.compile(r"^crates/[^/]+/(tests|benches|examples)/|\.md$")
 MANIFEST = re.compile(r"^crates/([^/]+)/Cargo\.toml$")
 BUILT_WITH = ("dependencies", "build-dependencies")
@@ -112,6 +114,15 @@ def unchanged_by_source(rev_a, rev_b):
     return differing, unchanged
 
 
+def bins(given):
+    """`--bin`: one bin or several, comma-separated, each once in the order given."""
+    kinds = list(dict.fromkeys(given.split(",")))
+    unknown = [kind for kind in kinds if kind not in BINS]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"{','.join(unknown)}: dump families reads the bins {', '.join(BINS)}")
+    return kinds
+
+
 def dump(rev, side, key, tree, kind, family, threads, timeout):
     languages = ",".join(FAMILIES[family])
     command = [*DUMPCACHE, rev, tree, "--bin", kind, "--language", languages, "--threads", str(threads),
@@ -127,13 +138,13 @@ def dump(rev, side, key, tree, kind, family, threads, timeout):
                 os.killpg(running.pid, signal.SIGKILL)
             if not isinstance(stopped, subprocess.TimeoutExpired):
                 raise
-            print(f"FAIL {family:8} side {side}, dump one {rev} --language {languages}, ran past "
+            print(f"FAIL {family:8} {kind:12} side {side}, dump one {rev} --language {languages}, ran past "
                   f"--timeout {timeout:g}s and was killed with every process it started", file=sys.stderr)
             print(f"--skip {family} leaves the family out", file=sys.stderr)
             sys.exit(2)
     if running.returncode:
-        print(f"FAIL {family:8} side {side}, dump one {rev} --language {languages}, exited {running.returncode}:",
-              file=sys.stderr)
+        print(f"FAIL {family:8} {kind:12} side {side}, dump one {rev} --language {languages}, "
+              f"exited {running.returncode}:", file=sys.stderr)
         print((output + errors).strip(), file=sys.stderr)
         print(f"--skip {family} leaves the family out", file=sys.stderr)
         sys.exit(2)
@@ -145,7 +156,8 @@ def main():
     parser.add_argument("rev_a")
     parser.add_argument("rev_b")
     parser.add_argument("tree")
-    parser.add_argument("--bin", default="edges", choices=["edges", "sites", "implementors"])
+    parser.add_argument("--bin", default="edges", type=bins, metavar="B[,B...]",
+                        help=f"the bins to dump, comma-separated, of {', '.join(BINS)} (default edges)")
     parser.add_argument("--skip", default="", help="families to leave out, comma-separated, as cpp,jsts")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--timeout", type=float, metavar="S", help="seconds one side's dump of a family may run")
@@ -166,25 +178,26 @@ def main():
     if differing is not None:
         print(f"sources that differ: {', '.join(sorted(differing)) or 'none'}", flush=True)
     same = different = 0
-    for family in FAMILIES:
-        if family in skipped:
-            continue
-        if family in unchanged:
-            print(f"SAME {family:8} by source: no crate it builds from differs", flush=True)
-            same += 1
-            continue
-        a = dump(args.rev_a, "a", keys[args.rev_a], args.tree, args.bin, family, args.threads, args.timeout)
-        b = dump(args.rev_b, "b", keys[args.rev_b], args.tree, args.bin, family, args.threads, args.timeout)
-        rows_a = a.read_bytes().splitlines()
-        rows_b = b.read_bytes().splitlines()
-        if rows_a == rows_b:
-            print(f"SAME {family:8} {len(rows_a)} rows", flush=True)
-            same += 1
-            continue
-        different += 1
-        only_a, only_b = set(rows_a) - set(rows_b), set(rows_b) - set(rows_a)
-        print(f"DIFF {family:8} {len(rows_a)} -> {len(rows_b)} rows, {len(only_a)} only in a, {len(only_b)} only in b"
-              f"  ({a} {b})", flush=True)
+    for kind in args.bin:
+        for family in FAMILIES:
+            if family in skipped:
+                continue
+            if family in unchanged:
+                print(f"SAME {family:8} {kind:12} by source: no crate it builds from differs", flush=True)
+                same += 1
+                continue
+            a = dump(args.rev_a, "a", keys[args.rev_a], args.tree, kind, family, args.threads, args.timeout)
+            b = dump(args.rev_b, "b", keys[args.rev_b], args.tree, kind, family, args.threads, args.timeout)
+            rows_a = a.read_bytes().splitlines()
+            rows_b = b.read_bytes().splitlines()
+            if rows_a == rows_b:
+                print(f"SAME {family:8} {kind:12} {len(rows_a)} rows", flush=True)
+                same += 1
+                continue
+            different += 1
+            only_a, only_b = set(rows_a) - set(rows_b), set(rows_b) - set(rows_a)
+            print(f"DIFF {family:8} {kind:12} {len(rows_a)} -> {len(rows_b)} rows, {len(only_a)} only in a, "
+                  f"{len(only_b)} only in b  ({a} {b})", flush=True)
     print(f"SAME={same} DIFF={different}", flush=True)
     sys.exit(1 if different else 0)
 

@@ -3,7 +3,8 @@
 
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
-refuses one state on both sides, and kills a dump past its --timeout with the bin it runs. Checks which
+refuses one state on both sides, kills a dump past its --timeout with the bin it runs, and dumps and names each bin
+it is given. Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
 `dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
 arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
@@ -239,6 +240,7 @@ done
 case ${STAND_IN_ROWS:-1} in
   0) ;;
   line-break) printf '\\n' > "$out" ;;
+  self) printf '%s\\tcallee\\n' "$0" > "$out" ;;
   *) printf 'caller\\tcallee\\n' > "$out" ;;
 esac
 """
@@ -247,7 +249,8 @@ esac
 class DumpOne(unittest.TestCase):
     """`dump one` run through the router over a throwaway repository and configuration, with a stand-in cargo whose
     every bin writes its arguments, one per line, to STAND_IN_CALLS, and one row to its output: none under
-    STAND_IN_ROWS=0, and a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break.
+    STAND_IN_ROWS=0, a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break, and its
+    own path as the caller, which differs per key, under STAND_IN_ROWS=self.
     Under STAND_IN_STALL=cargo or STAND_IN_STALL=bin, that stand-in writes its process id to STAND_IN_PID and sleeps for
     a minute first."""
 
@@ -429,7 +432,7 @@ class FamiliesDumped(unittest.TestCase):
                           f"[paths]\ncache = {json.dumps((cls.root / 'cache').as_posix())}\n")
         cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
                        STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_CALLS=str(cls.root / "calls"),
-                       STAND_IN_STALL="")
+                       STAND_IN_ROWS="1", STAND_IN_STALL="")
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from languages import FAMILIES
         cls.skip = ",".join(family for family in FAMILIES if family != "rust")
@@ -456,7 +459,7 @@ class FamiliesDumped(unittest.TestCase):
                 pid = self.root / f"{stalled}.pid"
                 done = self.families_of("--timeout", "3", STAND_IN_STALL=stalled, STAND_IN_PID=str(pid))
                 self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
-                self.assertIn("FAIL rust     side a, dump one", done.stderr)
+                self.assertIn("FAIL rust     edges        side a, dump one", done.stderr)
                 self.assertIn("ran past --timeout 3s", done.stderr)
                 sleeping = int(pid.read_text())
                 for _ in range(50):
@@ -467,6 +470,28 @@ class FamiliesDumped(unittest.TestCase):
                 else:
                     os.kill(sleeping, signal.SIGKILL)
                     self.fail(f"the stand-in {stalled} {sleeping} outlived the timeout")
+
+    def test_a_diff_line_names_its_family_and_bin(self):
+        tree = self.root / "differing"
+        tree.mkdir()
+        done = subprocess.run([*self.families, self.base, self.head, str(tree), "--skip", self.skip, "--bin", "sites"],
+                              capture_output=True, text=True, env=dict(self.env, STAND_IN_ROWS="self"))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("DIFF rust     sites        1 -> 1 rows, 1 only in a, 1 only in b  (", done.stdout)
+
+    def test_each_bin_given_dumps_and_every_line_names_its_family_and_bin(self):
+        done = self.families_of("--bin", "sites,edges,sites")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = [line for line in done.stdout.splitlines() if line.startswith("SAME ")]
+        self.assertEqual(lines, ["SAME rust     sites        1 rows", "SAME rust     edges        1 rows"])
+        for commit in (self.base, self.head):
+            dumped = {path.name.split("-")[0] for path in (self.root / "cache" / "dumps" / commit[:12]).glob("*.tsv")}
+            self.assertTrue({"edges", "sites"} <= dumped, dumped)
+
+    def test_a_bin_families_does_not_read_is_refused(self):
+        done = self.families_of("--bin", "edges,includes")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("includes: dump families reads the bins edges, sites, implementors", done.stderr)
 
 
 def main():
