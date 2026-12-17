@@ -109,6 +109,8 @@ GROUPS = {
         "collisions": ("collisions.py", [], (), "names held as both a Bash variable and a command"),
         "locals": ("localcount.sh", [], BASE, "body-local symbols by language and kind"),
         "structshape": ("structshape.py", [], (), "body-local Rust structs by shape"),
+        "rewritten": ("rewritten.py", [], (), "the extract bin over a file set, rewritten by substitution files"),
+        "selftest": ("symbolsselftest.py", [], (), "which copy of each file rewritten gives a stand-in extract bin"),
     }),
     "unused": ("find_unused listings and their cost", {
         "list": ("listdead.py", [], BASE, "one row per definition find_unused lists"),

@@ -96,6 +96,9 @@ figure is judged on.
   `symbols usediff` the raw use records per side, `symbols collisions` the names held as both a Bash variable and a
   command, `symbols locals <extract-bin> <tree> <glob>...` the body-local symbols by language and kind, and `symbols
   structshape` local Rust structs by shape.
+- `symbols rewritten <extract-bin> <root> [--sub F]... [--glob G]... [--rows] [--out F] [file...]` runs the bin over a
+  file set, each file a `--sub` names read from a rewritten scratch copy: one run per candidate of a parse repair over
+  the files that hold its shape, and one with no `--sub` for the base. `symbols selftest` checks which copy it reads.
 
 ## find_unused
 
