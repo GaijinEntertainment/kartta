@@ -61,6 +61,19 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   noise. A footprint gap gets a heap comparison before it is called layout.
 - `parity perf` reads 0% on a change whose cost lands at the first graph resolve: `index_repo` resolves no call. The
   `resolution` bin shows it.
+- `parity perf` without `--warm` or `--grep-index` runs the server with the content cache, the grep index and the watch
+  off; its `index_repo` then runs the `Engine::build` that `build-time` times when given every language, plus the stamps
+  it keeps per file read, its own start, the index answer and, past 30 s, the client's `index_stats` polls. `--warm`
+  gives the server a content cache and `--grep-index` a content index, neither of which `build-time` takes. Server
+  against `build-time` at 3 threads, both peaks in MiB: wasmtime (8,807 entries, 12 runs a side, load 3.7 to 4.2)
+  59.4-60.0 G against 59.8-60.2 G instructions, 1.15-1.42 s against 1.18-1.24 s, 208-211 against 207-210 MiB; kubernetes
+  (38,327 entries, 12 runs, load 3.4 to 4.0) 325.0-326.5 G against 325.9-328.9 G, 5.81-6.18 s against 5.85-6.73 s,
+  320-366 against 315-376 MiB; linux (103,755 entries, 8 runs, load 3.8 to 9.0) 2,386-2,387 G against 2,406-2,414 G,
+  43.6-46.7 s against 44.1-48.4 s, 1,342-1,522 against 1,297-1,387 MiB. The server's extra steps show in none of them,
+  and its 0.4 to 0.8% fewer instructions are unexplained; its start counts in its instructions and peak, not in
+  `parity perf`'s seconds. `parity perf` times the build from the client and prints MiB; `time ab` times the whole
+  process and prints MB (10^6 bytes). `build-time` builds Rust alone unless given languages: name all 24 to compare it
+  with the server.
 - The first call of a server session runs slower than the next: time a call with `parity call --repeat 3` and read the
   later ones.
 - Watch a long run for sleep: a machine can sleep through a run, and a wall time across a sleep means nothing. Killing
