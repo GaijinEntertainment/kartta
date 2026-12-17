@@ -6,14 +6,19 @@
 # capped at <threads>. Prints one status line per gate and exits with the number of failed gates. Keep <target-dir>
 # apart from the Rust gates' target only if their runs overlap.
 (( $# >= 4 )) || { print -u2 -- "usage: harness gates go <repo> <target-dir> <threads> <sha>..."; exit 64; }
-repo=$1 target=${2:A} threads=$3
+repo=${1:a} target=${2:A} threads=$3
 shift 3
 worktree=$(mktemp -d /tmp/gogates.XXXXXX)
 rmdir "$worktree"
 git -C "$repo" worktree add -q --detach "$worktree" "$1" || exit 1
 failed=0
 for sha in "$@"; do
-  git -C "$worktree" checkout -q "$sha" || { (( failed += 1 )); continue; }
+  if ! commit=$(git -C "$repo" rev-parse -q --verify "$sha^{commit}"); then
+    print -u2 -- "no such commit in $repo: $sha"
+    (( failed += 1 ))
+    continue
+  fi
+  git -C "$worktree" checkout -q "$commit" || { (( failed += 1 )); continue; }
   print -- "== go gates on $(git -C "$worktree" log -1 --format='%h %s')"
   cmp -s "$worktree/crates/kartta-ffi/include/kartta.h" "$worktree/bindings/go/kartta.h"
   header=$?
