@@ -2,8 +2,9 @@
 """usage: harness symbols selftest
 
 Runs `symbols rewritten` over a throwaway tree with a stand-in for the `extract` bin, and checks which copy of each file
-the bin reads, in which order and batches, and that a substitution that does not apply runs nothing. It reads no
-configured tree and needs no configuration.
+the bin reads, in which order and batches, and that a substitution that does not apply runs nothing. Runs
+`symbols rowdiff` over two fixture outputs of `extract --rows` and checks its counts, its receiver bytes and its sample.
+It reads no configured tree and needs no configuration.
 """
 import os
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rewritten  # noqa: E402 -- a sibling script, imported by path
 
-REWRITTEN = Path(__file__).resolve().parent / "rewritten.py"
+ROUTER = Path(__file__).resolve().parent.parent / "harness"
 
 STAND_IN = """import os, sys
 rows = sys.argv[1:2] == ["--rows"]
@@ -119,9 +120,9 @@ class Rewritten(unittest.TestCase):
         bin_path.write_text(f"#!{sys.executable}\n{STAND_IN}", encoding="utf-8")
         bin_path.chmod(0o755)
         first = self.sub("first.sub", "a/x.rs", "fn a() {}", "fn a2() {}")
-        done = subprocess.run([sys.executable, "-I", str(REWRITTEN), str(bin_path), str(self.root), "--sub", str(first),
-                               "b/y.rs", "--rows", "--out", str(self.out)], capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL)
+        done = subprocess.run([sys.executable, "-I", str(ROUTER), "symbols", "rewritten", str(bin_path), str(self.root),
+                               "--sub", str(first), "b/y.rs", "--rows", "--out", str(self.out)], capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, done.stdout), (0, f"{self.out}\n"), done.stderr)
         self.assertTrue(done.stderr.endswith("files=2 rewritten=1\n"), done.stderr)
         lines = self.out.read_text(encoding="utf-8").splitlines()
@@ -129,6 +130,72 @@ class Rewritten(unittest.TestCase):
                          [["batch", "1", "True"], ["batch", "1", "True"]])
         self.assertEqual([lines[1], lines[3]], ["a/x.rs 'fn a2() {}\\nfn b() {}\\n'", "b/y.rs 'fn y() {}\\n'"])
         self.assert_tree_unchanged()
+
+
+BASE_ROWS = [
+    "a.rs\tsymbol\tmain\t-\t1\t-\tkind=Function",
+    "a.rs\tcall\tf\tpath:T\t3\tmain\tcalls_a_method=true",
+    "a.rs\tcall\tg\t-\t4\tmain",
+    "a.rs\tcall\th\tpath:Vec\t5\tmain",
+    "a.rs\tuse\tx\town\t6\tmain\taccess=Read",
+    "a.rs\tcall\tnew\tpath:A\t8\tmain",
+    "a.rs\tcall\tnew\tpath:B\t8\tmain",
+]
+HEAD_ROWS = [
+    "a.rs\tsymbol\tmain\t-\t1\t-\tkind=Function",
+    "a.rs\tcall\tf\tpath:Thing\t3\tmain\tcalls_a_method=true",
+    "a.rs\tcall\tg\t-\t4\tmain\tin_closure=true",
+    "a.rs\tcall\tk\tpath:\u00dc\t7\tmain",
+    "a.rs\tuse\tx\town\t6\tmain\taccess=Read",
+    "a.rs\tcall\tnew\tpath:C\t8\tmain",
+    "a.rs\tcall\tnew\tpath:A\t8\tmain",
+]
+
+
+class Rowdiff(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="symbols-selftest.")
+        self.addCleanup(held.cleanup)
+        self.base, self.head = Path(held.name) / "base.tsv", Path(held.name) / "head.tsv"
+        self.base.write_text("".join(f"{row}\n" for row in BASE_ROWS), encoding="utf-8")
+        self.head.write_text("".join(f"{row}\n" for row in HEAD_ROWS), encoding="utf-8")
+
+    def run_rowdiff(self, *args):
+        done = subprocess.run([sys.executable, "-I", str(ROUTER), "symbols", "rowdiff", str(self.base), str(self.head),
+                               *args],
+                              capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout.splitlines()
+
+    def test_counts_each_kind_and_its_receiver_bytes(self):
+        self.assertEqual(self.run_rowdiff(), [
+            "call rows=5->5 added=1 removed=1 moved=3 moved_receiver=2 moved_fields=1 receivers=4->4 bytes=6->9 (+3)",
+            "symbol rows=1->1 added=0 removed=0 moved=0 moved_receiver=0 moved_fields=0 receivers=0->0 bytes=0->0 (+0)",
+            "use rows=1->1 added=0 removed=0 moved=0 moved_receiver=0 moved_fields=0 receivers=1->1 bytes=0->0 (+0)",
+        ])
+
+    def test_shows_the_moved_rows_of_one_kind(self):
+        moved = [
+            "a.rs:3 call f [main] path:T -> path:Thing",
+            "a.rs:4 call g [main] - -> - +in_closure=true",
+            "a.rs:8 call new [main] path:B -> path:C",
+        ]
+        self.assertEqual(self.run_rowdiff("--kind", "call", "--show", "moved"), [
+            "call rows=5->5 added=1 removed=1 moved=3 moved_receiver=2 moved_fields=1 receivers=4->4 bytes=6->9 (+3)",
+            "-- moved: 3 of 3",
+            *moved,
+        ])
+        drawn = self.run_rowdiff("--kind", "call", "--show", "moved", "--sample", "2")[1:]
+        self.assertEqual(drawn[0], "-- moved: 2 of 3")
+        self.assertEqual(len(drawn), 3)
+        self.assertLessEqual(set(drawn[1:]), set(moved))
+        self.assertEqual(drawn[1:], sorted(drawn[1:]))
+
+    def test_shows_the_added_and_removed_rows(self):
+        self.assertEqual(self.run_rowdiff("--show", "added")[3:],
+                         ["-- added: 1 of 1", "a.rs:7 call k [main] path:\u00dc"])
+        self.assertEqual(self.run_rowdiff("--show", "removed")[3:],
+                         ["-- removed: 1 of 1", "a.rs:5 call h [main] path:Vec"])
 
 
 if __name__ == "__main__":

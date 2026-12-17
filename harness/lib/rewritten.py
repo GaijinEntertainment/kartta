@@ -13,7 +13,8 @@ a time in path order, with --rows when given; its stdout goes to --out, whose pa
 stderr passes through. stderr ends with `files=N rewritten=M`. A --sub that does not apply once, or a path that is no
 file under <root>, exits 2 before the bin runs.
 
-Compare candidates by running each with --rows and --out over the same files, the base with no --sub.
+Compare candidates by running each with --rows and --out over the same files, the base with no --sub, and reading two
+outputs with `harness symbols rowdiff`.
 """
 
 import argparse
