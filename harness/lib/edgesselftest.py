@@ -10,7 +10,9 @@ miss. It runs `edges pooled` over hand-written dumps of a small tree and checks 
 counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it carries from an earlier
 `pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its source and tier filters keep
 and the rows it cannot read. It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
-by owner and field, the rows it sets apart and the owners it finds declared twice. It builds and dumps nothing, reads
+by owner and field, the rows it sets apart and the owners it finds declared twice. It runs `edges reach` over a
+hand-written delta, `includes` dump and tree, and checks the class each pair lands in, the unresolved includes it
+tallies as reaching a callee and what its sample prints per class. It builds and dumps nothing, reads
 no configured tree and needs no configuration.
 """
 import subprocess
@@ -664,6 +666,137 @@ class Fields(unittest.TestCase):
                               text=True, encoding="utf-8")
         self.assertEqual(done.returncode, 2)
         self.assertIn("--top takes 0 or more", done.stderr)
+
+
+REACH = Path(__file__).resolve().parent / "reach.py"
+REACH_TREE = {
+    "src/main.c": '#include "util.h"\n#include "../lib/missing.h"\n#include <stdio.h>\n#include "wrap.h"\n'
+                  "int main(void) { return 0; }\n",
+    "src/wrap.h": '#include "mid.h"\n',
+    "src/mid.h": '#include "core.h"\n',
+    "src/util.h": '#include "core.h"\n#include "lib/deep.h"\nvoid helper(void);\n',
+    "src/core.h": "int core_fn(void);\n",
+    "src/api.h": "static inline int api_call(void) { return core_fn(); }\n",
+    "src/impl.c": '#include "util.h"\n#include "api.h"\nint impl_fn(void) { return api_call(); }\n',
+    "lib/missing.h": '#include "deep.h"\nint gone_fn(void);\n',
+    "lib/deep.h": "int deep_fn(void);\n",
+    "src/glue.h": '#include "api.h"\n',
+    "src/top.c": '#include "glue.h"\n#include "util.h"\n',
+    "other/far.c": '#include <stdio.h>\n#include_next <limits.h>\n#import "nowhere.h"\n#include "gen.h"\n'
+                   "int far(void) { return core_fn(); }\n",
+}
+REACH_INCLUDES = "".join(f"{includer}\tincludes\t0\t{included}\tfile\t0\t0\t0\n" for includer, included in (
+    ("src/main.c", "src/util.h"),
+    ("src/main.c", "src/wrap.h"),
+    ("src/wrap.h", "src/mid.h"),
+    ("src/mid.h", "src/core.h"),
+    ("src/util.h", "src/core.h"),
+    ("src/impl.c", "src/util.h"),
+    ("src/impl.c", "src/api.h"),
+    ("src/glue.h", "src/api.h"),
+    ("src/top.c", "src/glue.h"),
+    ("src/top.c", "src/util.h"),
+    ("other/far.c", "other/gen.h"),
+    ("lib/missing.h", "lib/deep.h"),
+))
+REACH_BASE = "src/main.c\tmain\t4\tsrc/util.h\thelper\t2\t3\t4\n"
+REACH_HEAD = REACH_BASE + (
+    "src/main.c\tmain\t4\tsrc/main.c\tlocal\t9\t3\t4\n"
+    "src/main.c\tmain\t4\tsrc/core.h\tcore_fn\t1\t2\t4\n"
+    "src/api.h\tapi_call\t1\tsrc/core.h\tcore_fn\t1\t2\t1\n"
+    "src/main.c\tmain\t4\tlib/missing.h\tgone_fn\t2\t1\t4\n"
+    "src/main.c\tmain\t4\tlib/deep.h\tdeep_fn\t1\t1\t4\n"
+    "other/far.c\tfar\t2\tsrc/core.h\tcore_fn\t1\t1\t2\n"
+)
+
+
+class Reach(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="edges-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        for name, text in REACH_TREE.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+
+    def reach(self, *args, base=REACH_BASE, head=REACH_HEAD, command=None):
+        paths = []
+        for name, text in (("base.tsv", base), ("head.tsv", head), ("includes.tsv", REACH_INCLUDES)):
+            path = self.root / name
+            path.write_text(text, encoding="utf-8")
+            paths.append(str(path))
+        done = subprocess.run([sys.executable, *(command or (str(REACH),)), *paths, *args], capture_output=True,
+                              text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_each_pair_lands_in_one_class(self):
+        self.assertEqual(self.reach(), [
+            "added pairs=6 same_file=1 reached=1 via_includer=1 unreached=3"
+            " (no --root: the unresolved includes were not read)",
+        ])
+
+    def test_root_tallies_the_unresolved_includes_that_would_reach_the_callee(self):
+        self.assertEqual(self.reach("--root", str(self.root)), [
+            "added pairs=6 same_file=1 reached=1 via_includer=1 unreached=3 would=2 unread_files=1",
+            "unresolved includes that would reach a callee's file: 2, by the unreached pairs each serves",
+            '       2 src/main.c:2 #include "../lib/missing.h"',
+            '       1 src/util.h:2 #include "lib/deep.h"',
+        ])
+
+    def test_top_names_the_directives_it_leaves_out(self):
+        self.assertEqual(self.reach("--root", str(self.root), "--top", "0")[1:], [
+            "unresolved includes that would reach a callee's file: 2, by the unreached pairs each serves",
+            "(2 more)",
+        ])
+
+    def test_a_sample_shows_each_class_with_its_chain_includer_or_directives(self):
+        self.assertEqual(self.reach("--root", str(self.root), "--sample", "5")[4:], [
+            "",
+            "same_file: pool=1 sampled=1",
+            "  3 src/main.c:4 main -> local @ src/main.c:9",
+            "",
+            "reached: pool=1 sampled=1",
+            "  2 src/main.c:4 main -> core_fn @ src/core.h:1",
+            "    chain: src/main.c -> src/util.h -> src/core.h",
+            "",
+            "via_includer: pool=1 sampled=1",
+            "  2 src/api.h:1 api_call -> core_fn @ src/core.h:1",
+            "    through src/impl.c (hops=1 above the caller's file): src/impl.c -> src/util.h -> src/core.h",
+            "",
+            "unreached: pool=3 sampled=3",
+            "  1 other/far.c:2 far -> core_fn @ src/core.h:1",
+            "    closure=2 unresolved=3",
+            "  1 src/main.c:4 main -> deep_fn @ lib/deep.h:1",
+            "    closure=5 unresolved=3",
+            '    would: src/main.c:2 #include "../lib/missing.h"',
+            '    would: src/util.h:2 #include "lib/deep.h"',
+            "  1 src/main.c:4 main -> gone_fn @ lib/missing.h:2",
+            "    closure=5 unresolved=3",
+            '    would: src/main.c:2 #include "../lib/missing.h"',
+        ])
+
+    def test_a_sample_below_the_pool_draws_by_its_seed(self):
+        for seed, drawn in (("1", "  1 other/far.c:2 far -> core_fn @ src/core.h:1"),
+                            ("7", "  1 src/main.c:4 main -> deep_fn @ lib/deep.h:1")):
+            lines = self.reach("--sample", "1", "--seed", seed)
+            self.assertEqual(lines[lines.index("unreached: pool=3 sampled=1") + 1:], [drawn])
+
+    def test_removed_reads_the_pairs_base_alone_holds(self):
+        self.assertEqual(self.reach("--show", "removed", base=REACH_HEAD, head=REACH_BASE), [
+            "removed pairs=6 same_file=1 reached=1 via_includer=1 unreached=3"
+            " (no --root: the unresolved includes were not read)",
+        ])
+
+    def test_the_router_runs_it_and_refuses_a_negative_sample_or_top(self):
+        command = (str(REACH.parent.parent / "harness"), "edges", "reach")
+        self.assertEqual(self.reach("--root", str(self.root), command=command)[0],
+                         "added pairs=6 same_file=1 reached=1 via_includer=1 unreached=3 would=2 unread_files=1")
+        for flag in ("--sample", "--top"):
+            done = subprocess.run([sys.executable, str(REACH), "a", "b", "c", flag, "-1"], capture_output=True,
+                                  text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("--sample and --top take 0 or more", done.stderr)
 
 
 if __name__ == "__main__":

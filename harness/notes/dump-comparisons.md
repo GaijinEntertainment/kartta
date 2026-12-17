@@ -67,6 +67,13 @@ figure is judged on.
   and counts the other rows apart (`no_field`, `mixed`, `unread`). It counts the files of the pool side's dump that
   declare each owner as a type: a key whose owner two or more files declare holds the pairs a same-named type could have
   answered.
+- `edges reach <base.tsv> <head.tsv> <includes.tsv> [--show added|removed --root TREE --sample N --seed S --top N]`
+  reads each pair of a C or C++ delta's pool against an `includes` dump of the pool's side: `same_file`, `reached`
+  (the caller's file reaches the callee's through resolved includes), `via_includer` (a file that reaches the caller's
+  file reaches the callee's, as a source file that includes the calling header) or `unreached`. With `--root` it reads
+  the include directives of each unreached pair's closure and tallies those that resolved to nothing and whose spelled
+  path names the callee's file or a file reaching it. `--sample` prints each class's pairs with their include chain,
+  the includer that reaches, or the closure's count of unresolved directives and each one that would reach.
 
 ## Extractions
 
