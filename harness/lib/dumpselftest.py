@@ -3,7 +3,7 @@
 
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
-refuses one state on both sides. Checks which
+refuses one state on both sides, and kills a dump past its --timeout with the bin it runs. Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
 `dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
 arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
@@ -11,6 +11,7 @@ arguments. It builds no real bin, and reads neither the machine's configuration 
 import fcntl
 import json
 import os
+import signal
 import time
 import subprocess
 import sys
@@ -214,6 +215,10 @@ class Prune(unittest.TestCase):
 
 
 STAND_IN_CARGO = """#!/bin/sh
+if [ "${STAND_IN_STALL:-}" = cargo ]; then
+  echo $$ > "$STAND_IN_PID"
+  sleep 60
+fi
 while [ "$#" -gt 0 ]; do
   [ "$1" = --bin ] && bin=$2
   shift
@@ -223,6 +228,10 @@ cp "$STAND_IN_BIN" "$CARGO_TARGET_DIR/release/$bin"
 """
 STAND_IN_BIN = """#!/bin/sh
 printf '%s\\n' "$@" > "$STAND_IN_CALLS"
+if [ "${STAND_IN_STALL:-}" = bin ]; then
+  echo $$ > "$STAND_IN_PID"
+  sleep 60
+fi
 for arg; do
   case $arg in *.partial) out=$arg ;; esac
 done
@@ -238,7 +247,9 @@ esac
 class DumpOne(unittest.TestCase):
     """`dump one` run through the router over a throwaway repository and configuration, with a stand-in cargo whose
     every bin writes its arguments, one per line, to STAND_IN_CALLS, and one row to its output: none under
-    STAND_IN_ROWS=0, and a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break."""
+    STAND_IN_ROWS=0, and a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break.
+    Under STAND_IN_STALL=cargo or STAND_IN_STALL=bin, that stand-in writes its process id to STAND_IN_PID and sleeps for
+    a minute first."""
 
     @classmethod
     def setUpClass(cls):
@@ -266,7 +277,7 @@ class DumpOne(unittest.TestCase):
                           '[[trees]]\nname = "named"\nlanguages = ["rust"]\nprivate = false\n'
                           f"path = {json.dumps(cls.named.as_posix())}\n")
         cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
-                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_ROWS="1")
+                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_ROWS="1", STAND_IN_STALL="")
         cls.harness = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "one"]
 
     @classmethod
@@ -387,6 +398,75 @@ class OneStateOnBothSides(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("sources that differ: none", done.stdout)
         self.assertIn(" DIFF=0", done.stdout)
+
+
+class FamiliesDumped(unittest.TestCase):
+    """`dump families` run through the router over two commits that differ in a shared crate, which dumps every family,
+    with every family but rust skipped and the stand-in cargo of DumpOne."""
+
+    @classmethod
+    def setUpClass(cls):
+        held = tempfile.TemporaryDirectory(prefix="families-dumped-selftest.")
+        cls.addClassCleanup(held.cleanup)
+        cls.root = Path(held.name).resolve()
+        cls.repo = cls.root / "kartta"
+        (cls.repo / "crates" / "kartta-graph" / "src").mkdir(parents=True)
+        for rel, text in (("Cargo.toml", "[workspace]\n"), ("Cargo.lock", ""), ("crates/kartta-graph/src/lib.rs", "")):
+            (cls.repo / rel).write_text(text)
+        cls.git("init", "-q", "-b", "main")
+        cls.base = cls.commit("the base")
+        (cls.repo / "crates" / "kartta-graph" / "src" / "lib.rs").write_text("pub fn changed() {}\n")
+        cls.head = cls.commit("a shared change")
+        cls.tree = cls.root / "tree"
+        cls.tree.mkdir()
+        stand_ins = cls.root / "bin"
+        stand_ins.mkdir()
+        for path, text in ((stand_ins / "cargo", STAND_IN_CARGO), (cls.root / "stand-in", STAND_IN_BIN)):
+            path.write_text(text)
+            path.chmod(0o755)
+        config = cls.root / "config.toml"
+        config.write_text(f"[kartta]\ncheckout = {json.dumps(cls.repo.as_posix())}\n"
+                          f"[paths]\ncache = {json.dumps((cls.root / 'cache').as_posix())}\n")
+        cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
+                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_CALLS=str(cls.root / "calls"),
+                       STAND_IN_STALL="")
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from languages import FAMILIES
+        cls.skip = ",".join(family for family in FAMILIES if family != "rust")
+        cls.families = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "families"]
+
+    @classmethod
+    def git(cls, *args):
+        return subprocess.run(["git", "-C", str(cls.repo), "-c", "user.name=selftest", "-c", "user.email=selftest@x",
+                               *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    @classmethod
+    def commit(cls, message):
+        cls.git("add", "-A")
+        cls.git("commit", "-q", "-m", message)
+        return cls.git("rev-parse", "HEAD")
+
+    def families_of(self, *args, **env):
+        return subprocess.run([*self.families, self.base, self.head, str(self.tree), "--skip", self.skip, *args],
+                              capture_output=True, text=True, env=dict(self.env, **env))
+
+    def test_a_dump_past_its_timeout_fails_its_family_and_side_and_is_killed_with_its_build_or_bin(self):
+        for stalled in ("cargo", "bin"):
+            with self.subTest(stalled=stalled):
+                pid = self.root / f"{stalled}.pid"
+                done = self.families_of("--timeout", "3", STAND_IN_STALL=stalled, STAND_IN_PID=str(pid))
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertIn("FAIL rust     side a, dump one", done.stderr)
+                self.assertIn("ran past --timeout 3s", done.stderr)
+                sleeping = int(pid.read_text())
+                for _ in range(50):
+                    state = subprocess.run(["ps", "-o", "stat=", "-p", str(sleeping)], capture_output=True, text=True)
+                    if not state.stdout.strip() or state.stdout.strip().startswith("Z"):
+                        break
+                    time.sleep(0.2)
+                else:
+                    os.kill(sleeping, signal.SIGKILL)
+                    self.fail(f"the stand-in {stalled} {sleeping} outlived the timeout")
 
 
 def main():

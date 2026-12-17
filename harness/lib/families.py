@@ -2,13 +2,15 @@
 """Whether every language family's dump is unchanged between two revisions on one tree, one line per family.
 
 usage: harness dump families <rev|checkout-a> <rev|checkout-b> <tree> [--bin edges|sites|implementors] [--skip F,...]
-                   [--threads N]
+                   [--threads N] [--timeout S]
 
 Dumps each family with `harness dump one` on both sides (cached as usual) and prints `SAME` or `DIFF` per family, with
 each side's row count and, for a DIFF, how many rows only one side holds and the paths of both dumps. --skip leaves out
 the families a change means to move, so the rest reads as one check that it moved nothing else. Exit status 1 when any
 family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages, and 2
 before any dump when both sides are one state, as a revision named twice or a checkout without changes and its HEAD.
+--timeout S stops one side's dump of a family after S seconds, the build of its bin included: the dump is killed with
+every process it started, and the run exits 2 naming the family and the side.
 
 A family whose dumps build from no source the sides differ in is `SAME by source`, with no dump: when at least one
 side is a commit, and every differing crate is a frontend (`kartta-mcp`, `kartta-ffi`, `kartta-node`) or another
@@ -20,8 +22,10 @@ no source. A change to a shared crate, `kartta-graph` or `kartta-lang` among the
 """
 
 import argparse
+import contextlib
 import os
 import re
+import signal
 import subprocess
 import sys
 import tomllib
@@ -108,18 +112,32 @@ def unchanged_by_source(rev_a, rev_b):
     return differing, unchanged
 
 
-def dump(rev, key, tree, kind, family, threads):
+def dump(rev, side, key, tree, kind, family, threads, timeout):
     languages = ",".join(FAMILIES[family])
-    done = subprocess.run(
-        [*DUMPCACHE, rev, tree, "--bin", kind, "--language", languages, "--threads", str(threads), "--expect-key", key],
-        capture_output=True, text=True,
-    )
-    if done.returncode:
-        print(f"FAIL {family:8} dump one {rev} --language {languages} exited {done.returncode}:", file=sys.stderr)
-        print((done.stdout + done.stderr).strip(), file=sys.stderr)
+    command = [*DUMPCACHE, rev, tree, "--bin", kind, "--language", languages, "--threads", str(threads),
+               "--expect-key", key]
+    # constraint: a timeout or an interrupt kills only the process it reaches, so the dump runs in a process group of
+    # its own, which is killed whole with the build or the bin it runs
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True) as running:
+        try:
+            output, errors = running.communicate(timeout=timeout)
+        except BaseException as stopped:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(running.pid, signal.SIGKILL)
+            if not isinstance(stopped, subprocess.TimeoutExpired):
+                raise
+            print(f"FAIL {family:8} side {side}, dump one {rev} --language {languages}, ran past "
+                  f"--timeout {timeout:g}s and was killed with every process it started", file=sys.stderr)
+            print(f"--skip {family} leaves the family out", file=sys.stderr)
+            sys.exit(2)
+    if running.returncode:
+        print(f"FAIL {family:8} side {side}, dump one {rev} --language {languages}, exited {running.returncode}:",
+              file=sys.stderr)
+        print((output + errors).strip(), file=sys.stderr)
         print(f"--skip {family} leaves the family out", file=sys.stderr)
         sys.exit(2)
-    return Path(done.stdout.strip().splitlines()[-1])
+    return Path(output.strip().splitlines()[-1])
 
 
 def main():
@@ -130,6 +148,7 @@ def main():
     parser.add_argument("--bin", default="edges", choices=["edges", "sites", "implementors"])
     parser.add_argument("--skip", default="", help="families to leave out, comma-separated, as cpp,jsts")
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--timeout", type=float, metavar="S", help="seconds one side's dump of a family may run")
     args = parser.parse_args()
     skipped = set(filter(None, args.skip.split(",")))
     unknown = skipped - FAMILIES.keys()
@@ -154,8 +173,8 @@ def main():
             print(f"SAME {family:8} by source: no crate it builds from differs", flush=True)
             same += 1
             continue
-        a = dump(args.rev_a, keys[args.rev_a], args.tree, args.bin, family, args.threads)
-        b = dump(args.rev_b, keys[args.rev_b], args.tree, args.bin, family, args.threads)
+        a = dump(args.rev_a, "a", keys[args.rev_a], args.tree, args.bin, family, args.threads, args.timeout)
+        b = dump(args.rev_b, "b", keys[args.rev_b], args.tree, args.bin, family, args.threads, args.timeout)
         rows_a = a.read_bytes().splitlines()
         rows_b = b.read_bytes().splitlines()
         if rows_a == rows_b:
