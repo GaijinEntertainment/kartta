@@ -1,8 +1,15 @@
 #!/bin/zsh
-# Usage: harness gates node <repo> <target-dir> <sha>...: the Node gates on each commit alone, in a scratch worktree.
-(( $# >= 3 )) || { print -u2 -- "usage: harness gates node <repo> <target-dir> <sha>..."; exit 64; }
-repo=$1 target=$2
-shift 2
+# Usage: harness gates node <repo> <target-dir> <jobs> <sha>...: the Node gates on each commit alone, in a scratch
+# worktree, with fmt, lint, the build and the tests capped at <jobs> threads.
+usage="usage: harness gates node <repo> <target-dir> <jobs> <sha>..."
+(( $# >= 4 )) || { print -u2 -- "$usage"; exit 64; }
+repo=$1 target=$2 jobs=$3
+shift 3
+if [[ $jobs != <1-> ]] || git -C "$repo" rev-parse -q --verify "$jobs^{commit}" >/dev/null; then
+  print -u2 -- "<jobs> is a thread count, and $jobs is not one or names a commit"
+  print -u2 -- "$usage"
+  exit 64
+fi
 worktree=$(mktemp -d /tmp/nodegates.XXXXXX)
 rmdir "$worktree"
 git -C "$repo" worktree add --detach "$worktree" "$1" || exit 1
@@ -16,11 +23,11 @@ for sha in "$@"; do
   ci=${pipestatus[1]}
   (( ci == 0 )) || { step "npm ci" $ci; continue; }
   export PATH="$PWD/node_modules/.bin:$PATH"
-  vp fmt --check --threads=2 2>&1 | tail -1; step fmt ${pipestatus[1]}
-  vp lint --threads=2 2>&1 | tail -3; step lint ${pipestatus[1]}
+  vp fmt --check --threads=$jobs 2>&1 | tail -1; step fmt ${pipestatus[1]}
+  vp lint --threads=$jobs 2>&1 | tail -3; step lint ${pipestatus[1]}
   vp run typecheck 2>&1 | tail -2; step typecheck ${pipestatus[1]}
-  CARGO_TARGET_DIR=$target CARGO_BUILD_JOBS=2 vp run build 2>&1 | tail -1; step build ${pipestatus[1]}
-  vp test --maxWorkers 2 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | rg 'Test Files|Tests  |FAIL' -; step test ${pipestatus[1]}
+  CARGO_TARGET_DIR=$target CARGO_BUILD_JOBS=$jobs vp run build 2>&1 | tail -1; step build ${pipestatus[1]}
+  RAYON_NUM_THREADS=$jobs vp test --maxWorkers $jobs 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | rg 'Test Files|Tests  |FAIL' -; step test ${pipestatus[1]}
   ../../scripts/version.sh --check; step versions $?
   rm -f kartta.*.node(N)
 done
