@@ -115,6 +115,10 @@ fi
 fail=0
 hung=0
 done_changes=0
+trap undo EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 for patch in "${patches[@]}"; do
   parts=("${(@s:+:)patch}")
   parts=("${(@)parts:t}")
