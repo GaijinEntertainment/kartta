@@ -16,7 +16,7 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   Its first lines give the tree's entry count and, after the first build, the run's projected length; a build past
   `--limit` (default 1800 s) stops the run, and a whole volume or a home directory is refused before any build.
 - `time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [...] [--env K=V] [--out FILE] [--before CMD] -- <args...>` runs
-  two or more measuring bins on the same arguments, each round rotating their order, so that over a multiple of the side
+  2 to 26 measuring bins on the same arguments, each round rotating their order, so that over a multiple of the side
   count of rounds each side takes each place equally often, and prints wall seconds, instructions retired and peak
   footprint per run, then the medians (`tail -3`). A side goes by the name before its `=`, a revision or a label, or
   else by its letter; `--out` keeps every run's figures as JSON, written again after each run, so a run stopped halfway

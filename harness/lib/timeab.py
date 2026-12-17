@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Two or more binaries on the same arguments under `/usr/bin/time -l`, in turn, for a measuring bin `parity.py perf`
+"""Two to 26 binaries on the same arguments under `/usr/bin/time -l`, in turn, for a measuring bin `parity.py perf`
 cannot run (`resolution`, `resolver`, `warm`, `whole` ...).
 
 usage: harness time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [[<name>=]<bin-c> ...] [--env K=V ...] [--out FILE]
@@ -120,7 +120,8 @@ def main():
         for field in FIELDS:
             values = [found[field] for found in results[side]]
             medians[(side, field)] = statistics.median(values)
-            print(f"  {field:13} min {min(values):14.2f}  max {max(values):14.2f}  median {medians[(side, field)]:14.2f}")
+            print(f"  {field:13} min {min(values):14.2f}  max {max(values):14.2f}  "
+                  f"median {medians[(side, field)]:14.2f}")
     first, later = names[0], names[1:]
     for field in FIELDS:
         base = medians[(first, field)]
