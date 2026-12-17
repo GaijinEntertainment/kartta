@@ -9,10 +9,11 @@ dumps, and checks the sites it keeps, the moves it counts between reasons, those
 miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
 counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it carries from an earlier
 `pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its source and tier filters keep
-and the rows it cannot read. It runs `edges delta --context` over a C# fixture of the field, property, parameter, local
-and cast receivers ADR 3.242 lists, and over a Rust local call and a Go method, with a stand-in for the `extract` bin,
-and checks the receiver, target and owner it prints under each pair, what it says of a file, a call or a definition
-missing, and the bin's runs. It runs `edges interact` over four `edges` dumps and checks the pairs one base alone adds.
+and the rows it cannot read. It runs `edges delta --context` and `edges pooled --context` over a C# fixture of the
+field, property, parameter, local and cast receivers ADR 3.242 lists, and over a Rust local call and a Go method, with a
+stand-in for the `extract` bin, and checks the receiver, target and owner they print under each pair, what they say of a
+file, a call or a definition missing, and the bin's runs. It runs `edges interact` over four `edges` dumps and checks
+the pairs one base alone adds.
 It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
 by owner and field, the rows it sets apart and the owners it finds declared twice. It runs `edges reach` over a
 hand-written delta, `includes` dump and tree, and checks the class each pair lands in, the unresolved includes it
@@ -24,6 +25,7 @@ gives each row's call and target lines over the builds of their projects, and wh
 It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1587,14 +1589,41 @@ class Context(unittest.TestCase):
         })
         self.assertEqual(self.runs(), ["--rows src/Box.cs src/Shelf.cs"])
 
+    def test_pooled_runs_the_bin_on_each_tree_and_prints_what_delta_prints(self):
+        shutil.copytree(self.tree, self.root / "other")
+        logged = "import os\nopen(__file__ + '.cwd', 'a').write(os.getcwd() + '\\n')\n"
+        self.bin.write_text(f"#!{sys.executable}\n{logged}" + CS_STAND_IN.format(rows=CS_ROWS), encoding="utf-8")
+        base, head = self.dumps(CS_CLASSES, CS_EDGES)
+        lines = self.run_script(POOLED, f"{base}={head}@{self.tree}", f"{base}={head}@{self.root / 'other'}",
+                                "--sample", "99", "--target-decl", "[(]this ", "--context", str(self.bin))
+        blocks = sampled_blocks(lines)
+        self.assertEqual(len(blocks), 4)
+        for tree in ("tree", "other"):
+            for caller, written in (("8 Shop.Shelf.ByProperty", "public int ByProperty() => Property.Count();"),
+                                    ("13 Shop.Shelf.ByLocal", "return local.Count();")):
+                pair = f"[{tree}]  60 src/Shelf.cs:{caller} -> Shop.BoxExtensions.Count @ src/Box.cs:9"
+                self.assertEqual(blocks[f"{pair}  was: nothing at that line"], [f"| {written}", *COUNT_ON_THE_BOX])
+        self.assertEqual(self.runs(), ["--rows src/Box.cs src/Shelf.cs"] * 2)
+        ran_in = Path(f"{self.bin}.cwd").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(sorted(Path(cwd).resolve() for cwd in ran_in),
+                         sorted([self.tree.resolve(), (self.root / "other").resolve()]))
+
+    def test_pooled_runs_the_bin_on_no_file_of_an_includes_pair(self):
+        (self.tree / "src/Inc.h").write_text("int x;\n", encoding="utf-8")
+        base, head = self.dumps("", "src/Box.cs\tincludes\t0\tsrc/Inc.h\tfile\t0\t0\t0\n" + CS_CLASSES)
+        self.run_script(POOLED, f"{base}={head}@{self.tree}", "--sample", "99", "--context", str(self.bin))
+        self.assertEqual(self.runs(), ["--rows src/Box.cs src/Shelf.cs"])
+
 
 class ContextNeedsARoot(Tree):
-    def test_delta_refuses_context_without_a_root(self):
+    def test_delta_and_pooled_refuse_context_without_a_root(self):
         base, head = self.write("base.tsv", POOLED_BASE), self.write("head.tsv", POOLED_HEAD)
-        done = subprocess.run([sys.executable, str(DELTA), base, head, "--sample", "1", "--context", "extract"],
-                              capture_output=True, encoding="utf-8")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("--context reads the sampled pairs' files: pass --root", done.stderr)
+        for command, refusal in (([DELTA, base, head, "--sample", "1"], "--context reads the sampled pairs' files"),
+                                 ([POOLED, f"{base}={head}"], f"--context needs a root: {base}={head}")):
+            done = subprocess.run([sys.executable, *map(str, command), "--context", "extract"], capture_output=True,
+                                  encoding="utf-8")
+            self.assertEqual(done.returncode, 2)
+            self.assertIn(refusal, done.stderr)
 
 
 if __name__ == "__main__":
