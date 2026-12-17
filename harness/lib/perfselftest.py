@@ -3,8 +3,8 @@
 
 Checks that the servers parity and eval start get KARTTA_UPDATE_CHECK=off, that `parity compare --timing` sums each
 tool's ms and lists the slow calls of two answers files, that `parity diffcall --from` asks again only the calls two
-answers files differ in, that `parity call --cost` reads a server's counters before and
-after the asks of its own session, through libproc on macOS, and what
+answers files differ in, that `parity answers` asks find_callers of a body-local function, that `parity call --cost`
+reads a server's counters before and after the asks of its own session, through libproc on macOS, and what
 `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
 starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
@@ -775,6 +775,63 @@ class Perf(unittest.TestCase):
         for argv, files in ((("grep", '{"patterns": ["x"]}'), [[], []]), ((), None), (("grep",), None)):
             code, asked, lines = self.diffcall({}, *argv, files=files)
             self.assertEqual(code, "diffcall takes a tool and its JSON arguments, or --from <a.jsonl> <b.jsonl>")
+
+    BODY_LOCAL = "\n".join([
+        '<outline of="src/a.rs" total="9">',
+        '<symbol name="outer" qn="m::outer" kind="function" lines="1-10"/>',
+        *(f'<symbol name="inner{n}" in="m::outer" kind="function" lines="{n + 1}-{n + 1}"/>' for n in range(1, 6)),
+        '<symbol name="LIMIT" in="m::outer" kind="constant" lines="8-8"/>',
+        '<symbol name="tests" kind="namespace" lines="12-20"/>',
+        '<symbol name="case" qn="tests::case" in="tests" kind="function" lines="13-15"/>',
+        "</outline>"])
+
+    def answers_callers(self, sample):
+        """`parity answers` over a stand-in server whose one Rust file outlines BODY_LOCAL, sampling `sample`
+        callables: the arguments of every find_callers it asked, and its meta line."""
+        import languages
+        outline = self.BODY_LOCAL
+
+        class Server:
+            def __init__(self, command, env):
+                self.dialect = parity.Dialect({"index_repo": {}})
+
+            def call(self, tool, arguments):
+                if tool == "index_repo":
+                    return '<index status="ready"/>', False
+                if tool == "index_stats" and arguments.get("coverage"):
+                    return '<coverage>\n<language name="rust" files="1"/>\n</coverage>', False
+                if tool == "glob_files" and arguments.get("globs") == languages.globs("rust"):
+                    return "src/a.rs", False
+                return outline if tool == "file_outline" else "", False
+
+            def close(self):
+                return ""
+
+        with tempfile.TemporaryDirectory(prefix="answers-selftest.") as held:
+            out = Path(held) / "answers.jsonl"
+            args = argparse.Namespace(binary="kartta-mcp", tree=str(self.tree), out=str(out), stride=1, sample=sample,
+                                      threads=1, grep_index=None, cache_dir=None, below=None)
+            real, parity.Server = parity.Server, Server
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    parity.answers(args)
+            finally:
+                parity.Server = real
+            records = [json.loads(line) for line in out.read_text().splitlines()]
+        return [record["args"] for record in records if record.get("tool") == "find_callers"], records[0]["meta"]
+
+    def test_answers_asks_find_callers_of_a_function_nested_in_a_function(self):
+        callers, meta = self.answers_callers(0)
+        self.assertIn({"name": "inner1", "languages": ["rust"]}, callers)
+        self.assertEqual([call["name"] for call in callers if call["name"] in ("tests::case", "m::outer")], [])
+        self.assertEqual(meta["plan"], 9)
+
+    def test_answers_asks_about_a_body_local_function_the_callable_sample_left_out(self):
+        symbols = parity.outline_symbols("rust", "src/a.rs", "k", self.BODY_LOCAL)
+        self.assertEqual([symbol["query"] for symbol in parity.sample(symbols, parity.CALLABLE, 1)], ["inner1"])
+        callers, meta = self.answers_callers(1)
+        self.assertIn({"name": "inner1", "languages": ["rust"]}, callers)
+        self.assertIn({"name": "inner3", "languages": ["rust"]}, callers)
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()
