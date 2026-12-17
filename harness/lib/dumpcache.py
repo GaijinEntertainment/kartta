@@ -28,7 +28,7 @@ compares:
   ambiguous every definition of one language family with calls or uses that bound none because several may be meant
   unbound   every call site of one language family that bound nothing, with its reason
 --language takes a family's languages comma-separated, as typescript,tsx,javascript, in any order and keyed sorted;
-extracts reads every language.
+extracts reads every language. A dump that holds no row is served with a warning on stderr.
 A dump is cached per tree path, with the tree's state beside it in `<dump>.tree`: a checkout's HEAD, or, for a tree
 outside git such as a probe crate, every file's path, size and modification time. A tree whose state moved is dumped
 again.
@@ -378,6 +378,10 @@ def main():
     log = revision / f"{name}.log"
     if log.exists():
         sys.stderr.write(log.read_text())
+    # constraint: the unbound bin writes a lone line break for no row, the other dump bins an empty file
+    if out.stat().st_size <= 1:
+        print(f"dump one: the {args.bin} dump of {tree} holds 0 rows for --language {language}; a tree with no file "
+              "of those languages dumps none", file=sys.stderr)
     print(out)
 
 
