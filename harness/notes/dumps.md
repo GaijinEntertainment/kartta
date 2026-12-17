@@ -22,7 +22,8 @@
   `resolver`, `warm`, `follow`, `refresh`, `whole <root> <rounds>` and `unbound <root> <languages> <out.tsv>` (each
   unbound call site of the family's graph with its reason: `edges unbound` over two sides counts the sites whose reason
   moved). Each bin's header in `crates/edges/src` states its output. `languages` are one family's, comma-separated, as
-  `--language` takes them.
+  `--language` takes them. The `edges` and `sites` bins, run by hand as `<bin> <root> <out.tsv> <languages> <ms.tsv>`,
+  also write each file's query time in milliseconds, to find the files a long dump spends its time on.
 - `dump many [--bin B --language L --threads N] <side>=<rev|checkout>... -- <tree>...` runs `one` for every side and
   tree and prints one tab-separated `<side> <tree> <dump>` line each, `<side> <tree> FAILED` for a side that failed.
   A line on stderr names each side and tree as its dump starts, so a dump that runs for an hour shows it is alive, and

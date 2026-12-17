@@ -3,11 +3,13 @@
 //! definitions of one name in one file, as C++ overloads or a template and its specialization, each answer for their
 //! own calls.
 //!
-//! usage: edges <root> <out.tsv> [language[,language...]=rust]
+//! usage: edges <root> <out.tsv> [language[,language...]=rust] [ms.tsv]
 //! The languages of one family, as `typescript,tsx,javascript`, build that family's graph from all of them.
 //! out.tsv: caller_file \t caller_qn \t caller_line \t callee_file \t callee_qn \t callee_line \t confidence \t line
 //! \t kind
 //! kind is the callee's kind as answers label it: func, method, class, field, alias and the rest.
+//! ms.tsv, when given: path \t ms, the milliseconds each file of the family took to walk its definitions' callees, in
+//! the index's order, for a dump that runs long.
 //! stderr: build time, resolution summary.
 
 use std::collections::HashSet;
@@ -18,10 +20,12 @@ use kartta::{BuildOptions, Engine, IgnoreSources, Limits, Selector};
 use rayon::prelude::*;
 
 fn main() {
+    let usage = "usage: edges <root> <out.tsv> [language,...] [ms.tsv]";
     let mut args = std::env::args().skip(1);
-    let root = args.next().expect("usage: edges <root> <out.tsv> [language]");
-    let out_path = args.next().expect("usage: edges <root> <out.tsv> [language]");
+    let root = args.next().expect(usage);
+    let out_path = args.next().expect(usage);
     let names = args.next().unwrap_or_else(|| "rust".to_owned());
+    let ms_path = args.next();
     let names: Vec<&str> = names.split(',').collect();
 
     let mut options = BuildOptions::default();
@@ -63,9 +67,11 @@ fn main() {
         .map(|entry| entry.path().to_owned())
         .filter(|path| engine.graph_of(path).is_some_and(|(family, _)| family == language))
         .collect();
-    let per_file: Vec<(Vec<String>, Vec<(String, u32, String)>, usize)> = paths
+    let timed = ms_path.is_some();
+    let per_file: Vec<_> = paths
         .par_iter()
         .map(|path| {
+            let started = timed.then(Instant::now);
             let mut lines = Vec::new();
             let mut roots = Vec::new();
             let mut unresolved = 0;
@@ -111,14 +117,18 @@ fn main() {
                     ));
                 }
             }
-            (lines, roots, unresolved)
+            (lines, roots, unresolved, started.map(|started| started.elapsed()))
         })
         .collect();
 
     let mut out = BufWriter::new(std::fs::File::create(&out_path).expect("the output file"));
+    let mut times = ms_path.map(|path| BufWriter::new(std::fs::File::create(path).expect("the ms file")));
     let mut all_roots = HashSet::new();
     let (mut pairs, mut unresolved) = (0usize, 0usize);
-    for (lines, roots, file_unresolved) in per_file {
+    for (path, (lines, roots, file_unresolved, took)) in paths.iter().zip(per_file) {
+        if let (Some(times), Some(took)) = (&mut times, took) {
+            writeln!(times, "{path}\t{:.3}", took.as_secs_f64() * 1e3).expect("the ms file");
+        }
         all_roots.extend(roots);
         unresolved += file_unresolved;
         for line in lines {
@@ -127,5 +137,8 @@ fn main() {
         }
     }
     out.flush().expect("the output file");
+    if let Some(mut times) = times {
+        times.flush().expect("the ms file");
+    }
     eprintln!("pairs={pairs} unresolved={unresolved} roots={}", all_roots.len());
 }
