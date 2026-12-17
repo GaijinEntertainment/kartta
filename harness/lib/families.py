@@ -12,6 +12,9 @@ names the tree and the bins, `SAME=N DIFF=M tree=<tree> bin=<bins>`, so the log 
 passes ended. Exit status 1 when any
 family differs, 2 when a dump fails, as one does on a revision that predates one of the family's languages, and 2
 before any dump when both sides are one state, as a revision named twice or a checkout without changes and its HEAD.
+A line names the commits of `origin/main` between the ones the two sides sit on, their merge bases with it, when those
+differ, as after a rebase onto a moved `main` compared against the old base: those commits can move the dumps too, so
+a DIFF may be theirs and not the change's.
 --plan dumps nothing: it prints the sources that differ, where a side is a commit, a `DUMP` line for each family and
 bin the run would dump, the `SAME by source` lines, and `SAME=N DUMP=M tree=<tree> bin=<bins>` last, and exits 0.
 --timeout S stops one side's dump of a family after S seconds, the build of its bin included: the dump is killed with
@@ -118,6 +121,41 @@ def unchanged_by_source(rev_a, rev_b):
     return differing, unchanged
 
 
+def commit_of(side):
+    checkout = Path(side).expanduser()
+    if checkout.is_dir():
+        return dumpcache.git("rev-parse", "HEAD", cwd=checkout)
+    return dumpcache.git("rev-parse", "--verify", f"{side}^{{commit}}")
+
+
+def report_bases(rev_a, rev_b):
+    """Prints the commits of origin/main between the ones the two sides sit on, when those differ."""
+    if subprocess.run(["git", "-C", str(dumpcache.REPO), "rev-parse", "--verify", "-q", "origin/main"],
+                      capture_output=True).returncode:
+        print("no origin/main: which commit of main each side sits on goes unchecked", flush=True)
+        return
+    bases = {}
+    for side, rev in (("a", rev_a), ("b", rev_b)):
+        found = subprocess.run(["git", "-C", str(dumpcache.REPO), "merge-base", "origin/main", commit_of(rev)],
+                               capture_output=True, text=True)
+        if found.returncode:
+            why = "shares no commit with origin/main" if found.returncode == 1 else f"is no commit of {dumpcache.REPO}"
+            print(f"{side} {why}: which commit of main each side sits on goes unchecked", flush=True)
+            return
+        bases[side] = found.stdout.strip()
+    base_a, base_b = bases["a"], bases["b"]
+    if base_a == base_b:
+        return
+    between = dumpcache.git("log", "--left-right", "--abbrev=12", "--format=%m %h %s",
+                            f"{base_a}...{base_b}").splitlines()
+    print(f"a sits on origin/main at {base_a[:12]} and b at {base_b[:12]}: the {len(between)} commits between them, "
+          "< under a alone and > under b alone, can move the dumps as the change can", flush=True)
+    for line in between[:10]:
+        print(f"  {line}", flush=True)
+    if len(between) > 10:
+        print(f"  and {len(between) - 10} more: git log --left-right {base_a[:12]}...{base_b[:12]}", flush=True)
+
+
 def bins(given):
     """`--bin`: one bin or several, comma-separated, each once in the order given."""
     kinds = list(dict.fromkeys(given.split(",")))
@@ -179,6 +217,7 @@ def main():
         print(f"dump families: {args.rev_a} and {args.rev_b} are one state, key {keys[args.rev_a]}, and every family "
               "of a state compared with itself reads SAME: name two revisions", file=sys.stderr)
         sys.exit(2)
+    report_bases(args.rev_a, args.rev_b)
     differing, unchanged = unchanged_by_source(args.rev_a, args.rev_b)
     if differing is not None:
         print(f"sources that differ: {', '.join(sorted(differing)) or 'none'}", flush=True)

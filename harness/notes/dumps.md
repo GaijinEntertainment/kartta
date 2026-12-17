@@ -56,6 +56,8 @@
   when `kartta-lang-cpp` differs. A shared crate such as `kartta-graph` dumps every family. `dump selftest` checks this
   reading over a throwaway workspace. Two sides of one state, a revision named twice or a checkout without changes
   beside its HEAD, stop it with exit 2 before any dump, since every family of a state compared with itself reads `SAME`.
+  A line names the commits of `origin/main` between the two sides' merge bases with it, when those differ, as after a
+  rebase onto a moved `main` compared against the old base: they can move the dumps too.
 
 ## Keys and the cache
 
