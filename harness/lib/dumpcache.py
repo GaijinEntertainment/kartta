@@ -1,7 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Build a harness bin at a revision once, dump a tree with it once, and serve every later ask from the cache.
 
-usage: harness dump one <rev|checkout> <tree-root> [--bin edges|sites|implementors|includes|extracts|ambiguous|unbound]
+usage: harness dump one <rev|checkout> <tree-root>
+                         [--bin edges|sites|implementors|includes|extracts|ambiguous|unbound|defs]
                          [--language L[,L...]] [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --bin <any bin> --print-bin [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --print-key
@@ -27,6 +28,8 @@ compares:
   extracts  every claimed file's raw extraction, hashed whole and per field, with `exports_only` as it resolves
   ambiguous every definition of one language family with calls or uses that bound none because several may be meant
   unbound   every call site of one language family that bound nothing, with its reason
+  defs      every definition of one language family, with its kind and its start and end lines, which readers join
+            to the dumps above on file, qualified name and start line
 --language takes a family's languages comma-separated, as typescript,tsx,javascript, in any order and keyed sorted;
 extracts reads every language. A dump that holds no row is served with a warning on stderr.
 A dump is cached per tree path, with the tree's state beside it in `<dump>.tree`: a checkout's HEAD, or, for a tree
@@ -89,12 +92,13 @@ SOURCES = {
     "resolution": EDGES / "src" / "resolution.rs",
     "resolver": EDGES / "src" / "resolver.rs",
     "unbound": EDGES / "src" / "unbound.rs",
+    "defs": EDGES / "src" / "defs.rs",
     "warm": EDGES / "src" / "warm.rs",
     "follow": EDGES / "src" / "follow.rs",
     "whole": EDGES / "src" / "whole.rs",
     "refresh": REFRESH / "src" / "main.rs",
 }
-DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous", "unbound"}
+DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous", "unbound", "defs"}
 PER_FAMILY = DUMPS - {"extracts"}
 # only what the bins build from keys a checkout, so an uncommitted ADR or README edit reuses the built bins
 BUILT_FROM = ["--", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]
