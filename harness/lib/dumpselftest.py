@@ -223,7 +223,10 @@ cp "$STAND_IN_BIN" "$CARGO_TARGET_DIR/release/$bin"
 """
 STAND_IN_BIN = """#!/bin/sh
 printf '%s\\n' "$@" > "$STAND_IN_CALLS"
-: > "$2"
+for arg; do
+  case $arg in *.partial) out=$arg ;; esac
+done
+: > "$out"
 """
 
 
@@ -285,6 +288,15 @@ class DumpOne(unittest.TestCase):
         self.assertIn("names no tree `nowhere`: the trees are named", done.stderr)
         self.assertIsNone(called)
         self.assertEqual(list((self.root / "cache" / "dumps" / self.commit[:12] / "bin").glob("sites-*")), [])
+
+    def test_unbound_dumps_with_its_languages_before_its_output(self):
+        tree = self.tree("unbound")
+        done, called = self.dump(tree, "--bin", "unbound", "--language", "rust")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(called[:2], [str(tree), "rust"])
+        self.assertTrue(called[2].endswith(".partial"), called)
+        dumped = Path(done.stdout.splitlines()[-1])
+        self.assertTrue(dumped.is_file() and dumped.suffix == ".tsv", done.stdout)
 
 
 class OneStateOnBothSides(unittest.TestCase):
