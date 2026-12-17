@@ -44,7 +44,7 @@ import languages
 
 
 # Bumped whenever the plan asks something new, so compare warns when it lines up two different plans.
-PLAN_VERSION = 8
+PLAN_VERSION = 9
 
 # Paths no tree holds: absolute, with a drive, with a backslash, one that climbs out of the root, and a well-formed
 # relative one.
@@ -281,17 +281,21 @@ def glob_paths(text, family):
 
 
 def outline_symbols(family, path, key, text):
-    found = []
+    """The symbols of one outline; `body_local` marks one whose `in=` holder, listed before it, is a callable."""
+    found, kinds = [], {}
     for attrs in records(text, "symbol"):
         kind = attrs.get("kind", "")
         start, _, end = attrs.get("lines", "0-0").partition("-")
         name = attrs.get("name", "")
         if not name:
             continue
+        query = attrs.get("qn", name)
         found.append({
-            "family": family, "file": path, "name": name, "query": attrs.get("qn", name), "kind": kind,
+            "family": family, "file": path, "name": name, "query": query, "kind": kind,
             "start": int(start), "end": int(end or start), "parent": key,
+            "body_local": kinds.get(attrs.get("in")) in CALLABLE,
         })
+        kinds[query] = kind
     return found
 
 
@@ -553,10 +557,16 @@ def answers(args):
             types = sample(candidates, TYPES, max(1, args.sample // 2))
             data = sample(candidates, DATA, max(1, args.sample // 2))
             ask_symbols(plan, family, callables, types, data)
+            sampled = {symbol["query"] for symbol in callables}
+            body_local = sample([symbol for symbol in candidates if symbol["body_local"]
+                                 and symbol["query"] not in sampled], CALLABLE, max(1, args.sample // 10))
+            for symbol in body_local:
+                plan.ask("find_callers", {"name": symbol["query"], "languages": [family]}, [symbol["parent"]])
             ask_files(plan, family, files, glob_key, outlined, callables, max(2, args.sample // 2))
             firsts += callables[:1]
             log(f"{family}: {len(files)} files, {len(outlined)} outlined, {len(candidates)} symbols, sampled "
-                f"{len(callables)} callables {len(types)} types {len(data)} data, {time.monotonic() - phase:.1f}s")
+                f"{len(callables)} callables {len(types)} types {len(data)} data {len(body_local)} body-local, "
+                f"{time.monotonic() - phase:.1f}s")
         if len(firsts) >= 2:
             plan.ask("impact_of_change", {"diff": synthetic_diff(firsts)}, [symbol["parent"] for symbol in firsts])
         ask_foreign_paths(plan, index_key)

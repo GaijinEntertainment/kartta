@@ -265,6 +265,8 @@ from.
      every other one. `find_references` without access, with `access: read` and with `access: type` (plan 5).
    - Data: `find_references` without access, with `read` and with `write`, plus `find_callers` hops 1 (the
      field/variable "no callers" notes).
+   - Body-local functions: `find_callers` of the `sample/10` lowest-ranked callables (at least one) outside the
+     callables above whose outline's `in=` names a function, method or macro as their holder (plan 9).
    - `read_definitions` in batches of 10 mixed names: `qn` + `from`, or every third batch bare names + languages + limit
      5.
    - `impact_of_change` per group of 5 callables: a synthetic unified diff of one line in the middle of each symbol,
