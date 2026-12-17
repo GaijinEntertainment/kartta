@@ -4,7 +4,8 @@
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
 refuses one state on both sides, kills a dump past its --timeout with the bin it runs, and dumps and names each bin
-it is given, with the tree and the bins on its last line. Checks which
+it is given, with the tree and the bins on its last line, and that --plan names what it would dump and dumps none.
+Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
 `dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
 arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
@@ -420,6 +421,9 @@ class FamiliesDumped(unittest.TestCase):
         cls.base = cls.commit("the base")
         (cls.repo / "crates" / "kartta-graph" / "src" / "lib.rs").write_text("pub fn changed() {}\n")
         cls.head = cls.commit("a shared change")
+        (cls.repo / "crates" / "kartta-lang-go" / "src").mkdir(parents=True)
+        (cls.repo / "crates" / "kartta-lang-go" / "src" / "lib.rs").write_text("pub fn go() {}\n")
+        cls.go = cls.commit("a go change")
         cls.tree = cls.root / "tree"
         cls.tree.mkdir()
         stand_ins = cls.root / "bin"
@@ -436,6 +440,7 @@ class FamiliesDumped(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from languages import FAMILIES
         cls.skip = ",".join(family for family in FAMILIES if family != "rust")
+        cls.family_names = list(FAMILIES)
         cls.families = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "families"]
 
     @classmethod
@@ -492,6 +497,34 @@ class FamiliesDumped(unittest.TestCase):
         done = self.families_of("--bin", "implementors,edges")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(done.stdout.splitlines()[-1], f"SAME=2 DIFF=0 tree={self.tree} bin=implementors,edges")
+
+    def test_a_plan_names_what_it_would_dump_and_dumps_nothing(self):
+        calls = self.root / "plan.calls"
+        done = subprocess.run([*self.families, self.head, self.go, str(self.tree), "--plan", "--bin", "edges,sites"],
+                              capture_output=True, text=True, env=dict(self.env, STAND_IN_CALLS=str(calls)))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = done.stdout.splitlines()
+        self.assertEqual(lines[0], "sources that differ: kartta-lang-go")
+        self.assertEqual([line for line in lines if line.startswith("DUMP ")],
+                         ["DUMP go       edges        on both sides", "DUMP go       sites        on both sides"])
+        self.assertEqual([line for line in lines if line.startswith("SAME ")],
+                         [f"SAME {family:8} {kind:12} by source: no crate it builds from differs"
+                          for kind in ("edges", "sites") for family in self.family_names if family != "go"])
+        self.assertEqual(lines[-1], f"SAME={2 * (len(self.family_names) - 1)} DUMP=2 tree={self.tree} bin=edges,sites")
+        self.assertFalse(calls.exists())
+        self.assertFalse((self.root / "cache" / "dumps" / self.go[:12]).exists())
+
+    def test_a_plan_over_two_checkouts_says_it_read_no_source(self):
+        other = self.root / "other"
+        self.git("worktree", "add", "-q", "--detach", str(other), self.base)
+        calls = self.root / "checkouts.calls"
+        done = subprocess.run([*self.families, str(self.repo), str(other), str(self.tree), "--plan"],
+                              capture_output=True, text=True, env=dict(self.env, STAND_IN_CALLS=str(calls)))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(calls.exists())
+        self.assertIn("sources that differ: not read, since both sides are checkouts, so no family reads SAME by "
+                      "source\n", done.stdout)
+        self.assertIn(f"SAME=0 DUMP={len(self.family_names)} tree=", done.stdout)
 
     def test_a_bin_families_does_not_read_is_refused(self):
         done = self.families_of("--bin", "edges,includes")
