@@ -3,9 +3,9 @@
 
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
-refuses one state on both sides, kills a dump past its --timeout with the bin it runs, and dumps and names each bin
-it is given, with the tree and the bins on its last line, and that --plan names what it would dump and dumps none.
-Checks which
+refuses one state on both sides, kills a dump past its --timeout with the bin it runs, dumps and names each bin it is
+given, with the tree and the bins on its last line, names what --plan would dump and dumps none, and names the commits
+of main between the bases of the sides. Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
 `dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
 arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
@@ -424,6 +424,7 @@ class FamiliesDumped(unittest.TestCase):
         (cls.repo / "crates" / "kartta-lang-go" / "src").mkdir(parents=True)
         (cls.repo / "crates" / "kartta-lang-go" / "src" / "lib.rs").write_text("pub fn go() {}\n")
         cls.go = cls.commit("a go change")
+        cls.git("update-ref", "refs/remotes/origin/main", cls.head)
         cls.tree = cls.root / "tree"
         cls.tree.mkdir()
         stand_ins = cls.root / "bin"
@@ -513,6 +514,69 @@ class FamiliesDumped(unittest.TestCase):
         self.assertEqual(lines[-1], f"SAME={2 * (len(self.family_names) - 1)} DUMP=2 tree={self.tree} bin=edges,sites")
         self.assertFalse(calls.exists())
         self.assertFalse((self.root / "cache" / "dumps" / self.go[:12]).exists())
+
+    def test_main_s_commits_between_the_bases_of_the_sides_are_named(self):
+        done = subprocess.run([*self.families, self.base, self.go, str(self.tree), "--plan"], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = done.stdout.splitlines()
+        self.assertEqual(lines[0], f"a sits on origin/main at {self.base[:12]} and b at {self.head[:12]}: the 1 "
+                                   "commits between them, < under a alone and > under b alone, can move the dumps as "
+                                   "the change can")
+        self.assertEqual(lines[1], f"  > {self.head[:12]} a shared change")
+
+    def test_sides_on_one_commit_of_main_name_no_commit_of_it(self):
+        done = subprocess.run([*self.families, self.head, self.go, str(self.tree), "--plan"], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("origin/main", done.stdout)
+        self.assertTrue(done.stdout.startswith("sources that differ: "), done.stdout)
+
+    def test_a_side_that_shares_no_commit_with_main_goes_unchecked(self):
+        orphan = self.git("commit-tree", f"{self.base}^{{tree}}", "-m", "an orphan")
+        done = subprocess.run([*self.families, orphan, self.go, str(self.tree), "--plan"], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines()[0], "a shares no commit with origin/main: which commit of main each "
+                                                      "side sits on goes unchecked")
+        self.assertIn("DUMP ", done.stdout)
+
+    def test_past_ten_commits_between_the_bases_the_rest_are_counted(self):
+        tip = self.head
+        for number in range(11):
+            tip = self.git("commit-tree", f"{self.head}^{{tree}}", "-p", tip, "-m", f"main moved {number}")
+        self.git("update-ref", "refs/remotes/origin/main", tip)
+        self.addCleanup(self.git, "update-ref", "refs/remotes/origin/main", self.head)
+        done = subprocess.run([*self.families, self.base, tip, str(self.tree), "--plan"], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = done.stdout.splitlines()
+        self.assertIn(": the 12 commits between them,", lines[0])
+        self.assertEqual(len([line for line in lines[1:11] if line.startswith("  > ")]), 10)
+        self.assertEqual(lines[11], f"  and 2 more: git log --left-right {self.base[:12]}...{tip[:12]}")
+
+    def test_a_checkout_of_another_repository_goes_unchecked(self):
+        foreign = self.root / "foreign"
+        foreign.mkdir()
+        for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "elsewhere")):
+            subprocess.run(["git", "-C", str(foreign), "-c", "user.name=selftest", "-c", "user.email=selftest@x",
+                            *args], check=True, capture_output=True)
+        done = subprocess.run([*self.families, str(foreign), str(self.repo), str(self.tree), "--plan"],
+                              capture_output=True, text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines()[0], f"a is no commit of {self.repo}: which commit of main each side "
+                                                      "sits on goes unchecked")
+        self.assertIn("DUMP ", done.stdout)
+
+    def test_a_repository_without_origin_main_goes_unchecked(self):
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.addCleanup(self.git, "update-ref", "refs/remotes/origin/main", self.head)
+        done = subprocess.run([*self.families, self.base, self.go, str(self.tree), "--plan"], capture_output=True,
+                              text=True, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines()[0], "no origin/main: which commit of main each side sits on goes "
+                                                      "unchecked")
+        self.assertIn("DUMP ", done.stdout)
 
     def test_a_plan_over_two_checkouts_says_it_read_no_source(self):
         other = self.root / "other"
