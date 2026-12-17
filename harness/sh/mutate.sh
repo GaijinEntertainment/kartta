@@ -1,13 +1,14 @@
 #!/bin/zsh
 # Shows that a test pins a behavior: applies a change that disables the behavior in a clean scratch worktree, runs the
 # tests, restores the tree, and reports whether the tests failed, which is the wanted outcome, with the failing tests'
-# panic lines; a run that fails with no failing test (a change that does not build, or a cargo argument it refuses, such
-# as a second `--locked`) reports BROKEN and counts as unpinned. A change is a `git diff` patch, or a substitution file
+# panic lines; a run that fails with no failing test (a change that does not build, or a cargo argument it refuses)
+# reports BROKEN and counts as unpinned. A change is a `git diff` patch, or a substitution file
 # (`*.sub`, see substitute.py), which still applies after an edit moves its lines. Changes joined by `+`
 # (`a.sub+b.sub`) apply together as one mutation, for a control that needs both at once. The target directory holds the
 # last mutation's artifacts, and cargo takes them as fresh in another worktree of the same sources, so never build your
 # unit's worktree into it. A change that only a suite outside the cargo arguments pins reads as PASSED, so name the
-# suites that hold the tests. The run passes `--no-fail-fast`, so it lists every suite that pins a change. The exit
+# suites that hold the tests. The run passes `--locked -q --no-fail-fast`, and drops a copy of each from the cargo
+# arguments before their `--`, which cargo would refuse; `--no-fail-fast` lists every suite that pins a change. The exit
 # status is the check: through a pipe, read `unpinned=` in the last line instead. A command after `--` that starts with
 # `go` runs as given in `bindings/go` in place of `cargo test`, for a mutation of the Go binding: `-- go test -race
 # -run Test_X ./...`, with `CGO_LDFLAGS` naming a built `libkartta_ffi.a` in the environment. One that starts with `vp`
@@ -81,7 +82,10 @@ run_tests() {
     go) (cd "$wt/bindings/go" && "${limit[@]}" "$@" 2>&1) ;;
     vp) (cd "$wt/bindings/node" && "${limit[@]}" "$@" 2>&1) ;;
     sh | bash | zsh) (cd "$wt" && "${limit[@]}" "$@" 2>&1) ;;
-    *) (cd "$wt" && "${limit[@]}" cargo test --locked -q --no-fail-fast "$@" 2>&1) ;;
+    *)
+      local own=(--locked -q --quiet --no-fail-fast) cut=${argv[(i)--]}
+      (cd "$wt" && "${limit[@]}" cargo test --locked -q --no-fail-fast "${(@)argv[1,cut-1]:|own}" "${(@)argv[cut,-1]}" \
+        2>&1) ;;
   esac
 }
 # The lines that name a failing test, in cargo's, Go's and vitest's output (vitest's may carry colour codes).
@@ -98,8 +102,7 @@ elif (( rc != 0 )); then
   if print -r -- "$out" | rg -q "${failing[@]}"; then
     print -r -- "$out" | rg -m 5 "${failing[@]}" | sed 's/^/   /'
   else
-    print -- "   no test failed: cargo refused an argument (mutate.sh passes --locked and --no-fail-fast itself) or the" \
-      "tree does not build:"
+    print -- "   no test failed: the test command refused an argument or the tree does not build:"
     print -r -- "$out" | rg -m 3 -e '^error' -e '^\s*Caused by' | sed 's/^/   /'
   fi
   exit 2
