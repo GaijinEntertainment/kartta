@@ -263,6 +263,8 @@ jobs:
       - name: refresh revisions commits a chain of revisions over a throwaway repository, each appending a line feed to
           M drawn regular files, and refuses what it cannot draw
         run: harness/harness refresh selftest
+      - name: time ab rotates its sides so each takes each place over a cycle of rounds, and prints each side's median
+        run: harness/harness time selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race

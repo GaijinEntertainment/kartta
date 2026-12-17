@@ -115,7 +115,7 @@ GROUPS = {
         "ms": ("unused_ms.py", [], BASE, "find_unused ms on two binaries"),
     }),
     "time": ("time and memory of two builds", {
-        "ab": ("timeab.py", [], (), "two bins in turn: wall time, instructions, peak footprint"),
+        "ab": ("timeab.py", [], (), "two or more bins in turn: wall time, instructions, peak footprint"),
         "extract": ("extract_ab.py", [], (), "extraction alone on two extract-time bins, per language"),
         "samplediff": ("samplediff.py", [], (), "samples two extract-time bins on one root in turn: what a gap spends"),
         "dhat": ("dhatdiff.py", [], (), "two dhat profiles by bytes live at the peak, per frame"),
@@ -126,6 +126,7 @@ GROUPS = {
         "cargo": ("candidates.sh", [], ("paths.cache",), "cold builds of a checkout under several cargo profiles"),
         "symsize": ("symsize.py", [], (), "two bins per function: symbols and text bytes"),
         "resolve": ("ab.sh", [], (), "resolve-time A/B of two bins on one family, at the caller's thread count"),
+        "selftest": ("timeabselftest.py", [], (), "what time ab runs in each round and prints, over a stand-in run"),
     }),
     "gates": ("per-commit gates", {
         "rust": ("gates.sh", [], (), "fmt, width, notices, clippy, doc and tests per commit in one warm target"),

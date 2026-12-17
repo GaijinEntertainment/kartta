@@ -15,8 +15,9 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   Each build's line ends with the 1, 5 and 15-minute load averages as the build ended (`load=`).
   Its first lines give the tree's entry count and, after the first build, the run's projected length; a build past
   `--limit` (default 1800 s) stops the run, and a whole volume or a home directory is refused before any build.
-- `time ab <rounds> <bin-a> <bin-b> [--env K=V] -- <args...>` runs two measuring bins on the same arguments, the sides
-  taking turns going first, and prints wall seconds, instructions retired and peak footprint per run, then the medians
+- `time ab <rounds> <bin-a> <bin-b> [<bin-c> ...] [--env K=V] -- <args...>` runs two or more measuring bins on the same
+  arguments, each round rotating their order, so that over a multiple of the side count of rounds each side takes each
+  place equally often, and prints wall seconds, instructions retired and peak footprint per run, then the medians
   (`tail -3`). For a build's cost time `dump one --bin build-time --print-bin` with the languages named; for the walk or
   the index give it the two probe bins `parity rev --example kartta-fs:probe` builds, one per revision, since a whole
   engine build of a large tree takes many minutes and gigabytes.
