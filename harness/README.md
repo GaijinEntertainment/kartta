@@ -60,8 +60,9 @@ extraction, which the query plan only samples. `one` builds the dump bins at a r
 caches one dump per tree; `many` dumps several sides over several trees and prints one tab-separated
 `<side> <tree> <dump>` line each; `families` checks every language family's dump is unchanged, and, where one side is a
 commit, reads a family as unchanged with no dump when no crate its crate builds from differs, through the workspace
-manifests' path dependencies; `selftest` checks that reading over a throwaway workspace; `one --print-bin` builds a
-measuring bin.
+manifests' path dependencies; `bisect` names the commit of a range at which one family's dump changes, dumping its
+ends and, between them, only the commits that change a source the family builds from; `selftest` checks that reading
+over a throwaway workspace; `one --print-bin` builds a measuring bin.
 
 ```sh
 harness/harness dump many --bin edges --language rust --threads 4 base=<base> tip=<tip> -- <tree-path>...

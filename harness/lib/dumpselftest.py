@@ -5,7 +5,9 @@ Checks which families `dump families` reads as `SAME by source` over a throwaway
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
 refuses one state on both sides, kills a dump past its --timeout with the bin it runs, dumps and names each bin it is
 given, with the tree and the bins on its last line, names what --plan would dump and dumps none, and names the commits
-of main between the bases of the sides. Checks which
+of main between the bases of the sides. Checks which commits of a range `dump bisect` dumps and names over the same
+workspace, with a stand-in for the dump, and that it refuses a range whose start is no first-parent ancestor of its end.
+Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
 `dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
 arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
@@ -123,10 +125,99 @@ class SameBySource(unittest.TestCase):
         head = self.change("crates/kartta-graph/src/lib.rs")
         self.assertEqual(self.dumped(self.base, head), ({"kartta-graph"}, set(self.families.FAMILIES)))
 
+    def test_bisect_dumps_only_commits_that_change_the_family_s_sources_and_names_the_one_that_moved_it(self):
+        import familybisect
+        commits = [self.change(rel) for rel in ("crates/kartta-lang-cpp/src/lib.rs", "crates/kartta-mcp/src/lib.rs",
+                                                "crates/kartta-lang-cpp/src/lib.rs", "crates/kartta-lang-go/src/lib.rs",
+                                                "crates/kartta-lang-cpp/src/lib.rs")]
+        picked = [commits[0], commits[2], commits[4]]
+        self.assertEqual(familybisect.candidates(self.base, commits[-1], "cpp"), (commits, picked))
+        order = {self.base: -1, **{commit: index for index, commit in enumerate(commits)}}
+        for moved, before in ((0, self.base), (2, commits[0]), (4, commits[2])):
+            asked = []
+
+            def rows_of(rev, moved=moved):
+                asked.append(rev)
+                return ["moved"] if order[rev] >= moved else ["base"]
+
+            self.assertEqual(familybisect.bisect(self.base, picked, rows_of), (before, commits[moved]))
+            self.assertLessEqual(set(asked), {self.base, *picked})
+            self.assertLessEqual(len(asked), 3)
+
+    def test_bisect_refuses_a_range_whose_start_is_no_first_parent_ancestor_of_its_end(self):
+        import familybisect
+        side = self.change("crates/kartta-lang-cpp/src/lib.rs")
+        self.git("checkout", "-q", "--detach", self.base)
+        main = self.change("crates/kartta-lang-go/src/lib.rs")
+        self.git("merge", "-q", "--no-ff", "-m", "the side", side)
+        merged = self.git("rev-parse", "HEAD")
+        self.assertIsNone(familybisect.candidates(side, merged, "cpp"))
+        self.assertIsNone(familybisect.candidates(main, self.base, "cpp"))
+        self.assertEqual(familybisect.candidates(main, merged, "cpp"), ([merged], [merged]))
+        self.git("checkout", "-q", "--orphan", "unrelated")
+        self.assertIsNone(familybisect.candidates(main, self.change("crates/kartta-lang-cpp/src/lib.rs"), "cpp"))
+
+    def test_bisect_dumps_resolved_commits_and_names_the_one_that_moved_the_family_through_its_command(self):
+        commits = [self.change(rel) for rel in ("crates/kartta-lang-cpp/src/lib.rs", "crates/kartta-mcp/src/lib.rs",
+                                                "crates/kartta-lang-cpp/src/lib.rs", "crates/kartta-lang-go/src/lib.rs",
+                                                "crates/kartta-lang-cpp/src/lib.rs")]
+        self.git("branch", "-f", "bisect-end", commits[-1])
+        dumps = self.root / "bisect-dumps"
+        dumps.mkdir(exist_ok=True)
+        for index, rev in enumerate([self.base, *commits], -1):
+            (dumps / f"{rev}.tsv").write_text("moved\n" if index >= 2 else "base\n")
+            (dumps / f"{rev}.tsv.tree").write_text("HEAD tree\n")
+        stand_in = self.root / "bisect-harness"
+        stand_in.write_text(STAND_IN_HARNESS)
+        stand_in.chmod(0o755)
+        calls = self.root / "bisect-calls"
+        env = dict(os.environ, HARNESS=str(stand_in), STAND_IN_DUMPS=str(dumps), STAND_IN_CALLS=str(calls))
+
+        def bisect_to(end, **extra):
+            calls.unlink(missing_ok=True)
+            done = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "familybisect.py"), self.base,
+                                   end, str(self.repo), "cpp", "--bin", "sites"], capture_output=True, text=True,
+                                  env=dict(env, **extra))
+            asked = calls.read_text().splitlines() if calls.exists() else []
+            for line in asked:
+                self.assertIn(f"--bin sites --language {','.join(self.families.FAMILIES['cpp'])} ", line)
+            return done, [line.split()[2] for line in asked]
+
+        done, dumped = bisect_to("bisect-end")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"DIFF cpp at {commits[2]} ", done.stdout)
+        self.assertIn("1 -> 1 rows, 1 only before, 1 only after", done.stdout)
+        self.assertLessEqual(set(dumped), {self.base, commits[0], commits[2], commits[4]})
+        done, dumped = bisect_to(commits[1])
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("SAME cpp", done.stdout)
+        self.assertEqual(sorted(dumped), sorted([self.base, commits[1]]))
+        done, dumped = bisect_to(self.base)
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(f"are one commit, {self.base}", done.stderr)
+        self.assertEqual(dumped, [])
+        done, dumped = bisect_to("bisect-end", STAND_IN_FAIL=commits[4])
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(f"dump one {commits[4]} --language", done.stderr)
+        base_state = dumps / f"{self.base}.tsv.tree"
+        done, dumped = bisect_to("bisect-end", STAND_IN_TOUCH=commits[4], STAND_IN_MOVE=str(base_state))
+        base_state.write_text("HEAD tree\n")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(f"the tree changed between dumps: {self.base} dumped it at HEAD moved", done.stderr)
+        self.assertNotIn("DIFF", done.stdout)
+
     def test_a_frontend_or_a_test_dumps_no_family(self):
         self.write("crates/kartta-lang-cpp/tests/open.rs", "#[test]\nfn open() {}\n")
         head = self.change("crates/kartta-mcp/src/lib.rs")
         self.assertEqual(self.dumped(self.base, head), ({"kartta-mcp"}, set()))
+
+
+STAND_IN_HARNESS = """#!/bin/sh
+printf '%s\\n' "$*" >> "$STAND_IN_CALLS"
+[ "$3" = "$STAND_IN_FAIL" ] && exit 1
+[ "$3" = "$STAND_IN_TOUCH" ] && printf 'HEAD moved\\n' > "$STAND_IN_MOVE"
+printf '%s\\n' "$STAND_IN_DUMPS/$3.tsv"
+"""
 
 
 class Prune(unittest.TestCase):
