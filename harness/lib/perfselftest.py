@@ -7,7 +7,8 @@ after the asks of its own session, through libproc on macOS, and what
 `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
 starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
-and round. The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
+and round; it runs each tree in each of --modes in turn, and refuses every tree when one must not be measured.
+The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
 limit runs against a stand-in server process. Through the router, `parity <command> --help` prints that command's own
 usage, and an action that has a file of its own prints that file's docstring, both without a configuration.
 `parity replay` runs against a stand-in server too, on a clock each call
@@ -71,8 +72,8 @@ class Perf(unittest.TestCase):
             (cls.tree / rel).write_text("fn a() {}\n")
 
     def run_perf(self, tree, one_build, rounds=1, warm=False, limit=5.0, settle=0):
-        args = argparse.Namespace(binary_a="a-bin", binary_b="b-bin", tree=str(tree), rounds=rounds, warm=warm,
-                                  settle=settle, grep_index=None, threads=1, limit=limit)
+        args = argparse.Namespace(binary_a="a-bin", binary_b="b-bin", tree=[str(tree)], rounds=rounds, warm=warm,
+                                  modes=None, settle=settle, grep_index=None, threads=1, limit=limit)
         real, parity.one_build = parity.one_build, one_build
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -596,6 +597,57 @@ class Perf(unittest.TestCase):
         self.assertGreater(after[0] - before[0], 100_000_000)
         self.assertGreater(after[1], before[1])
         self.assertAlmostEqual(after[1], spent, delta=0.05 + spent / 10)
+
+    def perf_argv(self, *argv):
+        """`parity perf` with these arguments after the two binaries, over a stand-in build that records each tree and
+        whether it was given a content cache: its exit code, the builds and the lines it printed."""
+        builds = []
+
+        def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *, limit):
+            builds.append((binary, Path(root).name, cache_dir is not None))
+            return {"instr_g": 1.0, "secs": 3.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
+                    "index": "indexed", "load": "1.00/0.50/0.25"}
+
+        real, parity.one_build = parity.one_build, one_build
+        argv, sys.argv = sys.argv, ["parity.py", "perf", "a-bin", "b-bin", *argv]
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as end:
+                parity.main()
+        finally:
+            parity.one_build, sys.argv = real, argv
+        return end.exception.code, builds, out.getvalue().splitlines(), err.getvalue()
+
+    def test_perf_runs_each_tree_in_each_mode_in_turn(self):
+        other = self.root / "other"
+        other.mkdir(exist_ok=True)
+        code, builds, out, err = self.perf_argv(str(self.tree), str(other), "1", "--modes", "cold,warm")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(builds, [
+            ("a-bin", "tree", False), ("b-bin", "tree", False),
+            ("a-bin", "tree", True), ("b-bin", "tree", True), ("a-bin", "tree", True), ("b-bin", "tree", True),
+            ("a-bin", "other", False), ("b-bin", "other", False),
+            ("a-bin", "other", True), ("b-bin", "other", True), ("a-bin", "other", True), ("b-bin", "other", True),
+        ])
+        runs = [line for line in out if " content cache, 1 rounds" in line]
+        self.assertEqual([line.split(",")[:2] for line in runs], [
+            [f"tree {self.tree}", " cold content cache"], [f"tree {self.tree}", " warm content cache"],
+            [f"tree {other}", " cold content cache"], [f"tree {other}", " warm content cache"],
+        ])
+
+    def test_perf_refuses_every_tree_when_one_must_not_be_measured(self):
+        code, builds, out, err = self.perf_argv(str(self.tree), str(Path.home().resolve()), "1")
+        self.assertEqual((code, builds), (2, []))
+        self.assertIn("refusing", err)
+
+    def test_perf_warm_is_modes_warm(self):
+        code, builds, out, err = self.perf_argv(str(self.tree), "1", "--warm")
+        self.assertEqual([warm for _, _, warm in builds], [True] * 4)
+        code, builds, out, err = self.perf_argv(str(self.tree), "1", "--warm", "--modes", "cold")
+        self.assertEqual((code, builds), ("--warm is --modes warm: give one of them", []))
+        code, builds, out, err = self.perf_argv(str(self.tree), "1", "--modes", "hot")
+        self.assertEqual((code, builds), (2, []))
+        self.assertIn("modes are cold and warm", err)
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()

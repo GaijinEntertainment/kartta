@@ -206,12 +206,15 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off` and `KARTTA_UPDATE_CHECK=off` and times `index_repo` from the client.
   It waits `--settle` seconds,
   then reads the server's RSS with `ps` (the child of `time`, not `time` itself) and quits. It prints each run, and per
-  side the min, max and median of build seconds, peak memory footprint, RSS after the build and max RSS. Its last five
-  lines hold each field's two medians and b's change against a's, the instructions retired first, so `tail -4` keeps
-  time and memory and `tail -5` adds the instructions, the figure that holds past a load of about 8, and `tail -17` also
-  keeps each side's min and max; `uptime` before and after. `--warm` gives each side its own
+  side the min, max and median of build seconds, peak memory footprint, RSS after the build and max RSS. A run's last
+  five lines hold each field's two medians and b's change against a's, the instructions retired first, so `tail -4`
+  keeps time and memory and `tail -5` adds the instructions, the figure that holds past a load of about 8, and
+  `tail -17` also keeps each side's min and max; `uptime` before and after. `--warm` gives each side its own
   `<cache>/perf-cache/<pid>/<side>` as `KARTTA_CACHE_DIR`, filled by one run per side that is not counted.
-  It refuses a whole volume, the home directory and a directory above it, which grow between runs, with exit 2. Before
+  It takes several trees and `--modes cold,warm` (default `cold`; `--warm` is `--modes warm`), and runs each tree
+  in each mode in turn, each a run of its own with its own lines.
+  It refuses a whole volume, the home directory and a directory above it, which grow between runs, with exit 2, before
+  any tree's build. Before
   the first build it prints the tree's entries, counted for at most 10 s; it prints a line as each build starts, and
   after the first build its seconds and the run's projected minutes. A build past `--limit` seconds (default 1800, 0
   for none) is killed, and the run stops with exit 1 and names the side and round, or the fill, it stopped at.
