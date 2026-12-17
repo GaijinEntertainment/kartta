@@ -39,8 +39,6 @@ from pathlib import Path
 import harnesscfg
 import languages
 
-CACHE = harnesscfg.cache()
-REPO = harnesscfg.kartta()
 
 # Bumped whenever the plan asks something new, so compare warns when it lines up two different plans.
 PLAN_VERSION = 8
@@ -88,8 +86,9 @@ def server_env(cache_dir=None, threads=None, grep_index=None):
         env["KARTTA_THREADS"] = str(threads)
     if grep_index is not None:
         env["KARTTA_GREP_INDEX"] = grep_index
-        env["KARTTA_GREP_INDEX_DIR"] = str(CACHE / "grep-index")
-        (CACHE / "grep-index").mkdir(parents=True, exist_ok=True)
+        grep_index_dir = harnesscfg.cache("grep-index")
+        env["KARTTA_GREP_INDEX_DIR"] = str(grep_index_dir)
+        grep_index_dir.mkdir(parents=True, exist_ok=True)
     return env
 
 
@@ -967,7 +966,7 @@ def perf(args):
         return run
 
     # constraint: one directory per run, so two runs at once do not wipe each other's caches
-    run_cache = CACHE / "perf-cache" / str(os.getpid())
+    run_cache = harnesscfg.cache("perf-cache", str(os.getpid()))
     results = {side: [] for side in sides}
     try:
         if args.warm:
@@ -1017,7 +1016,8 @@ TARGET_KEEP_SECONDS = 48 * 3600
 
 def prune_targets(now):
     """Remove the revision binaries no `rev` asked for in 48 hours; a build takes about 17 s to redo."""
-    for target in (CACHE / "targets").iterdir() if (CACHE / "targets").exists() else []:
+    targets = harnesscfg.cache("targets")
+    for target in targets.iterdir() if targets.exists() else []:
         if target.name == "shared":
             continue
         if target.is_dir() and now - target.stat().st_mtime >= TARGET_KEEP_SECONDS:
@@ -1044,7 +1044,7 @@ def checkout_key(checkout):
 
 
 def rev(args):
-    repo = Path(args.repo)
+    repo = Path(args.repo or harnesscfg.kartta())
     given, checkout = Path(args.rev).expanduser(), None
     if given.is_dir():
         checkout = Path(subprocess.run(["git", "-C", str(given), "rev-parse", "--show-toplevel"], capture_output=True,
@@ -1060,7 +1060,7 @@ def rev(args):
         if not package or not example:
             raise SystemExit(f"--example takes CRATE:NAME, as kartta-fs:probe, not {args.example!r}")
     built_name = f"examples/{example}" if example else "kartta-mcp"
-    target = CACHE / "targets" / sha
+    target = harnesscfg.cache("targets", sha)
     binary = target / "release" / built_name
     if binary.exists() and not args.force:
         os.utime(target)
@@ -1068,9 +1068,9 @@ def rev(args):
         return 0
     # constraint: every revision builds into one shared target under a lock, so the dependencies compile once and a
     # revision keeps only its 33 MB binary, where a target of its own took 575 MB
-    shared = CACHE / "targets" / "shared"
+    shared = harnesscfg.cache("targets", "shared")
     shared.mkdir(parents=True, exist_ok=True)
-    with (CACHE / "targets" / ".build.lock").open("w") as lock:
+    with harnesscfg.cache("targets", ".build.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if binary.exists() and not args.force:
             print(binary)
@@ -1327,7 +1327,7 @@ def main():
     command = commands.add_parser("rev", help="build a revision's release kartta-mcp and print its path")
     command.add_argument("rev", help="a commit, or the path of a checkout to build as it stands, keyed by its HEAD and "
                                      "a digest of its uncommitted changes (targets/<head12>-<digest8>/)")
-    command.add_argument("--repo", default=str(REPO))
+    command.add_argument("--repo", help="the repository a commit names (default: the configured kartta checkout)")
     command.add_argument("--force", action="store_true", help="rebuild even when the binary exists")
     command.add_argument("--example", metavar="CRATE:NAME",
                          help="build that crate's example instead of kartta-mcp, as kartta-fs:probe for the walk and "

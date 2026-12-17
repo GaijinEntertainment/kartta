@@ -7,19 +7,24 @@ tool's ms and lists the slow calls of two answers files, and what
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
 starts, the first build's time and each build's load averages, and stops at a build past --limit, naming its side
 and round. The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
-limit runs against a stand-in server process.
+limit runs against a stand-in server process. Through the router, `parity <command> --help` prints that command's own
+usage, and an action that has a file of its own prints that file's docstring, both without a configuration.
 """
 import argparse
 import contextlib
+import inspect
 import io
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+
+ROUTER = Path(__file__).resolve().parent.parent / "harness"
 
 
 def stand_in(fail_side=None):
@@ -519,6 +524,28 @@ class Perf(unittest.TestCase):
         finally:
             parity.one_build, sys.argv = real, argv
         self.assertEqual(calls[1:], [("a-bin", 1800), ("b-bin", 1800)])
+
+
+class Help(unittest.TestCase):
+    def help(self, *action):
+        with tempfile.TemporaryDirectory(prefix="perf-selftest-help.") as held:
+            missing = Path(held).resolve() / "config.toml"
+            return subprocess.run([sys.executable, "-I", str(ROUTER), "parity", *action, "--help"], capture_output=True,
+                                  text=True, stdin=subprocess.DEVNULL,
+                                  env=dict(os.environ, HARNESS_CONFIG=str(missing)))
+
+    def test_a_parity_command_prints_its_own_usage(self):
+        for action, argument in (("call", "calls"), ("diffcall", "arguments"), ("compare", "--mask-text"),
+                                 ("rev", "--repo")):
+            done = self.help(action)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertTrue(done.stdout.startswith(f"usage: parity.py {action} "), done.stdout)
+            self.assertIn(argument, done.stdout)
+            self.assertNotIn("Parity harness for kartta", done.stdout)
+
+    def test_an_action_of_a_file_of_its_own_prints_its_docstring(self):
+        done = self.help("selftest")
+        self.assertEqual((done.returncode, done.stdout), (0, inspect.cleandoc(__doc__) + "\n"), done.stderr)
 
 
 if __name__ == "__main__":

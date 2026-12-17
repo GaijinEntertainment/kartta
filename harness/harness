@@ -229,10 +229,13 @@ def environment(keys):
     return env
 
 
-def usage(path):
-    """What `--help` prints: a Python file's docstring, or a script's comment block after its shebang."""
+def usage(path, lead):
+    """What `--help` prints: a Python file's docstring, or a script's comment block after its shebang. None for an
+    action that is an argparse subcommand of its file, whose parser prints that subcommand's own usage."""
     text = path.read_text()
     if path.suffix == ".py":
+        if lead and "add_subparsers(" in text:
+            return None
         return ast.get_docstring(ast.parse(text))
     block = itertools.takewhile(lambda line: line.startswith("#"), text.splitlines()[1:])
     return "\n".join(line[2:] if line.startswith("# ") else line[1:] for line in block)
@@ -261,7 +264,7 @@ def main(argv):
     name, lead, keys, _ = actions[action]
     path = locate(name)
     if args[:1] in (["-h"], ["--help"]) and name != "harnesscfg.py":
-        text = usage(path)
+        text = usage(path, lead)
         if text:
             print(text)
             return 0
