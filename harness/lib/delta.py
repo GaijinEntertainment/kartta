@@ -4,7 +4,7 @@
 usage: harness edges delta <base.tsv> <head.tsv> [--show POOL[,POOL...]|all] [--sample N] [--tier T] [--root TREE]
                 [--brief] [--by-target N] [--by-caller N] [--caller-path REGEX] [--caller-skip REGEX]
                 [--callee-path REGEX] [--target REGEX]
-                [--unbound] [--seed S]
+                [--unbound] [--seed S] [--context BIN]
 
 An `edges` row ends with its target's kind in a ninth column, and a `sites` row with the use's access and the target's
 kind in a ninth and a tenth; an `implementors` or `includes` row holds eight, and a `sites` dump written before the
@@ -22,13 +22,21 @@ sampled one shows the removed pair it replaces unless --brief.
 --sample, --by-target and --by-caller draw from each --show pool in turn: `added`, `removed`, `moved` or `renamed`,
 a comma-separated list of them, or `all`, `added` by default. Each pool's sample opens with a line naming that pool, its
 size and how many it drew, and draws as a call with that pool alone would.
+--context BIN, with --root, runs BIN, the `extract` bin (`dump one <rev> --bin extract --print-bin`), with --rows over
+the caller's and the target's file of each sampled pair, and prints under the pair what binds it: each call or local
+call (a use, in a `sites` dump) its line makes of the target's name, with the receiver's type as the extraction spells
+it, type arguments included, the target's signature and parents, an extension method's first parent being the type its
+`this` extends, and, for a member, the signature and parents of its owner, which a target file that does not declare the
+owner says.
 """
 
 import argparse
 import random
 import re
+import subprocess
 import sys
 from collections import Counter
+from pathlib import Path
 
 # constraint: a `sites` row of nine columns holds its access last, which no kind label but `type` spells
 ACCESSES = ("read", "write", "update")
@@ -111,6 +119,96 @@ def pair_line(root, key, line):
     return named or "?"
 
 
+ESCAPED = {"t": "\t", "n": "\n", "r": "\r"}
+NAME_END = re.compile(r"[^.:#\\]+$")
+TYPE_ARGUMENTS = re.compile(r"(?:::)?<[^<>]*>")
+OWNER_END = re.compile(r"(::|\.|#)[^.:#]*$")
+
+
+def extracted(bin_path, root, paths):
+    """The rows `extract --rows` writes for each of the paths that is a file under root, an empty list for one that has
+    none: per row its kind, name, receiver, line and field=value columns. The bin runs on 200 files at a time, named as
+    the dump names them; a path that is no file there is left out, since the bin stops at a file it cannot read. A
+    relative bin_path is read from the working directory, not from root."""
+    bin_path = str(Path(bin_path).resolve())
+    files = sorted(path for path in set(paths) if Path(root, path).is_file())
+    rows = {path: [] for path in files}
+    for start in range(0, len(files), 200):
+        done = subprocess.run([bin_path, "--rows", *files[start:start + 200]], cwd=root, stdout=subprocess.PIPE,
+                              check=False)
+        if done.returncode:
+            sys.exit(f"{bin_path} exited {done.returncode} on files of {root}")
+        for text in done.stdout.decode("utf-8", "replace").splitlines():
+            parts = text.split("\t")
+            if len(parts) < 6 or not parts[4].isdigit():
+                continue
+            fields = dict(part.split("=", 1) for part in parts[6:] if "=" in part) if parts[1] == "symbol" else {}
+            rows.setdefault(unescaped(parts[0]), []).append(
+                (parts[1], unescaped(parts[2]), unescaped(parts[3]), int(parts[4]), fields))
+    return rows
+
+
+def unescaped(cell):
+    return re.sub(r"\\(.)", lambda found: ESCAPED.get(found[1], found[1]), cell)
+
+
+def last_name(name):
+    """A name's last part without the type arguments or the arity it writes: `Count` of ``Shop.Box`1.Count<T>``, `make`
+    of `ns::Outer<int>::make`."""
+    bare, cut = TYPE_ARGUMENTS.subn("", name)
+    while cut:
+        bare, cut = TYPE_ARGUMENTS.subn("", bare)
+    bare = re.sub(r"`\d+$", "", bare)
+    found = NAME_END.search(bare)
+    return found[0] if found else bare
+
+
+def context(rows, key, line):
+    """What the extraction holds of a sampled pair: each call, local call or use its line makes of the target's name
+    with the receiver, else each at that line, five at most; the target's definition at its line with its signature and
+    parents; and, for a member, its owner's signature and parents. A file not under the root, a line with nothing, a
+    definition of the target's name missing at its line and an owner the target's file does not declare say so."""
+    if key[1] == "includes":
+        return []
+    caller_file, target_file, target = key[0], key[3], key[4]
+    kinds = ("use",) if len(key) == 8 else ("call", "local")
+    lines = []
+    if caller_file not in rows:
+        lines.append(f"{caller_file}: no such file under the root")
+    else:
+        at_line = [row for row in rows[caller_file] if row[0] in kinds and row[3] == line]
+        named = [row for row in at_line if last_name(row[1]) == last_name(target)]
+        shown = named or at_line
+        lines.extend(f"{kind} {name} receiver {receiver}" + ("" if named else f" (not {last_name(target)})")
+                     for kind, name, receiver, _, _ in shown[:5])
+        if len(shown) > 5:
+            lines.append(f"{kinds[0]}: {len(shown) - 5} more at that line")
+        if not shown:
+            lines.append(f"{kinds[0]}: none at {caller_file}:{line}")
+    if target_file not in rows:
+        lines.append(f"{target_file}: no such file under the root")
+        return lines
+    symbols = [row for row in rows[target_file] if row[0] == "symbol"]
+    defined = [row for row in symbols if row[3] == int(key[5])]
+    named = [row for row in defined if last_name(row[1]) == last_name(target)]
+    found = next((row for row in named if target.endswith(row[1])), named[0] if named else None)
+    if found is None:
+        lines.append(f"target: no definition of {last_name(target)} at {target_file}:{key[5]}")
+        return lines
+    name, fields = found[1], found[4]
+    signature, parents = fields.get("signature", "None"), fields.get("parents", "[]")
+    lines.append(f"target {name} signature={signature} parents={parents}")
+    owner = OWNER_END.sub("", name)
+    if "owner" in fields and owner != name:
+        scoped = ("::" + owner, "." + owner)
+        declared = next((row for row in symbols if row[1] == owner), None) or next(
+            (row for row in symbols if row[1].endswith(scoped)), None)
+        lines.append(f"owner {owner}: not declared in {target_file}" if declared is None else
+                     f"owner {owner} signature={declared[4].get('signature', 'None')} "
+                     f"parents={declared[4].get('parents', '[]')}")
+    return lines
+
+
 POOLS = ("added", "removed", "moved", "renamed")
 
 
@@ -173,7 +271,11 @@ def main():
     parser.add_argument("--target", metavar="REGEX", help="keep only the pairs whose target's qualified name matches")
     parser.add_argument("--unbound", action="store_true",
                         help="with --show removed, keep only the pairs whose line binds nothing in head")
+    parser.add_argument("--context", metavar="BIN",
+                        help="with --root, print what the extract bin BIN reads of each sampled pair's call and target")
     args = parser.parse_args()
+    if args.context and not args.root:
+        parser.error("--context reads the sampled pairs' files: pass --root")
 
     base_rows, head_rows = set(), set()
     base, head = load(args.base, base_rows), load(args.head, head_rows)
@@ -261,6 +363,10 @@ def main():
         picked = random.Random(args.seed).sample(sorted(pool), min(args.sample, len(pool)))
         at_tier = f" at tier {args.tier}" if args.tier is not None else ""
         print(f"{show} sample: {len(picked)} of {len(pool)} pairs{at_tier}")
+        rows = {}
+        if args.context:
+            files = [path for key in picked if key[1] != "includes" for path in (key[0], key[3])]
+            rows = extracted(args.context, args.root, files)
         for key in picked:
             confidence, line = source[key]
             extra = ""
@@ -276,6 +382,9 @@ def main():
             print(fmt(key, confidence, line) + extra)
             if args.root:
                 print(f"      | {pair_line(args.root, key, line)}")
+            if args.context:
+                for text in context(rows, key, line):
+                    print(f"      > {text}")
 
 
 if __name__ == "__main__":

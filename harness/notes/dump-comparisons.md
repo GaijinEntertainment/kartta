@@ -6,17 +6,21 @@ figure is judged on.
 ## Edges, sites and implementors
 
 - `edges delta <base.tsv> <head.tsv> [--sample N --show POOL[,POOL...]|all --tier T --root TREE --brief --by-target N
-  --by-caller N --unbound --caller-path RE --caller-skip RE --callee-path RE --target RE --seed S]` keys a pair by its
-  caller's and its callee's file, name and definition line (a `sites` row adds its line and access), and counts the
-  pairs added, removed and moved (a pair whose confidence changed), and beside them the rows added and removed, each a
-  pair at one line of its dump, the call line of an `edges` pair. `renamed` pairs an added pair with the removed one it
-  replaces at one call line, under a caller and a target that kept their files and definition lines and changed a name.
-  With `--root` each sampled pair prints its source line, and without `--brief` what the line binds on the other side.
-  With no `--sample` it prints the counts and any `--by-target` or `--by-caller` tally, and no sample rows; the sample
-  draws from each `--show` pool (`added`, `removed`, `moved` or `renamed`, a comma-separated list of them, or `all`),
-  `added` by default, under a line naming the pool, its size and how many it drew. `--unbound`, with `removed` among the
-  `--show` pools, keeps the removed pairs whose line binds nothing now, `--caller-skip
-  '(\.min\.|/lib/|\.bundle|vendor|node_modules|dist/)'` drops bundled callers.
+  --by-caller N --unbound --caller-path RE --caller-skip RE --callee-path RE --target RE --seed S --context BIN]` keys a
+  pair by its caller's and its callee's file, name and definition line (a `sites` row adds its line and access), and
+  counts the pairs added, removed and moved (a pair whose confidence changed), and beside them the rows added and
+  removed, each a pair at one line of its dump, the call line of an `edges` pair. `renamed` pairs an added pair with the
+  removed one it replaces at one call line, under a caller and a target that kept their files and definition lines and
+  changed a name. With `--root` each sampled pair prints its source line, and without `--brief` what the line binds on
+  the other side. With no `--sample` it prints the counts and any `--by-target` or `--by-caller` tally, and no sample
+  rows; the sample draws from each `--show` pool (`added`, `removed`, `moved` or `renamed`, a comma-separated list of
+  them, or `all`), `added` by default, under a line naming the pool, its size and how many it drew. `--unbound`, with
+  `removed` among the `--show` pools, keeps the removed pairs whose line binds nothing now, `--caller-skip
+  '(\.min\.|/lib/|\.bundle|vendor|node_modules|dist/)'` drops bundled callers. `--context BIN` with `--root` runs BIN,
+  the `extract` bin (`dump one <rev> --bin extract --print-bin`), over each sampled pair's caller and target files and
+  prints under the pair the call at its line with the receiver's type as extracted, type arguments included, the
+  target's signature and parents, an extension's first parent naming the type its `this` extends, and a member's owner's
+  signature and parents: how the receiver's declared type, a type argument or an extension bound the pair.
 - `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
   --from-tier T --target RE --source RE --target-decl RE --owners N --exclude-path RE --verdicts FILE]` draws one random
   sample over the pairs several trees move, tagged by tree (the tree directory's name), after printing each tree's pool
