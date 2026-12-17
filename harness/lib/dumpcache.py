@@ -45,6 +45,8 @@ The measuring bins are not cached: --print-bin prints the built binary's path to
   resolution    resolving one family's graph again: resolution <root> <language[,language...]> <runs>
   resolver      the Rust resolver alone: resolver <root> <runs>
   warm          builds from a content cache: warm <root> <cache-dir> <runs>
+  fsindex       kartta-fs index builds alone, with a content index and cache: fsindex <root> <cache-dir|none> <runs>
+                [--skip-merge]
   follow        a followed engine's refresh of one manifest: follow <root> <manifest> <rounds>
   whole         whole refreshes of an unchanged tree, time and heap per call: whole <root> <rounds>
   fingerprints  the fingerprint of every shipped language and of kartta-lang, a row each, to diff two revisions':
@@ -99,6 +101,7 @@ SOURCES = {
     "defs": EDGES / "src" / "defs.rs",
     "fingerprints": EDGES / "src" / "fingerprints.rs",
     "implementations": EDGES / "src" / "implementations.rs",
+    "fsindex": EDGES / "src" / "fsindex.rs",
     "warm": EDGES / "src" / "warm.rs",
     "follow": EDGES / "src" / "follow.rs",
     "whole": EDGES / "src" / "whole.rs",
