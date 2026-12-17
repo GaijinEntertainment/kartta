@@ -115,7 +115,7 @@ GROUPS = {
         "ms": ("unused_ms.py", [], BASE, "find_unused ms on two binaries"),
     }),
     "time": ("time and memory of two builds", {
-        "ab": ("timeab.py", [], (), "two or more bins in turn: wall time, instructions, peak footprint"),
+        "ab": ("timeab.py", [], (), "2 to 26 bins in turn: wall time, instructions, peak footprint"),
         "extract": ("extract_ab.py", [], (), "extraction alone on two extract-time bins, per language"),
         "samplediff": ("samplediff.py", [], (), "samples two extract-time bins on one root in turn: what a gap spends"),
         "dhat": ("dhatdiff.py", [], (), "two dhat profiles by bytes live at the peak, per frame"),
