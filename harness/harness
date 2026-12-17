@@ -185,6 +185,7 @@ GROUPS = {
         "lexicon": ("leakcheck.py", ["--rebuild"], BASE, "rebuild the lexicon from the private trees"),
         "diff": ("leakcheck.py", ["--diff"], BASE, "hit lines two revisions of the leak check disagree on, same text"),
         "selftest": ("leakselftest.py", [], (), "run the leak check over throwaway trees and check what it reports"),
+        "scratch": ("leakselftest.py", ["scratch"], (), "the leak check over a throwaway tree built from a file list"),
     }),
     "land": ("merge a pull request and clean up after it", {
         "pr": ("land.sh", [], BASE + ("kartta.github", "kartta.worktrees"), "merge on ci-ok and a clean leak check, then clean up"),
