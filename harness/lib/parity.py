@@ -58,6 +58,7 @@ CONTRACTS = {"class", "struct", "interface", "trait"}
 DATA = {"field", "variable", "constant", "enum-variant"}
 
 PERF_COUNT_SECONDS = 10
+PERF_FIELDS = ("init_ms", "instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib")
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ATTR = re.compile(r'([a-z_]+)="((?:[^"\\]|\\.)*)"')
@@ -143,6 +144,7 @@ class Server:
 
     def __init__(self, command, env):
         self.stderr = tempfile.TemporaryFile()
+        launched = time.monotonic()
         self.proc = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, env=env
         )
@@ -151,6 +153,7 @@ class Server:
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "kartta-parity", "version": str(PLAN_VERSION)},
         })
+        self.init_secs = time.monotonic() - launched
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         listed, error = self.request("tools/list", {})
         if error is not None:
@@ -899,7 +902,8 @@ def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *,
     retired = re.search(r"(\d+)\s+instructions retired", err)
     return {
         "instr_g": int(retired.group(1)) / 1e9 if retired else float("nan"),
-        "secs": secs, "peak_mib": int(peak.group(1)) / 2**20 if peak else float("nan"),
+        "secs": secs, "init_ms": server.init_secs * 1000,
+        "peak_mib": int(peak.group(1)) / 2**20 if peak else float("nan"),
         "rss_mib": rss / 1024, "maxrss_mib": int(maxrss.group(1)) / 2**20 if maxrss else float("nan"),
         "index": text.splitlines()[0][:160], "load": load,
     }
@@ -1009,16 +1013,16 @@ def perf_tree(args, root, warm):
                 caches[side] = run_cache / side
                 caches[side].mkdir(parents=True)
                 run = build(side, binary, "fill")
-                print(f"{side} fill (not counted) secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f} "
-                      f"load={run['load']}", flush=True)
+                print(f"{side} fill (not counted) secs={run['secs']:.2f} init_ms={run['init_ms']:.1f} "
+                      f"peak_mib={run['peak_mib']:.0f} load={run['load']}", flush=True)
         for round_ in range(args.rounds):
             order = list(sides.items())
             for side, binary in order[::-1] if round_ % 2 else order:
                 run = build(side, binary, f"round {round_ + 1}")
                 results[side].append(run)
-                print(f"{side} round {round_ + 1} secs={run['secs']:.2f} peak_mib={run['peak_mib']:.0f} "
-                      f"rss_after_build_mib={run['rss_mib']:.0f} maxrss_mib={run['maxrss_mib']:.0f} "
-                      f"load={run['load']}", flush=True)
+                print(f"{side} round {round_ + 1} secs={run['secs']:.2f} init_ms={run['init_ms']:.1f} "
+                      f"peak_mib={run['peak_mib']:.0f} rss_after_build_mib={run['rss_mib']:.0f} "
+                      f"maxrss_mib={run['maxrss_mib']:.0f} load={run['load']}", flush=True)
     except BuildTimeout:
         return 1
     finally:
@@ -1030,11 +1034,11 @@ def perf_tree(args, root, warm):
     medians = {}
     for side, binary in sides.items():
         print(f"{side}: {binary}")
-        for field in ("instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib"):
+        for field in PERF_FIELDS:
             values = [run[field] for run in results[side]]
             medians[(side, field)] = statistics.median(values)
             print(f"  {field:11} min {min(values):9.2f}  max {max(values):9.2f}  median {medians[(side, field)]:9.2f}")
-    for field in ("instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib"):
+    for field in PERF_FIELDS:
         base = medians[("a", field)]
         change = (medians[("b", field)] - base) / base * 100 if base else float("nan")
         a, b = ([run[field] for run in results[side]] for side in ("a", "b"))

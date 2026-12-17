@@ -8,12 +8,12 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
 - `parity perf <bin-a> <bin-b> <tree>... <rounds> [--modes cold,warm] [--warm] [--settle S] [--threads T]`
   alternates the two servers on each tree in each mode in turn, each a run of its own, the first side flipping each
   round, each under `/usr/bin/time -l` with the watch off, and times `index_repo` to the ready index from the client.
-  Per side it prints the min, max and median of build seconds, peak footprint, RSS after the build and max RSS;
-  its last five lines hold each field's two medians and b's change, the instructions retired first,
-  so `tail -4` keeps time and memory and `tail -5` adds the instructions, of the last run. `--warm`, which is
-  `--modes warm`, gives each side its own content cache, filled by one uncounted run. The `b vs a median` lines say
-  whether the two ranges overlap: a median gap whose
-  ranges overlap is the run's spread, so rerun with more rounds before calling it a cost.
+  Per side it prints the min, max and median of the milliseconds from launch to the `initialize` answer (`init_ms`),
+  build seconds, peak footprint, RSS after the build and max RSS; its last six lines hold each field's two medians and
+  b's change, `init_ms` first and the instructions retired next, so `tail -4` keeps time and memory, `tail -5` adds
+  the instructions and `tail -6` `init_ms`, of the last run. `--warm`, which is `--modes warm`, gives each side its
+  own content cache, filled by one uncounted run. The `b vs a median` lines say whether the two ranges overlap: a
+  median gap whose ranges overlap is the run's spread, so rerun with more rounds before calling it a cost.
   Each build's line ends with the 1, 5 and 15-minute load averages as the build ended (`load=`).
   Its first lines give the tree's entry count and, after the first build, the run's projected length; a build past
   `--limit` (default 1800 s) stops the run, and a whole volume or a home directory is refused before any build.
