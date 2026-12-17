@@ -74,6 +74,16 @@ figure is judged on.
   the include directives of each unreached pair's closure and tallies those that resolved to nothing and whose spelled
   path names the callee's file or a file reaching it. `--sample` prints each class's pairs with their include chain,
   the includer that reaches, or the closure's count of unresolved directives and each one that would reach.
+- `edges builds <base.tsv> <head.tsv> <root> [--show added|removed|moved --top N --property NAME=VALUE]`
+  judges each C# row of a delta's pool against the builds its project configures: per configuration and target
+  framework, the symbols `DefineConstants` and the SDK define, then each `#if` group of the call's and the target's
+  files in three-valued logic. A file belongs to every project of the nearest directory holding one: `Compile` items
+  are not read, only counted. A line scores 0 where no build compiles it, 2 where every build does, 1 where some may;
+  `both` scores the call and the target in one build. A 1 holds a line some builds compile and others do not, a line
+  behind a symbol the docs leave unsettled (`TRACE`, and the others its `--help` names), and a line behind a value or
+  a condition the evaluation could not read, which the second line counts. A property no project file sets reads as
+  empty, and the second line names eight such at most and counts the rest as `+N`: pass a command-line value the build
+  scripts give with `--property`. Its `--help` lists the rules and the specification and documentation each comes from.
 
 ## Extractions
 

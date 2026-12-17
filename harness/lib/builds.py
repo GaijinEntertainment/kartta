@@ -1,10 +1,52 @@
 #!/usr/bin/env python3
-"""Read C# pre-processing directives line by line in three-valued logic: in one build a symbol is defined, undefined
-or unknown, and each line is selected, not selected, or unknown; and read the builds a C# project configures.
+"""Score the C# rows an edges delta adds, removes or moves by the builds of each file's project that compile the call
+line and the target's definition line: 0 where no build compiles the line, 2 where every build does, 1 where some may.
 
-A project's builds are each configuration times each target framework it may build. A build's symbols are those its
-`DefineConstants` lists and, in a project that names a `Microsoft.NET.Sdk` SDK, the framework and platform symbols of
-its target framework; what the evaluation of its files cannot read is unknown, and counted.
+usage: harness edges builds <base.tsv> <head.tsv> <root> [--show added|removed|moved] [--top N] [--property NAME=VALUE]
+
+A row is a pair at one line of an `edges` or `sites` dump. The pool is the rows head alone holds (`added`), base alone
+(`removed`), or head's rows of a pair whose confidence moved (`moved`); <root> is the tree of the pool's side: base's
+for `removed`, head's otherwise. A row whose caller or target file is not a `.cs` file counts as `other`, one whose
+file <root> does not hold as `unread`.
+
+A file's project is every `.csproj` of the nearest directory above it that holds one; a file with none has one build in
+which every symbol may be defined. A project's builds are each configuration (`Debug`, `Release` and every other name
+its files compare `$(Configuration)` with) times each target framework its `TargetFrameworks` lists, or each value its
+one `TargetFramework` may hold; --property TargetFramework=F builds F alone. A build evaluates the nearest
+`Directory.Build.props` at or above the project up to <root>, the project file and the nearest
+`Directory.Build.targets`, in that order, with `Configuration`, and a framework `TargetFrameworks` lists, as global
+properties, beside each --property: each `PropertyGroup`, `Choose` and `Import` of a file under <root>, under its
+condition. A property no file it reads sets reads as empty, as MSBuild reads an undefined one, so
+`Directory.Build.props` reads a `TargetFramework` the project sets as empty. A value or a condition that reads what the
+evaluation cannot know (a property function, an item, `Exists`, a relational operator) is unknown, and a property set
+under an unknown condition holds either value; a file it cannot follow leaves `DefineConstants`,
+`DisableImplicitFrameworkDefines`, `TargetFramework` and `TargetFrameworks` unknown. A build's symbols are those its
+`DefineConstants` lists, and, in a project that names a `Microsoft.NET.Sdk` SDK, the framework and platform symbols of
+its target framework. Of a symbol `DefineConstants` does not list, `DEBUG` is defined in `Debug` and not in `Release`
+while the project keeps the inherited `DefineConstants`, and unknown otherwise, as `TRACE` always is, and a framework or
+platform symbol the docs' list omits (as `NET481_OR_GREATER`, a platform version, or the hyphen form `NET8_0_WINDOWS`,
+versioned or not) is unknown in every build; no count names it.
+
+A C# file is read line by line, per build: `#define`, `#undef`, `#if`, `#elif`, `#else` and `#endif` select its sections
+in three-valued logic, so a symbol unknown in a build makes the expressions that read it unknown, each on its own: a
+group that tests an unknown symbol twice, as `#if A` then `#elif A`, keeps its later branch at 1 though no build could
+select it. The call line (`call`: the row's line in the caller's file, which for a `sites` row is the use its access
+kind names in the row) and the target line each score over the builds of their own file's project; `both` scores whether
+one build compiles the two lines, where the two files share a project, and reads `-` otherwise.
+
+The first line counts the pool; the second counts the projects and their builds, then what the evaluation could not
+follow: files with no project, `Import`s it did not follow, projects it could not parse, builds whose `DefineConstants`,
+framework or SDK symbols it could not read, project conditions it could not read, `Compile` items it did not read,
+directive lines whose expression it could not parse, and the properties it read as empty, eight at most by name: not
+`TargetFramework`, which the outer evaluation of a multi-target project and `Directory.Build.props` read as empty in
+MSBuild too.
+Then the rows per score, and each row scored below 2 in any column, up to --top N (30 by default), with a last line
+saying how many it left out.
+
+Not read: `Compile` items (a file linked into another project, or removed from its own), which the second line
+counts, properties set on the command line or in the environment (--property stands in for one), the values the SDK
+and the toolset set before the project (as `Platform`), which read as empty, properties set inside targets, and a
+directive line inside a multi-line comment or string, which is read as a directive.
 
 Sources: C# standard `standard/lexical-structure.md` §6.5.1-§6.5.5 (a directive's line, symbols, expressions,
 `#define` and `#undef`, the section a group selects); Roslyn
@@ -20,10 +62,15 @@ files), "MSBuild properties" (properties apply in order, a global property overr
 project properties" (`Configuration`); MSBuild `Scanner.cs` (`and` and `or` in any case).
 """
 
+import argparse
 import functools
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from itertools import product
+from pathlib import Path
+
+from delta import fmt, load
 
 
 def t_and(a, b):
@@ -513,3 +560,111 @@ def project_builds(path, root, properties, counts, empty):
     counts["builds"] += len(builds)
     counts["builds_unknown"] += sum(build.unknown for build in builds)
     return builds
+
+
+def score(values):
+    """0 where no build may select the line, 2 where every build that may exist does, 1 otherwise."""
+    if all(value is False for value in values):
+        return 0
+    return 2 if all(value is True for value in values) else 1
+
+
+class Scorer:
+    def __init__(self, root, properties=None):
+        self.root, self.projects, self.files, self.unparsed = Path(root).resolve(), {}, {}, set()
+        self.properties, self.counts, self.empty = properties or {}, Counter(), set()
+
+    def project_of(self, rel):
+        folder = (self.root / rel).parent
+        while True:
+            found = tuple(sorted(folder.glob("*.csproj")))
+            if found or folder == self.root or folder == folder.parent:
+                return found
+            folder = folder.parent
+
+    def file(self, rel):
+        """The file's project and each build's selection of each line; None for a file the tree lacks."""
+        if rel not in self.files:
+            try:
+                with open(self.root / rel, encoding="utf-8", errors="replace") as handle:
+                    lines = handle.read().splitlines()
+            except OSError:
+                self.files[rel] = None
+                return None
+            found = self.project_of(rel)
+            if found not in self.projects:
+                self.counts["projects"] += len(found)
+                self.projects[found] = [build for path in found for build in project_builds(
+                    path, self.root, self.properties, self.counts, self.empty)] or [OPEN]
+            if not found:
+                self.counts["files_without_project"] += 1
+            unparsed = set()
+            self.files[rel] = (found, [select(lines, build.state, unparsed) for build in self.projects[found]])
+            self.unparsed |= {(rel, number) for number in unparsed}
+        return self.files[rel]
+
+
+def at_line(selections, line):
+    return [lines[line - 1] if 0 < line <= len(lines) else False for lines in selections]
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__.split("usage: ")[1].split("\n")[0])
+    parser.add_argument("base")
+    parser.add_argument("head")
+    parser.add_argument("root")
+    parser.add_argument("--show", choices=("added", "removed", "moved"), default="added")
+    parser.add_argument("--top", type=int, default=30)
+    parser.add_argument("--property", action="append", default=[])
+    args = parser.parse_args()
+    if args.top < 0:
+        parser.error("--top takes 0 or more")
+    if not all(re.match(r"[A-Za-z_][\w-]*=", spelled) for spelled in args.property):
+        parser.error("--property takes NAME=VALUE")
+    properties = dict(spelled.split("=", 1) for spelled in args.property)
+    if any(name.lower() == "configuration" for name in properties):
+        parser.error("--property cannot set Configuration: each build sets its own")
+    base_rows, head_rows = set(), set()
+    base, head = load(args.base, base_rows), load(args.head, head_rows)
+    for edges, rows in ((base, base_rows), (head, head_rows)):
+        rows.update((key, int(key[6])) for key in edges if len(key) == 8)
+    if args.show == "moved":
+        side, pool = head, [row for row in head_rows if row[0] in base and base[row[0]][0] != head[row[0]][0]]
+    else:
+        there, rows, side = (base_rows, head_rows, head) if args.show == "added" else (head_rows, base_rows, base)
+        pool = [row for row in rows if row not in there]
+    scorer, tally, listed, apart = Scorer(args.root, properties), Counter(), [], Counter()
+    for key, line in pool:
+        if not key[0].endswith(".cs") or not key[3].endswith(".cs"):
+            apart["other"] += 1
+            continue
+        caller, target = scorer.file(key[0]), scorer.file(key[3])
+        if caller is None or target is None:
+            apart["unread"] += 1
+            continue
+        calls, targets = at_line(caller[1], line), at_line(target[1], int(key[5]))
+        call, held, both = score(calls), score(targets), "-"
+        if caller[0] and caller[0] == target[0]:
+            both = score([t_and(a, b) for a, b in zip(calls, targets)])
+        tally[(call, held, both)] += 1
+        if min(call, held, 2 if both == "-" else both) < 2:
+            listed.append(((str(both), call, held, key, line), fmt(key, side[key][0], line).strip()))
+    print(f"{args.show} rows={len(pool)} pairs={len({key for key, _ in pool})} csharp={sum(tally.values())} "
+          f"other={apart['other']} unread={apart['unread']}")
+    names = ("projects", "builds", "files_without_project", "imports_not_followed", "projects_unread", "builds_unknown",
+             "conditions_unknown", "compile_items")
+    empty = sorted(scorer.empty)
+    spelled = ",".join(empty[:8]) + (f",+{len(empty) - 8}" if len(empty) > 8 else "") if empty else "-"
+    print(" ".join(f"{name}={scorer.counts[name]}" for name in names) + f" directives_unread={len(scorer.unparsed)} "
+          f"read_empty={spelled}")
+    for (call, held, both), count in sorted(tally.items(), key=lambda item: (-item[1], str(item[0]))):
+        print(f"{count:>8} call={call} target={held} both={both}")
+    listed.sort()
+    for (both, call, held, _, _), text in listed[:args.top]:
+        print(f"call={call} target={held} both={both} {text}")
+    if len(listed) > args.top:
+        print(f"({len(listed) - args.top} more rows scored below 2)")
+
+
+if __name__ == "__main__":
+    main()
