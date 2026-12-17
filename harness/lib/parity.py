@@ -8,7 +8,8 @@ perf     alternate two binaries building each tree, cold or warm, the first side
 rev      build a revision's release kartta-mcp in a detached worktree and print the binary's path
 call     index a tree and print the answers to a few calls, optionally repeated, to chase a difference by hand
 tools    list each MCP tool of a binary with its parameters, as `call` takes them
-diffcall ask one call of two binaries on one tree and list the record lines only one answer holds, by tag and kind
+diffcall ask two binaries on one tree one call, or each call two answers files differ in (--from), and list the
+         record lines only one answer holds, by tag and kind
 
 Each server's own tools/list decides how it is spoken to (Dialect): one that lists index_root (kartta #170 on) gets
 index_repo sent as index_root and the indexed root on every other call, one that lists index_repo gets index_root sent
@@ -265,6 +266,8 @@ class Plan:
             "seq": self.seq, "key": key, "tool": tool, "args": args, "parents": sorted(set(parents)),
             "error": error, "ms": round(elapsed * 1000, 1), "text": text,
         }
+        if unkeyed:
+            record["unkeyed"] = unkeyed
         self.out.write(json.dumps(record, ensure_ascii=False) + "\n")
         self.answers[key] = text
         self.per_tool[tool][0] += 1
@@ -689,6 +692,12 @@ def compare(args):
     return code
 
 
+def differing(a, b):
+    """The keys of the calls two answers files both hold whose answers differ, in a's order."""
+    return [key for key in a if key in b
+            and (untimed(a[key]) != untimed(b[key]) or a[key]["error"] != b[key]["error"])]
+
+
 def compare_report(args, say):
     meta_a, a = load(args.a)
     meta_b, b = load(args.b)
@@ -701,8 +710,7 @@ def compare_report(args, say):
     if tools_a != tools_b:
         say(f"note: a's server speaks {tools_a}, b's {tools_b}: calls line up by the plan's words")
     keys = list(a) + [key for key in b if key not in a]
-    differ = {key for key in keys if key in a and key in b
-              and (untimed(a[key]) != untimed(b[key]) or a[key]["error"] != b[key]["error"])}
+    differ = set(differing(a, b))
     names = [name for group in args.mask for name in group.split(",") if name]
     names += COUNT_ATTRIBUTES if args.mask_counts else []
     args.mask_text += [pattern for language in args.mask_graph for pattern in graph_masks(language)]
@@ -1255,20 +1263,69 @@ def print_only_records(text_a, text_b, show, width, say=print):
                 say(f"    {line[:width]}")
 
 
+def differing_calls(path_a, path_b, root):
+    """The calls whose answers differ between two answers files, in a's order, and the count of calls only one file
+    holds; warns when a file was asked of another tree."""
+    (meta_a, a), (meta_b, b) = load(path_a), load(path_b)
+    for path, meta in ((path_a, meta_a), (path_b, meta_b)):
+        if meta.get("tree", root) != root:
+            log(f"warning: {path} was asked of {meta['tree']}, not {root}")
+    return ([(a[key]["tool"], a[key]["args"], (a[key].get("unkeyed", {}), b[key].get("unkeyed", {})))
+             for key in differing(a, b)], len(a.keys() ^ b.keys()))
+
+
 def diffcall(args):
-    """One call asked of two binaries on one tree: the record lines only one answer holds, by tag and kind."""
+    """Calls asked of two binaries on one tree: the record lines only one answer holds, by tag and kind. One call is
+    named on the command line; --from asks every call whose answers differ between two answers files, each after an
+    index of the root it names, as `answers --below` asked it."""
     root = str(Path(args.tree).resolve())
-    arguments = json.loads(args.arguments)
-    answers, errors = [], []
-    for binary in (args.binary_a, args.binary_b):
+    if (args.answers is None) == (args.arguments is None) or (args.tool is None) != (args.arguments is None):
+        raise SystemExit("diffcall takes a tool and its JSON arguments, or --from <a.jsonl> <b.jsonl>")
+    one_sided = 0
+    if args.answers:
+        calls, one_sided = differing_calls(*args.answers, root)
+        if not calls:
+            print(f"no call differs between the answers files; {one_sided} calls only one of them holds, not asked")
+            return 0
+    else:
+        calls = [(args.tool, json.loads(args.arguments), ({}, {}))]
+    sides = []
+    for side, binary in enumerate((args.binary_a, args.binary_b)):
         server = Server([binary], server_env(threads=args.threads))
+        asks, indexed = [], root
+        for tool, arguments, unkeyed in calls:
+            if arguments.get("root", root) != indexed:
+                indexed = arguments.get("root", root)
+                asks.append(("index_repo", {"root": indexed}, True))
+            asks.append((tool, {**arguments, **unkeyed[side]}, False))
         server.dialect.root = root
-        check_calls([server.dialect.adapt(args.tool, arguments)], tool_schemas(server))
+        check_calls([server.dialect.adapt(tool, arguments) for tool, arguments, _ in asks], tool_schemas(server))
         _, failed = wait_built(server.call, *server.call("index_repo", {"root": root}))
-        text, error = server.call(args.tool, arguments)
+        answers = []
+        for tool, arguments, index in asks:
+            if index:
+                _, failed = wait_built(server.call, *server.call(tool, arguments))
+                continue
+            text, error = server.call(tool, arguments)
+            text = untimed({"tool": tool, "text": text}) if args.answers else text
+            answers.append((("ERROR " if error else "") + text, error or failed))
         server.close()
-        answers.append(("ERROR " if error else "") + text)
-        errors.append(error or failed)
+        sides.append(answers)
+    counts = collections.Counter()
+    for number, ((tool, arguments, _), a, b) in enumerate(zip(calls, *sides), 1):
+        if args.answers:
+            print(f"=== {number}/{len(calls)} {key_of(tool, arguments)[:300]}")
+        counts[diff_one(args, a, b)] += 1
+    if args.answers:
+        print(f"asked again {len(calls)} calls that differ between the answers files: {counts[1]} differ, "
+              f"{counts[0]} agree, {counts[2]} answered an error; {one_sided} calls only one file holds, not asked")
+    return max(counts)
+
+
+def diff_one(args, a, b):
+    """One call's two answers, each its text and whether it failed: their first lines, the record lines only one
+    holds, and 0 when they agree, 1 when they differ, 2 when either is an error."""
+    answers, errors = (a[0], b[0]), (a[1], b[1])
     heads = [next(iter(text.splitlines()), "") for text in answers]
     print(f"a: {heads[0][:300]}\nb: {heads[1][:300]}")
     if args.text:
@@ -1389,12 +1446,17 @@ def main():
     command = commands.add_parser("tools", help="list each MCP tool of a binary with its parameters")
     command.add_argument("binary")
     command.add_argument("names", nargs="*", help="only these tools (default: every tool)")
-    command = commands.add_parser("diffcall", help="ask one call of two binaries and list the records only one holds")
+    command = commands.add_parser("diffcall", help="ask calls of two binaries and list the records only one holds")
     command.add_argument("binary_a")
     command.add_argument("binary_b")
     command.add_argument("tree")
-    command.add_argument("tool")
-    command.add_argument("arguments", help="the call's JSON arguments")
+    command.add_argument("tool", nargs="?")
+    command.add_argument("arguments", nargs="?", help="the call's JSON arguments")
+    command.add_argument("--from", dest="answers", nargs=2, metavar=("A.jsonl", "B.jsonl"),
+                         help="in place of one call, ask every call whose answers differ between these two answers "
+                              "files of the tree, as compare counts them, each binary with the arguments the "
+                              "plan kept out of the call's key as its own file records them, a's for binary a; a "
+                              "call only one file holds is not asked")
     command.add_argument("--show", type=int, default=10, help="record lines printed per tag and kind (default 10)")
     command.add_argument("--width", type=int, default=300, help="characters printed per record line (default 300)")
     command.add_argument("--text", action="store_true",

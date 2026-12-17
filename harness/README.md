@@ -192,7 +192,8 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   runs `index_repo` on the tree, then runs the plan below. A server that lists `index_root` (kartta #170 on) gets it as
   `index_root` and the tree's root on every later call, through the `Dialect` `notes/mcp-answers.md` describes; the
   answers file keeps the plan's words either way. An index call that fails stops the run with exit 1. It writes a `meta`
-  line, one line per call (`seq`, `key`, `tool`, `args`, `parents`, `error`, `ms`, `text`) and a `summary` line. stderr
+  line, one line per call (`seq`, `key`, `tool`, `args`, `parents`, `error`, `ms`, `text`, and `unkeyed`
+  where the plan sent arguments it keeps out of the key) and a `summary` line. stderr
   shows per-language sampling and per-tool call counts and seconds.
 - `compare` lines calls up by `tool` plus canonical arguments, ignores `ms`, and prints a per-tool table: calls,
   differ, only-a, only-b. A call is one-sided when one run never asked it, because its inputs came from an answer that

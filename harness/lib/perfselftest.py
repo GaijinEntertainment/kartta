@@ -2,7 +2,8 @@
 """usage: harness parity selftest
 
 Checks that the servers parity and eval start get KARTTA_UPDATE_CHECK=off, that `parity compare --timing` sums each
-tool's ms and lists the slow calls of two answers files, that `parity call --cost` reads a server's counters before and
+tool's ms and lists the slow calls of two answers files, that `parity diffcall --from` asks again only the calls two
+answers files differ in, that `parity call --cost` reads a server's counters before and
 after the asks of its own session, through libproc on macOS, and what
 `parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
 refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
@@ -17,6 +18,7 @@ sample run on that PID under --sample, the server's stderr it prints at close, t
 servers --other asks in turn.
 """
 import argparse
+import collections
 import contextlib
 import inspect
 import io
@@ -648,6 +650,131 @@ class Perf(unittest.TestCase):
         code, builds, out, err = self.perf_argv(str(self.tree), "1", "--modes", "hot")
         self.assertEqual((code, builds), (2, []))
         self.assertIn("modes are cold and warm", err)
+
+    def diffcall(self, answers, *argv, files=None):
+        """`parity diffcall` over stand-in servers, the binary named a answering `answers[key][0]` and the one named b
+        `answers[key][1]`, with `files`, each a list of (key, text) per answers file, written as two answers files of
+        the tree and passed after --from: its exit code, the calls each server was asked and the lines it printed."""
+        asked, self.indexed = collections.defaultdict(list), collections.defaultdict(list)
+        indexed = self.indexed
+
+        class Server:
+            def __init__(self, command, env):
+                self.binary = command[0]
+                self.dialect = parity.Dialect({"index_repo": {"properties": {"root": {}}},
+                                               "index_stats": {"properties": {"coverage": {}}},
+                                               "refresh": {"properties": {"paths": {}}},
+                                               "grep": {"properties": {"patterns": {}, "max_results": {}}}})
+
+            def call(self, tool, arguments):
+                if tool == "index_repo":
+                    indexed[self.binary].append((arguments["root"], len(asked[self.binary])))
+                    return '<index status="ready"/>', False
+                key = parity.key_of(tool, arguments)
+                asked[self.binary].append(key)
+                text = answers[key]["ab".index(self.binary)]
+                return text, text.startswith("refused")
+
+            def close(self):
+                return ""
+
+        with tempfile.TemporaryDirectory(prefix="diffcall-selftest.") as held:
+            paths = []
+            for side, calls in enumerate(files or []):
+                lines = [json.dumps({"meta": {"plan": 8, "tree": str(self.tree)}})]
+                for seq, (key, text, *unkeyed) in enumerate(calls):
+                    tool, _, raw = key.partition(" ")
+                    lines.append(json.dumps({"seq": seq, "key": key, "tool": tool, "args": json.loads(raw),
+                                             "parents": [], "error": False, "ms": 1, "text": text,
+                                             **({"unkeyed": unkeyed[0]} if unkeyed else {})}))
+                paths.append(Path(held) / f"{'ab'[side]}.jsonl")
+                paths[-1].write_text("\n".join(lines) + "\n")
+            real, parity.Server = parity.Server, Server
+            argv, sys.argv = sys.argv, ["parity.py", "diffcall", "a", "b", str(self.tree), *argv,
+                                        *(["--from", *map(str, paths)] if files else [])]
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+                        self.assertRaises(SystemExit) as end:
+                    parity.main()
+            finally:
+                parity.Server, sys.argv = real, argv
+        return end.exception.code, dict(asked), out.getvalue().splitlines()
+
+    @staticmethod
+    def grep_key(pattern):
+        return parity.key_of("grep", {"patterns": [pattern]})
+
+    def test_diffcall_from_asks_only_the_calls_two_answers_files_differ_in(self):
+        same, moved, kept, only = (self.grep_key(pattern) for pattern in ("same", "moved", "kept", "only"))
+        files = [[(same, "<grep/>"), (moved, '<grep>\n<hit at="1"/>\n</grep>'), (kept, "<grep/>"), (only, "x")],
+                 [(same, "<grep/>"), (moved, '<grep>\n<hit at="2"/>\n</grep>'), (kept, "<grep>\n</grep>")]]
+        answers = {moved: ('<grep>\n<hit at="1"/>\n</grep>', '<grep>\n<hit at="2"/>\n</grep>'),
+                   kept: ("<grep/>", "<grep/>")}
+        code, asked, lines = self.diffcall(answers, files=files)
+        self.assertEqual(asked, {"a": [moved, kept], "b": [moved, kept]})
+        self.assertEqual(lines[0], f"=== 1/2 {moved}")
+        self.assertIn('    <hit at="2"/>', lines)
+        self.assertIn(f"=== 2/2 {kept}", lines)
+        self.assertEqual(lines[-1], "asked again 2 calls that differ between the answers files: 1 differ, 1 agree, "
+                                    "0 answered an error; 1 calls only one file holds, not asked")
+        self.assertEqual(code, 1)
+
+    def test_diffcall_from_sends_each_binary_the_arguments_its_file_kept_out_of_the_key(self):
+        capped, sent = self.grep_key("capped"), parity.key_of("grep", {"patterns": ["capped"], "max_results": 0})
+        files = [[(capped, "x")], [(capped, "y", {"max_results": 0})]]
+        code, asked, lines = self.diffcall({capped: ("<grep/>", None), sent: (None, "<grep/>")}, files=files)
+        self.assertEqual((code, asked), (0, {"a": [capped], "b": [sent]}))
+        self.assertEqual(lines[0], f"=== 1/1 {capped}")
+
+    def test_answers_records_the_arguments_kept_out_of_the_key(self):
+        out = io.StringIO()
+        plan = parity.Plan(argparse.Namespace(call=lambda tool, arguments: (json.dumps(arguments), False)), out)
+        plan.ask("grep", {"patterns": ["x"]}, unkeyed={"max_results": 0})
+        plan.ask("grep", {"patterns": ["y"]})
+        first, second = (json.loads(line) for line in out.getvalue().splitlines())
+        self.assertEqual(first["unkeyed"], {"max_results": 0})
+        self.assertEqual(first["text"], '{"patterns": ["x"], "max_results": 0}')
+        self.assertNotIn("unkeyed", second)
+
+    def test_diffcall_from_indexes_the_root_below_the_tree_before_its_calls(self):
+        top = str(self.tree.resolve())
+        below = str(Path(top, "below"))
+        stats = parity.key_of("index_stats", {"root": below})
+        code, asked, lines = self.diffcall({stats: ("<stats/>", "<stats/>")}, files=[[(stats, "x")], [(stats, "y")]])
+        self.assertEqual((code, asked), (0, {"a": [stats], "b": [stats]}))
+        self.assertEqual(self.indexed, {"a": [(top, 0), (below, 0)], "b": [(top, 0), (below, 0)]})
+
+    def test_diffcall_from_counts_a_refresh_that_differs_only_in_its_time_as_agreeing(self):
+        refresh = parity.key_of("refresh", {"paths": ["x"]})
+        answers = {refresh: ('<refresh elapsed_ms="1" changed="0"/>', '<refresh elapsed_ms="2" changed="0"/>')}
+        code, asked, lines = self.diffcall(answers, files=[[(refresh, "x")], [(refresh, "y")]])
+        self.assertIn("0 differ, 1 agree", lines[-1])
+        self.assertEqual(code, 0)
+
+    def test_diffcall_from_exits_2_when_a_call_answers_an_error(self):
+        moved = self.grep_key("moved")
+        code, asked, lines = self.diffcall({moved: ("<grep/>", "refused")}, files=[[(moved, "x")], [(moved, "y")]])
+        self.assertIn("0 differ, 0 agree, 1 answered an error", lines[-1])
+        self.assertEqual(code, 2)
+
+    def test_diffcall_from_asks_nothing_when_no_call_differs(self):
+        same = self.grep_key("same")
+        code, asked, lines = self.diffcall({}, files=[[(same, "x")], [(same, "x")]])
+        self.assertEqual((code, asked), (0, {}))
+        self.assertEqual(lines, ["no call differs between the answers files; 0 calls only one of them holds, "
+                                 "not asked"])
+
+    def test_diffcall_asks_one_call_named_on_the_command_line(self):
+        moved = self.grep_key("moved")
+        code, asked, lines = self.diffcall({moved: ("<grep/>", "<grep/>")}, "grep", '{"patterns": ["moved"]}')
+        self.assertEqual((code, asked), (0, {"a": [moved], "b": [moved]}))
+        self.assertEqual(lines[:2], ["a: <grep/>", "b: <grep/>"])
+
+    def test_diffcall_takes_one_call_or_two_answers_files(self):
+        for argv, files in ((("grep", '{"patterns": ["x"]}'), [[], []]), ((), None), (("grep",), None)):
+            code, asked, lines = self.diffcall({}, *argv, files=files)
+            self.assertEqual(code, "diffcall takes a tool and its JSON arguments, or --from <a.jsonl> <b.jsonl>")
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()

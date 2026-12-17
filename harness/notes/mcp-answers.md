@@ -33,7 +33,15 @@ difference consists of.
   instructions and user ms, read in that server's session before and after the asks, on macOS alone. An index that
   fails stops it.
   `parity diffcall <bin-a> <bin-b> <tree> <tool> '<json>' [--text]` lists the record lines only one answer holds;
-  exit 2 when either answer is an error.
+  exit 2 when either answer is an error. `parity diffcall <bin-a> <bin-b> <tree> --from <a.jsonl> <b.jsonl>` does
+  that for every call whose answers differ between two answers files of the tree, a pair's base and tip, so a new
+  binary answers only the calls the pair found differing. It sends each binary a call with the arguments the plan kept
+  out of its key (a family's `glob_files` `max_results`, an outline's `limit`) as that binary's answers file records
+  them under `unkeyed`, since a file asked of a binary without the argument records none; a file written before that
+  field gets them left out. A call `answers --below` asked of a root below the tree is asked after an index of that
+  root, as the plan asked it. It counts the calls that differ, agree and answer an error now, a refresh's time left
+  out as `compare` leaves it out, and the calls only one file holds, which it does not ask; exit 2 when any call
+  answers an error, else 1 when any differs.
 - A throwaway graph fixture needs no test appended to a tracked file: put its files in a directory of their own, build
   the checkout with `parity rev <worktree>`, and give `parity call <binary> <fixture-dir>` a `find_references` and a
   `find_callers` pair, as `find_callers '{"name":"..."}'`. Each site prints with its holder and `at=` line, a reference

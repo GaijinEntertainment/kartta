@@ -45,7 +45,8 @@ GROUPS = {
         "compare": ("parity.py", ["compare"], BASE, "diff two answers files per tool; exit 1 when they differ"),
         "call": ("parity.py", ["call"], BASE, "ask calls by hand, repeated, with timings"),
         "tools": ("parity.py", ["tools"], BASE, "each tool's parameters as a server lists them"),
-        "diffcall": ("parity.py", ["diffcall"], BASE, "one call on two binaries: the records only one holds"),
+        "diffcall": ("parity.py", ["diffcall"], BASE, "one call, or each call two answers files differ in, "
+                                                    "on two binaries: the records only one holds"),
         "perf": ("parity.py", ["perf"], BASE, "index build time and memory of two binaries, alternating"),
         "selftest": ("perfselftest.py", [], (), "perf and compare's --timing, --drop-lines, --records and --out"),
         "pair": ("paritypair.sh", [], BASE, "rev, answers and compare for a base and a tip over several trees"),
