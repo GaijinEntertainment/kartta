@@ -400,6 +400,30 @@ test('the typed calls cover every method the library answers', async () => {
 	expect(Object.keys(replays).toSorted()).toStrictEqual(methods);
 });
 
+/** Sorts golden file stems in the order golden.rs replays them: `build` first, then by file name, code unit by code unit. */
+function replayOrder(left: string, right: string): number {
+	if ((left === 'build') !== (right === 'build')) {
+		return left === 'build' ? -1 : 1;
+	}
+	const [leftName, rightName] = [`${left}.json`, `${right}.json`];
+	if (leftName === rightName) {
+		return 0;
+	}
+	return leftName < rightName ? -1 : 1;
+}
+
+test('the goldens replay in the order golden.rs replays them', () => {
+	const stems = ['callers', 'build-every_option', 'analyze_change', 'build', 'analyze_change-users'];
+
+	expect(stems.toSorted(replayOrder)).toStrictEqual([
+		'build',
+		'analyze_change-users',
+		'analyze_change',
+		'build-every_option',
+		'callers',
+	]);
+});
+
 /** `params` with `cache` as the `content_cache` they name, so the answer counts a cache no earlier run filled. */
 function withFreshCache(params: unknown, cache: string): unknown {
 	return isJsonObject(params) && 'content_cache' in params ? {...params, content_cache: cache} : params;
@@ -415,7 +439,9 @@ test('every golden request answers through its typed call as pinned', async () =
 		kartta.close();
 	});
 
-	const everyGolden = Object.entries({...goldens, ...laterGoldens, ...failedGoldens});
+	const everyGolden = Object.entries({...goldens, ...laterGoldens, ...failedGoldens}).toSorted(([left], [right]) =>
+		replayOrder(left, right),
+	);
 	const answered: Record<string, unknown> = {};
 	for (const [stem, golden] of everyGolden) {
 		// SAFETY: a golden's file name opens with its method, and replays holds every method, as the types above require.
@@ -424,7 +450,7 @@ test('every golden request answers through its typed call as pinned', async () =
 		// SAFETY: as above.
 		// oxlint-disable-next-line typescript/no-unsafe-type-assertion
 		const replay = replays[method] as (kartta: Kartta, params: unknown) => Promise<unknown>;
-		// Each replay asks what the build golden built, so the replays run in the goldens' order, one at a time.
+		// Each replay asks what the build golden built, so the replays run one at a time, in golden.rs's order.
 		// oxlint-disable-next-line no-await-in-loop
 		answered[stem] = await envelope(replay(kartta, withFreshCache(golden.params, path.join(caches, stem))));
 	}
