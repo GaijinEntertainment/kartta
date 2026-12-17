@@ -33,7 +33,7 @@ A dump is cached per tree path, with the tree's state beside it in `<dump>.tree`
 outside git such as a probe crate, every file's path, size and modification time. A tree whose state moved is dumped
 again.
 The measuring bins are not cached: --print-bin prints the built binary's path to run by hand.
-  extract       a file's raw extraction, printed whole, with no build: extract <file>...
+  extract       a file's raw extraction, printed whole or a row per record, with no build: extract [--rows] <file>...
   extract-time  extraction alone, per language and round: extract-time <root> [rounds] [language,...]
   build-time    one build and no query, to run under harness time ab: build-time <root> [language,...]
   dhat          the heap of one build: [DHAT_OUT=<profile.json>] dhat <root> [cache-dir]; compare with harness time dhat
