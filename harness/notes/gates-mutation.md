@@ -39,6 +39,11 @@
   `bindings/node`, on an addon built once with `<target-dir>` as cargo's target directory; the addon lands beside the
   binding's `package.json`, and the run puts back what was there before it. It keeps each failing run's output in the
   directory the last line names as `logs=`.
+  `gates flake --binary <test-bin> --image <image> --cpus <cpus> <runs> [test binary args]` runs a Linux test binary in
+  a container of `<image>` capped at `<cpus>` instead, and keeps each failing run's output the same way. Build the
+  binary in the Linux gate's image with `cargo test --locked --no-run -p <crate>` into a mounted `CARGO_TARGET_DIR`,
+  pass the path its `Executable` line names with the mount point replaced by the host directory mounted there, and pin
+  `<image>` by digest.
   `gates fresh <scratch-worktree> <target-dir> <commit>` runs `cargo update` and builds and tests as the `fresh-resolve`
   CI job does, and exits 1 when `cargo update`, the build or the tests fail.
 
