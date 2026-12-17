@@ -3,6 +3,7 @@
 //! applied: `cargo build --release --locked -p kartta-lang-cpp --example cpprepair`.
 //!
 //! usage: cpprepair [--copy] <file>...
+//!        cpprepair --tally < <file list>
 //!
 //! Per file, a line per pass, each new tree's error nodes below its pass line in source order:
 //!
@@ -20,14 +21,25 @@
 //! With --copy, each copy follows its pass line whole, after `--- copy <length in bytes>` and before `--- end`, with a
 //! line break added where the copy ends without one. A file the extraction reads as Objective-C is one line,
 //! `file \t objc`: it takes the Objective-C passes, which this probe does not follow.
+//!
+//! With --tally, it reads the files from stdin, one path a line, and writes one row per file, the passes as above:
+//!
+//! `file \t written errors \t for_parse made \t errors \t after_recovery made \t errors`
+//!
+//! and ends stderr with `files=N objc=N for_parse=N after_recovery=N erroneous=N->N`: the files read, those read as
+//! Objective-C, those each pass made a copy of, and of the others those whose tree holds an error node as written and
+//! after the last pass.
 
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufRead, BufWriter, Write};
 
 use kartta_lang::tree::{parse, preorder};
 use tree_sitter::{Node, Point, Tree};
 
 fn main() -> io::Result<()> {
     let mut files: Vec<String> = std::env::args().skip(1).collect();
+    if files == ["--tally"] {
+        return tally();
+    }
     let copies = files.first().is_some_and(|first| first == "--copy");
     if copies {
         files.remove(0);
@@ -42,6 +54,68 @@ fn main() -> io::Result<()> {
         write_passes(&mut out, file, &source, copies)?;
     }
     out.flush()
+}
+
+#[derive(Default)]
+struct Totals {
+    files: usize,
+    objc: usize,
+    copies: [usize; 2],
+    erroneous: [usize; 2],
+}
+
+fn tally() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout().lock());
+    let mut totals = Totals::default();
+    for file in io::stdin().lock().lines() {
+        let file = file?;
+        let source =
+            std::fs::read(&file).map_err(|error| io::Error::other(format!("{file}: {error}")))?;
+        write_row(&mut out, &file, &source, &mut totals)?;
+    }
+    out.flush()?;
+    let Totals {
+        files,
+        objc,
+        copies,
+        erroneous,
+    } = totals;
+    writeln!(
+        io::stderr(),
+        "files={files} objc={objc} for_parse={} after_recovery={} erroneous={}->{}",
+        copies[0],
+        copies[1],
+        erroneous[0],
+        erroneous[1]
+    )
+}
+
+fn write_row(
+    out: &mut impl Write,
+    file: &str,
+    source: &[u8],
+    totals: &mut Totals,
+) -> io::Result<()> {
+    totals.files += 1;
+    let Some(copies) = kartta_lang_cpp::probe_repair_copies(source) else {
+        totals.objc += 1;
+        return writeln!(out, "{file}\tobjc");
+    };
+    let mut errors = error_nodes(&tree_of(source)?).len();
+    totals.erroneous[0] += usize::from(errors > 0);
+    write!(out, "{file}\t{errors}")?;
+    for (pass, copy) in copies.iter().enumerate() {
+        let made = if let Some(copy) = copy {
+            errors = error_nodes(&tree_of(copy)?).len();
+            totals.copies[pass] += 1;
+            "copy"
+        } else {
+            "none"
+        };
+        write!(out, "\t{made}\t{errors}")?;
+    }
+    totals.erroneous[1] += usize::from(errors > 0);
+    writeln!(out)
 }
 
 fn write_passes(out: &mut impl Write, file: &str, source: &[u8], copies: bool) -> io::Result<()> {
