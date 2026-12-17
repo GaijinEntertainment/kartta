@@ -12,14 +12,17 @@ counts, those its tier sets, floors, source and declaration filters keep, and th
 and the rows it cannot read. It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
 by owner and field, the rows it sets apart and the owners it finds declared twice. It runs `edges reach` over a
 hand-written delta, `includes` dump and tree, and checks the class each pair lands in, the unresolved includes it
-tallies as reaching a callee and what its sample prints per class. It builds and dumps nothing, reads
-no configured tree and needs no configuration.
+tallies as reaching a callee and what its sample prints per class.
+It checks which lines of hand-written C# the directive reader of `builds.py` selects in a build.
+It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+import builds
 
 READER = Path(__file__).resolve().parent / "ambiguousdiff.py"
 UNBOUND = Path(__file__).resolve().parent / "unbounddiff.py"
@@ -666,6 +669,34 @@ class Fields(unittest.TestCase):
                               text=True, encoding="utf-8")
         self.assertEqual(done.returncode, 2)
         self.assertIn("--top takes 0 or more", done.stderr)
+
+
+class Directives(unittest.TestCase):
+    def select(self, text, **symbols):
+        unparsed = set()
+        return builds.select(text.splitlines(), lambda name: symbols.get(name, False), unparsed), unparsed
+
+    def test_a_group_selects_one_branch_and_an_unknown_symbol_leaves_its_lines_unknown(self):
+        group = "#if A\na\n#elif B\nb\n#else\nc\n#endif\n"
+        self.assertEqual(self.select(group, A=True), ([True, True, True, False, True, False, True], set()))
+        self.assertEqual(self.select(group, A=None)[0], [True, None, True, False, True, None, True])
+        self.assertEqual(self.select(group, A=None, B=True)[0], [True, None, True, None, True, False, True])
+
+    def test_define_and_undef_hold_from_their_line_and_under_an_unknown_group_turn_unknown(self):
+        text = "#define X\n#if X\nx\n#endif\n#undef X\n#if X\ny\n#endif\n#if U\n#define Z\n#endif\n#if Z\nz\n#endif\n"
+        lines = self.select(text, U=None)[0]
+        self.assertEqual([lines[2], lines[6], lines[12]], [True, False, None])
+
+    def test_an_expression_follows_the_grammar_and_one_that_does_not_parse_is_counted(self):
+        text = "#if (A || B) && !C == true // a comment\nab\n#endif\n#if A ||\nbad\n#endif\n"
+        self.assertEqual(self.select(text, A=True), ([True, True, True, True, None, True], {4}))
+        self.assertEqual(self.select("#if A != B\nx\n#endif\n", A=True)[0][1], True)
+        self.assertEqual(self.select("#if A || B && C\nx\n#endif\n", A=True)[0][1], True)
+
+    def test_a_symbol_tested_twice_keeps_the_later_branch_unknown_and_a_stray_endif_is_a_line(self):
+        self.assertEqual(self.select("#if A\na\n#elif A\nb\n#endif\n", A=None)[0][3], None)
+        text = "#if false\n#if true\ns\n#endif\n#endif\n#endif\nt\n"
+        self.assertEqual(self.select(text)[0][2:], [False, False, True, True, True])
 
 
 REACH = Path(__file__).resolve().parent / "reach.py"
