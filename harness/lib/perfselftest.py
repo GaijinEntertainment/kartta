@@ -348,10 +348,11 @@ class Perf(unittest.TestCase):
         self.assertIsInstance(timeout, parity.BuildTimeout)
         self.assertIsNone(figures)
 
-    def compare_runs(self, calls, *flags):
+    def compare_runs(self, calls, *flags, report=None):
         """`parity compare` over two answers files of `calls`, each a tool, a key, its ms in run a and in run b, None
         where the run did not ask it, its text in run a and in run b, the same on both where not given, and its
-        arguments, none where not given: its exit code and its lines."""
+        arguments, none where not given: its exit code and its lines. With a `report` list, compare writes its whole
+        report to a file under --out, and the list receives the file's lines."""
         with tempfile.TemporaryDirectory(prefix="compare-selftest.") as held:
             files = []
             for side in (0, 1):
@@ -363,14 +364,18 @@ class Perf(unittest.TestCase):
                                                  "error": False, "ms": ms[side], "text": texts[side]}))
                 files.append(Path(held) / f"{'ab'[side]}.jsonl")
                 files[-1].write_text("\n".join(lines) + "\n")
+            whole = Path(held) / "report.txt"
+            flags += ("--out", str(whole)) if report is not None else ()
             argv, sys.argv = sys.argv, ["parity.py", "compare", *map(str, files), *flags]
-            out = io.StringIO()
+            printed = io.StringIO()
             try:
-                with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as exited:
+                with contextlib.redirect_stdout(printed), self.assertRaises(SystemExit) as exited:
                     parity.main()
             finally:
                 sys.argv = argv
-        return exited.exception.code, out.getvalue().splitlines()
+            if report is not None:
+                report += whole.read_text().splitlines()
+        return exited.exception.code, printed.getvalue().splitlines()
 
     TIMED = [("grep", "grep 1", 100, 300), ("grep", "grep 2", 700, 200), ("find_callers", "find_callers 1", 50, 450),
              ("find_callers", "find_callers 2", 50, 500), ("list_dir", "list_dir 1", 900, None)]
@@ -425,6 +430,84 @@ class Perf(unittest.TestCase):
         code, lines = self.compare_runs(self.DROPPED)
         self.assertIn(f"{'tool':22} {'calls':>6} {'differ':>6} {'only-a':>6} {'only-b':>6}", lines)
         self.assertEqual(code, 1, lines)
+
+    RECORDS = [("find_callers", "find_callers 1", 1, 1,
+                '<callers>\n<ref name="a" kind="call" at="1"/>\n<ref name="keep" kind="call" at="3"/>\n</callers>',
+                '<callers>\n<ref name="keep" kind="call" at="4"/>\n<ambiguous name="y"/>\n<ambiguous name="x"/>\n'
+                '</callers>'),
+               ("grep", "grep 1", 1, 1, "<grep>\nnote a\n</grep>", "<grep>\nnote b\n</grep>")]
+
+    def test_compare_records_lists_what_only_one_side_holds_once_masked(self):
+        code, lines = self.compare_runs(self.RECORDS, "--records", "--mask", "at")
+        start = lines.index("=== find_callers #1: {}")
+        self.assertEqual(lines[start:start + 12], [
+            "=== find_callers #1: {}",
+            "only a: 1 records",
+            "  ref kind=call: 1",
+            '    <ref name="a" kind="call"/>',
+            "only b: 2 records",
+            "  ambiguous kind=-: 2",
+            '    <ambiguous name="x"/>',
+            '    <ambiguous name="y"/>',
+            "",
+            "=== grep #1: {}",
+            "only a: 0 records",
+            "only b: 0 records",
+        ])
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_records_prints_lines_records_per_tag_and_kind_and_counts_them_all(self):
+        code, lines = self.compare_runs(self.RECORDS, "--records", "--mask", "at", "--lines", "1")
+        start = lines.index("only b: 2 records")
+        self.assertEqual(lines[start + 1:start + 4], ["  ambiguous kind=-: 2", '    <ambiguous name="x"/>', ""])
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_out_keeps_the_records_in_its_file(self):
+        report = []
+        code, lines = self.compare_runs(self.RECORDS, "--records", "--mask", "at", report=report)
+        self.assertIn('    <ambiguous name="y"/>', report)
+        self.assertNotIn('    <ambiguous name="y"/>', lines)
+        self.assertEqual(lines[-1], "DIFFERENT once masked")
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_records_lists_a_record_whose_every_attribute_is_masked(self):
+        calls = [("find_callers", "find_callers 1", 1, 1, '<callers>\n<ref name="a"/>\n</callers>',
+                  "<callers>\n</callers>")]
+        code, lines = self.compare_runs(calls, "--records", "--mask", "name")
+        start = lines.index("=== find_callers #1: {}")
+        self.assertEqual(lines[start + 1:start + 5],
+                         ["only a: 1 records", "  ref kind=-: 1", "    <ref/>", "only b: 0 records"])
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_out_writes_the_whole_report_and_prints_its_counts_and_verdict(self):
+        report = []
+        code, lines = self.compare_runs(self.RECORDS, report=report)
+        self.assertTrue(lines[0].startswith("whole report: "), lines)
+        self.assertEqual(lines[1:5], report[:4])
+        self.assertEqual(lines[1], "calls: a=2 b=2 differ=2 one-sided=0")
+        self.assertEqual(lines[5:], ["", "DIFFERENT"])
+        self.assertIn("=== find_callers #1: {}", report)
+        self.assertIn("=== grep #1: {}", report)
+        self.assertIn("-note a", report)
+        self.assertIn("+note b", report)
+        self.assertEqual(report[-2:], ["", "DIFFERENT"])
+        self.assertEqual(code, 1, lines)
+
+    def test_compare_out_naming_an_answers_file_reads_it_before_writing_the_report(self):
+        with tempfile.TemporaryDirectory(prefix="compare-selftest.") as held:
+            a, b = Path(held) / "a.jsonl", Path(held) / "b.jsonl"
+            for path, text in ((a, "x"), (b, "y")):
+                call = {"seq": 1, "key": "grep 1", "tool": "grep", "args": {}, "parents": [], "error": False, "ms": 1,
+                        "text": text}
+                path.write_text(json.dumps({"meta": {}}) + "\n" + json.dumps(call) + "\n")
+            argv, sys.argv = sys.argv, ["parity.py", "compare", str(a), str(b), "--out", str(b)]
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exited:
+                    parity.main()
+            finally:
+                sys.argv = argv
+            self.assertIn("+y", b.read_text().splitlines())
+        self.assertEqual(exited.exception.code, 1)
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()

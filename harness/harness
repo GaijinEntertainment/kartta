@@ -47,7 +47,7 @@ GROUPS = {
         "tools": ("parity.py", ["tools"], BASE, "each tool's parameters as a server lists them"),
         "diffcall": ("parity.py", ["diffcall"], BASE, "one call on two binaries: the records only one holds"),
         "perf": ("parity.py", ["perf"], BASE, "index build time and memory of two binaries, alternating"),
-        "selftest": ("perfselftest.py", [], (), "perf, compare --timing and --drop-lines over stand-ins"),
+        "selftest": ("perfselftest.py", [], (), "perf and compare's --timing, --drop-lines, --records and --out"),
         "pair": ("paritypair.sh", [], BASE, "rev, answers and compare for a base and a tip over several trees"),
         "raw": ("rawtools.sh", [], BASE, "raw initialize and tools/list replies of two servers, with the list budget"),
         "building": ("building.py", [], BASE, "how long one index build takes until the index is ready"),
