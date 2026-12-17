@@ -36,15 +36,16 @@ class LeakCheck(unittest.TestCase):
             self.write(f'{name}/{rel}', 'package x\n')
         return self.root / name
 
-    def configure(self, leak=None, **tree):
+    def configure(self, leak=None, others=(), **tree):
         spec = {'name': 'engine', 'path': str(self.engine), 'languages': ['go'], 'private': True,
                 'public_prefixes': ['pub'], **tree}
         lines = ['[kartta]', f'checkout = {json.dumps(str(self.root / "kartta"))}', '[paths]',
                  f'cache = {json.dumps(str(self.root / "cache"))}', '[leak]',
                  f'lexicon = {json.dumps(str(self.root / "lexicon.json"))}']
         lines += [f'{key} = {json.dumps(value)}' for key, value in (leak or {}).items()]
-        lines += ['[[trees]]']
-        lines += [f'{key} = {json.dumps(value)}' for key, value in spec.items()]
+        for each in (spec, *({'languages': ['go'], 'private': True, **other} for other in others)):
+            lines += ['[[trees]]']
+            lines += [f'{key} = {json.dumps(value)}' for key, value in each.items()]
         self.write('config.toml', '\n'.join(lines) + '\n')
 
     def check(self, *lines):
@@ -90,7 +91,7 @@ class LeakCheck(unittest.TestCase):
         self.check('Nothing names a tree here.')
         lexicon = self.root / 'lexicon.json'
         built = json.loads(lexicon.read_text())
-        built['dirs'].append('pub/open')
+        built['lexicons']['engine']['dirs'].append('pub/open')
         lexicon.write_text(json.dumps(built))
         changed = self.root / 'changed'
         for name in ('leakcheck.py', 'harnesscfg.py'):
@@ -232,6 +233,59 @@ class LeakCheck(unittest.TestCase):
         self.assertIn('private tree `engine`', done.stderr)
         self.assertIn(str(self.root / 'unpublished'), done.stderr)
         self.assertNotIn('Traceback', done.stderr)
+
+    def test_why_names_the_tree_that_holds_each_token(self):
+        vault = self.write_tree('vault', ['secret/keys/store.go'])
+        self.write('vault/secret/keys/keys.go', 'package keys\n\nfunc VaultKeyring() {}\n')
+        self.configure(others=[{'name': 'vault', 'path': str(vault)}])
+        text = self.write('text.md', 'It sits in closed/secret.\nIt sits in secret/keys.\nIt calls `VaultKeyring`.\n')
+        done = self.run_check('--why', str(text))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{text}:1: closed/secret (outside public_prefixes in engine)',
+                                                    f'{text}:2: secret/keys (outside public_prefixes in vault)',
+                                                    f'{text}:3: VaultKeyring (identifier declared only in vault)'])
+        other = self.write_tree('other/Engine', ['secret/note.go'])
+        self.configure(others=[{'name': 'vault', 'path': str(other)}])
+        shared = self.run_check('--why', str(self.write('shared.md', 'The Engine tree.\n')))
+        self.assertEqual(shared.stdout.splitlines(),
+                         [f'{self.root / "shared.md"}:1: Engine (tree name of engine, vault)'])
+        for name in ('engine', 'Engine'):
+            self.configure(others=[{'name': name, 'path': str(vault)}])
+            refused = self.run_check('--why', str(text))
+            self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+            self.assertEqual(refused.stdout, '')
+            self.assertIn(f'two private trees are named `engine` and `{name}`', refused.stderr)
+
+    def test_why_gives_each_token_of_a_line_its_reason(self):
+        self.configure(leak={'words': ['engine'], 'allow_paths': ['engine']})
+        text = self.write('text.md', 'The engine sits in closed/secret.\n')
+        done = self.run_check('--why', str(text))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(),
+                         [f'{text}:1: closed/secret (outside public_prefixes in engine) | engine (leak.words)'])
+
+    def test_why_names_the_rule_the_tree_and_the_subroot(self):
+        self.write_tree('engine', ['prog/libs/secretlib/client.c', 'pub/open/platform_internal/port.go',
+                                   'closed/secret/vault_store.go', 'pub/extra/vendored.go'])
+        self.write('engine/closed/secret/vault.go', 'package secret\n\nfunc VaultSecret() {}\n')
+        copy = self.write_tree('engine-public', ['pub/open/handler.go'])
+        self.configure(leak={'words': ['codename']}, subroots=['', 'prog'], public_prefixes=['pub', 'prog/libs'],
+                       closed_vendor=['secretlib'], closed_dirs='(^|/)[^/]*internal[^/]*/', public_copy=str(copy))
+        text = self.write('text.md', ''.join(line + '\n' for line in (
+            'The codename ships.', 'The engine tree holds it.', 'The secret sits in closed/secret.',
+            'The port sits in pub/open/platform_internal.', 'The client sits in libs/secretlib.',
+            'The extra code sits in pub/extra.', 'It reads vault_store.go.', 'It calls `VaultSecret`.',
+            'The handler sits in pub/open.')))
+        done = self.run_check('--why', str(text))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [f'{text}:{n}: {why}' for n, why in enumerate((
+            'codename (leak.words)', 'engine (tree name of engine)',
+            'closed/secret (outside public_prefixes in engine)',
+            'pub/open/platform_internal (closed_dirs in engine)',
+            'libs/secretlib (closed_vendor in engine under prog/)',
+            'pub/extra (not in public_copy in engine)',
+            'vault_store.go (closed file name in engine)',
+            'VaultSecret (identifier declared only in engine)'), 1)])
 
     def test_threads_reach_every_ripgrep_run(self):
         self.configure()

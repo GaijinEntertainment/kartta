@@ -24,7 +24,8 @@ public text may use with a count; without one it is "a private tree". `setup` ne
 - A clean run prints `clean: <n> lines read, <m> private trees checked` on stderr, and a run with hits
   `flagged: <hits> of <n> lines read, ...`, so a clean pass tells itself apart from a run that checked nothing; stdout
   holds only the hits. A private tree whose `path` is not a directory stops `leak check` and `leak lexicon` with a
-  message naming the tree, before any text is read: the check cannot see that tree's names.
+  message naming the tree, before any text is read: the check cannot see that tree's names. Two private trees whose
+  `name`s match up to case stop them the same way.
 - The lexicon is built from the private trees into `leak.lexicon` (`<cache>/leak-lexicon.json`) on first use and again
   whenever the committed tree of a private tree or a public source, the configuration it reads, or the check's own code
   differs from the one it was built with; `leak lexicon` builds it by hand, which an uncommitted change or a tree
@@ -36,6 +37,10 @@ public text may use with a count; without one it is "a private tree". `setup` ne
 - It reads code outside backticks as prose and cannot see a private fact in plain words: read what it passes.
 - `--threads N` on `leak check` and `leak lexicon` runs ripgrep, which a lexicon build runs over the public sources, on
   N threads; without it, ripgrep's default or the file `RIPGREP_CONFIG_PATH` names sets the count.
+- `leak check --why` writes beside each token what holds it: `leak.words`, a tree's name, a closed file name or an
+  identifier only a private tree declares, each with its tree, or for a path the rule that closes it (`closed_dirs`,
+  outside `public_prefixes`, `closed_vendor`, or not in `public_copy`) with its tree and the subroot the text writes
+  it from.
 - `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
   configuration of its own, and checks its exit status and output.
 
