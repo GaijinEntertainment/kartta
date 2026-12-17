@@ -255,7 +255,7 @@ jobs:
             --mask-graph rust
       - name: parity perf refuses a whole volume, counts the tree, marks each build and stops at its time limit; parity
           compare sums each tool's ms, counts the lines --drop-lines deletes, lists the records one side holds under
-          --records and writes its whole report under --out
+          --records and writes its whole report under --out; parity replay times each call and samples its server
         run: harness/harness parity selftest
       - name: proof substitute names each substitution file that would not apply and applies one file at a time; proof
           reduce deletes every line a stand-in predicate does not need
