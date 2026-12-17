@@ -128,6 +128,8 @@ GROUPS = {
         "dhat": ("dhatdiff.py", [], (), "two dhat profiles by bytes live at the peak, per frame"),
         "dhatpair": ("dhatpair.sh", [], BASE, "dhat runs of two revisions on one tree and their diff"),
         "roots": ("memroots.py", [], (), "one server's memory as it holds several roots"),
+        "cacheshare": ("cacheshare.py", [], (), "N engine processes at once over one content cache: time and counts"),
+        "cacheshare-selftest": ("cacheshareselftest.py", [], (), "what time cacheshare starts and prints"),
         "query": ("query.sh", [], BASE, "a query session per binary under a timing server"),
         "qtally": ("qtally.py", [], (), "read the runs of query: held-index and query ms, slowest calls"),
         "cargo": ("candidates.sh", [], ("paths.cache",), "cold builds of a checkout under several cargo profiles"),
