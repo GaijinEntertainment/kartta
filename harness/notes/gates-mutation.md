@@ -19,8 +19,9 @@
   scripts/*.sh`, `rumdl check .`, `gates links` on the Markdown the commit changes, and `scripts/version.sh --check`.
 - `gates go <repo> <target-dir> <threads> <sha>...`: builds `libkartta_ffi.a`, then `go vet`, `go test -race` and
   `govulncheck` at the version the commit's CI pins (fetched, so it needs the network); exits with the failed count.
-- `gates node <repo> <target-dir> <sha>...`: the Node binding's gates per commit: one line per step with its exit
-  status, then `== done failed=N`, and exit 1 when any step failed.
+- `gates node <repo> <target-dir> <jobs> <sha>...`: the Node binding's gates per commit, with fmt, lint, the build and
+  the tests capped at `<jobs>` threads: one line per step with its exit status (`npm ci`'s only when it fails), then
+  `== done failed=N`, and exit 1 when any step failed.
 - `gates ci-step <workflow.yml> <job> <step-name-regex> <checkout>` runs one `run` step of a workflow under the runner's
   shell flags and the step's `env`, in the step's working directory; a step without its own `shell` or
   `working-directory` takes the job's `defaults.run`, then the workflow's. It serves a new CI check on the base and the
