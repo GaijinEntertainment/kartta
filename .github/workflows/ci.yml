@@ -236,6 +236,9 @@ jobs:
           sample pools each moved match once per tree and prints its records' source lines; answers get finds the
           answers of a symbol by its location
         run: harness/harness answers selftest
+      - name: symbols rewritten runs the extract bin on the rewritten copy of each file a substitution names and on
+          every other file in place, in path order, and runs nothing when a substitution does not apply
+        run: harness/harness symbols selftest
       - name: parity compare reads two answers that differ only in a refresh's elapsed_ms as identical
         env:
           HARNESS_CONFIG: harness/config.example.toml
