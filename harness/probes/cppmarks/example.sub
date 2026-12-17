@@ -1,0 +1,11 @@
+path: crates/kartta-lang-cpp/Cargo.toml
+--- find
+[lints]
+workspace = true
+--- replace
+[[example]]
+name = "cppmarks"
+path = "../../harness/probes/cppmarks/cppmarks.rs"
+
+[lints]
+workspace = true

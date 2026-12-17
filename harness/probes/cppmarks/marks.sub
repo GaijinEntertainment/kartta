@@ -1,0 +1,20 @@
+path: crates/kartta-lang-cpp/src/walk.rs
+--- find
+    fn handle(&mut self, node: Node<'t>) {
+        self.close_scopes(node.start_byte());
+        self.reads_as_cpp = self.reads_as_cpp || marks_cpp(node, self.source);
+--- replace
+    fn handle(&mut self, node: Node<'t>) {
+        self.close_scopes(node.start_byte());
+        if !self.reads_as_cpp && marks_cpp(node, self.source) {
+            self.reads_as_cpp = true;
+            let at = node.start_position();
+            let row = format!(
+                "\t{}\t{}:{}\t{}",
+                node.kind(),
+                at.row + 1,
+                at.column + 1,
+                node.has_error()
+            );
+            std::io::Write::write_all(&mut std::io::stdout(), row.as_bytes()).ok();
+        }
