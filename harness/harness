@@ -99,6 +99,7 @@ GROUPS = {
         "fields": ("fields.py", [], (), "a delta's rows by the caller's owner and the field their line reads"),
         "reach": ("reach.py", [], (), "a delta's pairs by include reach from the caller's file to the callee's"),
         "builds": ("builds.py", [], (), "C# rows of a delta scored by the project builds that compile their lines"),
+        "uncalled": ("uncalled.py", [], (), "the definitions of some kinds no pair of an edges dump calls, sampled"),
         "selftest": ("edgesselftest.py", [], (), "check what edges ambiguous and edges unbound count and sample"),
     }),
     "symbols": ("compare extractions: symbols, fields, uses", {
