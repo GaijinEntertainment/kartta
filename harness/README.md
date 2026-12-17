@@ -16,7 +16,8 @@ proofs a change owes; this manual says how to run each one and how to read what 
    place a machine's paths, private trees and cache directory appear. `harness config check` parses it and lists the
    trees with their state.
 3. `harness setup all`: the cache layout, each missing public tree and language reference fetched at its pin
-   (`compilers/pins.tsv` for the references), and the probe crates. A tree or reference already there is reported
+   (`compilers/pins.tsv` for the references, `compilers/archives.tsv` for the JDK and other archives, pinned by
+   sha256), and the probe crates. A tree or reference already there is reported
    against its pin and left as it is. Each step also runs alone (`harness setup trees tokio`).
 
 `harness help` lists the groups, `harness help <group>` a group's actions, and `harness <group> <action> --help` one

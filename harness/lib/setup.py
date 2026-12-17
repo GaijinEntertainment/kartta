@@ -7,11 +7,15 @@ trees      each public tree of the configuration, a shallow fetch of its pinned 
            there is checked against its pin and left as it is
 compilers  each language reference of compilers/manifest.tsv under <cache>/compilers, at the commit pins.tsv records
            for it, or, for a row with no pin yet, at its ref, whose commit is then added to pins.tsv; a reference
-           already there is checked against its pin and left as it is
+           already there is checked against its pin and left as it is. Then each archive of compilers/archives.tsv
+           pinned for this host, a JDK say: downloaded, refused unless its sha256 is the pinned one, unpacked with tar,
+           and its root directory moved to <cache>/compilers/<name>; one already there is checked against its pin
 probes     every crate and Go probe, built into <cache>/probes
 Names after the step select its trees, references or probes. Private trees are never fetched: they come from where the
 configuration's `path` says.
 """
+import hashlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -115,6 +119,47 @@ def compilers(names):
             git(*clone, url, str(path))
         with (COMPILERS / "pins.tsv").open("a") as out:
             out.write(f"{name}\t{ref}\t{head(path)}\n")
+    archives(names)
+
+
+def archives(names):
+    host = f"{platform.system().lower()}-{platform.machine()}"
+    rows = [row for row in read_tsv(COMPILERS / "archives.tsv") if not names or row[0] in names]
+    for name in dict.fromkeys(row[0] for row in rows):
+        pinned = [row for row in rows if row[0] == name and row[1] == host]
+        if not pinned:
+            print(f"skip {name}: archives.tsv has no row for {host}")
+            continue
+        _, _, version, sha256, root, url = pinned[0]
+        path = harnesscfg.cache("compilers", name)
+        if path.exists():
+            stamp = path / ".sha256"
+            at = stamp.read_text().strip() if stamp.exists() else "no pin stamp"
+            state = "at its pin" if at == sha256 else f"at {at}, NOT its pin {sha256}"
+            print(f"have {name}: {path} {state}")
+            continue
+        print(f"fetch {name} {version} -> {path}", flush=True)
+        unpack(path, url, sha256, root)
+
+
+def unpack(path, url, sha256, root):
+    """Download an archive, check its sha256 before anything of it is unpacked, and move its `root` directory to
+    `path`, stamped with the checksum. As with `fetch`, the work happens in a hidden directory beside `path`, so a
+    failed or interrupted run leaves nothing there."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = Path(tempfile.mkdtemp(prefix=f".{path.name}.", dir=path.parent))
+    try:
+        archive = part / "archive"
+        subprocess.run(["curl", "-fsSL", "-o", str(archive), url], check=True)
+        with archive.open("rb") as data:
+            got = hashlib.file_digest(data, "sha256").hexdigest()
+        if got != sha256:
+            harnesscfg.fail(f"{url}: sha256 {got}, not the pinned {sha256}; nothing was unpacked")
+        subprocess.run(["tar", "-xf", str(archive), "-C", str(part)], check=True)
+        (part / root / ".sha256").write_text(f"{sha256}\n")
+        (part / root).rename(path)
+    finally:
+        shutil.rmtree(part, ignore_errors=True)
 
 
 def build_probes(names):
@@ -127,7 +172,7 @@ STEPS = {"cache": cache, "trees": trees, "compilers": compilers, "probes": build
 KNOWN = {
     "cache": lambda: set(),
     "trees": lambda: {tree["name"] for tree in harnesscfg.trees()},
-    "compilers": lambda: {row[0] for row in read_tsv(COMPILERS / "manifest.tsv")},
+    "compilers": lambda: {row[0] for name in ("manifest.tsv", "archives.tsv") for row in read_tsv(COMPILERS / name)},
     "probes": lambda: {name for name, (kind, _) in catalogue.CATALOGUE.items() if kind in ("crate", "go")},
 }
 
