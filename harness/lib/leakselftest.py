@@ -6,6 +6,8 @@ own, and checks its exit status and output. It reads no configured tree and need
 """
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,9 +51,11 @@ class LeakCheck(unittest.TestCase):
         text = self.write('text.md', ''.join(line + '\n' for line in lines))
         return self.run_check(str(text))
 
-    def run_check(self, *args, script=CHECK, allow=None):
+    def run_check(self, *args, script=CHECK, allow=None, path=None):
         env = dict(os.environ, HARNESS_CONFIG=str(self.root / 'config.toml'))
         env['LEAK_ALLOW'] = allow or ''
+        if path:
+            env['PATH'] = f'{path}{os.pathsep}{env["PATH"]}'
         return subprocess.run([sys.executable, str(script), *args], env=env, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL)
 
@@ -228,6 +232,26 @@ class LeakCheck(unittest.TestCase):
         self.assertIn('private tree `engine`', done.stderr)
         self.assertIn(str(self.root / 'unpublished'), done.stderr)
         self.assertNotIn('Traceback', done.stderr)
+
+    def test_threads_reach_every_ripgrep_run(self):
+        self.configure()
+        calls = self.root / 'rg-calls'
+        stub = self.write('bin/rg', f'#!/bin/sh\necho "$*" >> {shlex.quote(str(calls))}\n'
+                                    f'exec {shlex.quote(shutil.which("rg"))} "$@"\n')
+        stub.chmod(0o755)
+        text = str(self.write('text.md', 'The handler sits in closed/secret.\n'))
+        for count, args, status in (('1', ['--rebuild', '--threads', '1'], 0), ('2', ['--threads', '2', text], 1)):
+            calls.unlink(missing_ok=True)
+            (self.root / 'lexicon.json').unlink(missing_ok=True)
+            done = self.run_check(*args, path=stub.parent)
+            self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+            ran = calls.read_text().splitlines()
+            self.assertEqual(len(ran), 2, ran)
+            self.assertTrue(all(line.startswith(f'--threads {count} ') for line in ran), ran)
+        self.assertEqual(done.stdout.splitlines(), [f'{text}:1: closed/secret'])
+        refused = self.run_check('--threads', '0', text)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn('--threads takes a count of one or more', refused.stderr)
 
     def test_a_missing_tree_fails_before_any_text_is_read(self):
         self.configure(path=str(self.root / 'unmounted'))

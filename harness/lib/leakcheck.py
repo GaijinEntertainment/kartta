@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""usage: harness leak check <file>... | --git <repo> <range>
-       harness leak lexicon
+"""usage: harness leak check [--threads N] <file>... | [--threads N] --git <repo> <range>
+       harness leak lexicon [--threads N]
 
 Prints each line of text that names a private tree: read from the files or, with --git, from the commit messages of
 <range> and the lines its diff adds. A line is a hit when it holds a word of `leak.words`, a private tree's directory
@@ -25,7 +25,9 @@ checkout's `crates` and `bindings` always among them. The lexicon is built into 
 the configuration it reads, or this file differs from the one it was built with; `harness leak lexicon` builds it by
 hand, which an uncommitted change or a tree outside git needs. A name the public sources define is public; a test fixture is not,
 because a fixture can copy a private name. It reads code outside backticks as prose and cannot see a private fact in
-plain words: read what it passes. `LEAK_ALLOW` holds words to let through, space-separated.
+plain words: read what it passes. `LEAK_ALLOW` holds words to let through, space-separated. `--threads N` runs ripgrep,
+which a lexicon build runs over the public sources, on N threads; without it, ripgrep's default or the file
+`RIPGREP_CONFIG_PATH` names sets the count.
 """
 import hashlib
 import json
@@ -131,14 +133,14 @@ class Tree:
         return False
 
 
-def public_words():
-    found = subprocess.run(['rg', '--no-filename', '-o', *PUBLIC_GLOBS,
+def public_words(rg):
+    found = subprocess.run(['rg', *rg, '--no-filename', '-o', *PUBLIC_GLOBS,
                             r'[A-Za-z_][\w.-]{3,}', *map(str, filter(os.path.exists, public_sources()))],
                            capture_output=True, text=True).stdout.split()
     return set(found)
 
 
-def tree_names():
+def tree_names(rg):
     """Each private tree's directory name and configured `name`, except its `public_name`, split into those to flag
     and those a public source holds as a whole word, which only `leak.words` can flag without flagging public text."""
     names = {}
@@ -150,8 +152,8 @@ def tree_names():
     held = set()
     if names and sources:
         patterns = [arg for name in names.values() for arg in ('-e', name)]
-        held = set(subprocess.run(['rg', '--no-filename', '-o', '-i', '-w', '-F', *PUBLIC_GLOBS, *patterns, *sources],
-                                  capture_output=True, text=True).stdout.lower().splitlines())
+        held = set(subprocess.run(['rg', *rg, '--no-filename', '-o', '-i', '-w', '-F', *PUBLIC_GLOBS, *patterns,
+                                   *sources], capture_output=True, text=True).stdout.lower().splitlines())
     flagged = sorted(name for key, name in names.items() if key not in held)
     return flagged, sorted(names[key] for key in held & names.keys())
 
@@ -184,7 +186,7 @@ def add_parents(rel, into):
         parent = os.path.dirname(parent)
 
 
-def build_lexicon(path):
+def build_lexicon(path, rg):
     paths, dirs, closed_files, open_files, third_files = set(), set(), set(), set(), set()
     names, third_names = set(), set()
     for spec in private_trees():
@@ -211,19 +213,19 @@ def build_lexicon(path):
                 found = {m.group(1).decode() for r in (GO_DECL, TS_DECL) for m in r.finditer(text)}
                 (third_names if third else names).update(found)
         dirs |= {d for d in closed_dirs - open_dirs if not tree.published_path(d + '/')}
-    public = public_words()
+    public = public_words(rg)
     allow_files, allow_names = set(leak('allow_files', [])), set(leak('allow_names', []))
     files = {f for f in closed_files - open_files - third_files - allow_files
              if f.endswith(SOURCE) and len(f) > 8 and f not in public}
     names = {n for n in names - third_names - public if len(n) >= 6 and n not in allow_names and re.search('[A-Z]', n)}
-    flagged, public_trees = tree_names()
+    flagged, public_trees = tree_names(rg)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, 'w') as out:
         json.dump({'paths': sorted(paths), 'dirs': sorted(dirs), 'files': sorted(files), 'names': sorted(names),
                    'trees': flagged, 'public_trees': public_trees, 'stamps': stamps()}, out)
 
 
-def lexicon(rebuild=False):
+def lexicon(rg, rebuild=False):
     path = str(harnesscfg.expand(leak('lexicon', str(harnesscfg.cache('leak-lexicon.json')))))
     d = None
     if not rebuild and os.path.exists(path):
@@ -232,7 +234,7 @@ def lexicon(rebuild=False):
         if d.get('stamps') != stamps():
             d = None
     if d is None:
-        build_lexicon(path)
+        build_lexicon(path, rg)
         with open(path) as handle:
             d = json.load(handle)
     return (set(d['paths']), set(d['dirs']), set(d['files']), set(d['names'])), d['trees'], d['public_trees']
@@ -264,28 +266,37 @@ def hits(line, lex, words, trees, allow_paths):
 
 
 def main():
-    if '--help' in sys.argv[1:] or '-h' in sys.argv[1:]:
+    args = sys.argv[1:]
+    if '--help' in args or '-h' in args:
         print(__doc__)
         sys.exit(0)
-    if not sys.argv[1:]:
+    rg = []
+    if '--threads' in args:
+        at = args.index('--threads')
+        count = args[at + 1] if at + 1 < len(args) else ''
+        if not count.isdigit() or int(count) < 1:
+            sys.exit(f'harness leak: --threads takes a count of one or more, not {count!r}')
+        rg = ['--threads', count]
+        del args[at:at + 2]
+    if not args:
         print(__doc__)
         sys.exit(2)
     trees = checked_trees()
-    if sys.argv[1:] == ['--rebuild']:
-        lexicon(rebuild=True)
+    if args == ['--rebuild']:
+        lexicon(rg, rebuild=True)
         print('lexicon rebuilt')
         sys.exit(0)
-    if sys.argv[1] == '--git':
-        if len(sys.argv) != 4:
+    if args[0] == '--git':
+        if len(args) != 3:
             sys.exit(__doc__)
-        repo, commits = sys.argv[2:]
+        repo, commits = args[1:]
         git = lambda *args: subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, errors='replace',
                                            check=True).stdout.splitlines()
         added = [line[1:] for line in git('diff', commits) if line.startswith('+') and not line.startswith('+++')]
         sources = [(f'{commits} messages', git('log', '--format=%B', commits)), (f'{commits} added', added)]
     else:
-        sources = [(path, open(path, errors='replace').read().splitlines()) for path in sys.argv[1:]]
-    lex, own_names, public_trees = lexicon()
+        sources = [(path, open(path, errors='replace').read().splitlines()) for path in args]
+    lex, own_names, public_trees = lexicon(rg)
     allow_paths = set(leak('allow_paths', []))
     allowed_paths = {path.lower() for path in allow_paths}
     listed = leak('words', []) + [name for name in own_names if name.lower() not in allowed_paths]
