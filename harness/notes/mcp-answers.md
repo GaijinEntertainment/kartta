@@ -22,9 +22,9 @@ difference consists of.
   `answers` and `compare` per tree, and hands `compare` its `--show`, `--mask`, `--mask-text`, `--mask-graph`,
   `--mask-counts`, `--mask-floor` and `--drop-lines`. Each tree's whole report goes to `<out-dir>/<tree>-compare.txt`;
   the output keeps it up to the first diff and ends with one summary line per tree, which `<out-dir>/summary.txt` holds
-  too. Exit 1 when any tree differs or a run failed. Two trees whose last path components match are refused before any
-  build, since their files would share names. Its options hold for every tree: run it once per tree to give each its
-  own.
+  too. Exit 2 when a build, an answers run or a compare failed, else 1 when any tree differs; a failed answers run stops
+  the pair. Two trees whose last path components match are refused before any build, since their files would share
+  names. Its options hold for every tree: run it once per tree to give each its own.
 - `parity call <binary> <tree> <tool> '<json>' [--repeat N] [--restarts N] [--threads T] [--quiet] [--cost]` asks calls
   by hand, logs the server's PID, and reports the distinct answers and their ms. `--restarts` starts and indexes that
   many servers and pools their answers, so a call that differs between index builds reads as several distinct answers;

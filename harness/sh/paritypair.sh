@@ -3,8 +3,9 @@
 # lines hold each tree's call counts and verdict, so a caller that bounds the output with `tail` keeps every tree. Each
 # tree's whole compare report, its diffs included, goes to <out-dir>/<tree>-compare.txt, named by the tree's last path
 # component, so two trees named alike are refused; the output keeps the report up to its first diff (counts, per-tool
-# table, one-sided traces) and that file's path. The summary lines also go to <out-dir>/summary.txt. Exit 1 when
-# any tree's pair reads DIFFERENT, 0 when every pair is IDENTICAL.
+# table, one-sided traces) and that file's path. The summary lines also go to <out-dir>/summary.txt. Exit 2 when a
+# build, an answers run or a compare failed, else 1 when any tree's pair reads DIFFERENT, 0 when every pair is
+# IDENTICAL.
 set -eu
 # An answers run that fails must stop the pair, not be read through the `| tail -1` that bounds its output.
 setopt pipe_fail
@@ -38,19 +39,36 @@ for tree in "${@:4}"; do
 done
 parity=("${HARNESS:?run through harness/harness}" parity)
 export CARGO_BUILD_JOBS=$threads
-base=$($parity rev "$1" | tail -1)
-tip=$($parity rev "$2" | tail -1)
+base=$($parity rev "$1" | tail -1) || exit 2
+tip=$($parity rev "$2" | tail -1) || exit 2
 out=$3
 shift 3
-mkdir -p "$out"
+mkdir -p "$out" || exit 2
 summary=()
 rc=0
+finish() {
+  print -r -- "== summary"
+  print -rl -- "${summary[@]}"
+  print -rl -- "${summary[@]}" >"$out/summary.txt"
+  exit $1
+}
 for tree in "$@"; do
   name=${tree:t}
-  $parity answers "$base" "$tree" "$out/$name-base.jsonl" --threads "$threads" "${plan[@]}" | tail -1
-  $parity answers "$tip" "$tree" "$out/$name-tip.jsonl" --threads "$threads" "${plan[@]}" | tail -1
+  for side in base tip; do
+    $parity answers "${(P)side}" "$tree" "$out/$name-$side.jsonl" --threads "$threads" "${plan[@]}" | tail -1 ||
+      { summary+=("$name: the $side answers run failed"); finish 2; }
+  done
   print -r -- "== $name"
-  report=$($parity compare "$out/$name-base.jsonl" "$out/$name-tip.jsonl" "${compare_args[@]}") || rc=1
+  code=0
+  report=$($parity compare "$out/$name-base.jsonl" "$out/$name-tip.jsonl" "${compare_args[@]}") || code=$?
+  verdict=${report##*$'\n'}
+  # constraint: compare exits 1 on an uncaught error too, so only a DIFFERENT verdict line reads as a difference
+  if (( code == 1 )) && [[ $verdict == DIFFERENT* ]]; then
+    (( rc )) || rc=1
+  elif (( code )); then
+    rc=2
+    verdict="compare failed (exit $code)"
+  fi
   print -r -- "$report" >"$out/$name-compare.txt"
   print -r -- "${report%%$'\n\n=== '*}"
   print -r -- "report: $out/$name-compare.txt"
@@ -58,9 +76,6 @@ for tree in "$@"; do
   for line in "${(@f)report}"; do
     [[ $line == 'calls: '* ]] && { counts=$line; break; }
   done
-  summary+=("$name: $counts ${${(@f)report}[-1]}")
+  summary+=("$name: ${counts:+$counts }$verdict")
 done
-print -r -- "== summary"
-print -rl -- "${summary[@]}"
-print -rl -- "${summary[@]}" >"$out/summary.txt"
-exit $rc
+finish $rc
