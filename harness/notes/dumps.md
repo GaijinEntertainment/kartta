@@ -27,6 +27,11 @@
   A line on stderr names each side and tree as its dump starts, so a dump that runs for an hour shows it is alive, and
   another gives its wall time in seconds as it ends, a build of the bin included. The wall time stays off stdout, whose
   three columns `edges pooled --from` and `dump recount` read.
+  `--skip-same-extracts` dumps each side's `extracts` of a tree first, stopping at the first that differs from the first
+  side's, and skips the tree's `--bin` dumps where none differs, with one
+  `SKIPPED <tree> same extracts on every side <extracts dump>` line of four columns, which those readers pass over.
+  Pass it only for sides that differ in extraction alone, such as a C++ repair: equal extraction says nothing of
+  resolution.
   Build progress is mixed into its output: select the dumps with `rg '^<side> '`, not `tail`.
 - A script that starts several harness commands and returns before they end may run only the first: await each
   command inside the script that starts it, or give one `dump many` every side and tree.
