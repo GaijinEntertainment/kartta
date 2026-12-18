@@ -18,12 +18,12 @@ give more lines around them to make them unique. --reverse undoes an applied sub
 the find lines again, so a substitution tried on one's own worktree is taken back; a substitution whose replace block
 is empty cannot be undone this way. --check takes one or more substitution files and changes nothing: it names on
 stderr each file whose find lines do not occur once, or that it cannot read, and exits 0 when every file would apply,
-2 otherwise.
+2 otherwise. A path that is absolute or leads out of the worktree is refused in each mode as a stale file is.
 """
 
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePath
 
 
 def parse(text):
@@ -40,6 +40,8 @@ def parse(text):
 
 def locate(worktree, substitution, reverse):
     path, find, replace = parse(substitution.read_text(encoding="utf-8"))
+    if PurePath(path).anchor or not (worktree / path).resolve().is_relative_to(worktree.resolve()):
+        raise LookupError(f"{path} is absolute or leads out of the worktree")
     if reverse:
         if not replace:
             raise ValueError("the '--- replace' block is empty, so nothing marks where to undo it")

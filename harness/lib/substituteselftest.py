@@ -69,6 +69,36 @@ class Substitute(unittest.TestCase):
         self.assertIn("usage:", done.stderr)
         self.assertEqual((self.root / "src/lib.rs").read_text(encoding="utf-8"), SOURCE)
 
+    def test_a_path_out_of_the_worktree_is_refused(self):
+        worktree, outside = self.root / "worktree", self.root / "outside.txt"
+        (worktree / "a").mkdir(parents=True)
+        inside = worktree / "a" / "inside.txt"
+        for kept in (outside, inside):
+            kept.write_text("keep me\n", encoding="utf-8")
+        paths = ["../outside.txt", str(outside), "a/../../outside.txt", "../missing.txt", str(inside)]
+        try:
+            (worktree / "link").symlink_to(self.root, target_is_directory=True)
+            paths.append("link/outside.txt")
+        except OSError:
+            pass
+        subs = []
+        for number, path in enumerate(paths):
+            sub = self.root / f"escape-{number}.sub"
+            replace = "" if number == 1 else "changed\n"
+            sub.write_text(f"path: {path}\n--- find\nkeep me\n--- replace\n{replace}", encoding="utf-8")
+            subs.append(str(sub))
+            for mode in ((), ("--reverse",)):
+                done = self.run_substitute(*mode, str(worktree), str(sub))
+                self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+                self.assertIn(f"{path} is absolute or leads out of the worktree", done.stderr)
+        done = self.run_substitute("--check", str(worktree), *subs)
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+        self.assertEqual([line.split(": ")[0] for line in done.stderr.splitlines()], subs)
+        self.assertTrue(all(line.endswith(" is absolute or leads out of the worktree")
+                            for line in done.stderr.splitlines()), done.stderr)
+        for kept in (outside, inside):
+            self.assertEqual(kept.read_text(encoding="utf-8"), "keep me\n")
+
     def test_apply_then_reverse_restores_the_file(self):
         once = self.sub("once.sub", "fn a() {}")
         done = self.run_substitute(str(self.root), once)
