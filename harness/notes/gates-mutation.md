@@ -40,7 +40,10 @@
   binding's `package.json`, and the run puts back what was there before it. It keeps each failing run's output in the
   directory the last line names as `logs=`.
   `gates flake --binary <test-bin> --image <image> --cpus <cpus> <runs> [test binary args]` runs a Linux test binary in
-  a container of `<image>` capped at `<cpus>` instead, and keeps each failing run's output the same way. Build the
+  a container of `<image>` capped at `<cpus>` instead, and keeps each failing run's output the same way.
+  `--disk-bps <rate>` (as docker reads it, `4mb`) throttles reads and writes of every disk the image lists under
+  `/sys/block` and names them on the first line; `--memory <size>` caps the container, so that buffered writes reach
+  the throttled disk instead of the page cache. Build the
   binary in the Linux gate's image with `cargo test --locked --no-run -p <crate>` into a mounted `CARGO_TARGET_DIR`,
   pass the path its `Executable` line names with the mount point replaced by the host directory mounted there, and pin
   `<image>` by digest.
