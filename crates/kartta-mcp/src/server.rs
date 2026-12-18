@@ -7,8 +7,9 @@ use std::{fmt, iter};
 
 use kartta::{
     CancelToken, ChangeQuery, Graph, Hit, Limits, OutsideImplementations, Region, Search,
-    SegmentQuery, Selector, SiteQuery, SourceOptions, SymbolKind, UnmatchedKind, ask_reading,
-    is_parent, is_referent, nearest_definitions, selects_as_callers, suggestions,
+    SegmentQuery, Selector, SiteQuery, SourceOptions, SymbolKind, TaskFile, TaskFiles,
+    UnmatchedKind, ask_reading, is_parent, is_referent, nearest_definitions, selects_as_callers,
+    suggestions,
 };
 use kartta_fs::{
     Case, EntryKind, Filter, FuzzyOptions, GlobOptions, GrepOptions, Index, ListError, ListOptions,
@@ -28,12 +29,12 @@ use crate::params::{
     FindFilesParams, FindImplementationsParams, FindImportersParams, FindReferencesParams,
     FindSymbolsParams, FindUnusedParams, GlobFilesParams, GrepParams, ImpactOfChangeParams,
     ImpactOfEditParams, IndexRootParams, IndexStatsParams, ListDirParams, Parameters,
-    ReadDefinitionsParams, RefreshParams,
+    ReadDefinitionsParams, RefreshParams, TaskFilesParams,
 };
 use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relative};
 use crate::render::{
     self, AMBIGUOUS_LISTED, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk,
-    NameDefinitions, PathAsk, Read, SUGGESTIONS, Selection, SiteFilter, Unbuilt, Unmatched,
+    NameDefinitions, PathAsk, Ranked, Read, SUGGESTIONS, Selection, SiteFilter, Unbuilt, Unmatched,
     UnusedAsk,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
@@ -67,6 +68,9 @@ const PATHS_LISTED: usize = 200;
 
 /// How many hits `find_symbols` answers when the call names no limit.
 const SYMBOLS: usize = 20;
+
+/// How many files `task_files` answers when the call names no limit.
+const TASK_FILES: usize = 20;
 
 /// How many names one `read_definitions` call reads at most.
 const DEFINITION_NAMES: usize = 10;
@@ -389,6 +393,57 @@ fn selected<'g>(indexed: &'g Indexed, languages: Option<&[String]>) -> Vec<(&'g 
         .graphs()
         .filter(|(family, _)| CATALOG.selects(languages, family))
         .collect()
+}
+
+/// The files the `searched` graphs rank for `task`, at most `limit`: each graph's best files outside test code,
+/// then its test files, merged across the graphs by their scores as each graph gives them.
+fn ranked_files<'g>(searched: &[(&'g str, &'g Graph)], task: &str, limit: usize) -> Ranked<'g> {
+    let answers: Vec<(&str, TaskFiles<'_>)> = (searched.iter())
+        .map(|&(family, graph)| (family, sources_first(graph, task, limit)))
+        .collect();
+    let total = answers.iter().map(|(_, found)| found.total).sum();
+    let unmatched = (answers.split_first()).map_or_else(Vec::new, |((_, first), rest)| {
+        (first.unmatched_words.iter())
+            .filter(|word| {
+                rest.iter()
+                    .all(|(_, found)| found.unmatched_words.contains(word))
+            })
+            .cloned()
+            .collect()
+    });
+    let (words, dropped_words) = (answers.first()).map_or((Vec::new(), 0), |(_, found)| {
+        (found.words.clone(), found.dropped_words)
+    });
+    let mut files: Vec<(&str, TaskFile<'_>)> = (answers.into_iter())
+        .flat_map(|(family, found)| found.files.into_iter().map(move |file| (family, file)))
+        .collect();
+    files.sort_by(|(_, left), (_, right)| {
+        (left.test.cmp(&right.test))
+            .then(right.score.total_cmp(&left.score))
+            .then(left.path.cmp(right.path))
+    });
+    files.truncate(limit);
+    Ranked {
+        files,
+        total,
+        words,
+        unmatched,
+        dropped_words,
+        searched: !searched.is_empty(),
+    }
+}
+
+/// `graph`'s files ranked for `task`, as many as it takes to hold `limit` outside test code, or all it ranks.
+fn sources_first<'g>(graph: &'g Graph, task: &str, limit: usize) -> TaskFiles<'g> {
+    let mut asked = limit;
+    loop {
+        let found = graph.task_files(task, asked);
+        let sources = found.files.iter().filter(|file| !file.test).count();
+        if sources >= limit || found.files.len() >= found.total {
+            return found;
+        }
+        asked = asked.saturating_mul(2);
+    }
 }
 
 /// Compiles a list of globs, or `None` for an empty one.
@@ -931,6 +986,38 @@ impl Server {
                 p.languages.as_deref().map(echo).as_deref(),
                 &found,
                 &coverage,
+            ))
+        })
+        .await
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "Rank the files a change described in words concerns - a task, an issue title, a commit \
+                       subject - where find_symbols takes a name. A file scores by BM25 over the words of its \
+                       definitions' names, its path and the names it calls, uses and includes; no body, comment or \
+                       history is read, so grep for a task worded unlike its code. Files outside test code come \
+                       first, then test files (role=test), each listing up to 3 of its symbols outside test code \
+                       that hold the most task words. Words under 3 characters, common English words and words past \
+                       the 16th (dropped_words=) are not looked for; unmatched= names those no file holds."
+    )]
+    async fn task_files(
+        &self,
+        Parameters(p): Parameters<TaskFilesParams>,
+    ) -> Result<String, String> {
+        if p.task.trim().is_empty() {
+            return Err(
+                "task is blank - describe the change in words, e.g. a commit subject".to_owned(),
+            );
+        }
+        CATALOG.check(p.languages.as_deref())?;
+        self.answer(&p.root, move |indexed| {
+            let limit = p.limit.map_or(TASK_FILES, NonZeroUsize::get);
+            let searched = selected(indexed, p.languages.as_deref());
+            let ranked = ranked_files(&searched, &p.task, limit);
+            Ok(render::task_files(
+                p.languages.as_deref().map(echo).as_deref(),
+                &ranked,
             ))
         })
         .await
@@ -1591,11 +1678,11 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     Call index_root with the repository's absolute root when index_stats shows no index of it. An \
     index_root whose build runs past 30 s answers status=\"building\": call index_stats until it answers \
     the index. Each language has its own code \
-    graph, and no tool follows a link from one language into another, such as a call through FFI, but \
+    graph, and no tool follows a link between languages, such as a call through FFI, but \
     find_importers lists the C++, DSHL, JS/TS and Jam files whose include, import or Sources names a \
     file of another language. A path or \
-    a path_prefix the index does not hold is a tool error that names what is wrong with it and the nearest \
-    paths it holds. Every answer counts in one vocabulary: total= is every record an element counted, \
+    a path_prefix the index does not hold is a tool error naming what is wrong with it and the nearest \
+    paths held. Every answer counts in one vocabulary: total= is every record an element counted, \
     shown= how many it lists where it lists fewer, truncated=\"true\" marks a list or a body that is \
     incomplete, and hops= a distance along calls or imports. \
     loc= is file:start-end, a definition's span, or file:line for one line, and lines= is that span without \
@@ -1606,7 +1693,7 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     \"guess\" (bound by the name alone otherwise) marks a weakly bound call or use, and an unmarked one is \
     certain. A name no definition carries answers up to 5 close alternatives (did you mean): those named one \
     edit from it, which one_edit= counts, or else the best search hits. \
-    at= is the line of a call or a use, in the file of the symbol that calls or uses. through= names the \
+    at= is the line of a call or a use, in the calling or using symbol's file. through= names the \
     interface, trait or base-class method a call binds through, so another implementation may run, or the Go \
     field of function type it calls, which holds the function. in_closure= calls only from closures. \
     passed_over= counts the other symbols a name selects, the first 5 listed as <candidate/> records: pass \
@@ -1617,9 +1704,10 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     definition because several may be meant, the first 20 listed as <ambiguous/> records in find_callers and \
     find_references, those in files that see the symbol first, excluded= what a filter of the call (excludes, \
     skip_dotfiles, sites_under) left out, and unresolved= the calls into code the graph does not hold. \
-    Intent map: locate a file by name -> find_files; list files matching a glob -> glob_files; see what one \
-    directory contains -> list_dir; find lines of text by regex / quote the exact code -> grep; where is X \
-    defined -> find_symbols; where in this known file is X -> file_outline; read the source of X, Y, Z -> \
+    Intent map: locate a file by name -> find_files; list files matching a glob -> glob_files; list one \
+    directory -> list_dir; find lines of text by regex / quote the exact code -> grep; where is X \
+    defined -> find_symbols; files a task in words touches -> task_files; where in this \
+    known file is X -> file_outline; read the source of X, Y, Z -> \
     read_definitions; who calls X / what breaks if I change it -> find_callers; what does X call -> \
     find_callees; where is X used -> find_references; does X reach Y through calls -> find_call_path; what \
     implements X -> find_implementations; what code does nothing call -> find_unused; which files import \

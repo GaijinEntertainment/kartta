@@ -140,6 +140,7 @@ fn the_server_lists_its_tools() {
             format!("list_dir {read_only}"),
             format!("read_definitions {read_only}"),
             format!("refresh {idempotent}"),
+            format!("task_files {read_only}"),
         ],
         "a tool that changes nothing is read-only, and one that changes the index is safe to repeat"
     );
@@ -168,7 +169,7 @@ fn the_explicit_set_is_served_by_its_name_in_any_case() {
     let explicit = served(Some("explicit"));
 
     assert_eq!(served(Some(" Explicit ")), explicit);
-    assert_eq!(explicit.0.as_array().map(Vec::len), Some(19));
+    assert_eq!(explicit.0.as_array().map(Vec::len), Some(20));
 }
 
 /// The most characters a tool description holds: what the tool answers, when to call it or a neighbor, and the limits
@@ -336,6 +337,7 @@ fn every_optional_argument_reads_null_as_omitted() {
         "globs": ["**"],
         "patterns": ["Greet"],
         "query": "Greet",
+        "task": "greet the service",
         "name": "Greet",
         "names": ["Greet"],
         "from": "main",
