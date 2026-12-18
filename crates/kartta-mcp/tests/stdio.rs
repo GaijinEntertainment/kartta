@@ -218,6 +218,16 @@ fn the_tool_list_stays_within_its_budget() {
 }
 
 #[test]
+fn the_tool_list_states_no_schema_dialect_and_no_null_default() {
+    let mut client = Client::start(&[]);
+
+    let listed = client.request("tools/list", &json!({})).to_string();
+
+    assert!(!listed.contains("\"$schema\""), "{listed}");
+    assert!(!listed.contains("\"default\":null"), "{listed}");
+}
+
+#[test]
 fn the_instructions_send_an_agent_to_index_stats_before_it_builds() {
     let client = Client::start(&[]);
 
