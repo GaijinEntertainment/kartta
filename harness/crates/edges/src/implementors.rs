@@ -5,7 +5,10 @@
 //! usage: implementors <root> <out.tsv> [language[,language...]=typescript,tsx,javascript]
 //! out.tsv: impl_file \t impl_qn \t impl_line \t type_file \t type_qn \t type_line \t 0 \t impl_line
 //! stderr: build time, pair and type counts.
+//! A tab, line feed or carriage return inside a path is written as `\t`, `\n` or `\r`, so each row keeps its field
+//! count; a backslash is written as it is, so a reader that takes a path field as written reads every other path.
 
+use std::borrow::Cow;
 use std::io::{BufWriter, Write};
 use std::time::Instant;
 
@@ -69,14 +72,15 @@ fn main() {
                     continue;
                 }
                 types += 1;
+                let type_file = escaped(ty.file);
                 for implementor in &answer.found {
                     let symbol = implementor.symbol;
                     lines.push(format!(
                         "{}\t{}\t{}\t{}\t{}\t{}\t0\t{}",
-                        symbol.file,
+                        escaped(symbol.file),
                         symbol.qualified_name,
                         symbol.line,
-                        ty.file,
+                        type_file,
                         ty.qualified_name,
                         ty.line,
                         symbol.line
@@ -99,4 +103,11 @@ fn main() {
     }
     out.flush().expect("the output file");
     eprintln!("pairs={pairs} types={types}");
+}
+
+fn escaped(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\t', '\n', '\r']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
 }

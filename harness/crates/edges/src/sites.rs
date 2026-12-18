@@ -11,7 +11,10 @@
 //! ms.tsv, when given: path \t ms, the milliseconds each file of the family took to list its definitions' uses, in the
 //! index's order, for a dump that runs long.
 //! stderr: build time, resolution summary, and the sum over definitions of the uses no definition took.
+//! A tab, line feed or carriage return inside a path is written as `\t`, `\n` or `\r`, so each row keeps its field
+//! count; a backslash is written as it is, so a reader that takes a path field as written reads every other path.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{BufWriter, Write};
 use std::time::Instant;
@@ -83,14 +86,15 @@ fn main() {
                     continue;
                 }
                 ambiguous += references.ambiguous;
+                let target_file = escaped(target.file);
                 for reference in references.sites.iter().filter(|reference| !reference.call) {
                     let user = reference.site_of;
                     uses.push(format!(
                         "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                        user.file,
+                        escaped(user.file),
                         user.qualified_name,
                         user.line,
-                        target.file,
+                        target_file,
                         target.qualified_name,
                         target.line,
                         reference.confidence,
@@ -109,7 +113,7 @@ fn main() {
     let (mut uses, mut ambiguous) = (0usize, 0usize);
     for (path, (lines, file_ambiguous, took)) in paths.iter().zip(per_file) {
         if let (Some(times), Some(took)) = (&mut times, took) {
-            writeln!(times, "{path}\t{:.3}", took.as_secs_f64() * 1e3).expect("the ms file");
+            writeln!(times, "{}\t{:.3}", escaped(path), took.as_secs_f64() * 1e3).expect("the ms file");
         }
         ambiguous += file_ambiguous;
         for line in lines {
@@ -122,4 +126,11 @@ fn main() {
         times.flush().expect("the ms file");
     }
     eprintln!("uses={uses} ambiguous_per_symbol_sum={ambiguous}");
+}
+
+fn escaped(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\t', '\n', '\r']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
 }

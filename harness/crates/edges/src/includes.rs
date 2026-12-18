@@ -5,7 +5,10 @@
 //! usage: includes <root> <out.tsv> [language[,language...]=php]
 //! out.tsv: includer_file \t includes \t 0 \t included_file \t file \t 0 \t 0 \t 0
 //! stderr: build time, include and file counts.
+//! A tab, line feed or carriage return inside a path is written as `\t`, `\n` or `\r`, so each row keeps its field
+//! count; a backslash is written as it is, so a reader that takes a path field as written reads every other path.
 
+use std::borrow::Cow;
 use std::io::{BufWriter, Write};
 use std::time::Instant;
 
@@ -52,9 +55,10 @@ fn main() {
         .par_iter()
         .flat_map_iter(|path| {
             let found = graph.dependents(path, 1, 0).map(|answer| answer.found).unwrap_or_default();
+            let included = escaped(path);
             found
                 .into_iter()
-                .map(|includer| format!("{}\tincludes\t0\t{path}\tfile\t0\t0\t0", includer.file))
+                .map(|includer| format!("{}\tincludes\t0\t{included}\tfile\t0\t0\t0", escaped(includer.file)))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -65,4 +69,11 @@ fn main() {
     }
     out.flush().expect("the output file");
     eprintln!("includes={} files={}", lines.len(), paths.len());
+}
+
+fn escaped(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\t', '\n', '\r']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
 }
