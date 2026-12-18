@@ -43,3 +43,14 @@ history, where the subject states the task and the diff names the files.
 | kartta, `5144f613^..1499ec02`, `--path crates/` (Rust) | 9 of 60 | 8 of 30 |
 | caddyserver/caddy at `23ef0d17ecbf` (Go) | 26 of 38 | 22 of 30 |
 | pypa/pip at `4a5856756699`, `--path src/pip/_internal/` (Python) | 27 of 61 | 21 of 30 |
+
+`task_files` with `{"task": "{subject}"}`, `kartta-mcp` at `a8417aac`, the same 30 commits per tree (2026-12-18):
+
+| Tree, commit, walk | Changed files hit | Commits with a hit |
+| --- | ---: | ---: |
+| kartta, `5144f613^..1499ec02`, `--path crates/` (Rust) | 27 of 60 | 22 of 30 |
+| caddyserver/caddy at `23ef0d17ecbf` (Go) | 35 of 38 | 28 of 30 |
+| pypa/pip at `4a5856756699`, `--path src/pip/_internal/` (Python) | 40 of 61 | 25 of 30 |
+
+On kartta every graph answers, so files of the other languages rank among the Rust ones: with `"languages": ["rust"]`
+added, the same commits hit 29 of 60 changed files and 23 of 30 commits.
