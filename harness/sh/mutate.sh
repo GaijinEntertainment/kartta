@@ -209,7 +209,7 @@ for patch in "${patches[@]}"; do
   done
   if [[ -n $stale ]]; then
     undo
-    print -- "STALE $stale (its lines occur nowhere or more than once, so it proves nothing)" | tee -a "$log"
+    print -- "STALE $stale (it does not apply, so it proves nothing)" | tee -a "$log"
     (( fail += 1 ))
     continue
   fi
