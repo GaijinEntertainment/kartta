@@ -268,11 +268,14 @@ def binary(key, source_of, bin_name, threads):
         shutil.copyfile(checkout / "Cargo.lock", harness / "Cargo.lock")
         env = dict(os.environ, CARGO_TARGET_DIR=str(CACHE / "target"), CARGO_BUILD_JOBS=str(threads))
         started = time.monotonic()
-        subprocess.run(
+        build = subprocess.run(
             ["cargo", "build", "--release", "-q", "--manifest-path", str(harness / "Cargo.toml"), "--bin", bin_name],
-            check=True,
+            check=False,
             env=env,
         )
+        if build.returncode != 0:
+            sys.exit(f"dump one: cargo build of {bin_name} at key {key} exited {build.returncode}; "
+                     "cargo's errors are above")
         if isinstance(source_of, Path) and resolve(str(source_of))[0] != key:
             sys.exit(f"{source_of} changed while {bin_name} built for key {key}, so the bin holds either state; "
                      "hold edits until the build ends, then run again")
