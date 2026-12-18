@@ -73,18 +73,24 @@
 
 ## Keys and the cache
 
-- A commit's dumps are keyed by the commit. A checkout's are keyed by its HEAD plus a digest of its uncommitted changes
-  to what the bins build from, so an uncommitted variant needs no harness of its own, and a doc edit reuses the bins.
+- A commit's dumps are keyed by a digest of what the bins build from at it (`crates/`, the manifests, the toolchain
+  pin, `.cargo/`), so two commits whose built sources match, as a reworded commit and its original or a docs-only
+  commit and its parent, share bins and dumps. A checkout's are keyed by its HEAD's key plus a digest of its
+  uncommitted changes to the same paths, so an uncommitted variant needs no harness of its own, and a doc edit reuses
+  the bins. `dump one <a> --same <b>` says in one line whether two revisions or checkouts share a key, and so every
+  dump: exit 0 when they do, 1 when they do not.
   The key is taken on each call: a loop of your own takes it once with `--print-key` and passes `--expect-key K`, which
   refuses a checkout edited since (`dump many` does this). Hold edits until a loop ends.
 - A dump is cached per tree path beside the tree's state (a git tree's HEAD and a digest of its uncommitted changes, or
   each file's path, size and time), so a tree that moved is dumped again.
-- A key unused for 48 hours is pruned, unless `--pin WHY` marked it or a live `unit-*` branch of the configured
-  checkout names it (its commits before and after a rebase, and their bases).
-- `dump prune` removes those keys at once, whatever their age, with their worktree registrations, and keeps the tip of
-  `origin/main` and a key a `dump one` run holds; it waits for a build that runs, and prints the cache's size and keys
-  before and after. Run it after a unit lands, and not while a comparison reads the dumps of a key nothing holds: a
-  run holds its key only until `dump one` exits, before `dump families` or `edges delta` reads the file.
+- A key records in its `commits` file each commit it was asked for, a checkout's HEAD among them. A key unused for 48
+  hours is pruned, unless `--pin WHY` marked it or a live `unit-*` branch of the configured checkout holds a commit
+  it records (its commits before and after a rebase, and their bases).
+- `dump prune` removes those keys at once, whatever their age, with their worktree registrations, and keeps the key
+  of `origin/main`'s tip and a key a `dump one` run holds; it waits for a build that runs, and prints the cache's
+  size and keys before and after. Run it after a unit lands, and not while a comparison reads the dumps of a key
+  nothing holds: a run holds its key only until `dump one` exits, before `dump families` or `edges delta` reads the
+  file.
 - `dump one` states the cache's size and keys on stderr after each bin it builds, the step that adds a bin to the
   cache, and for a commit its checkout too, so a growing cache shows before the disk fills. A dump that reuses a built
   bin adds its TSV without a size line. `dump many` passes the line on; `dump families` and `time dhatpair` keep a

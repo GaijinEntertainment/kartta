@@ -213,7 +213,7 @@ def main():
     # a checkout edited mid-run would give later families another state, so every dump holds the key taken here
     keys = {rev: subprocess.run([*DUMPCACHE, rev, "--print-key"], capture_output=True, text=True,
                                 check=True).stdout.split()[-1] for rev in dict.fromkeys((args.rev_a, args.rev_b))}
-    if keys[args.rev_a] == keys[args.rev_b]:
+    if keys[args.rev_a] == keys[args.rev_b] and commit_of(args.rev_a) == commit_of(args.rev_b):
         print(f"dump families: {args.rev_a} and {args.rev_b} are one state, key {keys[args.rev_a]}, and every family "
               "of a state compared with itself reads SAME: name two revisions", file=sys.stderr)
         sys.exit(2)
