@@ -10,7 +10,10 @@
 //! listed is at most `LISTED`; total counts every implementor within the depth; by_method_set counts the listed ones
 //! that name the type nowhere. Each blanket impl is one column, in path order.
 //! stderr: build time, the rows, and the sums of listed, total and blanket impls.
+//! A tab, line feed or carriage return inside a path is written as `\t`, `\n` or `\r`, so each row keeps its field
+//! count; a backslash is written as it is, so a reader that takes a path field as written reads every other path.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write};
@@ -113,7 +116,7 @@ fn row(graph: &Graph, definition: &Definition<'_>) -> Option<(String, [usize; 3]
         .count();
     let mut row = format!(
         "{}\t{}\t{}\t{}\t{}\t{}\t{by_method_set}",
-        ty.file,
+        escaped(ty.file),
         ty.qualified_name,
         ty.line,
         ty.kind,
@@ -121,7 +124,14 @@ fn row(graph: &Graph, definition: &Definition<'_>) -> Option<(String, [usize; 3]
         answer.total
     );
     for blanket in &answer.blanket_impls {
-        write!(row, "\tblanket:{}:{}", blanket.file, blanket.line).expect("a String");
+        write!(row, "\tblanket:{}:{}", escaped(blanket.file), blanket.line).expect("a String");
     }
     Some((row, [answer.found.len(), answer.total, answer.blanket_impls.len()]))
+}
+
+fn escaped(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\t', '\n', '\r']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
 }

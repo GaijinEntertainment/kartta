@@ -11,7 +11,10 @@
 //! ms.tsv, when given: path \t ms, the milliseconds each file of the family took to walk its definitions' callees, in
 //! the index's order, for a dump that runs long.
 //! stderr: build time, resolution summary.
+//! A tab, line feed or carriage return inside a path is written as `\t`, `\n` or `\r`, so each row keeps its field
+//! count; a backslash is written as it is, so a reader that takes a path field as written reads every other path.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{BufWriter, Write};
 use std::time::Instant;
@@ -86,15 +89,16 @@ fn main() {
                     continue;
                 }
                 roots.push((root.file.to_owned(), root.line, root.qualified_name.to_owned()));
+                let root_file = escaped(root.file);
                 unresolved += walk.unresolved;
                 for reached in &walk.reached {
                     let callee = reached.symbol;
                     lines.push(format!(
                         "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                        root.file,
+                        root_file,
                         root.qualified_name,
                         root.line,
-                        callee.file,
+                        escaped(callee.file),
                         callee.qualified_name,
                         callee.line,
                         reached.confidence,
@@ -105,10 +109,10 @@ fn main() {
                 if let Some(itself) = walk.self_call {
                     lines.push(format!(
                         "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                        root.file,
+                        root_file,
                         root.qualified_name,
                         root.line,
-                        root.file,
+                        root_file,
                         root.qualified_name,
                         root.line,
                         itself.confidence,
@@ -127,7 +131,7 @@ fn main() {
     let (mut pairs, mut unresolved) = (0usize, 0usize);
     for (path, (lines, roots, file_unresolved, took)) in paths.iter().zip(per_file) {
         if let (Some(times), Some(took)) = (&mut times, took) {
-            writeln!(times, "{path}\t{:.3}", took.as_secs_f64() * 1e3).expect("the ms file");
+            writeln!(times, "{}\t{:.3}", escaped(path), took.as_secs_f64() * 1e3).expect("the ms file");
         }
         all_roots.extend(roots);
         unresolved += file_unresolved;
@@ -141,4 +145,11 @@ fn main() {
         times.flush().expect("the ms file");
     }
     eprintln!("pairs={pairs} unresolved={unresolved} roots={}", all_roots.len());
+}
+
+fn escaped(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\t', '\n', '\r']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
 }

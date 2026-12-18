@@ -4,7 +4,7 @@
 //! start line are the key those dumps name a definition by, so a reader joins this dump to them on it. A backslash,
 //! tab, line feed or carriage return inside a file or a qn is written as `\\`, `\t`, `\n` or `\r`, as the `unbound`
 //! bin writes them, so each definition is one row of five fields; a reader unescapes both before it joins them to
-//! `edges` and `sites`, which write them raw.
+//! `edges` and `sites`, which escape only a tab, line feed or carriage return in a path and write a qn raw.
 //!
 //! usage: defs <root> <out.tsv> [language[,language...]=rust]
 //! out.tsv: file \t qn \t kind \t line \t end_line
