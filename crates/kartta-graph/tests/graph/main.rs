@@ -24,6 +24,7 @@ mod packages;
 mod resolution;
 mod search;
 mod stats;
+mod task;
 mod typed;
 
 use kartta_graph::Graph;

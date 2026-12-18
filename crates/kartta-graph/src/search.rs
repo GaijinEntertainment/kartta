@@ -503,7 +503,7 @@ fn word_set<'s>(
     clippy::cast_possible_truncation,
     reason = "a word set keeps 32 bits of the hash; a collision only adds a file the search then splits and counts"
 )]
-fn word_hash(word: &str) -> u32 {
+pub(crate) fn word_hash(word: &str) -> u32 {
     FixedState::default().hash_one(word) as u32
 }
 
@@ -677,7 +677,7 @@ fn lead_exact(scored: &mut Vec<(SymbolAt, Scored)>, exact: &[SymbolAt]) {
     }
 }
 
-fn inverse_frequency(definitions: f64, holders: f64) -> f64 {
+pub(crate) fn inverse_frequency(definitions: f64, holders: f64) -> f64 {
     ((definitions - holders + 0.5) / (holders + 0.5)).ln_1p()
 }
 
@@ -689,6 +689,6 @@ fn saturation(count: f64, words: f64, mean_words: f64) -> f64 {
     clippy::cast_precision_loss,
     reason = "counts of definitions and of their words stay far below 2^52, past which an f64 drops units"
 )]
-const fn real(count: usize) -> f64 {
+pub(crate) const fn real(count: usize) -> f64 {
     count as f64
 }

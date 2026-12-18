@@ -131,6 +131,8 @@ fn a_graph_counts_every_byte_its_files_and_queries_left_allocated() {
     assert!(graph.remove("srv/s7/server.go"));
     let found = pool.install(|| graph.search("server serve", 5).total);
     assert!(found > 0, "the search reads the files' words");
+    let ranked = pool.install(|| graph.task_files("server serve", 5).total);
+    assert!(ranked > 0, "the task search builds the files' fields");
     let callers = graph.callers("Close", Limits::new(2));
     drop(callers);
 

@@ -11,6 +11,11 @@ impl Str {
     const fn slot(self) -> usize {
         self.0.get() as usize - 1
     }
+
+    /// The string's place among the strings of its arena, from 0 to one less than [`Strings::len`].
+    pub(crate) const fn index(self) -> usize {
+        self.slot()
+    }
 }
 
 // shortcut: a string is never removed, so a graph refreshed many times keeps the names of files it no longer holds —
@@ -61,6 +66,10 @@ impl Strings {
         self.table
             .find(hash, |&id| self.resolve(id) == text)
             .copied()
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.spans.len()
     }
 
     pub(crate) fn resolve(&self, id: Str) -> &str {

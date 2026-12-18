@@ -20,6 +20,7 @@ use crate::stored::{
     ValueTypes,
 };
 use crate::strings::{Str, Strings};
+use crate::task::TaskTerms;
 use crate::twins::{without_arguments, without_own_arguments};
 
 pub(crate) const QUALIFIER_SEPARATORS: [char; 5] = ['.', ':', '\\', '#', '/'];
@@ -61,6 +62,7 @@ pub struct Graph {
     // constraint: by slot and apart from `StoredFile`, as only a C++ file that names its library's namespace in a
     // `using` holds one, and few of those
     library_uses: HashMap<u32, Box<[HeldLibraryUse]>, FixedState>,
+    pub(crate) task_terms: TaskTerms,
     pub(crate) symbols: usize,
 }
 
@@ -283,6 +285,7 @@ impl Graph {
             exports_only,
             blanket_impls,
             library_uses,
+            task_terms,
             symbols: _,
         } = self;
         let held_files: usize = files
@@ -324,6 +327,7 @@ impl Graph {
             + (library_uses.values())
                 .map(|held| size_of_val(&**held))
                 .sum::<usize>()
+            + task_terms.allocated_bytes()
     }
 
     /// Takes in one file's extraction, replacing whatever the graph held for the same path.
@@ -345,6 +349,7 @@ impl Graph {
             self.by_path.insert(path, slot);
             slot
         };
+        self.task_terms.unbuild(slot, self.files.len());
         let file = self.store(path, extraction);
         if let (Some(package), Some(dependencies)) = (file.package, &extraction.dependencies) {
             self.note_built_with(package, dependencies);
@@ -393,6 +398,7 @@ impl Graph {
         };
         self.test_modules.take();
         self.forget(slot);
+        self.task_terms.unbuild(slot, self.files.len());
         self.order.remove(slot);
         self.vacant.push(slot);
         true
