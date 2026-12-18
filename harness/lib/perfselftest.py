@@ -25,6 +25,7 @@ import inspect
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -465,6 +466,26 @@ class Perf(unittest.TestCase):
         code, lines = self.compare_runs(floored, "--mask-floor", "--drop-lines", "^<ambiguous ")
         self.assertIn(f"{'find_callers':22} {1:6} {1:6} {0:6} {0:6} {0:6} {0:6} {1:6} {0:9}", lines)
         self.assertEqual(code, 0, lines)
+
+    def test_compare_refuses_a_pattern_that_is_not_a_regular_expression_as_a_usage_error(self):
+        for option, pattern in (("--mask-text", "("), ("--drop-lines", "[")):
+            with self.subTest(option=option):
+                with self.assertRaises(re.error) as invalid:
+                    re.compile(pattern)
+                refused, printed = io.StringIO(), io.StringIO()
+                with tempfile.TemporaryDirectory(prefix="compare-selftest.") as held:
+                    absent = [str(Path(held) / name) for name in ("a.jsonl", "b.jsonl")]
+                    argv, sys.argv = sys.argv, ["parity.py", "compare", *absent, option, pattern]
+                    try:
+                        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(refused), \
+                                self.assertRaises(SystemExit) as exited:
+                            parity.main()
+                    finally:
+                        sys.argv = argv
+                self.assertEqual((exited.exception.code, printed.getvalue()), (2, ""))
+                self.assertEqual(refused.getvalue().splitlines()[-1],
+                                 f"parity.py compare: error: argument {option}: not a regular expression: "
+                                 f"{pattern!r} ({invalid.exception})")
 
     def test_compare_counts_no_dropped_lines_unless_asked(self):
         code, lines = self.compare_runs(self.DROPPED)
