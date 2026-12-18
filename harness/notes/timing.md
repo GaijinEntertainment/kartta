@@ -36,9 +36,9 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   once and runs it under `/usr/bin/time -l` with each switch and with none, and prints per switch the instructions
   retired that the work it turns off costs.
 - `time dhat <base.json> <head.json>`: two dhat profiles by bytes live at the peak, per kartta frame; the profiles come
-  from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree>` runs a cold and
-  a warm dhat build per side and diffs each pair, in a directory of its own per pair and tree under
-  `<cache>/scratch/dhatpair/`, which it prints first.
+  from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree> <threads>`
+  runs a cold and a warm dhat build per side, each bin built and run at `<threads>`, and diffs each pair, in a directory
+  of its own per pair, tree and thread count under `<cache>/scratch/dhatpair/`, which it prints first with the count.
 - `time cacheshare <wirecall> <cache-dir> <root>... [--processes N --threads T --build JSON --merger K]` starts N
   wire builds at once over one content cache directory, each under `/usr/bin/time -l`, and prints each one's figures
   and `content_cache` counts, the batch's wall time and the directory's packs and bytes before and after; `--merger`

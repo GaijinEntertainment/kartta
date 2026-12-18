@@ -1,20 +1,22 @@
 #!/bin/zsh
-# Usage: harness time dhatpair <base-sha> <tip-sha> <tree>: per side on <tree>, one cold dhat build with no content cache
-# and one warm build from a cache of the side's own that the bin fills first, then the dhat diff of each pair. Each pair
-# and tree writes to a directory of its own under scratch/dhatpair, named by the two revisions and the tree's name and
-# path digest, so runs on other pairs or trees keep their profiles and caches.
-(( $# == 3 )) || { print -u2 -- "usage: harness time dhatpair <base-sha> <tip-sha> <tree>"; exit 64; }
+# Usage: harness time dhatpair <base-sha> <tip-sha> <tree> <threads>: per side on <tree>, one cold dhat build with no
+# content cache and one warm build from a cache of the side's own that the bin fills first, then the dhat diff of each
+# pair; the bins build and run at <threads>. Each pair, tree and thread count writes to a directory of its own under
+# scratch/dhatpair, named by the two revisions, the tree's name and path digest and the count, so runs on other pairs,
+# trees or counts keep their profiles and caches.
+(( $# == 4 )) && [[ $4 == <1-> ]] ||
+  { print -u2 -- "usage: harness time dhatpair <base-sha> <tip-sha> <tree> <threads>"; exit 64; }
 setopt err_exit pipe_fail
 K=${HARNESS_CACHE:?run through harness/harness}
 T=${3:A}
-S=$K/scratch/dhatpair/${1//[^A-Za-z0-9._-]/_}-${2//[^A-Za-z0-9._-]/_}-${T:t}-$(print -rn -- $T | shasum | cut -c1-8)
+S=$K/scratch/dhatpair/${1//[^A-Za-z0-9._-]/_}-${2//[^A-Za-z0-9._-]/_}-${T:t}-$(print -rn -- $T | shasum | cut -c1-8)-t$4
 mkdir -p $S
-print "== profiles in $S"
-export CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=4
+print "== profiles in $S at $4 threads"
+export RAYON_NUM_THREADS=$4
 for pair in base=$1 tip=$2; do
   side=${pair%%=*}
   rev=${pair#*=}
-  bin=$("$HARNESS" dump one $rev --bin dhat --print-bin 2>&1 | tail -1) ||
+  bin=$("$HARNESS" dump one $rev --bin dhat --print-bin --threads $4 2>&1 | tail -1) ||
     { print -u2 -- "dump one $rev failed: $bin"; exit 1; }
   mkdir -p $S/cache-$side
   print "== $side cold $(date +%T)"
