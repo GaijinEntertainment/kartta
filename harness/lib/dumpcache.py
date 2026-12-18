@@ -6,17 +6,21 @@ usage: harness dump one <rev|checkout> <tree-root>
                          [--language L[,L...]] [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --bin <any bin> --print-bin [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --print-key
+       harness dump one <rev|checkout> --same <rev|checkout>
 
 <tree-root> is a directory, or the name of a tree `harness config check` lists; anything else is refused before a
 build.
 
-<rev> is any commit the kartta repository's object store holds, a unit's own commits included. A path to a checkout
-(a unit's worktree, committed or not) builds that checkout as it stands: its key is its HEAD plus a digest of its
-uncommitted and untracked changes to what the bins build from (`crates/`, the manifests, the toolchain pin), so a
-variant needs no harness of its own, a code edit makes a new key, and an uncommitted doc edit does not. Such a key's
-directory holds `state.txt`, the changes that made it. The key is taken on each call, so a loop of calls over one
-checkout takes it once with --print-key and passes it to each call as --expect-key, which refuses a checkout edited
-since; a checkout edited while its bin builds is refused after the build.
+<rev> is any commit the kartta repository's object store holds, a unit's own commits included. A commit's key is a
+digest of what the bins build from at it (`crates/`, the manifests, the toolchain pin, `.cargo/`), so two commits
+whose built sources match, as a reworded commit and its original or a docs-only commit and its parent, share bins and
+dumps. A path to a checkout (a unit's worktree, committed or not) builds that checkout as it stands: its key is its
+HEAD's plus a digest of its uncommitted and untracked changes to what the bins build from, so a variant needs no
+harness of its own, a code edit makes a new key, and an uncommitted doc edit does not. Such a key's directory holds
+`state.txt`, the changes that made it. The key is taken on each call, so a loop of calls over one checkout takes it
+once with --print-key and passes it to each call as --expect-key, which refuses a checkout edited since; a checkout
+edited while its bin builds is refused after the build. --same prints one line that says whether two revisions share
+a key, and so every dump, with exit 0 when they do and 1 when they do not.
 
 The dump bins write a TSV that `harness edges delta` (edges, sites, implementors, includes),
 `harness symbols extracts` (extracts), `harness edges ambiguous` (ambiguous) or `harness edges unbound` (unbound)
@@ -59,12 +63,13 @@ Prints the dump's or the binary's path on the last line of stdout. After a build
 and keys.
 
 Builds run one at a time under a lock, into one shared target directory, and each bin is copied out per key. Two
-agents asking for one dump wait on each other, and the second reads the first's file. Keys not used for 48 hours are
-pruned, with their worktrees, unless `--pin` marked them or a live `unit-*` branch names them: a commit the branch
-holds or held before a rebase, the base each of those sat on, or a checkout state on one of them. `harness dump prune`
-removes the same keys at once, whatever their age, and keeps `origin/main`'s tip. A run holds its key until it exits,
-so neither prune removes it under the run. Pin the key of a variant whose
-figure an ADR or a PR cites, so the figure can be read again after its unit is gone.
+agents asking for one dump wait on each other, and the second reads the first's file. Each key records in `commits`
+the commits it was asked for, a checkout's HEAD among them. Keys not used for 48 hours are pruned, with their
+worktrees, unless `--pin` marked them or a live `unit-*` branch holds a commit they record: one the branch holds or
+held before a rebase, or the base each of those sat on. `harness dump prune` removes the same keys at once, whatever
+their age, and keeps the key of `origin/main`'s tip. A run holds its key until it exits, so neither prune removes it
+under the run. Pin the key of a variant whose figure an ADR or a PR cites, so the figure can be read again after its
+unit is gone.
 """
 
 import argparse
@@ -112,7 +117,7 @@ SOURCES = {
 }
 DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous", "unbound", "defs", "implementations"}
 PER_FAMILY = DUMPS - {"extracts"}
-# only what the bins build from keys a checkout, so an uncommitted ADR or README edit reuses the built bins
+# only what the bins build from keys a commit or a checkout, so an ADR or README edit reuses the built bins
 BUILT_FROM = ["--", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]
 
 
@@ -165,14 +170,14 @@ def manifest(checkout):
 
 
 def live_unit_commits():
-    """The 12-digit commits each live `unit-*` branch holds or held, its reflog's tips, with the bases they sit on."""
+    """The commits each live `unit-*` branch holds or held, its reflog's tips, with the bases they sit on."""
     porcelain = git("worktree", "list", "--porcelain").splitlines()
     branches = [line.split()[1] for line in porcelain if line.startswith("branch refs/heads/unit-")]
     commits = set()
     for branch in branches:
         tips = [branch, *git("log", "-g", "--format=%H", branch).split()]
         listed = git("rev-list", "--boundary", *tips, "--not", "origin/main").split()
-        commits.update(commit.lstrip("-")[:12] for commit in listed + git("rev-parse", *tips).split())
+        commits.update(commit.lstrip("-") for commit in listed + git("rev-parse", *tips).split())
     return commits
 
 
@@ -198,12 +203,14 @@ def prune_unlocked(now, keep_seconds=KEEP_SECONDS, held=frozenset()):
             continue
         if live is None:
             live = live_unit_commits()
-        if entry.name[:12] in live:
-            continue
         with (CACHE / f".{entry.name}.lock").open("a") as using:
             try:
                 fcntl.flock(using, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                continue
+            # constraint: a run records its commit under the key's shared lock, so the record is read under this one
+            asked = entry / "commits"
+            if asked.exists() and not live.isdisjoint(asked.read_text().split()):
                 continue
             checkout = entry / "src"
             if checkout.exists():
@@ -232,20 +239,28 @@ def report_size():
           "`harness dump prune` removes what nothing holds", file=sys.stderr)
 
 
+def commit_key(commit, cwd=REPO):
+    """The cache key of a commit: a digest of the trees and files the bins build from at it."""
+    return digest(git("ls-tree", commit, *BUILT_FROM, cwd=cwd), 12)
+
+
 def resolve(rev):
-    """The cache key of `rev`, and the checkout to build it from or the commit to check out."""
+    """The cache key of `rev`, the checkout to build it from or the commit to check out, and the commit the key was
+    taken at."""
     given = Path(rev).expanduser()
     if not given.is_dir():
         commit = git("rev-parse", "--verify", f"{rev}^{{commit}}")
-        return commit[:12], commit
+        return commit_key(commit), commit, commit
     checkout = Path(git("rev-parse", "--show-toplevel", cwd=given))
     head = git("rev-parse", "HEAD", cwd=checkout)
     changes = subprocess.run(["git", "-C", str(checkout), "diff", "HEAD", "--binary", *BUILT_FROM], check=True,
                              capture_output=True).stdout
     untracked = git("ls-files", "--others", "--exclude-standard", "-z", *BUILT_FROM, cwd=checkout).split("\0")
     for name in sorted(filter(None, untracked)):
-        changes += name.encode() + (checkout / name).read_bytes()
-    return (f"{head[:12]}-{digest(changes, 8)}" if changes else head[:12]), checkout
+        data = (checkout / name).read_bytes()
+        changes += f"{name}\0{len(data)}\0".encode() + data
+    key = commit_key(head, cwd=checkout)
+    return (f"{key}-{digest(changes, 8)}" if changes else key), checkout, head
 
 
 def binary(key, source_of, bin_name, threads):
@@ -333,29 +348,43 @@ def main():
     parser.add_argument("--pin", metavar="WHY", help="keep this key from pruning, with the reason written beside it")
     parser.add_argument("--print-key", action="store_true", help="print the key of <rev|checkout>, build nothing")
     parser.add_argument("--expect-key", metavar="K", help="refuse a <rev|checkout> whose key is no longer K")
+    parser.add_argument("--same", metavar="REV", help="say whether REV, a commit or a checkout, shares every dump with "
+                                                      "<rev|checkout>; exit 1 when it does not, build nothing")
     args = parser.parse_args()
-    if not (args.print_bin or args.print_key) and (args.tree is None or args.bin not in DUMPS):
+    if not (args.print_bin or args.print_key or args.same) and (args.tree is None or args.bin not in DUMPS):
         parser.error(f"a dump needs a tree and one of {sorted(DUMPS)}; for {args.bin} pass --print-bin")
 
-    key, source_of = resolve(args.rev)
+    key, source_of, commit = resolve(args.rev)
     if args.print_key:
         print(key)
         return
+    if args.same:
+        other = resolve(args.same)[0]
+        if other == key:
+            print(f"SAME key {key}: {args.rev} and {args.same} build the bins from one source, so every dump of one is "
+                  "the other's")
+            return
+        print(f"NOT SAME: {args.rev} has key {key} and {args.same} key {other}, so the bins build from different "
+              f"sources; `harness dump families {args.rev} {args.same} <tree>` compares their dumps")
+        sys.exit(1)
     if args.expect_key and key != args.expect_key:
         sys.exit(f"{args.rev} has key {key} now, not {args.expect_key}: it was edited after the run took its key, "
                  "so this call would measure another state; hold edits until the run ends")
     # constraint: a prune passes a key whose lock is held, so the handle stays open until the run exits
     using_key = locked(CACHE / f".{key}.lock", fcntl.LOCK_SH)  # noqa: F841 - held for its lock, never read
-    now = time.time()
     revision = CACHE / key
-    if revision.exists():
-        # a run keeps its entry fresh from its start, so a concurrent prune passes it by
-        os.utime(revision)
-    prune(now)
+    revision.mkdir(parents=True, exist_ok=True)
+    with (revision / "commits").open("a+") as record:
+        fcntl.flock(record, fcntl.LOCK_EX)
+        record.seek(0)
+        if commit not in record.read().split():
+            record.write(commit + "\n")
+    # a run keeps its entry fresh from its start, so a concurrent prune passes it by
+    os.utime(revision)
+    prune(time.time())
     if isinstance(source_of, Path) and "-" in key:
         write_state(revision, source_of)
     if args.pin:
-        revision.mkdir(parents=True, exist_ok=True)
         (revision / "pin").write_text(args.pin + "\n")
     if args.print_bin:
         print(binary(key, source_of, args.bin, args.threads))

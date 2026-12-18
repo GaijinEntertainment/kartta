@@ -237,6 +237,8 @@ class Prune(unittest.TestCase):
         cls.git("update-ref", "refs/remotes/origin/main", main_tip)
         cls.git("worktree", "add", "-q", "-b", "unit-1", str(root / "unit-1"), base)
         unit = cls.commit("a live unit's commit", cwd=root / "unit-1")
+        cls.git("reset", "-q", "--hard", base, cwd=root / "unit-1")
+        rebased = cls.commit("the live unit's commit, rebased", cwd=root / "unit-1")
         cls.git("worktree", "add", "-q", "-b", "unit-3", str(root / "unit-3"), root_commit)
         cls.git("branch", "-q", "unit-2", base)
         cls.git("checkout", "-q", "unit-2")
@@ -245,22 +247,28 @@ class Prune(unittest.TestCase):
         cls.git("branch", "-q", "-D", "unit-2")
 
         cls.dumps = root / "cache" / "dumps"
-        cls.gone = gone[:12]
-        cls.main_variant = f"{main_tip[:12]}-0123abcd"
-        for key in (main_tip[:12], base[:12], root_commit[:12], f"{unit[:12]}-0123abcd", cls.gone, cls.main_variant,
-                    "a" * 12, "b" * 12, "c" * 12, "target"):
-            (cls.dumps / key).mkdir(parents=True)
-            (cls.dumps / key / "edges.tsv").write_text("x" * 1000)
-        (cls.dumps / ("a" * 12) / "pin").write_text("an ADR cites it\n")
-        with (cls.dumps / ("b" * 12) / "bin").open("w") as large:
-            large.truncate(100_000_000)
-        cls.git("worktree", "add", "-q", "--detach", str(cls.dumps / cls.gone / "src"), gone)
         config = root / "config.toml"
         config.write_text(f"[kartta]\ncheckout = {json.dumps(cls.repo.as_posix())}\n"
                           f"[paths]\ncache = {json.dumps((root / 'cache').as_posix())}\n")
-
-        cls.prune = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "prune"]
+        harness = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness")]
         cls.env = dict(os.environ, HARNESS_CONFIG=str(config))
+        cls.main_key = subprocess.run([*harness, "dump", "one", main_tip, "--print-key"], check=True,
+                                      capture_output=True, text=True, env=cls.env).stdout.strip()
+        cls.main_variant = f"{cls.main_key}-0123abcd"
+        cls.old = unit[:12]
+        asked = {cls.main_key: main_tip, "base": base, "root": root_commit, "unit-0123abcd": rebased,
+                 "before-rebase": unit, "gone": gone, cls.main_variant: main_tip}
+        for key in (*asked, cls.old, "a" * 12, "b" * 12, "c" * 12, "target"):
+            (cls.dumps / key).mkdir(parents=True)
+            (cls.dumps / key / "edges.tsv").write_text("x" * 1000)
+        for key, commit in asked.items():
+            (cls.dumps / key / "commits").write_text(f"{commit}\n")
+        (cls.dumps / ("a" * 12) / "pin").write_text("an ADR cites it\n")
+        with (cls.dumps / ("b" * 12) / "bin").open("w") as large:
+            large.truncate(100_000_000)
+        cls.git("worktree", "add", "-q", "--detach", str(cls.dumps / "gone" / "src"), gone)
+
+        cls.prune = [*harness, "dump", "prune"]
         with (cls.dumps / f".{'c' * 12}.lock").open("w") as running:
             fcntl.flock(running, fcntl.LOCK_SH)
             cls.pruned = subprocess.run(cls.prune, capture_output=True, text=True, env=cls.env)
@@ -280,23 +288,25 @@ class Prune(unittest.TestCase):
         self.assertEqual(self.pruned.returncode, 0, self.pruned.stdout + self.pruned.stderr)
 
     def test_a_key_no_branch_holds_goes_whatever_its_age(self):
-        self.assertNotIn(self.gone, self.left)
+        self.assertNotIn("gone", self.left)
         self.assertNotIn("b" * 12, self.left)
+
+    def test_a_key_that_records_no_commit_goes_though_its_name_is_a_live_commit(self):
+        self.assertNotIn(self.old, self.left)
 
     def test_a_checkout_state_on_main_tip_goes(self):
         self.assertNotIn(self.main_variant, self.left)
 
     def test_a_removed_key_takes_its_worktree_registration(self):
-        self.assertNotIn(self.gone, self.git("worktree", "list", "--porcelain"))
+        self.assertNotIn("/gone/src", self.git("worktree", "list", "--porcelain"))
 
-    def test_main_tip_a_live_unit_its_base_and_its_tip_a_pin_and_a_running_dump_stay(self):
-        self.assertEqual(len(self.left), 7, sorted(self.left))
-        self.assertTrue({"a" * 12, "c" * 12, "target"} <= self.left)
+    def test_main_tip_a_live_unit_its_base_its_tip_and_its_commit_before_a_rebase_a_pin_and_a_running_dump_stay(self):
+        self.assertEqual(self.left, {self.main_key, "base", "root", "unit-0123abcd", "before-rebase", "a" * 12,
+                                     "c" * 12, "target"})
         self.assertNotIn(f"pruned {'c' * 12}", self.pruned.stderr)
-        self.assertTrue(any(key.endswith("-0123abcd") for key in self.left))
 
     def test_it_reports_the_cache_before_and_after(self):
-        self.assertIn("0.1 GB in 9 keys before, 0.0 GB in 6 keys after", self.pruned.stdout)
+        self.assertIn("0.1 GB in 11 keys before, 0.0 GB in 7 keys after", self.pruned.stdout)
 
     def test_it_waits_for_a_build(self):
         with (self.dumps / ".build.lock").open("w") as building:
@@ -356,7 +366,7 @@ class DumpOne(unittest.TestCase):
         held = tempfile.TemporaryDirectory(prefix="dumpone-selftest.")
         cls.addClassCleanup(held.cleanup)
         cls.root = Path(held.name).resolve()
-        repo = cls.root / "kartta"
+        repo = cls.repo = cls.root / "kartta"
         repo.mkdir()
         (repo / "Cargo.lock").write_text("")
         git = ["git", "-C", str(repo), "-c", "user.name=selftest", "-c", "user.email=selftest@x"]
@@ -365,6 +375,15 @@ class DumpOne(unittest.TestCase):
         subprocess.run([*git, "commit", "-q", "-m", "the root"], check=True)
         cls.commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True,
                                     text=True).stdout.strip()
+        cls.reworded = subprocess.run([*git, "commit-tree", f"{cls.commit}^{{tree}}", "-m", "the root, reworded"],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+        (repo / "README.md").write_text("no bin builds from this\n")
+        (repo / "Cargo.lock").write_text("# a built source\n")
+        for rel in ("README.md", "Cargo.lock"):
+            subprocess.run([*git, "add", rel], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", f"a change to {rel}"], check=True)
+        cls.docs, cls.built = subprocess.run([*git, "rev-parse", "HEAD~1", "HEAD"], check=True, capture_output=True,
+                                             text=True).stdout.split()
         cls.named = cls.tree("named")
         stand_ins = cls.root / "bin"
         stand_ins.mkdir()
@@ -389,12 +408,13 @@ class DumpOne(unittest.TestCase):
         path.mkdir(parents=True)
         return path
 
-    def dump(self, tree, *args, **env):
+    def dump(self, tree, *args, rev=None, **env):
         """The finished run, and the arguments its bin was given, None when no bin ran."""
         calls = self.root / f"{self.id()}.calls"
         calls.unlink(missing_ok=True)
-        done = subprocess.run([*self.harness, self.commit, str(tree), "--threads", "1", *args], capture_output=True,
-                              text=True, cwd=self.root, env=dict(self.env, STAND_IN_CALLS=str(calls), **env))
+        done = subprocess.run([*self.harness, rev or self.commit, str(tree), "--threads", "1", *args],
+                              capture_output=True, text=True, cwd=self.root,
+                              env=dict(self.env, STAND_IN_CALLS=str(calls), **env))
         return done, calls.read_text().splitlines() if calls.exists() else None
 
     def test_a_failed_build_ends_in_one_line_naming_the_bin_and_the_key(self):
@@ -412,6 +432,54 @@ class DumpOne(unittest.TestCase):
                 self.assertEqual(lines[-1], f"dump one: cargo build of implementors at key {self.key} exited 101; "
                                             "cargo's errors are above")
 
+    def test_a_commit_that_changes_no_built_source_is_served_the_dump_of_its_parent(self):
+        tree = self.tree("shared")
+        first, called = self.dump(tree)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIsNotNone(called)
+        for rev in (self.reworded, self.docs):
+            with self.subTest(rev=rev):
+                again, called = self.dump(tree, rev=rev)
+                self.assertEqual(again.returncode, 0, again.stderr)
+                self.assertIsNone(called)
+                self.assertEqual(again.stdout.splitlines()[-1], first.stdout.splitlines()[-1])
+
+    def test_same_says_in_one_line_whether_two_revisions_share_every_dump(self):
+        dumps = self.root / "cache" / "dumps"
+        before = sorted(dumps.rglob("*")) if dumps.exists() else []
+        for other, status, start in ((self.reworded, 0, f"SAME key {self.key}: "),
+                                     (self.docs, 0, f"SAME key {self.key}: "), (self.built, 1, "NOT SAME: ")):
+            with self.subTest(other=other):
+                done = subprocess.run([*self.harness, self.commit, "--same", other], capture_output=True, text=True,
+                                      cwd=self.root, env=self.env)
+                self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+                self.assertEqual(len(done.stdout.splitlines()), 1, done.stdout)
+                self.assertTrue(done.stdout.startswith(start), done.stdout)
+        for other, status, start in ((self.built, 0, "SAME key "), (self.commit, 1, "NOT SAME: ")):
+            with self.subTest(checkout=other):
+                done = subprocess.run([*self.harness, str(self.repo), "--same", other], capture_output=True, text=True,
+                                      cwd=self.root, env=self.env)
+                self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+                self.assertTrue(done.stdout.startswith(start), done.stdout)
+        self.assertEqual(sorted(dumps.rglob("*")) if dumps.exists() else [], before)
+
+    def key_of(self, rev):
+        return subprocess.run([*self.harness, rev, "--print-key"], check=True, capture_output=True, text=True,
+                              env=self.env).stdout.strip()
+
+    def test_a_key_records_each_commit_it_is_asked_for(self):
+        tree = self.tree("recorded")
+        for rev in (self.commit, self.reworded, self.commit):
+            done, _ = self.dump(tree, rev=rev)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        asked = (self.root / "cache" / "dumps" / self.key / "commits").read_text().split()
+        self.assertEqual(asked.count(self.commit), 1, asked)
+        self.assertEqual(asked.count(self.reworded), 1, asked)
+        done, _ = self.dump(self.tree("recorded-checkout"), rev=str(self.repo))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        head = (self.root / "cache" / "dumps" / self.key_of(str(self.repo)) / "commits").read_text().split()
+        self.assertEqual(head, [self.built])
+
     def test_a_configured_tree_dumps_by_its_name(self):
         done, called = self.dump("named")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -422,7 +490,7 @@ class DumpOne(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stderr)
         self.assertIn("names no tree `nowhere`: the trees are named", done.stderr)
         self.assertIsNone(called)
-        self.assertEqual(list((self.root / "cache" / "dumps" / self.commit[:12] / "bin").glob("sites-*")), [])
+        self.assertEqual(list((self.root / "cache" / "dumps" / self.key / "bin").glob("sites-*")), [])
 
     def test_unbound_dumps_with_its_languages_before_its_output(self):
         tree = self.tree("unbound")
@@ -512,7 +580,9 @@ class OneStateOnBothSides(unittest.TestCase):
     def test_a_revision_named_twice_is_refused_before_any_dump(self):
         done = self.families_of(self.head, self.head)
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
-        self.assertIn(f"one state, key {self.head[:12]}", done.stderr)
+        key = subprocess.run([*self.families[:-1], "one", self.head, "--print-key"], check=True, capture_output=True,
+                             text=True, env=self.env).stdout.strip()
+        self.assertIn(f"one state, key {key}", done.stderr)
         self.assertEqual(done.stdout, "")
 
     def test_a_clean_checkout_and_its_head_are_one_state(self):
@@ -525,6 +595,11 @@ class OneStateOnBothSides(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("sources that differ: none", done.stdout)
         self.assertIn(" DIFF=0", done.stdout)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from languages import FAMILIES
+        self.assertEqual([line for line in done.stdout.splitlines() if line.startswith("SAME ")],
+                         [f"SAME {family:8} {'edges':12} by source: no crate it builds from differs"
+                          for family in FAMILIES])
 
 
 class FamiliesDumped(unittest.TestCase):
@@ -582,6 +657,10 @@ class FamiliesDumped(unittest.TestCase):
         return subprocess.run([*self.families, self.base, self.head, str(self.tree), "--skip", self.skip, *args],
                               capture_output=True, text=True, env=dict(self.env, **env))
 
+    def key_of(self, rev):
+        return subprocess.run([*self.families[:-1], "one", rev, "--print-key"], check=True, capture_output=True,
+                              text=True, env=self.env).stdout.strip()
+
     def test_a_dump_past_its_timeout_fails_its_family_and_side_and_is_killed_with_its_build_or_bin(self):
         for stalled in ("cargo", "bin"):
             with self.subTest(stalled=stalled):
@@ -614,7 +693,8 @@ class FamiliesDumped(unittest.TestCase):
         lines = [line for line in done.stdout.splitlines() if line.startswith("SAME ")]
         self.assertEqual(lines, ["SAME rust     sites        1 rows", "SAME rust     edges        1 rows"])
         for commit in (self.base, self.head):
-            dumped = {path.name.split("-")[0] for path in (self.root / "cache" / "dumps" / commit[:12]).glob("*.tsv")}
+            held = self.root / "cache" / "dumps" / self.key_of(commit)
+            dumped = {path.name.split("-")[0] for path in held.glob("*.tsv")}
             self.assertTrue({"edges", "sites"} <= dumped, dumped)
 
     def test_the_last_line_names_the_tree_and_the_bins(self):
@@ -636,7 +716,7 @@ class FamiliesDumped(unittest.TestCase):
                           for kind in ("edges", "sites") for family in self.family_names if family != "go"])
         self.assertEqual(lines[-1], f"SAME={2 * (len(self.family_names) - 1)} DUMP=2 tree={self.tree} bin=edges,sites")
         self.assertFalse(calls.exists())
-        self.assertFalse((self.root / "cache" / "dumps" / self.go[:12]).exists())
+        self.assertFalse((self.root / "cache" / "dumps" / self.key_of(self.go)).exists())
 
     def test_main_s_commits_between_the_bases_of_the_sides_are_named(self):
         done = subprocess.run([*self.families, self.base, self.go, str(self.tree), "--plan"], capture_output=True,
