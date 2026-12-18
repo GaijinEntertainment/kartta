@@ -231,3 +231,7 @@ stale when another file changes.
   exports no callable of the name, a name no definition has, definitions the call cannot bind, and a choice nothing
   settles. It lists the first of them in path order up to a limit and counts the rest. It resolves every site, in
   parallel.
+
+- `Graph::call_sites`: every call site one file's definitions make, each with its callee as written, its receiver as
+  the extraction spells it, and the definition it binds, with that tier's confidence, or why it binds none. It resolves
+  that file's sites alone.

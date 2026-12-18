@@ -3,8 +3,8 @@
 
 use kartta_graph::{Graph, Miss, Resolution, confidence};
 use kartta_lang::{
-    CallRef, Conventions, Extraction, FILE_SCOPE, ImportBinding, LocalCall, Symbol, SymbolId,
-    SymbolKind,
+    BareReceivers, CallRef, Conventions, Extraction, FILE_SCOPE, ImportBinding, LocalCall,
+    Receivers, Symbol, SymbolId, SymbolKind, TypeConstructions,
 };
 
 use crate::function;
@@ -105,6 +105,185 @@ fn every_site_counts_once_under_the_confidence_that_bound_it_or_the_reason_it_bo
     assert_eq!(resolution.unbound[3].receiver, Some("obj"));
     assert_eq!(resolution.unbound[3].caller.name, "main");
     assert_eq!(resolution.unlisted, 0);
+}
+
+#[test]
+fn a_file_s_call_sites_carry_each_call_s_receiver_and_what_it_binds_as_the_resolution_counts_them()
+{
+    let graph = program();
+
+    let sites = graph
+        .call_sites("src/main.c")
+        .expect("the graph holds the file");
+
+    let shapes: Vec<_> = sites
+        .iter()
+        .map(|site| {
+            let binding = site
+                .binding
+                .map(|(callee, confidence)| (callee.file, callee.name, confidence));
+            (site.line, site.callee, site.receiver, binding)
+        })
+        .collect();
+    let parse = Ok(("src/parse.c", "parse", confidence::UNIQUE));
+    assert_eq!(
+        shapes,
+        [
+            (3, "parse", None, parse),
+            (4, "parse", None, parse),
+            (5, "printf", None, Err(Miss::Undefined)),
+            (6, "size", None, Err(Miss::NotAdmitted)),
+            (7, "helper", None, Err(Miss::Ambiguous)),
+            (8, "missing", Some("obj"), Err(Miss::Undefined)),
+            (
+                9,
+                "step",
+                None,
+                Ok(("src/main.c", "step", confidence::SAME_FILE))
+            ),
+        ]
+    );
+    assert!(sites.iter().all(|site| site.caller.name == "main"));
+    assert_eq!(
+        sites.len(),
+        graph.resolution(0).sites,
+        "the call at file scope is no site"
+    );
+    assert_eq!(graph.call_sites("src/parse.c"), Some(Vec::new()));
+    assert_eq!(graph.call_sites("src/absent.c"), None);
+}
+
+#[test]
+fn a_call_site_that_binds_through_its_receiver_keeps_the_receiver() {
+    let mut area = Symbol::new("area", SymbolKind::Method, 6, 6);
+    area.qualified_name = "Point::area".to_owned();
+    area.owner = Some("Point".to_owned());
+    let mut graph = Graph::new(Conventions::default());
+    graph.insert(&file(
+        "src/shape.c",
+        vec![
+            function("draw", 1),
+            Symbol::new("Point", SymbolKind::Struct, 5, 7),
+            area,
+        ],
+        vec![call(0, Some("Point"), "area", 2)],
+    ));
+
+    let sites = graph
+        .call_sites("src/shape.c")
+        .expect("the graph holds the file");
+
+    let shapes: Vec<_> = sites
+        .iter()
+        .map(|site| {
+            let callee = site.binding.map(|(callee, _)| callee.qualified_name);
+            (site.line, site.receiver, callee)
+        })
+        .collect();
+    assert_eq!(shapes, [(2, Some("Point"), Ok("Point::area"))]);
+}
+
+#[test]
+fn a_call_site_keeps_the_receiver_the_extraction_spells_and_none_for_a_bare_call() {
+    let mut fields = Conventions::default();
+    fields.receivers = Receivers::InheritedFields;
+    let mut pasted = Conventions::default();
+    pasted.receivers = Receivers::PastedBodies;
+    let mut receivers = Vec::new();
+    for (conventions, receiver) in [(fields, "->repo"), (pasted, "+helpers")] {
+        let mut graph = Graph::new(conventions);
+        graph.insert(&file(
+            "app/main.rb",
+            vec![function("main", 1)],
+            vec![call(0, Some(receiver), "save", 2)],
+        ));
+        let sites = graph
+            .call_sites("app/main.rb")
+            .expect("the graph holds the file");
+        receivers.extend(sites.iter().map(|site| site.receiver.map(str::to_owned)));
+    }
+
+    assert_eq!(
+        receivers,
+        [Some("->repo".to_owned()), None],
+        "a field the cascade reads keeps its spelling, and a call into pasted bodies is bare"
+    );
+}
+
+#[test]
+fn a_construction_of_a_class_outside_the_graph_lists_the_class_call_alone() {
+    let mut conventions = Conventions::default();
+    conventions.constructor = Some("__construct");
+    conventions.bare_receivers = BareReceivers::Classes(&[]);
+    let mut graph = Graph::new(conventions);
+    graph.insert(&file(
+        "src/app.php",
+        vec![function("main", 1)],
+        vec![
+            call(0, Some("\\Vendor\\Mailer"), "Mailer", 2),
+            call(0, Some("\\Vendor\\Mailer"), "__construct", 2),
+        ],
+    ));
+
+    let sites = graph
+        .call_sites("src/app.php")
+        .expect("the graph holds the file");
+
+    let callees: Vec<_> = sites.iter().map(|site| site.callee).collect();
+    assert_eq!(callees, ["Mailer"]);
+    assert_eq!(sites.len(), graph.resolution(0).sites);
+}
+
+#[test]
+fn a_construction_of_a_type_no_constructor_makes_is_no_call_site() {
+    let mut conventions = Conventions::default();
+    conventions.type_constructions = TypeConstructions::ClassesOnly;
+    let mut graph = Graph::new(conventions);
+    graph.insert(&file(
+        "src/main.cpp",
+        vec![
+            function("main", 1),
+            Symbol::new("Color", SymbolKind::Enum, 3, 5),
+        ],
+        vec![call(0, None, "Color", 2)],
+    ));
+
+    let sites = graph
+        .call_sites("src/main.cpp")
+        .expect("the graph holds the file");
+
+    assert_eq!(sites, []);
+    assert_eq!(graph.resolution(0).sites, 0);
+}
+
+#[test]
+fn a_call_site_keeps_the_callee_as_written_when_the_cascade_drops_its_template_arguments() {
+    let mut conventions = Conventions::default();
+    conventions.scope_separator = Some("::");
+    let mut graph = Graph::new(conventions);
+    let mut only = function("Only", 1);
+    only.qualified_name = "ns::Only".to_owned();
+    graph.insert(&file("src/only.h", vec![only], Vec::new()));
+    graph.insert(&file(
+        "src/main.cpp",
+        vec![function("main", 1)],
+        vec![call(0, None, "ns::Only<int>", 2)],
+    ));
+
+    let sites = graph
+        .call_sites("src/main.cpp")
+        .expect("the graph holds the file");
+
+    let bound: Vec<_> = sites
+        .iter()
+        .map(|site| {
+            (
+                site.callee,
+                site.binding.map(|(callee, _)| callee.qualified_name),
+            )
+        })
+        .collect();
+    assert_eq!(bound, [("ns::Only<int>", Ok("ns::Only"))]);
 }
 
 #[test]

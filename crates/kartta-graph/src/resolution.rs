@@ -102,9 +102,10 @@ pub struct Unbound<'g> {
     pub caller: Definition<'g>,
     /// The one-based line of the call.
     pub line: u32,
-    /// The callee as the call writes it.
+    /// The callee as the call writes it, without the separator that starts a call written from the root.
     pub callee: &'g str,
-    /// The receiver as the call writes it, empty for a value the caller declares; `None` for a call with none.
+    /// The receiver the cascade binds the call through: the extraction's spelling, with a path of calls or a field the
+    /// language spells for the cascade to follow read as the owner it reaches; `None` for a call with none.
     pub receiver: Option<&'g str>,
     /// Why it bound none.
     pub miss: Miss,
@@ -124,6 +125,27 @@ impl<'g> Unbound<'g> {
             miss,
         }
     }
+}
+
+/// A call site inside a definition, and what it binds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct CallSite<'g> {
+    /// The definition whose body makes the call.
+    pub caller: Definition<'g>,
+    /// The one-based line of the call.
+    pub line: u32,
+    /// The callee as the call writes it, without the separator that starts a call written from the root.
+    pub callee: &'g str,
+    /// The receiver as the extraction spells it under the language's [`Receivers`](kartta_lang::Receivers)
+    /// convention, a path of calls or of fields as written, a receiver on a class without the separator after the
+    /// class; empty where the extraction spells none, as for Rust's `self.index.inner.go()`. `None` for a bare call:
+    /// a local call, and a bare call the extraction spells with the bodies a library pastes around it.
+    pub receiver: Option<&'g str>,
+    /// The definition the call binds, a declaration as the definition it links to, with the
+    /// [`confidence`](crate::confidence) of the tier that bound it, or why it bound none. The twins a language's
+    /// conventions bind beside that definition are not listed.
+    pub binding: Result<(Definition<'g>, u8), Miss>,
 }
 
 /// How a graph's call sites bind, every one of them resolved.
@@ -189,6 +211,47 @@ impl Graph {
             unbound: tally.unbound,
             unlisted: missed - listed,
         }
+    }
+
+    /// The call sites the definitions of the file at `path` make, each resolved as [`resolution`](Self::resolution)
+    /// resolves it, in the order it lists a file's unbound sites; `None` when the graph does not hold the file. A call
+    /// made outside every definition is no site, and neither is a construction that calls nothing or the constructor's
+    /// call of a class outside the graph, whose call of the class is the site.
+    ///
+    /// Each call resolves the file's calls through a memo of its own, which no later call reuses.
+    #[must_use]
+    pub fn call_sites(&self, path: &str) -> Option<Vec<CallSite<'_>>> {
+        let slot = self.slot_of(self.strings.get(path)?)?;
+        let file = self.file(slot);
+        let calls = (0..file.calls.len()).map(|index| Entry::Call(narrow(index)));
+        let local_calls = (0..file.local_calls.len()).map(|index| Entry::LocalCall(narrow(index)));
+        let cascade = Cascade::new(self);
+        let sites = calls.chain(local_calls).filter_map(|entry| {
+            let site = Site::new(slot, entry);
+            let call = cascade.call(site);
+            let binding = match cascade.resolve_call(&call) {
+                Ok(None) => return None,
+                Ok(Some((callee, confidence))) => {
+                    Ok((self.definition_at(cascade.canonical(callee)), confidence))
+                }
+                Err(_) if cascade.constructs_outside_the_graph(site, &call) => return None,
+                Err(miss) => Err(miss),
+            };
+            Some(CallSite {
+                caller: self.definition_at(call.caller_at()),
+                line: call.line,
+                callee: self
+                    .strings
+                    .resolve(call.written_callee.unwrap_or(call.callee)),
+                receiver: match entry {
+                    Entry::Call(index) => call.receiver.and(file.calls[index as usize].receiver),
+                    Entry::LocalCall(_) => None,
+                }
+                .map(|receiver| self.strings.resolve(receiver)),
+                binding,
+            })
+        });
+        Some(sites.collect())
     }
 }
 
