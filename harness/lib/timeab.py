@@ -13,8 +13,9 @@ Prints each run's wall seconds, instructions retired and peak memory footprint, 
 of each, and a last three lines with each field's medians and each later side's change against the first's, so
 `tail -3` keeps them.
 `uptime` before and after. --out FILE keeps the figures as JSON, written again after each run: the arguments and the
---before command, the uptimes, each side's name and bin, and each run's round, place in the round and figures. The
-binaries' own output goes to /dev/null; run one by hand to read it.
+--before command, the uptimes, each side's name and bin, and each run's round, place in the round and figures; a
+missing directory of FILE is made before the first run. The binaries' own output goes to /dev/null; run one by hand
+to read it.
 --before CMD runs CMD through `sh -c` before each run, outside its measurement, with the run's environment and
 TIMEAB_SIDE set to the side's name, to drop a cache or reset a side's state; a CMD that fails stops the run.
 """
@@ -91,6 +92,8 @@ def main():
     env = dict(os.environ, **dict(pair.split("=", 1) for pair in args.env))
 
     sides = name_sides(args.bins)
+    if args.out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     names = list(sides)
     results = {side: [] for side in sides}
     record = {"args": rest, "env": args.env, "before": args.before, "rounds": args.rounds, "uptime_before": uptime(),
