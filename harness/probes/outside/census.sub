@@ -1,6 +1,6 @@
 path: crates/kartta-graph/src/implementations.rs
 --- find
-/// The types that name, as a parent, a type the graph does not hold, and how many there are.
+/// The types and namespaces that name, as a parent, a type the graph does not hold, and how many there are.
 --- replace
 impl Graph {
     /// Probe: every distinct parent and asserted interface the graph's files write, leading separators trimmed.
@@ -59,4 +59,4 @@ impl Graph {
     }
 }
 
-/// The types that name, as a parent, a type the graph does not hold, and how many there are.
+/// The types and namespaces that name, as a parent, a type the graph does not hold, and how many there are.
