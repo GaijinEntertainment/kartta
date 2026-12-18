@@ -172,16 +172,28 @@ class LeakCheck(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_tree_name_a_public_source_holds_is_left_to_leak_words(self):
-        self.write('kartta/crates/lib.rs', 'pub fn open() {}\npub struct Engine;\n')
+        self.write('kartta/crates/lib.rs', 'pub fn open() {}\npub struct Engine;\npub struct Vault;\n')
         self.configure()
         done = self.check('The engine starts.')
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(done.stderr, 'clean: 1 line read, 1 private tree checked; '
-                                      'tree names left to leak.words: engine\n')
+        self.assertEqual(done.stderr, 'clean: 1 line read, 1 private tree checked; 1 tree name left to leak.words\n')
+        self.configure(others=[{'name': 'vault', 'path': str(self.write_tree('vault', ['secret/note.go']))}])
+        why = self.run_check('--why', str(self.root / 'text.md'))
+        self.assertEqual(why.returncode, 0, why.stdout + why.stderr)
+        self.assertEqual(why.stdout, '')
+        self.assertEqual(why.stderr.splitlines(), ['tree names left to leak.words: engine, vault',
+                                                   'clean: 1 line read, 2 private trees checked; '
+                                                   '2 tree names left to leak.words'])
         self.configure(leak={'words': ['engine']})
         done = self.check('The engine starts.')
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertEqual(done.stdout.splitlines(), [f'{self.root / "text.md"}:1: engine'])
+        why = self.run_check('--why', str(self.root / 'text.md'))
+        self.assertEqual(why.returncode, 1, why.stderr)
+        self.assertEqual(why.stdout.splitlines(), [f'{self.root / "text.md"}:1: engine (leak.words)'])
+        self.assertEqual(why.stderr.splitlines(), ['tree names left to leak.words: engine',
+                                                   'flagged: 1 of 1 line read, 1 private tree checked; '
+                                                   '1 tree name left to leak.words'])
 
     def test_a_tree_name_only_a_public_test_fixture_holds_is_flagged(self):
         self.write('kartta/crates/tests/fixture.rs', 'struct Engine;\n')
@@ -338,6 +350,13 @@ class LeakCheck(unittest.TestCase):
             self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
             self.assertEqual(refused.stdout, '')
             self.assertIn(says, refused.stderr)
+        self.write('old/harness/lib/harnesscfg.py', (CHECK.parent / 'harnesscfg.py').read_text())
+        self.write('old/harness/lib/leakcheck.py', 'import sys\nprint("clean: 2 lines read, 1 private tree checked; '
+                                                   'tree names left to leak.words: engine, vault", file=sys.stderr)\n')
+        old = self.run_check('--diff', str(self.root / 'old'), 'HEAD', text)
+        self.assertEqual(old.returncode, 1, old.stdout + old.stderr)
+        self.assertEqual(old.stderr.splitlines()[0], f'{self.root / "old"}: clean: 2 lines read, '
+                                                     '1 private tree checked; 2 tree names left to leak.words')
         same = self.run_check('--diff', 'HEAD', 'HEAD', text)
         self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
         self.assertEqual(same.stdout, '')

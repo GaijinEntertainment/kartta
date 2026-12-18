@@ -14,7 +14,8 @@ declaration). Exit 1 on any hit. A closing line on stderr counts the lines read 
 tree whose `path` is not a directory stops the check and `leak lexicon` before any text is read, since neither can see
 that tree's names. Two private trees whose `name`s match up to case stop them the same way.
 Run it over every issue, PR text, commit message, ADR and test before it leaves the machine.
-A tree name that a public source also holds as a whole word is left to `leak.words`, and the closing line names it;
+A tree name that a public source also holds as a whole word is left to `leak.words`: the closing line counts such
+names and names none, so it can be quoted, and `--why` lists them on stderr on the line before it;
 `leak.allow_paths` and `LEAK_ALLOW` let a tree name through.
 
 The private trees are the configuration's trees with `private = true`; each one's keys (`public_prefixes`,
@@ -38,9 +39,10 @@ which a lexicon build runs over the public sources, on N threads; without it, ri
 `leak diff` runs the check as two revisions of the configured checkout hold it, or as a checkout directory holds it
 on disk, over the same arguments, and prints each hit line only one side prints: `- ` for <rev-a>, `+ ` for <rev-b>.
 Each side keeps a lexicon of its own beside `leak.lexicon` (`<lexicon>.diff-a.json`, `.diff-b.json`), so the diff
-leaves the check's own lexicon as it was. Stderr holds each side's closing line and the two counts; exit 1 when the
-sides differ. A side that ends without its `clean:` or `flagged:` closing line, as a revision does that refuses the
-configuration or predates that line, stops the diff with exit 2 and the side's output.
+leaves the check's own lexicon as it was. Stderr holds each side's closing line, where an older revision's tree names
+stand as their count, and the two counts; exit 1 when the sides differ. A side that ends without its `clean:` or
+`flagged:` closing line, as a revision does that refuses the configuration or predates that line, stops the diff with
+exit 2 and the side's output.
 """
 import hashlib
 import json
@@ -63,6 +65,8 @@ FILE = re.compile(r'[\w.@+-]+\.[A-Za-z]{2,6}\b')
 TICK = re.compile(r'`([^`\n]{3,90})`')
 WORD = re.compile(r'[A-Za-z_]\w{5,}')
 PUBLIC_GLOBS = ('-g', '!**/tests/**', '-g', '!*_test.go', '-g', '!*.md')
+# constraint: a revision older than #2080 names the tree names left to leak.words in its closing line
+NAMED_CLOSING = re.compile(r'; tree names left to leak\.words: (.*)$')
 
 
 def leak(key, default):
@@ -374,7 +378,9 @@ def diff(rev_a, rev_b, args):
                 out.write(toml(config) + '\n')
             done = subprocess.run([sys.executable, os.path.join(lib, 'leakcheck.py'), *args], capture_output=True,
                                   text=True, env=dict(os.environ, HARNESS_CONFIG=os.path.join(lib, 'config.toml')))
-            closing = (done.stderr.strip().splitlines() or [''])[-1]
+            closing = NAMED_CLOSING.sub(lambda named: f"; {len(named[1].split(', '))} tree name"
+                                        f"{'s' * (', ' in named[1])} left to leak.words",
+                                        (done.stderr.strip().splitlines() or [''])[-1])
             if done.returncode not in (0, 1) or not closing.startswith(('clean: ', 'flagged: ')):
                 refuse(f'the check at {rev} ended without its closing line, exit {done.returncode}:\n'
                        f'{done.stdout}{done.stderr}')
@@ -453,7 +459,9 @@ def main():
     read = sum(len(lines) for _, lines in sources)
     checked = f"{read} line{'s' * (read != 1)} read, {len(trees)} private tree{'s' * (len(trees) != 1)} checked"
     if public_trees:
-        checked += f"; tree names left to leak.words: {', '.join(public_trees)}"
+        checked += f"; {len(public_trees)} tree name{'s' * (len(public_trees) != 1)} left to leak.words"
+        if explain:
+            print(f"tree names left to leak.words: {', '.join(public_trees)}", file=sys.stderr)
     print(f'flagged: {bad} of {checked}' if bad else f'clean: {checked}', file=sys.stderr)
     sys.exit(1 if bad else 0)
 
