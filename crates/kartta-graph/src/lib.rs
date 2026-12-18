@@ -88,7 +88,7 @@ pub use crate::implementations::{
     BlanketImpl, Implementations, Implementor, OutsideImplementations,
 };
 pub use crate::one_edit::each_one_edit;
-pub use crate::resolution::{Miss, Misses, Resolution, Unbound};
+pub use crate::resolution::{CallSite, Miss, Misses, Resolution, Unbound};
 pub use crate::search::{Hit, Search};
 pub use crate::stats::Stats;
 pub use crate::task::{TaskFile, TaskFiles};
