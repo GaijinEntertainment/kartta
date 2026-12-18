@@ -185,7 +185,7 @@ impl Server {
             .clone()
             .and_then(|kept| update::start(source.to_owned(), kept, Arc::clone(&update)));
         let tool_router = match config.tools {
-            ToolSet::Explicit => Self::tool_router(),
+            ToolSet::Explicit => lean(Self::tool_router()),
             ToolSet::Compact => Self::compact_router(),
         };
         let server = Self {
@@ -265,6 +265,34 @@ impl Server {
         F: FnOnce(&Indexed) -> Result<String, String> + Send + 'static,
     {
         answer_from(self.roots.current(root)?, answer).await
+    }
+}
+
+/// `router` with each tool's input schema cut to what an argument needs: the `$schema` line, the same on every tool,
+/// and each `"default": null` of an optional parameter, whose type already admits null outside `required`.
+fn lean(mut router: ToolRouter<Server>) -> ToolRouter<Server> {
+    for route in router.map.values_mut() {
+        let schema = Arc::make_mut(&mut route.attr.input_schema);
+        schema.remove("$schema");
+        schema.values_mut().for_each(drop_null_defaults);
+    }
+    router
+}
+
+/// Removes every `"default": null` inside `value`.
+fn drop_null_defaults(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(object) => {
+            if object
+                .get("default")
+                .is_some_and(serde_json::Value::is_null)
+            {
+                object.remove("default");
+            }
+            object.values_mut().for_each(drop_null_defaults);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_null_defaults),
+        _ => {}
     }
 }
 
