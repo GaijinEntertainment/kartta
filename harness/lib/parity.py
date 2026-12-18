@@ -603,6 +603,15 @@ def load(path):
 LANG_ATTR = re.compile(r'\blang="([^"]+)"')
 
 
+def regular_expression(text):
+    """A pattern of --mask-text or --drop-lines, refused as a usage error when it does not compile."""
+    try:
+        re.compile(text)
+    except re.error as error:
+        raise argparse.ArgumentTypeError(f"not a regular expression: {text!r} ({error})") from None
+    return text
+
+
 def dropper(drops):
     """A function of an answer text that deletes every line one of `drops` matches, so a record or a note only one
     side carries compares equal, and returns the text left and the count of lines it deleted."""
@@ -1388,7 +1397,7 @@ def main():
                          help="remove these attributes before comparing, as ambiguous,count, so one only the tip "
                               "carries compares equal too; the table's "
                               "masked column and the diffs then hold only the answers that still differ")
-    command.add_argument("--mask-text", action="append", default=[], metavar="REGEX",
+    command.add_argument("--mask-text", action="append", default=[], type=regular_expression, metavar="REGEX",
                          help="replace this pattern, as a note a change rewords, before comparing; repeatable")
     command.add_argument("--mask-counts", action="store_true",
                          help="mask the attributes that every added or removed symbol moves, for an extraction change")
@@ -1403,7 +1412,7 @@ def main():
     command.add_argument("--timing", action="store_true",
                          help="print per tool the ms each run's calls took, summed over the calls both runs asked, and "
                               f"each call of {SLOW_MS} ms or more on either side; the verdict ignores ms either way")
-    command.add_argument("--drop-lines", action="append", default=[], metavar="REGEX",
+    command.add_argument("--drop-lines", action="append", default=[], type=regular_expression, metavar="REGEX",
                          help="delete every answer line this pattern matches on both sides before comparing, so a "
                               "record, note or cut line a change adds or drops compares equal; repeatable. The table "
                               "then counts per tool the lines deleted from each side's differing answers (drop-a, "
