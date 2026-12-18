@@ -299,7 +299,8 @@ build-ab = ["tree-sitter", "tokio", "rubocop", "koreader", "laravel", "element-p
 
 [leak]
 # Words that mark a line on sight, case-insensitive whole words: the products' names, and a private tree's directory
-# name or `name` that a public source holds as a word, which the check leaves out and names in its closing line.
+# name or `name` that a public source holds as a word, which the check leaves out, counts in its closing line and
+# names under `--why`.
 words = []
 # File names, paths and identifiers a private tree holds that are plain nouns, so a public text may use them.
 allow_files = []

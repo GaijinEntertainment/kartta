@@ -33,7 +33,8 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   `leak.public_sources`) is public; a test fixture is not, because it can copy a private name. `leak.allow_files`,
   `allow_paths` and `allow_names` let plain nouns through, and `LEAK_ALLOW` holds words to let through for one run.
 - A tree's directory name or `name` that a public source also holds as a whole word would flag public text, so the
-  check leaves it to `leak.words` and its closing line names it: `; tree names left to leak.words: <names>`.
+  check leaves it to `leak.words`. The closing line counts such names and names none, so it can be quoted:
+  `; <k> tree names left to leak.words`. `--why` lists them on stderr, on the line before the closing line.
 - It reads code outside backticks as prose and cannot see a private fact in plain words: read what it passes.
 - `--threads N` on `leak check` and `leak lexicon` runs ripgrep, which a lexicon build runs over the public sources, on
   N threads; without it, ripgrep's default or the file `RIPGREP_CONFIG_PATH` names sets the count.
@@ -44,7 +45,8 @@ public text may use with a count; without one it is "a private tree". `setup` ne
 - `leak diff <rev-a> <rev-b> <check arguments>` runs the check as two revisions of the configured checkout hold it,
   or as a checkout directory holds it on disk, over the same text, and prints each hit line only one side prints,
   prefixed `-` for the first and `+` for the second; exit 1 when they differ. Each side builds its own lexicon beside
-  `leak.lexicon`, so the check's own stays as it was. A side that ends without its closing line, as a revision that
+  `leak.lexicon`, so the check's own stays as it was. Each side's closing line goes to stderr, an older revision's
+  tree names reduced to their count. A side that ends without its closing line, as a revision that
   refuses the configuration does, stops the diff with exit 2.
 - `leak selftest` runs the check over throwaway private trees under a temporary directory, each case with a
   configuration of its own, and checks its exit status and output.
