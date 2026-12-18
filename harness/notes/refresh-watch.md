@@ -38,8 +38,11 @@ tests and a fresh dependency resolve.
 - `gates flake [--vitest <filter>] <checkout> <target-dir> <runs> [cargo test or vitest args]` prints one block per run
   with the load, each failing test and the run's exit status, and exits 1 when a run failed; `--vitest` repeats the Node
   binding's test files that match `<filter>` and keeps each failing run's output. Hundreds of local runs can miss a race
-  CI meets; `--binary <test-bin> --image <image> --cpus <cpus> <runs>` repeats a Linux test binary in a container
-  capped at `<cpus>`, where at one CPU such a race can show. Failing that: open the window on purpose, with a sleep in
-  the code between the two steps or a busy-wait in the test, and print what each delay answers.
+  CI meets; `--binary <test-bin> --image <image> --cpus <cpus> <runs>` repeats a Linux test binary in a container capped
+  at `<cpus>`, where at one CPU such a race can show, and `--disk-bps <rate> --memory <size>` repeats it on a slow disk.
+  A test that fails only on a slow disk runs there: on macOS, `taskpolicy -d throttle` changes no figure on the internal
+  SSD, a disk image or a RAM disk, even beside a writer at the default policy. Failing that: open the
+  window on purpose, with a sleep in the code between the two steps or a busy-wait in the test, and print what each
+  delay answers.
 - `gates fresh <scratch-worktree> <target-dir> <commit>` runs `cargo update`, lists what moved, and builds and tests;
   it exits 1 when `cargo update`, the build or the tests fail.
