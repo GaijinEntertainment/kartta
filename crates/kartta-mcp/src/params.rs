@@ -389,6 +389,21 @@ pub(crate) struct FindSymbolsParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct TaskFilesParams {
+    #[schemars(description = ROOT)]
+    pub(crate) root: String,
+    /// The change in words, e.g. a commit subject or an issue title.
+    pub(crate) task: String,
+    #[serde(default)]
+    #[schemars(description = LANGUAGES)]
+    pub(crate) languages: Option<Vec<String>>,
+    /// Most files listed; default 20.
+    #[serde(default)]
+    pub(crate) limit: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct FindCallPathParams {
     #[schemars(description = ROOT)]
     pub(crate) root: String,

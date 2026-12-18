@@ -3,6 +3,7 @@
 mod calls;
 mod files;
 mod symbols;
+mod task;
 mod unused;
 
 use std::fmt::{Display, Write};
@@ -25,6 +26,7 @@ pub(crate) use self::symbols::{
     Elsewhere, Found, ImportersAsk, NameDefinitions, Read, definitions, hits, implementations,
     implementations_outside, importers, outline,
 };
+pub(crate) use self::task::{Ranked, task_files};
 pub(crate) use self::unused::{UnusedAsk, unused};
 use crate::languages::CATALOG;
 use crate::llmxml::Element;
