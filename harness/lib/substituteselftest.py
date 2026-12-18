@@ -3,8 +3,7 @@
 
 Runs `proof substitute` over substitution files, and `proof reduce` over fixtures with a stand-in predicate, in a
 temporary directory, and checks their exit status, their output and the file they change. It checks that each
-substitution file a probe keeps applying, as KEPT names them, applies to this checkout. It reads no configured tree and
-needs no configuration.
+substitution file under harness/probes applies to this checkout. It reads no configured tree and needs no configuration.
 """
 import re
 import subprocess
@@ -17,7 +16,6 @@ SUBSTITUTE = Path(__file__).resolve().parent / "substitute.py"
 ROUTER = Path(__file__).resolve().parent.parent / "harness"
 SOURCE = "fn a() {}\nfn b() {}\nfn b() {}\n"
 CHECKOUT = Path(__file__).resolve().parents[2]
-KEPT = ("cpprepair/passes.sub", "cpprepair/example.sub", "cppmarks/marks.sub", "cppmarks/example.sub")
 
 
 class Substitute(unittest.TestCase):
@@ -109,10 +107,11 @@ class Substitute(unittest.TestCase):
         self.assertEqual((self.root / "src/lib.rs").read_text(encoding="utf-8"), SOURCE)
 
 
-class Kept(unittest.TestCase):
-    def test_each_kept_probe_substitution_applies_to_this_checkout(self):
-        done = subprocess.run([sys.executable, "-I", str(SUBSTITUTE), "--check", str(CHECKOUT),
-                               *(str(CHECKOUT / "harness/probes" / name) for name in KEPT)],
+class Probes(unittest.TestCase):
+    def test_each_probe_substitution_applies_to_this_checkout(self):
+        subs = [str(path) for path in (CHECKOUT / "harness/probes").glob("*/*.sub")]
+        self.assertTrue(subs)
+        done = subprocess.run([sys.executable, "-I", str(SUBSTITUTE), "--check", str(CHECKOUT), *subs],
                               capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
 
