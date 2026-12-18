@@ -308,6 +308,10 @@ class Prune(unittest.TestCase):
 
 
 STAND_IN_CARGO = """#!/bin/sh
+if [ -n "${STAND_IN_BUILD_FAILS:-}" ]; then
+  echo 'error: a stand-in build failure' >&2
+  exit 101
+fi
 if [ "${STAND_IN_STALL:-}" = cargo ]; then
   echo $$ > "$STAND_IN_PID"
   sleep 60
@@ -343,6 +347,7 @@ class DumpOne(unittest.TestCase):
     every bin writes its arguments, one per line, to STAND_IN_CALLS, and one row to its output: none under
     STAND_IN_ROWS=0, a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break, and its
     own path as the caller, which differs per key, under STAND_IN_ROWS=self.
+    Under STAND_IN_BUILD_FAILS, the stand-in cargo prints an error and exits 101 before it builds any bin.
     Under STAND_IN_STALL=cargo or STAND_IN_STALL=bin, that stand-in writes its process id to STAND_IN_PID and sleeps for
     a minute first."""
 
@@ -372,8 +377,11 @@ class DumpOne(unittest.TestCase):
                           '[[trees]]\nname = "named"\nlanguages = ["rust"]\nprivate = false\n'
                           f"path = {json.dumps(cls.named.as_posix())}\n")
         cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
-                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_ROWS="1", STAND_IN_STALL="")
+                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_ROWS="1", STAND_IN_STALL="",
+                       STAND_IN_BUILD_FAILS="")
         cls.harness = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "one"]
+        cls.key = subprocess.run([*cls.harness, cls.commit, "--print-key"], check=True, capture_output=True, text=True,
+                                 env=cls.env).stdout.strip()
 
     @classmethod
     def tree(cls, name):
@@ -388,6 +396,21 @@ class DumpOne(unittest.TestCase):
         done = subprocess.run([*self.harness, self.commit, str(tree), "--threads", "1", *args], capture_output=True,
                               text=True, cwd=self.root, env=dict(self.env, STAND_IN_CALLS=str(calls), **env))
         return done, calls.read_text().splitlines() if calls.exists() else None
+
+    def test_a_failed_build_ends_in_one_line_naming_the_bin_and_the_key(self):
+        tree = self.tree("unbuilt")
+        for args in (("--print-bin",), (str(tree),)):
+            with self.subTest(args=args):
+                done = subprocess.run([*self.harness, self.commit, *args, "--bin", "implementors", "--threads", "1"],
+                                      capture_output=True, text=True, cwd=self.root,
+                                      env=dict(self.env, STAND_IN_BUILD_FAILS="1"))
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertEqual(done.stdout, "")
+                self.assertNotIn("Traceback", done.stderr)
+                lines = done.stderr.splitlines()
+                self.assertIn("error: a stand-in build failure", lines)
+                self.assertEqual(lines[-1], f"dump one: cargo build of implementors at key {self.key} exited 101; "
+                                            "cargo's errors are above")
 
     def test_a_configured_tree_dumps_by_its_name(self):
         done, called = self.dump("named")
@@ -537,7 +560,7 @@ class FamiliesDumped(unittest.TestCase):
                           f"[paths]\ncache = {json.dumps((cls.root / 'cache').as_posix())}\n")
         cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
                        STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_CALLS=str(cls.root / "calls"),
-                       STAND_IN_ROWS="1", STAND_IN_STALL="")
+                       STAND_IN_ROWS="1", STAND_IN_STALL="", STAND_IN_BUILD_FAILS="")
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from languages import FAMILIES
         cls.skip = ",".join(family for family in FAMILIES if family != "rust")
