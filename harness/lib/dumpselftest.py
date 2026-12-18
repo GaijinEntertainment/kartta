@@ -510,6 +510,15 @@ class DumpOne(unittest.TestCase):
         self.assertTrue(called[1].endswith(".partial"), called)
         self.assertEqual(called[2], "rust")
 
+    def test_calls_dumps_its_family_after_its_output(self):
+        tree = self.tree("calls")
+        done, called = self.dump(tree, "--bin", "calls", "--language", "rust")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(called), 3, called)
+        self.assertEqual(called[0], str(tree))
+        self.assertTrue(called[1].endswith(".partial"), called)
+        self.assertEqual(called[2], "rust")
+
     def test_a_family_s_languages_in_any_order_or_repeated_share_one_dump(self):
         tree = self.tree("spelled")
         first, called = self.dump(tree, "--language", "typescript,tsx")

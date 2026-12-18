@@ -2,7 +2,7 @@
 """Build a harness bin at a revision once, dump a tree with it once, and serve every later ask from the cache.
 
 usage: harness dump one <rev|checkout> <tree-root>
-                         [--bin edges|sites|implementors|includes|extracts|ambiguous|unbound|defs|implementations]
+                         [--bin edges|sites|implementors|includes|extracts|ambiguous|unbound|defs|implementations|calls]
                          [--language L[,L...]] [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --bin <any bin> --print-bin [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --print-key
@@ -32,6 +32,8 @@ compares:
   extracts  every claimed file's raw extraction, hashed whole and per field, with `exports_only` as it resolves
   ambiguous every definition of one language family with calls or uses that bound none because several may be meant
   unbound   every call site of one language family that bound nothing, with its reason
+  calls     every call record of one language family, one row each with its receiver, whether it is bare, and the
+            definition it binds or why it binds none; read with rg or awk, no action compares two
   defs      every definition of one language family, with its kind and its start and end lines, which readers join
             to the dumps above on file, qualified name and start line
   implementations  every type of one language family with implementors or blanket impls, as find_usages lists them:
@@ -105,6 +107,7 @@ SOURCES = {
     "resolution": EDGES / "src" / "resolution.rs",
     "resolver": EDGES / "src" / "resolver.rs",
     "unbound": EDGES / "src" / "unbound.rs",
+    "calls": EDGES / "src" / "calls.rs",
     "defs": EDGES / "src" / "defs.rs",
     "fingerprints": EDGES / "src" / "fingerprints.rs",
     "implementations": EDGES / "src" / "implementations.rs",
@@ -115,7 +118,8 @@ SOURCES = {
     "whole": EDGES / "src" / "whole.rs",
     "refresh": REFRESH / "src" / "main.rs",
 }
-DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous", "unbound", "defs", "implementations"}
+DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous", "unbound", "defs", "implementations",
+         "calls"}
 PER_FAMILY = DUMPS - {"extracts"}
 # only what the bins build from keys a commit or a checkout, so an ADR or README edit reuses the built bins
 BUILT_FROM = ["--", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]

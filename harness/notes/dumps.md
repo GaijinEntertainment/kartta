@@ -14,7 +14,9 @@
   sites the answer lists). `defs` lists each definition with its kind and its start and end lines, keyed as `edges`
   keys one, for `edges uncalled` and `edges delta --defs`; `implementations` writes a row per type with implementors
   or blanket impls, as `find_usages` reads it: listed, total, by method set, and each blanket impl's place, which
-  `find_usages` only counts. A change to a symbol's parents runs `edges`, `sites`, `implementors`, `ambiguous` and
+  `find_usages` only counts. `calls` writes a row per call record a definition's body makes, with its receiver,
+  whether it is bare, and the definition it binds or why it binds none (#1627).
+  A change to a symbol's parents runs `edges`, `sites`, `implementors`, `ambiguous` and
   `implementations`, because the last four read parent relations past the dispatch `edges` follows.
   Each `extracts` row ends with `exports_only` as the file's family resolves it, so `rg 'exports_only=false$'` over
   a dump's JS/TS rows lists the files the extraction reads as scripts, with the declaration files (`.d.ts`, `.d.mts`,
