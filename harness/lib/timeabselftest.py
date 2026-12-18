@@ -132,6 +132,17 @@ class TimeAb(unittest.TestCase):
         self.assertEqual(record["sides"][1]["runs"], [dict(runs["q-bin"][0], round=1, place=2),
                                                       dict(runs["q-bin"][1], round=2, place=1)])
 
+    def test_out_makes_its_missing_directory(self):
+        with tempfile.TemporaryDirectory(prefix="timeab-selftest.") as held:
+            out_file = Path(held) / "no" / "such" / "ab.json"
+            made = []
+            calls, code, out, err = self.ab("1", "p-bin", "q-bin", "--out", str(out_file), "--", "tree",
+                                            on_run=lambda: made.append(out_file.parent.is_dir()))
+            record = json.loads(out_file.read_text())
+        self.assertIsNone(code, err)
+        self.assertEqual(made, [True, True])
+        self.assertEqual([len(side["runs"]) for side in record["sides"]], [1, 1])
+
     def test_before_runs_ahead_of_each_run_with_the_sides_name(self):
         with tempfile.TemporaryDirectory(prefix="timeab-selftest.") as held:
             log = Path(held) / "before.log"
