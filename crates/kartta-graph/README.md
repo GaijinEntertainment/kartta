@@ -108,12 +108,14 @@ through the type path its language spells, or of the owner a path names in its o
 definition outside every owner of the one included module whose name the path ends, where a qualified name starts with
 its module.
 
-A path none of those reach binds nothing but in four cases:
+A path none of those reach binds nothing but in five cases:
 
 - an empty path;
-- a Go path the graph cannot follow to a type;
+- a Go path the graph cannot follow at all, not even to an imported or undeclared type;
 - a C++ path to a type the graph holds that declares no such member, nor does a base;
-- a C++ path of fields whose last class the graph cannot reach or gives the use no member.
+- a C++ path of fields, or an HLSL or DSHL one of a single bare name, whose last class the graph cannot reach or gives
+  the use no member;
+- a C++ or HLSL path to an element whose class the graph does not hold or gives the use no member.
 
 Those, where the language allows it, bind only the one field of the name their own file declares outside other bodies. A
 guess by package, import or family binds a namesake too often to be taken. A member of `this` or `self` binds the member
@@ -122,7 +124,7 @@ of the class around the use, else one of a base that every base searched before 
 Where includes are transitive and a bare name in a member reads the class first, as in C++, the tiers follow the
 includes instead. A member of the own receiver, and a bare name in a member, binds the own class's field, else the field
 of the one base the class-scope lookup of a bare call certainly finds. A member on a value binds the field of the class
-its declaration names or of the one base of it that declares the name. Else, in those three cases, it binds the one
+its declaration names or of the one base of it that declares the name. Else, in those cases, it binds the one
 field of the name in the file, then in its includes, then, for a name at most 32 fields share, in the files those reach.
 A member defined in a header its class's header includes, an inline implementation header, reaches the classes its
 declaration's file sees too.
