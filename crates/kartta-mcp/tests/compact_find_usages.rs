@@ -87,7 +87,7 @@ fn a_symbol_lists_each_place_that_calls_it_with_its_line_its_holder_and_its_mark
          \x20 7: run(s)  [call in main.main]\n\
          cmd/app/main_test.go [test]\n\
          \x20 6: run(nil)  [call in main.TestRun] ~package\n\
-         ~package bound in the caller's package"
+         ~package bound in the caller's package; exact: true lists the unmarked alone"
     );
 }
 
@@ -110,7 +110,8 @@ fn imports() -> tempfile::TempDir {
         (
             "main.ts",
             "import { helper } from './a/util';\n\nexport function run(x: number): number {\n  \
-             return helper(x) + once();\n}\n",
+             return helper(x) + once();\n}\n\nexport function twice(x: number): number {\n  \
+             return run(run(x));\n}\n",
         ),
     ])
 }
@@ -136,7 +137,51 @@ fn a_loosely_bound_use_is_marked_with_what_bound_it() {
          main.ts\n\
          \x20 4: return helper(x) + once();  [call in run] ~unique\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
-         ~unique bound to the one definition of its name"
+         ~unique bound to the one definition of its name; exact: true lists the unmarked alone"
+    );
+}
+
+#[test]
+fn exact_lists_the_uses_bound_exactly_and_counts_the_ones_it_left_out() {
+    let tree = imports();
+    let mut client = compact(tree.path());
+
+    let symbols = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": ["helper@a/util.ts", "run"], "depth": 2, "exact": true}),
+    );
+    let file = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": ["c/once.ts", "c/once.ts:1-3"], "exact": true}),
+    );
+
+    assert_eq!(
+        symbols,
+        "== helper (jsts function) a/util.ts:1-3: no bound use\n\
+         exact left out 1 use bound loosely; a call without it lists every use\n\
+         \n\
+         == run (jsts function) main.ts:3-5: 1 call in 1 file\n\
+         main.ts\n\
+         \x20 8: return run(run(x));  [call in twice]",
+        "the walk follows no loose call, so twice is no caller of helper"
+    );
+    assert_eq!(
+        file,
+        "== c/once.ts (jsts): 1 definition, used from 0 other files; imported or included by 0 files\n\
+         the jsts graph counts the files whose import, export ... from, require or import() of a string resolves to \
+         this file\n\
+         a use at another file's top level is not listed\n\
+         exact left out 1 use bound loosely; a call without it lists every use\n\
+         \n\
+         == c/once.ts:1-3 (jsts): 1 definition overlaps; imported or included by 0 files\n\
+         the jsts graph counts the files whose import, export ... from, require or import() of a string resolves to \
+         this file\n\
+         exact left out 1 use bound loosely; a call without it lists every use\n\
+         -- once (function) c/once.ts:1-3: 0 direct callers; a change reaches 2 within 3 calls (1, 1 by level) in 1 \
+         other file",
+        "a span's reach counts every bound call"
     );
 }
 
@@ -296,7 +341,7 @@ fn past_the_first_level_test_callers_are_counted_and_not_listed() {
          a.go\n\
          \x20 10: mid()  [call in d.top]\n\
          3 callers 2 calls away not followed further\n\
-         ~package bound in the caller's package"
+         ~package bound in the caller's package; exact: true lists the unmarked alone"
     );
 }
 
@@ -330,7 +375,8 @@ fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
          file-level code of 1 file calls one of them:\n\
          bin/tool.sh\n\
          \x20 2: run  [use in file-level code] ~import\n\
-         ~import bound through what the caller's file imports or includes, or to one of several overloads\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; \
+         exact: true lists the unmarked alone\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts",
         "run.sh's first line that names shared, though it calls run too, and tool.sh's call of run"
     );
@@ -388,7 +434,8 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
          \x20 10: app.post('/users', saveUser);  [use in file-level code] ~import\n\
          routes2.js\n\
          \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
-         ~import bound through what the caller's file imports or includes, or to one of several overloads\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; \
+         exact: true lists the unmarked alone\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts"
     );
     assert_eq!(
@@ -399,7 +446,8 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
          \x20 10: app.post('/users', saveUser);  [use in file-level code] ~import\n\
          routes2.js\n\
          \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
-         ~import bound through what the caller's file imports or includes, or to one of several overloads",
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; \
+         exact: true lists the unmarked alone",
         "file-level users of the first level alone draw no note: its header counts them"
     );
 }
