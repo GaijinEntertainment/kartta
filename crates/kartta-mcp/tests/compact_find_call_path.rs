@@ -330,6 +330,10 @@ fn a_call_that_lacks_an_end_or_names_an_unknown_language_answers_a_line_not_an_e
         "find_call_path",
         &json!({"from": "main", "to": "Greet", "language": ["Go", "nut"]}),
     );
+    let long = client.answer(
+        "find_call_path",
+        &json!({"from": "main", "to": "Greet", "language": "x".repeat(5000)}),
+    );
     let filtered = path_of(
         &mut client,
         tree.path(),
@@ -344,6 +348,14 @@ fn a_call_that_lacks_an_end_or_names_an_unknown_language_answers_a_line_not_an_e
     assert!(
         unknown.starts_with("unknown language \"nut\"; valid: go, cpp,"),
         "{unknown}"
+    );
+    assert!(
+        long.starts_with(&format!(
+            "unknown language \"{}…\"; valid: go, cpp,",
+            "x".repeat(200)
+        )),
+        "{} bytes",
+        long.len()
     );
     assert_eq!(
         filtered,
