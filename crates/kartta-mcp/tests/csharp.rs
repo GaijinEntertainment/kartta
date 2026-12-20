@@ -2135,3 +2135,58 @@ fn a_read_through_a_base_two_files_of_the_namespace_declare_binds_the_one_in_its
         "of two types of one qualified name, the one in a directory the file dot-imports"
     );
 }
+
+#[test]
+fn a_property_whose_accessor_has_a_body_and_no_caller_says_no_read_or_write_binds_it() {
+    let answers = answers(
+        &[(
+            "Limits.cs",
+            concat!(
+                "namespace Demo;\n\npublic interface IShape { int Area { get; } }\n\n",
+                "public class Square : IShape\n{\n    public int Area => Compute();\n",
+                "    int Compute() { return 4; }\n}\n\n",
+                "public class Box\n{\n    int[] items;\n    public int Index { get { return items.Length; } }\n}\n\n",
+                "public class User\n{\n    int Read(IShape s, Box b) { return s.Area + b.Index; }\n}\n",
+            ),
+        )],
+        &[
+            ("find_callers", json!({"name": "Demo.Square.Area"})),
+            ("find_callers", json!({"name": "Demo.IShape.Area"})),
+            ("find_callers", json!({"name": "Demo.Box.Index"})),
+        ],
+    );
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="Demo.Square.Area" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Area" qn="Demo.Square.Area" loc="Limits.cs:7" total="0">"#,
+                    "no callers - no read or write binds it: entry point, dead code, or dynamic dispatch; ",
+                    "find_references lists its recorded uses</match>",
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="Demo.IShape.Area" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Area" qn="Demo.IShape.Area" loc="Limits.cs:3" total="0">"#,
+                    "no callers - a field is read and written, not called; find_references lists its reads and ",
+                    "writes</match>",
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="Demo.Box.Index" total="1">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Index" qn="Demo.Box.Index" loc="Limits.cs:14" total="1" "#,
+                    r#"consumers="1">"#,
+                ),
+                r#"<ref name="Read" qn="Demo.User.Read" loc="Limits.cs:19" role="consumer" hops="1" at="19"/>"#,
+                "</match>",
+                "</callers>",
+            ]),
+        ],
+        "Square's arrow runs code where IShape's get has no body, and Box's get runs for the read"
+    );
+}
