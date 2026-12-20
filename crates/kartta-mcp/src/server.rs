@@ -34,8 +34,8 @@ use crate::params::{
 use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relative};
 use crate::render::{
     self, AMBIGUOUS_LISTED, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk,
-    NameDefinitions, PathAsk, Ranked, Read, SUGGESTIONS, Selection, SiteFilter, Unbuilt, Unmatched,
-    UnusedAsk,
+    NameDefinitions, PathAsk, Ranked, Read, SUGGESTIONS, Selection, SiteFilter, TypesUnder,
+    Unbuilt, Unmatched, UnusedAsk,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
 use crate::update::{self, Notice, Told};
@@ -486,16 +486,17 @@ fn unmatched<'g>(
     )
 }
 
-/// The types of the `searched` graphs that name `selector`'s name as a parent no graph holds a type of, at most
-/// [`IMPLEMENTORS`] in all, those of the graphs that list none and hold no namesake left out; `instead` is what the
-/// name names in place of
-/// a type. Empty for a selector a path prefix or a line narrows, which look among the name's definitions, and for a
-/// name some type of the graphs is named.
+/// The types of the `searched` graphs that name `selector`'s name as a parent no graph holds a type of, those in files
+/// under `under`, every file for `None`, at most [`IMPLEMENTORS`] in all, those of the graphs that list none and hold
+/// no namesake left out, and how many types `under` left out; `instead` is what the name names in place of a type.
+/// Empty for a selector a path prefix or a line narrows, which look among the name's definitions, and for a name some
+/// type of the graphs is named.
 fn outside_graph<'g>(
     searched: &[(&'g str, &'g Graph)],
     selector: Selector<'_>,
     instead: Option<&kartta::Unmatched<'_>>,
-) -> Vec<(&'g str, OutsideImplementations<'g>)> {
+    under: Option<&str>,
+) -> (Vec<(&'g str, OutsideImplementations<'g>)>, usize) {
     let names_no_type = instead.is_none_or(|instead| {
         matches!(
             instead.kind,
@@ -503,21 +504,41 @@ fn outside_graph<'g>(
         )
     });
     if !names_no_type || selector.path_prefix.is_some() || selector.line.is_some() {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
     let mut room = IMPLEMENTORS;
+    let mut excluded = 0;
     let mut outside = Vec::new();
     for &(family, graph) in searched {
-        let found = graph.implementations_outside(selector.name, room);
+        let limit = under.map_or(room, |_| usize::MAX);
+        let mut found = graph.implementations_outside(selector.name, limit);
         if found.total > 0 || found.namesakes > 0 {
+            excluded += kept_under(&mut found.found, |symbol| symbol.file, under, room);
             room -= found.found.len();
             outside.push((family, found));
         }
     }
     if outside.iter().all(|(_, found)| found.total == 0) {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
-    outside
+    (outside, excluded)
+}
+
+/// Keeps the types of `found` in files under `under`, every one for `None`, then the first `room` of those; how many
+/// `under` left out.
+fn kept_under<T>(
+    found: &mut Vec<T>,
+    file: impl Fn(&T) -> &str,
+    under: Option<&str>,
+    room: usize,
+) -> usize {
+    let before = found.len();
+    if let Some(under) = under {
+        found.retain(|kept| file(kept).starts_with(under));
+    }
+    let excluded = before - found.len();
+    found.truncate(room);
+    excluded
 }
 
 #[tool_router]
@@ -1131,7 +1152,7 @@ impl Server {
         annotations(read_only_hint = true),
         description = "List the types that implement or extend a named interface, base class or trait, transitively, \
                        nearest first, depth= marking one reached through others, at most 500 listed, fewer where \
-                       their records would pass 40,000 bytes. Use it when a \
+                       their records would pass 40,000 bytes; types_under lists those under a path. Use it when a \
                        contract changes and you need everything bound to it, or to find the real targets of a \
                        dynamically dispatched call. A Go type that implements an interface by its methods alone is \
                        listed by=\"method_set\". The answer says what it cannot list: a type that holds a Go method \
@@ -1150,23 +1171,28 @@ impl Server {
         self.answer(&p.root, move |indexed| {
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
+            let types_under = prefix_of(indexed, "types_under", p.types_under.as_deref())?;
             let written = Selector::new(&p.name, path_prefix)
                 .with_line(p.line.map(NonZeroU32::get))
                 .with_candidate_limit(CANDIDATES);
+            let limit = types_under.map_or(IMPLEMENTORS, |_| usize::MAX);
             let (mut found, [read_as]) = ask_reading(
                 searched.iter().copied(),
                 [written],
                 is_parent,
                 |(family, graph), [named]| {
-                    Some((
-                        family,
-                        graph.implementations(named, u32::MAX, IMPLEMENTORS)?,
-                    ))
+                    Some((family, graph.implementations(named, u32::MAX, limit)?))
                 },
             );
             let mut room = IMPLEMENTORS;
+            let mut excluded = 0;
             for (_, implementations) in &mut found {
-                implementations.found.truncate(room);
+                excluded += kept_under(
+                    &mut implementations.found,
+                    |implementor| implementor.symbol.file,
+                    types_under,
+                    room,
+                );
                 room -= implementations.found.len();
             }
             let named = written.with_name(read_as.as_deref().unwrap_or(&p.name));
@@ -1178,18 +1204,25 @@ impl Server {
                 role: None,
                 built: indexed.languages.as_deref(),
             };
+            let listed = TypesUnder {
+                under: types_under,
+                excluded,
+            };
             if !found.is_empty() {
                 return Ok(render::implementations(
                     &ask,
+                    listed,
                     &found,
                     &Unmatched::Suggested(Vec::new()),
                 ));
             }
             let instead =
                 kartta::unmatched(searched.iter().copied(), named, is_parent, SUGGESTIONS);
-            let outside = outside_graph(&searched, written, instead.as_ref());
+            let (outside, excluded) =
+                outside_graph(&searched, written, instead.as_ref(), types_under);
             if !outside.is_empty() {
-                return Ok(render::implementations_outside(&ask, &outside));
+                let listed = TypesUnder { excluded, ..listed };
+                return Ok(render::implementations_outside(&ask, listed, &outside));
             }
             let unmatched = instead.map_or_else(
                 || {
@@ -1201,7 +1234,7 @@ impl Server {
                 },
                 Unmatched::Named,
             );
-            Ok(render::implementations(&ask, &found, &unmatched))
+            Ok(render::implementations(&ask, listed, &found, &unmatched))
         })
         .await
     }

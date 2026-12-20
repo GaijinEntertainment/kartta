@@ -685,6 +685,10 @@ fn find_symbols_lists_every_keyword_match_a_limit_leaves_whatever_names_spell_th
     );
 }
 
+/// The end of a `find_implementations` answer whose list the 500-type cap cut.
+const TYPES_CUT: &str = "/>\na fixed cap cut this list - types_under, or a narrower one, lists the first 500 \
+                         under a path\n</implementations>";
+
 #[test]
 fn find_implementations_lists_at_most_500_across_every_graph() {
     let mut python = String::from("class Base:\n    pass\n");
@@ -710,11 +714,92 @@ fn find_implementations_lists_at_most_500_across_every_graph() {
             .count(),
         500
     );
-    assert!(
-        answer.ends_with(
-            "/>\na fixed cap cut this list - no parameter or call lists the rest\n</implementations>"
+    assert!(answer.ends_with(TYPES_CUT), "{answer}");
+}
+
+/// A Go module whose package `wide` declares the interface `Wide`, which 520 types of package `a` and 30 of package
+/// `z` implement and assert.
+fn wide_over_two_packages() -> tempfile::TempDir {
+    let package = |name: &str, types: usize| {
+        let mut text = format!("package {name}\n\nimport \"example.com/m/wide\"\n");
+        for at in 0..types {
+            let _ = write!(
+                text,
+                "\ntype T{at} struct{{}}\n\nfunc (T{at}) Run() {{}}\n\nvar _ wide.Wide = T{at}{{}}\n"
+            );
+        }
+        text
+    };
+    tree(&[
+        ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+        (
+            "wide/wide.go",
+            "package wide\n\ntype Wide interface{ Run() }\n",
         ),
-        "{answer}"
+        ("a/a.go", &package("a", 520)),
+        ("z/z.go", &package("z", 30)),
+    ])
+}
+
+#[test]
+fn find_implementations_types_under_lists_the_implementors_past_the_cap_under_a_path() {
+    let tree = wide_over_two_packages();
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let whole = client.answer("find_implementations", &json!({"name": "wide.Wide"}));
+    let under = client.answer(
+        "find_implementations",
+        &json!({"name": "wide.Wide", "types_under": "z/"}),
+    );
+    let none = client.answer(
+        "find_implementations",
+        &json!({"name": "wide.Wide", "types_under": "wide/"}),
+    );
+    let capped = client.answer(
+        "find_implementations",
+        &json!({"name": "wide.Wide", "types_under": "a/"}),
+    );
+
+    assert!(
+        whole.starts_with(
+            r#"<implementations of="wide.Wide" total="550" shown="500" truncated="true">"#
+        ) && !whole.contains(r#"loc="z/"#)
+            && whole.ends_with(TYPES_CUT),
+        "{whole}"
+    );
+    let listed: Vec<&str> = (under.lines())
+        .filter(|line| line.starts_with("<type "))
+        .collect();
+    assert!(
+        under.starts_with(
+            r#"<implementations of="wide.Wide" types_under="z/" total="550" shown="30" excluded="520">"#
+        ) && listed.len() == 30
+            && listed.iter().all(|line| line.contains(r#"loc="z/z.go:"#))
+            && under.ends_with("/>\n</implementations>"),
+        "{under}"
+    );
+    assert!(
+        none.starts_with(
+            r#"<implementations of="wide.Wide" types_under="wide/" total="550" shown="0" excluded="550">"#
+        ) && none.contains(
+            "no implementor is under types_under - excluded= counts them, and a call without types_under \
+             lists them as far as its cap and size allow - a Go type that holds one of its methods through an \
+             embedded field is not listed"
+        ) && !none.contains("<type "),
+        "{none}"
+    );
+    let listed: Vec<&str> = (capped.lines())
+        .filter(|line| line.starts_with("<type "))
+        .collect();
+    assert!(
+        capped.starts_with(concat!(
+            r#"<implementations of="wide.Wide" types_under="a/" total="550" shown="500" truncated="true" "#,
+            r#"excluded="30">"#
+        )) && listed.len() == 500
+            && listed.iter().all(|line| line.contains(r#"loc="a/a.go:"#))
+            && capped.ends_with(TYPES_CUT),
+        "{capped}"
     );
 }
 
@@ -761,8 +846,9 @@ fn find_implementations_lists_the_implementors_of_a_wide_interface_up_to_the_ans
     );
     assert!(
         answer.ends_with(
-            "/>\nthe answer's size cut this list - no parameter or call lists the rest, and \
-             find_implementations of a listed type lists the types that implement it\n</implementations>"
+            "/>\nthe answer's size cut this list - types_under, or a narrower one, lists the types under a path up \
+             to the same size, and find_implementations of a listed type lists the types that implement it\n\
+             </implementations>"
         ),
         "{answer}"
     );
@@ -943,28 +1029,58 @@ fn the_suggestions_line_names_the_languages_a_filtered_call_searched() {
 }
 
 #[test]
-fn find_implementations_of_a_parent_outside_the_graph_says_no_call_lists_the_types_past_500() {
+fn find_implementations_of_a_parent_outside_the_graph_lists_the_types_past_500_under_types_under() {
     let mut python = String::from("from lib import External\n");
     for at in 0..501 {
         let _ = writeln!(python, "class P{at}(External):\n    pass");
     }
-    let tree = tree(&[("app.py", &python)]);
+    let tree = tree(&[
+        ("many/app.py", &python),
+        (
+            "sub/more.py",
+            "from lib import External\n\nclass Q(External):\n    pass\n",
+        ),
+    ]);
     let mut client = Client::start(&[]);
     client.index(tree.path());
 
-    let answer = client.answer("find_implementations", &json!({"name": "External"}));
+    let whole = client.answer("find_implementations", &json!({"name": "External"}));
+    let under = client.answer(
+        "find_implementations",
+        &json!({"name": "External", "types_under": "sub/"}),
+    );
+    let capped = client.answer(
+        "find_implementations",
+        &json!({"name": "External", "types_under": "many/"}),
+    );
+    let listed: Vec<&str> = (capped.lines())
+        .filter(|line| line.starts_with("<type "))
+        .collect();
 
     assert!(
-        answer.starts_with(
-            r#"<implementations of="External" total="501" shown="500" truncated="true" outside_graph="true">"#
-        ),
-        "{answer}"
+        whole.starts_with(
+            r#"<implementations of="External" total="502" shown="500" truncated="true" outside_graph="true">"#
+        ) && !whole.contains(r#"name="Q""#)
+            && whole.ends_with(TYPES_CUT),
+        "{whole}"
     );
     assert!(
-        answer.ends_with(
-            "/>\na fixed cap cut this list - no parameter or call lists the rest\n</implementations>"
-        ),
-        "{answer}"
+        under.starts_with(concat!(
+            r#"<implementations of="External" types_under="sub/" total="502" shown="1" excluded="501" "#,
+            r#"outside_graph="true">"#
+        )) && under.lines().filter(|line| line.starts_with("<type ")).count() == 1
+            && under.contains(r#"loc="sub/more.py:3"#)
+            && under.ends_with("/>\n</implementations>"),
+        "{under}"
+    );
+    assert!(
+        capped.starts_with(concat!(
+            r#"<implementations of="External" types_under="many/" total="502" shown="500" truncated="true" "#,
+            r#"excluded="1" outside_graph="true">"#
+        )) && listed.len() == 500
+            && listed.iter().all(|line| line.contains(r#"loc="many/app.py:"#))
+            && capped.ends_with(TYPES_CUT),
+        "{capped}"
     );
 }
 
@@ -1000,8 +1116,9 @@ fn find_implementations_of_a_parent_outside_the_graph_lists_its_types_up_to_the_
     );
     assert!(
         answer.ends_with(
-            "/>\nthe answer's size cut this list - no parameter or call lists the rest, and \
-             find_implementations of a listed type lists the types that implement it\n</implementations>"
+            "/>\nthe answer's size cut this list - types_under, or a narrower one, lists the types under a path up \
+             to the same size, and find_implementations of a listed type lists the types that implement it\n\
+             </implementations>"
         ),
         "{answer}"
     );

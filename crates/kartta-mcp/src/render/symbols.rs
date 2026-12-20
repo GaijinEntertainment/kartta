@@ -360,18 +360,32 @@ fn scope(nearness: Nearness, definition: &Definition<'_>) -> &'static str {
     }
 }
 
-/// The `find_implementations` answer: a `<type/>` per implementor, nearest first, `depth` marking one that implements
-/// the type through another and `by="method_set"` one that implements it by its method set alone. Where the name
-/// selects several types, a `<root/>` names the one answered for, and `<candidate/>` records the most implemented of
-/// the others. Where a root's language lets a type implement it in a way the answer does not list, the answer says so.
+/// The path prefix a `find_implementations` call keeps the types under, and how many types it left out.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TypesUnder<'a> {
+    pub(crate) under: Option<&'a str>,
+    pub(crate) excluded: usize,
+}
+
+/// The text of a `find_implementations` answer whose `types_under` kept none of the types.
+const NONE_UNDER: &str = "no implementor is under types_under - excluded= counts them, and a call without \
+                          types_under lists them as far as its cap and size allow";
+
+/// The `find_implementations` answer: a `<type/>` per implementor `listed` keeps, nearest first, `depth` marking one
+/// that implements the type through another and `by="method_set"` one that implements it by its method set alone.
+/// Where the name selects several types, a `<root/>` names the one answered for, and `<candidate/>` records the most
+/// implemented of the others. Where a root's language lets a type implement it in a way the answer does not list, the
+/// answer says so.
 pub(crate) fn implementations(
     ask: &CallersAsk<'_>,
+    listed: TypesUnder<'_>,
     found: &[(&str, Implementations<'_>)],
     unmatched: &Unmatched<'_>,
 ) -> String {
     let languages = ask.languages;
     let count: usize = found.iter().map(|(_, found)| found.found.len()).sum();
     let total: usize = found.iter().map(|(_, found)| found.total).sum();
+    let kept = total - listed.excluded;
     let passed_over: usize = found.iter().map(|(_, found)| found.passed_over).sum();
     let lists = found.iter().map(|(family, found)| {
         found.found.iter().map(move |implementor| {
@@ -387,14 +401,16 @@ pub(crate) fn implementations(
                 .close()
         })
     });
-    let (listed, types) = sized_types(lists, total);
+    let (shown, types) = sized_types(lists, kept);
     let element = Element::new("implementations")
         .attr("of", ask.selector.name)
         .optional("read_as", ask.read_as)
         .optional("languages", languages)
+        .optional("types_under", listed.under)
         .attr("total", total)
-        .optional("shown", (total > listed).then_some(listed))
-        .flag("truncated", total > listed)
+        .optional("shown", (total > shown).then_some(shown))
+        .flag("truncated", kept > shown)
+        .count("excluded", listed.excluded)
         .count("passed_over", passed_over);
     if found.is_empty() {
         return unresolved(element, languages, ask.asked(), unmatched);
@@ -424,31 +440,47 @@ pub(crate) fn implementations(
         .collect();
     let unnamed = unnamed_implementors(found);
     if count == 0 {
-        let text = unnamed.as_ref().map_or_else(
-            || "the symbol is indexed but nothing implements or extends it".to_owned(),
-            |(go, unnamed)| {
-                let methods = if *go {
-                    " or implements it by its method set"
-                } else {
-                    ""
-                };
-                format!(
-                    "the symbol is indexed but no type names it as a parent{methods} - {unnamed}"
-                )
-            },
-        );
+        let text = none_listed(listed.excluded, unnamed.as_ref());
         return noted(element, &text, selection);
     }
     let note = unnamed.map(|(_, unnamed)| Element::new("note").inline(&unnamed));
     element.children(note.into_iter().chain(selection).chain(types))
 }
 
+/// The note of a `find_implementations` answer that lists no type: that `types_under` left out the `excluded` ones,
+/// or that nothing names the symbol as a parent, then the types the answer cannot list, which `unnamed` names.
+fn none_listed(excluded: usize, unnamed: Option<&(bool, String)>) -> String {
+    match (excluded > 0, unnamed) {
+        (true, None) => NONE_UNDER.to_owned(),
+        (true, Some((_, unnamed))) => format!("{NONE_UNDER} - {unnamed}"),
+        (false, None) => "the symbol is indexed but nothing implements or extends it".to_owned(),
+        (false, Some((go, unnamed))) => {
+            let methods = if *go {
+                " or implements it by its method set"
+            } else {
+                ""
+            };
+            format!("the symbol is indexed but no type names it as a parent{methods} - {unnamed}")
+        }
+    }
+}
+
+/// The line that ends a `find_implementations` list the answer's size cut. A path narrows the types listed down to one
+/// file's, so it reaches the rest only up to what fits.
+const TYPES_SIZE_CUT: &str = "the answer's size cut this list - types_under, or a narrower one, lists the types under \
+    a path up to the same size, and find_implementations of a listed type lists the types that implement it";
+
+/// The line that ends a `find_implementations` list the fixed cap of 500 types cut, which a path narrows down to one
+/// file's types and no further.
+const TYPES_FIXED_CUT: &str = "a fixed cap cut this list - types_under, or a narrower one, lists the first 500 under a \
+    path";
+
 /// The `<type/>` records of `lists`, one list per graph, each cut to its first records, the same number for each, so
-/// that they fill at most [`DIRECT_RECORD_BYTES`], then the line that ends a list cut short of `total`, by the answer's
-/// size or by the fixed cap; and how many records they list.
+/// that they fill at most [`DIRECT_RECORD_BYTES`], then the line that ends a list cut short of the `kept` types, by the
+/// answer's size or by the fixed cap; and how many records they list.
 fn sized_types(
     lists: impl Iterator<Item = impl Iterator<Item = String>>,
-    total: usize,
+    kept: usize,
 ) -> (usize, Vec<String>) {
     let lists: Vec<Vec<String>> = lists.map(Iterator::collect).collect();
     let shown = records_shown(
@@ -461,13 +493,9 @@ fn sized_types(
         .collect();
     let listed = types.len();
     if sized {
-        types.push(
-            "the answer's size cut this list - no parameter or call lists the rest, and find_implementations of a \
-             listed type lists the types that implement it"
-                .to_owned(),
-        );
-    } else if total > listed {
-        types.push(fixed_cut("this list", None));
+        types.push(TYPES_SIZE_CUT.to_owned());
+    } else if kept > listed {
+        types.push(TYPES_FIXED_CUT.to_owned());
     }
     (listed, types)
 }
@@ -525,13 +553,15 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, 
 }
 
 /// The `find_implementations` answer for a parent no searched graph holds a type of, `outside_graph` on its envelope:
-/// a `<type/>` per type that names the parent, in path order, after a note that their own implementors were not
-/// walked.
+/// a `<type/>` per type that names the parent `listed` keeps, in path order, after a note that their own implementors
+/// were not walked.
 pub(crate) fn implementations_outside(
     ask: &CallersAsk<'_>,
+    listed: TypesUnder<'_>,
     found: &[(&str, OutsideImplementations<'_>)],
 ) -> String {
     let total: usize = found.iter().map(|(_, found)| found.total).sum();
+    let kept = total - listed.excluded;
     let namesakes: usize = found.iter().map(|(_, found)| found.namesakes).sum();
     let lists = found.iter().map(|(family, found)| {
         found.found.iter().map(move |symbol| {
@@ -541,13 +571,15 @@ pub(crate) fn implementations_outside(
                 .close()
         })
     });
-    let (listed, types) = sized_types(lists, total);
+    let (shown, types) = sized_types(lists, kept);
     let element = Element::new("implementations")
         .attr("of", ask.selector.name)
         .optional("languages", ask.languages)
+        .optional("types_under", listed.under)
         .attr("total", total)
-        .optional("shown", (total > listed).then_some(listed))
-        .flag("truncated", total > listed)
+        .optional("shown", (total > shown).then_some(shown))
+        .flag("truncated", kept > shown)
+        .count("excluded", listed.excluded)
         .flag("outside_graph", true)
         .count("namesakes", namesakes);
     let mut note = "no indexed type answers to this name - these types name it as a parent, and find_implementations \
@@ -560,7 +592,8 @@ pub(crate) fn implementations_outside(
              follow, as a C++ namespace alias",
         );
     }
-    element.children(std::iter::once(note).chain(types))
+    let nothing_kept = (kept == 0).then(|| NONE_UNDER.to_owned());
+    element.children(std::iter::once(note).chain(nothing_kept).chain(types))
 }
 
 /// What a `find_importers` call asked: the file, and how many of its importers the answer lists; and the files of
