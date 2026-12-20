@@ -52,21 +52,43 @@ pub(crate) enum Gitignore {
 }
 
 impl Gitignore {
-    /// What a build of `request` applied. The top is the nearest directory, the root or one above it, that holds a
-    /// `.git`, as git finds it: one look in each, on the path with its links resolved, as git reads the directory it
-    /// runs in.
+    /// What a build of `request` applied. The top is the nearest directory, the root or one above it on the root's
+    /// filesystem, that holds a `.git`, as git finds it: one look in each, on the path with its links resolved, as git
+    /// reads the directory it runs in.
     fn of(request: &Request) -> Self {
         if request.index_ignored {
             return Self::Ignored;
         }
         let outer_top = std::fs::canonicalize(&request.root).ok().and_then(|root| {
-            let top = root
-                .ancestors()
+            let top = discovery_dirs(&root)
                 .find(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok())?;
             (top != root).then(|| top.display().to_string())
         });
         Self::InTree { outer_top }
     }
+}
+
+/// `dir` and the directories above it up to the last on `dir`'s filesystem, where git's discovery stops.
+// constraint: git's discovery stops before the first directory, going up, on another device than the one it started
+// in, unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set (git v2.56.1 `setup.c:1623-1625`, `:1720-1722`)
+fn discovery_dirs(dir: &Path) -> impl Iterator<Item = &Path> {
+    let start = device(dir);
+    dir.ancestors()
+        .take_while(move |above| device(above) == start)
+}
+
+#[cfg(unix)]
+fn device(dir: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+
+    std::fs::metadata(dir).ok().map(|metadata| metadata.dev())
+}
+
+// constraint: git for Windows gives every path the device 0, so its discovery crosses every mount (git v2.56.1
+// `compat/mingw.c:1275`, `:1324`)
+#[cfg(not(unix))]
+const fn device(_dir: &Path) -> Option<u64> {
+    None
 }
 
 /// One failure the tree gave the index: its text, and the root-relative path it names when that path is in the tree.
@@ -918,6 +940,19 @@ mod tests {
     use std::assert_matches;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_look_for_the_top_stops_at_the_mount_point_of_the_root() {
+        let dev = Path::new("/dev");
+
+        assert_matches!(
+            (device(dev), device(Path::new("/"))),
+            (Some(below), Some(top)) if below != top,
+            "/dev is a filesystem of its own"
+        );
+        assert_eq!(discovery_dirs(dev).collect::<Vec<_>>(), [dev]);
+    }
 
     #[test]
     fn a_building_root_names_every_field_a_waiting_index_root_matches() {
