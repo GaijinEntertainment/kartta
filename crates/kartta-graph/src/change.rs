@@ -352,7 +352,7 @@ impl<'g> Analysis<'g> {
             band: ReachBand::of(reach, symbol.kind, symbol.exported()),
             caller_count,
             user_count,
-            ambiguous: self.calls.ambiguous_calls(canonical),
+            ambiguous: self.calls.ambiguous_calls(canonical).0,
             consumers,
             consumer_dirs,
             truncated: left_out.truncated,

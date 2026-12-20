@@ -156,6 +156,9 @@ pub struct SegmentSymbol<'g> {
     /// The calls of its name that [`Walk::ambiguous`](crate::Walk::ambiguous) counts for a walk from it: any of them
     /// may call it, and neither `callers` nor `blast` holds them.
     pub ambiguous: usize,
+    /// The calls of its name that [`Walk::ambiguous_other_arity`](crate::Walk::ambiguous_other_arity) counts for a
+    /// walk from it, which [`ambiguous`](Self::ambiguous) leaves out.
+    pub ambiguous_other_arity: usize,
     /// The symbols it calls.
     pub callees: DirectCalls<'g>,
     /// The calls of its body that bound no definition the graph holds: calls into code outside it, and calls the
@@ -322,12 +325,14 @@ impl<'g> Analysis<'g> {
         let unresolved = self.calls.unresolved() - unresolved_before;
         let blast = self.blast(at, root, includers);
         let value_reads = self.calls.value_reads(root, floor);
+        let (ambiguous, ambiguous_other_arity) = self.calls.ambiguous_calls(root);
 
         SegmentSymbol {
             definition: self.graph.definition_at(at),
             callers,
             users,
-            ambiguous: self.calls.ambiguous_calls(root),
+            ambiguous,
+            ambiguous_other_arity,
             callees: DirectCalls::of(self.graph, &outgoing, floor, call_limit),
             unresolved,
             blast,
