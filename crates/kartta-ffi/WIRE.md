@@ -1137,6 +1137,11 @@ The fields of [`Lines`](#lines), and:
 - `value_reads` (integer, optional): For a function or a method, the recorded uses that read it as a value outside a
   call, at the confidence floor or above, counted once for each line and each way that line reads it: code may call
   it through any of them, and neither `callers` nor `blast` follows them. Absent when none.
+- `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses its name and sees
+  it, at the confidence floor or above, as `file_scope` of [`References`](#references) lists them: neither `callers` nor
+  `blast` holds them. Absent when none.
+- `file_scope_below_confidence` (integer, optional): The files of `file_scope` the confidence floor left out. Absent
+  when none.
 
 ### DirectCalls
 
