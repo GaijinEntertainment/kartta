@@ -745,16 +745,8 @@ impl Graph {
         });
         sites.sort_unstable_by_key(by_file_and_line);
         let member = self.sym(root).owner.is_some();
-        let listed = calls
-            .file_scope_callers(root)
-            .map(|(file, confidence, line)| {
-                if member && confidence <= confidence::SAME_FILE {
-                    (file, confidence::FIRST_PARTY, 1, line)
-                } else {
-                    (file, confidence, 1, line)
-                }
-            });
-        let (file_scope, files_below_confidence) = self.file_scope(listed, query.min_confidence);
+        let (file_scope, files_below_confidence) =
+            self.file_scope_of(&calls, root, query.min_confidence);
         let (passed_over, candidates) = calls.passed_over(selector, root, Calls::site_count);
         let ambiguous = calls.ambiguous(root, member, query);
         Some(References {
@@ -813,6 +805,29 @@ impl Graph {
         path.passed_over = (from_count, to_count);
         path.candidates = (from_candidates, to_candidates);
         Some(path)
+    }
+
+    /// The files whose top level calls or uses the name of the symbol at `root` and sees it, at `min_confidence` or
+    /// above, in path order, as [`References::file_scope`] lists them, and how many the floor left out. For a member
+    /// each file the name reaches through how the file sees it is a guess, at
+    /// [`FIRST_PARTY`](confidence::FIRST_PARTY): the stored name keeps no receiver.
+    pub(crate) fn file_scope_of(
+        &self,
+        calls: &Calls<'_>,
+        root: SymbolAt,
+        min_confidence: u8,
+    ) -> (Vec<FileScope<'_>>, usize) {
+        let member = self.sym(root).owner.is_some();
+        let listed = calls
+            .file_scope_callers(root)
+            .map(|(file, confidence, line)| {
+                if member && confidence <= confidence::SAME_FILE {
+                    (file, confidence::FIRST_PARTY, 1, line)
+                } else {
+                    (file, confidence, 1, line)
+                }
+            });
+        self.file_scope(listed, min_confidence)
     }
 
     /// The files of `listed`, which comes nearest first, each with its confidence, depth and line, the first time it
