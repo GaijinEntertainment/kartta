@@ -924,3 +924,85 @@ fn a_subject_past_two_hundred_bytes_is_echoed_cut() {
         )
     );
 }
+
+#[test]
+fn a_symbol_whose_count_of_arguments_turned_away_every_call_of_its_name_says_none_can_call_it() {
+    let tree = tree(&[
+        (
+            "src/box.ts",
+            "export class Box {\n  size(): number {\n    return 1;\n  }\n}\n",
+        ),
+        (
+            "src/grid.ts",
+            "export class Grid {\n  size(rows: number, cols: number): number {\n    return rows * cols;\n  }\n}\n",
+        ),
+        (
+            "src/pad.ts",
+            "export class Pad {\n  size(rows: number, cols?: number): number {\n    return rows;\n  }\n}\n",
+        ),
+        (
+            "src/use.ts",
+            "export function measure(u: any) {\n  return u.size(2, 3);\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let symbol = usages(&mut client, tree.path(), &json!({"of": "Box.size"}));
+
+    assert_eq!(
+        symbol,
+        "== Box.size (jsts method) src/box.ts:2-4: no bound use\n\
+         the graph records no use of it: an entry point, dead code, or a use it cannot see, as dynamic dispatch\n\
+         1 call of the name bound no definition at a count of arguments it does not take; none of them can call it"
+    );
+}
+
+#[test]
+fn a_symbol_a_file_and_a_span_count_the_calls_of_a_name_whose_count_of_arguments_they_do_not_take()
+{
+    let tree = tree(&[
+        (
+            "src/box.ts",
+            "export class Box {\n  size(): number {\n    return 1;\n  }\n}\n",
+        ),
+        (
+            "src/grid.ts",
+            "export class Grid {\n  size(rows: number, cols: number): number {\n    return rows * cols;\n  }\n}\n",
+        ),
+        (
+            "src/pad.ts",
+            "export class Pad {\n  size(rows: number, cols?: number): number {\n    return rows;\n  }\n}\n",
+        ),
+        (
+            "src/use.ts",
+            "export function measure(u: any, xs: number[]) {\n  return u.size(2, 3) + u.size(...xs);\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let symbol = usages(&mut client, tree.path(), &json!({"of": "Box.size"}));
+    let file = usages(&mut client, tree.path(), &json!({"of": "src/box.ts"}));
+    let span = usages(&mut client, tree.path(), &json!({"of": "src/box.ts:2-4"}));
+
+    assert_eq!(
+        symbol,
+        "== Box.size (jsts method) src/box.ts:2-4: no bound use\n\
+         1 call of the name bound no definition, since several may be meant; nearest the definition first:\n\
+         \x20 src/use.ts:2: return u.size(2, 3) + u.size(...xs);  [call in measure]\n\
+         1 call of the name bound no definition at a count of arguments it does not take; none of them can call it"
+    );
+    assert!(
+        file.ends_with(
+            "\n1 call of these names bound no definition at a count of arguments the definition here does not take, \
+             so none calls it: size 1"
+        ),
+        "{file}"
+    );
+    assert!(
+        span.ends_with(
+            "\n1 call of its name bound no definition at a count of arguments it does not take; none of them can \
+             call it"
+        ),
+        "{span}"
+    );
+}

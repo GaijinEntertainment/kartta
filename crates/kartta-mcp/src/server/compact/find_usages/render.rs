@@ -603,6 +603,12 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
         let sites = unbound(usages, &usages.ambiguous, usages.ambiguous_total, head);
         draft.pieces.push(Piece::Unbound(sites));
     }
+    if usages.ambiguous_other_arity > 0 {
+        draft.line(format!(
+            "{} of the name bound no definition at a count of arguments it does not take; none of them can call it",
+            counted(usages.ambiguous_other_arity, "call", "calls")
+        ));
+    }
     if !usages.ambiguous_uses.is_empty() {
         let uses = usages.ambiguous_uses.len();
         let head = format!(
@@ -692,6 +698,19 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
             named(names)
         ));
     }
+    if !users.ambiguous_other_arity.is_empty() {
+        let total: usize = (users.ambiguous_other_arity.iter())
+            .map(|(_, count)| count)
+            .sum();
+        let names =
+            (users.ambiguous_other_arity.iter()).map(|(name, count)| format!("{name} {count}"));
+        draft.line(format!(
+            "{} of these names bound no definition at a count of arguments the definition here does not take, so \
+             none calls it: {}",
+            counted(total, "call", "calls"),
+            named(names)
+        ));
+    }
     draft
 }
 
@@ -755,6 +774,13 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
             draft.line(format!(
                 "{} of its name bound no definition, since several may be meant",
                 counted(symbol.ambiguous, "call", "calls")
+            ));
+        }
+        if symbol.ambiguous_other_arity > 0 {
+            draft.line(format!(
+                "{} of its name bound no definition at a count of arguments it does not take; none of them can \
+                 call it",
+                counted(symbol.ambiguous_other_arity, "call", "calls")
             ));
         }
         if symbol.value_reads > 0 {
