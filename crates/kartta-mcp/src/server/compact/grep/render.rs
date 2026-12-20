@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::fmt::Write;
 
 use kartta::Engine;
-use kartta_fs::{Line, LineKind, Matches};
+use kartta_fs::{Line, LineKind, Matches, Narrowing};
 
 use super::Found;
 use crate::llmxml::line;
@@ -516,17 +516,36 @@ fn no_match(pattern: &str) -> String {
     text
 }
 
-/// The lines that end a section that matched: what the limit left out.
+/// The lines that end a section that matched: what the limit left out, and, where the content index narrowed the
+/// search, that the files left unsearched are the only others that can match.
 fn footers(matches: &Matches<'_>, limit: usize) -> Vec<String> {
     let mut footers = Vec::new();
     if matches.truncated() && !matches.cancelled() {
         footers.push(format!(
-            "(the limit of {limit} lines stopped the search with {} unsearched - raise limit, or narrow with path or \
-             glob)",
-            counted(matches.unsearched(), "file", "files")
+            "(the limit of {limit} lines stopped the search with {} unsearched{} - raise limit, or narrow with path \
+             or glob)",
+            counted(matches.unsearched(), "file", "files"),
+            bound(matches)
         ));
     }
     footers
+}
+
+/// `, the only other files that can match`, where the content index narrowed the search and it left files unsearched,
+/// as of the content the build read, and ` besides <n> not read` where files over the size bound or unreadable could
+/// match too; empty otherwise.
+fn bound(matches: &Matches<'_>) -> String {
+    let unsearched = matches.unsearched();
+    if unsearched == 0 || matches.narrowing() != Narrowing::Narrowed {
+        return String::new();
+    }
+    let files = if unsearched == 1 { "file" } else { "files" };
+    let unread = matches.oversized() + matches.failures().len();
+    if unread == 0 {
+        format!(", the only other {files} that can match")
+    } else {
+        format!(", the only other {files} that can match besides {unread} not read")
+    }
 }
 
 /// `also in: ` and the files at `left` of `files`, each with its count of matching lines, consecutive files of one
