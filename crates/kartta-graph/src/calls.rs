@@ -130,10 +130,10 @@ pub struct Walk<'g> {
     pub reached: Vec<Reached<'g>>,
     /// Whether the symbol cap stopped the walk.
     pub truncated: bool,
-    /// The symbols the cap turned away at the symbol where it stopped the walk.
+    /// The symbols the cap turned away, each once.
     pub turned_away: usize,
     /// How many calls from the root the walk reached every symbol within its limits: the limits' depth, or where the
-    /// cap stopped the walk, the depth of the symbol whose calls it was taking, whose own were all reached.
+    /// cap first turned a symbol away, the depth of the symbol whose calls it was taking, whose own were all reached.
     pub whole_depth: u32,
     /// The symbols reached whose own calls the walk did not follow: those at the depth bound, the root itself at a
     /// depth of 0, and those the cap left.
@@ -623,7 +623,7 @@ impl Graph {
         calls.resolve_callers(self.sym(root).name);
         calls.lists_ambiguous = false;
         calls.expanded = Some(Vec::new());
-        let mut walk = calls.walk(root, limits, Calls::callers_of);
+        let mut walk = calls.walk(WalkState::new(root, limits), Calls::callers_of);
         let expanded = calls.expanded.take().unwrap_or_default();
         walk.value_reads = calls.value_reads(root, limits.min_confidence);
         walk.accessor = calls.accessor(root).any();
@@ -650,12 +650,20 @@ impl Graph {
     /// that method, as [`Graph::callers`] reads them from the other end, each marked with it in
     /// [`Reached::through`], unless the call names the member that runs, as `parent::f()` and `Base::f()` do. A call
     /// whose receiver names a class below the method's goes on only to the methods of that class and the classes below.
+    /// Where the symbol cap would stop the walk, it keeps room for the symbols the root reaches within `limits` through
+    /// the callees calls bind alone, and the methods reached through a parent take what room they leave.
     #[must_use]
     pub fn callees<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
         let selector = name.into();
         let mut calls = Calls::new(self);
         let root = calls.select(selector, Calls::caller_count)?;
-        let mut walk = calls.walk(root, limits, Calls::walked_callees);
+        let mut walk = calls.walk(WalkState::new(root, limits), Calls::walked_callees);
+        if walk.truncated {
+            drop(walk);
+            let bound = calls.bound_reach(root, limits);
+            let state = WalkState::new(root, limits).keeping(bound);
+            walk = calls.walk(state, Calls::walked_callees);
+        }
         (walk.passed_over, walk.candidates) =
             calls.passed_over(selector, root, Calls::caller_count);
         Some(walk)
@@ -2078,6 +2086,19 @@ impl<'g> Calls<'g> {
             })
     }
 
+    /// The symbols `root` reaches within `limits` through the callees calls bind alone, without the methods a call
+    /// reaches through a parent. It drops the calls it could not follow, which the walk after it counts.
+    fn bound_reach(&mut self, root: SymbolAt, limits: Limits) -> HashSet<SymbolAt, FixedState> {
+        let mut bound = HashSet::default();
+        let bound_callees: EdgesOf<'g> = |calls, body| Cow::Owned(calls.callees_of(body));
+        self.reach(WalkState::new(root, limits), bound_callees, |edge, _| {
+            bound.insert(edge.far);
+        });
+        self.unresolved = 0;
+        self.unbound.clear();
+        bound
+    }
+
     fn walked_callees(&mut self, body: SymbolAt) -> Cow<'_, [Edge]> {
         let mut edges = self.callees_of(body);
         let dispatched = self.dispatched_callees(body, &edges);
@@ -2211,11 +2232,12 @@ impl<'g> Calls<'g> {
         edges.sort_unstable_by_key(|edge| (self.graph.path_rank(edge.far.file), edge.far.index));
     }
 
-    fn walk(&mut self, root: SymbolAt, limits: Limits, edges_of: EdgesOf<'g>) -> Walk<'g> {
+    fn walk(&mut self, state: WalkState, edges_of: EdgesOf<'g>) -> Walk<'g> {
         let graph = self.graph;
+        let (root, limits) = (state.root, state.limits);
         let mut reached = Vec::new();
         self.unbound_limit = limits.unbound;
-        let left_out = self.reach(WalkState::new(root, limits), edges_of, |edge, depth| {
+        let left_out = self.reach(state, edges_of, |edge, depth| {
             reached.push(edge.reached(graph, depth));
         });
         let self_call = left_out.self_call;
@@ -2265,7 +2287,9 @@ impl<'g> Calls<'g> {
             let edges = edges_of(self, canonical);
             state.take(&edges, depth + 1, &mut visit);
             if state.left_out.truncated {
-                state.left_out.whole_depth = depth;
+                state.left_out.whole_depth = state.left_out.whole_depth.min(depth);
+            }
+            if state.left_out.truncated && state.kept.is_empty() {
                 state.left_out.unexpanded += state.queue.len();
                 break;
             }
@@ -2348,6 +2372,7 @@ pub(crate) struct WalkState {
     left_out: LeftOut,
     visited: HashMap<SymbolAt, u32, FixedState>,
     queue: VecDeque<SymbolAt>,
+    kept: HashSet<SymbolAt, FixedState>,
 }
 
 impl WalkState {
@@ -2363,7 +2388,13 @@ impl WalkState {
             },
             visited,
             queue: VecDeque::from([root]),
+            kept: HashSet::default(),
         }
+    }
+
+    /// This walk, keeping room under the symbol cap for each of `kept` until it reaches them.
+    fn keeping(self, kept: HashSet<SymbolAt, FixedState>) -> Self {
+        Self { kept, ..self }
     }
 
     fn take(&mut self, edges: &[Edge], depth: u32, visit: &mut impl FnMut(Edge, u32)) {
@@ -2380,9 +2411,16 @@ impl WalkState {
                 self.left_out.below_confidence += 1;
                 continue;
             }
-            if self.limits.max_symbols > 0 && self.visited.len() >= self.limits.max_symbols {
+            let kept = self.kept.remove(&edge.far);
+            let taken = self.visited.len() - self.left_out.turned_away;
+            if !kept
+                && self.limits.max_symbols > 0
+                && taken + self.kept.len() >= self.limits.max_symbols
+            {
                 self.left_out.truncated = true;
                 self.left_out.turned_away += 1;
+                // constraint: a symbol turned away stays visited, so the cap counts it once and taken stays exact
+                self.visited.insert(edge.far, depth);
                 continue;
             }
             self.visited.insert(edge.far, depth);

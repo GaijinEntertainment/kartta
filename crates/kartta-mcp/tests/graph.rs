@@ -5946,6 +5946,61 @@ fn find_callees_lists_the_implementations_of_a_wide_interface_method_up_to_the_a
 }
 
 #[test]
+fn find_callees_keeps_room_under_the_node_cap_for_the_callees_the_calls_bind() {
+    let mut types = String::from("package x\n");
+    for at in 0..600 {
+        write!(
+            types,
+            "\ntype T{at:03} struct{{}}\n\nfunc (T{at:03}) Run() {{ leaf{}() }}\n",
+            at % 3
+        )
+        .expect("a string takes the text");
+    }
+    let answers = answers_over(
+        &[
+            ("go.mod", "module x\n\ngo 1.22\n"),
+            (
+                "a.go",
+                "package x\n\nimport \"os\"\n\ntype Runner interface{ Run() }\n\n\
+                 func Top(r Runner) {\n\tr.Run()\n\thelper(r)\n}\n\n\
+                 func helper(r Runner) {\n\tr.Run()\n\tdeep()\n\tos.Exit(1)\n}\n\nfunc deep() {}\n\n\
+                 func leaf0() {}\nfunc leaf1() {}\nfunc leaf2() {}\n",
+            ),
+            ("impls.go", &types),
+        ],
+        &[("find_callees", json!({"name": "x.Top", "hops": 2}))],
+    );
+
+    let answer = &answers[0];
+    assert!(
+        answer.contains(r#" total="499" "#) && answer.contains(r#" turned_away="104" "#),
+        "the cap turns away the implementations past the room the bound callees keep, each once, though helper's call \
+         reaches them again: {answer}"
+    );
+    let deep = (answer.lines())
+        .find(|line| line.contains(r#" qn="x.deep" "#))
+        .unwrap_or_else(|| {
+            panic!("helper's call binds deep, which the cap keeps room for: {answer}")
+        });
+    assert!(deep.contains(r#" hops="2""#), "{deep}");
+    assert_eq!(
+        (answer.lines())
+            .filter(|line| line.starts_with("<unresolved "))
+            .count(),
+        1,
+        "helper's call that binds nothing is listed once: {answer}"
+    );
+    assert!(
+        answer.contains(r#" unresolved="1""#),
+        "and counted once: {answer}"
+    );
+    assert!(
+        answer.contains("a fixed cap cut this walk at hop 1 - "),
+        "the cap turned implementations away at hop 1, though it reached deep at hop 2: {answer}"
+    );
+}
+
+#[test]
 fn find_call_path_counts_in_a_miss_the_methods_from_reaches_through_an_interface() {
     let answers = answers_over_an_interface(&[(
         "find_call_path",
