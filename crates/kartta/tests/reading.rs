@@ -289,6 +289,25 @@ fn a_name_read_with_the_other_separator_keeps_its_candidate_limit() {
 }
 
 #[test]
+fn a_name_read_with_the_other_separator_keeps_its_namesake_ranking() {
+    let cpp = overloads("app::parse");
+
+    let (found, [read_as]) = ask_reading(
+        [("cpp", &cpp)].into_iter(),
+        [Selector::new("app.parse", None).ranking_namesakes_together()],
+        |_| true,
+        |(_, graph), [named]| {
+            graph
+                .callers(named, Limits::new(1))
+                .map(|_| named.ranks_namesakes_together)
+        },
+    );
+
+    assert_eq!(read_as.as_deref(), Some("app::parse"));
+    assert_eq!(found, [true]);
+}
+
+#[test]
 fn a_definition_of_a_kind_the_query_does_not_select_is_not_counted() {
     let go = graph(&[
         (
