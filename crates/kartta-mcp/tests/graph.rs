@@ -10086,6 +10086,117 @@ fn find_implementations_of_a_typescript_class_or_alias_or_a_go_alias_says_which_
 }
 
 #[test]
+fn find_implementations_outside_the_graph_says_a_type_implementing_it_unnamed_is_not_listed() {
+    let answers = answers_over(
+        &[
+            ("go.mod", "module m\n\ngo 1.22\n"),
+            (
+                "a/a.go",
+                "package a\n\nimport \"io\"\n\ntype ReadCloser interface {\n\tio.Reader\n\tClose() error\n}\n",
+            ),
+            (
+                "t/comp.ts",
+                "export class Comp implements OnInit { ngOnInit(): void {} }\n",
+            ),
+            ("j/em.js", "export class Em extends EventEmitter {}\n"),
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            (
+                "src/lib.rs",
+                "pub struct T;\n\nimpl std::fmt::Display for T {}\n",
+            ),
+        ],
+        &[
+            ("find_implementations", json!({"name": "io.Reader"})),
+            ("find_implementations", json!({"name": "OnInit"})),
+            ("find_implementations", json!({"name": "EventEmitter"})),
+            ("find_implementations", json!({"name": "Display"})),
+            (
+                "find_implementations",
+                json!({"name": "io.Reader", "types_under": "t/"}),
+            ),
+            (
+                "find_implementations",
+                json!({"name": "OnInit", "types_under": "j/"}),
+            ),
+        ],
+    );
+
+    assert!(
+        answers[4].contains("a Go type that implements it by its method set alone is not listed")
+    );
+    assert!(
+        answers[5]
+            .contains("a TypeScript type that implements it by its members alone is not listed")
+    );
+    assert!(!answers[4].contains("<type ") && !answers[5].contains("<type "));
+    let answer = |name: &str, unnamed: &str, ty: &str| {
+        lines(&[
+            &format!(r#"<implementations of="{name}" total="1" outside_graph="true">"#),
+            &format!(
+                "no indexed type answers to this name - these types name it as a parent, and find_implementations of \
+                 each lists its own implementors{unnamed}"
+            ),
+            ty,
+            "</implementations>",
+        ])
+    };
+    assert_eq!(
+        answers[..4],
+        [
+            answer(
+                "io.Reader",
+                "; where it is an interface, a Go type that implements it by its method set alone is not listed",
+                r#"<type name="ReadCloser" qn="a.ReadCloser" lang="go" loc="a/a.go:5-8"/>"#,
+            ),
+            answer(
+                "OnInit",
+                "; where it is an interface or a class, a TypeScript type that implements it by its members alone \
+                 is not listed",
+                r#"<type name="Comp" lang="jsts" loc="t/comp.ts:1"/>"#,
+            ),
+            answer(
+                "EventEmitter",
+                "",
+                r#"<type name="Em" lang="jsts" loc="j/em.js:1"/>"#,
+            ),
+            answer(
+                "Display",
+                "",
+                r#"<type name="T" lang="rust" loc="src/lib.rs:1"/>"#,
+            ),
+        ]
+    );
+}
+
+#[test]
+fn find_implementations_outside_the_graph_cut_by_size_says_a_typescript_type_may_be_unlisted() {
+    let mut classes = String::new();
+    for at in 0..450 {
+        writeln!(
+            classes,
+            "export class Emitter{at:03}WithANameLongEnoughToFillTheAnswer extends Lib {{}}"
+        )
+        .expect("a string takes the text");
+    }
+    let answers = answers_over(
+        &[("j/many.js", &classes)],
+        &[("find_implementations", json!({"name": "Lib"}))],
+    );
+
+    assert!(
+        answers[0].contains("the answer's size cut this list"),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[0]
+            .contains("a TypeScript type that implements it by its members alone is not listed"),
+        "{}",
+        answers[0]
+    );
+}
+
+#[test]
 fn implementations_of_a_cpp_enum_answer_that_nothing_implements_it() {
     let answers = answers_over(
         &[(

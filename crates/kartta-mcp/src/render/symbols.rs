@@ -596,7 +596,9 @@ fn is_typescript(path: &str) -> bool {
 
 /// The `find_implementations` answer for a parent no searched graph holds a type of, `outside_graph` on its envelope:
 /// a `<type/>` per type that names the parent `listed` keeps, in path order, after a note that their own implementors
-/// were not walked.
+/// were not walked, and, where a Go type names it, or a type of a TypeScript file does or the list leaves out a type
+/// of the JavaScript and TypeScript graph, that a type implementing it by its method set or its members alone is not
+/// listed.
 pub(crate) fn implementations_outside(
     ask: &CallersAsk<'_>,
     listed: TypesUnder<'_>,
@@ -627,6 +629,24 @@ pub(crate) fn implementations_outside(
     let mut note = "no indexed type answers to this name - these types name it as a parent, and find_implementations \
                     of each lists its own implementors"
         .to_owned();
+    let go = (found.iter()).any(|(family, found)| *family == "go" && found.total > 0);
+    let typescript = (found.iter()).any(|(family, found)| {
+        *family == "jsts"
+            && (found.found.len() < found.total
+                || shown < kept
+                || found.found.iter().any(|ty| is_typescript(ty.file)))
+    });
+    if go {
+        note.push_str(
+            "; where it is an interface, a Go type that implements it by its method set alone is not listed",
+        );
+    }
+    if typescript {
+        note.push_str(
+            "; where it is an interface or a class, a TypeScript type that implements it by its members alone is \
+             not listed",
+        );
+    }
     if namesakes > 0 {
         note.push_str(
             "; namesakes= counts the other indexed types and namespaces of its last segment, which the lookup \
