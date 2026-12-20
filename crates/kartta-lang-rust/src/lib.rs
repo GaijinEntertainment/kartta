@@ -37,18 +37,31 @@
 //! for `socket.connect()`, since alone it would read as the module that a path call, `socket::connect()`, names;
 //! `Fish.write()` records `Fish`. A method call on a chain records what the chain holds: the type `T::f()` constructs,
 //! what a declared `Option<T>` or `Result<T, E>` holds once it is unwrapped, or the path of up to eight calls to what a
-//! method returns, `Sink::first()?`, which the graph follows through each method's return type. A
-//! method call on a parameter its function declares `T`, `&T`, `&mut T`, `T<'a>`, `Box<T>`, `Rc<T>`, `Arc<T>`, `Self`,
-//! `impl Trait` or `dyn Trait` records the type instead, `Ranking` for `ranking.offer()` in
-//! `fn offer(ranking: &mut Ranking)`, where a `use` outside every function body brings it from outside the toolchain's
-//! crates, a path names it through another crate or the file's own, the file declares it and no `use` brings it, or a
-//! top-level glob from outside the toolchain's crates may bring it and the prelude does not name it, since a crate of
-//! the tree that declares a namesake of a standard library type, `File` or `Vec`, holds another type. A type
-//! parameter and a name a `let`, a closure or a pattern binds again keep the value's name. A macro invocation is a
-//! call of the macro. A call of an item that a function body declares is a local call of that item. A bare call of a
-//! name that a pattern binds, a parameter, a `let`, a closure's parameter, a match arm, a `for` or an `if let`, as
-//! `helper()` in `fn f(helper: fn())` or `run()` after `let run = || {};`, calls the value the name holds and is no
-//! call, whatever the file imports or declares under the name.
+//! method returns, `Sink::first()?`, which the graph follows through each method's return type. A method call on a
+//! parameter its function declares `T`, `&T`, `&mut T`, `T<'a>`, `Box<T>`, `Rc<T>`, `Arc<T>`, `Self`, `impl Trait` or
+//! `dyn Trait` records the type instead, `Ranking` for `ranking.offer()` in `fn offer(ranking: &mut Ranking)`. So does
+//! a method call on a named field of `self` whose struct or union, declared beside an `impl` that names it by a bare
+//! name, declares its type, `Index` for `self.index.refresh()` beside `struct Engine { index: Index }`, where with no
+//! such struct or union, as in `impl super::Engine`, the call spells the field through the `impl`'s type for the graph
+//! to read; one on a local whose `let` declares its type, `T` for `Box<T>`, `Rc<T>` or `Arc<T>` as for a parameter, or
+//! whose initializer constructs it, `T` for `T::f()` whatever `f` returns and none for a free function's call, a
+//! function whose name ends in `builder` or a call through `Box`, `Rc` or `Arc`, `Watcher` for `w.drain()` after
+//! `let w = Watcher::new()?;` or `let w = Watcher { .. };`; and one on a name that a `let`'s struct pattern of `Self`
+//! or a bare struct name binds to one of its fields, not through a nested pattern, which takes the type its struct
+//! declares the field as, `Writer` for `writer.flush()` after `let Self { writer, .. } = self;`, or, where the file
+//! does not declare that struct or a `use` in a block around the pattern brings its name, spells the field through it
+//! for the graph to read. Each records the type where a `use` brings it from outside the toolchain's crates, the
+//! innermost `use` around where the type is written deciding, so one inside a function body reaches its `let`s and no
+//! signature, a path names it through another crate or the file's own, the file declares it and no `use` brings it, or,
+//! for a parameter or a field, a top-level glob from outside the toolchain's crates may bring it and the prelude does
+//! not name it, since a crate of the tree that declares a namesake of a standard library type, `File` or `Vec`, holds
+//! another type. A type parameter keeps the value's name, and the innermost binding of a name decides: a `let` that
+//! binds it again replaces the type with the one it gives, or none, and a closure's parameter, whatever type it is
+//! written with, or another pattern leaves none. A macro invocation is a call of the macro. A call of an item that a
+//! function body declares is a local call of that item. A bare call of a name that a pattern binds, a parameter, a
+//! `let`, a closure's parameter, a match arm, a `for` or an `if let`, as `helper()` in `fn f(helper: fn())` or `run()`
+//! after `let run = || {};`, calls the value the name holds and is no call, whatever the file imports or declares under
+//! the name.
 //!
 //! A call written in a macro's arguments, `assert!(C.opens(x))`, is a call of the function around the macro, as one
 //! outside it is, for the macros of any crate. The grammar reads the arguments as tokens, so the walk takes a name, a
