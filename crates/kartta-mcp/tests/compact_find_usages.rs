@@ -86,8 +86,57 @@ fn a_symbol_lists_each_place_that_calls_it_with_its_line_its_holder_and_its_mark
          cmd/app/main.go\n\
          \x20 7: run(s)  [call in main.main]\n\
          cmd/app/main_test.go [test]\n\
-         \x20 6: run(nil)  [call in main.TestRun] ~\n\
-         ~ bound through the module layout, ? bound by name alone"
+         \x20 6: run(nil)  [call in main.TestRun] ~package\n\
+         ~package bound in the caller's package"
+    );
+}
+
+/// A TS/JS tree where a named import picks one of two `helper` definitions, and a call of `once` that no import names
+/// binds its one definition.
+fn imports() -> tempfile::TempDir {
+    tree(&[
+        (
+            "a/util.ts",
+            "export function helper(x: number): number {\n  return x + 1;\n}\n",
+        ),
+        (
+            "b/util.ts",
+            "export function helper(x: number): number {\n  return x + 2;\n}\n",
+        ),
+        (
+            "c/once.ts",
+            "export function once(): number {\n  return 1;\n}\n",
+        ),
+        (
+            "main.ts",
+            "import { helper } from './a/util';\n\nexport function run(x: number): number {\n  \
+             return helper(x) + once();\n}\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_loosely_bound_use_is_marked_with_what_bound_it() {
+    let tree = imports();
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": ["helper@a/util.ts", "once"]}),
+    );
+
+    assert_eq!(
+        answer,
+        "== helper (jsts function) a/util.ts:1-3: 1 call in 1 file\n\
+         main.ts\n\
+         \x20 4: return helper(x) + once();  [call in run] ~import\n\
+         \n\
+         == once (jsts function) c/once.ts:1-3: 1 call in 1 file\n\
+         main.ts\n\
+         \x20 4: return helper(x) + once();  [call in run] ~unique\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; \
+         ~unique bound to the one definition of its name"
     );
 }
 
@@ -242,12 +291,12 @@ fn past_the_first_level_test_callers_are_counted_and_not_listed() {
          a.go\n\
          \x20 6: leaf()  [call in d.mid]\n\
          a_test.go [test]\n\
-         \x20 6: leaf()  [call in d.TestLeaf] ~\n\
+         \x20 6: leaf()  [call in d.TestLeaf] ~package\n\
          -- 2 calls away: 1 caller in 1 file, and 2 test callers in 1 file not listed\n\
          a.go\n\
          \x20 10: mid()  [call in d.top]\n\
          3 callers 2 calls away not followed further\n\
-         ~ bound through the module layout, ? bound by name alone"
+         ~package bound in the caller's package"
     );
 }
 
@@ -276,12 +325,12 @@ fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
          \x20 6: shared  [call in run]\n\
          file-level code of 1 file uses it:\n\
          bin/run.sh\n\
-         \x20 4: shared  [use in file-level code] ~\n\
+         \x20 4: shared  [use in file-level code] ~import\n\
          -- 2 calls away: 0 callers in 0 files; file-level code of 1 file\n\
          file-level code of 1 file calls one of them:\n\
          bin/tool.sh\n\
-         \x20 2: run  [use in file-level code] ~\n\
-         ~ bound through the module layout, ? bound by name alone\n\
+         \x20 2: run  [use in file-level code] ~import\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts",
         "run.sh's first line that names shared, though it calls run too, and tool.sh's call of run"
     );
@@ -329,17 +378,17 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
          -- 2 calls away: 0 callers in 0 files; file-level code of 2 files\n\
          file-level code of 2 files calls one of them:\n\
          app.js\n\
-         \x20 7: listUsers(req, res);  [use in file-level code] ~\n\
+         \x20 7: listUsers(req, res);  [use in file-level code] ~import\n\
          routes2.js\n\
-         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~\n\
+         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
          \n\
          == saveUser (jsts function) users.js:9-11: no bound use; file-level code of 2 files\n\
          file-level code of 2 files uses it:\n\
          app.js\n\
-         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~\n\
+         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~import\n\
          routes2.js\n\
-         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~\n\
-         ~ bound through the module layout, ? bound by name alone\n\
+         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts"
     );
     assert_eq!(
@@ -347,10 +396,10 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
         "== saveUser (jsts function) users.js:9-11: no bound use; file-level code of 2 files\n\
          file-level code of 2 files uses it:\n\
          app.js\n\
-         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~\n\
+         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~import\n\
          routes2.js\n\
-         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~\n\
-         ~ bound through the module layout, ? bound by name alone",
+         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads",
         "file-level users of the first level alone draw no note: its header counts them"
     );
 }
@@ -386,11 +435,61 @@ fn file_level_users_past_the_budget_are_cut_at_a_file_and_named() {
     assert!(listed > 50 && listed < 300, "{listed} files listed");
     assert!(
         cut.starts_with(&format!(
-            "also in {} files: bin/s{listed:03}.sh ~, ",
+            "also in {} files: bin/s{listed:03}.sh ~import, ",
             300 - listed
         )),
         "{cut}"
     );
+    assert!(
+        (answer.lines().last()).is_some_and(|legend| legend.starts_with("~import bound through")),
+        "{answer}"
+    );
+}
+
+#[test]
+fn the_legend_explains_only_the_marks_of_the_rows_the_budget_kept() {
+    let mut scripts: Vec<(String, String)> = (0..119)
+        .map(|at| {
+            (
+                format!("bin/s{at:03}.sh"),
+                format!(
+                    ". lib/common.sh\nrun() {{\n\tshared {}\n}}\n",
+                    "x".repeat(90)
+                ),
+            )
+        })
+        .collect();
+    let callers = (0..20)
+        .map(|at| format!("f{at}() {{\n\tshared {}\n}}\n", "x".repeat(200)))
+        .collect::<Vec<_>>()
+        .concat();
+    scripts.extend((0..2).map(|at| (format!("bin/t{at:03}.sh"), callers.clone())));
+    let mut files: Vec<(&str, &str)> = scripts
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    files.push(("lib/common.sh", "shared() {\n\techo shared\n}\n"));
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "shared"}));
+    let (rows, legend) = answer.rsplit_once('\n').expect("a legend line");
+
+    assert!(
+        rows.ends_with("\nalso in 2 files: bin/t000.sh (20), bin/t001.sh (20)"),
+        "{answer}"
+    );
+    assert!(legend.starts_with("~import bound through"), "{legend}");
+    for said in legend
+        .split("; ")
+        .filter(|said| said.starts_with(['~', '?']))
+    {
+        let mark = said.split(' ').next().expect("a mark");
+        assert!(
+            rows.contains(&format!(" {mark}\n")),
+            "{mark} explained, none listed: {legend}"
+        );
+    }
 }
 
 #[test]

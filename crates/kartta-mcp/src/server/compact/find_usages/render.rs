@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
 
-use kartta::confidence::Certainty;
+use kartta::confidence::{self, Certainty};
 use kartta::{
     Access, Ambiguous, Definition, Engine, FileScope, Graph, Selector, UnmatchedKind, is_referent,
 };
@@ -22,7 +22,7 @@ use crate::server::compact::{counted, echoed, left_out_line};
 const BUDGET: usize = 20_000;
 
 /// The bytes the legend of the marks and the note on file-level code take at most, held back from the sections.
-const LEGEND_BYTES: usize = 230;
+const LEGEND_BYTES: usize = 500;
 
 /// The fewest bytes a cut section keeps.
 const FLOOR: usize = 600;
@@ -39,7 +39,7 @@ const ROW_BYTES_LEAST: usize = 10;
 
 /// The most bytes a file-level user's block takes past its path: its row's line number, its line of code cut at
 /// [`LINE_BYTES`], its label and its mark.
-const TOP_LEVEL_ROW_BYTES_MOST: usize = LINE_BYTES + 46;
+const TOP_LEVEL_ROW_BYTES_MOST: usize = LINE_BYTES + 53;
 
 /// How many bytes a line that names what a cut left out holds before it counts the rest.
 const NAMED_BYTES: usize = 1000;
@@ -58,7 +58,7 @@ pub(super) fn answer(root: &Path, subjects: &[Subject<'_>], left_out: &[String])
     let full: usize = drafts.iter().flatten().map(Draft::estimate).sum();
     let mut writer = Writer {
         texts: Texts::new(root),
-        weak: false,
+        marks: 0,
         closure: false,
         file_level: false,
     };
@@ -168,6 +168,11 @@ fn place(family: &str, definition: &Definition<'_>) -> String {
 
 /// `names` joined by `, `, as many as fit [`NAMED_BYTES`], and a count of the rest.
 fn named(names: impl ExactSizeIterator<Item = String>) -> String {
+    named_shown(names).0
+}
+
+/// What [`named`] writes, and how many of `names` it shows.
+fn named_shown(names: impl ExactSizeIterator<Item = String>) -> (String, usize) {
     let total = names.len();
     let mut joined = String::new();
     let mut shown = 0;
@@ -184,17 +189,47 @@ fn named(names: impl ExactSizeIterator<Item = String>) -> String {
     if shown < total {
         let _ = write!(joined, " and {} more", total - shown);
     }
-    joined
+    (joined, shown)
 }
 
-/// The mark of a loosely bound site: `~` where the explicit set says `likely`, `?` where it says `guess`, none for
-/// one it leaves unmarked.
-const fn mark(bound: u8) -> &'static str {
-    match Certainty::of(bound) {
-        Certainty::Certain => "",
-        Certainty::Likely => " ~",
-        Certainty::Guess => " ?",
+/// The marks of the loosely bound sites, each with the least confidence it marks and what its legend says of it: a
+/// `~` mark where the explicit set says `likely`, named for the tier that bound the site, and `?` where it says
+/// `guess`.
+const MARKS: [(u8, &str, &str); 6] = [
+    (
+        confidence::PACKAGE,
+        " ~package",
+        "~package bound in the caller's package",
+    ),
+    (
+        confidence::RE_EXPORT,
+        " ~import",
+        "~import bound through what the caller's file imports or includes, or to one of several overloads",
+    ),
+    (
+        confidence::UNIQUE,
+        " ~unique",
+        "~unique bound to the one definition of its name",
+    ),
+    (
+        confidence::MADE,
+        " ~macro",
+        "~macro bound to a definition a macro writes",
+    ),
+    (
+        confidence::SAME_DIR,
+        " ~dir",
+        "~dir bound to the one definition of its name in the caller's directory",
+    ),
+    (0, " ?", "? bound by name alone"),
+];
+
+/// The place in [`MARKS`] of the mark of a site bound at `bound`; `None` for one the explicit set leaves unmarked.
+fn mark(bound: u8) -> Option<usize> {
+    if Certainty::of(bound) == Certainty::Certain {
+        return None;
     }
+    MARKS.iter().position(|(least, _, _)| bound >= *least)
 }
 
 /// One section as it is planned before its files are read: lines it always holds, and lists a budget cuts.
@@ -718,11 +753,12 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
     draft
 }
 
-/// What writes the drafts: the lines of code it has read, the marks it has written, which the legend explains, and
-/// whether it has listed file-level users past the first level, which the note on file-level code explains.
+/// What writes the drafts: the lines of code it has read, the marks it has written, a bit each by its place in
+/// [`MARKS`], which the legend explains, and whether it has listed file-level users past the first level, which the
+/// note on file-level code explains.
 struct Writer {
     texts: Texts,
-    weak: bool,
+    marks: u8,
     closure: bool,
     file_level: bool,
 }
@@ -767,6 +803,7 @@ impl Writer {
                 left_out.get_or_insert(at);
                 continue;
             }
+            let held = (self.marks, self.closure);
             let mut written = String::new();
             self.block(
                 &mut written,
@@ -778,6 +815,7 @@ impl Writer {
                 },
             );
             if at > 0 && answer.len() - start + 1 + written.len() + reserve > room {
+                (self.marks, self.closure) = held;
                 left_out = Some(at);
                 continue;
             }
@@ -809,8 +847,10 @@ impl Writer {
             out.push_str(" [test]");
         }
         for (at, row) in block.rows.iter().enumerate() {
+            let held = (self.marks, self.closure);
             let line = self.row(block, row);
             if at > 0 && out.len() + 1 + line.len() > room {
+                (self.marks, self.closure) = held;
                 let _ = write!(out, "\n  +{} more here", block.rows.len() - at);
                 return;
             }
@@ -852,8 +892,7 @@ impl Writer {
             what.push_str(", test");
         }
         self.closure |= row.in_closure;
-        let mark = mark(row.confidence);
-        self.weak |= !mark.is_empty();
+        let mark = self.mark(row.confidence);
         format!("  {}: {text}  [{what}]{mark}", row.line)
     }
 
@@ -912,8 +951,7 @@ impl Writer {
                 return;
             }
             let text = self.texts.line(scope.file, scope.line);
-            let mark = mark(scope.confidence);
-            self.weak |= !mark.is_empty();
+            let mark = self.mark(scope.confidence);
             let _ = write!(
                 answer,
                 "\n{}\n  {}: {text}  [use in file-level code]{mark}",
@@ -924,24 +962,38 @@ impl Writer {
 
     /// Ends a cut list of file-level users with a line that names the files it left out, each with its mark.
     fn top_level_left_out(&mut self, answer: &mut String, left_out: &[&FileScope<'_>]) {
-        self.weak |= (left_out.iter()).any(|scope| !mark(scope.confidence).is_empty());
+        let (named, shown) = named_shown((left_out.iter()).map(|scope| {
+            let mark = mark(scope.confidence).map_or("", |at| MARKS[at].1);
+            format!("{}{mark}", scope.file)
+        }));
+        for scope in &left_out[..shown] {
+            self.mark(scope.confidence);
+        }
         let _ = write!(
             answer,
-            "\nalso in {}: {}",
-            counted(left_out.len(), "file", "files"),
-            named((left_out.iter()).map(|scope| format!(
-                "{}{}",
-                scope.file,
-                mark(scope.confidence)
-            )))
+            "\nalso in {}: {named}",
+            counted(left_out.len(), "file", "files")
         );
+    }
+
+    /// The mark of a site bound at `bound`, held for the legend; empty for one the explicit set leaves unmarked.
+    fn mark(&mut self, bound: u8) -> &'static str {
+        mark(bound).map_or("", |at| {
+            self.marks |= 1 << at;
+            MARKS[at].1
+        })
     }
 
     /// Ends `answer` with what the marks it holds mean, one line for those it holds, and that file-level code has no
     /// caller when it lists such a user past the first level; nothing when it holds neither.
     fn legend(&self, answer: &mut String) {
-        if self.weak {
-            answer.push_str("\n~ bound through the module layout, ? bound by name alone");
+        let held: Vec<&str> = (MARKS.iter().enumerate())
+            .filter(|(at, _)| self.marks & (1 << at) != 0)
+            .map(|(_, (_, _, said))| *said)
+            .collect();
+        if !held.is_empty() {
+            answer.push('\n');
+            answer.push_str(&held.join("; "));
         }
         if self.closure {
             answer.push_str(
@@ -1009,5 +1061,69 @@ impl Texts {
             cut -= 1;
         }
         format!("{}…", &text[..cut])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mark_names_the_tier_that_bound_a_loose_site() {
+        let marked = |bound| mark(bound).map(|at| MARKS[at].1);
+
+        assert_eq!(marked(confidence::SAME_FILE), None);
+        assert_eq!(marked(confidence::PACKAGE), Some(" ~package"));
+        assert_eq!(marked(confidence::INCLUDE), Some(" ~import"));
+        assert_eq!(marked(confidence::RE_EXPORT), Some(" ~import"));
+        assert_eq!(marked(confidence::UNIQUE), Some(" ~unique"));
+        assert_eq!(marked(confidence::MADE), Some(" ~macro"));
+        assert_eq!(marked(confidence::SAME_DIR), Some(" ~dir"));
+        assert_eq!(marked(confidence::PARENT_DIR), Some(" ?"));
+        assert_eq!(marked(confidence::FIRST_PARTY), Some(" ?"));
+    }
+
+    #[test]
+    fn the_legend_of_every_mark_and_a_closure_fits_the_bytes_held_back_for_it() {
+        let writer = Writer {
+            texts: Texts::new(Path::new(".")),
+            marks: u8::MAX,
+            closure: true,
+            file_level: true,
+        };
+        let mut answer = String::new();
+
+        writer.legend(&mut answer);
+
+        assert!(answer.len() <= LEGEND_BYTES, "{} bytes", answer.len());
+    }
+
+    #[test]
+    fn a_cut_list_counts_the_names_it_shows_and_not_the_first_it_turned_away() {
+        let names = [
+            "a".repeat(NAMED_BYTES - 5),
+            "b ~unique".to_owned(),
+            "c".to_owned(),
+        ];
+
+        let (line, shown) = named_shown(names.into_iter());
+
+        assert_eq!(shown, 1);
+        assert!(line.ends_with("a and 2 more"), "{line}");
+    }
+
+    #[test]
+    fn a_file_level_row_with_the_longest_mark_fits_the_bytes_reckoned_for_it() {
+        let longest = (MARKS.iter())
+            .map(|(_, mark, _)| mark.len())
+            .max()
+            .unwrap_or(0);
+        let text = format!("{}…", "x".repeat(LINE_BYTES));
+        let row = format!(
+            "\n  99999: {text}  [use in file-level code]{}",
+            " ".repeat(longest)
+        );
+
+        assert!(row.len() <= TOP_LEVEL_ROW_BYTES_MOST, "{} bytes", row.len());
     }
 }
