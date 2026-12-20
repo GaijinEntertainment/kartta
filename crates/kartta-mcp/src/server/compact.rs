@@ -454,6 +454,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_call_during_a_build_index_at_launch_started_joins_it_and_answers_from_it() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (server, held) = holding(first.path()).await;
+        let launched = tokio::spawn(server.index_at_launch(second.path().to_owned()));
+        let asked = server.clone();
+        let root = second.path().to_owned();
+
+        let mut answering = tokio::spawn(async move {
+            asked
+                .compact_answer(root, |indexed| indexed.root.clone())
+                .await
+        });
+        let early = tokio::time::timeout(Duration::from_millis(200), &mut answering).await;
+        drop(held);
+        let answer = tokio::time::timeout(Duration::from_secs(10), answering)
+            .await
+            .expect("the call answered once the build ended")
+            .unwrap();
+
+        assert!(early.is_err(), "the call answered before the build ended");
+        let shown = second.path().display();
+        assert_eq!(answer, Ok(format!("[repository {shown}]\n{shown}")));
+        assert_eq!(
+            launched.await.unwrap(),
+            None,
+            "the call replaced the build it should have joined"
+        );
+    }
+
+    #[tokio::test]
     async fn a_wait_that_runs_out_answers_the_index_stats_line_of_the_root() {
         let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (mut server, held) = holding(first.path()).await;
