@@ -68,9 +68,11 @@ fn a_chain_lists_each_hop_with_its_calling_line_and_the_definitions_passed_over(
          cmd/app/main.go:14-16 main.run\n  15 [closure]: defer func() { pkg.Use(s) }()\n\
          pkg/service.go:17-19 pkg.Use\n  18: g.Greet(\"x\")\n\
          pkg/service.go:4 pkg.Greeter.Greet\n\
-         from also names 1 definition not searched - pick one as from: main@cmd/two/main.go:3\n\
+         from also names 1 definition not searched, none with more callers - pick one as from: \
+         main@cmd/two/main.go:3\n\
          \x20 cmd/two/main.go:3-5 main.main (0 callers)\n\
-         to also names 1 definition not searched - pick one as to: Greet@pkg/service.go:13\n\
+         to also names 1 definition not searched, none with more callers - pick one as to: \
+         Greet@pkg/service.go:13\n\
          \x20 pkg/service.go:13-15 pkg.Service.Greet (0 callers)\n\
          marks: closure = made inside a closure, which runs when it is called, not when the function runs"
     );
@@ -108,6 +110,38 @@ fn a_hop_marks_a_call_bound_through_an_interface_or_loosely_and_the_legend_names
         "reached in 1 call:\nweb/run.js:1-3 go\n  2 [likely]: x.ping();\nweb/k.js:2 K.ping\n\
          marks: likely = bound by the module layout, to a definition a macro writes, to the overload the argument \
          count leaves, or by a name only one function carries"
+    );
+}
+
+#[test]
+fn an_end_a_bare_name_names_is_its_most_called_definition_whatever_its_qualified_name() {
+    let tree = common::tree(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "pub struct Limits;\n\nimpl Limits {\n    pub fn new() -> Self {\n        setup();\n        Limits\n\
+             \x20   }\n}\n\nfn setup() {}\n\npub fn one() -> Limits {\n    Limits::new()\n}\n\n\
+             pub fn two() -> Limits {\n    Limits::new()\n}\n",
+        ),
+        ("fixtures/other.rs", "pub fn new() {}\n"),
+    ]);
+    let mut client = Client::serving(Some("compact"), &[tree.path()]);
+
+    let answer = path_of(
+        &mut client,
+        tree.path(),
+        &json!({"from": "new", "to": "setup"}),
+    );
+
+    assert_eq!(
+        answer,
+        "reached in 1 call:\nsrc/lib.rs:4-7 Limits::new\n  5: setup();\nsrc/lib.rs:10 setup\n\
+         from also names 1 definition not searched, none with more callers - pick one as from: \
+         new@fixtures/other.rs:1\n\
+         \x20 fixtures/other.rs:1 new (0 callers)"
     );
 }
 
