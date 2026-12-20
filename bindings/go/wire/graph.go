@@ -276,9 +276,13 @@ type CallPath struct {
 	// AtDepthBound counts the callers other than From the search reached at the depth bound, whose own callers it did
 	// not look at: a longer path may pass through them. Unlike Unexpanded, it counts nothing the symbol cap left, which
 	// Truncated reports.
-	AtDepthBound    int        `json:"at_depth_bound"`
-	BelowConfidence int        `json:"below_confidence"`
-	PassedOver      PassedOver `json:"passed_over"`
+	AtDepthBound    int `json:"at_depth_bound"`
+	BelowConfidence int `json:"below_confidence"`
+	// Callers counts, where no path joins the ends and the symbol cap did not stop the search, the symbols that reach
+	// To within the depth bound through calls the confidence floor keeps, each once; nil when a path was found and when
+	// the cap stopped the search, where it was not counted.
+	Callers    *int       `json:"callers,omitempty"`
+	PassedOver PassedOver `json:"passed_over"`
 	// Candidates lists the most called of each end's passed-over symbols; nil when neither end passed one over.
 	Candidates *PathCandidates `json:"candidates,omitempty"`
 	// Reach is, where no path joins the ends and the symbol cap did not stop the search, what a walk over From's

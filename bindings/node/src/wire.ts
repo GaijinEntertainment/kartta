@@ -806,6 +806,12 @@ export type CallPath = {
 	 */
 	at_depth_bound: number;
 	below_confidence: number;
+	/**
+	 * Where no path joins the ends and the symbol cap did not stop the search, the symbols that reach `to` within the
+	 * depth bound through calls the confidence floor keeps, each once, present at 0 too. Absent when a path was found and
+	 * when the cap stopped the search, where it was not counted.
+	 */
+	callers?: number;
 	/** The other symbols each end's name selects. */
 	passed_over: {from: number; to: number};
 	/**

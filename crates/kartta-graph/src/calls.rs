@@ -413,6 +413,9 @@ pub struct CallPath<'g> {
     /// On a miss the symbol cap did not stop, under limits that list [`unbound`](Limits::unbound) calls, what `from`
     /// reaches within the same limits; `None` otherwise.
     pub reach: Option<Reach<'g>>,
+    /// On a miss the symbol cap did not stop, the symbols that reach `to` within the depth bound through calls the
+    /// confidence floor keeps, each once, as the search over callers took them; `None` otherwise.
+    pub callers: Option<usize>,
 }
 
 /// What a walk over the callees of a call path's `from` found where no chain joins the ends.
@@ -2269,6 +2272,7 @@ impl<'g> Calls<'g> {
         }
         let reach = (end == PathEnd::Exhausted && limits.unbound > 0)
             .then(|| self.reach_from(start, limits));
+        let callers = (end == PathEnd::Exhausted).then(|| search.toward.len() - 1);
 
         CallPath {
             from: self.graph.definition_at(start),
@@ -2282,6 +2286,7 @@ impl<'g> Calls<'g> {
             passed_over: (0, 0),
             candidates: (Vec::new(), Vec::new()),
             reach,
+            callers,
         }
     }
 
