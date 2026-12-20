@@ -379,6 +379,7 @@ lost, and what would reopen it.
 - [4.98 Bound a grep answer by its matches and its size](/design-docs/adr/4.98-mcp-grep-limits.md)
 - [4.99 Bound the impact answers by default limits, and impact_of_edit's direct lists by size](/design-docs/adr/4.99-mcp-impact-limits.md)
 - [4.100 Bound a find_importers answer by its depth and its importers](/design-docs/adr/4.100-mcp-importer-limits.md)
+- [4.101 Name the tier behind a compact usages mark, and list the exact uses alone on request](/design-docs/adr/4.101-compact-usages-marks.md)
 
 ## crates/kartta-node
 
