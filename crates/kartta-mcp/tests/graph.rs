@@ -3249,8 +3249,8 @@ fn find_references_says_that_no_use_of_a_function_s_local_function_as_a_value_is
 
     let note = |family: &str| {
         format!(
-            "<note>the {family} graph records no use as a value of a function local to a function body, so every \
-             such use is missing from this answer</note>"
+            "<note>the {family} graph records no use as a value of this function, so every such use is missing from \
+             this answer</note>"
         )
     };
     assert_eq!(
@@ -3397,6 +3397,26 @@ fn find_callers_says_that_no_use_of_a_body_s_local_function_as_a_value_is_record
                 "</callers>",
             ]),
         ]
+    );
+}
+
+#[test]
+fn find_references_names_no_function_body_for_a_module_object_literal_s_function() {
+    let answers =
+        answers_over_body_local_functions(&[("find_references", json!({"name": "loader"}))]);
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<references of="loader" total="1">"#,
+            concat!(
+                r#"<match lang="jsts" of="loader" loc="l.js:14" kind="function" total="0">no recorded site - the "#,
+                "jsts graph records no use as a value of this function, so this does not show that nothing uses the \
+                 function; grep finds where code names it</match>",
+            ),
+            "</references>",
+        ])],
+        "a function of a module-level object literal is listed as a local, and its statement names no function body"
     );
 }
 
