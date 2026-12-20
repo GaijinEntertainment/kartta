@@ -376,6 +376,9 @@ lost, and what would reopen it.
 - [4.95 Answer a task in words with the files it concerns, sources first](/design-docs/adr/4.95-mcp-task-files.md)
 - [4.96 Say what a find_implementations answer cannot list](/design-docs/adr/4.96-mcp-unnamed-implementors.md)
 - [4.97 Close a list a fixed cap cut with the call that lists the rest](/design-docs/adr/4.97-mcp-fixed-cap-lines.md)
+- [4.98 Bound a grep answer by its matches and its size](/design-docs/adr/4.98-mcp-grep-limits.md)
+- [4.99 Bound the impact answers by default limits, and impact_of_edit's direct lists by size](/design-docs/adr/4.99-mcp-impact-limits.md)
+- [4.100 Bound a find_importers answer by its depth and its importers](/design-docs/adr/4.100-mcp-importer-limits.md)
 
 ## crates/kartta-node
 
