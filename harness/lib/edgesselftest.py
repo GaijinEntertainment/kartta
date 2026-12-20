@@ -24,6 +24,8 @@ It runs `edges builds` over a hand-written delta and a throwaway tree of C# file
 gives each row's call and target lines over the builds of their projects, and what it counts as not followed.
 It runs `edges uncalled` over a hand-written `defs` and `edges` dump, and checks the definitions it counts per kind as
 called by none but themselves and those it samples.
+It runs `edges declsite` and `edges passed` short of their arguments, and checks the usage line and exit status they
+give.
 It builds and dumps nothing, reads no configured tree and needs no configuration.
 """
 import os
@@ -1707,6 +1709,17 @@ class ContextNeedsARoot(Tree):
                                   encoding="utf-8")
             self.assertEqual(done.returncode, 2)
             self.assertIn(refusal, done.stderr)
+
+
+class Usage(unittest.TestCase):
+    def test_declsite_and_passed_print_their_usage_short_of_their_arguments(self):
+        router = str(DELTA.parent.parent / "harness")
+        for action in ("declsite", "passed"):
+            for args in ((), ("pooled.txt",)):
+                done = subprocess.run([sys.executable, router, "edges", action, *args], capture_output=True,
+                                      encoding="utf-8")
+                self.assertEqual((done.returncode, done.stderr),
+                                 (64, f"usage: harness edges {action} <pooled-stdout> <tree>=<root>...\n"))
 
 
 if __name__ == "__main__":

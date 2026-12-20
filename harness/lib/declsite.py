@@ -13,6 +13,9 @@ HEAD = re.compile(r"^\[(\S+)\]\s+\d+ (.+?):(\d+) (.+?) -> (\S+) @ (.+?:\d+)(?!\S
 
 
 def main():
+    if len(sys.argv) < 3:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        sys.exit(64)
     roots = dict(arg.split("=", 1) for arg in sys.argv[2:])
     for row in open(sys.argv[1], encoding="utf-8", errors="replace"):
         found = HEAD.match(row)
