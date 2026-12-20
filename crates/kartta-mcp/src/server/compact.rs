@@ -21,7 +21,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{JsonObject, MetaObject};
 use serde_json::{Value, json};
 
-use super::{Server, answer_from};
+use super::{GREP_LINE_BYTES, Server, answer_from};
 use crate::languages::CATALOG;
 use crate::paths::GLOB_CHARACTERS;
 use crate::state::{Dropped, Indexed, Request, Served, Started, Unready};
@@ -360,6 +360,15 @@ fn left_out_line(items: &[String], one: &str, many: &str) -> Option<String> {
 fn counted(count: usize, one: &str, many: &str) -> String {
     let noun = if count == 1 { one } else { many };
     format!("{count} {noun}")
+}
+
+/// The line that ends an answer showing a line cut to at most `shown` of its bytes, which `[... omitted N bytes]`
+/// marks: no excerpt shows such a line whole, and a grep shows the bytes around each pattern's first match on a line.
+fn line_cut_line(shown: usize) -> String {
+    format!(
+        "(a line marked [... omitted N bytes] shows at most {shown} of its bytes, and no excerpt shows it whole: grep \
+         shows up to {GREP_LINE_BYTES} bytes around each pattern's first match on a line)"
+    )
 }
 
 /// The input schema of a compact tool: an object of `properties` and `root`, which every compact tool takes, none of

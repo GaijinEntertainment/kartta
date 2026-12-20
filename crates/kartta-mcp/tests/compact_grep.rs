@@ -18,6 +18,10 @@ use serde_json::{Value, json};
 
 use common::{Client, go_module};
 
+/// The line that ends an answer showing a line cut at 1,024 bytes.
+const LINE_CUT: &str = "(a line marked [... omitted N bytes] shows at most 1024 of its bytes, and no excerpt shows it \
+                        whole: grep shows up to 1024 bytes around each pattern's first match on a line)";
+
 /// A server serving the compact set on one repository, and that repository.
 struct Served {
     client: Client,
@@ -473,4 +477,82 @@ fn grep_counts_the_binary_files_it_did_not_read_under_the_lines_it_found() {
         missed,
         "== absent: no line matches\n\n(files not read: 1 binary)"
     );
+}
+
+#[test]
+fn grep_ends_an_answer_that_shows_a_cut_line_with_what_shows_the_rest_of_it() {
+    let source = format!(
+        "package pkg\n\nvar long = \"{}needle{}\"\n",
+        "a".repeat(2000),
+        "b".repeat(2000)
+    );
+    let tree = common::tree(&[
+        ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+        ("pkg/long.go", &source),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = grep(&mut client, &json!({"pattern": "needle"}));
+
+    assert!(
+        answer.contains(&format!(
+            "3:[... omitted 1503 bytes] {}needle{} [... omitted 1492 bytes]",
+            "a".repeat(509),
+            "b".repeat(509)
+        )),
+        "{answer}"
+    );
+    assert!(answer.ends_with(&format!("\n\n{LINE_CUT}")), "{answer}");
+}
+
+#[test]
+fn grep_ends_an_answer_its_budget_cut_with_what_shows_the_rest_of_a_cut_line_it_kept() {
+    let mut source = format!("package pkg\n\nvar needle = \"{}\"\n", "a".repeat(2000));
+    for at in 0..200 {
+        writeln!(
+            source,
+            "var needle{at:03} = 1 // a line that fills the section"
+        )
+        .expect("a string takes the text");
+    }
+    let tree = common::tree(&[
+        ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+        ("pkg/long.go", &source),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = grep(&mut client, &json!({"pattern": "needle"}));
+
+    assert!(answer.contains("more matching lines)"), "{answer}");
+    assert!(
+        answer.contains(&format!(
+            "3:var needle = \"{} [... omitted 991 bytes]",
+            "a".repeat(1010)
+        )),
+        "{answer}"
+    );
+    assert!(answer.ends_with(&format!("\n\n{LINE_CUT}")), "{answer}");
+}
+
+#[test]
+fn grep_names_no_way_past_a_cut_line_its_budget_left_out() {
+    let mut source = String::from("package pkg\n\n");
+    for at in 0..200 {
+        writeln!(
+            source,
+            "var needle{at:03} = 1 // a line that fills the section"
+        )
+        .expect("a string takes the text");
+    }
+    writeln!(source, "var needle = \"{}\"", "a".repeat(2000)).expect("a string takes the text");
+    let tree = common::tree(&[
+        ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+        ("pkg/long.go", &source),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = grep(&mut client, &json!({"pattern": "needle"}));
+
+    assert!(answer.contains("(+195 more matching lines)"), "{answer}");
+    assert!(!answer.contains("omitted"), "{answer}");
 }

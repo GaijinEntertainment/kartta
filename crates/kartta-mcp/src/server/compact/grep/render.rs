@@ -10,7 +10,8 @@ use kartta_fs::{Line, LineKind, Matches};
 
 use super::Found;
 use crate::llmxml::line;
-use crate::server::compact::counted;
+use crate::server::GREP_LINE_BYTES;
+use crate::server::compact::{counted, line_cut_line};
 
 /// How many bytes an answer holds before each section is cut to its share of them. `KARTTA_COMPACT_GREP_BUDGET`
 /// replaces it, an experiment's setting.
@@ -40,7 +41,8 @@ pub(super) struct Shape {
 
 /// The answer of the sections `found`, each pattern with what it found, a blank line between them, a line that counts
 /// the files no search read, and `last`: each section in full when they all fit [`Shape::budget`], and else each cut to
-/// its share of what the two closing lines leave of the budget, as [`shares`] deals them.
+/// its share of what the two closing lines leave of the budget, as [`shares`] deals them. An answer that shows a cut
+/// line ends with the line that names what shows the rest of it, outside the budget.
 pub(super) fn answer(
     engine: &Engine,
     found: &[(&str, Found<'_>)],
@@ -51,7 +53,7 @@ pub(super) fn answer(
         .iter()
         .map(|(pattern, found)| Section::of(engine, pattern, found, shape))
         .collect();
-    let full: Vec<Option<String>> = sections
+    let full: Vec<Option<(String, bool)>> = sections
         .iter()
         .map(|section| section.full(shape.budget))
         .collect();
@@ -59,23 +61,37 @@ pub(super) fn answer(
     unread.push_str(last);
     let sizes: Vec<usize> = (full.iter())
         .map(|text| {
-            text.as_ref()
-                .map_or_else(|| shape.budget.saturating_add(1), |text| text.len() + 2)
+            text.as_ref().map_or_else(
+                || shape.budget.saturating_add(1),
+                |(text, _)| text.len() + 2,
+            )
         })
         .collect();
-    let mut answer = if full.iter().all(Option::is_some)
+    let written: Vec<(String, bool)> = if full.iter().all(Option::is_some)
         && sizes.iter().sum::<usize>() + unread.len() <= shape.budget
     {
-        full.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
+        full.into_iter().flatten().collect()
     } else {
         drop(full);
         let shares = shares(&sizes, shape.budget.saturating_sub(unread.len()));
-        let cut: Vec<String> = (sections.iter().zip(shares))
+        (sections.iter().zip(shares))
             .map(|(section, share)| section.render(share.saturating_sub(2)))
-            .collect();
-        cut.join("\n\n")
+            .collect()
     };
+    let mut answer = String::new();
+    let mut cut = false;
+    for (text, shows_cut) in &written {
+        if !answer.is_empty() {
+            answer.push_str("\n\n");
+        }
+        answer.push_str(text);
+        cut |= shows_cut;
+    }
     answer.push_str(&unread);
+    if cut {
+        answer.push_str("\n\n");
+        answer.push_str(&line_cut_line(GREP_LINE_BYTES));
+    }
     answer
 }
 
@@ -204,10 +220,12 @@ impl<'a> Section<'a> {
         section
     }
 
-    /// The section written in full, or `None` where it passes `most` bytes: each file's lines are counted before the
-    /// file is written, so no more than `most` bytes are written to learn that the section needs a cut.
-    fn full(&self, most: usize) -> Option<String> {
+    /// The section written in full, and whether it shows a cut line, or `None` where it passes `most` bytes: each
+    /// file's lines are counted before the file is written, so no more than `most` bytes are written to learn that the
+    /// section needs a cut.
+    fn full(&self, most: usize) -> Option<(String, bool)> {
         let mut text = self.header.clone();
+        let mut cut = false;
         for (at, file) in self.files.iter().enumerate() {
             let least: usize = if self.files_only {
                 0
@@ -224,20 +242,24 @@ impl<'a> Section<'a> {
             } else {
                 "\n\n"
             });
-            text.push_str(&self.block(file, None, usize::MAX));
+            let (block, shows_cut) = self.block(file, None, usize::MAX);
+            text.push_str(&block);
+            cut |= shows_cut;
         }
         for footer in &self.footers {
             text.push('\n');
             text.push_str(footer);
         }
-        (text.len() <= most).then_some(text)
+        (text.len() <= most).then_some((text, cut))
     }
 
     /// The section cut to `share` bytes: a file shows [`HITS`] matching lines at most, the first file fewer where they
     /// do not fit, files are written in path order while they fit with room left to name the rest, the first always,
-    /// and a last line names the files left out with their counts as far as the share allows.
-    fn render(&self, share: usize) -> String {
+    /// and a last line names the files left out with their counts as far as the share allows; with whether it shows a
+    /// cut line.
+    fn render(&self, share: usize) -> (String, bool) {
         let mut text = self.header.clone();
+        let mut cut = false;
         let fixed: usize = text.len()
             + self
                 .footers
@@ -258,7 +280,7 @@ impl<'a> Section<'a> {
             } else {
                 usize::MAX
             };
-            let block = self.block(file, Some(HITS), fits);
+            let (block, shows_cut) = self.block(file, Some(HITS), fits);
             if at > 0 && used + block.len() + 2 + room > share {
                 left = (at..self.files.len()).collect();
                 break;
@@ -269,6 +291,7 @@ impl<'a> Section<'a> {
                 "\n\n"
             });
             text.push_str(&block);
+            cut |= shows_cut;
             used += block.len() + 2;
         }
         if !left.is_empty() {
@@ -279,16 +302,16 @@ impl<'a> Section<'a> {
             text.push('\n');
             text.push_str(footer);
         }
-        text
+        (text, cut)
     }
 
     /// `file` as the section writes it: its path, and for the lines of a content section each line under its number,
     /// the definitions that hold them and `--` between runs that do not touch, its first `hits` matching lines alone
     /// where `hits` is set, with a line that counts the rest, and fewer matching lines, then fewer context lines, where
-    /// the block passes `room` bytes.
-    fn block(&self, file: &File<'_>, hits: Option<usize>, room: usize) -> String {
+    /// the block passes `room` bytes; with whether it shows a cut line.
+    fn block(&self, file: &File<'_>, hits: Option<usize>, room: usize) -> (String, bool) {
         if self.files_only {
-            return format!("{} ({})", line(&file.path), file.hits);
+            return (format!("{} ({})", line(&file.path), file.hits), false);
         }
         let holders = file
             .holders
@@ -297,25 +320,27 @@ impl<'a> Section<'a> {
             return file.render(file.hits, self.context, holders);
         };
         let mut shown = most.min(file.hits);
-        let mut block = file.render(shown, self.context, holders);
+        let (mut block, mut cut) = file.render(shown, self.context, holders);
         while shown > 1 && block.len() > room {
             shown -= 1;
-            block = file.render(shown, self.context, holders);
+            (block, cut) = file.render(shown, self.context, holders);
         }
         let mut context = self.context;
         while context > 0 && block.len() > room {
             context -= 1;
-            block = file.render(shown, context, holders);
+            (block, cut) = file.render(shown, context, holders);
         }
-        block
+        (block, cut)
     }
 }
 
 impl File<'_> {
     /// The path of the file and its lines up to its `shown`th matching line, each context line within `context` lines
-    /// of a match, the runs headed as `holders` names them, with a line that counts the matching lines past it.
-    fn render(&self, shown: usize, context: usize, holders: &[(u64, String)]) -> String {
+    /// of a match, the runs headed as `holders` names them, with a line that counts the matching lines past it; with
+    /// whether one of those lines is cut.
+    fn render(&self, shown: usize, context: usize, holders: &[(u64, String)]) -> (String, bool) {
         let mut block = line(&self.path).into_owned();
+        let mut cut = false;
         let kept = within(kept(self.lines, shown, context), context);
         let mut holders = holders.iter().peekable();
         let mut previous: Option<u64> = None;
@@ -335,12 +360,13 @@ impl File<'_> {
             }
             block.push('\n');
             push_line(&mut block, listed);
+            cut |= listed.cut().is_some();
             previous = Some(number);
         }
         if shown < self.hits {
             let _ = write!(block, "\n(+{} more matching lines)", self.hits - shown);
         }
-        block
+        (block, cut)
     }
 }
 

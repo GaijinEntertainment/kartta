@@ -33,7 +33,8 @@
 //!   line, up to 1,024 bytes, so a section can pass its share by those bytes, which only a budget set far below 5,000
 //!   makes likely. One last line counts the files no search read:
 //!   binary, symlinks, over 4 MiB, unreadable, or left by a cancellation; the line for patterns past 8 follows it, and
-//!   the budget holds both.
+//!   the budget holds both. An answer that shows a cut line ends with one more, outside the budget: that no excerpt
+//!   shows such a line whole, and that a grep shows up to 1,024 bytes around each pattern's first match on a line.
 
 mod render;
 
