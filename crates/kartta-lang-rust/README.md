@@ -60,8 +60,24 @@ A method call on a parameter its function declares `T`, `&T`, `&mut T`, `T<'a>`,
 - The file declares it and no `use` brings it.
 - A top-level glob from outside the toolchain's crates may bring it and the prelude does not name it.
 
-A type parameter, a type of the standard library, as `File` or `Vec`, and a name a `let`, a closure or a pattern binds
-again keep the value's name.
+A method call on a named field of `self` records the type the field is declared as, in the same cases, where the struct
+or union of the `impl`'s type is declared beside an `impl` that names it by a bare name: `Index` for
+`self.index.refresh()` beside `struct Engine { index: Index }`. With no such struct or union, as in
+`impl super::Engine`, the call spells the field through the `impl`'s type, which the graph reads.
+
+A method call on a local records the type its `let` declares or its initializer constructs, `Watcher` for `w.drain()`
+after `let w = Watcher::new()?;` or `let w = Watcher { .. };`. It does so in the same cases but the glob, and a `use`
+inside the function body counts too: the innermost `use` around where the type is written decides. `T::f()` constructs
+`T` whatever `f` returns; a free function's call, a function whose name ends in `builder` and a call through `Box`, `Rc`
+or `Arc` construct none. A name that a `let`'s struct pattern of `Self` or a bare struct name binds to one of its
+fields, not through a nested pattern, takes the type its struct declares the field as, `Writer` for `writer.flush()`
+after `let Self { writer, .. } = self;`. Where the file does not declare that struct, or a `use` in a block around the
+pattern brings its name, the call spells the field through it, which the graph reads.
+
+A type parameter and a type of the standard library, as `File` or `Vec`, keep the value's name, but a `let` that
+declares `Box<T>`, `Rc<T>` or `Arc<T>` gives `T`, as a parameter does. The innermost binding of a name decides: a `let`
+that binds it again replaces the type with the one it gives, or none, and a closure's parameter, whatever type it is
+written with, or another pattern leaves none.
 
 A method call on a chain records what the chain holds:
 
