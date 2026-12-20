@@ -22,8 +22,10 @@ use serde_json::json;
 
 use common::{Client, go_module, rooted, tree};
 
-/// How long a test waits for the watch to take an edit in, or for a rebuild to answer.
-const PATIENCE: Duration = Duration::from_secs(20);
+// constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+// busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+/// How long a test waits for the watch to take an edit in.
+const PATIENCE: Duration = Duration::from_secs(300);
 
 /// Appends a function named `name` to the Go file at `path` under `root`.
 fn add_function(root: &Path, path: &str, name: &str) {
@@ -210,7 +212,7 @@ fn indexing_another_root_while_the_first_is_watched_answers_for_the_second() {
         let _ = answered.send((indexed, found));
     });
     let (indexed, found) = answer
-        .recv_timeout(PATIENCE)
+        .recv_timeout(Duration::from_secs(20))
         .expect("the rebuild answers while the first index is watched");
 
     assert!(

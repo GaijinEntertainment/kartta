@@ -632,7 +632,11 @@ function watchThreads(): number {
 	}).length;
 }
 
-test('a watched build takes an edit in without a refresh', async () => {
+// constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+// busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+const patience = 300_000;
+
+test('a watched build takes an edit in without a refresh', {timeout: patience + 60_000}, async () => {
 	const root = tree(1);
 	const kartta = Kartta.open(root);
 	onTestFinished(() => {
@@ -645,7 +649,7 @@ test('a watched build takes an edit in without a refresh', async () => {
 	// FSEvents can report the tree's own making, a moment before the build, after the watch began; that names the root,
 	// which the watch takes in by a restart, so the restarts it counts vary.
 	expect(built.watch).toMatchObject({following: true});
-	await expect.poll(async () => kartta.stats(), {timeout: 20_000}).toMatchObject({entries: 2});
+	await expect.poll(async () => kartta.stats(), {timeout: patience}).toMatchObject({entries: 2});
 });
 
 test.skipIf(process.platform !== 'linux')('close ends the watch thread', async () => {

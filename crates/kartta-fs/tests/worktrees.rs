@@ -444,8 +444,13 @@ fn refresh_what_comes(index: &mut Index, watcher: &mut Watcher, wait: Duration) 
     true
 }
 
-// constraint: notifications arrive on the operating system's schedule, so the test follows until the worktree is named
-// or a deadline far past any delivery seen, then until the tree is quiet
+// constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+// busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+#[cfg(feature = "watch")]
+const PATIENCE: Duration = Duration::from_secs(300);
+
+// constraint: notifications arrive on the operating system's schedule, so the test follows until the worktree is named,
+// then until the tree is quiet
 #[cfg(feature = "watch")]
 #[test]
 fn a_worktree_added_while_the_index_follows_the_tree_is_held_empty() {
@@ -458,7 +463,7 @@ fn a_worktree_added_while_the_index_follows_the_tree_is_held_empty() {
     link_nested_worktree(dir.path());
     write(dir.path(), ".claude/worktrees/agent1/src/lib.rs", "");
     write(dir.path(), ".claude/worktrees/agent1/README.md", "");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while pruned(&index).is_empty() && Instant::now() < deadline {
         refresh_what_comes(&mut index, &mut watcher, Duration::from_millis(500));
     }

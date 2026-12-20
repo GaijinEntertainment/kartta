@@ -3224,9 +3224,13 @@ fn a_build_answers_the_threads_it_named_and_the_ambient_pool_s_when_it_named_non
     );
 }
 
-/// The file `definitions` answers for `name`, once it answers one, or `Null` once 20 s pass.
+// constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+// busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+const PATIENCE: Duration = Duration::from_secs(300);
+
+/// The file `definitions` answers for `name`, once it answers one, or `Null` once `PATIENCE` passes.
 fn defined_soon(kartta: &Kartta, name: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let found = ok(kartta, "definitions", &json!({ "name": name, "limit": 10 }));
         let file = &found["matches"][0]["found"][0]["definition"]["file"];
