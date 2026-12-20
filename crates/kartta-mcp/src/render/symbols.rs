@@ -506,9 +506,10 @@ fn sized_types(
 /// The types the answer cannot list, where a root's language lets a type implement it without naming it, and whether a
 /// Go interface is among the roots: a type that holds a method of a Go interface through an embedded field, a type
 /// that implements a TypeScript interface or a Python protocol, a class whose bases list typing's `Protocol` itself,
-/// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, and subscripted, by its members alone, as
-/// [`by_members_alone`] reads a TypeScript class or alias, a type that names the type an alias aliases, and a type a
-/// blanket impl of a root gives it, with where each such impl is.
+/// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, or through a name an import binds to
+/// `typing` or `typing_extensions`, and subscripted, a bare one an import binds to another module outside the
+/// repository aside, by its members alone, as [`by_members_alone`] reads a TypeScript class or alias, a type that
+/// names the type an alias aliases, and a type a blanket impl of a root gives it, with where each such impl is.
 fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, String)> {
     let go = found
         .iter()
@@ -517,17 +518,9 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, 
         .iter()
         .filter_map(|(family, found)| {
             let interface = found.root.kind == SymbolKind::Interface;
-            let protocol = || {
-                found.root_parents.iter().any(|parent| {
-                    matches!(
-                        *parent,
-                        "Protocol" | "typing.Protocol" | "typing_extensions.Protocol"
-                    )
-                })
-            };
             match *family {
                 "jsts" if interface || by_members_alone(found) => Some("TypeScript"),
-                "python" if protocol() => Some("Python"),
+                "python" if is_protocol(found) => Some("Python"),
                 _ => None,
             }
         })
@@ -582,6 +575,24 @@ fn by_members_alone(found: &Implementations<'_>) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a Python class is a protocol, its bases listing typing's `Protocol`: spelled so where no import binds its
+/// first name to a module outside the repository, and named `Protocol` in `typing` or `typing_extensions` where one
+/// does.
+fn is_protocol(found: &Implementations<'_>) -> bool {
+    let modules = found.root_parent_modules.iter().copied();
+    (found.root_parents.iter().zip(modules)).any(|(parent, module)| {
+        let spelled = matches!(
+            *parent,
+            "Protocol" | "typing.Protocol" | "typing_extensions.Protocol"
+        );
+        let named = *parent == "Protocol"
+            || (parent.split_once('.')).is_some_and(|(_, name)| name == "Protocol");
+        module.map_or(spelled, |module| {
+            named && matches!(module, "typing" | "typing_extensions")
+        })
+    })
 }
 
 /// Whether the file at `path` is a TypeScript one, whose types the checker relates by their members, by its
