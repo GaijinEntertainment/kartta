@@ -506,8 +506,9 @@ fn sized_types(
 /// The types the answer cannot list, where a root's language lets a type implement it without naming it, and whether a
 /// Go interface is among the roots: a type that holds a method of a Go interface through an embedded field, a type
 /// that implements a TypeScript interface or a Python protocol, a class whose bases list typing's `Protocol` itself,
-/// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, and subscripted, by its members alone, and a
-/// type a blanket impl of a root gives it, with where each such impl is.
+/// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, and subscripted, by its members alone, as
+/// [`by_members_alone`] reads a TypeScript class or alias, a type that names the type an alias aliases, and a type a
+/// blanket impl of a root gives it, with where each such impl is.
 fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, String)> {
     let go = found
         .iter()
@@ -525,12 +526,19 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, 
                 })
             };
             match *family {
-                "jsts" if interface => Some("TypeScript"),
+                "jsts" if interface || by_members_alone(found) => Some("TypeScript"),
                 "python" if protocol() => Some("Python"),
                 _ => None,
             }
         })
         .collect();
+    let aliased = (found.iter())
+        .any(|(_, found)| found.root.kind == SymbolKind::TypeAlias && found.root_members.is_empty())
+        .then(|| {
+"a type that implements or extends the type it aliases, without naming this alias, is not listed: \
+             read_definitions of this alias names that type, and find_implementations of it lists them"
+                .to_owned()
+        });
     let embedded = go.then(|| {
         "a Go type that holds one of its methods through an embedded field is not listed".to_owned()
     });
@@ -551,8 +559,39 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, 
             blankets.join(", ")
         )
     });
-    let unlisted: Vec<String> = embedded.into_iter().chain(members).chain(given).collect();
+    let unlisted: Vec<String> = (embedded.into_iter())
+        .chain(members)
+        .chain(aliased)
+        .chain(given)
+        .collect();
     (!unlisted.is_empty()).then(|| (go, unlisted.join("; ")))
+}
+
+// constraint: a type relates to a class only where each private member of the class is the same declaration
+// (`propertyRelatedTo`, `src/compiler/checker.ts:24310-24324` of TypeScript), so a class that declares one has no
+// implementor that does not name it
+/// Whether a TypeScript class or type alias admits a type that implements it by its members alone: an alias that
+/// declares members, as an alias of an object type does, and a class of a TypeScript file whose members are all
+/// exported, which a private member is not.
+fn by_members_alone(found: &Implementations<'_>) -> bool {
+    match found.root.kind {
+        SymbolKind::TypeAlias => !found.root_members.is_empty(),
+        SymbolKind::Class => {
+            is_typescript(found.root.file)
+                && found.root_members.iter().all(|member| member.exported)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the file at `path` is a TypeScript one, whose types the checker relates by their members, by its
+/// extension in any case, as the TypeScript flavor claims one.
+fn is_typescript(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["ts", "tsx", "mts", "cts"]
+            .iter()
+            .any(|typescript| extension.eq_ignore_ascii_case(typescript))
+    })
 }
 
 /// The `find_implementations` answer for a parent no searched graph holds a type of, `outside_graph` on its envelope:
