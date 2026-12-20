@@ -1,7 +1,6 @@
 //! The plain lines of the compact `read_definitions`: a section per name, each definition headed by its place and what
 //! it is, its source as the file holds it under the file's line numbers, within one budget for the whole answer.
 
-use std::borrow::Cow;
 use std::fmt::Write;
 use std::io;
 
@@ -10,7 +9,7 @@ use kartta::{Definition, Source, SymbolKind, UnmatchedKind};
 use crate::languages::echo;
 use crate::render::{Graphless, Unmatched, span};
 use crate::server::SOURCE_LINE_BYTES;
-use crate::server::compact::{counted, left_out_line, line_cut_line};
+use crate::server::compact::{counted, echoed, left_out_line, line_cut_line};
 
 /// How many bytes the answer takes at most, the repository line the call opens with, a dropped root's line and the
 /// line that ends an answer showing a cut line aside: past them the bodies and outlines give up lines in proportion to
@@ -21,10 +20,6 @@ pub(super) const ANSWER_BYTES: usize = 40_000;
 /// How many bytes a body or an outline takes at most to stay whole when the answer passes [`ANSWER_BYTES`]: a cut of
 /// a few lines saves less than the line that counts them costs the reader.
 pub(super) const WHOLE_BYTES: usize = 600;
-
-/// How many bytes of a name as the call wrote it an answer echoes: past them it ends with `...`, so a name, which an
-/// answer echoes on a line of its own, cannot crowd the budget out.
-pub(super) const ECHOED_BYTES: usize = 200;
 
 /// How many bytes the place lines of a name's other definitions take at most, past the first: with the cap on names
 /// and on places a name, it keeps the lines that always show within [`ANSWER_BYTES`] whatever the paths' length.
@@ -171,18 +166,6 @@ pub(super) fn answer(
         push_line(&mut text, &line_cut_line(SOURCE_LINE_BYTES));
     }
     text
-}
-
-/// `written` as an answer echoes it: whole up to [`ECHOED_BYTES`], else its start ended with `...`.
-pub(super) fn echoed(written: &str) -> Cow<'_, str> {
-    if written.len() <= ECHOED_BYTES {
-        return Cow::Borrowed(written);
-    }
-    let end = (0..=ECHOED_BYTES)
-        .rev()
-        .find(|&end| written.is_char_boundary(end))
-        .unwrap_or_default();
-    Cow::Owned(format!("{}...", &written[..end]))
 }
 
 fn push_line(text: &mut String, line: &str) {

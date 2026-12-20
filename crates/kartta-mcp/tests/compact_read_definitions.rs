@@ -484,7 +484,7 @@ fn a_call_lenient_in_its_arguments_answers_a_line_for_what_it_lacks() {
     );
     assert!(
         unknown_long.starts_with(&format!(
-            "unknown language \"{}...\"; valid: go, ",
+            "unknown language \"{}…\"; valid: go, ",
             "n".repeat(200)
         )),
         "{unknown_long}"
@@ -498,13 +498,13 @@ fn a_call_lenient_in_its_arguments_answers_a_line_for_what_it_lacks() {
         "{past}"
     );
     assert!(
-        long.starts_with(&format!("== {}...: no definition", "Ä".repeat(100))),
+        long.starts_with(&format!("== {}…: no definition", "Ä".repeat(100))),
         "{long}"
     );
     assert_eq!(
         far,
         format!(
-            "{}...: nothing is indexed at {}...",
+            "{}…: nothing is indexed at {}…",
             &format!("New@{}", "d/".repeat(150))[..200],
             &"d/".repeat(150)[..200]
         )
