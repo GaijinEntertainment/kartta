@@ -48,6 +48,12 @@ pub struct Implementations<'g> {
     pub root: Definition<'g>,
     /// The parents that type writes, as written, in the order it writes them.
     pub root_parents: Vec<&'g str>,
+    /// For each of `root_parents`, the module outside the repository that an import of that type's file binds the
+    /// parent's first name to, as the import's last segment writes it: `typing` for `t.Protocol` after
+    /// `import typing as t`, and for `Protocol` after `from typing import Protocol`. `None` where no such import
+    /// binds it, as for a name imported from a module of the repository. The file's imports carry no scope, so the
+    /// file's last import of the name answers, wherever it stands and whatever the file declares under that name.
+    pub root_parent_modules: Vec<Option<&'g str>>,
     /// The definitions within that type's lines whose owner is its qualified name, in the order they start: the
     /// members it declares, where its language names a member's owner as the type's qualified name, as TypeScript does.
     pub root_members: Vec<Definition<'g>>,
@@ -157,14 +163,18 @@ impl Graph {
             level = next;
         }
 
+        let root_parents: Vec<&str> = (self.file(root.file).parents_of(root.index).iter())
+            .map(|parent| self.strings.resolve(parent.written))
+            .collect();
         Some(Implementations {
             root: self.definition_at(root),
-            root_parents: self
-                .file(root.file)
-                .parents_of(root.index)
-                .iter()
-                .map(|parent| self.strings.resolve(parent.written))
+            root_parent_modules: (root_parents.iter())
+                .map(|parent| {
+                    let first = parent.trim_start_matches(QUALIFIER_SEPARATORS);
+                    self.outside_module(root.file, first.split(QUALIFIER_SEPARATORS).next()?)
+                })
                 .collect(),
+            root_parents,
             root_members: self.members_of(root),
             passed_over,
             candidates,
@@ -223,6 +233,16 @@ impl Graph {
             namesakes,
         }
     }
+    /// The module outside the repository that the last import of the file at `slot` to bind `name` imports, by the
+    /// last segment it writes, or `None` where that import names a module of the repository, or none binds `name`.
+    fn outside_module(&self, slot: u32, name: &str) -> Option<&str> {
+        let name = self.strings.get(name)?;
+        let binding = (self.file(slot).bindings.iter())
+            .rev()
+            .find(|binding| binding.alias.unwrap_or(binding.last_segment) == name)?;
+        (binding.target_dir.is_none()).then(|| self.strings.resolve(binding.last_segment))
+    }
+
     fn members_of(&self, ty: SymbolAt) -> Vec<Definition<'_>> {
         let symbol = self.sym(ty);
         let lines = symbol.line..=symbol.end_line.max(symbol.line);

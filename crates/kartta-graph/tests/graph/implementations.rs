@@ -184,6 +184,59 @@ fn the_answer_holds_the_members_within_the_selected_type_s_lines() {
 }
 
 #[test]
+fn the_answer_holds_the_outside_module_an_import_binds_each_parent_s_first_name_to() {
+    let mut shape = file(
+        "shape.py",
+        vec![ty(
+            "Shape",
+            "Shape",
+            1,
+            &[
+                "t.Protocol",
+                "Protocol",
+                "local.Base",
+                "Base",
+                "Late",
+                "typing.Protocol",
+            ],
+        )],
+    );
+    shape.bindings = vec![
+        ImportBinding::new(Some("t".to_owned()), None, "typing".to_owned()),
+        ImportBinding::new(None, None, "typing".to_owned()),
+        ImportBinding::new(Some("Protocol".to_owned()), None, "asyncio".to_owned()),
+        ImportBinding::new(
+            Some("local".to_owned()),
+            Some("pkg".to_owned()),
+            "pkg".to_owned(),
+        ),
+        ImportBinding::new(Some("Late".to_owned()), None, "first".to_owned()),
+        ImportBinding::new(
+            Some("Late".to_owned()),
+            Some("pkg".to_owned()),
+            "pkg".to_owned(),
+        ),
+    ];
+    let graph = graph(Conventions::default(), &[shape]);
+
+    let shape = graph
+        .implementations("Shape", 1, 10)
+        .expect("Shape is a type");
+
+    assert_eq!(
+        shape.root_parent_modules,
+        [
+            Some("typing"),
+            Some("asyncio"),
+            None,
+            None,
+            None,
+            Some("typing")
+        ]
+    );
+}
+
+#[test]
 fn a_type_reached_through_two_parents_is_listed_once() {
     let mut graph = hierarchy();
     graph.insert(&including(
