@@ -640,25 +640,64 @@ fn unbound<'s, 'g>(
     }
 }
 
-/// The draft of a file's section: its header, the files that use its definitions, the importers that use none by a
-/// bound site, and the calls of its names that bound none.
+/// The line that counts the files whose top level names only a member of a file's definitions, which go unlisted.
+fn members_only(users: &FileUsers<'_>) -> Option<String> {
+    let (one, many) = if users.top_level.is_empty() {
+        ("file", "files")
+    } else {
+        ("more file", "more files")
+    };
+    (users.top_level_members > 0).then(|| {
+        format!(
+            "file-level code of {} names only a member of its types or namespaces: unlisted",
+            counted(users.top_level_members, one, many)
+        )
+    })
+}
+
+/// The header of a file's section: its definitions, the other files that use them, the files whose top level does, and
+/// its importers.
+fn file_head(users: &FileUsers<'_>, using: usize) -> String {
+    let mut head = format!(
+        "== {} ({}): {}, used from {}",
+        users.file,
+        users.family,
+        counted(users.definitions, "definition", "definitions"),
+        counted(using, "other file", "other files"),
+    );
+    if !users.top_level.is_empty() {
+        let _ = write!(
+            head,
+            "; file-level code of {}",
+            counted(users.top_level.len(), "file", "files")
+        );
+    }
+    let _ = write!(
+        head,
+        "; imported or included by {}",
+        counted(users.included_by.len(), "file", "files")
+    );
+    head
+}
+
+/// The draft of a file's section: its header, the files that use its definitions, the files whose top level does, the
+/// importers that use none, and the calls of its names that bound none.
 fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
     let mut draft = Draft::default();
     let using = blocks(users.rows.iter(), |block| {
         (std::cmp::Reverse(block.rows.len()), block.file)
     });
-    draft.line(format!(
-        "== {} ({}): {}, used from {}; imported or included by {}",
-        users.file,
-        users.family,
-        counted(users.definitions, "definition", "definitions"),
-        counted(using.len(), "other file", "other files"),
-        counted(users.included_by.len(), "file", "files")
-    ));
+    let top = (!users.top_level.is_empty()).then(|| TopLevel {
+        head: format!(
+            "file-level code of {} uses its definitions:",
+            counted(users.top_level.len(), "file", "files")
+        ),
+        files: users.top_level.iter().collect(),
+    });
+    draft.line(file_head(users, using.len()));
     if let Some(includers) = users.includers {
         draft.line(format!("the {} graph counts {includers}", users.family));
     }
-    draft.line("a use at another file's top level is not listed".to_owned());
     if users.loose > 0 {
         draft.line(loose(users.loose));
     }
@@ -668,7 +707,9 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
             users.family
         ));
     }
-    let used: HashSet<&str> = using.iter().map(|block| block.file).collect();
+    let used: HashSet<&str> = (using.iter().map(|block| block.file))
+        .chain(users.top_level.iter().map(|scope| scope.file))
+        .collect();
     let only: Vec<String> = (users.included_by.iter())
         .filter(|includer| !used.contains(**includer))
         .map(|includer| (*includer).to_owned())
@@ -676,9 +717,11 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
     if !using.is_empty() {
         draft.pieces.push(Piece::Files(using));
     }
+    draft.pieces.extend(top.map(Piece::TopLevel));
+    draft.pieces.extend(members_only(users).map(Piece::Line));
     if !only.is_empty() {
         draft.line(format!(
-            "imported or included by {} with no use bound from inside a definition: {}",
+            "imported or included by {} with no use listed: {}",
             counted(only.len(), "more file", "more files"),
             named(only.into_iter())
         ));

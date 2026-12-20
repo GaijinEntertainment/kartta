@@ -19,8 +19,10 @@
 //!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
 //!   includers, the references of each type it defines for its uses as a type and of each function or method read as
 //!   a value for those reads, and the implementations of each type others name as a parent; uses inside the file are
-//!   left out, and so are uses at another file's top level, which the segment analysis does not hold (#1965), as its
-//!   section says. A span asks the segment analysis `impact_of_edit` asks, every call kept where that tool keeps 50.
+//!   left out. The files whose top level uses one of its definitions follow the files that use them, each once with
+//!   its first such line; a file whose top level names only a member of one is counted, not listed: of 30 such files
+//!   sampled, at most 2 used the file (#1965). A span asks the segment analysis `impact_of_edit` asks, every call kept
+//!   where that tool keeps 50.
 //! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, then a
 //!   block per file, those of test code last and marked, a line per use: its line number, that line as the file holds
 //!   it now, trimmed and cut at 160 bytes, and the kind of use, the definition it sits in, the method a call binds
@@ -395,6 +397,11 @@ pub(super) struct FileUsers<'g> {
     pub(super) implementors_unlisted: usize,
     /// The uses `exact` left out.
     pub(super) loose: usize,
+    /// The other files whose top level calls or uses one of its definitions that no type owns, each once with its
+    /// first such line, in path order.
+    pub(super) top_level: Vec<FileScope<'g>>,
+    /// The other files whose top level names only a member of one of its types or namespaces, which go unlisted.
+    pub(super) top_level_members: usize,
 }
 
 /// What an edit of a span of one file's lines reaches.
@@ -677,6 +684,11 @@ impl<'g> Ask<'g, '_> {
                         |segment| {
                             let mut users = file_users(graph, family, file, segment);
                             users.loose = below(&mut users.rows, self.floor);
+                            let listed = users.top_level.len();
+                            users
+                                .top_level
+                                .retain(|scope| scope.confidence >= self.floor);
+                            users.loose += listed - users.top_level.len();
                             Section::File(users)
                         },
                     )
@@ -828,8 +840,16 @@ fn file_users<'g>(
     let mut ambiguous = Vec::new();
     let mut ambiguous_other_arity = Vec::new();
     let mut implementors_unlisted = 0;
+    let mut top_level: Vec<FileScope<'g>> = Vec::new();
+    let mut member_scope: Vec<&'g str> = Vec::new();
     for symbol in &segment.symbols {
         let definition = &symbol.definition;
+        let scopes = symbol.file_scope.iter().filter(|scope| scope.file != file);
+        if definition.owner.is_some() {
+            member_scope.extend(scopes.map(|scope| scope.file));
+        } else {
+            top_level.extend(scopes);
+        }
         rows.extend(direct(symbol, Some(definition.name)).filter(|row| row.file != file));
         if symbol.ambiguous > 0 {
             ambiguous.push((definition.name, symbol.ambiguous));
@@ -856,6 +876,17 @@ fn file_users<'g>(
     }
     rows.sort_by_key(|row| (row.file, row.line, row.target));
     rows.dedup_by_key(|row| (row.file, row.line, row.target));
+    top_level.sort_by_key(|scope| (scope.file, scope.line));
+    top_level.dedup_by_key(|scope| scope.file);
+    member_scope.sort_unstable();
+    member_scope.dedup();
+    let top_level_members = (member_scope.iter())
+        .filter(|member| {
+            top_level
+                .binary_search_by(|scope| scope.file.cmp(member))
+                .is_err()
+        })
+        .count();
     let mut unrecorded: Vec<&'static str> = (segment.symbols.iter())
         .filter_map(|symbol| unrecorded(graph, symbol.definition.kind))
         .collect();
@@ -873,6 +904,8 @@ fn file_users<'g>(
         unrecorded,
         implementors_unlisted,
         loose: 0,
+        top_level,
+        top_level_members,
     }
 }
 
