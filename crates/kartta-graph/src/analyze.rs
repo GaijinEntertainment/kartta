@@ -200,11 +200,11 @@ impl Graph {
     /// `1..=u32::MAX` asks about the whole file, and a range that starts past its end overlaps no symbol.
     ///
     /// A declaration answers for the definition it links to. A field, a variable or a constant also answers its direct
-    /// users, the symbols whose code reads or writes it, and the walk from it starts from them. Each symbol also answers
-    /// the files whose top level names it, as [`Graph::references`] lists them. The direct calls take
-    /// the confidence floor of the limits, and each side lists at most the query's call limit; their depth and symbol
-    /// cap bound the walk over each symbol's callers, and their depth the files that include the file. Calls and uses
-    /// are resolved when this asks, and each name's sites once for the whole segment.
+    /// users, the symbols whose code reads or writes it, and the walk from it starts from them. Each symbol also
+    /// answers the files whose top level names it, as [`Graph::references`] lists them. The direct calls take the
+    /// confidence floor of the limits, and each side lists at most the query's call limit; their depth and symbol cap
+    /// bound the walk over each symbol's callers, and their depth the files that include the file. Calls and uses are
+    /// resolved when this asks, and each name's sites once for the whole segment.
     #[must_use]
     pub fn analyze_segment(
         &self,
