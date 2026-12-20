@@ -24,7 +24,9 @@
 //!   uses the explicit set marks `likely` and `guess`, and a legend ends an answer that holds a mark. The files whose
 //!   top level uses the symbol, or calls a caller, follow their level's blocks under a line that counts them, a block
 //!   each with the first line that names it, as a use in file-level code
-//!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)). What the symbol's language records nowhere, a type's
+//!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)); past the first level, the level's line counts them
+//!   too, and an answer that lists one there ends saying once that file-level code has no caller, so a walk ends at
+//!   its file. What the symbol's language records nowhere, a type's
 //!   uses as one or a kind of value's reads and writes, is said. A file's or a span's section says what its language
 //!   counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language
 //!   records nowhere for the kinds it defines.
