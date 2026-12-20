@@ -242,10 +242,10 @@
 //!
 //! # Fingerprint
 //!
-//! The fingerprint covers the crate's name and version, a digest of its own sources, and the grammar's version, its
-//! node types, ABI version and counts of node kinds, parse states and fields. It cannot see a
-//! change to the grammar's parse tables or external scanner that keeps those, nor a tree-sitter release that recovers
-//! from errors differently.
+//! The fingerprint covers the crate's name and version, a digest of its manifest, of the versions its build's lock
+//! resolves for its `[dependencies]` and of its own sources, and the grammar's version, its node types, ABI version and
+//! counts of node kinds, parse states and fields. It cannot see a change to the grammar's parse tables or external
+//! scanner that keeps those, nor a change to the tree-sitter runtime that keeps its version.
 //!
 //! # Examples
 //!

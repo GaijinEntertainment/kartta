@@ -79,9 +79,10 @@
 //!
 //! # Fingerprint
 //!
-//! [`CSharp::fingerprint`] identifies this crate's name and version, a digest of its source, and the grammar: its
-//! version, ABI version, node types, and the counts of its node kinds, parse states and fields. A change to
-//! `kartta-lang` is covered by `kartta_lang::FINGERPRINT`, which a cache keys beside it.
+//! [`CSharp::fingerprint`] identifies this crate's name and version, a digest of its manifest, of the versions its
+//! build's lock resolves for its `[dependencies]` and of its source, and the grammar: its version, ABI version, node
+//! types, and the counts of its node kinds, parse states and fields. A change to `kartta-lang` is covered by
+//! `kartta_lang::FINGERPRINT`, which a cache keys beside it.
 //!
 //! # Examples
 //!
