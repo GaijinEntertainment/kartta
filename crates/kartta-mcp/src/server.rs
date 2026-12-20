@@ -79,7 +79,7 @@ const DEFINITION_NAMES: usize = 10;
 const DEFINITIONS: usize = 3;
 
 /// How many lines of one definition `read_definitions` answers.
-const SOURCE_LINES: usize = 500;
+pub(crate) const SOURCE_LINES: usize = 500;
 
 /// How many bytes of a line `read_definitions` answers.
 const SOURCE_LINE_BYTES: usize = 1024;
