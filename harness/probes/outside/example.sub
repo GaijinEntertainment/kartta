@@ -1,0 +1,11 @@
+path: crates/kartta-ffi/Cargo.toml
+--- find
+[lints]
+workspace = true
+--- replace
+[[example]]
+name = "outside"
+path = "../../harness/probes/outside/outside.rs"
+
+[lints]
+workspace = true

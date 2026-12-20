@@ -41,8 +41,9 @@ CATALOGUE = {
                 "runall.sh runs it per configured tree, sample.py draws rows"),
     "filescope": ("scratch", "file-scope listings: apply census.sub, place filescope.rs in "
                   "crates/kartta-ffi/examples/, draw.py samples"),
-    "outside": ("scratch", "find_implementations of parents outside the graph: census.sub plus outside.rs, draw.py, "
-                "alias_census.py"),
+    "outside": ("scratch", "find_implementations of parents outside the graph: apply census.sub and example.sub, cargo "
+                "build --release --locked --example outside -p kartta-ffi, then outside <root> <out.tsv> "
+                "[language,...]; draw.py samples, alias_census.py"),
     "refreshprobe": ("scratch", "Engine::refresh_paths behind no wire check: refreshprobe.rs in "
                      "crates/kartta-languages/examples/"),
     "cpprepair": ("scratch", "each C++ repair pass's copy of a file and the parse errors it leaves: apply passes.sub "
