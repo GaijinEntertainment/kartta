@@ -192,3 +192,43 @@ fn a_language_that_names_no_accessor_words_calls_nothing_through_a_use() {
     assert_eq!(callees(&graph, "Box.line"), []);
     assert_eq!(callers(&graph, 2), (Vec::new(), 2));
 }
+
+#[test]
+fn a_walk_over_callers_says_whether_its_root_is_an_accessor() {
+    let property = |name: &str, signature: &str, line| {
+        let mut symbol = field(name, line);
+        symbol.signature = Some(signature.to_owned());
+        symbol
+    };
+    let extraction = file(
+        "Box.cs",
+        vec![
+            Symbol::new("Box", SymbolKind::Class, 1, 20),
+            property("Index", "public int Index { get {…} }", 2),
+            property("Plain", "public int Plain { get; set; }", 4),
+            field("Count", 6),
+        ],
+    );
+    let mut conventions = Conventions::default();
+    conventions.accessor_words = Some(("get", &["set", "init"]));
+    let graph = graph_of(conventions, &[extraction]);
+    let accessor = |name| {
+        let walk = graph.callers(name, Limits::new(1));
+        walk.expect("the name is defined").accessor
+    };
+
+    assert_eq!(
+        (
+            accessor("Box.Index"),
+            accessor("Box.Plain"),
+            accessor("Box.Count")
+        ),
+        (true, false, false),
+        "Index's get has a body, Plain's accessors have none, and Count has no signature to read"
+    );
+    let callees = graph.callees("Box.Index", Limits::new(1));
+    assert!(
+        !callees.expect("the name is defined").accessor,
+        "a walk over callees reads none"
+    );
+}

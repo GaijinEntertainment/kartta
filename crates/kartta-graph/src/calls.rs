@@ -181,6 +181,10 @@ pub struct Walk<'g> {
     /// code may call it through any of them, and the walk does not follow them. Counted for a walk over callers, and 0
     /// for a walk over callees.
     pub value_reads: usize,
+    /// Whether the root is an accessor of a property, by the words its signature writes as
+    /// [`kartta_lang::Conventions::accessor_words`] names them: each member read or write of the property that runs it
+    /// is a call of it. Read for a walk over callers, and false for a walk over callees.
+    pub accessor: bool,
 }
 
 /// A call of a symbol from its own body: a recursion, or a call of another definition of its name that bound the
@@ -610,6 +614,7 @@ impl Graph {
         let mut walk = calls.walk(root, limits, Calls::callers_of);
         let expanded = calls.expanded.take().unwrap_or_default();
         walk.value_reads = calls.value_reads(root, limits.min_confidence);
+        walk.accessor = calls.accessor(root).any();
         let listed = (expanded.into_iter())
             .filter(|&(at, _)| calls.cascade.is_call_target(self.sym(at)))
             .flat_map(|(at, depth)| {
@@ -2209,6 +2214,7 @@ impl<'g> Calls<'g> {
             }),
             local_value: graph.is_local_value(root),
             value_reads: 0,
+            accessor: false,
         }
     }
 
