@@ -613,7 +613,8 @@ impl Server {
                        <reason>\" means answers keep the tree as the index last read it until refresh runs; gitignore= \
                        says which ignore rules applied. With coverage=true it adds per language how many call sites \
                        bound a definition, how surely, and why the rest bound none, to tell \"no callers\" from a \
-                       language the graph binds poorly."
+                       language the graph binds poorly. A <pruned_worktree/> is a git worktree inside the root that \
+                       the index holds empty: index_root of the root joined with its path indexes it."
     )]
     async fn index_stats(
         &self,
