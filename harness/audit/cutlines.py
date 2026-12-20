@@ -18,7 +18,10 @@ PHRASES = {
     "impact-callees": re.compile(r"\na fixed cap cut this list - find_callees of this symbol [^\n]*"),
     "seed-callers": re.compile(r"\na fixed cap cut this list - find_callers of this seed [^\n]*"),
     "seed-users": re.compile(r"\na fixed cap cut this list - find_references of this seed [^\n]*"),
-    "implementors": re.compile(r"\na fixed cap cut this list - no parameter or call lists the rest(?=\n</impl)"),
+    "implementors": re.compile(
+        r"\na fixed cap cut this list - (?:no parameter or call lists the rest|types_under, or a narrower one, lists "
+        r"the first 500 under a path)(?=\n</impl)"
+    ),
     "candidates": re.compile(r"\na fixed cap cut these candidates - [^\n]*"),
     "suggestions": re.compile(r"\na fixed cap cut these suggestions - [^\n]*"),
     "file-scope": re.compile(r"\na fixed cap cut these file_scope records - [^\n]*"),

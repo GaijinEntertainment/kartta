@@ -25,7 +25,7 @@ struct PathCall {
     nearest: &'static str,
 }
 
-const PATH_CALLS: [PathCall; 14] = [
+const PATH_CALLS: [PathCall; 15] = [
     PathCall {
         tool: "file_outline",
         arguments: r#"{"file": "{}"}"#,
@@ -102,6 +102,13 @@ const PATH_CALLS: [PathCall; 14] = [
         path: "pkg/",
         label: "path_prefix: ",
         nearest: "pkg",
+    },
+    PathCall {
+        tool: "find_implementations",
+        arguments: r#"{"name": "Service", "types_under": "{}"}"#,
+        path: "cmd/app/",
+        label: "types_under: ",
+        nearest: "cmd/app",
     },
     PathCall {
         tool: "find_call_path",

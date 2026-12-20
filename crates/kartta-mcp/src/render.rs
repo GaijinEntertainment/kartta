@@ -23,8 +23,8 @@ pub(crate) use self::files::{
     GrepShape, Selection, default_cut, dir, globbed, grep, grep_context, paths,
 };
 pub(crate) use self::symbols::{
-    Elsewhere, Found, ImportersAsk, NameDefinitions, Read, definitions, hits, implementations,
-    implementations_outside, importers, outline,
+    Elsewhere, Found, ImportersAsk, NameDefinitions, Read, TypesUnder, definitions, hits,
+    implementations, implementations_outside, importers, outline,
 };
 pub(crate) use self::task::{Ranked, task_files};
 pub(crate) use self::unused::{UnusedAsk, unused};

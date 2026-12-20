@@ -542,6 +542,10 @@ pub(crate) struct FindImplementationsParams {
     #[schemars(range(max = u32::MAX))]
     #[schemars(description = LINE)]
     pub(crate) line: Option<NonZeroU32>,
+    /// List only the types in files under this repo-relative path prefix, e.g. a directory past the types a cut answer
+    /// lists. It narrows what is listed; path_prefix narrows the type picked.
+    #[serde(default)]
+    pub(crate) types_under: Option<String>,
     #[serde(default)]
     #[schemars(description = LANGUAGES)]
     pub(crate) languages: Option<Vec<String>>,
