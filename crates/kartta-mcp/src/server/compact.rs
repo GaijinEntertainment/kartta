@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::{GREP_LINE_BYTES, Server, answer_from};
 use crate::languages::CATALOG;
 use crate::paths::GLOB_CHARACTERS;
-use crate::state::{Dropped, Indexed, Request, Served, Started, Unready};
+use crate::state::{Dropped, Full, Indexed, Request, Served, Started, Unready};
 
 /// The index a call answers from, or the line that answers in its place.
 type Held = Result<Arc<Served>, String>;
@@ -169,14 +169,17 @@ impl Server {
             languages: CATALOG.to_build(None),
             index_ignored: false,
         };
-        let Ok(started) = self.roots.start(request, self.config.build_options(false)) else {
-            return Ok((
-                Err(format!(
-                    "{asked}: not indexed - every root the server holds is still building, and KARTTA_MAX_ROOTS bounds \
-                 them; call again once index_stats shows one built"
-                )),
-                None,
-            ));
+        let started = match self.roots.start(request, self.config.build_options(false)) {
+            Ok(started) => started,
+            Err(Full { bound, held }) => {
+                return Ok((
+                    Err(format!(
+                        "{asked}: not indexed - every root the server holds is still building, and \
+                         KARTTA_MAX_ROOTS={bound} bounds them: {held}; call again once index_stats shows one built"
+                    )),
+                    None,
+                ));
+            }
         };
         let launch = self.launch.get().map(PathBuf::as_path);
         let Started {
@@ -502,6 +505,40 @@ mod tests {
                  build, which goes on - call again to wait for it{dropped}"
             ))
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_past_a_bound_of_building_roots_names_the_roots_that_build() {
+        let roots = [(); 3].map(|()| tempfile::tempdir().unwrap());
+        let (server, held) = holding(roots[0].path()).await;
+        let request = Request {
+            root: roots[1].path().to_owned(),
+            languages: CATALOG.to_build(None),
+            index_ignored: false,
+        };
+        let building = server
+            .roots
+            .start(request, server.config.build_options(false))
+            .unwrap();
+
+        let answer = server
+            .compact_answer(roots[2].path().to_owned(), |indexed| indexed.root.clone())
+            .await;
+        drop(held);
+
+        let (shown, builds) = (
+            roots[2].path().display(),
+            roots[1].path().display().to_string(),
+        );
+        assert_eq!(
+            answer,
+            Ok(format!(
+                "[repository {shown}]\n{shown}: not indexed - every root the server holds is still building, and \
+                 KARTTA_MAX_ROOTS=1 bounds them: {builds:?} (building); call again once index_stats shows one built"
+            ))
+        );
+        let mut outcome = building.outcome;
+        drop(outcome.wait_for(Option::is_some).await.unwrap());
     }
 
     #[tokio::test]

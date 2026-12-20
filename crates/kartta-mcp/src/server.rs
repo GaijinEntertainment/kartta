@@ -238,7 +238,7 @@ impl Server {
         async move {
             let mut outcome = match started {
                 Ok(started) => started.outcome,
-                Err(error) => return Some(error),
+                Err(full) => return Some(full.into()),
             };
             outcome.wait_for(Option::is_some).await.map_or_else(
                 |_| Some("the build stopped before it answered".to_owned()),
