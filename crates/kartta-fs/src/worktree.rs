@@ -10,16 +10,39 @@ const GITFILE_PREFIX: &str = "gitdir: ";
 const COMMONDIR: &str = "commondir";
 
 /// The common git directory, canonical, of the repository `dir` belongs to: that of the nearest `.git`, in `dir` or
-/// a directory above it, one `lstat` a directory. `None` where no directory up to `/` holds one.
+/// a directory above it on `dir`'s filesystem, one `stat` and one `lstat` a directory. `None` where no such
+/// directory holds one.
 // constraint: git's discovery stops at the first directory, going up, whose `.git` is a gitfile or a directory (git
 // v2.56.1 `setup.c:1626-1662`)
 pub(crate) fn enclosing_common_dir(dir: &Path) -> Option<PathBuf> {
-    let dot_git = dir
-        .ancestors()
+    let dot_git = discovery_dirs(dir)
         .map(|dir| dir.join(DOT_GIT))
         .find(|dot_git| fs::symlink_metadata(dot_git).is_ok())?;
 
     common_dir(&dot_git)
+}
+
+/// `dir` and the directories above it up to the last on `dir`'s filesystem, where git's discovery stops.
+// constraint: git's discovery stops before the first directory, going up, on another device than the one it started
+// in, unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set (git v2.56.1 `setup.c:1623-1625`, `:1720-1722`)
+fn discovery_dirs(dir: &Path) -> impl Iterator<Item = &Path> {
+    let start = device(dir);
+    dir.ancestors()
+        .take_while(move |above| device(above) == start)
+}
+
+#[cfg(unix)]
+fn device(dir: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+
+    fs::metadata(dir).ok().map(|metadata| metadata.dev())
+}
+
+// constraint: git for Windows gives every path the device 0, so its discovery crosses every mount (git v2.56.1
+// `compat/mingw.c:1275`, `:1324`)
+#[cfg(not(unix))]
+const fn device(_dir: &Path) -> Option<u64> {
+    None
 }
 
 /// The common git directory of the repository whose checkout's `.git` is `dot_git`, canonical: the git directory itself
@@ -65,4 +88,23 @@ fn trimmed_text(path: &Path) -> Option<String> {
     text.truncate(kept);
 
     (!text.is_empty()).then_some(text)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::assert_matches;
+
+    use super::*;
+
+    #[test]
+    fn the_look_for_a_repository_stops_at_the_mount_point_of_the_directory_it_starts_in() {
+        let dev = Path::new("/dev");
+
+        assert_matches!(
+            (device(dev), device(Path::new("/"))),
+            (Some(below), Some(top)) if below != top,
+            "/dev is a filesystem of its own"
+        );
+        assert_eq!(discovery_dirs(dev).collect::<Vec<_>>(), [dev]);
+    }
 }
