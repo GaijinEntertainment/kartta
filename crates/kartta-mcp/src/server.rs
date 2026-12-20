@@ -1383,10 +1383,11 @@ impl Server {
                        kind with site= call, type, read, write or update. A match lists 100 sites and names 50 more \
                        files by count; sites_under lists those under a path. file_scope= counts the files whose top \
                        level names the symbol, at= its first line. A match names its language where that language \
-                       records none of its symbol's uses; no language records the reads of a body's local values, the \
-                       uses of its local types, or its local functions taken as values, and a call through a value \
-                       resolves only where the graph can name its type, so a missing site does not show an unused \
-                       symbol. A name several symbols end with lists them instead."
+                       records none of its symbol's uses, and a <candidate/> names them in unrecorded=; no language \
+                       records the reads of a body's local values, the uses of its local types, or its local \
+                       functions taken as values, and a call through a value resolves only where the graph can name \
+                       its type, so a missing site does not show an unused symbol. A name several symbols end with \
+                       lists them instead."
     )]
     async fn find_references(
         &self,

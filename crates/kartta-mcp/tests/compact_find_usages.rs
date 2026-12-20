@@ -385,6 +385,29 @@ fn a_name_several_definitions_carry_names_the_rest_to_pin_and_lists_the_calls_th
 }
 
 #[test]
+fn a_namesake_named_to_pin_says_which_uses_its_language_records_none_of() {
+    let tree = tree(&[
+        ("Cargo.toml", "[package]\nname = \"app\"\n"),
+        (
+            "src/lib.rs",
+            "pub struct S {\n    pub value: u32,\n}\n\npub fn value() -> u32 {\n    1\n}\n\n\
+             pub fn f(s: &S) -> u32 {\n    s.value\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "value"}));
+
+    assert_eq!(
+        answer,
+        "value names 2 definitions; 1 answered below; pin another as Name@path:line - S::value (field, 0 sites, reads \
+         and writes unrecorded) src/lib.rs:2\n\
+         == value (rust function) src/lib.rs:5-7: no bound use\n\
+         the graph records no use of it: an entry point, dead code, or a use it cannot see, as dynamic dispatch"
+    );
+}
+
+#[test]
 fn the_calls_that_bound_none_count_those_in_vendored_code_apart() {
     let tree = tree(&[
         (
