@@ -207,6 +207,16 @@ fn grep_reads_its_path_and_globs_under_the_names_an_agent_guesses() {
         &mut client,
         json!({"pattern": "KEY", "-i": true, "output_mode": files_only}),
     );
+    let guessed = only(
+        &mut client,
+        json!({
+            "patterns": "KEY",
+            "root": tree.path(),
+            "max_results": 50,
+            "case_insensitive": true,
+            "output_mode": files_only,
+        }),
+    );
 
     assert_eq!(typed, "docs/notes.md (1)");
     assert_eq!(under, "pkg/a.go (3)");
@@ -217,6 +227,7 @@ fn grep_reads_its_path_and_globs_under_the_names_an_agent_guesses() {
     assert_eq!(absolute, typed);
     assert_eq!(globbed, under);
     assert_eq!(folded, "docs/notes.md (1) pkg/a.go (3)");
+    assert_eq!(guessed, folded);
 }
 
 #[test]

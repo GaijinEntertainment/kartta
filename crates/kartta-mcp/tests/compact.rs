@@ -235,6 +235,20 @@ fn glob_reads_its_patterns_under_path_and_lists_path_when_it_names_no_pattern() 
 }
 
 #[test]
+fn glob_reads_a_file_name_sent_as_query() {
+    let tree = go_module();
+    let mut client = compact(&[tree.path()]);
+
+    let answer = glob(
+        &mut client,
+        tree.path(),
+        &json!({"query": "service", "root": tree.path()}),
+    );
+
+    assert_eq!(answer, "== service\npkg/service.go");
+}
+
+#[test]
 fn glob_quotes_an_entry_that_opens_with_a_parenthesis_once() {
     let tree = common::tree(&[("(odd)/x.txt", "")]);
     let mut client = compact(&[tree.path()]);
