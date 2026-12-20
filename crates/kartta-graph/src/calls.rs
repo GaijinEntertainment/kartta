@@ -657,15 +657,20 @@ impl Graph {
     /// line narrow them as [`Graph::callers`] describes.
     ///
     /// The uses are those the language records. A member taken on a value binds through the type the language spells
-    /// for the value, else the one field of the name in the use's own file, and where the language says so, in the
-    /// files it includes or reaches. A member of `this` or `self` binds the member of the class around the use or of a
-    /// base the graph finds, and where a bare name in a member reads the class first, the field of the own class or
-    /// of the one base that lookup finds. A use that binds a property's accessor, as
-    /// [`kartta_lang::Conventions::accessor_words`] names them, is a site of each accessor of the property its access
-    /// runs, the getter for a read, the setter for a write and both for an update, and of the member it binds where its
-    /// access runs none. Every site of the name is resolved before the query's limit applies, so the limit bounds the
-    /// answer, not the work, and `total` counts them all. The answer also lists the files whose top level names the
-    /// symbol and sees it, which the confidence floor bounds as it bounds a site.
+    /// for the value, or of the owner its path names. A path neither reaches binds nothing but in five cases: an empty
+    /// path; a Go path the graph cannot follow at all, not even to an imported or undeclared type; a C++ path to a type
+    /// the graph holds that declares no such member, nor does a base; a C++ path of fields, or an HLSL or DSHL one of a
+    /// single bare name, whose last class the graph cannot reach or gives the use no member; and a C++ or HLSL path to
+    /// an element whose class the graph does not hold or gives the use no member. Those bind, where the language allows
+    /// it, the one field of the name in the use's own file, and where the language says so, in the files it includes or
+    /// reaches. A member of `this` or `self` binds the member of the class around the use or of a base the graph finds,
+    /// and where a bare name in a member reads the class first, the field of the own class or of the one base that
+    /// lookup finds. A use that binds a property's accessor, as [`kartta_lang::Conventions::accessor_words`] names
+    /// them, is a site of each accessor of the property its access runs, the getter for a read, the setter for a write
+    /// and both for an update, and of the member it binds where its access runs none. Every site of the name is
+    /// resolved before the query's limit applies, so the limit bounds the answer, not the work, and `total` counts them
+    /// all. The answer also lists the files whose top level names the symbol and sees it, which the confidence floor
+    /// bounds as it bounds a site.
     #[must_use]
     pub fn references<'s>(
         &self,
