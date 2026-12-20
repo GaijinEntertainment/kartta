@@ -41,9 +41,13 @@ func open(t *testing.T, root string) *kartta.Kartta {
 	return k
 }
 
-// eventually reports whether done answers true before 20 s pass, asking it every 20 ms.
-func eventually(done func() bool) bool {
-	deadline := time.After(20 * time.Second)
+// constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+// busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+const patience = 5 * time.Minute
+
+// eventually reports whether done answers true before within passes, asking it every 20 ms.
+func eventually(within time.Duration, done func() bool) bool {
+	deadline := time.After(within)
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for !done() {
@@ -224,7 +228,7 @@ func Test_Kartta(t *testing.T) {
 			found, err := k.Definitions(wire.DefinitionsParams{Name: "extra", Limit: &limit})
 			return err == nil && len(found.Matches) == 1 && len(found.Matches[0].Found) == 1
 		}
-		if !eventually(defined) {
+		if !eventually(patience, defined) {
 			t.Fatal("the watch never took the edit in")
 		}
 	})
@@ -238,7 +242,8 @@ func Test_Kartta(t *testing.T) {
 			t.Fatal(err)
 		}
 		// constraint: Build answers once the watch thread exists, and std names a thread from inside it, so the name can lag
-		watching := eventually(func() bool { return watchThreads(t) > 0 })
+		const soon = 20 * time.Second
+		watching := eventually(soon, func() bool { return watchThreads(t) > 0 })
 
 		if err := k.Close(); err != nil {
 			t.Fatal(err)
@@ -247,7 +252,7 @@ func Test_Kartta(t *testing.T) {
 		if !watching {
 			t.Fatal("no kartta-watch thread while the build watched")
 		}
-		if !eventually(func() bool { return watchThreads(t) == 0 }) {
+		if !eventually(soon, func() bool { return watchThreads(t) == 0 }) {
 			t.Fatalf("%d kartta-watch threads outlived Close", watchThreads(t))
 		}
 	})

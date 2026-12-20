@@ -50,10 +50,8 @@ fn shown(index: &Index) -> Vec<(String, EntryKind)> {
 // busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
 const PATIENCE: Duration = Duration::from_secs(300);
 
-// constraint: notifications arrive on the operating system's schedule, so a test waits for what it expects up to a
-// deadline far past any delivery seen, rather than for a fixed time
 fn wait_for(watcher: &mut Watcher, wanted: &str) -> Vec<String> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     let mut seen = Vec::new();
     while Instant::now() < deadline {
         let changes = watcher.wait(Duration::from_millis(500)).expect("wait");

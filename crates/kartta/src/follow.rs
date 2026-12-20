@@ -276,6 +276,10 @@ mod tests {
 
     use super::*;
 
+    // constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+    // busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+    const PATIENCE: Duration = Duration::from_secs(300);
+
     /// An engine under a lock of its own, as an owner shares it, with what its follow reported last.
     #[derive(Debug)]
     struct Owner {
@@ -310,9 +314,9 @@ mod tests {
             self.engine.read().unwrap().index().entry(path).is_some()
         }
 
-        /// Whether the engine holds `path` before 10 s pass.
+        /// Whether the engine holds `path` before `PATIENCE` passes.
         fn holds_soon(&self, path: &str) -> bool {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + PATIENCE;
             while !self.holds(path) && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(20));
             }
@@ -399,9 +403,9 @@ mod tests {
         (follower.unwrap().watcher, Ok(vec![String::new()]))
     }
 
-    /// Every path `watcher` hands over until it names `path`, or 10 s pass.
+    /// Every path `watcher` hands over until it names `path`, or `PATIENCE` passes.
     fn seen_soon(watcher: &mut Watcher, path: &str) -> Vec<String> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         let mut seen = Vec::new();
         while Instant::now() < deadline && !seen.iter().any(|seen| seen == path) {
             seen.extend(watcher.wait(Duration::from_millis(500)).unwrap());
@@ -555,14 +559,14 @@ mod tests {
     }
 
     /// Follows `root`, makes the change `went` makes to it, and answers what the follow reported of its watch once it
-    /// stopped, or after 10 s.
+    /// stopped, or after `PATIENCE`.
     fn stopped_once(root: &Path, went: impl FnOnce(&Path)) -> Watch {
         let (owner, follower) = caught_up_on(root, Vec::new());
         let owner = Arc::new(owner);
         let following = follower.unwrap().follow(&owner).unwrap();
 
         went(root);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         while !following.is_finished() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(20));
         }

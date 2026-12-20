@@ -260,6 +260,10 @@ mod tests {
 
     const FIRMLINKS: &str = "/Users\tUsers\n";
 
+    // constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+    // busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+    const PATIENCE: Duration = Duration::from_secs(300);
+
     fn tree() -> Vec<(PathBuf, String)> {
         vec![(PathBuf::from("/parent/tree"), String::new())]
     }
@@ -417,10 +421,10 @@ mod tests {
         }
     }
 
-    /// Every batch `watcher` hands over until one names `path`, or 10 s pass.
+    /// Every batch `watcher` hands over until one names `path`, or `PATIENCE` passes.
     #[cfg(target_os = "macos")]
     fn batches_until(watcher: &mut Watcher, path: &str) -> Vec<Vec<String>> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         let mut batches: Vec<Vec<String>> = Vec::new();
         while Instant::now() < deadline && !batches.iter().flatten().any(|seen| seen == path) {
             batches.push(watcher.wait(Duration::from_millis(500)).expect("wait"));
@@ -488,7 +492,7 @@ mod tests {
     }
 
     /// The first error a watcher of a new tree hands over once `went` took the tree away, with every batch before it,
-    /// or no error once 10 s pass.
+    /// or no error once `PATIENCE` passes.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn told_once_the_root(
         went: impl FnOnce(&Path, &Path),
@@ -499,7 +503,7 @@ mod tests {
         let mut watcher = watching(&tree);
 
         went(&tree, parent.path());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         let mut batches = Vec::new();
         while Instant::now() < deadline {
             match watcher.wait(Duration::from_millis(500)) {
@@ -631,7 +635,7 @@ mod tests {
         }
 
         let wanted = ["a.rs", "linked1/a.rs", "linked2/a.rs"];
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + PATIENCE;
         let mut seen = BTreeSet::new();
         while Instant::now() < deadline && !wanted.iter().all(|path| seen.contains(*path)) {
             seen.extend(watcher.wait(Duration::from_millis(500)).expect("wait"));
