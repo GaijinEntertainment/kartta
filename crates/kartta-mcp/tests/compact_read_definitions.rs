@@ -21,6 +21,10 @@ use common::{Client, go_module, read_from, rooted, tree};
 /// The most bytes a compact `read_definitions` answer takes.
 const ANSWER_BYTES: usize = 40_000;
 
+/// The line that ends an answer showing a line cut at 1,024 bytes.
+const LINE_CUT: &str = "(a line marked [... omitted N bytes] shows at most 1024 of its bytes, and no excerpt shows it \
+                        whole: grep shows up to 1024 bytes around each pattern's first match on a line)";
+
 /// The server with `arguments`, serving the compact set.
 fn compact(arguments: &[&Path]) -> Client {
     Client::serving(Some("compact"), arguments)
@@ -505,4 +509,41 @@ fn a_call_lenient_in_its_arguments_answers_a_line_for_what_it_lacks() {
             &"d/".repeat(150)[..200]
         )
     );
+}
+
+#[test]
+fn an_answer_that_shows_a_cut_line_ends_with_what_shows_the_rest_of_it() {
+    let source = format!(
+        "package p\n\nfunc Long() string {{\n\treturn \"{}\"\n}}\n",
+        "x".repeat(2000)
+    );
+    let tree = tree(&[("long.go", &source)]);
+    let mut client = compact(&[tree.path()]);
+
+    let answer = read(&mut client, tree.path(), &json!({"names": "Long"}));
+
+    assert_eq!(
+        answer,
+        format!(
+            "long.go:3-5 (go func p.Long)\n3\tfunc Long() string {{\n4\t\treturn \"{} [... omitted 986 \
+             bytes]\n5\t}}\n\n{LINE_CUT}",
+            "x".repeat(1015)
+        )
+    );
+}
+
+#[test]
+fn an_answer_whose_budget_left_out_each_cut_line_names_no_way_past_one() {
+    let source = format!(
+        "package p\n\nfunc Long(x int) string {{\n{}\treturn \"{}\"\n}}\n",
+        "\tx = x + 1 // a line long enough to fill the budget fast\n".repeat(3000),
+        "x".repeat(2000)
+    );
+    let tree = tree(&[("long.go", &source)]);
+    let mut client = compact(&[tree.path()]);
+
+    let answer = read(&mut client, tree.path(), &json!({"names": "Long"}));
+
+    assert!(answer.contains("lines left out"), "{answer}");
+    assert!(!answer.contains("omitted"), "{answer}");
 }

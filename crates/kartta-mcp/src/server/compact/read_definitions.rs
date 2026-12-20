@@ -26,7 +26,9 @@
 //! - **The budget.** Past [`render::ANSWER_BYTES`], a body or an outline of [`render::WHOLE_BYTES`] or less stays whole
 //!   unless the short ones do not fit either, and each other keeps its size's share of what the other lines leave,
 //!   ending on `(<n> lines left out: <a>-<b>)` or `(<n> definitions left out, from line <a>)`. A name, a place or a
-//!   language is echoed up to [`render::ECHOED_BYTES`].
+//!   language is echoed up to [`render::ECHOED_BYTES`]. An answer that shows a cut line ends with one more line,
+//!   outside the budget: that no excerpt shows such a line whole, and that a grep shows up to 1,024 bytes around each
+//!   pattern's first match on a line.
 
 mod render;
 

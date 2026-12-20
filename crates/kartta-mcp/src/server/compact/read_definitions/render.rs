@@ -9,10 +9,12 @@ use kartta::{Definition, Source, SymbolKind, UnmatchedKind};
 
 use crate::languages::echo;
 use crate::render::{Graphless, Unmatched, span};
-use crate::server::compact::{counted, left_out_line};
+use crate::server::SOURCE_LINE_BYTES;
+use crate::server::compact::{counted, left_out_line, line_cut_line};
 
-/// How many bytes the answer takes at most, the repository line the call opens with and a dropped root's line aside:
-/// past them the bodies and outlines give up lines in proportion to their size. A client moves a tool result past
+/// How many bytes the answer takes at most, the repository line the call opens with, a dropped root's line and the
+/// line that ends an answer showing a cut line aside: past them the bodies and outlines give up lines in proportion to
+/// their size. A client moves a tool result past
 /// 50,000 characters out of the agent's context.
 pub(super) const ANSWER_BYTES: usize = 40_000;
 
@@ -78,12 +80,14 @@ enum Part {
 }
 
 /// Lines that give up their tail to the budget, each with the file line it starts on, and for a body the last line of
-/// the definition, which the line that ends a cut body counts to.
+/// the definition, which the line that ends a cut body counts to, and the first of its lines cut at
+/// [`SOURCE_LINE_BYTES`].
 #[derive(Debug)]
 struct Block {
     lines: Vec<String>,
     starts: Vec<u32>,
     end: Option<u32>,
+    first_cut: Option<usize>,
 }
 
 impl Block {
@@ -115,7 +119,8 @@ impl Block {
 /// The answer: the section of each name, then the line that names those a call left out; every body and outline in
 /// full while the answer fits [`ANSWER_BYTES`], else each past [`WHOLE_BYTES`], or each when the short ones do not fit
 /// either, cut to a share of what the other lines leave, in proportion to its size, and ended by a line that counts
-/// what it left out. The other lines always show, bounded by the call's count of names and of places a name lists.
+/// what it left out. The other lines always show, bounded by the call's count of names and of places a name lists. An
+/// answer that shows a cut line ends with the line that names what shows the rest of it, outside the budget.
 pub(super) fn answer(
     sections: &[Section<'_>],
     languages: Option<&[String]>,
@@ -151,14 +156,19 @@ pub(super) fn answer(
     let room = ANSWER_BYTES.saturating_sub(lines + kept);
     let shared = (short + long - kept).max(1);
     let mut text = String::new();
+    let mut cut = false;
     for part in &parts {
         match part {
             Part::Text(line) => push_line(&mut text, line),
             Part::Block(block) => {
                 let share = (block.bytes() > whole).then(|| room * block.bytes() / shared);
-                push_block(&mut text, block, share);
+                cut |= push_block(&mut text, block, share);
             }
         }
+    }
+    if cut {
+        push_line(&mut text, "");
+        push_line(&mut text, &line_cut_line(SOURCE_LINE_BYTES));
     }
     text
 }
@@ -182,8 +192,9 @@ fn push_line(text: &mut String, line: &str) {
     text.push_str(line);
 }
 
-/// Writes `block` whole, or within `share` bytes with the line that counts what it left out.
-fn push_block(text: &mut String, block: &Block, share: Option<usize>) {
+/// Writes `block` whole, or within `share` bytes with the line that counts what it left out; whether a line it wrote
+/// is cut.
+fn push_block(text: &mut String, block: &Block, share: Option<usize>) -> bool {
     let shown = share.map_or(block.lines.len(), |share| {
         let room = share.saturating_sub(block.cut(0).len() + 3);
         let mut used = 0;
@@ -202,6 +213,7 @@ fn push_block(text: &mut String, block: &Block, share: Option<usize>) {
     if shown < block.lines.len() {
         push_line(text, &block.cut(shown));
     }
+    block.first_cut.is_some_and(|first| first < shown)
 }
 
 fn push_section(parts: &mut Vec<Part>, section: &Section<'_>, languages: Option<&[String]>) {
@@ -315,11 +327,13 @@ fn push_definition(
                 .end_line
                 .max(source.first_line + source.lines - 1),
         ),
+        first_cut: None,
     };
     for (text, number) in source.text.split('\n').zip(source.first_line..) {
         let mut line = format!("{number}\t{text}");
         if let Some(cut) = cuts.next_if(|cut| cut.line == number) {
             let _ = write!(line, " [... omitted {} bytes]", cut.bytes);
+            block.first_cut.get_or_insert(block.lines.len());
         }
         block.lines.push(line);
         block.starts.push(number);
@@ -426,6 +440,7 @@ fn push_outline(parts: &mut Vec<Part>, file: &str, family: &str, definitions: &[
         lines: Vec::new(),
         starts: Vec::new(),
         end: None,
+        first_cut: None,
     };
     // The last line of the functions and methods met so far: in source order, a definition that starts at or before
     // it lies inside one of them.
