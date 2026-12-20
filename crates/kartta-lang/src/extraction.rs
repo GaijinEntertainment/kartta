@@ -348,8 +348,9 @@ impl LocalCall {
 /// value taken without a call.
 ///
 /// Its [`Receiver`] decides where the name is looked up. A bare or qualified name binds no enum variant, no local
-/// symbol and no field but one a class scope holds for a [`Receiver::Bare`], and a language records no use that a local
-/// binding of the name covers.
+/// symbol and no field but one a class scope holds for a [`Receiver::Bare`] and a member of the value a
+/// [`Receiver::Qualifier`] names under [`Receivers::TypePaths`](crate::Receivers::TypePaths), and a language records no
+/// use that a local binding of the name covers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct UseRef {
@@ -403,7 +404,10 @@ pub enum Receiver {
     /// [`Included`](crate::ValueUses::Included), the variable, constant or function of the name in the file, then in
     /// its includes, then in the files those reach.
     Bare,
-    /// A qualifier as written, `pkg` in `pkg.Name`, which binds only through the file's imports.
+    /// A qualifier as written, `pkg` in `pkg.Name`. It binds through the file's imports; where none binds it, under
+    /// [`Receivers::TypePaths`](crate::Receivers::TypePaths) it names a value whose member the name binds and nothing
+    /// else, and elsewhere, as the file's own module name, it names what the bare name the file declares does, and
+    /// otherwise a module the file requires.
     Qualifier(String),
     /// The enclosing member's own receiver: `this`, `self`, or none written where the language reads a bare name as a
     /// member of it. The name binds a member of the enclosing member's owner.
