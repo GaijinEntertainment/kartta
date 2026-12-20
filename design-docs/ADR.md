@@ -213,6 +213,7 @@ lost, and what would reopen it.
 - [3.258 Bind a member use of a property's accessor as a call of the accessor it runs](/design-docs/adr/3.258-accessor-uses.md)
 - [3.261 Mark a call made inside a function literal of its caller](/design-docs/adr/3.261-closure-calls.md)
 - [3.263 Rank a tree's files by the words of a task](/design-docs/adr/3.263-task-file-search.md)
+- [3.264 Keep room under a callee walk's cap for the callees calls bind](/design-docs/adr/3.264-callee-walk-cap.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 
 ## crates/kartta-lang
