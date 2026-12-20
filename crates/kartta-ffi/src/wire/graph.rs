@@ -291,6 +291,8 @@ struct CallPathDef<'g> {
     turned_away: usize,
     at_depth_bound: usize,
     below_confidence: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    callers: Option<usize>,
     #[serde(serialize_with = "passed_over")]
     passed_over: (usize, usize),
     #[serde(

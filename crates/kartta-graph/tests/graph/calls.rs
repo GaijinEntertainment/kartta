@@ -5525,6 +5525,89 @@ fn a_call_path_found_at_the_depth_bound_counts_the_other_callers_it_reached_ther
 }
 
 #[test]
+fn a_call_path_miss_counts_the_callers_that_reach_to_within_the_depth_bound() {
+    let chain = graph(&[file(
+        "a.go",
+        vec![
+            function("end", 1),
+            function("middle", 10),
+            function("other", 20),
+            function("far", 30),
+            function("start", 40),
+        ],
+        vec![
+            call(1, "end", 11),
+            call(1, "end", 12),
+            call(2, "middle", 21),
+            call(3, "other", 31),
+            call(3, "middle", 32),
+        ],
+    )]);
+    let callers = |from: &str, to: &str, limits: Limits| {
+        chain
+            .call_path(from, to, limits)
+            .expect("both are defined")
+            .callers
+    };
+
+    assert_eq!(
+        callers("start", "end", Limits::new(1)),
+        Some(1),
+        "middle calls end twice and counts once"
+    );
+    assert_eq!(
+        callers("start", "end", Limits::new(2)),
+        Some(3),
+        "other and far call middle"
+    );
+    assert_eq!(
+        callers("start", "end", Limits::new(3)),
+        Some(3),
+        "far reaches end through middle and through other, and counts once"
+    );
+    assert_eq!(
+        callers("end", "start", Limits::new(3)),
+        Some(0),
+        "nothing calls start"
+    );
+    assert_eq!(
+        callers("far", "end", Limits::new(3)),
+        None,
+        "a found chain counts none"
+    );
+    assert_eq!(
+        callers("start", "end", Limits::new(3).with_max_symbols(2)),
+        None,
+        "a search the cap stopped counts none"
+    );
+
+    let floored = graph(&[
+        file(
+            "x/a.go",
+            vec![function("run", 1)],
+            vec![call(0, "parse", 2)],
+        ),
+        file(
+            "y/b.go",
+            vec![
+                function("parse", 1),
+                function("helper", 5),
+                function("start", 9),
+            ],
+            vec![call(1, "parse", 6)],
+        ),
+    ]);
+    let path = floored
+        .call_path("start", "parse", Limits::new(1).with_min_confidence(70))
+        .expect("both are defined");
+    assert_eq!(
+        (path.callers, path.below_confidence),
+        (Some(1), 1),
+        "the caller in another directory binds under the floor"
+    );
+}
+
+#[test]
 fn a_call_path_counts_the_calls_its_confidence_floor_left_out() {
     let graph = graph(&[
         file(

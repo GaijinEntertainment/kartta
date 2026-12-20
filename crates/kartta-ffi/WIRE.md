@@ -899,6 +899,9 @@ The fields of [`Walk`](#walk), and:
   callers it did not look at: a longer path may pass through them. Unlike `unexpanded`, it counts nothing the symbol
   cap left, which `truncated` reports.
 - `below_confidence` (integer, always): The calls under the confidence floor.
+- `callers` (integer, optional): Where no path joins the ends and the symbol cap did not stop the search, the symbols
+  that reach `to` within the depth bound through calls the confidence floor keeps, each once, present at 0 too. Absent
+  when a path was found and when the cap stopped the search, where it was not counted.
 - `passed_over` ([`PassedOver`](#passedover), always): The other symbols each end's name selects.
 - `candidates` ([`Ends`](#ends), optional): The most called of each end's passed-over symbols. Absent when neither end
   passed one over.
