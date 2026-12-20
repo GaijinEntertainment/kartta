@@ -627,7 +627,8 @@ enum Unrecorded {
     /// The reads and writes of a variable or a constant local to a function body, by the word for its kind, which no
     /// graph records.
     LocalValue(&'static str),
-    /// The uses as a value of a function local to a function body, which no graph records.
+    /// The uses as a value of a function the extraction lists as a local, which no graph records: a function body's,
+    /// or a TS/JS object literal's wherever the literal stands, so the statement names no place for it.
     LocalFunction,
     /// The uses as a type or a value of a type local to a function body, which no graph records.
     LocalType,
@@ -665,9 +666,7 @@ impl Unrecorded {
                 )
             }
             Self::LocalFunction => {
-                format!(
-                    "the {family} graph records no use as a value of a function local to a function body"
-                )
+                format!("the {family} graph records no use as a value of this function")
             }
             Self::LocalType => {
                 format!(
