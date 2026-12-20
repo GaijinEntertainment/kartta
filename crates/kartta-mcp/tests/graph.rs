@@ -10197,6 +10197,44 @@ fn find_implementations_outside_the_graph_cut_by_size_says_a_typescript_type_may
 }
 
 #[test]
+fn find_implementations_of_a_python_protocol_reads_where_an_import_binds_its_base() {
+    let answers = answers_over(
+        &[(
+            "p/shape.py",
+            "import typing as t\nimport typing_extensions as te\nfrom asyncio import Protocol\n\n\
+             class Shape(t.Protocol):\n    def area(self) -> float: ...\n\n\
+             class Sized(te.Protocol[T]):\n    def size(self) -> int: ...\n\n\
+             class Echo(Protocol):\n    pass\n",
+        )],
+        &[
+            ("find_implementations", json!({"name": "Shape"})),
+            ("find_implementations", json!({"name": "Sized"})),
+            ("find_implementations", json!({"name": "Echo"})),
+        ],
+    );
+
+    let unnamed = |name: &str| {
+        format!(
+            r#"<implementations of="{name}" total="0">{}{}</implementations>"#,
+            "the symbol is indexed but no type names it as a parent - a Python type that implements it by its ",
+            "members alone, without naming it, is not listed"
+        )
+    };
+    assert_eq!(
+        answers,
+        [
+            unnamed("Shape"),
+            unnamed("Sized"),
+            concat!(
+                r#"<implementations of="Echo" total="0">the symbol is indexed but nothing implements or "#,
+                "extends it</implementations>",
+            )
+            .to_owned(),
+        ]
+    );
+}
+
+#[test]
 fn implementations_of_a_cpp_enum_answer_that_nothing_implements_it() {
     let answers = answers_over(
         &[(
