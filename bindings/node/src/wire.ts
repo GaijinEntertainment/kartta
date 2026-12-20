@@ -670,7 +670,7 @@ export type Walk = {
 	turned_away: number;
 	/**
 	 * How many calls from the root the walk reached every symbol within its bounds: the params' `depth`, or where the
-	 * symbol cap stopped the walk, the depth of the symbol whose calls it was taking.
+	 * symbol cap first turned a symbol away, the depth of the symbol whose calls it was taking.
 	 */
 	whole_depth: number;
 	/**

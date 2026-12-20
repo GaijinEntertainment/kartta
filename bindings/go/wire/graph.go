@@ -120,7 +120,7 @@ type Walk struct {
 	// TurnedAway counts the symbols the cap kept out.
 	TurnedAway int `json:"turned_away"`
 	// WholeDepth is how many calls from the root the walk reached every symbol within its bounds: the params' Depth,
-	// or where the symbol cap stopped the walk, the depth of the symbol whose calls it was taking.
+	// or where the symbol cap first turned a symbol away, the depth of the symbol whose calls it was taking.
 	WholeDepth int `json:"whole_depth"`
 	// Unexpanded counts the symbols reached whose own calls were not followed: those at the depth bound, the root at a
 	// depth of 0, and those the symbol cap left.

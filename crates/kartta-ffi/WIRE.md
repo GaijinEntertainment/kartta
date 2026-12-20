@@ -848,8 +848,8 @@ The fields of [`Walk`](#walk), and:
 - `truncated` (boolean, always): The symbol cap stopped the walk.
 - `turned_away` (integer, always): The symbols the cap kept out.
 - `whole_depth` (integer, always): How many calls from the root the walk reached every symbol within its bounds: the
-  params' `depth`, or where the symbol cap stopped the walk, the depth of the symbol whose calls it was taking, whose
-  own were all reached.
+  params' `depth`, or where the symbol cap first turned a symbol away, the depth of the symbol whose calls it was
+  taking, whose own were all reached.
 - `unexpanded` (integer, always): The symbols reached whose own calls were not followed: those at the depth bound, the
   root at a depth of 0, and those the symbol cap left.
 - `below_confidence` (integer, always): The calls under the confidence floor.
