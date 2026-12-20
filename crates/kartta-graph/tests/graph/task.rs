@@ -108,6 +108,38 @@ fn a_definition_holding_more_of_the_task_s_words_is_listed_first() {
 }
 
 #[test]
+fn a_word_only_the_package_of_a_definition_holds_does_not_list_it() {
+    let in_package = |name: &str, owner: Option<&str>, line| {
+        let mut symbol = function(name, line);
+        symbol.qualified_name = owner.map_or_else(
+            || format!("cache.{name}"),
+            |owner| format!("cache.{owner}.{name}"),
+        );
+        symbol.owner = owner.map(str::to_owned);
+        symbol
+    };
+    let graph = graph(&[file(
+        "src/store.go",
+        vec![
+            in_package("LoadCache", None, 1),
+            in_package("Purge", None, 3),
+            in_package("Get", Some("Store"), 5),
+        ],
+    )]);
+
+    let by_package = graph.task_files("cache", 10);
+    let by_owner = graph.task_files("store", 10);
+
+    let names = |found: &TaskFiles<'_>| -> Vec<String> {
+        (found.files[0].definitions.iter())
+            .map(|found| found.name.to_owned())
+            .collect()
+    };
+    assert_eq!(names(&by_package), ["LoadCache"]);
+    assert_eq!(names(&by_owner), ["Get"]);
+}
+
+#[test]
 fn the_limit_cuts_the_files_and_the_total_counts_them_all() {
     let graph = graph(&[
         file("a/x.go", vec![function("parseA", 1)]),

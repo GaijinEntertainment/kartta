@@ -158,10 +158,10 @@ stale when another file changes.
 
 - `Graph::task_files`: the files whose words best match a task described in words, ranked by BM25F over three fields of
   stemmed words: the names a file defines, its path, and the names its calls and uses spell with the paths it includes.
-  Each file comes with whether it is test code and its definitions outside tests that hold the task's words. The answer
-  counts every file that holds a word, the task's words no file holds and those past the sixteenth. The first task
-  search that looks for a word builds every file's fields in one batch, so a graph never asked a task with a word holds
-  none, and an insert or a remove drops only its own file's.
+  Each file comes with whether it is test code and its definitions outside tests whose name or owner holds a word of the
+  task. The answer counts every file that holds a word, the task's words no file holds and those past the sixteenth. The
+  first task search that looks for a word builds every file's fields in one batch, so a graph never asked a task with a
+  word holds none, and an insert or a remove drops only its own file's.
 
 - `Graph::callers` and `Graph::callees`: the callers or callees of a callable, to a depth, above a confidence floor and
   under a symbol cap, counting what the cap, the depth bound and the floor left out. Each also gives the callable's call

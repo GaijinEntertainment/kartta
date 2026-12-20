@@ -45,8 +45,8 @@ pub struct TaskFile<'g> {
     pub score: f64,
     /// Whether every definition the file holds is test code; a file with no definition is not.
     pub test: bool,
-    /// The definitions outside test code whose qualified name holds a word the search looked for, those holding the
-    /// most of them first, then by line.
+    /// The definitions outside test code whose name or owner holds a word the search looked for, those holding the most
+    /// of them first, then by line.
     pub definitions: Vec<Definition<'g>>,
 }
 
@@ -75,11 +75,13 @@ impl Graph {
     /// `y`, and `ing`, `ed`, `es` after `s`, `x` or `z`, and a final `s` unless the word ends in `ss` are cut
     /// when enough of the word stays. The first sixteen distinct stemmed words are looked for.
     ///
-    /// A file holds three fields of stemmed words: those of its definitions' qualified names and names, those of the
-    /// last three segments of its path, and those of the distinct callee names of its calls, the names of its uses and
-    /// the paths of the files it includes; a call bound to a local of its function names no callee. It scores by BM25F
-    /// over the words it shares with the task, k1 1.2 and b 0.3, the fields weighted 1, 1 and 0.5 and each normalized
-    /// by its mean length over the graph's files, at least 1. Equal scores rank by path.
+    /// A file holds three fields of stemmed words: those of its definitions' qualified names and names, a word of a
+    /// qualified name that neither its definition's name nor its owner holds, as a package's or a module's, counting
+    /// once for the file; those of the last three segments of its path; and those of the distinct callee names of its
+    /// calls, the names of its uses and the paths of the files it includes; a call bound to a local of its function
+    /// names no callee. It scores by BM25F over the words it shares with the task, k1 1.2 and b 0.3, the fields
+    /// weighted 1, 1 and 0.5 and each normalized by its mean length over the graph's files, at least 1. Equal scores
+    /// rank by path.
     ///
     /// The first task search of a graph that looks for a word builds every file's fields in one batch on the rayon
     /// pool it is called on, splitting each distinct string the files name once; a file inserted or removed later
@@ -133,7 +135,7 @@ impl Graph {
         if slots.is_empty() {
             return Vec::new();
         }
-        let named: Vec<Named> = (slots.par_iter())
+        let named: Vec<Named<'_>> = (slots.par_iter())
             .with_min_len(FILES_PER_TASK)
             .map(|&slot| Named::of(self.file(slot)))
             .collect();
@@ -152,13 +154,22 @@ impl Graph {
             .with_min_len(FILES_PER_TASK)
             .map_init(Bags::default, |bags, (&slot, named)| {
                 bags.clear();
-                for &id in &named.names {
-                    bags.fields[NAMES].extend_from_slice(words_of(id));
+                for symbol in &named.file.symbols {
+                    let (qualified, name) =
+                        (words_of(symbol.qualified_name), words_of(symbol.name));
+                    bags.name(qualified, name, symbol.owner.map_or(&[][..], words_of));
                 }
                 for &id in &named.references {
                     bags.fields[REFERENCES].extend_from_slice(words_of(id));
                 }
-                let Bags { fields, word } = bags;
+                let Bags {
+                    fields,
+                    word,
+                    enclosing,
+                } = bags;
+                enclosing.sort_unstable();
+                enclosing.dedup();
+                fields[NAMES].extend_from_slice(enclosing);
                 let path = self.strings.resolve(self.file(slot).path);
                 path_words(path, word, &mut |text| {
                     fields[PATH].push(stemmed_hash(text));
@@ -240,7 +251,8 @@ impl Graph {
                 continue;
             }
             test = false;
-            let words_held = asked.held_by(self.strings.resolve(symbol.qualified_name), &mut word);
+            let owner = symbol.owner.map_or("", |owner| self.strings.resolve(owner));
+            let words_held = asked.held_by([self.strings.resolve(symbol.name), owner], &mut word);
             if words_held > 0 {
                 held.push((words_held, at));
             }
@@ -348,18 +360,15 @@ impl FileTerms {
     }
 }
 
-/// The strings one file names, by field: its definitions' qualified names and names, and the distinct callee names
-/// of its calls, the names of its uses and the paths of the files it includes.
-struct Named {
-    names: Vec<Str>,
+/// The strings one file names, by field: each of its definitions' qualified name, name and owner, and the distinct
+/// callee names of its calls, the names of its uses and the paths of the files it includes.
+struct Named<'g> {
+    file: &'g StoredFile,
     references: Vec<Str>,
 }
 
-impl Named {
-    fn of(file: &StoredFile) -> Self {
-        let names = (file.symbols.iter())
-            .flat_map(|symbol| [symbol.qualified_name, symbol.name])
-            .collect();
+impl<'g> Named<'g> {
+    fn of(file: &'g StoredFile) -> Self {
         let mut references: Vec<Str> = (file.calls.iter().map(|call| call.callee))
             .chain(file.uses.iter().map(|used| used.name))
             .chain(file.file_scope_names.iter().map(|&(name, _)| name))
@@ -367,11 +376,14 @@ impl Named {
             .collect();
         references.sort_unstable();
         references.dedup();
-        Self { names, references }
+        Self { file, references }
     }
 
     fn strings(&self) -> impl Iterator<Item = Str> + '_ {
-        self.names.iter().chain(&self.references).copied()
+        (self.file.symbols.iter())
+            .flat_map(|symbol| [Some(symbol.qualified_name), Some(symbol.name), symbol.owner])
+            .flatten()
+            .chain(self.references.iter().copied())
     }
 }
 
@@ -411,6 +423,7 @@ impl Split {
 struct Bags {
     fields: [Vec<u32>; FIELDS],
     word: String,
+    enclosing: Vec<u32>,
 }
 
 impl Bags {
@@ -418,6 +431,21 @@ impl Bags {
         for field in &mut self.fields {
             field.clear();
         }
+        self.enclosing.clear();
+    }
+
+    /// Adds one definition's words to the names field: those of its qualified name that its name or its owner holds,
+    /// then those of its name. The other words of the qualified name, which name what encloses the definition, wait
+    /// in `enclosing` to count once for the file.
+    fn name(&mut self, qualified: &[u32], name: &[u32], owner: &[u32]) {
+        for &word in qualified {
+            if name.contains(&word) || owner.contains(&word) {
+                self.fields[NAMES].push(word);
+            } else {
+                self.enclosing.push(word);
+            }
+        }
+        self.fields[NAMES].extend_from_slice(name);
     }
 }
 
@@ -452,14 +480,17 @@ impl TaskWords {
         }
     }
 
-    fn held_by(&self, text: &str, word: &mut String) -> u32 {
+    fn held_by(&self, texts: [&str; 2], word: &mut String) -> u32 {
         let mut held = 0_u32;
-        words(text, word, &mut |text| {
+        let mut mark = |text: &str| {
             let hash = stemmed_hash(text);
             if let Some(at) = self.hashes.iter().position(|&asked| asked == hash) {
                 held |= 1 << at;
             }
-        });
+        };
+        for text in texts {
+            words(text, word, &mut mark);
+        }
         held.count_ones()
     }
 
@@ -590,6 +621,26 @@ mod tests {
         assert_eq!(counts(client, "load"), [0, 0, 1]);
         assert_eq!(counts(client, "dial"), [2, 0, 1]);
         assert_eq!(client.lengths, [2, 3, 3]);
+    }
+
+    #[test]
+    fn a_word_only_what_encloses_definitions_holds_counts_once_for_the_file() {
+        let mut extraction = file("src/x/store.go", &["Purge", "Get", "Put"], &[]);
+        extraction.symbols[0].qualified_name = "cache.Purge".to_owned();
+        for symbol in &mut extraction.symbols[1..] {
+            symbol.qualified_name = format!("cache.Store.{}", symbol.name);
+            symbol.owner = Some("Store".to_owned());
+        }
+        let graph = graph(&[extraction]);
+
+        drop(graph.task_files("cache", 10));
+
+        let terms = built(&graph, "src/x/store.go").expect("built");
+        assert_eq!(counts(terms, "cache"), [1, 0, 0]);
+        assert_eq!(counts(terms, "store"), [2, 1, 0]);
+        assert_eq!(counts(terms, "purge"), [2, 0, 0]);
+        assert_eq!(counts(terms, "get"), [2, 0, 0]);
+        assert_eq!(terms.lengths[NAMES], 9);
     }
 
     #[test]
