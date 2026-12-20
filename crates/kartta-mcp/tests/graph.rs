@@ -9985,6 +9985,107 @@ fn find_implementations_of_a_python_protocol_says_a_class_implementing_it_unname
 }
 
 #[test]
+fn find_implementations_of_a_class_of_any_typescript_extension_notes_its_members() {
+    let names = ["Upper", "Tsx", "Mts", "Cts"];
+    let answers = answers_over(
+        &[
+            ("u/Upper.TS", "export class Upper { draw(): void {} }\n"),
+            ("u/tsx.tsx", "export class Tsx { draw(): void {} }\n"),
+            ("u/mts.mts", "export class Mts { draw(): void {} }\n"),
+            ("u/cts.cts", "export class Cts { draw(): void {} }\n"),
+        ],
+        &names.map(|name| ("find_implementations", json!({"name": name}))),
+    );
+
+    let typed = |name: &str| {
+        format!(
+            r#"<implementations of="{name}" total="0">{}{}</implementations>"#,
+            "the symbol is indexed but no type names it as a parent - ",
+            "a TypeScript type that implements it by its members alone, without naming it, is not listed"
+        )
+    };
+    assert_eq!(answers, names.map(typed));
+}
+
+#[test]
+fn find_implementations_of_a_typescript_class_or_alias_or_a_go_alias_says_which_types_it_does_not_list()
+ {
+    let answers = answers_over(
+        &[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            (
+                "g/alias.go",
+                "package g\n\ntype Reader interface{ Read() }\n\ntype R = Reader\n\ntype Box struct{ R }\n",
+            ),
+            (
+                "t/shape.ts",
+                "export type Shape = { area(): number };\n\nexport type Id = string;\n\n\
+                 export interface Pen { x: number }\n\nexport type PenAlias = Pen;\n\n\
+                 export class Open { draw(): void {} }\n\n\
+                 export class Closed { private secret = 1; draw(): void {} }\n\n\
+                 export class Hashed { #secret = 1; draw(): void {} }\n\n\
+                 export class Ink implements Shape { area() { return 1; } }\n\nexport class Sub extends Open {}\n",
+            ),
+            ("j/plain.js", "export class Plain { draw() {} }\n"),
+        ],
+        &[
+            ("find_implementations", json!({"name": "Shape"})),
+            ("find_implementations", json!({"name": "Id"})),
+            ("find_implementations", json!({"name": "PenAlias"})),
+            ("find_implementations", json!({"name": "Open"})),
+            ("find_implementations", json!({"name": "Closed"})),
+            ("find_implementations", json!({"name": "Hashed"})),
+            ("find_implementations", json!({"name": "Plain"})),
+            ("find_implementations", json!({"name": "g.R"})),
+        ],
+    );
+
+    let alias = "a type that implements or extends the type it aliases, without naming this alias, is not listed: \
+                 read_definitions of this alias names that type, and find_implementations of it lists them";
+    let members = "a TypeScript type that implements it by its members alone, without naming it, is not listed";
+    let none = |name: &str| {
+        format!(
+            r#"<implementations of="{name}" total="0">{}</implementations>"#,
+            "the symbol is indexed but nothing implements or extends it"
+        )
+    };
+    let unnamed = |name: &str| {
+        format!(
+            r#"<implementations of="{name}" total="0">{}{alias}</implementations>"#,
+            "the symbol is indexed but no type names it as a parent - "
+        )
+    };
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<implementations of="Shape" total="1">"#,
+                &format!("<note>{members}</note>"),
+                r#"<type name="Ink" lang="jsts" loc="t/shape.ts:15"/>"#,
+                "</implementations>",
+            ]),
+            unnamed("Id"),
+            unnamed("PenAlias"),
+            lines(&[
+                r#"<implementations of="Open" total="1">"#,
+                &format!("<note>{members}</note>"),
+                r#"<type name="Sub" lang="jsts" loc="t/shape.ts:17"/>"#,
+                "</implementations>",
+            ]),
+            none("Closed"),
+            none("Hashed"),
+            none("Plain"),
+            lines(&[
+                r#"<implementations of="g.R" total="1">"#,
+                &format!("<note>{alias}</note>"),
+                r#"<type name="Box" qn="g.Box" lang="go" loc="g/alias.go:7"/>"#,
+                "</implementations>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn implementations_of_a_cpp_enum_answer_that_nothing_implements_it() {
     let answers = answers_over(
         &[(
