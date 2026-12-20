@@ -7,6 +7,11 @@
 //!   one, for what an edit of those lines reaches; `Name@path` or `Name@path:line`, the definitions under that path or
 //!   starting on that line; else a name or `Owner.name`. `depth` follows 1 to [`DEEPEST`] levels of callers, 1 by
 //!   default, and `language` keeps the graphs it names, a file or a span of another graph answering so.
+//! - **`exact`.** `exact: true` lists only the uses the explicit set leaves unmarked: the callers walk takes
+//!   `SAME_FILE` as its floor, so a deeper level follows exact calls alone, and the other uses and file-level users
+//!   bound below it are dropped. A section counts what it left out, the callers and file-level users the walk's floor
+//!   left out as the engine counts them; a span's reach still counts every bound call. The legend of an answer that
+//!   holds a mark names it, and the schema does not, since the compact `tools/list` has no room for it.
 //! - **The queries.** A name's references query selects as the explicit `find_references` does, and each definition
 //!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
 //!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
@@ -46,11 +51,13 @@
 
 mod render;
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use kartta::{
     Access, Ambiguous, Definition, FileScope, Graph, Limits, References, SegmentQuery, Selector,
-    SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, is_parent, is_referent, namesakes,
+    SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, confidence, is_parent, is_referent,
+    namesakes,
 };
 use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
@@ -149,6 +156,15 @@ impl Server {
             return Ok(line);
         }
         let depth = depth(&arguments);
+        let exact = arguments
+            .0
+            .get("exact")
+            .and_then(serde_json::Value::as_bool);
+        let floor = if exact == Some(true) {
+            confidence::SAME_FILE
+        } else {
+            0
+        };
         let left_out = subjects.split_off(subjects.len().min(SUBJECTS));
         let asked: Vec<Asked> = (subjects.into_iter())
             .map(|written| Asked::of(&root, written))
@@ -158,6 +174,7 @@ impl Server {
                 indexed,
                 languages: languages.as_deref(),
                 depth,
+                floor,
             };
             let found: Vec<Subject<'_>> = asked.iter().map(|asked| ask.subject(asked)).collect();
             render::answer(indexed.engine.index().root(), &found, &left_out)
@@ -253,11 +270,13 @@ mod tests {
     }
 }
 
-/// What one call asks of an index: the languages it narrows to, and how many levels of callers it follows.
+/// What one call asks of an index: the languages it narrows to, how many levels of callers it follows, and the least
+/// confidence a use it lists needs, `SAME_FILE` where `exact` asks for the unmarked uses alone.
 struct Ask<'g, 'l> {
     indexed: &'g Indexed,
     languages: Option<&'l [String]>,
     depth: u32,
+    floor: u8,
 }
 
 /// What a subject found: the sections it answers, and the definitions its name selects past them.
@@ -317,6 +336,8 @@ pub(super) struct Usages<'g> {
     pub(super) local_value: bool,
     /// The uses of the symbol's kind its graph records nowhere, as its language's conventions state them.
     pub(super) unrecorded: Option<&'static str>,
+    /// The uses `exact` left out, as the engine counts the callers its floor leaves out.
+    pub(super) loose: usize,
 }
 
 /// One place that uses a subject.
@@ -365,6 +386,8 @@ pub(super) struct FileUsers<'g> {
     pub(super) unrecorded: Vec<&'static str>,
     /// The implementors of its parent types the engine counts past those it lists.
     pub(super) implementors_unlisted: usize,
+    /// The uses `exact` left out.
+    pub(super) loose: usize,
 }
 
 /// What an edit of a span of one file's lines reaches.
@@ -377,6 +400,8 @@ pub(super) struct SpanReach<'g> {
     pub(super) included_by: Vec<&'g str>,
     /// What the file's language counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)).
     pub(super) includers: Option<&'static str>,
+    /// The direct callers and users `exact` left out.
+    pub(super) loose: usize,
 }
 
 /// One definition a span overlaps, with its direct callers or users and the reach of a change to it.
@@ -549,7 +574,9 @@ impl<'g> Ask<'g, '_> {
             .then(|| {
                 graph.callers(
                     pinned(&symbol),
-                    Limits::new(self.depth).with_max_symbols(WALKED),
+                    Limits::new(self.depth)
+                        .with_max_symbols(WALKED)
+                        .with_min_confidence(self.floor),
                 )
             })
             .flatten();
@@ -600,6 +627,7 @@ impl<'g> Ask<'g, '_> {
         }));
         let (implementors, implementors_unlisted, blanket_impls) = implementors(graph, &symbol);
         rows.extend(implementors);
+        let loose = left_out_below(self.floor, walk.as_ref(), &mut rows, &mut top_level);
         let callable = walk.is_some();
         let (ambiguous, ambiguous_uses): (Vec<Ambiguous<'g>>, Vec<Ambiguous<'g>>) =
             (references.ambiguous_sites.iter()).partition(|site| !callable || site.call);
@@ -618,6 +646,7 @@ impl<'g> Ask<'g, '_> {
             turned_away: walked.turned_away,
             local_value: references.local_value,
             unrecorded: unrecorded(graph, symbol.kind),
+            loose,
         }
     }
 
@@ -636,7 +665,11 @@ impl<'g> Ask<'g, '_> {
                     .analyze_segment(file, 1..=u32::MAX, query)
                     .map_or_else(
                         || Section::Said(render::graphless(engine, file)),
-                        |segment| Section::File(file_users(graph, family, file, segment)),
+                        |segment| {
+                            let mut users = file_users(graph, family, file, segment);
+                            users.loose = below(&mut users.rows, self.floor);
+                            Section::File(users)
+                        },
                     )
             }
         };
@@ -662,14 +695,22 @@ impl<'g> Ask<'g, '_> {
         let section = match selected {
             None | Some((_, _, Some(None))) => Section::Said(render::graphless(engine, file)),
             Some((family, _, None)) => Section::Said(left_out_by_language(file, family)),
-            Some((family, includers, Some(Some(segment)))) => Section::Span(SpanReach {
-                file,
-                family,
-                lines,
-                symbols: segment.symbols.into_iter().map(reached).collect(),
-                included_by: segment.included_by,
-                includers,
-            }),
+            Some((family, includers, Some(Some(segment)))) => {
+                let mut symbols: Vec<Reached<'_>> =
+                    segment.symbols.into_iter().map(reached).collect();
+                let loose = (symbols.iter_mut())
+                    .map(|symbol| below(&mut symbol.rows, self.floor))
+                    .sum();
+                Section::Span(SpanReach {
+                    file,
+                    family,
+                    lines,
+                    symbols,
+                    included_by: segment.included_by,
+                    includers,
+                    loose,
+                })
+            }
         };
         Subject {
             written: &asked.written,
@@ -817,7 +858,41 @@ fn file_users<'g>(
         includers: graph.conventions().includers,
         unrecorded,
         implementors_unlisted,
+        loose: 0,
     }
+}
+
+/// Drops the `rows` bound below `floor` and counts them.
+fn below(rows: &mut Vec<Row<'_>>, floor: u8) -> usize {
+    let before = rows.len();
+    rows.retain(|row| row.confidence >= floor);
+    before - rows.len()
+}
+
+/// Drops the rows and the first level's file-level users bound below `floor`, and counts them with what `walk`, asked
+/// with that floor, left out. The walk counts a file-level user it drops itself; one it keeps, which the references
+/// query drops at the lower confidence it gives a member's file-level use, is counted here.
+fn left_out_below<'g>(
+    floor: u8,
+    walk: Option<&Walk<'g>>,
+    rows: &mut Vec<Row<'g>>,
+    top_level: &mut Vec<FileScope<'g>>,
+) -> usize {
+    if floor == 0 {
+        return 0;
+    }
+    let walked: HashSet<&str> = (walk.iter())
+        .flat_map(|walk| &walk.file_scope)
+        .filter(|scope| scope.depth == 1)
+        .map(|scope| scope.file)
+        .collect();
+    let mut left_out = walk.map_or(0, |walk| walk.below_confidence) + below(rows, floor);
+    top_level.retain(|scope| {
+        let kept = scope.confidence >= floor;
+        left_out += usize::from(!kept && (walk.is_none() || walked.contains(scope.file)));
+        kept
+    });
+    left_out
 }
 
 /// The uses of `definition` outside a call that touch it as `access` keeps them, a type's uses as one or a function's

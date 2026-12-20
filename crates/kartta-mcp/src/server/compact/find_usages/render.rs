@@ -22,7 +22,7 @@ use crate::server::compact::{counted, echoed, left_out_line};
 const BUDGET: usize = 20_000;
 
 /// The bytes the legend of the marks and the note on file-level code take at most, held back from the sections.
-const LEGEND_BYTES: usize = 500;
+const LEGEND_BYTES: usize = 540;
 
 /// The fewest bytes a cut section keeps.
 const FLOOR: usize = 600;
@@ -230,6 +230,14 @@ fn mark(bound: u8) -> Option<usize> {
         return None;
     }
     MARKS.iter().position(|(least, _, _)| bound >= *least)
+}
+
+/// The line that counts the uses `exact` left out of a section.
+fn loose(left_out: usize) -> String {
+    format!(
+        "exact left out {} bound loosely; a call without it lists every use",
+        counted(left_out, "use", "uses")
+    )
 }
 
 /// One section as it is planned before its files are read: lines it always holds, and lists a budget cuts.
@@ -552,6 +560,9 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
             usages.implementors_unlisted
         ));
     }
+    if usages.loose > 0 {
+        draft.line(loose(usages.loose));
+    }
     if usages.blanket_impls > 0 {
         draft.line(format!(
             "{} give it to types they do not name",
@@ -559,6 +570,7 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
         ));
     }
     let silent = usages.rows.is_empty()
+        && usages.loose == 0
         && usages.top_level.is_empty()
         && usages.ambiguous_total == 0
         && usages.ambiguous_uses.is_empty();
@@ -641,6 +653,9 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
         draft.line(format!("the {} graph counts {includers}", users.family));
     }
     draft.line("a use at another file's top level is not listed".to_owned());
+    if users.loose > 0 {
+        draft.line(loose(users.loose));
+    }
     for unrecorded in &users.unrecorded {
         draft.line(format!(
             "the {} graph records {unrecorded}, so grep finds those",
@@ -698,6 +713,9 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
     ));
     if let Some(includers) = reach.includers {
         draft.line(format!("the {} graph counts {includers}", reach.family));
+    }
+    if reach.loose > 0 {
+        draft.line(loose(reach.loose));
     }
     if reach.symbols.is_empty() {
         draft.line(NO_DEFINITION.to_owned());
@@ -984,8 +1002,9 @@ impl Writer {
         })
     }
 
-    /// Ends `answer` with what the marks it holds mean, one line for those it holds, and that file-level code has no
-    /// caller when it lists such a user past the first level; nothing when it holds neither.
+    /// Ends `answer` with what the marks it holds mean, and that `exact` leaves them out, one line for those it holds,
+    /// and that file-level code has no caller when it lists such a user past the first level; nothing when it holds
+    /// neither.
     fn legend(&self, answer: &mut String) {
         let held: Vec<&str> = (MARKS.iter().enumerate())
             .filter(|(at, _)| self.marks & (1 << at) != 0)
@@ -994,6 +1013,7 @@ impl Writer {
         if !held.is_empty() {
             answer.push('\n');
             answer.push_str(&held.join("; "));
+            answer.push_str("; exact: true lists the unmarked alone");
         }
         if self.closure {
             answer.push_str(
