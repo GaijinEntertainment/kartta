@@ -47,8 +47,9 @@
 //!
 //! # Fingerprint
 //!
-//! [`Jam::fingerprint`] identifies this crate's name and version and a digest of its source, which holds the reader.
-//! A change to `kartta-lang` is covered by `kartta_lang::FINGERPRINT`, which a cache keys beside it.
+//! [`Jam::fingerprint`] identifies this crate's name and version and a digest of its manifest, of the versions its
+//! build's lock resolves for its `[dependencies]` and of its source, which holds the reader. A change to `kartta-lang`
+//! is covered by `kartta_lang::FINGERPRINT`, which a cache keys beside it.
 //!
 //! # Examples
 //!

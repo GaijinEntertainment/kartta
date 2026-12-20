@@ -127,11 +127,11 @@
 //!
 //! # Fingerprint
 //!
-//! Each language's fingerprint holds this crate's name, version and a digest of its sources, and its grammar's
-//! declared version, node types, ABI version and counts of node kinds, parse states and fields. A change in
-//! `kartta-lang` is covered by `kartta_lang::FINGERPRINT`, which a cache keys beside it. It cannot see a grammar built
-//! from changed sources that keep its version and tables, nor a change to the tree-sitter runtime that keeps its
-//! version.
+//! Each language's fingerprint holds this crate's name, version and a digest of its manifest, of the versions its
+//! build's lock resolves for its `[dependencies]` and of its sources, and its grammar's declared version, node types,
+//! ABI version and counts of node kinds, parse states and fields. A change in `kartta-lang` is covered by
+//! `kartta_lang::FINGERPRINT`, which a cache keys beside it. It cannot see a grammar built from changed sources that
+//! keep its version and tables, nor a change to the tree-sitter runtime that keeps its version.
 //!
 //! # Examples
 //!
