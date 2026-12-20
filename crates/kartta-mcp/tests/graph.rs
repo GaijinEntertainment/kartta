@@ -1469,8 +1469,8 @@ fn find_call_path_and_find_references_follow_the_calls() {
                 r#"<call_path from="main" to="Greet" total="1">"#,
                 concat!(
                     r#"<match lang="go" from="main.main" from_loc="cmd/app/main.go:5-8" to="pkg.Service.Greet" "#,
-                    r#"to_loc="pkg/service.go:12-14" max_hops="1" "#,
-                    r#"at_hops_bound="1" callees="2" found="false">no call chain within 1 calls - every call "#,
+                    r#"to_loc="pkg/service.go:12-14" max_hops="1" at_hops_bound="1" callers="1" "#,
+                    r#"callees="2" found="false">no call chain within 1 calls - every call "#,
                     "the graph records within 1 calls of from binds a definition it holds</match>",
                 ),
                 "</call_path>",
@@ -7117,6 +7117,49 @@ fn find_call_path_states_what_from_reaches_and_each_call_a_miss_could_not_follow
 }
 
 #[test]
+fn find_call_path_counts_in_a_miss_the_callers_that_reach_to() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/fx\n\ngo 1.26\n"),
+        (
+            "fx.go",
+            "package fx\n\nfunc a() { b() }\n\nfunc top() { a() }\n\nfunc b() {}\n\nfunc c() {}\n",
+        ),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answers = [
+        json!({"from": "c", "to": "b"}),
+        json!({"from": "c", "to": "b", "hops": 1}),
+    ]
+    .map(|arguments| client.answer("find_call_path", &arguments));
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<call_path from="c" to="b" total="1">"#,
+                concat!(
+                    r#"<match lang="go" from="fx.c" from_loc="fx.go:9" to="fx.b" to_loc="fx.go:7" max_hops="8" "#,
+                    r#"callers="2" found="false">no call chain within 8 calls - every call the graph records "#,
+                    "within 8 calls of from binds a definition it holds</match>",
+                ),
+                "</call_path>",
+            ]),
+            lines(&[
+                r#"<call_path from="c" to="b" total="1">"#,
+                concat!(
+                    r#"<match lang="go" from="fx.c" from_loc="fx.go:9" to="fx.b" to_loc="fx.go:7" max_hops="1" "#,
+                    r#"at_hops_bound="1" callers="1" found="false">no call chain within 1 calls - every call the "#,
+                    "graph records within 1 calls of from binds a definition it holds</match>",
+                ),
+                "</call_path>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn find_call_path_lists_the_first_50_calls_a_miss_could_not_follow_and_names_the_read_past_them() {
     let calls = "\tos.Exit(1)\n".repeat(51);
     let tree = tree(&[
@@ -9995,7 +10038,8 @@ fn a_call_path_from_a_shared_name_starts_where_from_path_prefix_picks() {
                 r#"<call_path from="util.Run" to="util.Check" total="1">"#,
                 concat!(
                     r#"<match lang="go" from="util.Run" from_loc="a/util/util.go:7" to="util.Check" "#,
-                    r#"to_loc="b/util/util.go:5" max_hops="8" passed_over_from="1" callees="1" found="false">"#,
+                    r#"to_loc="b/util/util.go:5" max_hops="8" passed_over_from="1" callers="1" callees="1" "#,
+                    r#"found="false">"#,
                 ),
                 concat!(
                     "no call chain within 8 calls - every call the graph records within 8 calls of from binds a ",

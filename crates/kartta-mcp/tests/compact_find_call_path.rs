@@ -143,6 +143,7 @@ fn a_chain_of_twelve_calls_is_found_and_one_of_thirteen_is_not() {
     assert_eq!(
         thirteen,
         "no chain within 12 calls from a.go:3-5 app.f0 to a.go:55 app.f13\n\
+         12 functions reach app.f13 within 12 calls\n\
          1 caller 12 calls from the reached function were not searched further - a longer chain can pass through \
          them\n\
          app.f0 reaches 12 functions within 12 calls, and every call on the way binds a function the graph holds"
@@ -211,17 +212,20 @@ fn a_miss_says_how_far_the_search_went_and_each_call_it_could_not_follow() {
     assert_eq!(
         unfollowed,
         "no chain within 12 calls from cmd/app/main.go:8-12 main.main to cmd/two/main.go:7 main.helper\n\
+         1 function reaches main.helper within 12 calls\n\
          main.main reaches 5 functions within 12 calls; 1 call on the way binds nothing the graph holds, and none of \
          them names several definitions it could pick from"
     );
     assert_eq!(
         callless,
         "no chain within 12 calls from pkg/service.go:4 pkg.Greeter.Greet to pkg/service.go:9-11 pkg.New\n\
+         1 function reaches pkg.New within 12 calls\n\
          pkg.Greeter.Greet makes no call"
     );
     assert_eq!(
         bound,
         "no chain within 12 calls from cmd/app/main.go:14-16 main.run to pkg/service.go:9-11 pkg.New\n\
+         1 function reaches pkg.New within 12 calls\n\
          main.run reaches 3 functions within 12 calls, and every call on the way binds a function the graph holds"
     );
     assert_eq!(
@@ -257,6 +261,7 @@ fn a_miss_lists_the_calls_on_the_way_that_name_several_definitions_and_pick_none
         answer,
         format!(
             "no chain within 12 calls from run.js:1-24 go to run.js:26 far\n\
+             far has no caller the graph binds\n\
              go reaches 0 functions within 12 calls; 22 calls on the way bind nothing the graph holds, and 21 of them \
              name several definitions and pick none, where a chain can pass:{listed}\n  and 1 more"
         )
