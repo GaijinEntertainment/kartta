@@ -29,8 +29,8 @@
 //!   counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language
 //!   records nowhere for the kinds it defines.
 //! - **Namesakes.** Each graph's pick, then the definitions it passed over that have sites, those outside vendored code
-//!   first, answer as sections, [`DEFINITIONS`] at most; the rest are named with their counts of sites and `file:line`
-//!   to pin.
+//!   first, answer as sections, [`DEFINITIONS`] at most; the rest are named with their counts of sites, the uses of
+//!   their kind their language records nowhere, which those counts hold none of, and `file:line` to pin.
 //! - **Ambiguous sites** ([ADR 4.12](/design-docs/adr/4.12-ambiguous-call-counts.md)) follow the bound ones in the
 //!   engine's order, nearest the definition first, alike sites of one line merged, 20 lines at most, and those in
 //!   vendored code counted apart for a definition that is not vendored. A callable lists the calls, then the uses of
@@ -55,6 +55,7 @@ use serde_json::json;
 
 use super::{Arguments, from_root, loaded_upfront, schema};
 use crate::languages::CATALOG;
+use crate::render::unrecorded_uses;
 use crate::server::{Server, selected};
 use crate::state::Indexed;
 
@@ -270,8 +271,9 @@ pub(super) struct Namesakes<'g> {
     pub(super) name: &'g str,
     /// How many definitions the name selects, the answered ones included.
     pub(super) total: usize,
-    /// The ones not answered, each with its count of sites, the most first.
-    pub(super) others: Vec<(Definition<'g>, usize)>,
+    /// The ones not answered, each with its count of sites, the most first, and the uses of its kind its graph records
+    /// nowhere, which that count holds none of.
+    pub(super) others: Vec<(Definition<'g>, usize, Option<&'static str>)>,
 }
 
 /// One section of an answer.
@@ -518,13 +520,14 @@ impl<'g> Ask<'g, '_> {
     }
 
     /// The usages of `pick` while fewer than [`DEFINITIONS`] sections are `answered` and it is a family's own pick or
-    /// has sites; else the pick with its count of sites, to name.
+    /// has sites; else the pick with its count of sites and the uses of its kind that count holds none of, to name.
     fn answered(
         &self,
         pick: Pick<'g>,
         answered: usize,
-    ) -> Result<Usages<'g>, (Definition<'g>, usize)> {
-        let named = (pick.symbol, pick.sites);
+    ) -> Result<Usages<'g>, (Definition<'g>, usize, Option<&'static str>)> {
+        let gap = unrecorded_uses(pick.graph.conventions(), pick.symbol.kind);
+        let named = (pick.symbol, pick.sites, gap);
         if answered >= DEFINITIONS || (pick.references.is_none() && pick.sites == 0) {
             return Err(named);
         }

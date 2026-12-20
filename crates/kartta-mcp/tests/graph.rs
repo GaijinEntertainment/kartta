@@ -3062,6 +3062,68 @@ fn find_references_names_the_language_that_records_no_read_or_write_of_the_symbo
 }
 
 #[test]
+fn a_find_references_candidate_names_the_uses_its_language_records_none_of() {
+    let answers = answers_over(
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            (
+                "src/lib.rs",
+                "pub struct S {\n    pub value: u32,\n}\n\npub fn value() -> u32 {\n    1\n}\n\n\
+                 pub fn f(s: &S) -> u32 {\n    s.value\n}\n",
+            ),
+            (
+                "stat.c",
+                "struct stat {\n    int size;\n};\n\nint stat(const char *path, struct stat *buf) {\n    \
+                 return 0;\n}\n\nint file_size(const char *path) {\n    struct stat buf;\n    stat(path, &buf);\n    \
+                 return buf.size;\n}\n",
+            ),
+        ],
+        &[
+            ("find_references", json!({"name": "value"})),
+            ("find_references", json!({"name": "stat"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<references of="value" total="1">"#,
+                concat!(
+                    r#"<match lang="rust" of="value" loc="src/lib.rs:5-7" kind="function" total="0" "#,
+                    r#"passed_over="1">"#,
+                ),
+                concat!(
+                    "no recorded site - resolved calls can omit dynamic or unresolved ones, and uses other than calls ",
+                    "are recorded only where the graph records them, so this does not show that nothing uses the ",
+                    "symbol",
+                ),
+                concat!(
+                    r#"<candidate name="value" qn="S::value" kind="field" loc="src/lib.rs:2" sites="0" "#,
+                    r#"unrecorded="reads and writes"/>"#,
+                ),
+                "</match>",
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="stat" total="1">"#,
+                concat!(
+                    r#"<match lang="cpp" of="stat" loc="stat.c:5-7" kind="function" total="1" files="1" calls="1" "#,
+                    r#"passed_over="1">"#,
+                ),
+                r#"<file path="stat.c" total="1">"#,
+                r#"<ref name="file_size" lines="9-13" role="consumer" site="call" at="11"/>"#,
+                "</file>",
+                r#"<candidate name="stat" kind="struct" loc="stat.c:1-3" sites="0" unrecorded="uses as a type"/>"#,
+                "</match>",
+                "</references>",
+            ]),
+        ],
+        "a passed-over field or type whose language records none of those uses says so beside its count of sites"
+    );
+}
+
+#[test]
 fn find_references_says_that_no_read_of_a_function_s_local_is_recorded() {
     let answers = answers_over(
         &[(

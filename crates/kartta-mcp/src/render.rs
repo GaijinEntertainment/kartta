@@ -11,8 +11,8 @@ use std::path::Path;
 
 use kartta::confidence::Certainty;
 use kartta::{
-    Definition, Engine, EngineChange, Entry, EntryKind, Region, Resolution, Selector, SymbolFlags,
-    SymbolKind, Symlink, UnmatchedKind,
+    Conventions, Definition, Engine, EngineChange, Entry, EntryKind, Region, Resolution, Selector,
+    SymbolFlags, SymbolKind, Symlink, TypeUses, UnmatchedKind,
 };
 
 pub(crate) use self::calls::{
@@ -393,6 +393,15 @@ pub(crate) enum Unmatched<'g> {
     Named(kartta::Unmatched<'g>),
     /// The close alternatives a search found, each with its family, as [`kartta::suggestions`] lists them.
     Suggested(Vec<(&'g str, Definition<'g>)>),
+}
+
+/// The uses of a symbol of `kind` that a graph under `conventions` records nowhere, so that a count of its sites holds
+/// none of them: its uses as a type, or its reads and writes.
+pub(crate) fn unrecorded_uses(conventions: &Conventions, kind: SymbolKind) -> Option<&'static str> {
+    if conventions.type_uses == TypeUses::Nowhere && kind.is_type() {
+        return Some("uses as a type");
+    }
+    (conventions.unrecorded_data.contains(&kind)).then_some("reads and writes")
 }
 
 /// Starts a `<candidate>`: a symbol the name also selects, and where it is.

@@ -314,16 +314,19 @@ fn drafts<'s, 'g>(subject: &'s Subject<'g>) -> Vec<Draft<'s, 'g>> {
     drafts
 }
 
-/// The line that names the definitions a name selects past the `answered` ones, with their counts of sites, to pin one.
+/// The line that names the definitions a name selects past the `answered` ones, with their counts of sites and the uses
+/// those counts hold none of, to pin one.
 fn namesakes_line(namesakes: &Namesakes<'_>, answered: usize) -> String {
     let mut line = format!(
         "{} names {} definitions; {answered} answered below",
         namesakes.name, namesakes.total
     );
     if !namesakes.others.is_empty() {
-        let others = (namesakes.others.iter()).map(|(definition, sites)| {
+        let others = (namesakes.others.iter()).map(|(definition, sites, unrecorded)| {
+            let unrecorded =
+                unrecorded.map_or_else(String::new, |uses| format!(", {uses} unrecorded"));
             format!(
-                "{} ({}, {}) {}:{}",
+                "{} ({}, {}{unrecorded}) {}:{}",
                 definition.qualified_name,
                 kind(definition.kind),
                 counted(*sites, "site", "sites"),

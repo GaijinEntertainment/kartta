@@ -13,7 +13,7 @@ use kartta::{
 use super::{
     Asked, Graphless, LIMIT_CUT, Unbuilt, Unmatched, candidate, candidates_cut, edge_role,
     empty_languages_note, file_element, fixed_cut, flat, kind, lines, named, noted, qn, role, span,
-    unresolved,
+    unrecorded_uses, unresolved,
 };
 use crate::llmxml::Element;
 
@@ -66,18 +66,18 @@ pub(crate) struct PathAsk<'a> {
     pub(crate) built: Option<&'a str>,
 }
 
-/// The `<candidate>` records of the symbols a name also selects, each with the count it ranked by under `count`, and
-/// the line that names the call listing the rest of `family`'s graph when they are fewer than the `passed_over`
-/// symbols.
+/// The `<candidate>` records of the symbols a name also selects, each with what `ranked` adds of the count it ranked
+/// by, and the line that names the call listing the rest of `family`'s graph when they are fewer than the
+/// `passed_over` symbols.
 fn candidates(
     candidates: &[Candidate<'_>],
-    count: &str,
+    ranked: impl Fn(Element, &Candidate<'_>) -> Element,
     passed_over: usize,
     family: &str,
 ) -> Vec<String> {
     candidates
         .iter()
-        .map(|listed| candidate(&listed.symbol).attr(count, listed.count).close())
+        .map(|listed| ranked(candidate(&listed.symbol), listed).close())
         .chain(candidates_cut(
             passed_over > candidates.len(),
             passed_over + 1,
@@ -85,6 +85,22 @@ fn candidates(
             Some(family),
         ))
         .collect()
+}
+
+/// A references `<candidate>` with its sites, the count it ranked by, and the uses of its kind that its graph under
+/// `conventions` records nowhere, which that count holds none of.
+fn sites_count(conventions: &Conventions) -> impl Fn(Element, &Candidate<'_>) -> Element + '_ {
+    |element, listed| {
+        element.attr("sites", listed.count).optional(
+            "unrecorded",
+            unrecorded_uses(conventions, listed.symbol.kind),
+        )
+    }
+}
+
+/// A walk's `<candidate>` with its callers, the count it ranked by.
+fn callers_count(element: Element, listed: &Candidate<'_>) -> Element {
+    element.attr("callers", listed.count)
 }
 
 /// A caller, a callee or a hop: where the symbol is defined, its role, how surely its call binds.
@@ -546,7 +562,8 @@ fn reference_match(
     let member_note = member_note(family, symbol.kind);
     let unrecorded = Unrecorded::of(conventions, references);
     let others = &references.candidates;
-    let passed_over = candidates(others, "sites", references.passed_over, family);
+    let ranked = sites_count(conventions);
+    let passed_over = candidates(others, ranked, references.passed_over, family);
     let mut tail = unbound.records(true, REFERENCES_AMBIGUOUS_CUT);
     tail.extend(passed_over);
     if references.sites.is_empty() && references.file_scope.is_empty() {
@@ -1413,7 +1430,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
     let mut tail = unbound.records(false, CALLERS_AMBIGUOUS_CUT);
     tail.extend(candidates(
         &walk.candidates,
-        "callers",
+        callers_count,
         walk.passed_over,
         family,
     ));
@@ -1578,7 +1595,7 @@ fn callee_match(
         .count("unresolved", walk.unresolved)
         .count("unresolved_shown", unresolved_shown(walk))
         .count("passed_over", walk.passed_over);
-    let passed_over = candidates(&walk.candidates, "callers", walk.passed_over, family);
+    let passed_over = candidates(&walk.candidates, callers_count, walk.passed_over, family);
     let itself = walk.self_call.map(self_call);
     if walk.reached.is_empty() {
         let (none, other) = if itself.is_some() {
