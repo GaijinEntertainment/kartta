@@ -149,6 +149,41 @@ fn the_answer_holds_the_parents_the_selected_type_writes() {
 }
 
 #[test]
+fn the_answer_holds_the_members_within_the_selected_type_s_lines() {
+    let member = |name: &str, line: u32, owner: &str| {
+        let mut symbol = Symbol::new(name, SymbolKind::Method, line, line);
+        symbol.owner = Some(owner.to_owned());
+        symbol
+    };
+    let graph = graph(
+        cpp(),
+        &[file(
+            "shape.h",
+            vec![
+                ty("Shape", "Shape", 1, &[]),
+                member("draw", 4, "Shape"),
+                member("last", 6, "Shape"),
+                member("area", 2, "Shape"),
+                member("inner", 3, "Shape.Inner"),
+                member("first", 1, "Shape"),
+                ty("Base", "Base", 7, &[]),
+                member("size", 8, "Base"),
+                member("later", 20, "Shape"),
+            ],
+        )],
+    );
+
+    let shape = graph
+        .implementations("Shape", 1, 10)
+        .expect("Shape is a type");
+
+    let members: Vec<&str> = (shape.root_members.iter())
+        .map(|member| member.name)
+        .collect();
+    assert_eq!(members, ["first", "area", "draw", "last"]);
+}
+
+#[test]
 fn a_type_reached_through_two_parents_is_listed_once() {
     let mut graph = hierarchy();
     graph.insert(&including(
