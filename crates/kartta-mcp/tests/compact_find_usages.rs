@@ -277,12 +277,81 @@ fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
          file-level code of 1 file uses it:\n\
          bin/run.sh\n\
          \x20 4: shared  [use in file-level code] ~\n\
-         -- 2 calls away: 0 callers in 0 files\n\
+         -- 2 calls away: 0 callers in 0 files; file-level code of 1 file\n\
          file-level code of 1 file calls one of them:\n\
          bin/tool.sh\n\
          \x20 2: run  [use in file-level code] ~\n\
-         ~ bound through the module layout, ? bound by name alone",
+         ~ bound through the module layout, ? bound by name alone\n\
+         file-level code has no caller, so a walk ends at its file, where the chain starts",
         "run.sh's first line that names shared, though it calls run too, and tool.sh's call of run"
+    );
+}
+
+#[test]
+fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_ends_there() {
+    let tree = tree(&[
+        (
+            "users.js",
+            "export function loadUsers() {\n  return [];\n}\n\nexport function listUsers(req, res) {\n  \
+             res.send(loadUsers());\n}\n\nexport function saveUser(req, res) {\n  res.send(loadUsers().length);\n}\n",
+        ),
+        (
+            "app.js",
+            "import express from 'express';\nimport { listUsers, saveUser } from './users.js';\n\n\
+             const app = express();\n\napp.get('/users', (req, res) => {\n  listUsers(req, res);\n});\n\n\
+             app.post('/users', saveUser);\n\napp.listen(3000);\n",
+        ),
+        (
+            "routes2.js",
+            "import express from 'express';\nimport { saveUser } from './users.js';\n\n\
+             const router = express.Router();\n\nrouter.post('/users2', saveUser);\n\nexport default router;\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": ["loadUsers", "saveUser"], "depth": 2}),
+    );
+    let first_level = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "saveUser", "depth": 2}),
+    );
+
+    assert_eq!(
+        answer,
+        "== loadUsers (jsts function) users.js:1-3: 2 calls in 1 file\n\
+         users.js\n\
+         \x20 6: res.send(loadUsers());  [call in listUsers]\n\
+         \x20 10: res.send(loadUsers().length);  [call in saveUser]\n\
+         -- 2 calls away: 0 callers in 0 files; file-level code of 2 files\n\
+         file-level code of 2 files calls one of them:\n\
+         app.js\n\
+         \x20 7: listUsers(req, res);  [use in file-level code] ~\n\
+         routes2.js\n\
+         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~\n\
+         \n\
+         == saveUser (jsts function) users.js:9-11: no bound use; file-level code of 2 files\n\
+         file-level code of 2 files uses it:\n\
+         app.js\n\
+         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~\n\
+         routes2.js\n\
+         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~\n\
+         ~ bound through the module layout, ? bound by name alone\n\
+         file-level code has no caller, so a walk ends at its file, where the chain starts"
+    );
+    assert_eq!(
+        first_level,
+        "== saveUser (jsts function) users.js:9-11: no bound use; file-level code of 2 files\n\
+         file-level code of 2 files uses it:\n\
+         app.js\n\
+         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~\n\
+         routes2.js\n\
+         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~\n\
+         ~ bound through the module layout, ? bound by name alone",
+        "file-level users of the first level alone draw no note: its header counts them"
     );
 }
 

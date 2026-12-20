@@ -21,8 +21,8 @@ use crate::server::compact::{counted, left_out_line};
 /// of the agent's context, and agent runs read a usages answer of about 5,000.
 const BUDGET: usize = 20_000;
 
-/// The bytes the legend of the marks takes at most, held back from the sections.
-const LEGEND_BYTES: usize = 160;
+/// The bytes the legend of the marks and the note on file-level code take at most, held back from the sections.
+const LEGEND_BYTES: usize = 230;
 
 /// The fewest bytes a cut section keeps.
 const FLOOR: usize = 600;
@@ -63,6 +63,7 @@ pub(super) fn answer(root: &Path, subjects: &[Subject<'_>], left_out: &[String])
         texts: Texts::new(root),
         weak: false,
         closure: false,
+        file_level: false,
     };
     let echoes: Vec<String> = (left_out.iter())
         .map(|subject| echoed(subject).into_owned())
@@ -409,6 +410,13 @@ fn symbol<'s, 'g>(usages: &'s Usages<'g>) -> Draft<'s, 'g> {
                 counted(files.len(), "file", "files")
             );
         }
+        if let Some(top) = &top {
+            let _ = write!(
+                head,
+                "; file-level code of {}",
+                counted(top.files.len(), "file", "files")
+            );
+        }
         draft.line(head);
         if !level.is_empty() {
             draft.pieces.push(Piece::Files(level));
@@ -726,11 +734,13 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
     draft
 }
 
-/// What writes the drafts: the lines of code it has read, and the marks it has written, which the legend explains.
+/// What writes the drafts: the lines of code it has read, the marks it has written, which the legend explains, and
+/// whether it has listed file-level users past the first level, which the note on file-level code explains.
 struct Writer {
     texts: Texts,
     weak: bool,
     closure: bool,
+    file_level: bool,
 }
 
 impl Writer {
@@ -908,6 +918,7 @@ impl Writer {
     fn top_level(&mut self, answer: &mut String, top: &TopLevel<'_, '_>, room: usize) {
         let start = answer.len();
         answer.push_str(&top.head);
+        self.file_level |= top.files.iter().any(|scope| scope.depth > 1);
         let last = top.files.len().saturating_sub(1);
         for (at, scope) in top.files.iter().enumerate() {
             let reserve = if at < last { NAMED_BYTES + 64 } else { 0 };
@@ -942,7 +953,8 @@ impl Writer {
         );
     }
 
-    /// Ends `answer` with what the marks it holds mean, one line for those it holds; nothing when it holds none.
+    /// Ends `answer` with what the marks it holds mean, one line for those it holds, and that file-level code has no
+    /// caller when it lists such a user past the first level; nothing when it holds neither.
     fn legend(&self, answer: &mut String) {
         if self.weak {
             answer.push_str("\n~ bound through the module layout, ? bound by name alone");
@@ -950,6 +962,11 @@ impl Writer {
         if self.closure {
             answer.push_str(
                 "\na closure runs when it is called, not necessarily when the definition that holds it runs",
+            );
+        }
+        if self.file_level {
+            answer.push_str(
+                "\nfile-level code has no caller, so a walk ends at its file, where the chain starts",
             );
         }
     }
