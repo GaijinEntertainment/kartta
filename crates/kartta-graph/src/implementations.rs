@@ -9,7 +9,7 @@ use kartta_lang::{SymbolKind, ValueUses};
 use crate::dispatch::method_set_implementors;
 use crate::graph::{
     Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Selector, distinct, is_parent,
-    last_segment, names_as_parent,
+    last_segment, names_as_parent, narrow,
 };
 use crate::resolve::{Cascade, Derived, derived};
 use crate::stored::{Parent, StoredAssertion, SymbolAt};
@@ -48,6 +48,9 @@ pub struct Implementations<'g> {
     pub root: Definition<'g>,
     /// The parents that type writes, as written, in the order it writes them.
     pub root_parents: Vec<&'g str>,
+    /// The definitions within that type's lines whose owner is its qualified name, in the order they start: the
+    /// members it declares, where its language names a member's owner as the type's qualified name, as TypeScript does.
+    pub root_members: Vec<Definition<'g>>,
     /// The other types [`Graph::definitions`] lists for the name, whose implementors these are not.
     pub passed_over: usize,
     /// The most implemented of those, the most direct implementors first, then in path order, at most the selector's
@@ -162,6 +165,7 @@ impl Graph {
                 .iter()
                 .map(|parent| self.strings.resolve(parent.written))
                 .collect(),
+            root_members: self.members_of(root),
             passed_over,
             candidates,
             found,
@@ -218,6 +222,24 @@ impl Graph {
             total,
             namesakes,
         }
+    }
+    fn members_of(&self, ty: SymbolAt) -> Vec<Definition<'_>> {
+        let symbol = self.sym(ty);
+        let lines = symbol.line..=symbol.end_line.max(symbol.line);
+        let mut members: Vec<SymbolAt> = (0..narrow(self.file(ty.file).symbols.len()))
+            .map(|index| SymbolAt::new(ty.file, index))
+            .filter(|&at| {
+                let member = self.sym(at);
+                at != ty
+                    && member.owner == Some(symbol.qualified_name)
+                    && lines.contains(&member.line)
+            })
+            .collect();
+        members.sort_by_key(|&at| (self.sym(at).line, at.index));
+        members
+            .into_iter()
+            .map(|at| self.definition_at(at))
+            .collect()
     }
 }
 
