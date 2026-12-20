@@ -1,0 +1,63 @@
+{
+  "answer": {
+    "ok": {
+      "end_line": 7,
+      "file": "cpp/start.cpp",
+      "graph": "cpp",
+      "held": true,
+      "included_by": [],
+      "includes": [],
+      "start_line": 5,
+      "symbols": [
+        {
+          "blast": {
+            "affected_files": 0,
+            "band": "low",
+            "below_confidence": 0,
+            "by_depth": [],
+            "reach": 0,
+            "truncated": false,
+            "turned_away": 0,
+            "unexpanded": 0
+          },
+          "callees": {
+            "below_confidence": 0,
+            "listed": [],
+            "total": 0
+          },
+          "callers": {
+            "below_confidence": 0,
+            "listed": [],
+            "total": 0
+          },
+          "definition": {
+            "end_line": 7,
+            "exported": true,
+            "file": "cpp/start.cpp",
+            "kind": "func",
+            "line": 5,
+            "name": "begin_area",
+            "qualified_name": "begin_area",
+            "signature": "double begin_area()"
+          },
+          "file_scope": [
+            {
+              "confidence": 80,
+              "depth": 1,
+              "file": "cpp/start.cpp",
+              "line": 3
+            }
+          ],
+          "unresolved": 0
+        }
+      ]
+    }
+  },
+  "method": "analyze_segment",
+  "params": {
+    "depth": 1,
+    "end_line": 7,
+    "file": "cpp/start.cpp",
+    "start_line": 5
+  }
+}

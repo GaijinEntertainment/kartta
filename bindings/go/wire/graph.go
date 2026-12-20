@@ -900,6 +900,11 @@ type SegmentSymbol struct {
 	// confidence floor or above, once for each line and each way that line reads it: code may call it through any of
 	// them, and neither Callers nor Blast follows them. Absent when 0.
 	ValueReads int `json:"value_reads,omitempty"`
+	// FileScope lists the files whose top level calls or uses its name and sees it, at the confidence floor or above,
+	// as References.FileScope lists them: neither Callers nor Blast holds them.
+	FileScope []FileScope `json:"file_scope,omitempty"`
+	// FileScopeBelowConfidence counts the files of FileScope the confidence floor left out. Absent when 0.
+	FileScopeBelowConfidence int `json:"file_scope_below_confidence,omitempty"`
 }
 
 // DirectCalls are a symbol's direct callers or callees: at most the params' CallLimit listed, and Total of them that

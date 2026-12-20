@@ -1339,6 +1339,13 @@ export type SegmentSymbol = {
 	 * `callers` nor `blast` follows them; absent when none.
 	 */
 	value_reads?: number;
+	/**
+	 * The files whose top level calls or uses its name and sees it, at the confidence floor or above, as
+	 * {@link References}' `file_scope` lists them: neither `callers` nor `blast` holds them; absent when none.
+	 */
+	file_scope?: FileScope[];
+	/** The files of `file_scope` the confidence floor left out; absent when none. */
+	file_scope_below_confidence?: number;
 };
 
 /**

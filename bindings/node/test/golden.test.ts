@@ -16,6 +16,8 @@ import analyzeSegmentBounds from '#golden/analyze_segment-bounds.json' with {typ
 import analyzeSegmentCallLimit from '#golden/analyze_segment-call_limit.json' with {type: 'json'};
 import analyzeSegmentDeclined from '#golden/analyze_segment-declined.json' with {type: 'json'};
 import analyzeSegmentDirectory from '#golden/analyze_segment-directory.json' with {type: 'json'};
+import analyzeSegmentFileScope from '#golden/analyze_segment-file_scope.json' with {type: 'json'};
+import analyzeSegmentFileScopeBelow from '#golden/analyze_segment-file_scope_below_confidence.json' with {type: 'json'};
 import analyzeSegmentMissing from '#golden/analyze_segment-missing.json' with {type: 'json'};
 import analyzeSegmentUsers from '#golden/analyze_segment-users.json' with {type: 'json'};
 import analyzeSegmentValueReads from '#golden/analyze_segment-value_reads.json' with {type: 'json'};
@@ -155,6 +157,8 @@ const laterGoldens = {
 	'analyze_segment-call_limit': analyzeSegmentCallLimit,
 	'analyze_segment-declined': analyzeSegmentDeclined,
 	'analyze_segment-directory': analyzeSegmentDirectory,
+	'analyze_segment-file_scope': analyzeSegmentFileScope,
+	'analyze_segment-file_scope_below_confidence': analyzeSegmentFileScopeBelow,
 	'analyze_segment-missing': analyzeSegmentMissing,
 	'analyze_segment-users': analyzeSegmentUsers,
 	'analyze_segment-value_reads': analyzeSegmentValueReads,
