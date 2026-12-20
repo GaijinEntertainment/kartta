@@ -1,5 +1,5 @@
-//! Probe for #1041's outside-graph listing, placed as `crates/kartta-ffi/examples/outside.rs` of a scratch worktree
-//! with `census.sub` applied.
+//! Probe for #1041's outside-graph listing. It builds as an example of `kartta-ffi` in a scratch worktree with
+//! `census.sub` and `example.sub` applied: `cargo build --release --locked -p kartta-ffi --example outside`.
 //! usage: outside <root> <out.tsv> [language,...=all]
 //! Asks, as find_implementations would, every distinct parent and asserted interface the graphs write, as written and
 //! by its last segment, across every graph at once; for each ask that selects no type and names no type of a parent
