@@ -172,6 +172,22 @@ fn the_explicit_set_is_served_by_its_name_in_any_case() {
     assert_eq!(explicit.0.as_array().map(Vec::len), Some(20));
 }
 
+#[test]
+fn find_callees_says_what_the_receiver_of_an_unresolved_record_holds() {
+    let (listed, _) = served(Some("explicit"));
+
+    let described = listed
+        .as_array()
+        .expect("a tool list")
+        .iter()
+        .find(|tool| tool["name"] == "find_callees")
+        .and_then(|tool| tool["description"].as_str())
+        .expect("a described find_callees");
+
+    let told = "receiver=, the receiver as the graph spells it, often its type (T for Go's t.M() on a t T), empty";
+    assert!(described.contains(told), "{described}");
+}
+
 /// The most characters a tool description holds: what the tool answers, when to call it or a neighbor, and the limits
 /// that change that choice.
 const DESCRIPTION_CHARACTERS: usize = 1200;

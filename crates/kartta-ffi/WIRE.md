@@ -1282,8 +1282,10 @@ Each definition counts once, under the first reason that holds for it.
 - `caller` ([`Definition`](#definition), always): The definition whose body makes the call.
 - `line` (integer, always): The one-based line of the call.
 - `callee` (string, always): The callee as the call writes it.
-- `receiver` (string, optional): The receiver as the call writes it, empty for a value the caller declares. Absent for a
-  call with none.
+- `receiver` (string, optional): The receiver the graph records, under the language's convention: for Go the package a
+  qualified call names, `os` for `os.Getenv()`, or else the type path of the receiver's value, `T` for `t.M()` on a
+  `t T` of a package's type `T`, `{n}` for a type a body declares, by its symbol's index in the file, empty where the
+  walk knows no type. Absent for a call with none.
 - `miss` ([`Miss`](#miss), always): Why it bound none.
 
 ## Answers of the file index

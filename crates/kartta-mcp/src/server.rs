@@ -1619,7 +1619,9 @@ impl Server {
                        \"what does X depend on, what runs when it runs?\" without reading every body it calls. It \
                        answers per language a <match> with its callees as <ref/> records nearest first. unresolved= \
                        counts the calls in the bodies walked that bound no definition the graph holds, and the first \
-                       50 follow as <unresolved/> records, each with the callee as written and a miss=: \
+                       50 follow as <unresolved/> records, each with the callee as written, receiver=, the \
+                       receiver as the graph spells it, often its type (T for Go's t.M() on a t T), empty when \
+                       unknown, and a miss=: \
                        external_import, a package outside the tree; not_exported; undefined, a builtin or code outside \
                        the graph; not_admitted, a definition the call cannot bind; ambiguous; or past_bound. A call \
                        bound to an interface, trait or base-class method goes on to the methods of its name that \

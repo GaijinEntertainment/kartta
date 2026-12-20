@@ -1673,9 +1673,9 @@ const fn unresolved_shown(walk: &Walk<'_>) -> usize {
     }
 }
 
-/// The `<unresolved>` record of each call the walk listed of those that bound nothing: the callee and the receiver as
-/// the call writes them, its line, the caller's place where the caller is not the root, and why it bound nothing; then
-/// the line that names the way to the rest, where the cap cut them.
+/// The `<unresolved>` record of each call the walk listed of those that bound nothing: the callee as the call writes
+/// it and the receiver the graph records, its line, the caller's place where the caller is not the root, and why it
+/// bound nothing; then the line that names the way to the rest, where the cap cut them.
 fn unbound_records<'a>(walk: &'a Walk<'_>) -> impl Iterator<Item = String> + 'a {
     let cut = (unresolved_shown(walk) > 0).then(|| {
         fixed_cut(
@@ -1689,8 +1689,8 @@ fn unbound_records<'a>(walk: &'a Walk<'_>) -> impl Iterator<Item = String> + 'a 
         .chain(cut)
 }
 
-/// The `<unresolved>` record of a call that bound nothing: the callee and the receiver as the call writes it, its line,
-/// the caller's place where the caller is not `root`, and why it bound nothing.
+/// The `<unresolved>` record of a call that bound nothing: the callee as the call writes it and the receiver the graph
+/// records, its line, the caller's place where the caller is not `root`, and why it bound nothing.
 fn unbound_record(call: &Unbound<'_>, root: &Definition<'_>) -> String {
     Element::new("unresolved")
         .attr("name", call.callee)
