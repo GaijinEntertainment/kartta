@@ -374,6 +374,8 @@ lost, and what would reopen it.
 - [4.91 Serve a compact tool set by default and the explicit one when named, chosen when the server starts](/design-docs/adr/4.91-mcp-tool-sets.md)
 - [4.92 Answer each compact tool in plain lines from the explicit tool's engine query](/design-docs/adr/4.92-compact-tool-answers.md)
 - [4.95 Answer a task in words with the files it concerns, sources first](/design-docs/adr/4.95-mcp-task-files.md)
+- [4.96 Say what a find_implementations answer cannot list](/design-docs/adr/4.96-mcp-unnamed-implementors.md)
+- [4.97 Close a list a fixed cap cut with the call that lists the rest](/design-docs/adr/4.97-mcp-fixed-cap-lines.md)
 
 ## crates/kartta-node
 
