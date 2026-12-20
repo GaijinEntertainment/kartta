@@ -9,7 +9,7 @@ use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
 use serde_json::json;
 
-use super::{Arguments, from_root, loaded_upfront, schema};
+use super::{Arguments, echoed, from_root, loaded_upfront, schema};
 use crate::ToolSet;
 use crate::languages::CATALOG;
 use crate::paths::held_prefix;
@@ -91,7 +91,7 @@ impl Server {
         };
         let mut languages = arguments.strings(&LANGUAGE_NAMES);
         for language in &mut languages {
-            *language = language.trim().to_lowercase();
+            *language = echoed(&language.trim().to_lowercase()).into_owned();
         }
         languages.retain(|language| !language.is_empty());
         let languages = (!languages.is_empty()).then_some(languages);
