@@ -264,6 +264,7 @@ fn path_miss(
     let listed = reach.unbound.len() + reach.undispatched.len();
     let shown = if listed < reach.unresolved { listed } else { 0 };
     let element = element
+        .optional("callers", path.callers.filter(|&callers| callers > 0))
         .count("callees", reach.symbols)
         .count("unresolved", reach.unresolved)
         .count("unresolved_shown", shown)

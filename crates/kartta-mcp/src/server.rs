@@ -1323,9 +1323,9 @@ impl Server {
                        to, and hops=0 when from and to are one symbol. A match without a chain carries found=false and \
                        a note: no chain within hops, or the node cap stopped the search, and neither shows that the \
                        code holds none; at_hops_bound= counts the callers a longer chain could pass through. A miss \
-                       the cap did not stop counts in callees= the symbols from reaches within hops, as find_callees \
-                       walks them, and lists the first 50 calls among them the graph could not follow as \
-                       <unresolved/> records, each with a miss= as find_callees writes it or a through= naming an \
+                       the cap did not stop counts in callers= what reaches to and in callees= what from reaches \
+                       within hops, as find_callees walks it, and lists the first 50 calls the graph could not follow \
+                       as <unresolved/> records, each with a miss= as find_callees writes it or a through= naming an \
                        interface method no method of the graph implements. Only the picked pair is searched: \
                        passed_over_from= and passed_over_to= count the other symbols each name selects."
     )]

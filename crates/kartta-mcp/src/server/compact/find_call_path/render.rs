@@ -137,8 +137,8 @@ fn marks(hop: &Reached<'_>, used: &mut [bool; MARKS.len()]) -> String {
     format!(" [{}]", written.join(", "))
 }
 
-/// Writes a miss: the ends searched and the bound, then what stopped the search or what it passed, then what the walk
-/// over `from`'s callees could not follow.
+/// Writes a miss: the ends searched and the bound, then what stopped the search or how many functions reach `to` and
+/// what it passed, then what the walk over `from`'s callees could not follow.
 fn missed(answer: &mut String, path: &CallPath<'_>) {
     let _ = write!(
         answer,
@@ -155,6 +155,16 @@ fn missed(answer: &mut String, path: &CallPath<'_>) {
         );
         return;
     }
+    let to = path.to.qualified_name;
+    let _ = match path.callers {
+        Some(0) => write!(answer, "\n{to} has no caller the graph binds"),
+        Some(1) => write!(answer, "\n1 function reaches {to} within {HOPS} calls"),
+        Some(callers) => write!(
+            answer,
+            "\n{callers} functions reach {to} within {HOPS} calls"
+        ),
+        None => Ok(()),
+    };
     if path.at_depth_bound > 0 {
         let _ = write!(
             answer,
