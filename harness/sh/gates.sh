@@ -1,4 +1,7 @@
 #!/bin/zsh
+# usage: harness gates rust [--log <file>] <detached-scratch-worktree> <target-dir> <jobs> <commit>...
+#        harness gates rust [--log <file>] --width <repo> <commit>...
+#
 # Run the Rust gates on each commit given, in the scratch worktree, one after another. It checks each commit out
 # there, so it refuses a worktree on a branch: pass one made with `git worktree add --detach`. A commit that passes
 # every gate is recorded in <target-dir>/gates-passed by its tree, its parent's tree and this script, and a commit that
