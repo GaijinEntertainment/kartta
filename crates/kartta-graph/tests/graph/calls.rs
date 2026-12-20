@@ -5180,6 +5180,108 @@ fn a_bare_name_selects_the_function_it_names_whole_before_a_member_it_ends_with_
 }
 
 #[test]
+fn a_selector_ranking_namesakes_together_selects_the_most_called_symbol_of_a_bare_name() {
+    let graph = graph(&[
+        file(
+            "a.go",
+            vec![function("parse", 1), function("once", 5)],
+            vec![call(1, "parse", 6)],
+        ),
+        file(
+            "b.go",
+            vec![
+                member("Reader", "parse", SymbolKind::Method, 1),
+                function("first", 5),
+                function("second", 9),
+            ],
+            vec![
+                member_call(1, "Reader", "parse", 6),
+                member_call(2, "Reader", "parse", 10),
+            ],
+        ),
+    ]);
+    let parse = Selector::from("parse").ranking_namesakes_together();
+
+    let walk = graph
+        .callers(parse, Limits::new(1))
+        .expect("parse is defined");
+    let outward = graph
+        .callees(parse, Limits::new(1))
+        .expect("parse is defined");
+    let references = graph
+        .references(parse, SiteQuery::new(usize::MAX))
+        .expect("parse is defined");
+    let path = graph
+        .call_path("once", parse, Limits::new(1))
+        .expect("both ends are defined");
+
+    let picked = [
+        walk.root.file,
+        outward.root.file,
+        references.symbol.file,
+        path.to.file,
+    ];
+    assert_eq!(picked, ["b.go"; 4]);
+    assert_eq!(candidate_files(&walk.candidates), [("a.go", 1)]);
+    assert_eq!(candidate_files(&references.candidates), [("a.go", 1)]);
+    assert_eq!(candidate_files(&path.candidates.1), [("a.go", 1)]);
+}
+
+#[test]
+fn a_selector_ranking_namesakes_together_selects_the_symbol_a_bare_name_names_whole_on_a_tie() {
+    let graph = graph(&[
+        file(
+            "a.go",
+            vec![
+                member("Reader", "parse", SymbolKind::Method, 1),
+                function("once", 5),
+            ],
+            vec![member_call(1, "Reader", "parse", 6)],
+        ),
+        file(
+            "b.go",
+            vec![function("parse", 1), function("twice", 5)],
+            vec![call(1, "parse", 6)],
+        ),
+    ]);
+
+    let walk = graph
+        .callers(
+            Selector::from("parse").ranking_namesakes_together(),
+            Limits::new(1),
+        )
+        .expect("parse is defined");
+
+    assert_eq!(
+        (walk.root.file, walk.root.qualified_name),
+        ("b.go", "parse")
+    );
+    assert_eq!(candidate_files(&walk.candidates), [("a.go", 1)]);
+}
+
+#[test]
+fn a_selector_ranking_namesakes_together_selects_a_qualified_name_whole_first() {
+    let graph = graph(&[file(
+        "a.go",
+        vec![
+            member("Reader", "parse", SymbolKind::Method, 1),
+            member("Outer::Reader", "parse", SymbolKind::Method, 5),
+        ],
+        Vec::new(),
+    )]);
+
+    let walk = graph.callers(
+        Selector::from("Reader::parse").ranking_namesakes_together(),
+        Limits::new(1),
+    );
+
+    assert_eq!(
+        walk.map(|walk| (walk.root.qualified_name, walk.root.line)),
+        Some(("Reader::parse", 1))
+    );
+}
+
+#[test]
 fn free_functions_with_as_many_callers_select_the_first_in_path_order_however_the_files_arrived() {
     let defining = |path: &str| {
         file(

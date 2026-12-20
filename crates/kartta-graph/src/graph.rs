@@ -164,6 +164,10 @@ pub struct Selector<'s> {
     /// How many of the other symbols the name selects an answer lists as its `candidates`; `usize::MAX` lists them
     /// all, and 0 counts them alone.
     pub candidate_limit: usize,
+    /// Whether the call queries and `references` rank the symbols whose qualified name the name is together with the
+    /// other symbols of that name, those first on a tie, where by default they select among those alone, and among the
+    /// others only where none is.
+    pub ranks_namesakes_together: bool,
 }
 
 impl<'s> Selector<'s> {
@@ -176,6 +180,7 @@ impl<'s> Selector<'s> {
             path_prefix,
             line: None,
             candidate_limit: usize::MAX,
+            ranks_namesakes_together: false,
         }
     }
 
@@ -194,8 +199,18 @@ impl<'s> Selector<'s> {
         }
     }
 
-    /// This selector with `name` in place of its own, looking in the same files and at the same line, and listing as
-    /// many other symbols.
+    /// This selector, ranking the symbols of its name together by the count a query ranks by, as
+    /// [`Selector::ranks_namesakes_together`] describes.
+    #[must_use]
+    pub const fn ranking_namesakes_together(self) -> Self {
+        Self {
+            ranks_namesakes_together: true,
+            ..self
+        }
+    }
+
+    /// This selector with `name` in place of its own, looking in the same files and at the same line, listing as
+    /// many other symbols and ranking them alike.
     #[must_use]
     pub const fn with_name<'n>(self, name: &'n str) -> Selector<'n>
     where
@@ -206,6 +221,7 @@ impl<'s> Selector<'s> {
             path_prefix: self.path_prefix,
             line: self.line,
             candidate_limit: self.candidate_limit,
+            ranks_namesakes_together: self.ranks_namesakes_together,
         }
     }
 

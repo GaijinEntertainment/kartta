@@ -600,11 +600,12 @@ impl Graph {
     /// The callers of the symbol `name` selects, transitively within `limits`, or `None` when it selects none.
     ///
     /// A name selects as [`Graph::definitions`] does, and one symbol among them, a callable before any symbol that is
-    /// not one: the symbol whose qualified name it is, else, among the definitions of a bare name, the one with the
-    /// most callers, else the one callable a qualified name ends with at a separator. Where several share the qualified
-    /// name, as free functions of one name do, the one with the most callers is selected, the first in path order on a
-    /// tie. A declaration and the definition it links to are one callable, and a call of either is a call of that
-    /// definition.
+    /// not one: by default the symbol whose qualified name it is, else, among the definitions of a bare name, the one
+    /// with the most callers, else the one callable a qualified name ends with at a separator; a selector whose
+    /// [`Selector::ranks_namesakes_together`] is set takes the first two as one tier, the first on a tie. Where several
+    /// share the qualified name, as free functions of one name do, the one with the most callers is selected, the first
+    /// in path order on a tie. A declaration and the definition it links to are one callable, and a call of either is a
+    /// call of that definition.
     ///
     /// A selector's path prefix keeps only the symbols in the files under it, and its line only those that start on
     /// it, before any of these rules: the prefix reaches one of several copies that share a qualified name, and the
@@ -1217,21 +1218,22 @@ impl<'g> Calls<'g> {
     fn selectable(&self, selector: Selector<'_>) -> Option<Selectable> {
         let within = |at: &SymbolAt| self.graph.is_within(*at, selector);
         let key = self.graph.strings.get(selector.name);
-        if let Some(key) = key {
-            let holders =
-                self.wanted_first(self.cascade.qualified_as(key).filter(within).collect());
+        let mut holders: Vec<SymbolAt> = key.map_or_else(Vec::new, |key| {
+            self.cascade.qualified_as(key).filter(within).collect()
+        });
+        if !selector.ranks_namesakes_together {
+            holders = self.wanted_first(holders);
             if !holders.is_empty() {
                 return Some(Selectable::Among(holders));
             }
         }
-        let named = key.map_or_else(Vec::new, |key| {
-            self.graph
-                .named(key)
-                .iter()
-                .copied()
-                .filter(within)
-                .collect()
-        });
+        let mut named = holders;
+        let whole = named.len();
+        for &at in key.map_or(&[][..], |key| self.graph.named(key)) {
+            if within(&at) && !named[..whole].contains(&at) {
+                named.push(at);
+            }
+        }
         let named = self.wanted_first(named);
         if !named.is_empty() {
             return Some(Selectable::Among(named));
