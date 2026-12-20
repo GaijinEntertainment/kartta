@@ -214,17 +214,27 @@ pub fn namesakes<'r, 'g: 'r>(
 /// none of them named `name` itself, each with the name of the graph that holds it.
 ///
 /// A query that selected no symbol by `name` answers them where [`unmatched`] answers `None`. Each graph's search
-/// lists at most `limit` hits, as [`Graph::search`] ranks them, and the hits of every graph are ranked by score
-/// together, those of the graphs searched first ahead on a tie.
+/// lists at most `limit` hits, as [`Graph::search_words`] ranks them, and the hits of every graph are ranked by score
+/// together, those of the graphs searched first ahead on a tie. Only where no graph's word search matches a definition,
+/// one named `name` included, does each graph's [`Graph::search`] list its fill-up's names instead.
 pub fn suggestions<'g>(
     searched: impl Iterator<Item = (&'g str, &'g Graph)>,
     name: &str,
     limit: usize,
 ) -> Vec<(&'g str, Definition<'g>)> {
-    let mut found: Vec<(&'g str, Hit<'g>)> = searched
-        .flat_map(|(family, graph)| {
-            (graph.search(name, limit).hits.into_iter()).map(move |hit| (family, hit))
-        })
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut answers: Vec<_> = searched
+        .map(|(family, graph)| (family, graph, graph.search_words(name, limit)))
+        .collect();
+    if answers.iter().all(|(_, _, answer)| answer.total == 0) {
+        for (_, graph, answer) in &mut answers {
+            *answer = graph.search(name, limit);
+        }
+    }
+    let mut found: Vec<(&'g str, Hit<'g>)> = (answers.into_iter())
+        .flat_map(|(family, _, answer)| answer.hits.into_iter().map(move |hit| (family, hit)))
         .filter(|(_, hit)| hit.definition.name != name && hit.definition.qualified_name != name)
         .collect();
     found.sort_by(|(_, left), (_, right)| right.score.total_cmp(&left.score));

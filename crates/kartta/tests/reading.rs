@@ -654,6 +654,66 @@ fn suggestions_rank_every_graph_s_hits_together_and_leave_out_the_name_itself() 
 }
 
 #[test]
+fn suggestions_list_keyword_matches_alone_and_fill_up_names_only_for_a_name_no_word_matches() {
+    let go = graph(&[(
+        "a/settings.go",
+        vec![
+            qualified("load_conf", "a.load_conf", SymbolKind::Function),
+            qualified(
+                "connection_flags",
+                "a.connection_flags",
+                SymbolKind::Function,
+            ),
+        ],
+    )]);
+    let python = graph(&[(
+        "tools/run.py",
+        vec![qualified(
+            "confirm_now",
+            "run.confirm_now",
+            SymbolKind::Function,
+        )],
+    )]);
+    let searched = [("go", &go), ("python", &python)];
+    let listed = |name| {
+        let mut listed: Vec<_> = (suggestions(searched.into_iter(), name, 5).iter())
+            .map(|(family, definition)| (*family, definition.qualified_name))
+            .collect();
+        listed.sort_unstable();
+        listed
+    };
+
+    assert_eq!(listed("conf"), [("go", "a.load_conf")]);
+    assert_eq!(
+        listed("cnf"),
+        [
+            ("go", "a.connection_flags"),
+            ("go", "a.load_conf"),
+            ("python", "run.confirm_now")
+        ]
+    );
+}
+
+#[test]
+fn suggestions_list_no_fill_up_names_for_a_name_a_definition_is_named() {
+    let go = graph(&[(
+        "a/settings.go",
+        vec![
+            qualified("cnf", "a.cnf", SymbolKind::Function),
+            qualified(
+                "connection_flags",
+                "a.connection_flags",
+                SymbolKind::Function,
+            ),
+        ],
+    )]);
+
+    let listed = suggestions([("go", &go)].into_iter(), "cnf", 5);
+
+    assert!(listed.is_empty(), "{listed:?}");
+}
+
+#[test]
 fn the_nearest_definitions_of_several_graphs_come_first_and_the_limit_cuts_the_rest() {
     let go = graph(&[
         (
