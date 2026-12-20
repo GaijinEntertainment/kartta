@@ -29,11 +29,14 @@ pub struct Config {
     pub threads: Option<NonZeroUsize>,
     /// Whether a built index follows its tree through the operating system's change notifications, as a
     /// [`kartta::Watcher`] started before the build walks the tree reports them, and refreshes itself from each change.
-    /// Without it, the `refresh` tool alone takes a change in.
+    /// Without it, an index takes a change in only when a call asks for one: under [`ToolSet::Explicit`] a `refresh`,
+    /// or an `index_root` of its root, which refreshes it whole; under [`ToolSet::Compact`], which serves neither, it
+    /// answers from the tree as its build read it until a new build of its root replaces it.
     pub watch: bool,
-    /// How many roots the server holds an index of at once. An `index_root` of a root past it drops a root whose build
-    /// failed, else the least recently asked root that is not building, so 1 holds one repository, which an
-    /// `index_root` of another replaces.
+    /// How many roots the server holds an index of at once. A call that builds a root past it, an `index_root` or a
+    /// compact query that builds a root the server does not hold, drops a root whose build failed, else the least
+    /// recently asked root that is not building, and is refused when every held root is building; so 1 holds one
+    /// repository, which a build of another replaces unless it is still building.
     pub max_roots: NonZeroUsize,
     /// The file the server keeps the tag of kartta's latest release in, which it asks GitHub for at most once a day
     /// across the servers that share the file, to tell an agent when that release is newer than itself; `None` asks
