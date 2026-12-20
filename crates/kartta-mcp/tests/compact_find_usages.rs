@@ -172,7 +172,6 @@ fn exact_lists_the_uses_bound_exactly_and_counts_the_ones_it_left_out() {
         "== c/once.ts (jsts): 1 definition, used from 0 other files; imported or included by 0 files\n\
          the jsts graph counts the files whose import, export ... from, require or import() of a string resolves to \
          this file\n\
-         a use at another file's top level is not listed\n\
          exact left out 1 use bound loosely; a call without it lists every use\n\
          \n\
          == c/once.ts:1-3 (jsts): 1 definition overlaps; imported or included by 0 files\n\
@@ -222,7 +221,6 @@ fn a_file_lists_the_users_of_every_definition_it_holds_from_the_other_files() {
         "== pkg/service.go (go): 6 definitions, used from 1 other file; imported or included by 1 file\n\
          the go graph counts the files whose import names this file's package, the same ones for every file of the \
          package and none for a _test.go file\n\
-         a use at another file's top level is not listed\n\
          cmd/app/main.go\n\
          \x20 6: s := pkg.New()  [call of New in main.main]\n\
          \x20 8: var g pkg.Greeter = s  [type use of Greeter in main.main]\n\
@@ -379,6 +377,67 @@ fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
          exact: true lists the unmarked alone\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts",
         "run.sh's first line that names shared, though it calls run too, and tool.sh's call of run"
+    );
+}
+
+#[test]
+fn a_file_lists_the_files_whose_top_level_uses_its_definitions_each_once_at_its_first_line() {
+    let tree = tree(&[
+        (
+            "users.js",
+            "export function listUsers() {}\nexport function saveUser() {}\nexport class Store {\n  save() {}\n  \
+             load() {}\n}\n",
+        ),
+        (
+            "app.js",
+            "import { listUsers, saveUser } from './users.js';\ndb.save();\napp.post('/users', saveUser);\n\
+             listUsers();\n",
+        ),
+        (
+            "calls.js",
+            "import { listUsers } from './users.js';\nlistUsers();\n",
+        ),
+        (
+            "member.js",
+            "import { Store } from './users.js';\ndb.save();\ndb.load();\n",
+        ),
+        ("unused.js", "import { listUsers } from './users.js';\n"),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "users.js"}));
+
+    assert_eq!(
+        answer,
+        "== users.js (jsts): 5 definitions, used from 0 other files; file-level code of 2 files; imported or \
+         included by 4 files\n\
+         the jsts graph counts the files whose import, export ... from, require or import() of a string resolves to \
+         this file\n\
+         the jsts graph records no use of a type where code names it as one, as a declaration, a signature or an \
+         import, so grep finds those\n\
+         file-level code of 2 files uses its definitions:\n\
+         app.js\n\
+         \x20 3: app.post('/users', saveUser);  [use in file-level code] ~import\n\
+         calls.js\n\
+         \x20 2: listUsers();  [use in file-level code] ~import\n\
+         file-level code of 1 more file names only a member of its types or namespaces: unlisted\n\
+         imported or included by 2 more files with no use listed: member.js, unused.js\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; exact: \
+         true lists the unmarked alone",
+        "app.js once, at the first line its top level names a definition no type owns on, calls.js for its call, \
+         member.js counted once for its two member names, and unused.js, which imports and uses none"
+    );
+
+    let exact = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "users.js", "exact": true}),
+    );
+
+    assert!(
+        exact.contains("exact left out 2 uses bound loosely")
+            && !exact.contains("[use in file-level code]"),
+        "exact drops the top-level users bound through the import and counts them: {exact}"
     );
 }
 
@@ -869,7 +928,6 @@ fn a_file_lists_a_function_read_as_a_value_and_answers_a_language_that_leaves_it
         "== pkg/hook.go (go): 1 definition, used from 1 other file; imported or included by 1 file\n\
          the go graph counts the files whose import names this file's package, the same ones for every file of the \
          package and none for a _test.go file\n\
-         a use at another file's top level is not listed\n\
          main.go\n\
          \x20 6: f := pkg.Hook  [read of Hook in main.main]"
     );
