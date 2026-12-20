@@ -26,7 +26,7 @@
 //! - **The budget.** Past [`render::ANSWER_BYTES`], a body or an outline of [`render::WHOLE_BYTES`] or less stays whole
 //!   unless the short ones do not fit either, and each other keeps its size's share of what the other lines leave,
 //!   ending on `(<n> lines left out: <a>-<b>)` or `(<n> definitions left out, from line <a>)`. A name, a place or a
-//!   language is echoed up to [`render::ECHOED_BYTES`]. An answer that shows a cut line ends with one more line,
+//!   language is echoed up to [`ECHOED_BYTES`]. An answer that shows a cut line ends with one more line,
 //!   outside the budget: that no excerpt shows such a line whole, and that a grep shows up to 1,024 bytes around each
 //!   pattern's first match on a line.
 
@@ -39,7 +39,7 @@ use rmcp::{tool, tool_router};
 use serde_json::json;
 
 use self::render::{Found, Missed, Section};
-use super::{Arguments, from_root, loaded_upfront, schema};
+use super::{Arguments, ECHOED_BYTES, echoed, from_root, loaded_upfront, schema};
 use crate::ToolSet;
 use crate::languages::CATALOG;
 use crate::paths::{self, Wanted};
@@ -123,7 +123,7 @@ impl Server {
         let languages: Vec<String> = arguments
             .strings(&LANGUAGE_NAMES)
             .iter()
-            .map(|language| render::echoed(&language.trim().to_lowercase()).into_owned())
+            .map(|language| echoed(&language.trim().to_lowercase()).into_owned())
             .filter(|language| !language.is_empty())
             .collect();
         if let Err(line) = CATALOG.check(Some(&languages)) {
@@ -247,7 +247,7 @@ impl<'n> Asked<'n> {
         let file = file.trim_end_matches('/');
         match index.entry(file).map(|entry| entry.kind()) {
             Some(EntryKind::Dir) => {
-                let written = render::echoed(written);
+                let written = echoed(written);
                 return Self::Wrong(format!(
                     "{written}: a directory - pass it as path, or as Name@{written}, with the names it defines"
                 ));
@@ -272,7 +272,7 @@ impl<'n> Asked<'n> {
                 place,
                 line,
             },
-            Err(line) => Self::Wrong(format!("{}: {line}", render::echoed(written))),
+            Err(line) => Self::Wrong(format!("{}: {line}", echoed(written))),
         }
     }
 
@@ -356,8 +356,8 @@ fn held_place(index: &Index, place: &str) -> Result<Option<String>, String> {
     match index.entry(place).map(|entry| entry.kind()) {
         Some(EntryKind::Dir) => Ok(Some(format!("{place}/"))),
         Some(_) => Ok(Some(place.to_owned())),
-        None if place.len() > render::ECHOED_BYTES => {
-            Err(format!("nothing is indexed at {}", render::echoed(place)))
+        None if place.len() > ECHOED_BYTES => {
+            Err(format!("nothing is indexed at {}", echoed(place)))
         }
         None => Err(paths::unheld(
             index,

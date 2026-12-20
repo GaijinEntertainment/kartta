@@ -55,7 +55,7 @@ use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
 use serde_json::json;
 
-use super::{Arguments, from_root, loaded_upfront, schema};
+use super::{Arguments, echoed, from_root, loaded_upfront, schema};
 use crate::languages::CATALOG;
 use crate::render::unrecorded_uses;
 use crate::server::{Server, selected};
@@ -139,7 +139,7 @@ impl Server {
             return Ok(MISSING.to_owned());
         }
         let mut languages: Vec<String> = (arguments.strings(&LANGUAGE_NAMES).iter())
-            .map(|language| render::echoed(&language.trim().to_lowercase()).into_owned())
+            .map(|language| echoed(&language.trim().to_lowercase()).into_owned())
             .filter(|language| !language.is_empty())
             .collect();
         languages.dedup();

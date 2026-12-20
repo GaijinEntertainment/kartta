@@ -15,7 +15,7 @@ use super::{
     FileUsers, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject, Usages, Used, WALKED,
 };
 use crate::render::{Graphless, SUGGESTIONS, kind, span};
-use crate::server::compact::{counted, left_out_line};
+use crate::server::compact::{counted, echoed, left_out_line};
 
 /// How many bytes an answer holds before its sections are cut: a client moves a tool result past 50,000 characters out
 /// of the agent's context, and agent runs read a usages answer of about 5,000.
@@ -36,9 +36,6 @@ const LINE_BYTES: usize = 160;
 /// The fewest bytes a row takes, its line number and its brackets: a block whose rows cannot fit at this size is left
 /// out before its file is read.
 const ROW_BYTES_LEAST: usize = 10;
-
-/// How many bytes of a subject or a name an answer echoes.
-const ECHO_BYTES: usize = 200;
 
 /// The most bytes a file-level user's block takes past its path: its row's line number, its line of code cut at
 /// [`LINE_BYTES`], its label and its mark.
@@ -156,19 +153,6 @@ pub(super) fn graphless(engine: &Engine, file: &str) -> String {
         }
         Graphless::Unheld(family) => format!("{file}: the {family} graph holds no record of it"),
     }
-}
-
-/// `text` as an answer echoes what a call wrote: whole up to [`ECHO_BYTES`], else cut at a character and ending with
-/// `…`.
-pub(super) fn echoed(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.len() <= ECHO_BYTES {
-        return text.into();
-    }
-    let mut cut = ECHO_BYTES;
-    while !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    format!("{}…", &text[..cut]).into()
 }
 
 /// A definition as a line names it to pin: its qualified name, its language and kind, and where it starts.

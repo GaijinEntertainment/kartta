@@ -362,6 +362,21 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {noun}")
 }
 
+/// How many bytes of a value a call wrote an answer echoes: past them it ends with `…`, so a wrong value cannot crowd
+/// the answer out.
+const ECHOED_BYTES: usize = 200;
+
+/// `written` as an answer echoes it: whole up to [`ECHOED_BYTES`], else cut at a character and ending with `…`.
+fn echoed(written: &str) -> Cow<'_, str> {
+    if written.len() <= ECHOED_BYTES {
+        return Cow::Borrowed(written);
+    }
+    Cow::Owned(format!(
+        "{}…",
+        &written[..written.floor_char_boundary(ECHOED_BYTES)]
+    ))
+}
+
 /// The line that ends an answer showing a line cut to at most `shown` of its bytes, which `[... omitted N bytes]`
 /// marks: no excerpt shows such a line whole, and a grep shows the bytes around each pattern's first match on a line.
 fn line_cut_line(shown: usize) -> String {
