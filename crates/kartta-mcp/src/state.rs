@@ -341,6 +341,23 @@ impl Dropped {
     }
 }
 
+/// A request refused at the bound, every root held still building: the bound, and the roots as a miss lists them.
+#[derive(Debug)]
+pub(crate) struct Full {
+    pub(crate) bound: NonZeroUsize,
+    pub(crate) held: String,
+}
+
+impl From<Full> for String {
+    /// The tool error of an `index_root` refused at the bound.
+    fn from(Full { bound, held }: Full) -> Self {
+        format!(
+            "this server holds KARTTA_MAX_ROOTS={bound} roots, each still building: {held} - call index_root again \
+             once index_stats shows one built"
+        )
+    }
+}
+
 /// Where the server keeps the roots it indexes, at most `bound` of them: for each, a build under way, the engine it
 /// built, or why its build failed.
 #[derive(Debug)]
@@ -500,7 +517,7 @@ impl Roots {
         self: &Arc<Self>,
         mut request: Request,
         options: BuildOptions,
-    ) -> Result<Started, String> {
+    ) -> Result<Started, Full> {
         let (mut table, found) = self.find(&request.root);
         let at = found.as_ref().ok().copied();
         if let Some(at) = at {
@@ -692,7 +709,7 @@ impl Table {
     /// Makes room for one more root under `bound`: drops a root that holds no build, one that failed before one that
     /// is ready and else the least recently asked, and answers its state with the root it dropped; or the error that
     /// names the roots when every one of them builds.
-    fn room(&mut self, bound: NonZeroUsize) -> Result<Option<(State, Dropped)>, String> {
+    fn room(&mut self, bound: NonZeroUsize) -> Result<Option<(State, Dropped)>, Full> {
         if self.roots.len() < bound.get() {
             return Ok(None);
         }
@@ -703,11 +720,10 @@ impl Table {
                 (matches!(root.state, State::Ready(_)), root.asked)
             })
         else {
-            return Err(format!(
-                "this server holds KARTTA_MAX_ROOTS={bound} roots, each still building: {} - call index_root again \
-                 once index_stats shows one built",
-                self.listing()
-            ));
+            return Err(Full {
+                bound,
+                held: self.listing(),
+            });
         };
         let dropped = self.roots.remove(at);
         let why = if matches!(dropped.state, State::Failed(_)) {
@@ -1336,7 +1352,7 @@ mod tests {
         let alone = roots.building.lock().unwrap();
 
         let building = roots.start(request(first.path()), options.clone()).unwrap();
-        let refused = roots.start(request(second.path()), options).unwrap_err();
+        let refused = String::from(roots.start(request(second.path()), options).unwrap_err());
         drop(alone);
 
         assert_eq!(
