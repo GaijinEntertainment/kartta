@@ -6608,6 +6608,90 @@ fn find_references_counts_the_calls_find_callers_could_not_bind() {
     );
 }
 
+/// The answers to `calls` over a Rust crate where `imports` makes two calls of `cancel` on one line and
+/// `two_lines` makes them on two, each on a value whose type the graph does not follow.
+fn answers_over_ambiguous_calls_on_one_line(calls: &[(&str, Value)]) -> Vec<String> {
+    answers_over(
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "mod a;\nmod b;\nmod zz;\n"),
+            ("src/a/mod.rs", "mod token;\n"),
+            ("src/b/mod.rs", "mod other;\n"),
+            (
+                "src/a/token.rs",
+                "pub struct Token;\nimpl Token {\n    pub fn cancel(&self) {}\n}\n",
+            ),
+            (
+                "src/b/other.rs",
+                "pub struct Other;\nimpl Other {\n    pub fn cancel(&self) {}\n}\n",
+            ),
+            (
+                "src/zz/mod.rs",
+                "pub fn made() -> impl Sized {\n    0\n}\npub fn imports() {\n    \
+                 made().cancel(); made().cancel();\n}\npub fn two_lines() {\n    made().cancel();\n    \
+                 made().cancel();\n}\n",
+            ),
+        ],
+        calls,
+    )
+}
+
+#[test]
+fn ambiguous_calls_of_one_holder_on_one_line_list_as_one_record_that_counts_them() {
+    let answers = answers_over_ambiguous_calls_on_one_line(&[
+        ("find_callers", json!({"name": "Token::cancel", "hops": 1})),
+        ("find_references", json!({"name": "Token::cancel"})),
+    ]);
+    let records = |answer: &str| -> Vec<String> {
+        (answer.lines())
+            .filter(|line| line.starts_with("<ambiguous "))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    for (answer, site) in [(&answers[0], ""), (&answers[1], r#" site="call""#)] {
+        assert!(answer.contains(r#"ambiguous="4">"#), "{answer}");
+        assert_eq!(
+            records(answer),
+            [
+                format!(
+                    r#"<ambiguous name="imports" loc="src/zz/mod.rs:4-6" at="5"{site} calls="2"/>"#
+                ),
+                format!(r#"<ambiguous name="two_lines" loc="src/zz/mod.rs:7-10" at="8"{site}/>"#),
+                format!(r#"<ambiguous name="two_lines" loc="src/zz/mod.rs:7-10" at="9"{site}/>"#),
+            ],
+            "the two calls on one line list as one record that counts them"
+        );
+    }
+}
+
+#[test]
+fn ambiguous_uses_of_one_holder_on_one_line_list_as_one_record_that_counts_them() {
+    let answers = answers_over(
+        &[
+            (
+                "config.py",
+                "class Config:\n    def __init__(self):\n        self.timeout = 0\n",
+            ),
+            (
+                "main.py",
+                "def run(cfg, other):\n    return cfg.timeout + other.timeout\n",
+            ),
+        ],
+        &[("find_references", json!({"name": "config.Config.timeout"}))],
+    );
+
+    assert!(answers[0].contains(r#"ambiguous="2">"#), "{}", answers[0]);
+    assert!(
+        answers[0].contains(concat!(
+            r#"<ambiguous name="run" qn="main.run" loc="main.py:1-2" at="2" site="read" uses="2"/>"#,
+            "\n</match>",
+        )),
+        "the two reads on one line list as one record that counts them: {}",
+        answers[0]
+    );
+}
+
 #[test]
 fn the_impact_tools_count_the_calls_find_callers_could_not_bind() {
     let answers = answers_over_shared_method_names(&[

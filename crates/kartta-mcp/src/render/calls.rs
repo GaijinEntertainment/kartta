@@ -442,22 +442,24 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
             .count("ambiguous_excluded", self.excluded)
     }
 
-    /// The `<ambiguous>` records: those kept, each with the symbol that holds it, its line,
-    /// and how a use touches the name where `uses` asks; then `cut`, the line that says how to reach the rest, where
-    /// the cap cut them.
+    /// The `<ambiguous>` records: those kept, each with the symbol that holds it, its line, how a use touches the
+    /// name where `uses` asks, and how many calls or uses it stands for where its holder makes more than one alike on
+    /// its line; then `cut`, the line that says how to reach the rest, where the cap cut them.
     fn records(&self, uses: bool, cut: &str) -> Vec<String> {
         let cut = (self.kept_total > self.kept.len()).then(|| cut.to_owned());
-        (self.kept.iter())
-            .map(|site| {
-                let touch = if site.call {
-                    "call"
+        (self.kept.chunk_by(|left, right| left == right))
+            .map(|alike| {
+                let site = alike[0];
+                let (touch, sites) = if site.call {
+                    ("call", "calls")
                 } else {
-                    site.access.label()
+                    (site.access.label(), "uses")
                 };
                 named("ambiguous", &site.site_of)
                     .attr("loc", span(&site.site_of))
                     .attr("at", site.line)
                     .optional("site", uses.then_some(touch))
+                    .optional(sites, (alike.len() > 1).then_some(alike.len()))
                     .close()
             })
             .chain(cut)
