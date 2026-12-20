@@ -5,7 +5,7 @@ use foldhash::fast::FixedState;
 use hashbrown::HashSet;
 use kartta_lang::{SymbolFlags, SymbolKind};
 
-use crate::calls::{Calls, Edge, Limits, Reached, WalkState};
+use crate::calls::{Calls, Edge, FileScope, Limits, Reached, WalkState};
 use crate::graph::{Definition, Graph, narrow};
 use crate::stored::SymbolAt;
 
@@ -171,6 +171,12 @@ pub struct SegmentSymbol<'g> {
     /// or above, as [`Walk::value_reads`](crate::Walk::value_reads) counts them: code may call it through any of
     /// them, and the blast does not follow them. 0 for a symbol of any other kind.
     pub value_reads: usize,
+    /// The files whose top level, outside every definition, calls or uses its name and sees it, at the confidence floor
+    /// or above, as [`References::file_scope`](crate::References::file_scope) lists them: neither the direct calls nor
+    /// the blast hold them.
+    pub file_scope: Vec<FileScope<'g>>,
+    /// The files of [`file_scope`](Self::file_scope) the confidence floor left out.
+    pub file_scope_below_confidence: usize,
 }
 
 /// The symbols a range of lines in one file overlaps, and the files that file includes and is included by.
@@ -194,7 +200,8 @@ impl Graph {
     /// `1..=u32::MAX` asks about the whole file, and a range that starts past its end overlaps no symbol.
     ///
     /// A declaration answers for the definition it links to. A field, a variable or a constant also answers its direct
-    /// users, the symbols whose code reads or writes it, and the walk from it starts from them. The direct calls take
+    /// users, the symbols whose code reads or writes it, and the walk from it starts from them. Each symbol also answers
+    /// the files whose top level names it, as [`Graph::references`] lists them. The direct calls take
     /// the confidence floor of the limits, and each side lists at most the query's call limit; their depth and symbol
     /// cap bound the walk over each symbol's callers, and their depth the files that include the file. Calls and uses
     /// are resolved when this asks, and each name's sites once for the whole segment.
@@ -326,6 +333,8 @@ impl<'g> Analysis<'g> {
         let blast = self.blast(at, root, includers);
         let value_reads = self.calls.value_reads(root, floor);
         let (ambiguous, ambiguous_other_arity) = self.calls.ambiguous_calls(root);
+        let (file_scope, file_scope_below_confidence) =
+            self.graph.file_scope_of(&self.calls, root, floor);
 
         SegmentSymbol {
             definition: self.graph.definition_at(at),
@@ -337,6 +346,8 @@ impl<'g> Analysis<'g> {
             unresolved,
             blast,
             value_reads,
+            file_scope,
+            file_scope_below_confidence,
         }
     }
 

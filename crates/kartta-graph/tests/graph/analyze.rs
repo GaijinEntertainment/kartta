@@ -8,8 +8,8 @@ use kartta_graph::{
     SegmentQuery,
 };
 use kartta_lang::{
-    Access, Callable, CallableRole, Conventions, Extraction, IncludeRef, Receiver, Symbol,
-    SymbolFlags, SymbolId, SymbolKind, UseRef, ValueUses,
+    Access, Callable, CallableRole, Conventions, Extraction, FILE_SCOPE, IncludeRef, Receiver,
+    Symbol, SymbolFlags, SymbolId, SymbolKind, UseRef, ValueUses,
 };
 
 struct File {
@@ -358,6 +358,64 @@ fn a_constant_lists_the_symbols_that_read_or_write_it_and_its_blast_walks_on_fro
     assert_eq!(limit.blast.reach, 3);
     assert_eq!(limit.blast.by_depth, [2, 1]);
     assert_eq!(limit.blast.affected_files, 2);
+}
+
+/// A segment symbol's name, the file, confidence and line of each file whose top level names it, and how many such
+/// files the floor left out.
+type TopLevelUsers = (String, Vec<(String, u8, u32)>, usize);
+
+#[test]
+fn each_symbol_lists_the_files_whose_top_level_names_it_and_sees_it() {
+    let graph = graph_reading_included_values(vec![
+        File::new("lib/limits.h")
+            .constant("LIMIT", 1)
+            .function("clamp", (3, 5)),
+        File::new("app/boot.c")
+            .includes("lib/limits.h")
+            .uses(FILE_SCOPE.0, "LIMIT", (4, Access::Read))
+            .calls(FILE_SCOPE.0, "clamp", 6),
+        File::new("tools/other.c").uses(FILE_SCOPE.0, "LIMIT", (2, Access::Read)),
+    ]);
+    let top_level = |min_confidence: u8| -> Vec<TopLevelUsers> {
+        let limits = Limits::new(1).with_min_confidence(min_confidence);
+        let segment = graph
+            .analyze_segment("lib/limits.h", 1..=u32::MAX, limits)
+            .expect("held");
+        (segment.symbols.iter())
+            .map(|symbol| {
+                let files = (symbol.file_scope.iter())
+                    .map(|scope| (scope.file.to_owned(), scope.confidence, scope.line))
+                    .collect();
+                let name = symbol.definition.name.to_owned();
+                (name, files, symbol.file_scope_below_confidence)
+            })
+            .collect()
+    };
+
+    assert_eq!(
+        top_level(0),
+        [
+            (
+                "LIMIT".to_owned(),
+                vec![("app/boot.c".to_owned(), 70, 4)],
+                0
+            ),
+            (
+                "clamp".to_owned(),
+                vec![("app/boot.c".to_owned(), 70, 6)],
+                0
+            ),
+        ],
+        "the file that includes the header, at its line, and not tools/other.c, which sees neither"
+    );
+    assert_eq!(
+        top_level(75),
+        [
+            ("LIMIT".to_owned(), Vec::new(), 1),
+            ("clamp".to_owned(), Vec::new(), 1),
+        ],
+        "a floor above an include drops the file and counts it"
+    );
 }
 
 #[test]
