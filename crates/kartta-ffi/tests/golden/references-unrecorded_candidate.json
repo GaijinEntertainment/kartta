@@ -1,0 +1,87 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "ambiguous": 0,
+          "below_confidence": 0,
+          "candidates": [
+            {
+              "count": 0,
+              "data_uses_unrecorded": true,
+              "symbol": {
+                "end_line": 2,
+                "exported": true,
+                "file": "rust/value.rs",
+                "kind": "field",
+                "line": 2,
+                "name": "value",
+                "owner": "Reading",
+                "qualified_name": "Reading::value"
+              }
+            }
+          ],
+          "counts": {
+            "calls": 0,
+            "reads": 0,
+            "types": 0,
+            "updates": 0,
+            "writes": 0
+          },
+          "graph": "rust",
+          "passed_over": 1,
+          "sites": [],
+          "symbol": {
+            "end_line": 7,
+            "exported": true,
+            "file": "rust/value.rs",
+            "kind": "func",
+            "line": 5,
+            "name": "value",
+            "qualified_name": "value",
+            "signature": "pub fn value() -> u32"
+          },
+          "total": 0
+        }
+      ],
+      "namesakes": [
+        {
+          "definition": {
+            "end_line": 7,
+            "exported": true,
+            "file": "rust/value.rs",
+            "kind": "func",
+            "line": 5,
+            "name": "value",
+            "qualified_name": "value",
+            "signature": "pub fn value() -> u32"
+          },
+          "graph": "rust",
+          "picked": true,
+          "sites": 0
+        },
+        {
+          "definition": {
+            "end_line": 2,
+            "exported": true,
+            "file": "rust/value.rs",
+            "kind": "field",
+            "line": 2,
+            "name": "value",
+            "owner": "Reading",
+            "qualified_name": "Reading::value"
+          },
+          "graph": "rust",
+          "picked": false,
+          "sites": 0
+        }
+      ]
+    }
+  },
+  "method": "references",
+  "params": {
+    "lang": "rust",
+    "limit": 500,
+    "name": "value"
+  }
+}

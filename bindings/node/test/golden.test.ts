@@ -96,7 +96,9 @@ import referencesSuggestUnmatched from '#golden/references-suggest_unmatched.jso
 import referencesSuggested from '#golden/references-suggested.json' with {type: 'json'};
 import referencesType from '#golden/references-type.json' with {type: 'json'};
 import referencesUnmatched from '#golden/references-unmatched.json' with {type: 'json'};
+import referencesUnrecordedCandidate from '#golden/references-unrecorded_candidate.json' with {type: 'json'};
 import referencesUnrecordedData from '#golden/references-unrecorded_data.json' with {type: 'json'};
+import referencesUnrecordedTypeCandidate from '#golden/references-unrecorded_type_candidate.json' with {type: 'json'};
 import references from '#golden/references.json' with {type: 'json'};
 import refreshIds from '#golden/refresh-ids.json' with {type: 'json'};
 import refreshPaths from '#golden/refresh-paths.json' with {type: 'json'};
@@ -212,7 +214,9 @@ const laterGoldens = {
 	'references-suggested': referencesSuggested,
 	'references-type': referencesType,
 	'references-unmatched': referencesUnmatched,
+	'references-unrecorded_candidate': referencesUnrecordedCandidate,
 	'references-unrecorded_data': referencesUnrecordedData,
+	'references-unrecorded_type_candidate': referencesUnrecordedTypeCandidate,
 	'refresh-ids': refreshIds,
 	'refresh-paths': refreshPaths,
 	'resolution-past_bound': resolutionPastBound,

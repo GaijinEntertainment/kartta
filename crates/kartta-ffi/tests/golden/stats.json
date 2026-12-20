@@ -7,10 +7,10 @@
         "hit_bytes": 0,
         "hits": 0,
         "merged": 0,
-        "misses": 30,
+        "misses": 34,
         "orphans": 0,
-        "published": 30,
-        "published_bytes": 7046,
+        "published": 34,
+        "published_bytes": 7838,
         "skipped_merges": 0,
         "unopened": 0,
         "unpublished": 0,
@@ -18,11 +18,11 @@
         "unremoved": 0
       },
       "content_index": {
-        "bytes": 788891,
-        "files": 16,
-        "trigrams": 737
+        "bytes": 789188,
+        "files": 18,
+        "trigrams": 806
       },
-      "entries": 20,
+      "entries": 22,
       "errors": {
         "listed": [],
         "total": 0
@@ -52,44 +52,46 @@
           "writes": 0
         },
         {
-          "calls": 3,
-          "files": 5,
+          "calls": 4,
+          "files": 6,
           "files_without_symbols": 0,
           "includers": "the files whose #include names this file, and none through a #include of a macro",
           "includes": 3,
           "kinds": {
             "class": 2,
-            "func": 4,
+            "field": 1,
+            "func": 6,
             "method": 4,
+            "struct": 1,
             "var": 1
           },
           "local_calls": 0,
           "name": "cpp",
-          "reads": 0,
-          "symbols": 11,
+          "reads": 1,
+          "symbols": 15,
           "type_uses_unrecorded": true,
           "types": 0,
           "updates": 0,
-          "uses": 0,
+          "uses": 1,
           "writes": 0
         },
         {
           "calls": 0,
-          "files": 2,
+          "files": 3,
           "files_without_symbols": 0,
           "includers": "the files whose bodiless mod declaration loads this file, so a crate root has none, and not a file that only names its items in a use declaration or a path",
           "includes": 0,
           "kinds": {
-            "field": 1,
-            "func": 3,
+            "field": 2,
+            "func": 5,
             "iface": 1,
             "method": 2,
-            "struct": 1
+            "struct": 2
           },
           "local_calls": 1,
           "name": "rust",
           "reads": 0,
-          "symbols": 8,
+          "symbols": 12,
           "type_uses_unrecorded": true,
           "types": 0,
           "unrecorded_data": [
@@ -111,19 +113,19 @@
         },
         {
           "cached": 0,
-          "claimed": 5,
+          "claimed": 6,
           "family": "cpp",
-          "held": 5,
+          "held": 6,
           "name": "cpp",
-          "read": 5
+          "read": 6
         },
         {
           "cached": 0,
-          "claimed": 2,
+          "claimed": 3,
           "family": "rust",
-          "held": 2,
+          "held": 3,
           "name": "rust",
-          "read": 2
+          "read": 3
         }
       ],
       "memory": {
