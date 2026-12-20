@@ -363,7 +363,7 @@ lost, and what would reopen it.
 - [4.71 Spell each count concept of an MCP answer with one word](/design-docs/adr/4.71-mcp-count-vocabulary.md)
 - [4.72 List a symbol's callers by hop, test and generated code last within each](/design-docs/adr/4.72-caller-list-order.md)
 - [4.73 Mark the definitions find_unused lists that their language exports](/design-docs/adr/4.73-mcp-unused-exports.md)
-- [4.74 Answer find_symbols with fuzzy hits only when no keyword matches](/design-docs/adr/4.74-mcp-fuzzy-hits.md)
+- [4.74 Answer fuzzy hits only when no keyword matches](/design-docs/adr/4.74-mcp-fuzzy-hits.md)
 - [4.75 List the calls a walk over callees could not follow, each with why](/design-docs/adr/4.75-mcp-unbound-callees.md)
 - [4.81 Name in each MCP answer what its filters selected](/design-docs/adr/4.81-mcp-filter-selection.md)
 - [4.82 Bound a find_callees answer by the size of its records](/design-docs/adr/4.82-mcp-callee-answer-size.md)
