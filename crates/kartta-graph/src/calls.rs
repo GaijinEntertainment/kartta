@@ -157,6 +157,11 @@ pub struct Walk<'g> {
     /// [`reached`](Self::reached). Counted for the root alone, so every depth counts the same;
     /// a root local to a body counts none, and neither does a walk over callees.
     pub ambiguous: usize,
+    /// The calls of the root's name left ambiguous and made as [`ambiguous`](Self::ambiguous) counts them, but
+    /// passing a count of arguments the root does not take, which [`ambiguous`](Self::ambiguous) leaves out: none of
+    /// them can call the root. Counted as [`ambiguous`](Self::ambiguous) is, so none for a root local to a body or a
+    /// walk over callees.
+    pub ambiguous_other_arity: usize,
     /// The first of the [`ambiguous`](Self::ambiguous) calls, at most the limits'
     /// [`ambiguous`](Limits::ambiguous), in the order [`Ambiguous`] gives.
     pub ambiguous_sites: Vec<Ambiguous<'g>>,
@@ -376,6 +381,9 @@ pub struct References<'g> {
     /// no other tier picked one of the members of the name, and those of the own receiver that several bases may
     /// hold: any of them, this one included, may be meant. The uses are counted for a member only.
     pub ambiguous: usize,
+    /// The calls of the symbol's name that [`Walk::ambiguous_other_arity`] counts for a walk from it, which
+    /// [`ambiguous`](Self::ambiguous) leaves out.
+    pub ambiguous_other_arity: usize,
     /// The first of the [`ambiguous`](Self::ambiguous) calls and uses that the query's access keeps, at most its limit,
     /// in the order [`Ambiguous`] gives; the confidence floor bounds none, since none binds.
     pub ambiguous_sites: Vec<Ambiguous<'g>>,
@@ -629,6 +637,7 @@ impl Graph {
         walk.below_confidence += below_confidence;
         let ambiguous = calls.ambiguous(root, false, SiteQuery::new(limits.ambiguous));
         walk.ambiguous = ambiguous.total;
+        walk.ambiguous_other_arity = ambiguous.other_arity;
         walk.ambiguous_sites = ambiguous.sites;
         (walk.passed_over, walk.candidates) =
             calls.passed_over(selector, root, Calls::caller_count);
@@ -759,6 +768,7 @@ impl Graph {
             counts,
             file_scope,
             ambiguous: ambiguous.total,
+            ambiguous_other_arity: ambiguous.other_arity,
             ambiguous_sites: ambiguous.sites,
             local_value: self.is_local_value(root),
         })
@@ -899,6 +909,7 @@ struct Uncertain {
 /// The calls and uses [`Walk::ambiguous`] or [`References::ambiguous`] counts, and the first of them.
 struct AmbiguousSites<'g> {
     total: usize,
+    other_arity: usize,
     sites: Vec<Ambiguous<'g>>,
 }
 
@@ -1054,16 +1065,21 @@ impl<'g> Calls<'g> {
         [true, through_a_receiver]
     }
 
-    pub(crate) fn ambiguous_calls(&mut self, at: SymbolAt) -> usize {
+    /// The calls of `at`'s name [`Walk::ambiguous`] counts, and those [`Walk::ambiguous_other_arity`] counts.
+    pub(crate) fn ambiguous_calls(&mut self, at: SymbolAt) -> (usize, usize) {
         let ways = self.counted_ways(at);
         self.calls_of_ways(at, ways)
     }
 
     /// The calls of `root`'s name left ambiguous, made in the ways `[bare, through_a_receiver]` count, but for those
-    /// whose count of arguments `root` does not take.
-    fn calls_of_ways(&self, root: SymbolAt, [bare, through_a_receiver]: [bool; 2]) -> usize {
+    /// whose count of arguments `root` does not take; then those.
+    fn calls_of_ways(
+        &self,
+        root: SymbolAt,
+        [bare, through_a_receiver]: [bool; 2],
+    ) -> (usize, usize) {
         let Some(uncertain) = self.uncertain.get(&self.graph.sym(root).name) else {
-            return 0;
+            return (0, 0);
         };
         let counted = |made| if made { through_a_receiver } else { bare };
         let turned_away: usize = (uncertain.ambiguous_counted.iter())
@@ -1072,15 +1088,15 @@ impl<'g> Calls<'g> {
             })
             .map(|&(_, _, calls)| calls)
             .sum();
-        [
+        let made: usize = [
             (bare, uncertain.ambiguous_bare),
             (through_a_receiver, uncertain.ambiguous_through_a_receiver),
         ]
         .iter()
         .filter(|&&(counted, _)| counted)
         .map(|&(_, calls)| calls)
-        .sum::<usize>()
-            - turned_away
+        .sum();
+        (made - turned_away, turned_away)
     }
 
     /// How many calls of `root`'s name [`ambiguous_calls`](Self::ambiguous_calls) counts, with `uses` the uses of its
@@ -1094,10 +1110,12 @@ impl<'g> Calls<'g> {
             0
         };
         let ways = self.counted_ways(root);
-        let total = self.calls_of_ways(root, ways) + ambiguous_uses;
+        let (calls, other_arity) = self.calls_of_ways(root, ways);
+        let total = calls + ambiguous_uses;
         if query.limit == 0 || total == 0 {
             return AmbiguousSites {
                 total,
+                other_arity,
                 sites: Vec::new(),
             };
         }
@@ -1150,7 +1168,11 @@ impl<'g> Calls<'g> {
                 }
             })
             .collect();
-        AmbiguousSites { total, sites }
+        AmbiguousSites {
+            total,
+            other_arity,
+            sites,
+        }
     }
 
     fn wanting(graph: &'g Graph, wanted: Wanted) -> Self {
@@ -2209,6 +2231,7 @@ impl<'g> Calls<'g> {
             unresolved: self.unresolved,
             unbound: std::mem::take(&mut self.unbound),
             ambiguous: 0,
+            ambiguous_other_arity: 0,
             ambiguous_sites: Vec::new(),
             file_scope: Vec::new(),
             self_call: self_call.filter(|_| !dropped).map(|edge| SelfCall {
