@@ -25,7 +25,7 @@ struct PathCall {
     nearest: &'static str,
 }
 
-const PATH_CALLS: [PathCall; 15] = [
+const PATH_CALLS: [PathCall; 16] = [
     PathCall {
         tool: "file_outline",
         arguments: r#"{"file": "{}"}"#,
@@ -126,6 +126,13 @@ const PATH_CALLS: [PathCall; 15] = [
     },
     PathCall {
         tool: "read_definitions",
+        arguments: r#"{"names": ["New"], "path_prefix": "{}"}"#,
+        path: "pkg/",
+        label: "path_prefix: ",
+        nearest: "pkg",
+    },
+    PathCall {
+        tool: "read_definitions",
         arguments: r#"{"names": ["New"], "from": "{}"}"#,
         path: "pkg/service.go",
         label: "from: ",
@@ -170,24 +177,46 @@ fn a_path_with_a_leading_dot_slash_answers_as_the_path_after_it() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn a_path_with_backslashes_between_its_names_answers_on_windows_as_the_path_with_slashes() {
+    let (_tree, mut client) = indexed();
+
+    for PathCall {
+        tool,
+        arguments,
+        path,
+        ..
+    } in PATH_CALLS
+    {
+        let plain = client.answer(tool, &spelled(arguments, path));
+        let backslashed = path.replace('/', "\\");
+        for path in [format!(".\\{backslashed}"), backslashed] {
+            let answer = client.answer(tool, &spelled(arguments, &path));
+
+            assert_eq!(answer, plain, "{tool} {arguments} with {path}");
+        }
+    }
+}
+
 #[test]
 fn a_misspelled_path_is_a_tool_error_naming_its_fault_and_the_nearest_held_path() {
     let (_tree, mut client) = indexed();
 
     for call in PATH_CALLS {
         let backslashed = call.path.replace('/', "\\");
+        let drive = format!("C:\\repo\\{backslashed}");
+        let read_drive = if cfg!(windows) {
+            drive.replace('\\', "/")
+        } else {
+            drive.clone()
+        };
         for (path, fault) in [
             (
                 backslashed.clone(),
                 format!("{backslashed:?} separates its names with \\"),
             ),
-            (
-                format!("C:\\repo\\{backslashed}"),
-                format!(
-                    "{:?} starts with the drive C:",
-                    format!("C:\\repo\\{backslashed}")
-                ),
-            ),
+            (drive, format!("{read_drive:?} starts with the drive C:")),
             (
                 format!("/repo/{}", call.path),
                 format!("{:?} is absolute", format!("/repo/{}", call.path)),
@@ -200,6 +229,9 @@ fn a_misspelled_path_is_a_tool_error_naming_its_fault_and_the_nearest_held_path(
                 ),
             ),
         ] {
+            if cfg!(windows) && path == backslashed {
+                continue;
+            }
             let answer = client.call(call.tool, &spelled(call.arguments, &path));
 
             assert!(answer.is_error, "{} {path}: {}", call.tool, answer.text);

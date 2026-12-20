@@ -82,6 +82,7 @@ fn a_call_that_names_no_repository_outside_every_repository_answers_how_to_name_
     );
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_misspelled_path_names_glob_as_the_tool_that_prints_a_path() {
     let tree = common::go_module();
@@ -96,5 +97,121 @@ fn a_misspelled_path_names_glob_as_the_tool_that_prints_a_path() {
             "{misspelled}, with / between names, as glob prints it;"
         )),
         "{answer}"
+    );
+}
+
+/// `answer` with each argument of `arguments` it echoes spelled as `slashed` spells it.
+#[cfg(windows)]
+fn echoed_as(answer: &str, arguments: &serde_json::Value, slashed: &serde_json::Value) -> String {
+    let mut answer = answer.to_owned();
+    for (key, written) in arguments.as_object().expect("the arguments are an object") {
+        if let (Some(written), Some(read)) = (written.as_str(), slashed[key].as_str()) {
+            answer = answer.replace(written, read);
+        }
+    }
+    answer
+}
+
+#[cfg(windows)]
+#[test]
+fn a_path_with_backslashes_between_its_names_answers_on_windows_as_the_path_with_slashes() {
+    let tree = common::go_module();
+    let mut client = compact_in(tree.path(), &[tree.path()]);
+
+    for (tool, backslashed, slashed) in [
+        (
+            "glob",
+            json!({"pattern": r"cmd\app/"}),
+            json!({"pattern": "cmd/app/"}),
+        ),
+        (
+            "glob",
+            json!({"path": r"cmd\app"}),
+            json!({"path": "cmd/app"}),
+        ),
+        (
+            "glob",
+            json!({"pattern": r".\pkg\service.go"}),
+            json!({"pattern": "pkg/service.go"}),
+        ),
+        (
+            "grep",
+            json!({"pattern": "Greet", "path": r"cmd\app"}),
+            json!({"pattern": "Greet", "path": "cmd/app"}),
+        ),
+        (
+            "read_definitions",
+            json!({"names": r"pkg\service.go"}),
+            json!({"names": "pkg/service.go"}),
+        ),
+        (
+            "read_definitions",
+            json!({"names": r"pkg\service.go:7"}),
+            json!({"names": "pkg/service.go:7"}),
+        ),
+        (
+            "read_definitions",
+            json!({"names": r"New@pkg\service.go"}),
+            json!({"names": "New@pkg/service.go"}),
+        ),
+        (
+            "read_definitions",
+            json!({"names": "New", "path": r"pkg\"}),
+            json!({"names": "New", "path": "pkg/"}),
+        ),
+        (
+            "find_usages",
+            json!({"of": r"pkg\service.go"}),
+            json!({"of": "pkg/service.go"}),
+        ),
+        (
+            "find_usages",
+            json!({"of": r"New@pkg\service.go"}),
+            json!({"of": "New@pkg/service.go"}),
+        ),
+        (
+            "find_call_path",
+            json!({"from": r"main@cmd\app", "to": "Greet"}),
+            json!({"from": "main@cmd/app", "to": "Greet"}),
+        ),
+    ] {
+        let plain = client.answer(tool, &slashed);
+        let answer = client.answer(tool, &backslashed);
+
+        assert_eq!(
+            echoed_as(read_from(&answer, tree.path()), &backslashed, &slashed),
+            read_from(&plain, tree.path()),
+            "{tool} {backslashed}"
+        );
+    }
+    let escaped = client.answer("glob", &json!({"pattern": r"cmd\app\*.go"}));
+    assert!(
+        !escaped.contains("main.go"),
+        "a glob reads \\ as its escape: {escaped}"
+    );
+    let escaped = client.answer(
+        "grep",
+        &json!({"pattern": "package", "path": r"cmd\app\*.go"}),
+    );
+    assert!(
+        !escaped.contains("main.go"),
+        "a glob path reads \\ as its escape: {escaped}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_name_a_backslash_qualifies_reads_on_windows_as_written() {
+    let tree = common::tree(&[(
+        "src/Models/User.php",
+        "<?php\nnamespace App\\Models;\n\nclass User {}\n",
+    )]);
+    let mut client = compact_in(tree.path(), &[tree.path()]);
+
+    let answer = client.answer("read_definitions", &json!({"names": r"App\Models\User"}));
+
+    assert_eq!(
+        read_from(&answer, tree.path()),
+        "src/Models/User.php:4 (php class App\\Models\\User)\n4\tclass User {}"
     );
 }

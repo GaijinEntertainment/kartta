@@ -32,6 +32,8 @@
 
 mod render;
 
+use std::borrow::Cow;
+
 use kartta::{Definition, Graph, Selector, SourceOptions};
 use kartta_fs::{EntryKind, Index};
 use rmcp::model::JsonObject;
@@ -39,7 +41,9 @@ use rmcp::{tool, tool_router};
 use serde_json::json;
 
 use self::render::{Found, Missed, Section};
-use super::{Arguments, ECHOED_BYTES, echoed, from_root, loaded_upfront, schema};
+use super::{
+    Arguments, ECHOED_BYTES, echoed, from_root, from_root_as_written, loaded_upfront, schema,
+};
 use crate::ToolSet;
 use crate::languages::CATALOG;
 use crate::paths::{self, Wanted};
@@ -176,7 +180,7 @@ fn read_from(root: &std::path::Path, name: &str) -> String {
         Some((symbol, place)) if !symbol.is_empty() => {
             format!("{symbol}@{}", from_root(root, place))
         }
-        _ => from_root(root, name),
+        _ => from_root_as_written(root, name),
     }
 }
 
@@ -200,6 +204,10 @@ fn answer(indexed: &Indexed, call: &Call) -> String {
         Err(line) => return format!("path: {line}"),
     };
     let searched = selected(indexed, languages);
+    let names: Vec<Cow<'_, str>> = names
+        .iter()
+        .map(|name| held_spelling(index, name))
+        .collect();
     let mut sections: Vec<Section<'_>> = names
         .iter()
         .map(|name| Asked::of(index, name, path.as_deref()).find(indexed, &searched))
@@ -342,6 +350,21 @@ impl<'n> Asked<'n> {
                 })
             }
         }
+    }
+}
+
+/// `name` read as [`paths::relative`] reads a path, each `\` as `/` on Windows, where that spelling names an entry
+/// the index holds before its `:line`; else `name` as written, which a `\` may qualify as a symbol's name.
+fn held_spelling<'n>(index: &Index, name: &'n str) -> Cow<'n, str> {
+    match paths::relative(name) {
+        Cow::Owned(read)
+            if index
+                .entry(lines_after(&read).0.trim_end_matches('/'))
+                .is_some() =>
+        {
+            Cow::Owned(read)
+        }
+        _ => Cow::Borrowed(name),
     }
 }
 

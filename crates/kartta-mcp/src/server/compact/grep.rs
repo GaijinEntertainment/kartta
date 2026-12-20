@@ -51,7 +51,9 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, tool, tool_router};
 use serde_json::{Value, json};
 
-use super::{Arguments, counted, from_root, left_out_line, loaded_upfront, schema};
+use super::{
+    Arguments, counted, from_root, from_root_as_written, left_out_line, loaded_upfront, schema,
+};
 use crate::ToolSet;
 use crate::paths::{self, GLOB_CHARACTERS, Wanted};
 use crate::server::{GREP_FILE_BYTES, GREP_LINE_BYTES, Server, escaped, stop_on};
@@ -212,7 +214,14 @@ impl Asked {
         let left_out = patterns.split_off(patterns.len().min(PATTERNS));
         let path = arguments
             .string(&PATH_NAMES)
-            .map(|path| from_root(root, &path).trim_end_matches('/').to_owned())
+            .map(|path| {
+                let read = if path.contains(GLOB_CHARACTERS) {
+                    from_root_as_written(root, &path)
+                } else {
+                    from_root(root, &path)
+                };
+                read.trim_end_matches('/').to_owned()
+            })
             .filter(|path| !path.is_empty() && path != ".");
         let mut globs: Vec<String> = arguments
             .strings(&GLOB_NAMES)
