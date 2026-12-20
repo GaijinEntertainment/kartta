@@ -75,6 +75,9 @@ fn languages_and(languages: Option<&str>) -> String {
 /// How many of the build's errors the index answer lists before it counts the rest.
 const LISTED_ERRORS: usize = 5;
 
+/// How many of the worktrees the index holds empty its answer names before it counts the rest.
+const LISTED_WORKTREES: usize = 20;
+
 /// A signature on one line, so a multi-line declaration does not leak `\n` escapes into its attribute.
 fn flat(signature: &str) -> String {
     signature.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -514,16 +517,20 @@ fn did_you_mean(element: Element, suggestions: impl Iterator<Item = String>) -> 
 }
 
 /// The `index_root` and `index_stats` answer: the index's shape, one `<language/>` per graph that holds a file, how
-/// the calls of each of those graphs bind when `coverage` holds its resolution, and the failures the build collected.
+/// the calls of each of those graphs bind when `coverage` holds its resolution, the first [`LISTED_WORKTREES`]
+/// worktrees the index holds empty, and the failures the build collected.
 pub(crate) fn index(indexed: &Indexed, coverage: &[(&str, Resolution<'_>)]) -> String {
     let graphs = indexed.graphs();
+    let worktrees = indexed.engine.index().pruned_worktrees();
+    let held = worktrees.len();
     let element = Element::new("index")
         .attr("root", &indexed.root)
         .optional("languages", indexed.languages.as_deref())
         .attr("files", indexed.files())
-        .count(
-            "pruned_worktrees",
-            indexed.engine.index().pruned_worktrees().len(),
+        .count("pruned_worktrees", held)
+        .optional(
+            "pruned_worktrees_shown",
+            (held > LISTED_WORKTREES).then_some(LISTED_WORKTREES),
         )
         .attr(
             "gitignore",
@@ -559,8 +566,12 @@ pub(crate) fn index(indexed: &Indexed, coverage: &[(&str, Resolution<'_>)]) -> S
                 .content_index_failure()
                 .map(|failure| format!("off: {failure}")),
         );
+    let worktrees = worktrees
+        .take(LISTED_WORKTREES)
+        .map(|path| Element::new("pruned_worktree").attr("path", path).close())
+        .chain((held > LISTED_WORKTREES).then(|| fixed_cut("these worktrees", None)));
     if graphs.is_empty() && indexed.errors.is_empty() {
-        return element.inline("the code graph is empty");
+        return noted(element, "the code graph is empty", worktrees.collect());
     }
 
     let languages = graphs.iter().map(|row| {
@@ -587,6 +598,7 @@ pub(crate) fn index(indexed: &Indexed, coverage: &[(&str, Resolution<'_>)]) -> S
                     .filter(|(family, _)| graphs.iter().any(|row| row.family == *family))
                     .map(|(family, resolution)| bound(family, resolution)),
             )
+            .chain(worktrees)
             .chain(errors),
     )
 }

@@ -1129,7 +1129,7 @@ fn index_root_reports_each_graph() {
 }
 
 #[test]
-fn the_index_counts_the_worktrees_of_its_repository_it_holds_empty() {
+fn the_index_names_the_worktrees_of_its_repository_it_holds_empty() {
     let tree = common::tree(&[
         (".git/HEAD", "ref: refs/heads/main\n"),
         (".git/worktrees/agent1/HEAD", "ref: refs/heads/agent\n"),
@@ -1163,6 +1163,8 @@ fn the_index_counts_the_worktrees_of_its_repository_it_holds_empty() {
         "<index root=\"<root>\" files=\"1\" pruned_worktrees=\"2\" gitignore=\"in-tree\" watch=\"following\" \
          symbols=\"1\" calls=\"0\">\n\
          <language name=\"go\" files=\"1\" symbols=\"1\" calls=\"0\" uses=\"0\" includes=\"0\"/>\n\
+         <pruned_worktree path=\".claude/worktrees/agent1\"/>\n\
+         <pruned_worktree path=\".claude/worktrees/agent2\"/>\n\
          </index>"
     );
     assert_eq!(client.answer("index_stats", &json!({})), answer);
@@ -1173,6 +1175,84 @@ fn the_index_counts_the_worktrees_of_its_repository_it_holds_empty() {
         format!("<roots total=\"2\">\n{answer}\n{second}\n</roots>"),
         "a listing of several roots keeps each root's pruned_worktrees in its own envelope"
     );
+    let listed = client.request("tools/list", &json!({}));
+    let description = listed["tools"]
+        .as_array()
+        .expect("a tool list")
+        .iter()
+        .find(|tool| tool["name"] == "index_stats")
+        .and_then(|tool| tool["description"].as_str())
+        .expect("index_stats is described");
+    assert!(
+        description.contains(
+            "A <pruned_worktree/> is a git worktree inside the root that the index holds empty: index_root of \
+             the root joined with its path indexes it."
+        ),
+        "{description}"
+    );
+}
+
+/// A repository whose top holds `count` linked worktrees of its own, `wt/agent00` on, and no source file.
+fn held_worktrees(count: usize) -> tempfile::TempDir {
+    let mut files = vec![(".git/HEAD".to_owned(), "ref: refs/heads/main\n".to_owned())];
+    for n in 0..count {
+        let name = format!("agent{n:02}");
+        files.push((
+            format!(".git/worktrees/{name}/HEAD"),
+            "ref: refs/heads/agent\n".to_owned(),
+        ));
+        files.push((
+            format!(".git/worktrees/{name}/commondir"),
+            "../..\n".to_owned(),
+        ));
+        files.push((
+            format!("wt/{name}/.git"),
+            format!("gitdir: ../../.git/worktrees/{name}\n"),
+        ));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    common::tree(&files)
+}
+
+/// The index answer of a tree [`held_worktrees`] made, its first `listed` worktrees named, of `held`.
+fn worktrees_answer(held: usize, listed: usize) -> String {
+    let shown = if listed < held {
+        format!(" pruned_worktrees_shown=\"{listed}\"")
+    } else {
+        String::new()
+    };
+    let mut body = vec!["the code graph is empty".to_owned()];
+    body.extend((0..listed).map(|n| format!("<pruned_worktree path=\"wt/agent{n:02}\"/>")));
+    if listed < held {
+        body.push(
+            "a fixed cap cut these worktrees - no parameter or call lists the rest".to_owned(),
+        );
+    }
+    format!(
+        "<index root=\"<root>\" files=\"0\" pruned_worktrees=\"{held}\"{shown} gitignore=\"in-tree\" \
+         watch=\"following\" symbols=\"0\" calls=\"0\">\n{}\n</index>",
+        body.join("\n")
+    )
+}
+
+#[test]
+fn the_index_names_the_first_20_worktrees_it_holds_empty_and_counts_the_rest() {
+    let whole = held_worktrees(20);
+    let cut = held_worktrees(21);
+    let mut client = Client::start(&[]);
+
+    let whole_answer = client.index(whole.path());
+    let cut_answer = client.index(cut.path());
+
+    assert_eq!(
+        rooted(&whole_answer, whole.path()),
+        worktrees_answer(20, 20),
+        "a list the cap holds whole names no cut"
+    );
+    assert_eq!(rooted(&cut_answer, cut.path()), worktrees_answer(21, 20));
 }
 
 #[test]
