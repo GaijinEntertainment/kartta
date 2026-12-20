@@ -151,7 +151,8 @@ impl End {
             .map_err(|error| format!("{end} {}: {error}", self.name))?;
         Ok(Selector::new(&self.name, prefix)
             .with_line(self.line)
-            .with_candidate_limit(CANDIDATES))
+            .with_candidate_limit(CANDIDATES)
+            .ranking_namesakes_together())
     }
 }
 

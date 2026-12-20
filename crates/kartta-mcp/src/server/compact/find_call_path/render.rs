@@ -256,7 +256,8 @@ fn reached(answer: &mut String, reach: &Reach<'_>, from: &Definition<'_>) {
     }
 }
 
-/// Writes the other definitions an end's name selects, which the search passed over, with the form that picks one.
+/// Writes the other definitions an end's name selects, none called more than the one searched, with the form that picks
+/// one.
 fn passed_over(answer: &mut String, (end, listed, passed_over): (&str, &[Candidate<'_>], usize)) {
     let Some(first) = listed.first() else {
         return;
@@ -264,7 +265,7 @@ fn passed_over(answer: &mut String, (end, listed, passed_over): (&str, &[Candida
     let symbol = &first.symbol;
     let _ = write!(
         answer,
-        "\n{end} also names {} not searched - pick one as {end}: {}@{}:{}",
+        "\n{end} also names {} not searched, none with more callers - pick one as {end}: {}@{}:{}",
         counted(passed_over, "definition", "definitions"),
         symbol.name,
         symbol.file,
