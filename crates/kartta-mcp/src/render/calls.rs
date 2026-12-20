@@ -1795,6 +1795,10 @@ fn no_callers(family: &str, walk: &Walk<'_>) -> String {
     }
     match label {
         "func" | "method" | "macro" => format!("{none} - entry point, dead code, or dynamic dispatch"),
+        "field" if walk.accessor => format!(
+            "{none} - no read or write binds it: entry point, dead code, or dynamic dispatch; find_references lists \
+             its recorded uses"
+        ),
         "field" => "no callers - a field is read and written, not called; find_references lists its reads and \
                     writes"
             .to_owned(),
