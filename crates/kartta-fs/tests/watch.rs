@@ -46,6 +46,10 @@ fn shown(index: &Index) -> Vec<(String, EntryKind)> {
         .collect()
 }
 
+// constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
+// busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
+const PATIENCE: Duration = Duration::from_secs(300);
+
 // constraint: notifications arrive on the operating system's schedule, so a test waits for what it expects up to a
 // deadline far past any delivery seen, rather than for a fixed time
 fn wait_for(watcher: &mut Watcher, wanted: &str) -> Vec<String> {
@@ -70,19 +74,33 @@ fn refresh_under(index: &mut Index, watcher: &mut Watcher, changes: &[String]) {
 }
 
 fn follow(watcher: &mut Watcher, index: &mut Index) -> Vec<String> {
+    follow_with(watcher, index, &BuildOptions::default())
+}
+
+// constraint: fseventsd can go quiet for seconds before a change it holds, so a test follows until the index is what
+// a build of the tree with `options` makes
+fn follow_with(watcher: &mut Watcher, index: &mut Index, options: &BuildOptions) -> Vec<String> {
+    let outcome = Index::build(index.root(), options).expect("build the index");
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+    let built = shown(&outcome.index);
+    let deadline = Instant::now() + PATIENCE;
     let mut handed = Vec::new();
-    loop {
+    while Instant::now() < deadline {
         let changes = watcher.wait(Duration::from_secs(1)).expect("wait");
-        if changes.is_empty() {
+        if !changes.is_empty() {
+            refresh_under(index, watcher, &changes);
+            handed.extend(changes);
+        } else if shown(index) == built {
             return handed;
         }
-        refresh_under(index, watcher, &changes);
-        handed.extend(changes);
     }
+    assert_eq!(shown(index), built, "{handed:?}");
+    handed
 }
 
 // constraint: a drain leaves to a later wait what the system reports after it, as FSEvents reports a change made in a
-// stream's first moments, so a test of a change made during the walk reads on until `wanted` came and the tree is quiet
+// stream's first moments, so a test of a change made during the walk reads on until `wanted` came and the index is
+// what a build makes
 fn caught_up(watcher: &mut Watcher, index: &mut Index, wanted: &str) -> Vec<String> {
     let mut handed = watcher.drain().expect("drain");
     refresh_under(index, watcher, &handed);
@@ -291,7 +309,7 @@ fn a_directory_made_after_the_start_under_a_pruned_name_is_not_watched() {
 
     fs::create_dir(dir.path().join(".idea")).expect("make a directory");
     fs::create_dir_all(dir.path().join("web/node_modules")).expect("make a directory");
-    follow(&mut watcher, &mut index);
+    follow_with(&mut watcher, &mut index, &options);
     write(dir.path(), ".idea/workspace.xml", "<project/>");
     write(dir.path(), "web/node_modules/index.js", "");
     write(dir.path(), "b.rs", "b");
