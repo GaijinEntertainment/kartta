@@ -2,6 +2,9 @@
 //! names. A path the index does not hold is a wrong call, answered with what is wrong with its spelling and the paths
 //! the index holds nearest to it.
 
+use std::borrow::Cow;
+use std::path::MAIN_SEPARATOR;
+
 use kartta_fs::{EntryKind, Index, ListOptions, PathFault};
 
 use crate::ToolSet;
@@ -23,8 +26,24 @@ pub(crate) enum Wanted {
 }
 
 /// `path` without its leading `./`: the index spells a path from the root, where `./a` names what `a` names.
-pub(crate) fn relative(path: &str) -> &str {
-    path.trim_start_matches("./")
+/// On Windows, each `\` of it is read as `/` first, as [`separated`] reads one.
+pub(crate) fn relative(path: &str) -> Cow<'_, str> {
+    match separated(path) {
+        Cow::Borrowed(path) => Cow::Borrowed(path.trim_start_matches("./")),
+        Cow::Owned(mut path) => {
+            path.drain(..path.len() - path.trim_start_matches("./").len());
+            Cow::Owned(path)
+        }
+    }
+}
+
+/// `path` with each separator of the host read as `/`, the one the index spells: on Windows a `\` too, which no
+/// name there holds, as the walk reads none; elsewhere `path` itself, where a `\` is a character a name may hold.
+pub(crate) fn separated(path: &str) -> Cow<'_, str> {
+    if MAIN_SEPARATOR == '/' || !path.contains(MAIN_SEPARATOR) {
+        return Cow::Borrowed(path);
+    }
+    Cow::Owned(path.replace(MAIN_SEPARATOR, "/"))
 }
 
 /// The tool of `set` that prints the paths the index holds, and the one that lists a directory, which the errors for a
@@ -36,28 +55,31 @@ const fn listers(set: ToolSet) -> (&'static str, &'static str) {
     }
 }
 
-/// The file argument `path` without its leading `./`, or the tool error for a path at which the index holds no file,
-/// which names the tools of `set`.
-pub(crate) fn held_file<'p>(index: &Index, path: &'p str, set: ToolSet) -> Result<&'p str, String> {
+/// The file argument `path` read as [`relative`] reads it, or the tool error for a path at which the index holds no
+/// file, which names the tools of `set`.
+pub(crate) fn held_file<'p>(
+    index: &Index,
+    path: &'p str,
+    set: ToolSet,
+) -> Result<Cow<'p, str>, String> {
     let path = relative(path);
-    match index.entry(path).map(|entry| entry.kind()) {
+    match index.entry(&path).map(|entry| entry.kind()) {
         Some(EntryKind::Dir) => Err(format!(
             "{path:?} is a directory - pass one of its files, which {} lists",
             listers(set).1
         )),
         Some(_) => Ok(path),
-        None => Err(unheld(index, path, Wanted::File, set)),
+        None => Err(unheld(index, &path, Wanted::File, set)),
     }
 }
 
-/// The path prefix `prefix` without its leading `./`, or the tool error for a prefix no path the index holds starts
-/// with, which names the tools of `set`.
+/// The path prefix `prefix`, which its caller has read as [`relative`] reads one, or the tool error for a prefix no
+/// path the index holds starts with, which names the tools of `set`.
 pub(crate) fn held_prefix<'p>(
     index: &Index,
     prefix: &'p str,
     set: ToolSet,
 ) -> Result<&'p str, String> {
-    let prefix = relative(prefix);
     let named = prefix.strip_suffix('/').unwrap_or(prefix);
     let held = !named.is_empty()
         && index
@@ -276,5 +298,12 @@ mod tests {
         assert_eq!(relative("pkg/./a.go"), "pkg/./a.go");
         assert_eq!(relative(".hidden/a"), ".hidden/a");
         assert_eq!(relative("."), ".");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backslash_separates_the_names_of_a_path_on_windows() {
+        assert_eq!(relative(r".\pkg\a.go"), "pkg/a.go");
+        assert_eq!(relative(r"cmd\app\"), "cmd/app/");
     }
 }

@@ -11,7 +11,7 @@ use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
 use serde_json::json;
 
-use super::{Arguments, from_root, left_out_line, loaded_upfront, schema};
+use super::{Arguments, from_root, from_root_as_written, left_out_line, loaded_upfront, schema};
 use crate::ToolSet;
 use crate::paths::{self, GLOB_CHARACTERS, Wanted};
 use crate::server::Server;
@@ -142,9 +142,14 @@ enum Found<'i> {
 
 impl Asked {
     /// The pattern `pattern` of a call about `root`, read under the call's directory `base` where it is a glob or a
-    /// directory that is not `base` or below it already; `.` or `./` under `base` is `base` itself.
+    /// directory that is not `base` or below it already; `.` or `./` under `base` is `base` itself. A glob is read as
+    /// written, its `\` the escape of the glob dialect, and any other pattern as a path.
     fn of(root: &Path, base: Option<&str>, pattern: String) -> Self {
-        let mut path = from_root(root, &pattern);
+        let mut path = if pattern.contains(GLOB_CHARACTERS) {
+            from_root_as_written(root, &pattern)
+        } else {
+            from_root(root, &pattern)
+        };
         if let Some(base) = base {
             if matches!(pattern.trim(), "." | "./") {
                 path = format!("{base}/");

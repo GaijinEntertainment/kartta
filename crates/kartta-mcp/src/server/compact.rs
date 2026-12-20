@@ -307,13 +307,22 @@ pub(super) fn top(path: &Path) -> Option<PathBuf> {
         .map(Path::to_owned)
 }
 
+/// The path argument `text` read from `root` as [`from_root_as_written`] reads it, with each `\` read as `/` first on
+/// Windows, as [`crate::paths::separated`] reads one.
+fn from_root(root: &Path, text: &str) -> String {
+    from_root_as_written(root, &crate::paths::separated(text))
+}
+
 /// `text` read from `root`: the rest of an absolute path inside it, its names joined by `/` as the index spells
 /// them and a trailing separator kept, `""` for `root` itself, and any other text with a leading `/` and `./`
 /// dropped. Inside `root` is decided by whole names, as [`Path::strip_prefix`] reads them, so on Windows a drive
 /// letter and either separator spell the same path.
-fn from_root(root: &Path, text: &str) -> String {
+fn from_root_as_written(root: &Path, text: &str) -> String {
     let Ok(rest) = Path::new(text).strip_prefix(root) else {
-        return crate::paths::relative(text.trim_start_matches('/')).to_owned();
+        return text
+            .trim_start_matches('/')
+            .trim_start_matches("./")
+            .to_owned();
     };
     let mut path = rest
         .components()
@@ -648,6 +657,18 @@ mod tests {
         assert_eq!(from_root(root, "/pkg/"), "pkg/");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_path_read_from_the_root_on_unix_keeps_a_backslash_as_a_character_of_a_name() {
+        let root = Path::new(ABSOLUTE);
+
+        assert_eq!(
+            from_root(root, r"odd\dir/odd\name.go"),
+            r"odd\dir/odd\name.go"
+        );
+        assert_eq!(from_root(root, r"odd\"), r"odd\");
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_windows_path_read_from_the_root_takes_either_separator() {
@@ -656,6 +677,8 @@ mod tests {
         assert_eq!(from_root(root, r"C:\r\src\**\*.rs"), "src/**/*.rs");
         assert_eq!(from_root(root, "C:/r/lib/"), "lib/");
         assert_eq!(from_root(root, r"C:\r\lib\"), "lib/");
+        assert_eq!(from_root(root, r"cmd\app\"), "cmd/app/");
+        assert_eq!(from_root(root, r".\pkg\a.go"), "pkg/a.go");
     }
 
     #[test]

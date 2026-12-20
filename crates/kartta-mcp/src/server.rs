@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 use std::pin::pin;
@@ -870,7 +871,7 @@ impl Server {
         let path = p.path.unwrap_or_default();
         let asked = relative(&path);
         let dir = match asked.trim_end_matches('/') {
-            "" if asked.starts_with('/') => asked.to_owned(),
+            "" if asked.starts_with('/') => asked.into_owned(),
             "." => String::new(),
             dir => dir.to_owned(),
         };
@@ -1087,7 +1088,7 @@ impl Server {
                 .names
                 .iter()
                 .map(|name| {
-                    let written = Selector::new(name, path_prefix).with_line(line);
+                    let written = Selector::new(name, path_prefix.as_deref()).with_line(line);
                     let Selected {
                         total,
                         shown,
@@ -1096,7 +1097,7 @@ impl Server {
                     } = selected_definitions(
                         &searched,
                         written.with_candidate_limit(CANDIDATES),
-                        from,
+                        from.as_deref(),
                         limit,
                     );
                     (written, total, shown, others, read_as)
@@ -1172,7 +1173,8 @@ impl Server {
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
             let types_under = prefix_of(indexed, "types_under", p.types_under.as_deref())?;
-            let written = Selector::new(&p.name, path_prefix)
+            let types_under = types_under.as_deref();
+            let written = Selector::new(&p.name, path_prefix.as_deref())
                 .with_line(p.line.map(NonZeroU32::get))
                 .with_candidate_limit(CANDIDATES);
             let limit = types_under.map_or(IMPLEMENTORS, |_| usize::MAX);
@@ -1254,7 +1256,7 @@ impl Server {
         Parameters(p): Parameters<FindImportersParams>,
     ) -> Result<String, String> {
         self.answer(&p.root, move |indexed| {
-            let file = held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
+            let file = &*held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let hops = p.hops.map_or(IMPORTER_HOPS, NonZeroU32::get);
             let dependents = claimed.and_then(|(_, graph)| graph.dependents(file, hops, 0));
@@ -1305,7 +1307,7 @@ impl Server {
         Parameters(p): Parameters<FileOutlineParams>,
     ) -> Result<String, String> {
         self.answer(&p.root, move |indexed| {
-            let file = held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
+            let file = &*held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let outline = claimed.and_then(|(_, graph)| graph.outline(file));
             let graphless = Graphless::of(&indexed.engine, file, claimed.map(|(family, _)| family));
@@ -1344,19 +1346,16 @@ impl Server {
                 .with_max_symbols(PATH_MAX_SYMBOLS)
                 .with_unbound(CALLEES_UNRESOLVED);
             let searched = selected(indexed, p.languages.as_deref());
+            let from_path_prefix =
+                prefix_of(indexed, "from_path_prefix", p.from_path_prefix.as_deref())?;
+            let to_path_prefix = prefix_of(indexed, "to_path_prefix", p.to_path_prefix.as_deref())?;
             let written = [
-                Selector::new(
-                    &p.from,
-                    prefix_of(indexed, "from_path_prefix", p.from_path_prefix.as_deref())?,
-                )
-                .with_line(p.from_line.map(NonZeroU32::get))
-                .with_candidate_limit(CANDIDATES),
-                Selector::new(
-                    &p.to,
-                    prefix_of(indexed, "to_path_prefix", p.to_path_prefix.as_deref())?,
-                )
-                .with_line(p.to_line.map(NonZeroU32::get))
-                .with_candidate_limit(CANDIDATES),
+                Selector::new(&p.from, from_path_prefix.as_deref())
+                    .with_line(p.from_line.map(NonZeroU32::get))
+                    .with_candidate_limit(CANDIDATES),
+                Selector::new(&p.to, to_path_prefix.as_deref())
+                    .with_line(p.to_line.map(NonZeroU32::get))
+                    .with_candidate_limit(CANDIDATES),
             ];
             let (paths, [from_read_as, to_read_as]) = ask_reading(
                 searched.iter().copied(),
@@ -1433,7 +1432,7 @@ impl Server {
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
             let sites_under = prefix_of(indexed, "sites_under", p.sites_under.as_deref())?;
-            let written = Selector::new(&p.name, path_prefix)
+            let written = Selector::new(&p.name, path_prefix.as_deref())
                 .with_line(p.line.map(NonZeroU32::get))
                 .with_candidate_limit(CANDIDATES);
             let (found, [read_as]) = ask_reading(
@@ -1464,7 +1463,7 @@ impl Server {
             };
             let listed = SiteFilter {
                 one_access: p.access.is_some(),
-                under: sites_under,
+                under: sites_under.as_deref(),
             };
             Ok(render::references(&ask, listed, &found, &unmatched))
         })
@@ -1496,7 +1495,7 @@ impl Server {
         self.answer(&p.root, move |indexed| {
             let limits = Limits::new(IMPACT_DEPTH).with_max_symbols(IMPACT_MAX_SYMBOLS);
             let query = SegmentQuery::new(limits).with_call_limit(IMPACT_CALLS);
-            let file = held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
+            let file = &*held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let segment = claimed
                 .and_then(|(_, graph)| graph.analyze_segment(file, start_line..=end_line, query));
@@ -1578,12 +1577,14 @@ impl Server {
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
             let judged: Vec<_> = selected(indexed, p.languages.as_deref())
                 .into_iter()
-                .map(|(family, graph)| (family, graph.dead_code(&[], path_prefix, limit)))
+                .map(|(family, graph)| {
+                    (family, graph.dead_code(&[], path_prefix.as_deref(), limit))
+                })
                 .collect();
             let languages = p.languages.as_deref().map(echo);
             let ask = UnusedAsk {
                 languages: languages.as_deref(),
-                path_prefix,
+                path_prefix: path_prefix.as_deref(),
                 limit,
             };
             Ok(render::unused(&ask, &judged))
@@ -1617,7 +1618,7 @@ impl Server {
                 .with_ambiguous(AMBIGUOUS_LISTED);
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
-            let written = Selector::new(&p.name, path_prefix)
+            let written = Selector::new(&p.name, path_prefix.as_deref())
                 .with_line(p.line.map(NonZeroU32::get))
                 .with_candidate_limit(CANDIDATES);
             let (walks, [read_as]) = ask_reading(
@@ -1676,7 +1677,7 @@ impl Server {
                 .with_unbound(CALLEES_UNRESOLVED);
             let searched = selected(indexed, p.languages.as_deref());
             let path_prefix = prefix_of(indexed, "path_prefix", p.path_prefix.as_deref())?;
-            let written = Selector::new(&p.name, path_prefix)
+            let written = Selector::new(&p.name, path_prefix.as_deref())
                 .with_line(p.line.map(NonZeroU32::get))
                 .with_candidate_limit(CANDIDATES);
             let (walks, [read_as]) = ask_reading(
@@ -1785,7 +1786,13 @@ fn changed_regions(
             ));
         }
         let mut path = region.file;
-        path.drain(..path.len() - relative(&path).len());
+        match relative(&path) {
+            Cow::Borrowed(read) => {
+                let dropped = path.len() - read.len();
+                path.drain(..dropped);
+            }
+            Cow::Owned(read) => path = read,
+        }
         changed.push(Changed {
             path,
             lines: start..=end,
@@ -1807,17 +1814,19 @@ fn changed_regions(
     Ok(changed)
 }
 
-/// The path prefix a call names in its parameter `parameter`, read as [`held_prefix`] reads it, or `None` when it names
-/// none.
+/// The path prefix a call names in its parameter `parameter`, read as [`relative`] reads it and checked as
+/// [`held_prefix`] checks it, or `None` when it names none.
 fn prefix_of<'p>(
     indexed: &Indexed,
     parameter: &str,
     prefix: Option<&'p str>,
-) -> Result<Option<&'p str>, String> {
-    prefix
-        .map(|prefix| held_prefix(indexed.engine.index(), prefix, ToolSet::Explicit))
-        .transpose()
-        .map_err(|error| format!("{parameter}: {error}"))
+) -> Result<Option<Cow<'p, str>>, String> {
+    let Some(prefix) = prefix.map(relative) else {
+        return Ok(None);
+    };
+    held_prefix(indexed.engine.index(), &prefix, ToolSet::Explicit)
+        .map_err(|error| format!("{parameter}: {error}"))?;
+    Ok(Some(prefix))
 }
 
 /// The globs that match the `list_dir` excludes `names` literally at any depth, or the tool error for the first name
