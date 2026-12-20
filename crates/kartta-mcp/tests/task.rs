@@ -45,11 +45,10 @@ fn lines(lines: &[&str]) -> String {
     lines.join("\n")
 }
 
-const LOADER_FILE: [&str; 5] = [
-    r#"<file path="cache/loader.go" lang="go" total="3">"#,
+const LOADER_FILE: [&str; 4] = [
+    r#"<file path="cache/loader.go" lang="go" total="2">"#,
     r#"<symbol name="LoadCache" qn="cache.LoadCache" kind="function" lines="3"/>"#,
     r#"<symbol name="cacheKey" qn="cache.cacheKey" kind="function" lines="5"/>"#,
-    r#"<symbol name="Purge" qn="cache.Purge" kind="function" lines="7"/>"#,
     "</file>",
 ];
 
