@@ -5,7 +5,7 @@
         {
           "kind": "dir",
           "path": "cpp",
-          "unlisted": 5
+          "unlisted": 6
         },
         {
           "kind": "dir",
@@ -21,7 +21,7 @@
       ],
       "excluded": 0,
       "path": "",
-      "total": 20,
+      "total": 22,
       "truncated": true
     }
   },

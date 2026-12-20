@@ -73,12 +73,16 @@
               "sites": 2
             },
             {
+              "confidence": 80,
+              "sites": 1
+            },
+            {
               "certainty": "likely",
               "confidence": 70,
               "sites": 1
             }
           ],
-          "edges": 3,
+          "edges": 4,
           "graph": "cpp",
           "misses": {
             "ambiguous": 0,
@@ -88,7 +92,7 @@
             "through_a_receiver": 0,
             "undefined": 0
           },
-          "sites": 3,
+          "sites": 4,
           "unbound": [],
           "unlisted": 0
         },

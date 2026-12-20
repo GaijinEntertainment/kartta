@@ -29,10 +29,10 @@
             "reflected": 0,
             "test": 0,
             "uncertain": 0,
-            "unobservable": 3,
+            "unobservable": 5,
             "vendored": 0
           },
-          "exported": 3,
+          "exported": 4,
           "found": [
             {
               "definition": {
@@ -49,8 +49,8 @@
             }
           ],
           "graph": "cpp",
-          "live": 3,
-          "total": 3
+          "live": 4,
+          "total": 4
         },
         {
           "excluded": {

@@ -183,6 +183,12 @@ type FileScope struct {
 type Candidate struct {
 	Symbol Definition `json:"symbol"`
 	Count  int        `json:"count"`
+	// TypeUsesUnrecorded is set on a candidate of References that is a type whose graph records no use of a type where
+	// code names it as one, so Count holds none of those uses.
+	TypeUsesUnrecorded bool `json:"type_uses_unrecorded,omitempty"`
+	// DataUsesUnrecorded is set on a candidate of References that is a field, a variable or a constant of a kind whose
+	// reads and writes its graph records nowhere, so Count holds none of them.
+	DataUsesUnrecorded bool `json:"data_uses_unrecorded,omitempty"`
 }
 
 // Reached is a symbol a walk reached, and the call that reached it.

@@ -811,7 +811,8 @@ A symbol a name also selects that the answer passed over.
 
 - `symbol` ([`Definition`](#definition), always): The symbol.
 - `count` (integer, always): What the query ranked it by: its callers, its sites or its direct implementors. A
-  symbol whose calls or uses its graph does not record answers 0 callers or sites and ranks last, whoever uses it.
+  symbol whose calls or uses its graph does not record answers 0 callers or sites and ranks last, whoever uses it; a
+  [`CandidateView`](#candidateview) of a references answer names such uses of its kind.
 
 ### Reached
 
@@ -938,6 +939,8 @@ The fields of [`Walk`](#walk), and:
 
 The fields of [`References`](#references), and:
 
+- `candidates` (array of [`CandidateView`](#candidateview), optional): The most used of the symbols `passed_over`
+  counts, the most first.
 - `type_uses_unrecorded` (boolean, optional): Present, and true, when `symbol` is a type and its graph records no use of
   a type where code names it as one: an empty `sites` then does not show that nothing uses the type.
 - `data_uses_unrecorded` (boolean, optional): Present, and true, when `symbol` is a field, a variable or a constant of a
@@ -946,11 +949,22 @@ The fields of [`References`](#references), and:
   as a type or a value among them. `sites` then hold only uses that spell the name as something else, such as a call,
   never one of its reads or writes, so an empty `sites` does not show that nothing uses it.
 
+### CandidateView
+
+A symbol a name also selects that a references answer passed over.
+
+- `symbol` ([`Definition`](#definition), always): The symbol.
+- `count` (integer, always): Its sites, which the answer ranked it by.
+- `type_uses_unrecorded` (boolean, optional): Present, and true, when the symbol is a type and its graph records no use
+  of a type where code names it as one, so `count` holds none of those uses.
+- `data_uses_unrecorded` (boolean, optional): Present, and true, when the symbol is a field, a variable or a constant of
+  a kind whose reads and writes its graph records nowhere, so `count` holds none of them. A candidate local to a
+  function body is not told apart, as `local_value` of [`References`](#references) tells the `symbol`.
+
 ### References
 
 - `symbol` ([`Definition`](#definition), always): The symbol.
 - `passed_over` (integer, always): The other symbols the name selects.
-- `candidates` (array of [`Candidate`](#candidate), optional): The most used of those, the most first.
 - `sites` (array of [`Reference`](#reference), always): The sites.
 - `total` (integer, always): The sites that pass the confidence floor and the access kept, before the limit.
 - `below_confidence` (integer, always): The sites under the confidence floor, and the files of `file_scope` under it.

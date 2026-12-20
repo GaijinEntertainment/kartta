@@ -1,0 +1,102 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "ambiguous": 0,
+          "below_confidence": 0,
+          "candidates": [
+            {
+              "count": 0,
+              "symbol": {
+                "end_line": 3,
+                "exported": true,
+                "file": "cpp/stat.c",
+                "kind": "struct",
+                "line": 1,
+                "name": "stat",
+                "qualified_name": "stat"
+              },
+              "type_uses_unrecorded": true
+            }
+          ],
+          "counts": {
+            "calls": 1,
+            "reads": 0,
+            "types": 0,
+            "updates": 0,
+            "writes": 0
+          },
+          "graph": "cpp",
+          "passed_over": 1,
+          "sites": [
+            {
+              "access": "read",
+              "call": true,
+              "confidence": 80,
+              "line": 11,
+              "site_of": {
+                "end_line": 13,
+                "exported": true,
+                "file": "cpp/stat.c",
+                "kind": "func",
+                "line": 9,
+                "name": "file_size",
+                "qualified_name": "file_size",
+                "signature": "int file_size(const char *path)"
+              }
+            }
+          ],
+          "symbol": {
+            "end_line": 7,
+            "exported": true,
+            "file": "cpp/stat.c",
+            "kind": "func",
+            "line": 5,
+            "name": "stat",
+            "qualified_name": "stat",
+            "signature": "int stat(const char *path, struct stat *buf)"
+          },
+          "total": 1
+        }
+      ],
+      "namesakes": [
+        {
+          "definition": {
+            "end_line": 7,
+            "exported": true,
+            "file": "cpp/stat.c",
+            "kind": "func",
+            "line": 5,
+            "name": "stat",
+            "qualified_name": "stat",
+            "signature": "int stat(const char *path, struct stat *buf)"
+          },
+          "graph": "cpp",
+          "picked": true,
+          "sites": 1
+        },
+        {
+          "definition": {
+            "end_line": 3,
+            "exported": true,
+            "file": "cpp/stat.c",
+            "kind": "struct",
+            "line": 1,
+            "name": "stat",
+            "qualified_name": "stat"
+          },
+          "graph": "cpp",
+          "picked": false,
+          "sites": 0
+        }
+      ]
+    }
+  },
+  "method": "references",
+  "params": {
+    "lang": "cpp",
+    "limit": 500,
+    "name": "stat"
+  }
+}

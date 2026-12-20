@@ -364,8 +364,6 @@ struct ReferencesDef<'g> {
     #[serde(with = "DefinitionDef")]
     symbol: Definition<'g>,
     passed_over: usize,
-    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
-    candidates: Vec<Candidate<'g>>,
     #[serde(serialize_with = "each")]
     sites: Vec<Reference<'g>>,
     total: usize,
@@ -396,6 +394,8 @@ struct AmbiguousDef<'g> {
 pub(crate) struct ReferencesView<'g> {
     #[serde(flatten)]
     references: Wired<References<'g>>,
+    #[serde(skip_serializing_if = "Candidates::is_empty")]
+    candidates: Candidates<'g>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     type_uses_unrecorded: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -403,15 +403,73 @@ pub(crate) struct ReferencesView<'g> {
 }
 
 impl<'g> ReferencesView<'g> {
-    pub(crate) fn new(references: References<'g>, conventions: &Conventions) -> Self {
-        let kind = references.symbol.kind;
+    pub(crate) fn new(mut references: References<'g>, conventions: &Conventions) -> Self {
+        let (type_uses_unrecorded, data_uses_unrecorded) =
+            unrecorded(conventions, references.symbol.kind);
         Self {
-            type_uses_unrecorded: conventions.type_uses == TypeUses::Nowhere && kind.is_type(),
-            data_uses_unrecorded: conventions.unrecorded_data.contains(&kind)
-                || references.local_value,
+            candidates: Candidates {
+                list: std::mem::take(&mut references.candidates),
+                conventions: *conventions,
+            },
+            type_uses_unrecorded,
+            data_uses_unrecorded: data_uses_unrecorded || references.local_value,
             references: Wired(references),
         }
     }
+}
+
+/// The symbols a references part passed over, each written as a [`CandidateView`] as it is serialized.
+struct Candidates<'g> {
+    list: Vec<Candidate<'g>>,
+    conventions: Conventions,
+}
+
+impl Candidates<'_> {
+    const fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+}
+
+impl Serialize for Candidates<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let views =
+            (self.list.iter()).map(|candidate| CandidateView::new(*candidate, &self.conventions));
+        serializer.collect_seq(views)
+    }
+}
+
+/// A symbol a references part passed over, with the uses of its kind that its graph records nowhere, which its count
+/// leaves out.
+#[derive(Serialize)]
+struct CandidateView<'g> {
+    #[serde(with = "DefinitionDef")]
+    symbol: Definition<'g>,
+    count: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    type_uses_unrecorded: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    data_uses_unrecorded: bool,
+}
+
+impl<'g> CandidateView<'g> {
+    fn new(candidate: Candidate<'g>, conventions: &Conventions) -> Self {
+        let (type_uses_unrecorded, data_uses_unrecorded) =
+            unrecorded(conventions, candidate.symbol.kind);
+        Self {
+            symbol: candidate.symbol,
+            count: candidate.count,
+            type_uses_unrecorded,
+            data_uses_unrecorded,
+        }
+    }
+}
+
+/// Whether a graph under `conventions` records no use of a symbol of `kind` as a type, and no read or write of it.
+fn unrecorded(conventions: &Conventions, kind: SymbolKind) -> (bool, bool) {
+    (
+        conventions.type_uses == TypeUses::Nowhere && kind.is_type(),
+        conventions.unrecorded_data.contains(&kind),
+    )
 }
 
 #[derive(Serialize)]

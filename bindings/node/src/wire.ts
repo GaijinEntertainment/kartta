@@ -608,6 +608,16 @@ export type Reached = {
 export type Candidate = {
 	symbol: Definition;
 	count: number;
+	/**
+	 * Present, and true, on a candidate of `References` that is a type whose graph records no use of a type where code
+	 * names it as one, so `count` holds none of those uses.
+	 */
+	type_uses_unrecorded?: boolean;
+	/**
+	 * Present, and true, on a candidate of `References` that is a field, a variable or a constant of a kind whose reads
+	 * and writes its graph records nowhere, so `count` holds none of them.
+	 */
+	data_uses_unrecorded?: boolean;
 };
 
 /** The params of `callers` and `callees`. */
