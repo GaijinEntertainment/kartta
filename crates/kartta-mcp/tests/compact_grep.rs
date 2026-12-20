@@ -316,6 +316,102 @@ fn grep_counts_what_its_limit_leaves_unsearched() {
 }
 
 #[test]
+fn grep_names_the_unsearched_files_the_only_ones_that_can_match_where_the_index_narrowed() {
+    let files: Vec<(String, &str)> = (0..11)
+        .map(|at| {
+            let text = if at < 10 { "hit\nhit\nhit\n" } else { "miss\n" };
+            (format!("many/f{at:02}.txt"), text)
+        })
+        .collect();
+    let named: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), *text))
+        .collect();
+    let tree = common::tree(&named);
+    let mut command = Client::command(&[tree.path()], "off");
+    command
+        .env("KARTTA_TOOLS", "compact")
+        .env("KARTTA_GREP_INDEX", "memory");
+    let mut client = Served {
+        client: Client::launch(command),
+        root: tree.path().to_path_buf(),
+    };
+
+    let narrowed = grep(
+        &mut client,
+        &json!({"pattern": "hit", "limit": 4, "output_mode": "files"}),
+    );
+    let unnarrowed = grep(
+        &mut client,
+        &json!({"pattern": "h.t", "limit": 4, "output_mode": "files"}),
+    );
+    let one_left = grep(
+        &mut client,
+        &json!({"pattern": "hit", "path": "many", "glob": "f0[89].txt", "limit": 2, "output_mode": "files"}),
+    );
+    let none_left = grep(
+        &mut client,
+        &json!({"pattern": "hit", "path": "many/f09.txt", "limit": 2, "output_mode": "files"}),
+    );
+
+    assert_eq!(
+        narrowed,
+        "== hit: the first 4 lines in 2 files\nmany/f00.txt (3)\nmany/f01.txt (1)\n(the limit of 4 lines stopped the \
+         search with 8 files unsearched, the only other files that can match - raise limit, or narrow with path or \
+         glob)"
+    );
+    assert_eq!(
+        unnarrowed,
+        "== h.t: the first 4 lines in 2 files\nmany/f00.txt (3)\nmany/f01.txt (1)\n(the limit of 4 lines stopped the \
+         search with 9 files unsearched - raise limit, or narrow with path or glob)",
+        "a pattern that needs no trigram leaves every candidate able to match"
+    );
+    assert_eq!(
+        one_left,
+        "== hit: the first 2 lines in 1 file\nmany/f08.txt (2)\n(the limit of 2 lines stopped the search with 1 file \
+         unsearched, the only other file that can match - raise limit, or narrow with path or glob)"
+    );
+    assert_eq!(
+        none_left,
+        "== hit: the first 2 lines in 1 file\nmany/f09.txt (2)\n(the limit of 2 lines stopped the search with 0 files \
+         unsearched - raise limit, or narrow with path or glob)"
+    );
+}
+
+#[test]
+fn grep_counts_the_files_it_did_not_read_beside_the_files_that_can_match() {
+    let big = "hit\n".repeat(1_048_577);
+    let tree = common::tree(&[
+        ("big.txt", big.as_str()),
+        ("many/f00.txt", "hit\nhit\nhit\n"),
+        ("many/f01.txt", "hit\nhit\nhit\n"),
+        ("many/f02.txt", "hit\n"),
+        ("many/f03.txt", "hit\n"),
+        ("many/f04.txt", "miss\n"),
+    ]);
+    let mut command = Client::command(&[tree.path()], "off");
+    command
+        .env("KARTTA_TOOLS", "compact")
+        .env("KARTTA_GREP_INDEX", "memory");
+    let mut client = Served {
+        client: Client::launch(command),
+        root: tree.path().to_path_buf(),
+    };
+
+    let answer = grep(
+        &mut client,
+        &json!({"pattern": "hit", "limit": 4, "output_mode": "files"}),
+    );
+
+    assert_eq!(
+        answer,
+        "== hit: the first 4 lines in 2 files\nmany/f00.txt (3)\nmany/f01.txt (1)\n(the limit of 4 lines stopped the \
+         search with 2 files unsearched, the only other files that can match besides 1 not read - raise limit, or \
+         narrow with path or glob)\n\n(files not read: 1 over 4 MiB)"
+    );
+}
+
+#[test]
 fn grep_cuts_a_large_answer_to_its_budget_and_names_the_files_it_left_out() {
     let mut body = String::new();
     for at in 1..=20 {
