@@ -400,9 +400,11 @@ const REFERENCES_AMBIGUOUS_CUT: &str = "a fixed cap cut these ambiguous records,
     a narrower sites_under lists the first 20 under it";
 
 /// The calls and uses of a symbol's name a match counts as ambiguous: how many, the listed ones a filter of the call
-/// kept, how many it kept of all of them, and how many of those listed its `sites_under` left out.
+/// kept, how many it kept of all of them, and how many of those listed its `sites_under` left out; and the calls of
+/// its name left ambiguous at a count of arguments the symbol does not take.
 struct AmbiguousSites<'a, 'g> {
     total: usize,
+    other_arity: usize,
     kept: Vec<&'a Ambiguous<'g>>,
     kept_total: usize,
     excluded: usize,
@@ -417,6 +419,7 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
         let kept_total = kept.len() + under_it.count();
         Self {
             total: references.ambiguous,
+            other_arity: references.ambiguous_other_arity,
             kept,
             kept_total,
             excluded: references.ambiguous_sites.len() - kept_total,
@@ -427,6 +430,7 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
     fn of_walk(walk: &'a Walk<'g>) -> Self {
         Self {
             total: walk.ambiguous,
+            other_arity: walk.ambiguous_other_arity,
             kept: walk.ambiguous_sites.iter().collect(),
             kept_total: walk.ambiguous,
             excluded: 0,
@@ -440,6 +444,7 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
             .count("ambiguous", self.total)
             .optional("ambiguous_shown", (self.total > shown).then_some(shown))
             .count("ambiguous_excluded", self.excluded)
+            .count("ambiguous_other_arity", self.other_arity)
     }
 
     /// The `<ambiguous>` records: those kept, each with the symbol that holds it, its line, how a use touches the

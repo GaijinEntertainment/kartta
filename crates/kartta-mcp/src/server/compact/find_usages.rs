@@ -42,7 +42,9 @@
 //! - **Ambiguous sites** ([ADR 4.12](/design-docs/adr/4.12-ambiguous-call-counts.md)) follow the bound ones in the
 //!   engine's order, nearest the definition first, alike sites of one line merged, 20 lines at most, and those in
 //!   vendored code counted apart for a definition that is not vendored. A callable lists the calls, then the uses of
-//!   its name outside a call apart, by the same rules.
+//!   its name outside a call apart, by the same rules. A line after the calls counts those its count of arguments
+//!   turned away, which cannot call it; a file's section counts them by each definition's name, and a span's for each
+//!   definition it overlaps.
 //! - **A miss** answers what the engine reads the name as instead, else the nearest names a search finds.
 //! - **The budget.** About 20,000 bytes. An answer that fits is written whole; past it each section takes a share of
 //!   the budget by its estimated size, 600 bytes at least, passes what it leaves to the next, ends at a file, and names
@@ -324,6 +326,8 @@ pub(super) struct Usages<'g> {
     pub(super) ambiguous: Vec<Ambiguous<'g>>,
     /// How many of [`Self::ambiguous`] the engine counts, those it lists included.
     pub(super) ambiguous_total: usize,
+    /// The calls of its name that bound no definition and pass a count of arguments it does not take.
+    pub(super) ambiguous_other_arity: usize,
     /// For a callable, the uses of its name outside a call that bound no definition, in the engine's order.
     pub(super) ambiguous_uses: Vec<Ambiguous<'g>>,
     /// The implementors past those listed, and the blanket impls that give the type to types they name none of.
@@ -380,6 +384,9 @@ pub(super) struct FileUsers<'g> {
     pub(super) included_by: Vec<&'g str>,
     /// The calls of each definition's name that bound no definition, by name.
     pub(super) ambiguous: Vec<(&'g str, usize)>,
+    /// The calls of each definition's name that bound no definition and pass a count of arguments it does not take, by
+    /// name.
+    pub(super) ambiguous_other_arity: Vec<(&'g str, usize)>,
     /// What the file's language counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)).
     pub(super) includers: Option<&'static str>,
     /// The uses of its definitions' kinds that its language records nowhere, each once.
@@ -416,6 +423,7 @@ pub(super) struct Reached<'g> {
     pub(super) affected_files: usize,
     pub(super) truncated: bool,
     pub(super) ambiguous: usize,
+    pub(super) ambiguous_other_arity: usize,
     pub(super) value_reads: usize,
 }
 
@@ -637,6 +645,7 @@ impl<'g> Ask<'g, '_> {
             rows,
             top_level,
             ambiguous_total: references.ambiguous - ambiguous_uses.len(),
+            ambiguous_other_arity: references.ambiguous_other_arity,
             ambiguous,
             ambiguous_uses,
             implementors_unlisted,
@@ -817,12 +826,16 @@ fn file_users<'g>(
 ) -> FileUsers<'g> {
     let mut rows: Vec<Row<'g>> = Vec::new();
     let mut ambiguous = Vec::new();
+    let mut ambiguous_other_arity = Vec::new();
     let mut implementors_unlisted = 0;
     for symbol in &segment.symbols {
         let definition = &symbol.definition;
         rows.extend(direct(symbol, Some(definition.name)).filter(|row| row.file != file));
         if symbol.ambiguous > 0 {
             ambiguous.push((definition.name, symbol.ambiguous));
+        }
+        if symbol.ambiguous_other_arity > 0 {
+            ambiguous_other_arity.push((definition.name, symbol.ambiguous_other_arity));
         }
         let access = if definition.kind.is_type() {
             Some(Access::Type)
@@ -855,6 +868,7 @@ fn file_users<'g>(
         rows,
         included_by: segment.included_by,
         ambiguous,
+        ambiguous_other_arity,
         includers: graph.conventions().includers,
         unrecorded,
         implementors_unlisted,
@@ -959,6 +973,7 @@ fn reached(symbol: kartta::SegmentSymbol<'_>) -> Reached<'_> {
         affected_files: symbol.blast.affected_files,
         truncated: symbol.blast.truncated,
         ambiguous: symbol.ambiguous,
+        ambiguous_other_arity: symbol.ambiguous_other_arity,
         value_reads: symbol.value_reads,
     }
 }

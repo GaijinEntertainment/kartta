@@ -6693,6 +6693,55 @@ fn ambiguous_uses_of_one_holder_on_one_line_list_as_one_record_that_counts_them(
 }
 
 #[test]
+fn find_callers_and_find_references_count_the_ambiguous_calls_a_count_of_arguments_turned_away() {
+    let answers = answers_over(
+        &[
+            (
+                "src/box.ts",
+                "export class Box {\n  size(): number {\n    return 1;\n  }\n}\n",
+            ),
+            (
+                "src/grid.ts",
+                "export class Grid {\n  size(rows: number, cols: number): number {\n    return rows * cols;\n  }\n}\n",
+            ),
+            (
+                "src/pad.ts",
+                "export class Pad {\n  size(rows: number, cols?: number): number {\n    return rows;\n  }\n}\n",
+            ),
+            (
+                "src/use.ts",
+                "export function measure(u: any, xs: number[]) {\n  return u.size(2, 3) + u.size(...xs);\n}\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "Box.size", "hops": 1})),
+            ("find_references", json!({"name": "Box.size"})),
+            ("find_callers", json!({"name": "Grid.size", "hops": 1})),
+        ],
+    );
+    let head = |kind: &str| {
+        format!(
+            "<match lang=\"jsts\" of=\"size\" qn=\"Box.size\" loc=\"src/box.ts:2-4\"{kind} total=\"0\" \
+             ambiguous=\"1\" ambiguous_other_arity=\"1\">\n"
+        )
+    };
+
+    assert!(answers[0].contains(&head("")), "{}", answers[0]);
+    assert!(
+        answers[1].contains(&head(" kind=\"method\"")),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[2].contains(
+            "<match lang=\"jsts\" of=\"size\" qn=\"Grid.size\" loc=\"src/grid.ts:2-4\" total=\"0\" ambiguous=\"2\">\n"
+        ),
+        "a call whose count Grid.size takes is one of its ambiguous calls: {}",
+        answers[2]
+    );
+}
+
+#[test]
 fn the_impact_tools_count_the_calls_find_callers_could_not_bind() {
     let answers = answers_over_shared_method_names(&[
         (
