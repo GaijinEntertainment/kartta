@@ -352,6 +352,110 @@ fn read_definitions_names_fewer_names_for_the_rest_of_a_body_its_size_cut_in_a_r
 }
 
 #[test]
+fn read_definitions_names_no_read_past_the_end_of_a_file_that_ends_before_the_span() {
+    let original = "package a\n\nfunc Long() int {\n\tx := 1\n\tx++\n\tx++\n\treturn x\n}\n";
+    let tree = tree(&[
+        ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+        ("a/a.go", original),
+    ]);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+    let path = tree.path().join("a/a.go");
+    let one_line = "func Long() int { x := 1; x++; x++; return x }";
+    let width = original.len() - 1;
+    let rewrites = [
+        format!("{:<width$}\n", format!("package a\n\n{one_line}")),
+        format!("{:<width$}\n", "package a"),
+        format!("package a\n\n{one_line}\n"),
+    ];
+
+    let answers: Vec<String> = rewrites
+        .iter()
+        .map(|text| {
+            std::fs::write(&path, text).expect("the file is rewritten");
+            client.answer("read_definitions", &json!({"names": ["Long"]}))
+        })
+        .collect();
+
+    let answer = |flags: &str, body: &[&str]| {
+        let open = format!(
+            r#"<definition name="Long" qn="a.Long" kind="function" lang="go" loc="a/a.go:3-8" scope="other" {flags}>"#
+        );
+        let mut all = vec![
+            r#"<definitions total="1">"#,
+            r#"<name of="Long" total="1">"#,
+            &open,
+        ];
+        all.extend_from_slice(body);
+        all.extend(["</definition>", "</name>", "</definitions>"]);
+        lines(&all)
+    };
+    let kept = format!("     3\t{one_line} ");
+    assert_eq!(
+        answers,
+        [
+            answer(r#"truncated="true""#, &[&kept]),
+            lines(&[
+                r#"<definitions total="1">"#,
+                r#"<name of="Long" total="1">"#,
+                concat!(
+                    r#"<definition name="Long" qn="a.Long" kind="function" lang="go" loc="a/a.go:3-8" scope="other" "#,
+                    r#"truncated="true" sig="func Long() int"/>"#,
+                ),
+                "</name>",
+                "</definitions>",
+            ]),
+            answer(
+                r#"truncated="true" resized="true""#,
+                &[&format!("     3\t{one_line}")]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn read_definitions_names_fewer_names_past_a_size_cut_in_a_file_that_ends_before_its_span() {
+    let filler = format!("\t_ = \"{}\"", "x".repeat(40));
+    let tree = long_bodies(&filler);
+    let mut client = Client::unwatched(&[]);
+    client.index(tree.path());
+    let path = tree.path().join("long/long.go");
+    let source = std::fs::read_to_string(&path).expect("the file");
+    let held: usize = source.split_inclusive('\n').take(1513).map(str::len).sum();
+    std::fs::write(
+        &path,
+        format!("{}{}", &source[..held], source[held..].replace('\n', " ")),
+    )
+    .expect("the file keeps its size and ends on line 1514, inside Long3");
+
+    let answer = client.answer("read_definitions", &json!({"names": LONG_BODIES}));
+
+    let shown = answer
+        .lines()
+        .filter(|line| line.ends_with(&filler))
+        .count()
+        / 4;
+    let cut: Vec<&str> = (answer.lines())
+        .filter(|line| line.starts_with("the answer's size cut this body"))
+        .collect();
+    let mut lines: Vec<String> = (0..3)
+        .map(|at| {
+            let start = 5 + 403 * at;
+            format!(
+                "the answer's size cut this body - a read of lines {}-{} of its file lists the rest",
+                start + 1 + shown,
+                start + 401
+            )
+        })
+        .collect();
+    lines.push(
+        "the answer's size cut this body - read_definitions of fewer names lists the rest"
+            .to_owned(),
+    );
+    assert_eq!(cut, lines, "Long3 shows its first {shown} lines: {answer}");
+}
+
+#[test]
 fn read_definitions_answers_each_body_with_its_doc_comment() {
     let answers = answers(&[
         (
