@@ -710,8 +710,10 @@ type Unbound struct {
 	Line int `json:"line"`
 	// Callee is the callee as the call writes it.
 	Callee string `json:"callee"`
-	// Receiver is the receiver as the call writes it, empty for a value the caller declares, and nil for a call with
-	// none.
+	// Receiver is the receiver the graph records, under the language's convention: for Go the package a qualified
+	// call names, os for os.Getenv(), or else the type path of the receiver's value, T for t.M() on a t T of a
+	// package's type T, {n} for a type a body declares, by its symbol's index in the file, empty where the walk
+	// knows no type. It is nil for a call with none.
 	Receiver *string `json:"receiver,omitempty"`
 	// Miss is why the call bound none: "external_import" when it names an import of a module outside the repository;
 	// "not_exported" when its receiver names an import of a directory the graph holds, which exports no callable of the

@@ -104,8 +104,13 @@ pub struct Unbound<'g> {
     pub line: u32,
     /// The callee as the call writes it, without the separator that starts a call written from the root.
     pub callee: &'g str,
-    /// The receiver the cascade binds the call through: the extraction's spelling, with a path of calls or a field the
-    /// language spells for the cascade to follow read as the owner it reaches; `None` for a call with none.
+    /// The receiver the cascade binds the call through, as the extraction spells it under the language's
+    /// [`Receivers`](kartta_lang::Receivers) convention: where receivers are
+    /// [`TypePaths`](kartta_lang::Receivers::TypePaths), as Go's are, the package a qualified call names, `os` for
+    /// `os.Getenv()`, or else the type path of the receiver's value, `T` for `t.M()` on a `t T` and `T()` for
+    /// `T(s).M()`, a type a body declares spelled `{n}` by the index of its symbol in the file, empty where the walk
+    /// knows no type; otherwise the receiver as the convention spells what the call writes. A path of calls or a field
+    /// the language spells for the cascade to follow is read as the owner it reaches. `None` for a call with none.
     pub receiver: Option<&'g str>,
     /// Why it bound none.
     pub miss: Miss,
