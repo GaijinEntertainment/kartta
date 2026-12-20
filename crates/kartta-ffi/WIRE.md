@@ -744,9 +744,9 @@ The answer of a query over the graphs.
 - `matches` (array of [`Graphed`](#graphed), always): One part for each graph the name selects a symbol in, or for the
   one graph `lang` names, in the order of the engine's graphs.
 - `nearest` (array of [`GraphDefinition`](#graphdefinition), optional): For `definitions` and `sources` where several
-  graphs answer, every part's definitions as one list nearest the file `from` names first, each graph's own order kept
-  and the graph that comes first ahead on a tie, cut to `limit`. Absent where one graph answers, whose part lists them
-  in that order.
+  graphs answer, every part's definitions as one list nearest the file `from` names first, then those outside test
+  code, then those outside vendored code, each graph's own order kept and the graph that comes first ahead on a tie,
+  cut to `limit`. Absent where one graph answers, whose part lists them in that order.
 - `namesakes` (array of [`NamesakeView`](#namesakeview), optional): For `references`, each part's `symbol` and the
   `candidates` it lists, in the order to read them: those outside vendored code first, then each part's `symbol`, then
   the most sites first, a tie in the order of the parts. Absent when the parts select one definition in all.

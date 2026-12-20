@@ -139,6 +139,58 @@ fn read_definitions_names_vendored_code_as_its_scope() {
 }
 
 #[test]
+fn read_definitions_shows_the_repository_s_own_definition_in_any_graph_before_vendored_code() {
+    let answers = answers_over(
+        &[
+            ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+            ("vendor/lib/parse.go", "package lib\n\nfunc parse() {}\n"),
+            ("tools/parse.py", "def parse():\n    pass\n"),
+        ],
+        &[
+            ("read_definitions", json!({"names": ["parse"]})),
+            ("read_definitions", json!({"names": ["parse"], "limit": 1})),
+        ],
+    );
+
+    let python = [
+        concat!(
+            r#"<definition name="parse" qn="tools.parse.parse" kind="function" lang="python" "#,
+            r#"loc="tools/parse.py:1-2" scope="other">"#,
+        ),
+        "     1\tdef parse():",
+        "     2\t    pass",
+        "</definition>",
+    ];
+    let mut whole = vec![
+        r#"<definitions total="1">"#,
+        r#"<name of="parse" total="2">"#,
+    ];
+    whole.extend(python);
+    whole.extend([
+        concat!(
+            r#"<definition name="parse" qn="lib.parse" kind="function" lang="go" "#,
+            r#"loc="vendor/lib/parse.go:3" scope="vendored">"#,
+        ),
+        "     3\tfunc parse() {}",
+        "</definition>",
+        "</name>",
+        "</definitions>",
+    ]);
+    let mut cut = vec![
+        r#"<definitions total="1">"#,
+        r#"<name of="parse" total="2" shown="1" truncated="true">"#,
+    ];
+    cut.extend(python);
+    cut.extend([
+        r#"<candidate name="parse" qn="lib.parse" kind="function" loc="vendor/lib/parse.go:3" lang="go"/>"#,
+        LIMIT_CUT,
+        "</name>",
+        "</definitions>",
+    ]);
+    assert_eq!(answers, [lines(&whole), lines(&cut)]);
+}
+
+#[test]
 fn read_definitions_marks_each_line_it_cut_and_counts_them() {
     let tree = go_module();
     let first = format!("\ts := \"{}\"", "a".repeat(1092));

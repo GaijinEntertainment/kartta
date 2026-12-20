@@ -7,8 +7,9 @@ import "encoding/json"
 type Matches[T any] struct {
 	Matches []T `json:"matches"`
 	// Nearest lists, for definitions and sources where several graphs answer, every part's definitions as one list
-	// nearest the file From names first, each graph's own order kept and the graph that comes first ahead on a tie, cut
-	// to Limit; nil where one graph answers, whose part lists them in that order.
+	// nearest the file From names first, then those outside test code, then those outside vendored code, each graph's
+	// own order kept and the graph that comes first ahead on a tie, cut to Limit; nil where one graph answers, whose
+	// part lists them in that order.
 	Nearest []GraphDefinition `json:"nearest,omitempty"`
 	// Namesakes lists, for references, each part's Symbol and the Candidates it lists, in the order to read them: those
 	// outside vendored code first, then each part's Symbol, then the most sites first, a tie in the order of the parts;
