@@ -694,6 +694,35 @@ fn the_nearest_definitions_of_several_graphs_come_first_and_the_limit_cuts_the_r
 }
 
 #[test]
+fn several_graphs_merge_vendored_definitions_after_the_repository_s_own_and_test_ones_last() {
+    let mut carried = qualified("parse", "lib.parse", SymbolKind::Function);
+    carried.flags = carried.flags.with_vendored(true);
+    let go = graph(&[("vendor/lib/parse.go", vec![carried])]);
+    let mut tested = qualified("parse", "test_parse.parse", SymbolKind::Function);
+    tested.flags = tested.flags.with_test(true);
+    let python = graph(&[
+        (
+            "tools/parse.py",
+            vec![qualified("parse", "tools.parse", SymbolKind::Function)],
+        ),
+        ("tests/test_parse.py", vec![tested]),
+    ]);
+    let asked = [("go", &go), ("python", &python)]
+        .map(|(family, graph)| (family, graph.definitions("parse", None, 5)));
+
+    let found = nearest_definitions(asked, 5);
+
+    assert_eq!(
+        placed(found),
+        [
+            ("python", "tools/parse.py"),
+            ("go", "vendor/lib/parse.go"),
+            ("python", "tests/test_parse.py"),
+        ]
+    );
+}
+
+#[test]
 fn namesakes_put_each_graph_s_pick_ahead_of_the_definitions_passed_over() {
     let go = graph(&[
         (

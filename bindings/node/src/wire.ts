@@ -480,8 +480,9 @@ export type Matches<T> = {
 	matches: T[];
 	/**
 	 * For `definitions` and `sources` where several graphs answer, every part's definitions as one list nearest the file
-	 * `from` names first, each graph's own order kept and the graph that comes first ahead on a tie, cut to `limit`;
-	 * absent where one graph answers, whose part lists them in that order.
+	 * `from` names first, then those outside test code, then those outside vendored code, each graph's own order kept
+	 * and the graph that comes first ahead on a tie, cut to `limit`; absent where one graph answers, whose part lists
+	 * them in that order.
 	 */
 	nearest?: GraphDefinition[];
 	/**

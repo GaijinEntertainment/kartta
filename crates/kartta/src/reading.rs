@@ -137,8 +137,9 @@ const fn tally<'g>(kind: UnmatchedKind) -> Unmatched<'g> {
 
 /// The definitions a name selects in each of several graphs, as one list nearest first.
 ///
-/// Each graph's own [`Definitions::found`] keep their order, merged by [`Found::nearness`], the graph that comes first
-/// ahead of another as near, and the first `limit` of them are kept.
+/// Each graph's own [`Definitions::found`] keep their order, merged as [`Graph::definitions`] ranks one graph's: by
+/// [`Found::nearness`], then those outside test code, then those outside vendored code, the graph that comes first
+/// ahead of another on a tie, and the first `limit` of them are kept.
 ///
 /// A name read across the graphs a query asks, as [`ask_reading`] reads it, answers these as the definitions it
 /// selects, each with the name of the graph that holds it.
@@ -151,7 +152,10 @@ pub fn nearest_definitions<'g>(
             (definitions.found.into_iter()).map(move |found| (family, found))
         })
         .collect();
-    found.sort_by_key(|(_, found)| found.nearness);
+    found.sort_by_key(|(_, found)| {
+        let flags = found.definition.flags;
+        (found.nearness, flags.is_test(), flags.is_vendored())
+    });
     found.truncate(limit);
     found
 }
