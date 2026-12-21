@@ -8,7 +8,7 @@ use kartta_lang::{BlanketImpl, ImplementsAssertion, RawDirective, Symbol, Symbol
 use tree_sitter::Node;
 
 use super::syntax::path_text;
-use super::{Emitter, GLOB_FORM, MOD_FORM, MOD_TEST_FORM, USE_FORM};
+use super::{Emitter, GLOB_FORM, MOD_FORM, MOD_TEST_FORM, USE_FORM, parent_module};
 
 // constraint: a name a `use` binds, its directive, whether the `use` is inside a function body or an inline module,
 // whether inside a function body, which no signature sees, and the chain of the inline module around it, whose
@@ -244,8 +244,10 @@ impl Emitter<'_> {
     // the path it reaches, or a bare name the file's own scope reads, which a declaration or a glob may answer; a name
     // that neither reaches is the prelude's, a macro's or the standard library's, so the impl says nothing of the tree;
     // a path whose last name the file also declares says nothing either, as its name alone would read as the file's
-    // own; a blanket impl's trait is read as an assertion's, but for a bare name the inline module around the impl
-    // declares, which is that module's item and is spelled by its chain, as two modules of a file may each declare one
+    // own; a blanket impl's trait is read as an assertion's, but inside an inline module a bare name, or a path through
+    // `self::` or `super::`, which starts at that module, is spelled by its path from the file's top where the file
+    // declares that type, as two modules of a file may each declare one, or where it climbs past the file's own module,
+    // and is otherwise read as a bare name or path without that prefix
     fn assert_undeclared_impls(&mut self) {
         let pairs = std::mem::take(&mut self.pending_parents);
         let blankets = std::mem::take(&mut self.pending_blankets);
@@ -291,13 +293,20 @@ impl Emitter<'_> {
             .collect();
         let blanket_impls = (blankets.into_iter())
             .filter_map(|(trait_name, line, chain)| {
-                let own = (chain.filter(|_| !trait_name.contains("::")))
-                    .map(|chain| format!("{chain}::{trait_name}"))
-                    .filter(|own| qualified.contains(own.as_str()));
-                Some(BlanketImpl::new(
-                    own.or_else(|| reached(&trait_name))?,
-                    line,
-                ))
+                let relative = match chain.as_deref() {
+                    Some(chain) if trait_name.contains("::") => under_module(&trait_name, chain),
+                    Some(chain) => Some((chain, trait_name.as_str())),
+                    None => None,
+                };
+                let own = match relative {
+                    Some((module, rest)) => {
+                        let own = from_the_top(module, rest);
+                        let kept = qualified.contains(own.as_str()) || head(rest) == "super";
+                        kept.then_some(own).or_else(|| reached(rest))
+                    }
+                    None => reached(&trait_name),
+                };
+                Some(BlanketImpl::new(own?, line))
             })
             .collect();
         self.raw.assertions = assertions;
@@ -614,4 +623,25 @@ fn names_a_type(item: &str) -> bool {
 fn names_a_module(head: &str) -> bool {
     head.starts_with(|first: char| first.is_ascii_lowercase() || first == '_')
         && !matches!(head, "std" | "core" | "alloc" | "_")
+}
+
+// constraint: inside an inline module, a path through `self::` starts at that module and one through `super::` at its
+// parent, which the module's chain names, the file's own module being the empty chain; a path that climbs past the
+// file's own module keeps the rest of its climb, which is the resolver's to read
+fn under_module<'a>(path: &'a str, chain: &'a str) -> Option<(&'a str, &'a str)> {
+    let mut module = chain;
+    let mut rest = path.strip_prefix("self::").unwrap_or(path);
+    while let Some((parent, tail)) = parent_module(module).zip(rest.strip_prefix("super::")) {
+        module = parent;
+        rest = tail;
+    }
+    (rest.len() < path.len()).then_some((module, rest))
+}
+
+fn from_the_top(module: &str, name: &str) -> String {
+    if module.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{module}::{name}")
+    }
 }

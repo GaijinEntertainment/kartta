@@ -861,14 +861,28 @@ fn a_trait_impl_for_the_impl_s_own_parameter_bare_or_under_a_fundamental_type_is
 fn a_blanket_impl_of_a_trait_its_inline_module_declares_spells_the_trait_by_the_module_chain() {
     let raw = extract(
         b"mod a {\n    pub trait Host {}\n    impl<T> Host for &mut T {}\n}\nmod b {\n    use crate::c::Host;\n\
-          impl<T> Host for &mut T {}\n}\n",
+          impl<T> Host for &mut T {}\n}\nmod g {\n    pub trait Host {}\n    impl<T> self::Host for &mut T {}\n\
+          mod h {\n        impl<T> super::Host for &mut T {}\n    }\n}\nmod i {\n    use crate::d::Guest;\n\
+          impl<T> self::Guest for &mut T {}\n}\nmod j {\n    impl<T> super::g::Host for &mut T {}\n\
+          impl<T> super::super::Far for &mut T {}\n}\n",
     );
 
-    let blankets: Vec<&str> = (raw.blanket_impls.iter())
-        .map(|blanket| blanket.interface.as_str())
+    let blankets: Vec<(&str, u32)> = (raw.blanket_impls.iter())
+        .map(|blanket| (blanket.interface.as_str(), blanket.line))
         .collect();
 
-    assert_eq!(blankets, ["a::Host", "crate::c::Host"]);
+    assert_eq!(
+        blankets,
+        [
+            ("a::Host", 3),
+            ("crate::c::Host", 7),
+            ("g::Host", 11),
+            ("g::Host", 13),
+            ("crate::d::Guest", 18),
+            ("g::Host", 21),
+            ("super::Far", 22),
+        ]
+    );
 }
 
 #[test]

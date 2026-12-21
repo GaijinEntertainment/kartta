@@ -626,7 +626,8 @@ impl ImplementsAssertion {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct BlanketImpl {
-    /// The trait as written: `Tr` or `crate::a::Tr`.
+    /// The trait as the implementing file reaches it: `Tr`, `crate::a::Tr`, or `a::Tr` for one an inline module of
+    /// the file declares.
     pub interface: String,
     /// The root-relative path of the file `interface` is read from, where it is not the implementing file.
     pub interface_file: Option<String>,
