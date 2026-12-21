@@ -3421,7 +3421,7 @@ impl<'g> Cascade<'g> {
         let at = SymbolAt::new(file, site.site_of());
         match site.receiver() {
             UseReceiver::Bare => self.class_scope_use(at, site.name).unwrap_or_else(|| {
-                self.value_use((at, site.line), site.name)
+                self.value_use((at, site.line()), site.name)
                     .ok_or(UseMiss::Elsewhere)
             }),
             UseReceiver::Qualifier(qualifier) => match self
@@ -3444,7 +3444,7 @@ impl<'g> Cascade<'g> {
                 // constraint: a script module is the file that declares it, so its own name as a qualifier names what
                 // the bare name its file declares does
                 None if self.graph.file(file).package == Some(qualifier) => {
-                    (self.bare_use((file, site.line), site.name)).ok_or(UseMiss::Elsewhere)
+                    (self.bare_use((file, site.line()), site.name)).ok_or(UseMiss::Elsewhere)
                 }
                 None => self
                     .required_definition(file, (qualifier, site.name), Pick::PackageLevel)
