@@ -39,7 +39,7 @@ const ROW_BYTES_LEAST: usize = 10;
 
 /// The most bytes a file-level user's block takes past its path: its row's line number, its line of code cut at
 /// [`LINE_BYTES`], its label and its mark.
-const TOP_LEVEL_ROW_BYTES_MOST: usize = LINE_BYTES + 53;
+const TOP_LEVEL_ROW_BYTES_MOST: usize = LINE_BYTES + 59;
 
 /// How many bytes a line that names what a cut left out holds before it counts the rest.
 const NAMED_BYTES: usize = 1000;
@@ -491,27 +491,33 @@ fn symbol_head(usages: &Usages<'_>) -> String {
         kind(symbol.kind),
         span(symbol)
     );
-    if named.is_empty() {
-        head.push_str("no bound use");
-    } else {
+    let top = usages
+        .top_level
+        .iter()
+        .filter(|scope| scope.depth == 1)
+        .count();
+    if !named.is_empty() {
         let _ = write!(
             head,
             "{} in {}",
             named.join(", "),
             counted(files.len(), "file", "files")
         );
-    }
-    let top = usages
-        .top_level
-        .iter()
-        .filter(|scope| scope.depth == 1)
-        .count();
-    if top > 0 {
+        if top > 0 {
+            let _ = write!(
+                head,
+                "; file-level code of {}",
+                counted(top, "file", "files")
+            );
+        }
+    } else if top > 0 {
         let _ = write!(
             head,
-            "; file-level code of {}",
+            "file-level code of {}; no bound use inside a definition",
             counted(top, "file", "files")
         );
+    } else {
+        head.push_str("no bound use");
     }
     head
 }
@@ -1041,7 +1047,7 @@ impl Writer {
             let mark = self.mark(scope.confidence);
             let _ = write!(
                 answer,
-                "\n{}\n  {}: {text}  [use in file-level code]{mark}",
+                "\n{}\n  {}: {text}  [first use in file-level code]{mark}",
                 scope.file, scope.line
             );
         }
@@ -1209,7 +1215,7 @@ mod tests {
             .unwrap_or(0);
         let text = format!("{}…", "x".repeat(LINE_BYTES));
         let row = format!(
-            "\n  99999: {text}  [use in file-level code]{}",
+            "\n  99999: {text}  [first use in file-level code]{}",
             " ".repeat(longest)
         );
 

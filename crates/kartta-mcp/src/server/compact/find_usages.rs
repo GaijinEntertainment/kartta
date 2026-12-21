@@ -24,7 +24,9 @@
 //!   its first such line; a file whose top level names only a member of one is counted, not listed: of 30 such files
 //!   sampled, at most 2 used the file (#1965). A span asks the segment analysis `impact_of_edit` asks, every call kept
 //!   where that tool keeps 50.
-//! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, then a
+//! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, its
+//!   file-level users counted after them, or `file-level code of <n> files; no bound use inside a definition` where it
+//!   has those alone, or `no bound use` where it has neither, then a
 //!   block per file, those of test code last and marked, a line per use: its line number, that line as the file holds
 //!   it now, trimmed and cut at 160 bytes, and the kind of use, the definition it sits in, the method a call binds
 //!   through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. Past the
@@ -32,8 +34,8 @@
 //!   tier that bound a use the explicit set marks `likely`, as `~import` for one bound through what the caller's
 //!   file imports or includes, `?` marks one it marks `guess`, and a legend ends an answer that holds a mark, saying
 //!   too that an unmarked use is bound exactly. The files whose top level uses the symbol, or calls a caller, follow
-//!   their level's blocks under a line that counts them, a block each with the first line that names it, as a use in
-//!   file-level code
+//!   their level's blocks under a line that counts them, a block each with the first line that names it, marked as
+//!   the first use in file-level code, since the graph keeps no later one
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)); past the first level, the level's line counts them
 //!   too, and an answer that lists one there ends saying once that file-level code has no caller, so a walk ends at
 //!   its file. What the symbol's language records nowhere, a type's
