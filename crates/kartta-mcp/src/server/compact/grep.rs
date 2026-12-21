@@ -3,30 +3,30 @@
 //! states why; this is the whole answer.
 //!
 //! - **Sections.** One per pattern, 8 at most, and a last line names the patterns past them. A section that matched
-//!   opens `== <pattern>: <n> lines in <m> files`, the pattern cut to its first 200 bytes, `the first` before the
-//!   count where the limit stopped the search, and `, matched without its quotes` after the pattern where no line holds
-//!   the pattern's own quotes and the text inside them matched. Each matched file follows in path order, a blank line
-//!   before it: its path once, then its lines as the file holds them, `N:` a match and `N-` context, a line past 1,024
-//!   bytes cut with the bytes it left out marked, and `--` between runs that do not touch where context is shown. A
-//!   run of matches is headed by the definition that holds it, `in <qualified name> (<lines>)`, `in no named
-//!   definition` where none does after one did, and no line for a match on its definition's own first line. A file a
-//!   graph holds that no longer has the size the index read is marked `(changed since indexed)` after its path, from a
-//!   stat of each such file written, since the definitions named over its lines are those the build recorded; an
-//!   answer that shows the mark ends with a line, outside the budget, that says so and names `index_stats` with
-//!   `root` and `refresh: true`. An edit that keeps the size goes unseen. A section that matched nothing reads `no line
-//!   matches`, and one whose pattern the engine does not read names why.
-//!   `files_with_matches` lists each file with its count of matching lines in place of its lines, unmarked, since it
-//!   names no definition.
+//!   opens `== <pattern>: <n> lines in <m> files`, or `== <pattern>: <m> files` where it lists the files alone, the
+//!   pattern cut to its first 200 bytes, `the first` before the count where the limit stopped the search, and `,
+//!   matched without its quotes` after the pattern where no line holds the pattern's own quotes and the text inside
+//!   them matched. Each matched file follows in path order, a blank line before it: its path once, then its lines as
+//!   the file holds them, `N:` a match and `N-` context, a line past 1,024 bytes cut with the bytes it left out marked,
+//!   and `--` between runs that do not touch where context is shown. A run of matches is headed by the definition that
+//!   holds it, `in <qualified name> (<lines>)`, `in no named definition` where none does after one did, and no line for
+//!   a match on its definition's own first line. A file a graph holds that no longer has the size the index read is
+//!   marked `(changed since indexed)` after its path, from a stat of each such file written, since the definitions
+//!   named over its lines are those the build recorded; an answer that shows the mark ends with a line, outside the
+//!   budget, that says so and names `index_stats` with `root` and `refresh: true`. An edit that keeps the size goes
+//!   unseen. A section that matched nothing reads `no line matches`, and one whose pattern the engine does not read
+//!   names why. `files_with_matches` lists each file's path alone in place of its lines, its search ended at its first
+//!   match, unmarked, since it names no definition.
 //! - **Arguments.** Each is read by the names an agent guesses: `pattern` (`patterns`, `query`, `regex`), `path`
 //!   (`in`, `dir`, `file`), `glob` (`globs`, `include`), `type` as an extension, `context` (`context_lines`,
 //!   `-C`), `limit` (`max_results`, `head_limit`), `-i` or `case_insensitive`, and `output_mode`. `path` is a
 //!   directory or a file, and a glob where it holds a glob character. A glob is read under a directory path, as
 //!   `<path>/**/<glob>` without a `/` and `<path>/<glob>` with one unless it repeats the path; one led by `!` leaves
 //!   files out, and one that names a directory selects its files. No default excludes apply. `context` is 0 a side by
-//!   default and 20 at most; `limit` is 300 matching lines a pattern by default and 2,000 at most, and a search it
-//!   stops counts the files it left unsearched, and where the content index narrowed the search, that they are the only
-//!   other files that can match, as of the content the build read, besides the files over 4 MiB or unreadable it did
-//!   not read.
+//!   default and 20 at most; `limit` is 300 matching lines a pattern by default, files where the files are listed
+//!   alone, and 2,000 at most, and a search it stops counts the files it left unsearched, and where the content index
+//!   narrowed the search, that they are the only other files that can match, as of the content the build read, besides
+//!   the files over 4 MiB or unreadable it did not read.
 //! - **No file to search.** A path the index does not hold answers the nearest paths, a shell extended glob such as
 //!   `!(...)` answers how to leave files out, and a path and glob that select no file answer what the globs select
 //!   without the path: each one line alone.
@@ -34,8 +34,9 @@
 //!   an even split of what is left takes its size and the others split the rest, so the shares never pass the budget,
 //!   which `KARTTA_COMPACT_GREP_BUDGET` sets to 600 bytes at least; no section is written past the budget to learn that
 //!   it needs a cut. A cut section shows 6 matching lines a file and counts the rest, the first file fewer, then fewer
-//!   context lines, where they do not fit, but always one; writes files in path order while they fit; and names the
-//!   files it left out with their counts, a directory's run of them under it once, as far as its share allows. Each
+//!   context lines, where they do not fit, but always one, or each file's path alone where the files are listed alone;
+//!   writes files in path order while they fit; and names the files it left out, with their counts unless the files are
+//!   listed alone, a directory's run of them under it once, as far as its share allows. Each
 //!   section keeps its header, the pattern cut at 200 bytes, its first file's path whole and that file's first matching
 //!   line, up to 1,024 bytes, so a section can pass its share by those bytes, which only a budget set far below 5,000
 //!   makes likely. One last line counts the files no search read:
@@ -148,7 +149,8 @@ impl Server {
                     json!({
                         "type": "integer",
                         "description": format!(
-                            "Most matching lines a pattern lists: {LIMIT} by default, up to {MOST_LIMIT}."
+                            "Most matching lines a pattern lists, files with files_with_matches: {LIMIT} by default, \
+                             up to {MOST_LIMIT}."
                         )
                     })
                 ),
@@ -157,7 +159,7 @@ impl Server {
                     json!({
                         "type": "string",
                         "enum": ["content", "files_with_matches"],
-                        "description": "content (default) shows the lines; files_with_matches each path with its count."
+                        "description": "content (default) shows the lines; files_with_matches the paths alone."
                     })
                 ),
             ]
@@ -289,6 +291,9 @@ impl Asked {
             .max_line_bytes(GREP_LINE_BYTES)
             .max_file_bytes(GREP_FILE_BYTES)
             .cancel(cancel);
+        if self.shape.files_only {
+            options = options.first_match();
+        }
         if let Some(includes) = &scope.includes {
             options = options.filter(includes);
         }
