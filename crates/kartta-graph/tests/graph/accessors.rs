@@ -129,6 +129,66 @@ fn the_references_of_an_accessor_list_each_use_that_runs_it_once_and_no_call_a_u
 }
 
 #[test]
+fn a_use_a_closure_holds_marks_its_site_and_the_accessor_call_it_makes() {
+    let in_closure = |mut site: UseRef| {
+        site.in_closure = true;
+        site
+    };
+    let mut extraction = file(
+        "box.js",
+        vec![
+            Symbol::new("Box", SymbolKind::Class, 1, 20),
+            method("index", "get index()", 2),
+            method("later", "later()", 6),
+            method("both", "both()", 8),
+        ],
+    );
+    extraction.uses = vec![
+        in_closure(using(2, "index", Access::Read, 7)),
+        in_closure(using(3, "index", Access::Read, 9)),
+        in_closure(using(3, "index", Access::Read, 10)),
+        using(3, "index", Access::Read, 10),
+    ];
+    let mut conventions = Conventions::default();
+    conventions.accessor_words = Some(("get", &["set"]));
+    let graph = graph_of(conventions, &[extraction]);
+    let marks = |name| {
+        let walk = graph
+            .callers(name, Limits::new(1))
+            .expect("the name is defined");
+        (walk.reached.iter())
+            .map(|reached| (reached.symbol.name, reached.line, reached.in_closure))
+            .collect::<Vec<_>>()
+    };
+    let references = graph
+        .references("Box.index", SiteQuery::new(10))
+        .expect("the name is defined");
+    let sites: Vec<_> = (references.sites.iter())
+        .map(|site| (site.site_of.name, site.line, site.in_closure))
+        .collect();
+    let callees = graph
+        .callees("Box.later", Limits::new(1))
+        .expect("the name is defined");
+
+    assert_eq!(
+        marks("Box.index"),
+        [("later", 7, true), ("both", 10, false)],
+        "a caller that also reads outside every closure is unmarked, at that read"
+    );
+    assert_eq!(
+        sites,
+        [("later", 7, true), ("both", 9, true), ("both", 10, false)],
+        "a line that reads in a closure and outside one is an unmarked site"
+    );
+    assert_eq!(
+        (callees.reached.iter())
+            .map(|reached| (reached.symbol.name, reached.in_closure))
+            .collect::<Vec<_>>(),
+        [("index", true)]
+    );
+}
+
+#[test]
 fn a_method_whose_name_follows_no_accessor_word_stays_a_value_read() {
     let graph = accessors(Some(("get", &["set"])));
 

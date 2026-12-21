@@ -1198,7 +1198,12 @@ impl Graph {
                     _ => UseReceiver::Path(None),
                 };
                 let name = self.strings.intern(&site.name);
-                StoredUse::new(site.site_of.0, (name, receiver), site.access, site.line)
+                StoredUse::new(
+                    site.site_of.0,
+                    (name, receiver),
+                    site.access,
+                    (site.line, site.in_closure),
+                )
             })
             .collect()
     }

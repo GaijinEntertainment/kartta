@@ -494,14 +494,15 @@ impl StoredLocalCall {
     }
 }
 
-// constraint: 16 bytes a site, as a call: the receiver's form and the access ride in the top bits of `site_of`, and the
-// qualifier or the path in `written`
+// constraint: 16 bytes a site, as a call: the receiver's form and the access ride in the top bits of `site_of`, the
+// qualifier or the path in `written`, and whether a closure holds the use above its line, so a use past the last line
+// this leaves reads as that line
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoredUse {
     site_of: u32,
     pub(crate) name: Str,
     written: Option<Str>,
-    pub(crate) line: u32,
+    line_and_closure: u32,
 }
 
 /// What a stored use's name is written on, as [`kartta_lang::Receiver`] says, its text interned.
@@ -517,12 +518,13 @@ impl StoredUse {
     pub(crate) const SITES: u32 = 1 << 28;
     const FORM_SHIFT: u32 = 30;
     const ACCESS_SHIFT: u32 = 28;
+    const IN_CLOSURE: u32 = 1 << 31;
 
     pub(crate) const fn new(
         site_of: u32,
         (name, receiver): (Str, UseReceiver),
         access: Access,
-        line: u32,
+        (line, in_closure): (u32, bool),
     ) -> Self {
         let (form, written) = match receiver {
             UseReceiver::Bare => (0, None),
@@ -536,16 +538,33 @@ impl StoredUse {
             Access::Update => 2,
             Access::Type => 3,
         };
+        let line = if line < Self::IN_CLOSURE {
+            line
+        } else {
+            Self::IN_CLOSURE - 1
+        };
         Self {
             site_of: site_of | form << Self::FORM_SHIFT | access << Self::ACCESS_SHIFT,
             name,
             written,
-            line,
+            line_and_closure: if in_closure {
+                line | Self::IN_CLOSURE
+            } else {
+                line
+            },
         }
     }
 
     pub(crate) const fn site_of(self) -> u32 {
         self.site_of & (Self::SITES - 1)
+    }
+
+    pub(crate) const fn line(self) -> u32 {
+        self.line_and_closure & !Self::IN_CLOSURE
+    }
+
+    pub(crate) const fn is_in_closure(self) -> bool {
+        self.line_and_closure & Self::IN_CLOSURE != 0
     }
 
     pub(crate) const fn receiver(self) -> UseReceiver {
@@ -725,7 +744,7 @@ mod tests {
 
         for receiver in receivers {
             for access in [Access::Read, Access::Write, Access::Update, Access::Type] {
-                let stored = StoredUse::new(last, (name, receiver), access, 9);
+                let stored = StoredUse::new(last, (name, receiver), access, (9, false));
 
                 assert_eq!(
                     (stored.site_of(), stored.receiver(), stored.access()),
@@ -734,5 +753,28 @@ mod tests {
             }
         }
         assert_eq!(size_of::<StoredUse>(), 16);
+    }
+
+    #[test]
+    fn a_use_keeps_whether_a_closure_holds_it_above_its_line() {
+        let mut strings = Strings::default();
+        let name = strings.intern("n");
+        let used = |line, in_closure| {
+            StoredUse::new(
+                0,
+                (name, UseReceiver::Bare),
+                Access::Write,
+                (line, in_closure),
+            )
+        };
+
+        let (held, past) = (used(9, true), used(u32::MAX, false));
+
+        assert_eq!(
+            (held.line(), held.is_in_closure(), held.access()),
+            (9, true, Access::Write)
+        );
+        assert_eq!((past.line(), past.is_in_closure()), (u32::MAX >> 1, false));
+        assert!(!used(9, false).is_in_closure());
     }
 }

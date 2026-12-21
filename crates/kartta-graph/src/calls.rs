@@ -20,7 +20,7 @@ use crate::graph::{
 use crate::implementations::Types;
 use crate::resolution::{Miss, Unbound};
 use crate::resolve::{Call, Cascade, Derived, UseMiss, derived};
-use crate::stored::{Entry, Site, SymbolAt, UseAt};
+use crate::stored::{Entry, Site, StoredUse, SymbolAt, UseAt};
 use crate::strings::Str;
 
 /// How far a walk over calls goes, and which calls it takes.
@@ -110,9 +110,10 @@ pub struct Reached<'g> {
     pub through: Option<Definition<'g>>,
     /// Whether a closure holds every call between the caller and the callee that the walk took them through: a
     /// function literal, a lambda or a closure in the caller's code, which runs when it is called, and not when the
-    /// caller runs, as [`CallRef::in_closure`](kartta_lang::CallRef::in_closure) says. Where a call outside every
-    /// closure binds them too, this is false and [`line`](Self::line) is that call's line, of the calls the most
-    /// confident tier bound. Always false in a language whose extraction marks no call.
+    /// caller runs, as [`CallRef::in_closure`](kartta_lang::CallRef::in_closure) says, or as
+    /// [`UseRef::in_closure`](kartta_lang::UseRef::in_closure) says of a use that calls an accessor. Where a call
+    /// outside every closure binds them too, this is false and [`line`](Self::line) is that call's line, of the calls
+    /// the most confident tier bound. Always false in a language whose extraction marks neither a call nor a use.
     pub in_closure: bool,
 }
 
@@ -296,8 +297,9 @@ pub struct Reference<'g> {
     /// Whether the site calls the symbol. A caller counts once, at the line of its call; any other use counts once a
     /// line for each way it touches the symbol.
     pub call: bool,
-    /// Whether the site is a call that a closure in the code of [`site_of`](Self::site_of) holds, as
-    /// [`Reached::in_closure`] says. False for any other use.
+    /// Whether a closure in the code of [`site_of`](Self::site_of) holds the site: a call as
+    /// [`Reached::in_closure`] says, and a use where it holds every use on the site's line that touches the symbol
+    /// as [`access`](Self::access) says, as [`UseRef::in_closure`](kartta_lang::UseRef::in_closure) marks each.
     pub in_closure: bool,
     /// How the site touches the symbol; a call reads it.
     pub access: Access,
@@ -465,6 +467,9 @@ pub struct Undispatched<'g> {
     pub method: Definition<'g>,
 }
 
+/// What a use uses, the symbol that holds it, its line and its access.
+type UseSite = (SymbolAt, SymbolAt, u32, Access);
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Edge {
     pub(crate) far: SymbolAt,
@@ -493,6 +498,13 @@ impl Edge {
         Self {
             in_closure: call.in_closure,
             ..Self::new(far, confidence, call.line)
+        }
+    }
+
+    const fn of_use(far: SymbolAt, confidence: u8, stored: StoredUse) -> Self {
+        Self {
+            in_closure: stored.is_in_closure(),
+            ..Self::new(far, confidence, stored.line())
         }
     }
 
@@ -1736,8 +1748,8 @@ impl<'g> Calls<'g> {
     fn assignment(&self, site: UseAt) -> Option<(UseAt, Range<usize>)> {
         let uses = &self.graph.file(site.file).uses;
         let at = site.index as usize;
-        let line = uses[at].line;
-        let on_the_line = |index: &usize| uses[*index].line == line;
+        let line = uses[at].line();
+        let on_the_line = |index: &usize| uses[*index].line() == line;
         let first = (0..at).rev().take_while(on_the_line).last().unwrap_or(at);
         let end = at + (at..uses.len()).take_while(on_the_line).count();
         let mut writes = (first..end).filter(|&index| {
@@ -2063,7 +2075,7 @@ impl<'g> Calls<'g> {
                 .into_iter()
                 .chain([bound.0])
             {
-                let edge = |accessor| (accessor, Edge::new(accessor, bound.1, stored.line));
+                let edge = |accessor| (accessor, Edge::of_use(accessor, bound.1, *stored));
                 runs.extend(
                     self.runs(self.cascade.canonical(used), stored.access())
                         .map(edge),
@@ -2302,8 +2314,7 @@ impl<'g> Calls<'g> {
         if !self.used_names.insert(name) {
             return;
         }
-        let mut best: HashMap<(SymbolAt, SymbolAt, u32, Access), u8, FixedState> =
-            HashMap::default();
+        let mut best: HashMap<UseSite, (u8, bool), FixedState> = HashMap::default();
         let mut ambiguous = 0;
         let mut listed = Vec::new();
         let mut among_members = false;
@@ -2320,7 +2331,7 @@ impl<'g> Calls<'g> {
                     ambiguous += usize::from(counted);
                     listed.extend((counted && self.lists_ambiguous).then_some(AmbiguousAt {
                         holder: at,
-                        line: stored.line,
+                        line: stored.line(),
                         made: Made::Use(stored.access()),
                         arguments: 0,
                     }));
@@ -2333,11 +2344,12 @@ impl<'g> Calls<'g> {
             let calls = &*self;
             let used = (twins.into_iter().chain([used]))
                 .flat_map(|used| calls.used_as(calls.cascade.canonical(used), stored.access()));
+            let in_closure = stored.is_in_closure();
             for used in used {
                 let held = best
-                    .entry((used, at, stored.line, stored.access()))
-                    .or_insert(confidence);
-                *held = (*held).max(confidence);
+                    .entry((used, at, stored.line(), stored.access()))
+                    .or_insert((confidence, in_closure));
+                *held = (held.0.max(confidence), held.1 && in_closure);
             }
         }
         if ambiguous > 0 {
@@ -2354,8 +2366,11 @@ impl<'g> Calls<'g> {
             unbound_files.dedup();
             self.unbound_use_files.insert(name, unbound_files);
         }
-        for ((used, far, line, access), confidence) in best {
-            let edge = Edge::new(far, confidence, line);
+        for ((used, far, line, access), (confidence, in_closure)) in best {
+            let edge = Edge {
+                in_closure,
+                ..Edge::new(far, confidence, line)
+            };
             self.uses.entry(used).or_default().push((edge, access));
         }
     }
