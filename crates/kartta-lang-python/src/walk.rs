@@ -7,8 +7,8 @@ use std::ops::Range;
 use self::uses::NameUse;
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, signature, text};
 use kartta_lang::{
-    CallRef, FILE_SCOPE, LocalCall, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId,
-    SymbolKind,
+    CallRef, FILE_SCOPE, LocalCall, RawDirective, RawExtraction, Registration, Symbol, SymbolFlags,
+    SymbolId, SymbolKind,
 };
 use tree_sitter::{Node, Tree};
 
@@ -180,6 +180,9 @@ impl<'a> Emitter<'a> {
                 let id = self.class(node);
                 if let Some(id) = id {
                     self.define(node, id);
+                    // constraint: a decorator is evaluated in the scope around the class, as its bases are
+                    // (`Doc/reference/compound_stmts.rst:1261, 1468` of cpython), so the registration is that scope's
+                    self.decorator_registrations(node, caller);
                 }
                 if let Some(bases) = node.child_by_field_name("superclasses") {
                     self.type_names_end = self.type_names_end.max(bases.end_byte());
@@ -682,9 +685,48 @@ impl<'a> Emitter<'a> {
             self.mark_builtin(callee.as_bytes());
         }
 
+        let registers = receiver.is_some() && callee == "register";
         let mut call = CallRef::new(site_of, callee, receiver, line);
         call.in_closure = self.in_closure();
         self.raw.calls.push(call);
+        if registers {
+            self.call_registration(node, site_of, line);
+        }
+    }
+
+    // constraint: `register` of a class whose metaclass is `ABCMeta` makes its one argument a virtual subclass of the
+    // class and returns it (`Lib/_py_abc.py:54-70` of cpython), so it also decorates a class
+    fn call_registration(&mut self, node: Node<'_>, site_of: SymbolId, line: u32) {
+        let Some(arguments) = node
+            .child_by_field_name("arguments")
+            .filter(|arguments| arguments.kind() == "argument_list")
+        else {
+            return;
+        };
+        let mut written =
+            named_child_nodes(arguments).filter(|argument| argument.kind() != "comment");
+        if let (Some(registered), None) = (written.next(), written.next())
+            && is_dotted(registered)
+            && let Some(interface) = node
+                .child_by_field_name("function")
+                .and_then(|function| registered_with(function, self.source))
+        {
+            let registered = text(registered, self.source);
+            (self.raw.registrations).push(Registration::new(site_of, registered, interface, line));
+        }
+    }
+
+    fn decorator_registrations(&mut self, class: Node<'_>, site_of: SymbolId) {
+        for decorator in decorators(class) {
+            if let Some(interface) = registered_with(decorator, self.source)
+                && let Some(name) = class.child_by_field_name("name")
+            {
+                let line = line(decorator.start_position().row);
+                let registration =
+                    Registration::new(site_of, text(name, self.source), interface, line);
+                self.raw.registrations.push(registration);
+            }
+        }
     }
 
     // constraint: a definition opens a function frame of its own and a lambda one of the caller around it, so a call
@@ -871,6 +913,29 @@ fn is_property(function: Node<'_>, name: &str, source: &[u8]) -> bool {
 fn is_static(function: Node<'_>, source: &[u8]) -> bool {
     decorators(function)
         .any(|written| text(written, source).rsplit('.').next() == Some("staticmethod"))
+}
+
+/// The class `expression` calls `register` of, as written, where that class is a name or a chain of names.
+fn registered_with(expression: Node<'_>, source: &[u8]) -> Option<String> {
+    if expression.kind() != "attribute" {
+        return None;
+    }
+    let attribute = expression.child_by_field_name("attribute")?;
+    if source.get(attribute.byte_range()) != Some(b"register".as_slice()) {
+        return None;
+    }
+    let object = expression
+        .child_by_field_name("object")
+        .filter(|object| is_dotted(*object))?;
+    Some(text(object, source))
+}
+
+fn is_dotted(node: Node<'_>) -> bool {
+    match node.kind() {
+        IDENTIFIER => true,
+        "attribute" => node.child_by_field_name("object").is_some_and(is_dotted),
+        _ => false,
+    }
 }
 
 fn decorators(function: Node<'_>) -> impl Iterator<Item = Node<'_>> {

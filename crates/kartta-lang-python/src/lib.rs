@@ -29,8 +29,10 @@
 //! its first iterable.
 //!
 //! A call records its callee and, for a member call, its receiver: `self.greet()` records `greet` on `self`, and a
-//! member call on anything but a name, `items[0].close()`, records the empty receiver. A call is attributed to the
-//! function around it, and a call in a class body outside every method, a lambda's, a comprehension's and a method
+//! member call on anything but a name, `items[0].close()`, records the empty receiver. A call `Base.register(Cls)` of
+//! one argument, and a decorator `@Base.register` over `class Cls`, where `Base` and `Cls` are each a name or a chain
+//! of names, also record a registration of `Cls` with `Base`, attributed as a call there is. A call is attributed to
+//! the function around it, and a call in a class body outside every method, a lambda's, a comprehension's and a method
 //! decorator's included, or in the class's bases, to the class; a class with no name, which only a broken parse
 //! leaves, keeps the caller around it. A name in the bases is looked up in the scope around the class, where Python
 //! evaluates them. A call in a default argument, `def f(x=make()):`, is attributed to `f`, and its name is looked up

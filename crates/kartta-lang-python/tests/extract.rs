@@ -8,8 +8,8 @@
 )]
 
 use kartta_lang::{
-    Access, CallRef, FILE_SCOPE, Language, LocalCall, RawExtraction, Receiver, Symbol, SymbolId,
-    SymbolKind,
+    Access, CallRef, FILE_SCOPE, Language, LocalCall, RawExtraction, Receiver, Registration,
+    Symbol, SymbolId, SymbolKind,
 };
 use kartta_lang_python::Python;
 
@@ -972,6 +972,57 @@ fn superclasses_are_parents_as_written() {
     let raw = extract(SAMPLE);
 
     assert_eq!(named(&raw, "Service").parents, ["Base", "mixins.Loggable"]);
+}
+
+#[test]
+fn a_register_call_of_one_name_and_a_register_decorator_on_a_class_are_registrations() {
+    let raw = extract(
+        br"import abc
+from collections import abc as c
+
+Sized.register(Plain)
+c.Container.register(io.Bytes)
+
+def setup():
+    Base.register(Local)
+
+@Base.register
+class Decorated:
+    pass
+
+Base.register(Plain, extra)
+Base.register(cls=Plain)
+Base.register(make())
+make().register(Plain)
+Base.register()
+handlers.register
+
+@Base.register
+def decorated_function():
+    pass
+
+def build():
+    @Base.register
+    class Inner:
+        pass
+",
+    );
+
+    let setup = id_of(&raw, "setup");
+    let build = id_of(&raw, "build");
+    let registration = |site_of, registered: &str, interface: &str, line| {
+        Registration::new(site_of, registered.to_owned(), interface.to_owned(), line)
+    };
+    assert_eq!(
+        raw.registrations,
+        [
+            registration(FILE_SCOPE, "Plain", "Sized", 4),
+            registration(FILE_SCOPE, "io.Bytes", "c.Container", 5),
+            registration(setup, "Local", "Base", 8),
+            registration(FILE_SCOPE, "Decorated", "Base", 10),
+            registration(build, "Inner", "Base", 26),
+        ]
+    );
 }
 
 #[test]
