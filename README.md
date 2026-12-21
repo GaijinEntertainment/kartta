@@ -165,7 +165,7 @@ Figures of the 0.6.0 server on Kubernetes at `ce9710e5` and Linux at `7cd8495c0`
 | Peak memory of the first build | 625-640 MB | 1,753-1,784 MB |
 | Resident memory of the idle server | 422-427 MB | 1,587-1,603 MB |
 
-Queries, each the median of three:
+Queries through the explicit tool set, each the median of three:
 
 - The uses of `PodSpec` in Kubernetes, counted at 3,387 in 615 files with the first 100 listed: 3.4-4.0 ms.
 - The call chain from `Kubelet.Run` to `Kubelet.SyncPod`, 5 hops: 0.7-0.9 ms.
