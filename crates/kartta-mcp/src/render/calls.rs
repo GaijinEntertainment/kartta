@@ -782,8 +782,8 @@ fn site_record(record: &SiteRecord<'_>) -> String {
         .close()
 }
 
-/// The sites one enclosing symbol holds of one kind and confidence band, on the lines they are on, and whether a
-/// closure holds its call, which a caller makes from one line.
+/// The sites one enclosing symbol holds of one kind and confidence band, inside a closure or outside every one, on the
+/// lines they are on.
 struct SiteRecord<'g> {
     enclosing: Definition<'g>,
     site: &'static str,
@@ -794,8 +794,7 @@ struct SiteRecord<'g> {
 
 fn site_records<'g>(sites: &[Reference<'g>]) -> Vec<SiteRecord<'g>> {
     let mut records: Vec<SiteRecord<'g>> = Vec::new();
-    let mut held: HashMap<(Definition<'g>, &'static str, Option<&'static str>), usize> =
-        HashMap::new();
+    let mut held: HashMap<_, usize> = HashMap::new();
     for site in sites {
         let kind = if site.call {
             "call"
@@ -803,7 +802,7 @@ fn site_records<'g>(sites: &[Reference<'g>]) -> Vec<SiteRecord<'g>> {
             site.access.label()
         };
         let band = Certainty::of(site.confidence).mark();
-        let key = (site.site_of, kind, band);
+        let key = (site.site_of, kind, band, site.in_closure);
         if let Some(&at) = held.get(&key) {
             records[at].lines.push(site.line);
             continue;
