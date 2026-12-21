@@ -52,3 +52,4 @@ node_modules/
 # Claude Code local overrides
 .claude/settings.local.json
 .claude/*.local.json
+.claude/worktrees/
