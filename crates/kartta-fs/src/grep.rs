@@ -223,8 +223,8 @@ impl Index {
     /// stopped or the candidates run out.
     ///
     /// Each answer is the one [`Index::grep`] gives for its set alone over the same file contents, save for a
-    /// cancellation: as there, which files it turns away is the scheduler's choice, and it marks only the sets it left a
-    /// file unsearched for. A read that fails fails the file for the sets whose read met it. An empty slice of sets
+    /// cancellation: as there, which files it turns away is the scheduler's choice, and it marks only the sets it left
+    /// a file unsearched for. A read that fails fails the file for the sets whose read met it. An empty slice of sets
     /// returns an empty `Vec` and reads no file.
     ///
     /// # Examples

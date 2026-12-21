@@ -265,8 +265,8 @@ impl Asked {
         })
     }
 
-    /// The answer `indexed` gives this call: the section of each pattern, each answered apart by one search of them all,
-    /// or the one line that says why the call's path and globs select no file to search.
+    /// The answer `indexed` gives this call: the section of each pattern, each answered apart by one search of them
+    /// all, or the one line that says why the call's path and globs select no file to search.
     fn answer(&self, indexed: &Indexed, cancel: &CancelToken) -> String {
         let index = indexed.engine.index();
         let scope = match Scope::of(index, self.path.as_deref(), &self.globs) {
