@@ -57,10 +57,10 @@ class StandIn:
 
 
 class AgentCheck(unittest.TestCase):
-    def run_check(self, stand_in, *options):
+    def run_check(self, stand_in, *options, spec=None):
         out = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="agentcheck-selftest.")))
         questions = out / "questions.json"
-        questions.write_text(json.dumps({"root": str(out), "questions": [
+        questions.write_text(json.dumps({"root": str(out), **(spec or {}), "questions": [
             {"id": "g1", "tool": "grep", "q": "find it", "args": {}, "answer": ["found"]}]}))
         printed = io.StringIO()
         argv = ["agentcheck", "kartta-mcp", str(questions), str(out / "runs"), *options]
@@ -103,6 +103,32 @@ class AgentCheck(unittest.TestCase):
         server = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["kartta"]
         self.assertEqual(server["args"], [str(out)])
         self.assertNotEqual(Path(kwargs["cwd"]), out)
+
+    def test_the_tool_set_comes_from_the_option_then_the_file(self):
+        for options, spec, expected in (((), None, "explicit"), ((), {"tools": "compact"}, "compact"),
+                                        (("--tools", "explicit"), {"tools": "compact"}, "explicit"),
+                                        (("--tools", "compact"), None, "compact")):
+            stand_in = StandIn(transcript("found it"))
+            self.run_check(stand_in, *options, spec=spec)
+            argv, _ = stand_in.calls[0]
+            server = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]["kartta"]
+            self.assertEqual(server["env"]["KARTTA_TOOLS"], expected, options)
+
+    def test_the_compact_questions_ask_only_for_compact_tools(self):
+        spec = json.loads((AUDIT / "questions-compact.json").read_text(encoding="utf-8"))
+        self.assertEqual(spec["tools"], "compact")
+        compact = {"index_stats", "glob", "grep", "read_definitions", "find_usages", "find_call_path"}
+        for asked in spec["questions"]:
+            tools = asked["tool"] if isinstance(asked["tool"], list) else [asked["tool"]]
+            self.assertLessEqual(set(tools), compact, asked["id"])
+
+    def test_the_windows_path_questions_accept_only_a_windows_path(self):
+        for ident, name, key, windows in (("wp1", "glob", "path", "crates\\kartta-fuzz\\src"),
+                                          ("wp2", "find_usages", "of", "crates\\kartta-mcp\\src\\diff.rs")):
+            asked = question("questions-compact.json", ident)
+            for value, accepted in ((windows, True), (windows.replace("\\", "/"), False)):
+                row = agentcheck.grade(transcript("ok", calls=[(name, {key: value})]), asked)
+                self.assertEqual(row["args"], accepted, value)
 
     def test_is1_holds_only_counts_of_bound_and_unbound_calls(self):
         is1 = question("questions.json", "is1")

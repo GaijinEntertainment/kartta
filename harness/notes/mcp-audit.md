@@ -43,22 +43,25 @@
 - `audit ctxsizes` (grep bytes per `context_lines`), `audit cutlines` (what each fixed cap adds), `audit limitcut`
   (every list a `limit` cut ends with `LIMIT_CUT`), `audit grepmask` (grep answers that differ once `ruled_out` and
   `unsearched` are stripped), `audit cancel` and `audit handshake`.
-- `audit agent <kartta-mcp> <questions.json> <out-dir> [--root R] [--threads N] [--parallel N]` asks each question
-  through `claude -p` with the server as its only tool, started on the root, and grades the first tool, the arguments
-  and the answer. `audit/questions.json` holds 38 questions about this repository at 23ced88b; point `--root` at a
-  checkout of that commit to grade answers as written. It needs the `claude` CLI and its credentials: a run that
-  ends in an error, a failed login say, holds no answer, counts under `failed`, and makes the command exit 1.
-  It reads the configuration only to resolve `{kartta}` when `--root` is absent, so it runs on a host with no
-  `config.toml`, such as the Windows host that holds the agent login. `audit selftest` checks the grading and the
-  server's start with a stand-in agent.
+- `audit agent <kartta-mcp> <questions.json> <out-dir> [--root R] [--threads N] [--parallel N] [--tools SET]` asks
+  each question through `claude -p` with the server as its only tool, started on the root, and grades the first tool,
+  the arguments and the answer. `audit/questions.json` holds 38 questions about this repository at 23ced88b for the
+  explicit set; `audit/questions-compact.json` holds 33 for the compact set, the default a release ships, which the
+  file names in `"tools"` and `--tools` overrides. The compact file leaves out the questions whose fact no compact tool
+  answers: the index's coverage (is1), byte sizes (ld1), `index_root`, `refresh` and `find_unused`; it adds one on a
+  file's users (uf1) and two on Windows-style paths (wp1, wp2). Point `--root` at a checkout of 23ced88b to grade
+  answers as written. It needs the `claude` CLI and its credentials: a run that ends in an error, a failed login say,
+  holds no answer, counts under `failed`, and makes the command exit 1. It reads the configuration only to resolve
+  `{kartta}` when `--root` is absent, so it runs on a host with no `config.toml`, such as the Windows host that holds
+  the agent login. `audit selftest` checks the grading and the server's start with a stand-in agent.
 
 ## Traps
 
 - A server told nothing keeps a content cache under the user's cache directory: the harness sets `KARTTA_CACHE_DIR`
   and `KARTTA_GREP_INDEX` empty, so a cold run stays cold. Pass `--env` or `--warm` to ask for one.
-- Every script here but `handshake`, which reads the protocol version alone, starts the server with
-  `KARTTA_TOOLS=explicit`, the set its steps and measures speak; `client --env KARTTA_TOOLS=compact` drives the compact
-  set.
+- Every script here but `handshake`, which reads the protocol version alone, and `agent`, which takes `--tools`, starts
+  the server with `KARTTA_TOOLS=explicit`, the set its steps and measures speak; `client --env KARTTA_TOOLS=compact`
+  drives the compact set.
 - `client` sets `KARTTA_THREADS=2` unless `--env` overrides it; `sizes` fixes 2. Two sessions differ by about 40 ms
   on the same call: compare medians within one session.
 - `/usr/bin/time -l` over `audit client` measures the client's footprint, not the server's; only the max RSS covers
