@@ -104,13 +104,14 @@ impl Emitter<'_> {
             types.entry(&symbol.name).or_insert(at);
         }
         let mut targets: Vec<(usize, String)> = Vec::new();
-        self.pending_parents.retain_mut(|(type_name, trait_name)| {
-            let target = types.get(type_name.as_str());
-            if let Some(&at) = target {
-                targets.push((at, std::mem::take(trait_name)));
-            }
-            target.is_none()
-        });
+        self.pending_parents
+            .retain_mut(|(type_name, trait_name, ..)| {
+                let target = types.get(type_name.as_str());
+                if let Some(&at) = target {
+                    targets.push((at, std::mem::take(trait_name)));
+                }
+                target.is_none()
+            });
 
         for (at, trait_name) in targets {
             if !symbols[at].parents.contains(&trait_name) {
