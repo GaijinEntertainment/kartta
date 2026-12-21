@@ -427,7 +427,8 @@ type Site struct {
 	Certainty string `json:"certainty,omitempty"`
 	// Call reports a call rather than a use.
 	Call bool `json:"call"`
-	// InClosure is set when the site is a call that a closure in SiteOf's code holds, as Reached's InClosure says.
+	// InClosure is set when a closure in SiteOf's code holds the site: a call, as Reached's InClosure says, or a use,
+	// where the closure holds every use on the line that touches the symbol as Access says.
 	InClosure bool `json:"in_closure,omitempty"`
 	// Access is how the site touches the symbol: "read", "write", "update" or "type"; a call reads it.
 	Access string `json:"access"`

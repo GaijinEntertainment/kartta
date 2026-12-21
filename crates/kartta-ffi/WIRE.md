@@ -1002,8 +1002,9 @@ A call or a use of the symbol's name that bound no definition, since several may
 - `confidence` (integer, always): How sure the resolution of the site is, 0 to 100.
 - `certainty` ([`Certainty`](#certainty), optional): How sure the site reads, by `confidence`; absent when certain.
 - `call` (boolean, always): A call rather than a use.
-- `in_closure` (boolean, optional): Present, and true, when the site is a call that a closure in the code of `site_of`
-  holds, as `in_closure` of [`Reached`](#reached) says. Absent for any other site.
+- `in_closure` (boolean, optional): Present, and true, when a closure in the code of `site_of` holds the site: a call,
+  as `in_closure` of [`Reached`](#reached) says, or a use, where the closure holds every use on the line that touches
+  the symbol as `access` says. Absent for any other site.
 - `access` ([`AccessParam`](#accessparam), always): How the site touches the symbol.
 
 ### SiteCounts
