@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::fmt::Write;
 
 use kartta::Engine;
-use kartta_fs::{Line, LineKind, Matches, Narrowing};
+use kartta_fs::{Index, Line, LineKind, Matches, Narrowing};
 
 use super::Found;
 use crate::llmxml::line;
@@ -26,6 +26,14 @@ const HITS: usize = 6;
 /// How many bytes of a pattern its section's header shows.
 const PATTERN_BYTES: usize = 200;
 
+/// What follows the path of a file a graph holds that no longer has the size the index read.
+const CHANGED: &str = " (changed since indexed)";
+
+/// The line that ends an answer showing a file marked [`CHANGED`], outside the budget.
+const CHANGED_LINE: &str = "a file marked (changed since indexed) no longer has the size the index read, so a \
+                            definition named over its lines may not hold them now; index_stats with root and refresh: \
+                            true reads it again";
+
 /// How a call asks its sections to be shown.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Shape {
@@ -42,7 +50,8 @@ pub(super) struct Shape {
 /// The answer of the sections `found`, each pattern with what it found, a blank line between them, a line that counts
 /// the files no search read, and `last`: each section in full when they all fit [`Shape::budget`], and else each cut to
 /// its share of what the two closing lines leave of the budget, as [`shares`] deals them. An answer that shows a cut
-/// line ends with the line that names what shows the rest of it, outside the budget.
+/// line ends with the line that names what shows the rest of it, and one that shows a file marked [`CHANGED`] with
+/// [`CHANGED_LINE`], both outside the budget.
 pub(super) fn answer(
     engine: &Engine,
     found: &[(&str, Found<'_>)],
@@ -53,7 +62,7 @@ pub(super) fn answer(
         .iter()
         .map(|(pattern, found)| Section::of(engine, pattern, found, shape))
         .collect();
-    let full: Vec<Option<(String, bool)>> = sections
+    let full: Vec<Option<(String, Shows)>> = sections
         .iter()
         .map(|section| section.full(shape.budget))
         .collect();
@@ -67,7 +76,7 @@ pub(super) fn answer(
             )
         })
         .collect();
-    let written: Vec<(String, bool)> = if full.iter().all(Option::is_some)
+    let written: Vec<(String, Shows)> = if full.iter().all(Option::is_some)
         && sizes.iter().sum::<usize>() + unread.len() <= shape.budget
     {
         full.into_iter().flatten().collect()
@@ -79,20 +88,32 @@ pub(super) fn answer(
             .collect()
     };
     let mut answer = String::new();
-    let mut cut = false;
-    for (text, shows_cut) in &written {
+    let mut shows = Shows::default();
+    for (text, shown) in &written {
         if !answer.is_empty() {
             answer.push_str("\n\n");
         }
         answer.push_str(text);
-        cut |= shows_cut;
+        shows.cut |= shown.cut;
+        shows.changed |= shown.changed;
     }
     answer.push_str(&unread);
-    if cut {
+    if shows.cut {
         answer.push_str("\n\n");
         answer.push_str(&line_cut_line(GREP_LINE_BYTES));
     }
+    if shows.changed {
+        answer.push_str("\n\n");
+        answer.push_str(CHANGED_LINE);
+    }
     answer
+}
+
+/// What a written section shows that a line closing the answer explains: a cut line, and a file marked [`CHANGED`].
+#[derive(Debug, Clone, Copy, Default)]
+struct Shows {
+    cut: bool,
+    changed: bool,
 }
 
 /// The share of `budget` each section of full size `sizes` gets: a section that needs less than an even split of what
@@ -172,9 +193,17 @@ struct File<'a> {
     lines: &'a [Line],
     /// How many of `lines` matched.
     hits: usize,
-    /// Each match line that heads a run of matches one definition holds, with the line that names it, looked up when
-    /// the file is first written.
-    holders: OnceCell<Vec<(u64, String)>>,
+    /// The definitions that hold its runs of matches, looked up when the file is first written.
+    holders: OnceCell<Holders>,
+}
+
+/// Each match line of a file that heads a run of matches one definition holds, with the line that names it, and
+/// whether a graph holds the file and it no longer has the size the index read, so those definitions may have moved.
+/// An edit that keeps the size goes unseen.
+#[derive(Debug, Default)]
+struct Holders {
+    records: Vec<(u64, String)>,
+    changed: bool,
 }
 
 impl<'a> Section<'a> {
@@ -220,12 +249,12 @@ impl<'a> Section<'a> {
         section
     }
 
-    /// The section written in full, and whether it shows a cut line, or `None` where it passes `most` bytes: each
-    /// file's lines are counted before the file is written, so no more than `most` bytes are written to learn that the
-    /// section needs a cut.
-    fn full(&self, most: usize) -> Option<(String, bool)> {
+    /// The section written in full, and what it shows that a closing line explains, or `None` where it passes `most`
+    /// bytes: each file's lines are counted before the file is written, so no more than `most` bytes are written to
+    /// learn that the section needs a cut.
+    fn full(&self, most: usize) -> Option<(String, Shows)> {
         let mut text = self.header.clone();
-        let mut cut = false;
+        let mut shows = Shows::default();
         for (at, file) in self.files.iter().enumerate() {
             let least: usize = if self.files_only {
                 0
@@ -244,22 +273,23 @@ impl<'a> Section<'a> {
             });
             let (block, shows_cut) = self.block(file, None, usize::MAX);
             text.push_str(&block);
-            cut |= shows_cut;
+            shows.cut |= shows_cut;
+            shows.changed |= file.changed();
         }
         for footer in &self.footers {
             text.push('\n');
             text.push_str(footer);
         }
-        (text.len() <= most).then_some((text, cut))
+        (text.len() <= most).then_some((text, shows))
     }
 
     /// The section cut to `share` bytes: a file shows [`HITS`] matching lines at most, the first file fewer where they
     /// do not fit, files are written in path order while they fit with room left to name the rest, the first always,
-    /// and a last line names the files left out with their counts as far as the share allows; with whether it shows a
-    /// cut line.
-    fn render(&self, share: usize) -> (String, bool) {
+    /// and a last line names the files left out with their counts as far as the share allows; with what it shows that a
+    /// closing line explains.
+    fn render(&self, share: usize) -> (String, Shows) {
         let mut text = self.header.clone();
-        let mut cut = false;
+        let mut shows = Shows::default();
         let fixed: usize = text.len()
             + self
                 .footers
@@ -291,7 +321,8 @@ impl<'a> Section<'a> {
                 "\n\n"
             });
             text.push_str(&block);
-            cut |= shows_cut;
+            shows.cut |= shows_cut;
+            shows.changed |= file.changed();
             used += block.len() + 2;
         }
         if !left.is_empty() {
@@ -302,7 +333,7 @@ impl<'a> Section<'a> {
             text.push('\n');
             text.push_str(footer);
         }
-        (text, cut)
+        (text, shows)
     }
 
     /// `file` as the section writes it: its path, and for the lines of a content section each line under its number,
@@ -335,14 +366,22 @@ impl<'a> Section<'a> {
 }
 
 impl File<'_> {
-    /// The path of the file and its lines up to its `shown`th matching line, each context line within `context` lines
-    /// of a match, the runs headed as `holders` names them, with a line that counts the matching lines past it; with
-    /// whether one of those lines is cut.
-    fn render(&self, shown: usize, context: usize, holders: &[(u64, String)]) -> (String, bool) {
+    /// Whether the file is marked [`CHANGED`] where it is written.
+    fn changed(&self) -> bool {
+        self.holders.get().is_some_and(|holders| holders.changed)
+    }
+
+    /// The path of the file, marked [`CHANGED`] as `holders` says, and its lines up to its `shown`th matching line,
+    /// each context line within `context` lines of a match, the runs headed as `holders` names them, with a line that
+    /// counts the matching lines past it; with whether one of those lines is cut.
+    fn render(&self, shown: usize, context: usize, holders: &Holders) -> (String, bool) {
         let mut block = line(&self.path).into_owned();
+        if holders.changed {
+            block.push_str(CHANGED);
+        }
         let mut cut = false;
         let kept = within(kept(self.lines, shown, context), context);
-        let mut holders = holders.iter().peekable();
+        let mut holders = holders.records.iter().peekable();
         let mut previous: Option<u64> = None;
         for (at, listed) in kept.iter().enumerate() {
             let number = listed.number();
@@ -448,11 +487,12 @@ fn push_line(block: &mut String, listed: &Line) {
 /// The match lines of `lines`, the lines of the file at `path`, that head a run of matches one definition holds, each
 /// with the line that names it: the first match a definition holds, and each where the definition holding it differs
 /// from the previous match's, `in no named definition` where none does after one did. A match on the line its
-/// definition starts on shows that definition itself and heads nothing. None where no graph holds the file.
-fn holders(engine: &Engine, path: &str, lines: &[Line]) -> Vec<(u64, String)> {
+/// definition starts on shows that definition itself and heads nothing. None where no graph holds the file, and only
+/// where one does a stat of the file, to learn whether it changed since indexed.
+fn holders(engine: &Engine, path: &str, lines: &[Line]) -> Holders {
     let Some(mut enclosing) = (engine.graph_of(path)).and_then(|(_, graph)| graph.enclosing(path))
     else {
-        return Vec::new();
+        return Holders::default();
     };
     let mut records = Vec::new();
     let mut previous = None;
@@ -486,7 +526,16 @@ fn holders(engine: &Engine, path: &str, lines: &[Line]) -> Vec<(u64, String)> {
         }
         previous = Some(holder);
     }
-    records
+    Holders {
+        records,
+        changed: resized(engine.index(), path),
+    }
+}
+
+/// Whether the file at `path` no longer has the size `index` read: a stat of it now answers another, or none.
+fn resized(index: &Index, path: &str) -> bool {
+    std::fs::metadata(index.root().join(path))
+        .map_or(true, |now| index.size(path) != Some(now.len()))
 }
 
 /// `: <lines> in <files>`, the lines and files a pattern matched: `the first` where the limit stopped the search,

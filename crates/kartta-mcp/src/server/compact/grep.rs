@@ -9,9 +9,14 @@
 //!   before it: its path once, then its lines as the file holds them, `N:` a match and `N-` context, a line past 1,024
 //!   bytes cut with the bytes it left out marked, and `--` between runs that do not touch where context is shown. A
 //!   run of matches is headed by the definition that holds it, `in <qualified name> (<lines>)`, `in no named
-//!   definition` where none does after one did, and no line for a match on its definition's own first line. A section
-//!   that matched nothing reads `no line matches`, and one whose pattern the engine does not read names why.
-//!   `files_with_matches` lists each file with its count of matching lines in place of its lines.
+//!   definition` where none does after one did, and no line for a match on its definition's own first line. A file a
+//!   graph holds that no longer has the size the index read is marked `(changed since indexed)` after its path, from a
+//!   stat of each such file written, since the definitions named over its lines are those the build recorded; an
+//!   answer that shows the mark ends with a line, outside the budget, that says so and names `index_stats` with
+//!   `root` and `refresh: true`. An edit that keeps the size goes unseen. A section that matched nothing reads `no line
+//!   matches`, and one whose pattern the engine does not read names why.
+//!   `files_with_matches` lists each file with its count of matching lines in place of its lines, unmarked, since it
+//!   names no definition.
 //! - **Arguments.** Each is read by the names an agent guesses: `pattern` (`patterns`, `query`, `regex`), `path`
 //!   (`in`, `dir`, `file`), `glob` (`globs`, `include`), `type` as an extension, `context` (`context_lines`,
 //!   `-C`), `limit` (`max_results`, `head_limit`), `-i` or `case_insensitive`, and `output_mode`. `path` is a
