@@ -3,8 +3,8 @@ use std::fmt::Write;
 use std::io;
 
 use kartta::{
-    Definition, Dependents, Hit, Implementations, Nearness, OutsideImplementations, Selector,
-    Source, SymbolKind,
+    Definition, Dependents, Hit, Implementations, Implementor, Nearness, OutsideImplementations,
+    Selector, Source, SymbolKind,
 };
 
 use super::calls::{DIRECT_RECORD_BYTES, records_shown};
@@ -388,7 +388,8 @@ const NONE_UNDER: &str = "no implementor is under types_under - excluded= counts
                           types_under lists them as far as its cap and size allow";
 
 /// The `find_implementations` answer: a `<type/>` per implementor `listed` keeps, nearest first, `depth` marking one
-/// that implements the type through another and `by="method_set"` one that implements it by its method set alone.
+/// that implements the type through another, `by="method_set"` one that implements it by its method set alone and
+/// `by="register"` a class a `register` call or decorator registers with it.
 /// Where the name selects several types, a `<root/>` names the one answered for, and `<candidate/>` records the most
 /// implemented of the others. Where a root's language lets a type implement it in a way the answer does not list, the
 /// answer says so.
@@ -413,7 +414,7 @@ pub(crate) fn implementations(
                     "depth",
                     (implementor.depth > 1).then_some(implementor.depth),
                 )
-                .optional("by", implementor.by_method_set.then_some("method_set"))
+                .optional("by", by(implementor))
                 .close()
         })
     });
@@ -491,6 +492,15 @@ const TYPES_SIZE_CUT: &str = "the answer's size cut this list - types_under, or 
 const TYPES_FIXED_CUT: &str = "a fixed cap cut this list - types_under, or a narrower one, lists the first 500 under a \
     path";
 
+/// How an implementor implements the type without naming it as a parent, where it does.
+fn by(implementor: &Implementor<'_>) -> Option<&'static str> {
+    if implementor.by_method_set {
+        Some("method_set")
+    } else {
+        implementor.by_registration.then_some("register")
+    }
+}
+
 /// The `<type/>` records of `lists`, one list per graph, each cut to its first records, the same number for each, so
 /// that they fill at most [`DIRECT_RECORD_BYTES`], then the line that ends a list cut short of the `kept` types, by the
 /// answer's size or by the fixed cap; and how many records they list.
@@ -522,8 +532,9 @@ fn sized_types(
 /// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, or through a name an import binds to
 /// `typing` or `typing_extensions`, and subscripted, a bare one an import binds to another module outside the
 /// repository aside, by its members alone, as [`by_members_alone`] reads a TypeScript class or alias, a type that
-/// names the type an alias aliases, a type a blanket impl of a root gives it, and a type outside the graph an impl of a
-/// root gives it, with where each such impl is.
+/// names the type an alias aliases, a type a blanket impl of a root gives it, a type outside the graph an impl of a
+/// root gives it, with where each such impl is, and a class registered with a root, or with one of its implementors,
+/// that binds to no one type of the graph, with where each such registration is.
 fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, String)> {
     let go = found
         .iter()
@@ -571,16 +582,26 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, 
         "a type outside the graph that an impl gives it",
         ("impl", "impls"),
     );
+    let registered = placed(
+        &(found.iter())
+            .flat_map(|(_, found)| &found.outside_registrations)
+            .map(|registration| format!("{}:{}", registration.file, registration.line))
+            .collect::<Vec<_>>(),
+        "a class registered with it or with one of its implementors that binds to no one type of the graph",
+        ("registration", "registrations"),
+    );
     let unlisted: Vec<String> = (embedded.into_iter())
         .chain(members)
         .chain(aliased)
         .chain(given)
         .chain(outside)
+        .chain(registered)
         .collect();
     (!unlisted.is_empty()).then(|| (go, unlisted.join("; ")))
 }
 
-/// The clause that says `unlisted` is not listed and names `sites`, the impls that give it, when there are any.
+/// The clause that says `unlisted` is not listed and names `sites`, the impls or registrations that leave it out, when
+/// there are any.
 fn placed(sites: &[String], unlisted: &str, (one, many): (&str, &str)) -> Option<String> {
     let impls = if sites.len() == 1 { one } else { many };
     (!sites.is_empty()).then(|| {

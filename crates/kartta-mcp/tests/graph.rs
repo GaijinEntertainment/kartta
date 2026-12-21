@@ -10439,6 +10439,62 @@ fn find_implementations_outside_the_graph_cut_by_size_says_a_typescript_type_may
 }
 
 #[test]
+fn find_implementations_of_a_python_abc_lists_the_classes_registered_with_it_and_notes_those_outside_the_graph()
+ {
+    let answers = answers_over(
+        &[
+            (
+                "p/abcs.py",
+                "from abc import ABCMeta\nfrom _io import FileIO\n\n\
+             class Sized(metaclass=ABCMeta):\n    pass\n\nclass Plain:\n    pass\n\nclass Sub(Sized):\n    pass\n\n\
+             class Router:\n    def register(self, handler):\n        pass\n\nclass Handler:\n    pass\n\n\
+             @Sized.register\nclass Decorated:\n    pass\n\ndef setup():\n    class Local:\n        pass\n    \
+             Sized.register(Local)\n\nSized.register(Plain)\nSized.register(tuple)\nSized.register(FileIO)\n\
+             Router.register(Handler)\n\nclass Lonely(metaclass=ABCMeta):\n    pass\n\nLonely.register(int)\n",
+            ),
+            ("p/pyio.py", "class FileIO:\n    pass\n"),
+        ],
+        &[
+            ("find_implementations", json!({"name": "Sized"})),
+            ("find_implementations", json!({"name": "Router"})),
+            ("find_implementations", json!({"name": "Lonely"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<implementations of="Sized" total="4">"#,
+                concat!(
+                    "<note>a class registered with it or with one of its implementors that binds to no one type ",
+                    "of the graph is not listed: the registrations at p/abcs.py:30, p/abcs.py:31</note>",
+                ),
+                r#"<type name="Plain" qn="p.abcs.Plain" lang="python" loc="p/abcs.py:7-8" by="register"/>"#,
+                r#"<type name="Sub" qn="p.abcs.Sub" lang="python" loc="p/abcs.py:10-11"/>"#,
+                concat!(
+                    r#"<type name="Decorated" qn="p.abcs.Decorated" lang="python" loc="p/abcs.py:20-22" "#,
+                    r#"by="register"/>"#,
+                ),
+                r#"<type name="Local" qn="p.abcs.Local" lang="python" loc="p/abcs.py:25-26" by="register"/>"#,
+                "</implementations>",
+            ]),
+            concat!(
+                r#"<implementations of="Router" total="0">the symbol is indexed but nothing implements or "#,
+                "extends it</implementations>",
+            )
+            .to_owned(),
+            concat!(
+                r#"<implementations of="Lonely" total="0">the symbol is indexed but no type names it as a parent - a "#,
+                "class registered with it or with one of its implementors that binds to no one type of the graph is ",
+                "not listed: the registration at p/abcs.py:37</implementations>",
+            )
+            .to_owned(),
+        ]
+    );
+}
+
+#[test]
 fn find_implementations_of_a_python_protocol_reads_where_an_import_binds_its_base() {
     let answers = answers_over(
         &[(

@@ -575,6 +575,12 @@ fn given_unlisted(draft: &mut Draft<'_, '_>, left_out: &ImplementorsLeftOut) {
             counted(left_out.outside_type_impls, "impl gives", "impls give")
         ));
     }
+    if left_out.registrations > 0 {
+        draft.line(format!(
+            "{} register classes that bind to no one type of the graph",
+            counted(left_out.registrations, "registration", "registrations")
+        ));
+    }
 }
 
 /// The lines that end a symbol's section: what the walk and the implementors left out, why it has no use, and the
@@ -1027,7 +1033,18 @@ impl Writer<'_> {
             Used::Use => "use".to_owned(),
             Used::Implements {
                 depth: 1,
+                registered: true,
+                ..
+            } => "implementor by register".to_owned(),
+            Used::Implements {
+                depth,
+                registered: true,
+                ..
+            } => format!("implementor by register, {depth} parents away"),
+            Used::Implements {
+                depth: 1,
                 by_methods: false,
+                ..
             } => "implementor".to_owned(),
             Used::Implements {
                 by_methods: true, ..
