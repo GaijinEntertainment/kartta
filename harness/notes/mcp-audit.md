@@ -48,7 +48,9 @@
   and the answer. `audit/questions.json` holds 38 questions about this repository at 23ced88b; point `--root` at a
   checkout of that commit to grade answers as written. It needs the `claude` CLI and its credentials: a run that
   ends in an error, a failed login say, holds no answer, counts under `failed`, and makes the command exit 1.
-  `audit selftest` checks the grading and the server's start with a stand-in agent.
+  It reads the configuration only to resolve `{kartta}` when `--root` is absent, so it runs on a host with no
+  `config.toml`, such as the Windows host that holds the agent login. `audit selftest` checks the grading and the
+  server's start with a stand-in agent.
 
 ## Traps
 

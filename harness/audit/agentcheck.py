@@ -102,10 +102,10 @@ def run(binary, root, threads, cwd, out_dir, model, question):
                                "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__kartta",
                                "--setting-sources", "", "--output-format", "stream-json", "--verbose",
                                "--no-session-persistence"],
-                              cwd=cwd, capture_output=True, text=True, timeout=600)
+                              cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=600)
     except subprocess.TimeoutExpired:
         proc = subprocess.CompletedProcess([], "timeout", "")
-    with open(os.path.join(out_dir, question["id"] + ".jsonl"), "w") as transcript:
+    with open(os.path.join(out_dir, question["id"] + ".jsonl"), "w", encoding="utf-8") as transcript:
         transcript.write(proc.stdout)
     row = grade(proc.stdout, question)
     ran = row["ran"] and proc.returncode == 0
@@ -121,7 +121,7 @@ def main():
     root = option("--root", None)
     threads = option("--threads", "2")
     binary, questions_path, out_dir = sys.argv[1:4]
-    with open(questions_path) as handle:
+    with open(questions_path, encoding="utf-8") as handle:
         spec = json.load(handle)
     root = os.path.abspath(root) if root else spec["root"]
     if root == "{kartta}":
@@ -133,7 +133,7 @@ def main():
     os.makedirs(cwd, exist_ok=True)
     with ThreadPoolExecutor(parallel) as pool:
         rows = list(pool.map(lambda q: run(os.path.abspath(binary), root, threads, cwd, out_dir, model, q), questions))
-    with open(os.path.join(out_dir, "summary.json"), "w") as handle:
+    with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as handle:
         json.dump(rows, handle, indent=1)
     for row in rows:
         print("\t".join(str(row[key]) for key in
