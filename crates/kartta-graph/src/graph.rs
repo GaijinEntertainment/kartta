@@ -56,8 +56,9 @@ pub struct Graph {
     build_constraints: HashMap<u32, Str, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a language of modules marks a file so
     exports_only: HashSet<u32, FixedState>,
-    // constraint: by slot and apart from `StoredFile`, as only a Rust file holds one, and few of those
+    // constraint: each by slot and apart from `StoredFile`, as only a Rust file holds one, and few of those
     blanket_impls: HashMap<u32, Box<[StoredImplSite]>, FixedState>,
+    outside_type_impls: HashMap<u32, Box<[StoredImplSite]>, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a C++ file that names its library's namespace in a
     // `using` holds one, and few of those
     library_uses: HashMap<u32, Box<[HeldLibraryUse]>, FixedState>,
@@ -299,6 +300,7 @@ impl Graph {
             build_constraints,
             exports_only,
             blanket_impls,
+            outside_type_impls,
             library_uses,
             task_terms,
             symbols: _,
@@ -336,6 +338,10 @@ impl Graph {
             + exports_only.allocation_size()
             + blanket_impls.allocation_size()
             + (blanket_impls.values())
+                .map(|held| size_of_val(&**held))
+                .sum::<usize>()
+            + outside_type_impls.allocation_size()
+            + (outside_type_impls.values())
                 .map(|held| size_of_val(&**held))
                 .sum::<usize>()
             + library_uses.allocation_size()
@@ -387,6 +393,17 @@ impl Graph {
                 )
             }));
             self.blanket_impls.insert(slot, held);
+        }
+        if !extraction.outside_type_impls.is_empty() {
+            let held =
+                self.store_impl_sites((extraction.outside_type_impls.iter()).map(|outside| {
+                    (
+                        &*outside.interface,
+                        outside.interface_file.as_deref(),
+                        outside.line,
+                    )
+                }));
+            self.outside_type_impls.insert(slot, held);
         }
         if !extraction.library_uses.is_empty() {
             let held = (extraction.library_uses.iter())
@@ -955,6 +972,11 @@ impl Graph {
         each_site(&self.blanket_impls)
     }
 
+    /// Each impl for a type outside the tree the graph holds, with the slot of its file.
+    pub(crate) fn outside_type_impls(&self) -> impl Iterator<Item = (u32, &StoredImplSite)> {
+        each_site(&self.outside_type_impls)
+    }
+
     fn store_assertions(&mut self, extraction: &Extraction) -> Box<[StoredAssertion]> {
         extraction
             .assertions
@@ -1400,6 +1422,7 @@ impl Graph {
         self.build_constraints.remove(&slot);
         self.exports_only.remove(&slot);
         self.blanket_impls.remove(&slot);
+        self.outside_type_impls.remove(&slot);
         self.library_uses.remove(&slot);
         for key in parent_keys {
             unlist(&mut self.parented, key, |&held| held != slot);
