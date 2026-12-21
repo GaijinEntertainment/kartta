@@ -193,7 +193,8 @@ stale when another file changes.
   A written parent names the type its language's scopes reach, a type alias among them: a type of its package directory
   or of the directory its import binds where a package is a directory, the type its owner chain or its enclosing scopes
   reach first where a language has them, else the type of that name nearest the file. A Go type that implements an
-  interface by its method set alone is a direct implementor too, marked so.
+  interface by its method set alone is a direct implementor too, marked so, and so is a class a Python `register`
+  registers with the type; the registrations whose class binds to no one type of the graph are kept by file and line.
 
 - `Graph::analyze_segment`: the symbols a range of a file's lines overlaps, each with its direct callers and callees, at
   most the query's call limit of each listed and all of them counted, and the blast of a change to it. The blast is the

@@ -3,8 +3,8 @@
 
 use kartta_graph::{Graph, Implementations, Limits, OutsideImplementations, Selector};
 use kartta_lang::{
-    BlanketImpl, Conventions, Extraction, ImportBinding, OutsideTypeImpl, Symbol, SymbolKind,
-    ValueUses,
+    BlanketImpl, Conventions, Extraction, FILE_SCOPE, ImportBinding, OutsideTypeImpl, Registration,
+    Symbol, SymbolId, SymbolKind, ValueUses,
 };
 
 use crate::{file, graph_of as graph, including};
@@ -681,6 +681,221 @@ fn an_imported_parent_names_a_type_of_its_name_only_where_its_file_declares_or_i
         implementors("logs/item.tsx"),
         [("logs/list.tsx:LogMatch".to_owned(), 1)]
     );
+}
+
+#[test]
+fn a_class_registered_with_a_type_is_its_implementor_unless_the_type_declares_its_own_register() {
+    let mut conventions = Conventions::default();
+    conventions.owner_chain_separator = Some(".");
+    let mut register = Symbol::new("register", SymbolKind::Method, 18, 19);
+    "abcs.Registry.register".clone_into(&mut register.qualified_name);
+    register.owner = Some("Registry".to_owned());
+    let mut abcs = file(
+        "abcs.py",
+        vec![
+            ty("Sized", "abcs.Sized", 1, &[]),
+            ty("Collection", "abcs.Collection", 9, &["Sized"]),
+            ty("Registry", "abcs.Registry", 17, &[]),
+            register,
+            ty("Listed", "abcs.Listed", 25, &[]),
+            ty("Sub", "abcs.Sub", 31, &["Listed"]),
+            ty("Derived", "abcs.Derived", 37, &["Registry"]),
+            Symbol::new("setup", SymbolKind::Function, 46, 53),
+            ty("Local", "abcs.setup.Local", 47, &[]),
+            ty("Local", "abcs.Local", 60, &[]),
+        ],
+    );
+    abcs.local_symbols = vec![SymbolId(8)];
+    let registration = |registered: &str, with: &str, line| {
+        Registration::new(FILE_SCOPE, registered.to_owned(), with.to_owned(), line)
+    };
+    abcs.registrations = vec![
+        registration("Listed", "Sized", 40),
+        registration("tuple", "Sized", 41),
+        registration("Listed", "Registry", 42),
+        registration("tuple", "Registry", 43),
+        registration("Raw", "Sized", 44),
+        registration("Listed", "Derived", 45),
+        Registration::new(SymbolId(7), "Local".to_owned(), "Sized".to_owned(), 52),
+    ];
+    abcs.bindings = vec![ImportBinding::new(
+        Some("Raw".to_owned()),
+        None,
+        "_io".to_owned(),
+    )];
+    let pyio = file("pyio.py", vec![ty("Raw", "pyio.Raw", 1, &[])]);
+    let graph = graph(conventions, &[abcs, pyio]);
+
+    let sized = graph.implementations("Sized", 2, 10).expect("a type");
+    let registry = graph.implementations("Registry", 2, 10).expect("a type");
+    let derived = graph.implementations("Derived", 2, 10).expect("a type");
+
+    assert_eq!(
+        found(&sized),
+        [
+            ("abcs.py:abcs.Collection".to_owned(), 1),
+            ("abcs.py:abcs.Listed".to_owned(), 1),
+            ("abcs.py:abcs.setup.Local".to_owned(), 1),
+            ("abcs.py:abcs.Sub".to_owned(), 2),
+        ]
+    );
+    assert_eq!(sized.total, 4);
+    let registered: Vec<bool> = (sized.found.iter())
+        .map(|implementor| implementor.by_registration)
+        .collect();
+    assert_eq!(registered, [false, true, true, false]);
+    let outside: Vec<String> = (sized.outside_registrations.iter())
+        .map(|registration| format!("{}:{}", registration.file, registration.line))
+        .collect();
+    assert_eq!(outside, ["abcs.py:41", "abcs.py:44"]);
+    assert_eq!(found(&registry), [("abcs.py:abcs.Derived".to_owned(), 1)]);
+    assert_eq!(registry.outside_registrations, []);
+    assert_eq!(found(&derived), []);
+    assert_eq!(derived.outside_registrations, []);
+}
+
+#[test]
+fn a_bare_registered_name_reads_the_class_body_s_own_class_then_the_file_s_outermost_one() {
+    let mut conventions = Conventions::default();
+    conventions.owner_chain_separator = Some(".");
+    let mut abcs = file(
+        "abcs.py",
+        vec![
+            ty("Base", "abcs.Base", 1, &[]),
+            ty("Outer", "abcs.Outer", 3, &[]),
+            ty("Impl", "abcs.Outer.Impl", 4, &[]),
+            ty("Impl", "abcs.Impl", 12, &[]),
+        ],
+    );
+    abcs.registrations = vec![
+        Registration::new(SymbolId(1), "Impl".to_owned(), "Base".to_owned(), 6),
+        Registration::new(FILE_SCOPE, "Impl".to_owned(), "Base".to_owned(), 20),
+    ];
+    let graph = graph(conventions, &[abcs]);
+
+    let base = graph
+        .implementations(Selector::new("abcs.Base", None), 1, 10)
+        .expect("a type");
+
+    assert_eq!(
+        found(&base),
+        [
+            ("abcs.py:abcs.Outer.Impl".to_owned(), 1),
+            ("abcs.py:abcs.Impl".to_owned(), 1),
+        ]
+    );
+    assert_eq!(base.total, 2);
+}
+
+#[test]
+fn a_qualified_name_registered_in_a_function_reads_the_class_local_to_it() {
+    let mut conventions = Conventions::default();
+    conventions.owner_chain_separator = Some(".");
+    let mut abcs = file(
+        "abcs.py",
+        vec![
+            ty("Base", "abcs.Base", 1, &[]),
+            Symbol::new("setup", SymbolKind::Function, 3, 9),
+            ty("Outer", "abcs.setup.Outer", 4, &[]),
+            ty("Inner", "abcs.setup.Outer.Inner", 5, &[]),
+        ],
+    );
+    abcs.local_symbols = vec![SymbolId(2), SymbolId(3)];
+    abcs.registrations = vec![Registration::new(
+        SymbolId(1),
+        "Outer.Inner".to_owned(),
+        "Base".to_owned(),
+        8,
+    )];
+    let graph = graph(conventions, &[abcs]);
+
+    let base = graph.implementations("Base", 1, 10).expect("a type");
+
+    assert_eq!(
+        found(&base),
+        [("abcs.py:abcs.setup.Outer.Inner".to_owned(), 1)]
+    );
+    assert_eq!(base.outside_registrations, []);
+}
+
+#[test]
+fn a_file_scope_registration_reads_a_nested_class_only_by_its_qualified_name() {
+    let mut conventions = Conventions::default();
+    conventions.owner_chain_separator = Some(".");
+    let mut abcs = file(
+        "abcs.py",
+        vec![
+            ty("Base", "abcs.Base", 1, &[]),
+            ty("Outer", "abcs.Outer", 3, &[]),
+            ty("Nested", "abcs.Outer.Nested", 4, &[]),
+            ty("Other", "abcs.Outer.Other", 6, &[]),
+        ],
+    );
+    abcs.bindings = vec![ImportBinding::new(
+        Some("Nested".to_owned()),
+        None,
+        "elsewhere".to_owned(),
+    )];
+    abcs.registrations = vec![
+        Registration::new(FILE_SCOPE, "Nested".to_owned(), "Base".to_owned(), 12),
+        Registration::new(FILE_SCOPE, "Other".to_owned(), "Base".to_owned(), 13),
+        Registration::new(FILE_SCOPE, "Outer.Other".to_owned(), "Base".to_owned(), 14),
+    ];
+    let graph = graph(conventions, &[abcs]);
+
+    let base = graph
+        .implementations(Selector::new("abcs.Base", None), 1, 10)
+        .expect("a type");
+
+    assert_eq!(found(&base), [("abcs.py:abcs.Outer.Other".to_owned(), 1)]);
+    let outside: Vec<String> = (base.outside_registrations.iter())
+        .map(|registration| format!("{}:{}", registration.file, registration.line))
+        .collect();
+    assert_eq!(outside, ["abcs.py:12", "abcs.py:13"]);
+}
+
+#[test]
+fn a_register_of_a_nested_namesake_counts_for_no_outer_class_and_a_name_several_files_hold_is_noted()
+ {
+    let mut conventions = Conventions::default();
+    conventions.owner_chain_separator = Some(".");
+    let mut nested_register = Symbol::new("register", SymbolKind::Method, 3, 4);
+    "abcs.Box.Box.register".clone_into(&mut nested_register.qualified_name);
+    nested_register.owner = Some("Box.Box".to_owned());
+    let mut abcs = file(
+        "abcs.py",
+        vec![
+            ty("Box", "abcs.Box", 1, &[]),
+            ty("Box", "abcs.Box.Box", 2, &[]),
+            nested_register,
+            ty("Listed", "abcs.Listed", 10, &[]),
+        ],
+    );
+    abcs.registrations = ["Listed", "Twin"]
+        .into_iter()
+        .zip(20..)
+        .map(|(registered, line)| {
+            Registration::new(
+                FILE_SCOPE,
+                registered.to_owned(),
+                "abcs.Box".to_owned(),
+                line,
+            )
+        })
+        .collect();
+    let twin = |path| file(path, vec![ty("Twin", "Twin", 1, &[])]);
+    let graph = graph(conventions, &[abcs, twin("a.py"), twin("b.py")]);
+
+    let outer = graph
+        .implementations(Selector::new("abcs.Box", None), 1, 10)
+        .expect("a type");
+
+    assert_eq!(outer.root.qualified_name, "abcs.Box");
+    assert_eq!(found(&outer), [("abcs.py:abcs.Listed".to_owned(), 1)]);
+    let outside: Vec<String> = (outer.outside_registrations.iter())
+        .map(|registration| format!("{}:{}", registration.file, registration.line))
+        .collect();
+    assert_eq!(outside, ["abcs.py:21"]);
 }
 
 #[test]
