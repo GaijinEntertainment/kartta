@@ -3,7 +3,8 @@
 
 use kartta_graph::{Graph, Implementations, Limits, OutsideImplementations, Selector};
 use kartta_lang::{
-    BlanketImpl, Conventions, Extraction, ImportBinding, Symbol, SymbolKind, ValueUses,
+    BlanketImpl, Conventions, Extraction, ImportBinding, OutsideTypeImpl, Symbol, SymbolKind,
+    ValueUses,
 };
 
 use crate::{file, graph_of as graph, including};
@@ -97,6 +98,58 @@ fn a_type_lists_the_blanket_impls_whose_trait_reaches_it_until_their_file_goes()
     assert_eq!(near(&graph), ["a/more.rs:7", "a/wide.rs:3"]);
     assert!(graph.remove("a/more.rs"));
     assert_eq!(near(&graph), ["a/wide.rs:3"]);
+}
+
+fn outside_impl(path: &str, interface: &str, line: u32) -> Extraction {
+    let mut extraction = file(path, Vec::new());
+    extraction.outside_type_impls = vec![OutsideTypeImpl::new(interface.to_owned(), line)];
+    extraction
+}
+
+fn outside_impl_reading(path: &str, interface: &str, line: u32, read_from: &str) -> Extraction {
+    let mut extraction = outside_impl(path, interface, line);
+    extraction.outside_type_impls[0].interface_file = Some(read_from.to_owned());
+    extraction
+}
+
+#[test]
+fn a_type_lists_the_impls_for_a_type_outside_the_graph_whose_trait_reaches_it_until_their_file_goes()
+ {
+    let mut graph = graph(
+        Conventions::default(),
+        &[
+            file("a/tr.rs", vec![ty("Tr", "Tr", 1, &[])]),
+            outside_impl("a/num.rs", "Tr", 3),
+            outside_impl("a/text.rs", "Tr", 7),
+            outside_impl("a/other.rs", "Other", 2),
+            blanket("a/wide.rs", "Tr", 4),
+            file("b/tr.rs", vec![ty("Tr", "Tr", 1, &[])]),
+            outside_impl("b/num.rs", "Tr", 5),
+            outside_impl_reading("b/far.rs", "Tr", 9, "a/tr.rs"),
+        ],
+    );
+    let near = |graph: &Graph| {
+        let near = graph.implementations(Selector::new("Tr", Some("a/")), 1, 10);
+        let near = near.expect("a type");
+        let listed: Vec<String> = (near.outside_type_impls.iter())
+            .map(|outside| format!("{}:{}", outside.file, outside.line))
+            .collect();
+        (listed, blankets(&near))
+    };
+
+    assert_eq!(
+        near(&graph),
+        (
+            vec![
+                "a/num.rs:3".to_owned(),
+                "a/text.rs:7".to_owned(),
+                "b/far.rs:9".to_owned()
+            ],
+            vec!["a/wide.rs:4".to_owned()]
+        )
+    );
+    assert!(graph.remove("a/text.rs"));
+    assert_eq!(near(&graph).0, ["a/num.rs:3", "b/far.rs:9"]);
 }
 
 #[test]

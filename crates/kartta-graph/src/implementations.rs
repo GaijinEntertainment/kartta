@@ -40,6 +40,17 @@ pub struct BlanketImpl<'g> {
     pub line: u32,
 }
 
+/// An impl that gives the type asked about to a type the graph holds no definition of, as Rust's `impl Tr for u32`
+/// does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct OutsideTypeImpl<'g> {
+    /// The root-relative path of the file that holds it.
+    pub file: &'g str,
+    /// The one-based line the impl starts on, or for an impl a macro makes, the line of the name the invocation binds.
+    pub line: u32,
+}
+
 /// The types that implement, extend or include one type, transitively, and what the query left out.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -72,6 +83,9 @@ pub struct Implementations<'g> {
     /// The blanket impls of the type asked about, in path order, each trait read as an assertion's interface is: the
     /// types they give it are none of `found`.
     pub blanket_impls: Vec<BlanketImpl<'g>>,
+    /// The impls of the type asked about for a type the graph holds no definition of, in path order, each trait read
+    /// as an assertion's interface is: the types they give it are none of `found`.
+    pub outside_type_impls: Vec<OutsideTypeImpl<'g>>,
 }
 
 impl Graph {
@@ -183,6 +197,9 @@ impl Graph {
             unexpanded: level.len(),
             blanket_impls: (types.impls_of(self.blanket_impls(), root))
                 .map(|(file, line)| BlanketImpl { file, line })
+                .collect(),
+            outside_type_impls: (types.impls_of(self.outside_type_impls(), root))
+                .map(|(file, line)| OutsideTypeImpl { file, line })
                 .collect(),
         })
     }

@@ -85,7 +85,7 @@ pub use crate::graph::{
     Candidate, Definition, Definitions, Found, Graph, Nearness, Selector, is_parent, is_referent,
 };
 pub use crate::implementations::{
-    BlanketImpl, Implementations, Implementor, OutsideImplementations,
+    BlanketImpl, Implementations, Implementor, OutsideImplementations, OutsideTypeImpl,
 };
 pub use crate::one_edit::each_one_edit;
 pub use crate::resolution::{CallSite, Miss, Misses, Resolution, Unbound};
