@@ -146,7 +146,9 @@ impl<'a> Matches<'a> {
     /// How many candidates this answer does not cover, because a match past the limit proved the cut or a cancellation
     /// landed first.
     ///
-    /// A file read after the cut was proven counts here too: its lines are not in the answer.
+    /// A file read after the cut was proven counts here too, and so does the file whose match proved the cut when none
+    /// of its lines fit the limit: the answer holds the lines of neither. With
+    /// [`GrepOptions::count_all`](crate::GrepOptions::count_all) the count covers both, so they are searched.
     #[must_use]
     pub const fn unsearched(&self) -> usize {
         self.tally.unsearched

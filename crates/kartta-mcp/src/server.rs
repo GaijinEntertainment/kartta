@@ -790,7 +790,7 @@ impl Server {
                        find_symbols, for call sites find_callers: grep finds text, not structure. An unscoped search \
                        skips vendored and generated trees (see excludes). It answers one <file path=..> block per \
                        matched file with NUMBER:text lines, at most max_results matches in path order; unsearched= \
-                       counts the files left unread past the cap. A word naming a definition opens with its <symbol> \
+                       counts the files the cap left out. A word naming a definition opens with its <symbol> \
                        counts. Binary files and files over 4 MiB are skipped and counted, and unreadable files are \
                        listed in <failures>. Each file is read as it is now, but the set of files is the tree as the \
                        index last read it: a file added since is missing until a refresh."
