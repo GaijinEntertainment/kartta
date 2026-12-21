@@ -34,7 +34,7 @@ impl Walk<'_> {
                 }
             }
             "member_access_expression" => self.member_access(node),
-            "conditional_access_expression" => self.conditional_access(node),
+            "member_binding_expression" => self.member_binding(node),
             "attribute" => self.attribute(node),
             "identifier" => {
                 self.identifier(node);
@@ -63,19 +63,13 @@ impl Walk<'_> {
                 };
                 (name, Some(self.call_spelled(object)))
             }
-            "conditional_access_expression" => {
-                let (Some(binding), Some(object)) = (
-                    named_child_nodes(function).last(),
-                    function.child_by_field_name("condition"),
-                ) else {
+            "member_binding_expression" => {
+                let (Some(name), Some(object)) =
+                    (function.child_by_field_name("name"), bound_object(function))
+                else {
                     return;
                 };
-                match binding.child_by_field_name("name") {
-                    Some(name) if binding.kind() == "member_binding_expression" => {
-                        (name, Some(self.call_spelled(object)))
-                    }
-                    _ => return,
-                }
+                (name, Some(self.call_spelled(object)))
             }
             _ => return,
         };
@@ -319,33 +313,35 @@ impl Walk<'_> {
     // that qualifies another access with names alone names a namespace or a type, which records no use of a member
     // constraint: `a?.b` reads the member `b` of the value `a` holds where `a` is not null, C# standard
     // `expressions.md` 12.8.8
-    fn conditional_access(&mut self, node: Node<'_>) {
-        if node.parent().is_some_and(|call| {
-            call.kind() == "invocation_expression"
-                && call.child_by_field_name("function") == Some(node)
-        }) {
+    fn member_binding(&mut self, binding: Node<'_>) {
+        let Some(parent) = binding.parent() else {
+            return;
+        };
+        if parent.kind() == "invocation_expression"
+            && parent.child_by_field_name("function") == Some(binding)
+        {
             return;
         }
-        let (Some(object), Some(binding)) = (
-            node.child_by_field_name("condition"),
-            named_child_nodes(node).last(),
+        let (Some(object), Some(member)) = (
+            bound_object(binding),
+            (binding.child_by_field_name("name")).and_then(|name| simple_name(name, self.source)),
         ) else {
             return;
         };
-        let Some(member) = (binding.kind() == "member_binding_expression")
-            .then(|| binding.child_by_field_name("name"))
-            .flatten()
-            .and_then(|name| simple_name(name, self.source))
-        else {
-            return;
-        };
+        let whole = (parent.kind() == "conditional_access_expression"
+            && parent.child_by_field_name("condition") != Some(binding))
+        .then_some(parent);
         let site = UseRef::new(
             self.site(),
             member,
             Receiver::Path(String::new()),
             line(binding.start_position().row),
         );
-        self.push_use(site, access_of(node), Some(self.spelled(object)));
+        self.push_use(
+            site,
+            access_of(whole.unwrap_or(binding)),
+            Some(self.spelled(object)),
+        );
     }
 
     fn member_access(&mut self, node: Node<'_>) {
@@ -776,6 +772,25 @@ fn pattern_type(pattern: Node<'_>) -> Option<Node<'_>> {
             .next()
             .filter(|ty| matches!(ty.kind(), "identifier" | "generic_name")),
         _ => None,
+    }
+}
+
+// constraint: everything after a conditional access's `?` reads the value its condition holds, C# standard
+// `expressions.md` 12.8.8, and tree-sitter-c-sharp 0.25 puts that whole chain inside the access, `a?.b.c()` as `a` and
+// `.b.c()`, a further `?` nesting to the right, its `grammar.js`:1940-1944
+/// The expression whose value the member binding `binding` reads: the condition of the conditional access whose chain
+/// it starts, `a` of `a?.b.c()`.
+fn bound_object(binding: Node<'_>) -> Option<Node<'_>> {
+    let mut at = binding;
+    loop {
+        let parent = at.parent()?;
+        if parent.kind() == "conditional_access_expression" {
+            let condition = parent.child_by_field_name("condition")?;
+            if condition != at {
+                return Some(condition);
+            }
+        }
+        at = parent;
     }
 }
 
