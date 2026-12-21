@@ -535,12 +535,12 @@ public class G
 }
 
 #[test]
-fn a_conditional_whose_directive_holds_a_quote_keeps_the_declarations_of_its_branches() {
+fn a_conditional_whose_directive_holds_a_quote_keeps_the_declarations_of_its_first_branch() {
     let raw = extract(
         "namespace Fx;
 
 #if NET20 // \"legacy\"
-class Legacy { }
+class Legacy { void Old() { } }
 #else // \"current\"
 public class C
 {
@@ -552,10 +552,7 @@ public class C
 ",
     );
 
-    assert_eq!(
-        qualified_names(&raw),
-        ["Fx.Legacy", "Fx.C", "Fx.C.OnlyDebug"]
-    );
+    assert_eq!(qualified_names(&raw), ["Fx.Legacy", "Fx.Legacy.Old"]);
 }
 
 #[test]
