@@ -212,6 +212,51 @@ impl Index {
         answers.swap_remove(0)
     }
 
+    /// Searches the content of indexed files once for several pattern sets, and answers each set as [`Index::grep`]
+    /// answers it alone, in the order of `sets`.
+    ///
+    /// A file is opened at most once, and its bytes stream through the matcher of each set that still searches it, so
+    /// a call of several sets opens a file once where a call of [`Index::grep`] per set opens it once a set. Each set
+    /// keeps its own limit, truncation, counts and content-index narrowing, and its own batches of the candidates that
+    /// narrowing admits: a set whose cut is proven takes no file past its batch that proved it into its answer, though
+    /// its matcher can still run over the rest of a batch another set searches. The search ends once every set has
+    /// stopped or the candidates run out.
+    ///
+    /// Each answer is the one [`Index::grep`] gives for its set alone over the same file contents, save for a
+    /// cancellation: as there, which files it turns away is the scheduler's choice, and it marks only the sets it left a
+    /// file unsearched for. A read that fails fails the file for the sets whose read met it. An empty slice of sets
+    /// returns an empty `Vec` and reads no file.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kartta_fs::{BuildOptions, Case, GrepOptions, Index, Patterns};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let dir = tempfile::tempdir()?;
+    /// std::fs::write(dir.path().join("a.rs"), "fn run() {}\nfn stop() {}\n")?;
+    /// std::fs::write(dir.path().join("b.rs"), "fn run() {}\n")?;
+    ///
+    /// let index = Index::build(dir.path(), &BuildOptions::default())?.index;
+    ///
+    /// let run = Patterns::new([r"fn run"], Case::Sensitive)?;
+    /// let stop = Patterns::new([r"fn stop"], Case::Sensitive)?;
+    /// let [runs, stops] = <[_; 2]>::try_from(index.grep_each(&[run, stop], &GrepOptions::default().limit(1)))
+    ///     .map_err(|_| "two sets, two answers")?;
+    ///
+    /// assert_eq!((runs.lines(), runs.truncated()), (1, true), "the second run is past the limit of its set");
+    /// assert_eq!((stops.lines(), stops.truncated()), (1, false), "the stop is the only one of its set");
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn grep_each(&self, sets: &[Patterns], options: &GrepOptions<'_>) -> Vec<Matches<'_>> {
+        if sets.is_empty() {
+            return Vec::new();
+        }
+        self.on_threads(|| self.grep_on_current_threads(sets, options, PLAN_CHUNK_LEN))
+    }
+
     fn grep_on_current_threads(
         &self,
         sets: &[Patterns],
