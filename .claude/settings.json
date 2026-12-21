@@ -9,7 +9,7 @@
     "rust@foundry": true,
     "javascript@foundry": true,
     "cli@foundry": true,
-    "backend@foundry": true
+    "open-source@foundry": true
   },
   "extraKnownMarketplaces": {
     "foundry": {
@@ -19,5 +19,6 @@
       }
     }
   },
+  "outputStyle": "the-coder:Software Engineer",
   "alwaysThinkingEnabled": true
 }
