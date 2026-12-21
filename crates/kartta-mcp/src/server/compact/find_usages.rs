@@ -37,8 +37,8 @@
 //!   their level's blocks under a line that counts them, a block each with the first line that names it, marked as
 //!   the first use in file-level code, since the graph keeps no later one
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)); past the first level, the level's line counts them
-//!   too, and an answer that lists one there ends saying once that file-level code has no caller, so a walk ends at
-//!   its file. What the symbol's language records nowhere, a type's
+//!   too, first where the level holds no caller, and an answer that lists one there ends saying once that file-level
+//!   code has no caller, so a walk ends at its file. What the symbol's language records nowhere, a type's
 //!   uses as one or a kind of value's reads and writes, is said. A file's or a span's section says what its language
 //!   counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language
 //!   records nowhere for the kinds it defines.

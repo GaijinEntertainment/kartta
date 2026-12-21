@@ -383,7 +383,7 @@ fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
          file-level code of 1 file uses it:\n\
          bin/run.sh\n\
          \x20 4: shared  [first use in file-level code] ~import\n\
-         -- 2 calls away: 0 callers in 0 files; file-level code of 1 file\n\
+         -- 2 calls away: file-level code of 1 file; no bound use inside a definition\n\
          file-level code of 1 file calls one of them:\n\
          bin/tool.sh\n\
          \x20 2: run  [first use in file-level code] ~import\n\
@@ -494,7 +494,7 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
          users.js\n\
          \x20 6: res.send(loadUsers());  [call in listUsers]\n\
          \x20 10: res.send(loadUsers().length);  [call in saveUser]\n\
-         -- 2 calls away: 0 callers in 0 files; file-level code of 2 files\n\
+         -- 2 calls away: file-level code of 2 files; no bound use inside a definition\n\
          file-level code of 2 files calls one of them:\n\
          app.js\n\
          \x20 7: listUsers(req, res);  [first use in file-level code] ~import\n\
