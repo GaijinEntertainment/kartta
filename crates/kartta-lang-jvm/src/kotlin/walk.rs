@@ -126,15 +126,19 @@ impl Walk<'_> {
         }
     }
 
-    /// Visits `node` inside a symbol's declaration, and marks each call it records that a closure inside that
-    /// declaration holds.
+    /// Visits `node` inside a symbol's declaration, and marks each call and each use it records that a closure inside
+    /// that declaration holds.
     fn body_in_closures(&mut self, node: Node<'_>) -> bool {
-        let recorded = self.raw.calls.len();
+        let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
         let goes_on = self.body(node);
         let holder_start = self.sites.last().map_or(0, |(span, _)| span.start);
-        if self.raw.calls.len() > recorded && self.closures.hold(node.start_byte(), holder_start) {
-            for call in &mut self.raw.calls[recorded..] {
+        let recorded = self.raw.calls.len() > calls || self.raw.uses.len() > uses;
+        if recorded && self.closures.hold(node.start_byte(), holder_start) {
+            for call in &mut self.raw.calls[calls..] {
                 call.in_closure = true;
+            }
+            for site in &mut self.raw.uses[uses..] {
+                site.in_closure = true;
             }
         }
         if matches!(node.kind(), "lambda_literal" | "anonymous_function") {
