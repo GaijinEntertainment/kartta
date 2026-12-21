@@ -247,6 +247,89 @@ fn a_file_lists_the_users_of_every_definition_it_holds_from_the_other_files() {
 }
 
 #[test]
+fn a_file_names_the_fields_whose_names_more_than_two_thousand_files_use_and_reads_none_of_their_users()
+ {
+    let header = "struct shared {\n  int wide;\n  int wider;\n  int limit;\n};\n";
+    let all = "#include \"../lib/shared.h\"\n\
+               int read_all(struct shared *s) { return s->wide + s->wider + s->limit; }\n";
+    let both = "#include \"../lib/shared.h\"\nint read_both(struct shared *s) { return s->wide + s->wider; }\n";
+    let wider =
+        "#include \"../lib/shared.h\"\nint read_wider(struct shared *s) { return s->wider; }\n";
+    let users: Vec<String> = (0..2_000).map(|at| format!("all/u{at}.c")).collect();
+    let mut files = vec![
+        ("lib/shared.h", header),
+        ("app/both.c", both),
+        ("app/wider.c", wider),
+    ];
+    files.extend(users.iter().map(|path| (path.as_str(), all)));
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "lib/shared.h"}));
+    let named = usages(&mut client, tree.path(), &json!({"of": "shared::wide"}));
+
+    let lines: Vec<&str> = answer.lines().take(5).collect();
+    assert_eq!(
+        lines,
+        [
+            "== lib/shared.h (cpp): 4 definitions, used from 2000 other files; imported or included by 2002 files",
+            "the cpp graph counts the files whose #include names this file, and none through a #include of a macro",
+            "the users of 2 definitions whose names more than 2000 files use went unread, each with that count of \
+             files: shared::wider 2002, shared::wide 2001; find_usages of one by name lists them",
+            "the cpp graph records no use of a type where code names it as one, as a declaration, a signature or an \
+             import, so grep finds those",
+            "all/u0.c",
+        ]
+    );
+    assert!(
+        !answer.contains("[use of wide ") && !answer.contains("[use of wider "),
+        "a name past the limit lists no use: {answer}"
+    );
+    assert!(
+        answer.contains("[use of limit in read_all]"),
+        "a name 2000 files use keeps its users: {answer}"
+    );
+    assert!(
+        named.starts_with("== shared::wide (cpp field) lib/shared.h:2: 2001 reads in 2001 files\n"),
+        "find_usages of a left-out field by name lists its users: {named}"
+    );
+}
+
+#[test]
+fn a_file_of_another_graph_reads_the_users_of_every_field_however_many_files_use_its_name() {
+    let users: Vec<(String, String)> = (0..2_001)
+        .map(|at| {
+            (
+                format!("pkg/u{at}.go"),
+                format!("package pkg\n\nfunc read{at}(s *Shared) int {{\n\treturn s.Wide\n}}\n"),
+            )
+        })
+        .collect();
+    let mut files = vec![
+        ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+        (
+            "pkg/shared.go",
+            "package pkg\n\n// Shared is shared.\ntype Shared struct {\n\tWide int\n}\n",
+        ),
+    ];
+    files.extend(
+        users
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str())),
+    );
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "pkg/shared.go"}));
+
+    assert!(
+        answer.starts_with("== pkg/shared.go (go): 2 definitions, used from 2001 other files;"),
+        "{answer}"
+    );
+    assert!(!answer.contains("went unread"), "{answer}");
+}
+
+#[test]
 fn a_span_lists_what_an_edit_of_its_lines_reaches_named_from_the_root_or_absolute() {
     let tree = module();
     let mut client = compact(tree.path());

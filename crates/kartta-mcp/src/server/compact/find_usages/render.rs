@@ -12,7 +12,8 @@ use kartta::{
 use kartta_fs::Index;
 
 use super::{
-    FileUsers, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject, Usages, Used, WALKED,
+    FileUsers, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject, USE_FILES, Usages, Used,
+    WALKED,
 };
 use crate::render::{Graphless, SUGGESTIONS, kind, span};
 use crate::server::compact::{counted, echoed, left_out_line};
@@ -661,6 +662,20 @@ fn unbound<'s, 'g>(
     }
 }
 
+/// The line that names the definitions of a file whose users went unread, each with the count of files that use its
+/// name.
+fn unread(users: &FileUsers<'_>) -> Option<String> {
+    (!users.unresolved.is_empty()).then(|| {
+        let names = (users.unresolved.iter()).map(|(name, files)| format!("{name} {files}"));
+        format!(
+            "the users of {} whose names more than {USE_FILES} files use went unread, each with that count of files: \
+             {}; find_usages of one by name lists them",
+            counted(users.unresolved.len(), "definition", "definitions"),
+            names.collect::<Vec<_>>().join(", ")
+        )
+    })
+}
+
 /// The line that counts the files whose top level names only a member of a file's definitions, which go unlisted.
 fn members_only(users: &FileUsers<'_>) -> Option<String> {
     let (one, many) = if users.top_level.is_empty() {
@@ -722,6 +737,7 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
     if users.loose > 0 {
         draft.line(loose(users.loose));
     }
+    draft.pieces.extend(unread(users).map(Piece::Line));
     for unrecorded in &users.unrecorded {
         draft.line(format!(
             "the {} graph records {unrecorded}, so grep finds those",
