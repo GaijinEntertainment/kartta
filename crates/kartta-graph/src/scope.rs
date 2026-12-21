@@ -562,9 +562,18 @@ impl Cascade<'_> {
         child: SymbolAt,
         named: impl Iterator<Item = SymbolAt>,
     ) -> Option<SymbolAt> {
+        self.innermost_local_scope_from(self.local_scope(child), named)
+    }
+
+    /// The innermost function among `scope` and those around it that holds a definition `named` lists local to it,
+    /// which a name written in the body of `scope` reaches first; `None` where none holds one.
+    pub(crate) fn innermost_local_scope_from(
+        &self,
+        scope: Option<SymbolAt>,
+        named: impl Iterator<Item = SymbolAt>,
+    ) -> Option<SymbolAt> {
         let around: Vec<SymbolAt> =
-            std::iter::successors(self.local_scope(child), |&scope| self.local_scope(scope))
-                .collect();
+            std::iter::successors(scope, |&scope| self.local_scope(scope)).collect();
         named
             .filter_map(|at| {
                 let scope = self.local_scope(at)?;

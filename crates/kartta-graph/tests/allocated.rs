@@ -10,8 +10,8 @@ use std::sync::Arc;
 use kartta_graph::{Graph, Limits};
 use kartta_lang::{
     BlanketImpl, CallRef, Callable, CallableRole, Conventions, Extraction, ImplementsAssertion,
-    ImportBinding, IncludeRef, LocalCall, OutsideTypeImpl, RawReExport, ReExport, Receiver, Symbol,
-    SymbolId, SymbolKind, UseRef,
+    ImportBinding, IncludeRef, LocalCall, OutsideTypeImpl, RawReExport, ReExport, Receiver,
+    Registration, Symbol, SymbolId, SymbolKind, UseRef,
 };
 
 struct Counting;
@@ -97,6 +97,12 @@ fn module(path: &str, package: &str, dependencies: &Arc<str>) -> Extraction {
     )];
     extraction.blanket_impls = vec![BlanketImpl::new("Handler".to_owned(), 10)];
     extraction.outside_type_impls = vec![OutsideTypeImpl::new("Handler".to_owned(), 12)];
+    extraction.registrations = vec![Registration::new(
+        SymbolId(1),
+        "Server".to_owned(),
+        "Handler".to_owned(),
+        11,
+    )];
     extraction.test_includes = vec!["net/conn.go".to_owned()];
     extraction.build_constraint = Some("linux".to_owned());
     extraction.exports_only = true;

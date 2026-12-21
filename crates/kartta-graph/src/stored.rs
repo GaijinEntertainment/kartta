@@ -612,6 +612,14 @@ pub(crate) struct StoredAssertion {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub(crate) struct StoredRegistration {
+    pub(crate) site_of: u32,
+    pub(crate) type_name: Str,
+    pub(crate) interface: Str,
+    pub(crate) line: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct StoredImplSite {
     pub(crate) interface: Str,
     pub(crate) interface_file: Option<Str>,

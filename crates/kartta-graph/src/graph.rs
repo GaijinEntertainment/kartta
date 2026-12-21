@@ -15,8 +15,9 @@ use crate::order::PathOrder;
 use crate::resolve::derives;
 use crate::stored::{
     Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
-    StoredCallable, StoredFile, StoredImplSite, StoredLocalCall, StoredReExport, StoredSymbol,
-    StoredUse, SymbolAt, TypeTexts, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
+    StoredCallable, StoredFile, StoredImplSite, StoredLocalCall, StoredReExport,
+    StoredRegistration, StoredSymbol, StoredUse, SymbolAt, TypeTexts, UseAt, UseReceiver,
+    VALUE_TYPE_SEPARATOR, ValueTypes,
 };
 use crate::strings::{Str, Strings};
 use crate::task::TaskTerms;
@@ -59,6 +60,9 @@ pub struct Graph {
     // constraint: each by slot and apart from `StoredFile`, as only a Rust file holds one, and few of those
     blanket_impls: HashMap<u32, Box<[StoredImplSite]>, FixedState>,
     outside_type_impls: HashMap<u32, Box<[StoredImplSite]>, FixedState>,
+    // constraint: by slot and apart from `StoredFile`, as only a Python file that registers a class with an ABC holds
+    // one, and few of those
+    registrations: HashMap<u32, Box<[StoredRegistration]>, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a C++ file that names its library's namespace in a
     // `using` holds one, and few of those
     library_uses: HashMap<u32, Box<[HeldLibraryUse]>, FixedState>,
@@ -301,6 +305,7 @@ impl Graph {
             exports_only,
             blanket_impls,
             outside_type_impls,
+            registrations,
             library_uses,
             task_terms,
             symbols: _,
@@ -342,6 +347,10 @@ impl Graph {
                 .sum::<usize>()
             + outside_type_impls.allocation_size()
             + (outside_type_impls.values())
+                .map(|held| size_of_val(&**held))
+                .sum::<usize>()
+            + registrations.allocation_size()
+            + (registrations.values())
                 .map(|held| size_of_val(&**held))
                 .sum::<usize>()
             + library_uses.allocation_size()
@@ -404,6 +413,10 @@ impl Graph {
                     )
                 }));
             self.outside_type_impls.insert(slot, held);
+        }
+        if !extraction.registrations.is_empty() {
+            let held = self.store_registrations(extraction);
+            self.registrations.insert(slot, held);
         }
         if !extraction.library_uses.is_empty() {
             let held = (extraction.library_uses.iter())
@@ -967,6 +980,17 @@ impl Graph {
             .collect()
     }
 
+    fn store_registrations(&mut self, extraction: &Extraction) -> Box<[StoredRegistration]> {
+        (extraction.registrations.iter())
+            .map(|registration| StoredRegistration {
+                site_of: registration.site_of.0,
+                type_name: self.strings.intern(&registration.type_name),
+                interface: self.strings.intern(&registration.interface),
+                line: registration.line,
+            })
+            .collect()
+    }
+
     /// Each blanket impl the graph holds, with the slot of its file.
     pub(crate) fn blanket_impls(&self) -> impl Iterator<Item = (u32, &StoredImplSite)> {
         each_site(&self.blanket_impls)
@@ -975,6 +999,12 @@ impl Graph {
     /// Each impl for a type outside the tree the graph holds, with the slot of its file.
     pub(crate) fn outside_type_impls(&self) -> impl Iterator<Item = (u32, &StoredImplSite)> {
         each_site(&self.outside_type_impls)
+    }
+
+    /// Each registration the graph holds, with the slot of its file.
+    pub(crate) fn registrations(&self) -> impl Iterator<Item = (u32, &StoredRegistration)> {
+        (self.registrations.iter())
+            .flat_map(|(&slot, held)| held.iter().map(move |registration| (slot, registration)))
     }
 
     fn store_assertions(&mut self, extraction: &Extraction) -> Box<[StoredAssertion]> {
@@ -1423,6 +1453,7 @@ impl Graph {
         self.exports_only.remove(&slot);
         self.blanket_impls.remove(&slot);
         self.outside_type_impls.remove(&slot);
+        self.registrations.remove(&slot);
         self.library_uses.remove(&slot);
         for key in parent_keys {
             unlist(&mut self.parented, key, |&held| held != slot);

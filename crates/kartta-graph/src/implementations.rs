@@ -16,7 +16,7 @@ use crate::stored::{Parent, StoredAssertion, StoredImplSite, SymbolAt};
 use crate::strings::Str;
 
 /// A type that names another as its parent, or names one of that type's implementors, or that implements it by its
-/// method set.
+/// method set, or that a registration makes its subclass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Implementor<'g> {
@@ -27,6 +27,23 @@ pub struct Implementor<'g> {
     /// Whether it implements the type asked about by its method set alone, naming it nowhere, as
     /// [`Graph::implementations`] finds such a type.
     pub by_method_set: bool,
+    /// Whether a registration with the type it is listed under makes it a subclass of that type, its declaration naming
+    /// it nowhere, as Python's `Sized.register(Cls)` does: it inherits none of that type's members.
+    pub by_registration: bool,
+}
+
+/// A registration with the type asked about, or with one of its implementors, whose class binds to no one type of the
+/// graph.
+///
+/// Its class is a builtin, as Python's `Sequence.register(tuple)` registers one, a class an import binds outside the
+/// repository, a name several types share, or a name the registering place does not reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct OutsideRegistration<'g> {
+    /// The root-relative path of the file that holds it.
+    pub file: &'g str,
+    /// The one-based line it is on.
+    pub line: u32,
 }
 
 /// An impl that gives the type asked about to every type its bounds admit, as Rust's `impl<T: Display> Tr for T`
@@ -86,6 +103,9 @@ pub struct Implementations<'g> {
     /// The impls of the type asked about for a type the graph holds no definition of, in path order, each trait read
     /// as an assertion's interface is: the types they give it are none of `found`.
     pub outside_type_impls: Vec<OutsideTypeImpl<'g>>,
+    /// The registrations with the type asked about, or with one of the implementors the query looked for implementors
+    /// of, whose class binds to no one type of the graph, in path order: the classes they register are none of `found`.
+    pub outside_registrations: Vec<OutsideRegistration<'g>>,
 }
 
 impl Graph {
@@ -93,7 +113,8 @@ impl Graph {
     /// `limit` of them, or `None` when the name selects no type.
     ///
     /// A parent is what a language records a type to implement, extend, embed or include: a base class, an
-    /// interface, a trait, a mixed-in module; only a type, an enum or a namespace that records one is an implementor.
+    /// interface, a trait, a mixed-in module; only a type, an enum or a namespace that records one, or that a
+    /// registration names, is an implementor.
     /// A compile-time assertion that a type implements an interface, as Go's `var _ I = T{}` or Rust's `impl I for T`
     /// in a file that does not declare `T`, makes the interface a parent of the type it names, read from the asserting
     /// file, or from the file a Rust path reaches, and each name adds nothing where it reaches no one type.
@@ -125,8 +146,13 @@ impl Graph {
     /// types of the name tied at the nearest of those each count the parent. Where a language implements an interface
     /// by method sets, as Go does, a type that implements the interface asked about by its methods alone, read as
     /// [`Graph::callers`] reads such a type, is one parent away from it too, marked [`Implementor::by_method_set`];
-    /// a method an embedded field promotes counts for none. Every implementor within `depth` is found before `limit`
-    /// applies, so the limit bounds the answer, not the work, and `total` counts them all.
+    /// a method an embedded field promotes counts for none. Where a language registers a class as a subclass of a type
+    /// that neither declaration names, as Python's `Sized.register(Cls)` does, a class registered with the type asked
+    /// about, or with an implementor the query looks for implementors of, read where the registration is written, is
+    /// one parent further away where the query finds it no other way, marked [`Implementor::by_registration`]; a type
+    /// that declares a member named `register`, or inherits one from a type of the graph, takes no registration. Every
+    /// implementor within `depth` is found before `limit` applies, so the limit bounds the answer, not the work, and
+    /// `total` counts them all.
     #[must_use]
     pub fn implementations<'s>(
         &self,
@@ -148,6 +174,7 @@ impl Graph {
         let mut found: Vec<Implementor<'_>> = Vec::new();
         let mut total = 0;
         let mut by_method_set: Vec<SymbolAt> = Vec::new();
+        let mut outside_registrations: Vec<(u32, u32)> = Vec::new();
 
         for at_depth in 1..=depth {
             if level.is_empty() {
@@ -166,6 +193,10 @@ impl Graph {
                 next.extend_from_slice(&by_method_set);
                 by_method_set.sort_unstable();
             }
+            let mut registered = types.registered_with(&level, &mut outside_registrations);
+            registered.retain(|&at| visited.insert(at));
+            next.extend_from_slice(&registered);
+            registered.sort_unstable();
             next.sort_unstable_by_key(|&at| self.order_of(at));
             total += next.len();
             let unlisted = limit.saturating_sub(found.len());
@@ -173,6 +204,7 @@ impl Graph {
                 symbol: self.definition_at(at),
                 depth: at_depth,
                 by_method_set: at_depth == 1 && by_method_set.binary_search(&at).is_ok(),
+                by_registration: registered.binary_search(&at).is_ok(),
             }));
             level = next;
         }
@@ -201,6 +233,7 @@ impl Graph {
             outside_type_impls: (types.impls_of(self.outside_type_impls(), root))
                 .map(|(file, line)| OutsideTypeImpl { file, line })
                 .collect(),
+            outside_registrations: self.outside_registrations(outside_registrations),
         })
     }
 
@@ -252,6 +285,18 @@ impl Graph {
             namesakes,
         }
     }
+
+    fn outside_registrations(&self, mut sites: Vec<(u32, u32)>) -> Vec<OutsideRegistration<'_>> {
+        sites.sort_unstable_by_key(|&(slot, line)| (self.path_rank(slot), line));
+        sites.dedup();
+        (sites.into_iter())
+            .map(|(slot, line)| OutsideRegistration {
+                file: self.strings.resolve(self.file(slot).path),
+                line,
+            })
+            .collect()
+    }
+
     /// The module outside the repository that the last import of the file at `slot` to bind `name` imports, by the
     /// last segment it writes, or `None` where that import names a module of the repository, or none binds `name`.
     fn outside_module(&self, slot: u32, name: &str) -> Option<&str> {
@@ -352,6 +397,147 @@ impl<'g> Types<'g> {
             count,
             self.graph.candidates(ranked, selector.candidate_limit),
         )
+    }
+
+    /// The classes a registration makes subclasses of one of `level`, read where the registration is written, in slot
+    /// order, and into `outside` the file and line of each registration with one of them whose class binds to no one
+    /// type of the graph. A type that declares a member named `register`, or inherits one from a type of the graph,
+    /// takes no registration.
+    fn registered_with(&self, level: &[SymbolAt], outside: &mut Vec<(u32, u32)>) -> Vec<SymbolAt> {
+        let mut registered = Vec::new();
+        let mut registrations = self.graph.registrations().peekable();
+        if registrations.peek().is_none() {
+            return registered;
+        }
+        let names: HashSet<Str, FixedState> =
+            (level.iter()).map(|&ty| self.graph.sym(ty).name).collect();
+        for (slot, registration) in registrations {
+            let key = self.graph.listing_key(registration.interface);
+            if !key.is_some_and(|key| names.contains(&key)) {
+                continue;
+            }
+            let read = |written| self.registered_name(slot, registration.site_of, written);
+            let Some(interface) = read(registration.interface) else {
+                continue;
+            };
+            if !level.contains(&interface) || self.declares_register(interface) {
+                continue;
+            }
+            match read(registration.type_name) {
+                Some(class) => registered.push(class),
+                None => outside.push((slot, registration.line)),
+            }
+        }
+        registered
+    }
+
+    /// The type `written` names in the body of the symbol at `site_of` of the file at `slot`, or at file scope where
+    /// the file holds no such symbol: the type of the name local to the innermost function among that symbol and those
+    /// around it that holds one; else, for a bare name, where that symbol is a class, the type of the name its body
+    /// declares, else the type of the name the file declares at its top level; else none where an import of the file
+    /// binds its first name to a module outside the repository; else the one type outside every function, and for a
+    /// bare name outside every class, that the name reaches from the file, as an assertion's name does.
+    fn registered_name(&self, slot: u32, site_of: u32, written: Str) -> Option<SymbolAt> {
+        let (name, types) = self.of_last_segment(written)?;
+        let outside_bodies = |at: &SymbolAt| self.cascade.holder(*at).is_none();
+        let site = (site_of < narrow(self.graph.file(slot).symbols.len()))
+            .then(|| SymbolAt::new(slot, site_of));
+        let spelled = self.graph.strings.resolve(written);
+        let in_file = || {
+            (types.iter().copied()).filter(|at| {
+                at.file == slot
+                    && is_owner_chain_of(
+                        spelled,
+                        self.graph
+                            .strings
+                            .resolve(self.graph.sym(*at).qualified_name),
+                    )
+            })
+        };
+        if let Some(innermost) = self.cascade.innermost_local_scope_from(site, in_file()) {
+            return in_file().find(|&at| self.cascade.in_local_scope(Some(innermost), at));
+        }
+        if name == written {
+            let class = (site.filter(|&site| is_parent(self.graph.sym(site).kind))).map(|class| {
+                self.graph
+                    .strings
+                    .resolve(self.graph.sym(class).qualified_name)
+            });
+            let in_class = |at: &SymbolAt| {
+                let qualifier = self.graph.qualifier(*at);
+                class.is_some()
+                    && qualifier.map(|scope| scope.trim_end_matches(QUALIFIER_SEPARATORS)) == class
+            };
+            let outermost = |at: &SymbolAt| outside_bodies(at) && self.outside_types(*at);
+            if let Some(own) = (in_file().find(in_class)).or_else(|| in_file().find(outermost)) {
+                return Some(own);
+            }
+        }
+        if self.imported_from_outside(slot, written) {
+            return None;
+        }
+        let types: Vec<SymbolAt> = (types.into_iter())
+            .filter(|at| {
+                self.graph.sym(*at).owner.is_none()
+                    && outside_bodies(at)
+                    && (name != written || self.outside_types(*at))
+            })
+            .collect();
+        match self.file_named_by(
+            slot,
+            written,
+            Namesakes {
+                name,
+                types: &types,
+            },
+        )[..]
+        {
+            [found] => Some(found),
+            _ => None,
+        }
+    }
+
+    /// Whether the symbol at `at` stands outside every type of its file: no type there is named by its qualifier.
+    fn outside_types(&self, at: SymbolAt) -> bool {
+        let Some(scope) =
+            (self.graph.qualifier(at)).map(|scope| scope.trim_end_matches(QUALIFIER_SEPARATORS))
+        else {
+            return true;
+        };
+        !(0..narrow(self.graph.file(at.file).symbols.len())).any(|index| {
+            let symbol = self.graph.sym(SymbolAt::new(at.file, index));
+            is_parent(symbol.kind) && self.graph.strings.resolve(symbol.qualified_name) == scope
+        })
+    }
+
+    fn imported_from_outside(&self, slot: u32, written: Str) -> bool {
+        let written = self.graph.strings.resolve(written);
+        (written.split(QUALIFIER_SEPARATORS).next())
+            .is_some_and(|first| self.graph.outside_module(slot, first).is_some())
+    }
+
+    // constraint: `register` reaches the metaclass's method only where the class and the classes it derives from hold
+    // no attribute of the name, as a class's own attribute outranks a metaclass's that is no data descriptor
+    // (`Objects/typeobject.c:6667-6700` of cpython, `_Py_type_getattro_impl`)
+    /// Whether `ty`, or a type it derives from, declares a member named `register`.
+    fn declares_register(&self, ty: SymbolAt) -> bool {
+        let Some(register) = self.graph.strings.get("register") else {
+            return false;
+        };
+        let named = self.graph.named(register);
+        let declares = |class: SymbolAt| {
+            let symbol = self.graph.sym(class);
+            let qualified = self.graph.strings.resolve(symbol.qualified_name);
+            named.iter().any(|&at| {
+                let member = self.graph.sym(at);
+                let owned = (member.owner.map(|owner| self.graph.strings.resolve(owner)))
+                    .is_some_and(|owner| is_owner_chain_of(owner, qualified));
+                at.file == class.file
+                    && (symbol.line..=symbol.end_line).contains(&member.line)
+                    && owned
+            })
+        };
+        declares(ty) || self.ancestors(ty, ty.file).iter().copied().any(declares)
     }
 
     fn impls_of<'s>(
@@ -1055,4 +1241,10 @@ fn lookup_depth(qualified: &str, enclosing: &str, written: &str, separator: &str
 
 const fn is_implementor_kind(kind: SymbolKind) -> bool {
     kind.is_type() || matches!(kind, SymbolKind::Namespace)
+}
+
+/// Whether `owner`, a member's chain of enclosing types, ends `qualified`, a type's qualified name, at a separator.
+fn is_owner_chain_of(owner: &str, qualified: &str) -> bool {
+    (qualified.strip_suffix(owner))
+        .is_some_and(|scope| scope.is_empty() || scope.ends_with(QUALIFIER_SEPARATORS))
 }
