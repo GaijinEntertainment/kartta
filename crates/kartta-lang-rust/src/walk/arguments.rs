@@ -169,7 +169,7 @@ impl<'a> Emitter<'a> {
                 .is_some()
             {}
             let held = !open.is_empty();
-            let recorded = self.raw.calls.len();
+            let (recorded, read) = (self.raw.calls.len(), self.value_reads.len());
             match found {
                 Found::Call(called) => self.record_call(name, site_of, *called),
                 Found::Macro(macro_name) => self.record_macro_call(name, site_of, macro_name),
@@ -178,6 +178,7 @@ impl<'a> Emitter<'a> {
             }
             if held {
                 (self.raw.calls[recorded..].iter_mut()).for_each(|call| call.in_closure = true);
+                (self.value_reads[read..].iter_mut()).for_each(|read| read.in_closure = true);
             }
         }
     }

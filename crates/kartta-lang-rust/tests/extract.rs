@@ -153,6 +153,42 @@ fn in_macros(items: &[&str]) {
 }
 
 #[test]
+fn a_read_in_a_closure_expression_is_marked_and_one_in_its_user_is_not() {
+    let raw = extract(
+        br#"const LIMIT: usize = 3;
+
+fn direct() -> usize {
+    LIMIT
+}
+
+fn deferred() -> impl Fn() -> usize {
+    move || LIMIT
+}
+
+fn in_macros(items: &[usize]) {
+    assert!(items.iter().all(|item| *item < LIMIT), "{}", LIMIT);
+}
+"#,
+    );
+    let name = |id: SymbolId| raw.symbols[id.0 as usize].name.as_str();
+
+    let marked: Vec<(&str, u32, bool)> = (raw.uses.iter())
+        .filter(|site| site.name == "LIMIT")
+        .map(|site| (name(site.site_of), site.line, site.in_closure))
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", 4, false),
+            ("deferred", 8, true),
+            ("in_macros", 12, true),
+            ("in_macros", 12, false),
+        ]
+    );
+}
+
+#[test]
 fn a_closure_left_open_at_the_end_of_macro_arguments_spans_to_their_end() {
     let raw = extract(b"fn unclosed() {\n    trace!(parse(), |a);\n}\n");
 
