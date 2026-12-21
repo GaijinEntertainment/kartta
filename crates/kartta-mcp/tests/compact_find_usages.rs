@@ -1054,6 +1054,36 @@ fn a_cut_answer_stays_within_its_budget_and_names_the_files_it_left_out() {
 }
 
 #[test]
+fn a_file_marks_the_read_a_closure_holds_apart_from_the_read_beside_it() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/v\n\ngo 1.22\n"),
+        (
+            "pkg/hook.go",
+            "package pkg\n\n// Hook runs.\nfunc Hook() {}\n",
+        ),
+        (
+            "main.go",
+            "package main\n\nimport \"example.com/v/pkg\"\n\nfunc main() {\n\tf := pkg.Hook\n\tf()\n\
+             \tgo func() {\n\t\tg := pkg.Hook\n\t\tg()\n\t}()\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "pkg/hook.go"}));
+
+    assert_eq!(
+        answer,
+        "== pkg/hook.go (go): 1 definition, used from 1 other file; imported or included by 1 file\n\
+         the go graph counts the files whose import names this file's package, the same ones for every file of the \
+         package and none for a _test.go file\n\
+         main.go\n\
+         \x20 6: f := pkg.Hook  [read of Hook in main.main]\n\
+         \x20 9: g := pkg.Hook  [read of Hook in a closure in main.main]\n\
+         a closure runs when it is called, not necessarily when the definition that holds it runs"
+    );
+}
+
+#[test]
 fn a_file_lists_a_function_read_as_a_value_and_answers_a_language_that_leaves_it_out() {
     let tree = tree(&[
         ("go.mod", "module example.com/v\n\ngo 1.22\n"),
