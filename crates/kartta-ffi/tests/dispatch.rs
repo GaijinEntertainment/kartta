@@ -1001,6 +1001,48 @@ fn an_implementations_part_names_the_implementors_its_root_admits_that_never_nam
 }
 
 #[test]
+fn an_implementations_part_marks_a_registered_class_and_places_the_registrations_of_classes_outside_the_graph()
+ {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        tree.path().join("abcs.py"),
+        "from abc import ABCMeta\n\n\nclass Sized(metaclass=ABCMeta):\n    pass\n\n\n\
+         class Plain:\n    pass\n\n\nclass Sub(Sized):\n    pass\n\n\n\
+         Sized.register(Plain)\nSized.register(tuple)\n",
+    )
+    .expect("the file");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    let answer = ok(
+        &kartta,
+        "implementations",
+        &json!({ "name": "Sized", "depth": 1, "limit": 10 }),
+    );
+
+    let part = &answer["matches"][0];
+    let found: Vec<(&Value, Option<&Value>)> =
+        (part["found"].as_array().expect("the implementors").iter())
+            .map(|implementor| {
+                (
+                    &implementor["symbol"]["name"],
+                    implementor.get("by_registration"),
+                )
+            })
+            .collect();
+    assert_eq!(
+        found,
+        [(&json!("Plain"), Some(&json!(true))), (&json!("Sub"), None),],
+        "{answer}"
+    );
+    assert_eq!(
+        part["outside_registrations"],
+        json!([{ "file": "abcs.py", "line": 17 }]),
+        "{answer}"
+    );
+}
+
+#[test]
 fn a_depth_of_0_follows_nothing_and_counts_what_it_left() {
     let tree = tree();
     let kartta = open(tree.path());

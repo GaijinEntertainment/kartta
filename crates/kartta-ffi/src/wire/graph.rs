@@ -5,10 +5,10 @@ use kartta::{
     Access, Ambiguous, BlanketImpl, Blast, CallPath, Candidate, Change, Conventions, CutLine, Dead,
     DeadCode, Definition, Definitions, Dependent, Dependents, DirCount, DirectCalls, Engine,
     EngineChange, EntryKind, Excluded, FileScope, Graph, Hit, Hotspot, Implementations,
-    Implementor, LanguageFiles, Miss, Misses, Nearness, Reach, ReachBand, Reached, Reference,
-    References, Resolution, Search, Seed, Segment, SegmentSymbol, SelfCall, SiteCounts, Source,
-    Stats, SymbolFlags, SymbolKind, Symlink, TypeUses, Unbound, Undispatched, Unmatched,
-    UnmatchedKind, Walk, namesakes,
+    Implementor, LanguageFiles, Miss, Misses, Nearness, OutsideRegistration, Reach, ReachBand,
+    Reached, Reference, References, Resolution, Search, Seed, Segment, SegmentSymbol, SelfCall,
+    SiteCounts, Source, Stats, SymbolFlags, SymbolKind, Symlink, TypeUses, Unbound, Undispatched,
+    Unmatched, UnmatchedKind, Walk, namesakes,
 };
 
 use kartta::confidence::Certainty;
@@ -58,6 +58,7 @@ wire!(
     References<'_> => ReferencesDef,
     Ambiguous<'_> => AmbiguousDef,
     BlanketImpl<'_> => BlanketImplDef,
+    OutsideRegistration<'_> => OutsideRegistrationDef,
     Source => SourceDef,
     CutLine => CutLineDef,
     Hit<'_> => HitDef,
@@ -599,11 +600,20 @@ struct ImplementationsDef<'g> {
     unexpanded: usize,
     #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
     blanket_impls: Vec<BlanketImpl<'g>>,
+    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    outside_registrations: Vec<OutsideRegistration<'g>>,
 }
 
 #[derive(Serialize)]
 #[serde(remote = "BlanketImpl")]
 struct BlanketImplDef<'g> {
+    file: &'g str,
+    line: u32,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "OutsideRegistration")]
+struct OutsideRegistrationDef<'g> {
     file: &'g str,
     line: u32,
 }
@@ -616,6 +626,8 @@ struct ImplementorDef<'g> {
     depth: u32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     by_method_set: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    by_registration: bool,
 }
 
 /// An implementations part with the implementors its root's language admits that `found` cannot hold, as

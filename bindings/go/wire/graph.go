@@ -584,6 +584,10 @@ type Implementations struct {
 	// BlanketImpls lists the impls that give Root to every type their bounds admit, as Rust's impl<T: Display> Tr for T
 	// does, in path order: the types they give it are none of Found.
 	BlanketImpls []BlanketImpl `json:"blanket_impls,omitempty"`
+	// OutsideRegistrations lists the registrations with Root, or with an implementor the query looked for implementors
+	// of, as Python's Base.register(Cls) or @Base.register, whose class binds to no one type of the graph, in path
+	// order: the classes they register are none of Found.
+	OutsideRegistrations []OutsideRegistration `json:"outside_registrations,omitempty"`
 	// UnnamedImplementors names the implementors Root's language admits that Found cannot hold, because they never name
 	// Root: embedded_field, members or aliased_type.
 	UnnamedImplementors []string `json:"unnamed_implementors,omitempty"`
@@ -595,6 +599,13 @@ type BlanketImpl struct {
 	Line int    `json:"line"`
 }
 
+// OutsideRegistration is a registration whose class binds to no one type of the graph, where it stands: its file and
+// one-based line.
+type OutsideRegistration struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
+}
+
 // Implementor is a type that implements or extends the root, Depth levels below it.
 type Implementor struct {
 	Symbol Definition `json:"symbol"`
@@ -602,6 +613,10 @@ type Implementor struct {
 	// ByMethodSet is set when the implementor names the root nowhere and implements it by its method set alone, as a Go
 	// type implements an interface.
 	ByMethodSet bool `json:"by_method_set,omitempty"`
+	// ByRegistration is set when a register call or decorator registers the implementor with the root, or with an
+	// implementor nearer the root, that its declaration names nowhere, as Python's Base.register(Cls) makes Cls a
+	// virtual subclass of Base.
+	ByRegistration bool `json:"by_registration,omitempty"`
 }
 
 // DeadCodeParams are the params of the dead_code method.
