@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cell::{LazyCell, RefCell};
 use std::cmp::Reverse;
 use std::collections::VecDeque;
+use std::fmt;
 use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
@@ -616,12 +617,21 @@ impl Graph {
     /// which the confidence floor bounds as it bounds a call.
     #[must_use]
     pub fn callers<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
-        let selector = name.into();
-        let mut calls = Calls::new(self);
-        calls.lists_ambiguous = limits.ambiguous > 0;
+        self.callers_in(&mut Calls::new(self), name.into(), limits)
+    }
+
+    /// [`Graph::callers`], through `calls` and what its earlier queries resolved.
+    fn callers_in<'g>(
+        &'g self,
+        calls: &mut Calls<'g>,
+        selector: Selector<'_>,
+        limits: Limits,
+    ) -> Option<Walk<'g>> {
+        calls.wanted = Wanted::Callables;
+        calls.lists_ambiguous = calls.shared || limits.ambiguous > 0;
         let root = calls.select(selector, Calls::caller_count)?;
         calls.resolve_callers(self.sym(root).name);
-        calls.lists_ambiguous = false;
+        calls.lists_ambiguous = calls.shared;
         calls.expanded = Some(Vec::new());
         let mut walk = calls.walk(WalkState::new(root, limits), Calls::callers_of);
         let expanded = calls.expanded.take().unwrap_or_default();
@@ -703,17 +713,25 @@ impl Graph {
         name: impl Into<Selector<'s>>,
         query: SiteQuery,
     ) -> Option<References<'_>> {
-        let selector = name.into();
-        let mut calls = Calls::wanting(self, Wanted::Referents);
-        calls.lists_ambiguous = query.limit > 0;
+        self.references_in(&mut Calls::new(self), name.into(), query)
+    }
+
+    /// [`Graph::references`], through `calls` and what its earlier queries resolved.
+    fn references_in<'g>(
+        &'g self,
+        calls: &mut Calls<'g>,
+        selector: Selector<'_>,
+        query: SiteQuery,
+    ) -> Option<References<'g>> {
+        calls.wanted = Wanted::Referents;
+        calls.lists_ambiguous = calls.shared || query.limit > 0;
         let root = calls.select(selector, Calls::site_count)?;
 
         let named = self.sym(root).name;
         calls.resolve_callers(named);
         calls.resolve_uses(named);
-        calls.lists_ambiguous = false;
-        let mut sites: Vec<(Edge, Option<Access>)> = listed(&calls.callers, &root)
-            .iter()
+        calls.lists_ambiguous = calls.shared;
+        let mut sites: Vec<(Edge, Option<Access>)> = (calls.resolved_callers(root).iter())
             .map(|&edge| (edge, None))
             .chain(
                 listed(&calls.uses, &root)
@@ -746,7 +764,7 @@ impl Graph {
         sites.sort_unstable_by_key(by_file_and_line);
         let member = self.sym(root).owner.is_some();
         let (file_scope, files_below_confidence) =
-            self.file_scope_of(&calls, root, query.min_confidence);
+            self.file_scope_of(calls, root, query.min_confidence);
         let (passed_over, candidates) = calls.passed_over(selector, root, Calls::site_count);
         let ambiguous = calls.ambiguous(root, member, query);
         Some(References {
@@ -864,6 +882,54 @@ impl Graph {
             .collect();
         (files, below_confidence)
     }
+
+    /// Queries of this graph that resolve each name once between them, as [`Queries`] describes.
+    #[must_use]
+    pub fn queries(&self) -> Queries<'_> {
+        let mut calls = Calls::new(self);
+        calls.shared = true;
+        Queries { calls }
+    }
+}
+
+/// Queries of one graph that resolve each name once between them.
+///
+/// A query reads the calls and uses of a name that an earlier one resolved, where [`Graph::references`] and
+/// [`Graph::callers`] each resolve every name they reach afresh, and answers what the [`Graph`] method of its name
+/// answers. What they resolved is held until this drops, so it serves the queries one answer asks of one name, not a
+/// session's.
+pub struct Queries<'g> {
+    calls: Calls<'g>,
+}
+
+impl fmt::Debug for Queries<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Queries").finish_non_exhaustive()
+    }
+}
+
+impl<'g> Queries<'g> {
+    /// What [`Graph::references`] answers for `name` and `query`.
+    #[must_use]
+    pub fn references<'s>(
+        &mut self,
+        name: impl Into<Selector<'s>>,
+        query: SiteQuery,
+    ) -> Option<References<'g>> {
+        let graph = self.calls.graph;
+        graph.references_in(&mut self.calls, name.into(), query)
+    }
+
+    /// What [`Graph::callers`] answers for `name` and `limits`.
+    #[must_use]
+    pub fn callers<'s>(
+        &mut self,
+        name: impl Into<Selector<'s>>,
+        limits: Limits,
+    ) -> Option<Walk<'g>> {
+        let graph = self.calls.graph;
+        graph.callers_in(&mut self.calls, name.into(), limits)
+    }
 }
 
 type Rank<'g> = fn(&mut Calls<'g>, SymbolAt) -> usize;
@@ -893,6 +959,10 @@ pub(crate) struct Calls<'g> {
     undispatched: Vec<Undispatched<'g>>,
     implementations: HashMap<SymbolAt, Vec<(SymbolAt, Dispatching)>, FixedState>,
     callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
+    /// Where the resolutions are [`shared`](Self::shared), the callers of each accessor whose property's uses call it,
+    /// those uses' calls with the ones in `callers`: a query that wants callables reads them in place of `callers`, and
+    /// one that wants referents counts the uses alone.
+    accessor_callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     called_names: HashSet<Str, FixedState>,
     uncertain: HashMap<Str, Uncertain, FixedState>,
     uses: HashMap<SymbolAt, Vec<(Edge, Access)>, FixedState>,
@@ -902,6 +972,10 @@ pub(crate) struct Calls<'g> {
     /// Whether a name resolved now keeps each of its calls and uses that bound none as ambiguous in
     /// `ambiguous_sites`: a query that lists them sets it while it resolves the name of its symbol alone.
     lists_ambiguous: bool,
+    /// Whether the resolutions serve every later query, as [`Queries`] needs: each name resolved keeps its ambiguous
+    /// calls and uses, since a name one query resolved for a walk can be the symbol's name of a later query that lists
+    /// them, and its accessors' callers apart in `accessor_callers`, since a later query can want what this one does not.
+    shared: bool,
     ambiguous_sites: HashMap<Str, Vec<AmbiguousAt>, FixedState>,
     /// The symbols a walk expanded, each with its depth, in the order it expanded them, while a walk over callers keeps
     /// them to list the files whose top level names them.
@@ -998,10 +1072,6 @@ impl Uncertain {
 }
 
 impl<'g> Calls<'g> {
-    pub(crate) fn new(graph: &'g Graph) -> Self {
-        Self::wanting(graph, Wanted::Callables)
-    }
-
     pub(crate) fn canonical(&self, at: SymbolAt) -> SymbolAt {
         self.cascade.canonical(at)
     }
@@ -1015,7 +1085,7 @@ impl<'g> Calls<'g> {
         self.resolve_callers(name);
         self.resolve_uses(name);
         let uses = listed(&self.uses, &at).iter().map(|&(edge, _)| edge);
-        listed(&self.callers, &at)
+        self.resolved_callers(at)
             .iter()
             .copied()
             .chain(uses)
@@ -1199,11 +1269,11 @@ impl<'g> Calls<'g> {
         }
     }
 
-    fn wanting(graph: &'g Graph, wanted: Wanted) -> Self {
+    pub(crate) fn new(graph: &'g Graph) -> Self {
         Self {
             graph,
             cascade: Cascade::new(graph),
-            wanted,
+            wanted: Wanted::Callables,
             unresolved: 0,
             unbound_limit: 0,
             unbound: Vec::new(),
@@ -1211,6 +1281,7 @@ impl<'g> Calls<'g> {
             undispatched: Vec::new(),
             implementations: HashMap::default(),
             callers: HashMap::default(),
+            accessor_callers: HashMap::default(),
             called_names: HashSet::default(),
             uncertain: HashMap::default(),
             uses: HashMap::default(),
@@ -1218,6 +1289,7 @@ impl<'g> Calls<'g> {
             ambiguous: HashMap::default(),
             ambiguous_members: HashSet::default(),
             lists_ambiguous: false,
+            shared: false,
             expanded: None,
             ambiguous_sites: HashMap::default(),
             unbound_use_files: HashMap::default(),
@@ -1413,7 +1485,7 @@ impl<'g> Calls<'g> {
     }
 
     fn with_dispatched(&self, target: SymbolAt, dispatched: Vec<Edge>) -> Cow<'_, [Edge]> {
-        let direct = listed(&self.callers, &target);
+        let direct = self.resolved_callers(target);
         if dispatched.is_empty() {
             return Cow::Borrowed(direct);
         }
@@ -1431,20 +1503,19 @@ impl<'g> Calls<'g> {
     fn dispatched_callers(&mut self, target: SymbolAt) -> Vec<Edge> {
         let name = self.graph.sym(target).name;
         self.resolve_callers(name);
-        let (callers, cascade) = (&self.callers, &self.cascade);
+        let cascade = &self.cascade;
         let called = (self.graph.named(name).iter().copied())
-            .filter(|&at| callers.contains_key(&cascade.canonical(at)));
+            .filter(|&at| !self.resolved_callers(cascade.canonical(at)).is_empty());
         let dispatching = dispatch::parent_methods(&self.types, cascade, target, called);
         if dispatching.parents.is_empty() {
             return Vec::new();
         }
-        let direct: HashSet<SymbolAt, FixedState> = listed(callers, &target)
-            .iter()
+        let direct: HashSet<SymbolAt, FixedState> = (self.resolved_callers(target).iter())
             .map(|edge| edge.far)
             .collect();
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
         let reached = (dispatching.parents.iter()).flat_map(|&parent| {
-            (listed(callers, &parent).iter())
+            (self.resolved_callers(parent).iter())
                 .filter(|edge| !edge.names_the_member)
                 .map(move |&edge| Edge {
                     through: Some(parent),
@@ -1705,7 +1776,7 @@ impl<'g> Calls<'g> {
         self.resolve_uses(name);
         let uses = listed(&self.uses, &target).iter().map(|&(edge, _)| edge);
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
-        for edge in listed(&self.callers, &target).iter().copied().chain(uses) {
+        for edge in self.resolved_callers(target).iter().copied().chain(uses) {
             if edge.far != target {
                 keep_stronger(&mut strongest, edge.far, edge);
             }
@@ -1777,7 +1848,7 @@ impl<'g> Calls<'g> {
 
     pub(crate) fn caller_edges(&mut self, target: SymbolAt) -> &[Edge] {
         self.resolve_callers(self.graph.sym(target).name);
-        listed(&self.callers, &target)
+        self.resolved_callers(target)
     }
 
     fn caller_count(&mut self, target: SymbolAt) -> usize {
@@ -1848,19 +1919,64 @@ impl<'g> Calls<'g> {
             }
             keep_stronger(&mut strongest, (callable, call.caller_at()), edge);
         }
-        if self.wanted == Wanted::Callables {
+        if self.shared {
+            self.resolve_accessor_calls(name, &strongest);
+        } else if self.wanted == Wanted::Callables {
             for (accessor, edge) in self.accessor_calls(name) {
                 keep_stronger(&mut strongest, (accessor, edge.far), edge);
             }
         }
+        let by_callable = self.by_callable(strongest);
+        self.callers.extend(by_callable);
+    }
+
+    /// Keeps in `accessor_callers` the callers of each accessor named `name` that the uses of its property call, with
+    /// the callers `called` holds of it, merged as one resolution of both would merge them.
+    fn resolve_accessor_calls(
+        &mut self,
+        name: Str,
+        called: &HashMap<(SymbolAt, SymbolAt), Edge, FixedState>,
+    ) {
+        let accessor_calls = self.accessor_calls(name);
+        if accessor_calls.is_empty() {
+            return;
+        }
+        let accessors: HashSet<SymbolAt, FixedState> = (accessor_calls.iter())
+            .map(|&(accessor, _)| accessor)
+            .collect();
+        let mut strongest: HashMap<(SymbolAt, SymbolAt), Edge, FixedState> = (called.iter())
+            .filter(|((callable, _), _)| accessors.contains(callable))
+            .map(|(&key, &edge)| (key, edge))
+            .collect();
+        for (accessor, edge) in accessor_calls {
+            keep_stronger(&mut strongest, (accessor, edge.far), edge);
+        }
+        let by_callable = self.by_callable(strongest);
+        self.accessor_callers.extend(by_callable);
+    }
+
+    /// The edges of `strongest` by the callable each reaches, each callable's in path order.
+    fn by_callable(
+        &self,
+        strongest: HashMap<(SymbolAt, SymbolAt), Edge, FixedState>,
+    ) -> HashMap<SymbolAt, Vec<Edge>, FixedState> {
         let mut by_callable: HashMap<SymbolAt, Vec<Edge>, FixedState> = HashMap::default();
         for ((callable, _), edge) in strongest {
             by_callable.entry(callable).or_default().push(edge);
         }
-        for (callable, mut edges) in by_callable {
-            self.sort(&mut edges);
-            self.callers.insert(callable, edges);
+        for edges in by_callable.values_mut() {
+            self.sort(edges);
         }
+        by_callable
+    }
+
+    /// The callers resolved of `target`, and where a query wants callables, the calls the uses of its property make of
+    /// it as an accessor: [`Graph::callers`] counts those calls, and [`Graph::references`] counts the uses instead.
+    fn resolved_callers(&self, target: SymbolAt) -> &[Edge] {
+        let accessed = (self.wanted == Wanted::Callables)
+            .then(|| self.accessor_callers.get(&target))
+            .flatten();
+        (accessed.or_else(|| self.callers.get(&target))).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn callees_of(&mut self, body: SymbolAt) -> Vec<Edge> {
