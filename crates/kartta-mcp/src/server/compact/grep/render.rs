@@ -1,6 +1,6 @@
 //! The plain lines of the compact `grep`: a section per pattern, headed by the pattern and the lines and files it
-//! matched, then each matched file's path once with its lines under their numbers, and a count of what the limit or the
-//! answer's size left out.
+//! matched, then each matched file's path once with its lines under their numbers, the path alone where the files are
+//! listed alone, and a count of what the limit or the answer's size left out.
 
 use std::cell::OnceCell;
 use std::fmt::Write;
@@ -39,7 +39,7 @@ const CHANGED_LINE: &str = "a file marked (changed since indexed) no longer has 
 pub(super) struct Shape {
     /// The context lines a side of each hit.
     pub(super) context: usize,
-    /// The most matching lines a pattern lists.
+    /// The most matching lines a pattern lists, or files where it lists the files alone.
     pub(super) limit: usize,
     /// How many bytes the answer holds before its sections are cut.
     pub(super) budget: usize,
@@ -231,7 +231,7 @@ impl<'a> Section<'a> {
             section.header.push_str(&no_match(pattern));
             return section;
         }
-        section.header.push_str(&counts(matches));
+        section.header.push_str(&counts(matches, shape.files_only));
         let mut paths = engine.index().paths();
         for file in matches.files() {
             let path = paths.get(file.position()).to_owned();
@@ -245,7 +245,7 @@ impl<'a> Section<'a> {
                 holders: OnceCell::new(),
             });
         }
-        section.footers.extend(footers(matches, shape.limit));
+        section.footers.extend(footers(matches, shape));
         section
     }
 
@@ -284,9 +284,9 @@ impl<'a> Section<'a> {
     }
 
     /// The section cut to `share` bytes: a file shows [`HITS`] matching lines at most, the first file fewer where they
-    /// do not fit, files are written in path order while they fit with room left to name the rest, the first always,
-    /// and a last line names the files left out with their counts as far as the share allows; with what it shows that a
-    /// closing line explains.
+    /// do not fit, or its path alone where the files are listed alone, files are written in path order while they fit
+    /// with room left to name the rest, the first always, and a last line names the files left out, with their counts
+    /// unless the files are listed alone, as far as the share allows; with what it shows that a closing line explains.
     fn render(&self, share: usize) -> (String, Shows) {
         let mut text = self.header.clone();
         let mut shows = Shows::default();
@@ -327,7 +327,12 @@ impl<'a> Section<'a> {
         }
         if !left.is_empty() {
             text.push('\n');
-            text.push_str(&also_in(&self.files, &left, share.saturating_sub(used)));
+            text.push_str(&also_in(
+                &self.files,
+                &left,
+                share.saturating_sub(used),
+                self.files_only,
+            ));
         }
         for footer in &self.footers {
             text.push('\n');
@@ -342,7 +347,7 @@ impl<'a> Section<'a> {
     /// the block passes `room` bytes; with whether it shows a cut line.
     fn block(&self, file: &File<'_>, hits: Option<usize>, room: usize) -> (String, bool) {
         if self.files_only {
-            return (format!("{} ({})", line(&file.path), file.hits), false);
+            return (line(&file.path).into_owned(), false);
         }
         let holders = file
             .holders
@@ -538,9 +543,10 @@ fn resized(index: &Index, path: &str) -> bool {
         .map_or(true, |now| index.size(path) != Some(now.len()))
 }
 
-/// `: <lines> in <files>`, the lines and files a pattern matched: `the first` where the limit stopped the search,
-/// and `at least` where a file that would not read or a cancellation leaves the count short.
-fn counts(matches: &Matches<'_>) -> String {
+/// `: <lines> in <files>`, the lines and files a pattern matched, or `: <files>` alone where `files_only` lists the
+/// files alone: `the first` where the limit stopped the search, and `at least` where a file that would not read or a
+/// cancellation leaves the count short.
+fn counts(matches: &Matches<'_>, files_only: bool) -> String {
     let lead = if matches.truncated() {
         "the first "
     } else if matches.cancelled() || !matches.failures().is_empty() {
@@ -548,10 +554,13 @@ fn counts(matches: &Matches<'_>) -> String {
     } else {
         ""
     };
+    let files = counted(matches.files().len(), "file", "files");
+    if files_only {
+        return format!(": {lead}{files}");
+    }
     format!(
-        ": {lead}{} in {}",
-        counted(matches.lines(), "line", "lines"),
-        counted(matches.files().len(), "file", "files")
+        ": {lead}{} in {files}",
+        counted(matches.lines(), "line", "lines")
     )
 }
 
@@ -567,12 +576,16 @@ fn no_match(pattern: &str) -> String {
 
 /// The lines that end a section that matched: what the limit left out, and, where the content index narrowed the
 /// search, that the files left unsearched are the only others that can match.
-fn footers(matches: &Matches<'_>, limit: usize) -> Vec<String> {
+fn footers(matches: &Matches<'_>, shape: &Shape) -> Vec<String> {
     let mut footers = Vec::new();
     if matches.truncated() && !matches.cancelled() {
+        let limit = if shape.files_only {
+            counted(shape.limit, "file", "files")
+        } else {
+            counted(shape.limit, "line", "lines")
+        };
         footers.push(format!(
-            "(the limit of {limit} lines stopped the search with {} unsearched{} - raise limit, or narrow with path \
-             or glob)",
+            "(the limit of {limit} stopped the search with {} unsearched{} - raise limit, or narrow with path or glob)",
             counted(matches.unsearched(), "file", "files"),
             bound(matches)
         ));
@@ -597,9 +610,10 @@ fn bound(matches: &Matches<'_>) -> String {
     }
 }
 
-/// `also in: ` and the files at `left` of `files`, each with its count of matching lines, consecutive files of one
-/// directory under it once, as `dir/{a.rs (2), b.rs (1)}`, as many as fit `room` bytes, and a count of the rest.
-fn also_in(files: &[File<'_>], left: &[usize], room: usize) -> String {
+/// `also in: ` and the files at `left` of `files`, each with its count of matching lines unless `files_only` lists the
+/// files alone, consecutive files of one directory under it once, as `dir/{a.rs (2), b.rs (1)}`, as many as fit `room`
+/// bytes, and a count of the rest.
+fn also_in(files: &[File<'_>], left: &[usize], room: usize, files_only: bool) -> String {
     let mut text = "also in: ".to_owned();
     let mut listed = 0;
     let mut at = 0;
@@ -616,7 +630,11 @@ fn also_in(files: &[File<'_>], left: &[usize], room: usize) -> String {
                 let name = path
                     .rsplit_once('/')
                     .map_or(path.as_str(), |(_, name)| name);
-                format!("{} ({})", line(name), files[file].hits)
+                if files_only {
+                    line(name).into_owned()
+                } else {
+                    format!("{} ({})", line(name), files[file].hits)
+                }
             })
             .collect();
         let group = match (dir, names.as_slice()) {

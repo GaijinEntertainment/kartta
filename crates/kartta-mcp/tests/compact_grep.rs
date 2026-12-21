@@ -110,10 +110,7 @@ fn grep_shows_no_context_unless_asked_and_lists_the_files_alone_when_asked() {
         "== use\\(: 3 lines in 2 files\npkg/a.go\nin pkg.Load (3-6)\n5:\tuse(name)\nin pkg.Save (8-10)\n\
          9:\tuse(\"key\")\n\npkg/b.go\n3:func use(s string) {}"
     );
-    assert_eq!(
-        files,
-        "== key: 4 lines in 2 files\ndocs/notes.md (1)\npkg/a.go (3)"
-    );
+    assert_eq!(files, "== key: 2 files\ndocs/notes.md\npkg/a.go");
 }
 
 #[test]
@@ -218,15 +215,15 @@ fn grep_reads_its_path_and_globs_under_the_names_an_agent_guesses() {
         }),
     );
 
-    assert_eq!(typed, "docs/notes.md (1)");
-    assert_eq!(under, "pkg/a.go (3)");
+    assert_eq!(typed, "docs/notes.md");
+    assert_eq!(under, "pkg/a.go");
     assert_eq!(repeated, under);
     assert_eq!(left, under);
     assert_eq!(named_dir, typed);
     assert_eq!(file, under);
     assert_eq!(absolute, typed);
     assert_eq!(globbed, under);
-    assert_eq!(folded, "docs/notes.md (1) pkg/a.go (3)");
+    assert_eq!(folded, "docs/notes.md pkg/a.go");
     assert_eq!(guessed, folded);
 }
 
@@ -310,9 +307,88 @@ fn grep_counts_what_its_limit_leaves_unsearched() {
 
     assert_eq!(
         answer,
-        "== hit: the first 4 lines in 2 files\nmany/f00.txt (3)\nmany/f01.txt (1)\n(the limit of 4 lines stopped the \
-         search with 38 files unsearched - raise limit, or narrow with path or glob)"
+        "== hit: the first 4 files\nmany/f00.txt\nmany/f01.txt\nmany/f02.txt\nmany/f03.txt\n(the limit of 4 files \
+         stopped the search with 35 files unsearched - raise limit, or narrow with path or glob)"
     );
+}
+
+#[test]
+fn grep_lists_the_files_up_to_its_limit_whatever_lines_each_holds_when_it_lists_files_alone() {
+    let mut files: Vec<(String, String)> = (0..4)
+        .map(|at| (format!("db/migrations/m{at}.sql"), "user\n".repeat(40)))
+        .collect();
+    files.extend((0..30).map(|at| (format!("src/f{at:02}.go"), "user\n".to_owned())));
+    let named: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let tree = common::tree(&named);
+    let mut client = compact(tree.path());
+
+    let every = grep(
+        &mut client,
+        &json!({"pattern": "user", "limit": 100, "output_mode": "files_with_matches"}),
+    );
+    let first = grep(
+        &mut client,
+        &json!({"pattern": "user", "limit": 10, "output_mode": "files_with_matches"}),
+    );
+
+    let paths: Vec<&str> = named.iter().map(|(path, _)| *path).collect();
+    assert_eq!(
+        every,
+        format!("== user: 34 files\n{}", paths.join("\n")),
+        "four files of 40 matching lines each spend no more of the limit than a file of one"
+    );
+    assert_eq!(
+        first,
+        format!(
+            "== user: the first 10 files\n{}\n(the limit of 10 files stopped the search with 23 files unsearched - \
+             raise limit, or narrow with path or glob)",
+            paths[..10].join("\n")
+        )
+    );
+}
+
+#[test]
+fn grep_names_the_files_its_budget_left_out_without_a_count_when_it_lists_files_alone() {
+    let files: Vec<(String, &str)> = (0..60)
+        .map(|at| (format!("d{:02}/f{}.txt", at / 3, at % 3), "hit\nhit\n"))
+        .collect();
+    let named: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), *text))
+        .collect();
+    let tree = common::tree(&named);
+    let mut command = Client::command(&[tree.path()], "off");
+    command
+        .env("KARTTA_TOOLS", "compact")
+        .env("KARTTA_COMPACT_GREP_BUDGET", "600");
+    let mut client = Served {
+        client: Client::launch(command),
+        root: tree.path().to_path_buf(),
+    };
+
+    let answer = grep(
+        &mut client,
+        &json!({"pattern": "hit", "output_mode": "files_with_matches"}),
+    );
+
+    let shown: Vec<String> = (0..36)
+        .map(|at| format!("d{:02}/f{}.txt", at / 3, at % 3))
+        .collect();
+    let named: Vec<String> = (12..16)
+        .map(|dir| format!("d{dir}/{{f0.txt, f1.txt, f2.txt}}"))
+        .collect();
+    assert_eq!(
+        answer,
+        format!(
+            "== hit: 60 files\n{}\nalso in: {} and 12 more files",
+            shown.join("\n"),
+            named.join(", ")
+        )
+    );
+    assert!(answer.len() <= 600, "{} bytes", answer.len());
 }
 
 #[test]
@@ -347,34 +423,34 @@ fn grep_names_the_unsearched_files_the_only_ones_that_can_match_where_the_index_
     );
     let one_left = grep(
         &mut client,
-        &json!({"pattern": "hit", "path": "many", "glob": "f0[89].txt", "limit": 2, "output_mode": "files"}),
+        &json!({"pattern": "hit", "path": "many", "glob": "f0[789].txt", "limit": 1, "output_mode": "files"}),
     );
     let none_left = grep(
         &mut client,
-        &json!({"pattern": "hit", "path": "many/f09.txt", "limit": 2, "output_mode": "files"}),
+        &json!({"pattern": "hit", "path": "many/f09.txt", "limit": 2}),
     );
 
     assert_eq!(
         narrowed,
-        "== hit: the first 4 lines in 2 files\nmany/f00.txt (3)\nmany/f01.txt (1)\n(the limit of 4 lines stopped the \
-         search with 8 files unsearched, the only other files that can match - raise limit, or narrow with path or \
-         glob)"
+        "== hit: the first 4 files\nmany/f00.txt\nmany/f01.txt\nmany/f02.txt\nmany/f03.txt\n(the limit of 4 files \
+         stopped the search with 5 files unsearched, the only other files that can match - raise limit, or narrow with \
+         path or glob)"
     );
     assert_eq!(
         unnarrowed,
-        "== h.t: the first 4 lines in 2 files\nmany/f00.txt (3)\nmany/f01.txt (1)\n(the limit of 4 lines stopped the \
-         search with 9 files unsearched - raise limit, or narrow with path or glob)",
+        "== h.t: the first 4 files\nmany/f00.txt\nmany/f01.txt\nmany/f02.txt\nmany/f03.txt\n(the limit of 4 files \
+         stopped the search with 6 files unsearched - raise limit, or narrow with path or glob)",
         "a pattern that needs no trigram leaves every candidate able to match"
     );
     assert_eq!(
         one_left,
-        "== hit: the first 2 lines in 1 file\nmany/f08.txt (2)\n(the limit of 2 lines stopped the search with 1 file \
-         unsearched, the only other file that can match - raise limit, or narrow with path or glob)"
+        "== hit: the first 1 file\nmany/f07.txt\n(the limit of 1 file stopped the search with 1 file unsearched, the \
+         only other file that can match - raise limit, or narrow with path or glob)"
     );
     assert_eq!(
         none_left,
-        "== hit: the first 2 lines in 1 file\nmany/f09.txt (2)\n(the limit of 2 lines stopped the search with 0 files \
-         unsearched - raise limit, or narrow with path or glob)"
+        "== hit: the first 2 lines in 1 file\nmany/f09.txt\n1:hit\n2:hit\n(the limit of 2 lines stopped the search \
+         with 0 files unsearched - raise limit, or narrow with path or glob)"
     );
 }
 
@@ -400,14 +476,14 @@ fn grep_counts_the_files_it_did_not_read_beside_the_files_that_can_match() {
 
     let answer = grep(
         &mut client,
-        &json!({"pattern": "hit", "limit": 4, "output_mode": "files"}),
+        &json!({"pattern": "hit", "limit": 2, "output_mode": "files"}),
     );
 
     assert_eq!(
         answer,
-        "== hit: the first 4 lines in 2 files\nmany/f00.txt (3)\nmany/f01.txt (1)\n(the limit of 4 lines stopped the \
-         search with 2 files unsearched, the only other files that can match besides 1 not read - raise limit, or \
-         narrow with path or glob)\n\n(files not read: 1 over 4 MiB)"
+        "== hit: the first 2 files\nmany/f00.txt\nmany/f01.txt\n(the limit of 2 files stopped the search with 1 file \
+         unsearched, the only other file that can match besides 1 not read - raise limit, or narrow with path or glob)\
+         \n\n(files not read: 1 over 4 MiB)"
     );
 }
 
@@ -476,7 +552,7 @@ fn grep_reads_a_glob_led_by_an_exclamation_mark_under_its_path() {
         &json!({"pattern": "hit", "path": "src", "glob": "!gen/*.rs", "output_mode": "files_with_matches"}),
     );
 
-    assert_eq!(answer, "== hit: 1 line in 1 file\nsrc/y.rs (1)");
+    assert_eq!(answer, "== hit: 1 file\nsrc/y.rs");
 }
 
 #[test]
@@ -724,7 +800,7 @@ fn grep_marks_a_file_whose_size_changed_since_the_build_and_names_the_way_to_rea
          a file marked (changed since indexed) no longer has the size the index read, so a definition named over its \
          lines may not hold them now; index_stats with root and refresh: true reads it again"
     );
-    assert_eq!(files, "== hit1: 2 lines in 2 files\nm.ts (1)\nnotes.md (1)");
+    assert_eq!(files, "== hit1: 2 files\nm.ts\nnotes.md");
     assert!(
         cut.contains("(+") && cut.contains("m.ts (changed since indexed)"),
         "{cut}"
