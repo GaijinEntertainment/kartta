@@ -235,6 +235,58 @@ fn glob_reads_its_patterns_under_path_and_lists_path_when_it_names_no_pattern() 
 }
 
 #[test]
+fn glob_lists_the_directories_a_glob_ending_in_a_slash_selects() {
+    let tree = common::tree(&[
+        ("packages/a/x.ts", ""),
+        ("packages/b/y.ts", ""),
+        ("packages/b/sub/z.ts", ""),
+        ("other/c/w.ts", ""),
+    ]);
+    let mut client = compact(&[tree.path()]);
+
+    let answer = glob(
+        &mut client,
+        tree.path(),
+        &json!({"pattern": ["packages/*/", "*/", "**/sub/", "zzz*/"]}),
+    );
+    let under = glob(
+        &mut client,
+        tree.path(),
+        &json!({"path": "packages", "pattern": "*/"}),
+    );
+
+    assert_eq!(
+        answer,
+        "== packages/*/\npackages/a/\npackages/b/\n\n\
+         == */\nother/\npackages/\n\n\
+         == **/sub/\npackages/b/sub/\n\n\
+         == zzz*/\nno directory matches"
+    );
+    assert_eq!(under, "== */\npackages/a/\npackages/b/");
+}
+
+#[test]
+fn glob_counts_the_directories_its_cap_leaves_out() {
+    let files: Vec<(String, &str)> = (0..160).map(|at| (format!("d/{at:03}/x"), "")).collect();
+    let named: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), *text))
+        .collect();
+    let tree = common::tree(&named);
+    let mut client = compact(&[tree.path()]);
+
+    let answer = glob(&mut client, tree.path(), &json!({"pattern": "d/*/"}));
+    let (listed, cut) = answer.rsplit_once('\n').expect("a counted cut");
+
+    assert_eq!(listed.lines().nth(1), Some("d/000/"));
+    assert_eq!(listed.lines().count() - 1, 150);
+    assert_eq!(
+        cut,
+        "(150 of 160 directories, in path order - narrow the pattern)"
+    );
+}
+
+#[test]
 fn glob_reads_a_file_name_sent_as_query() {
     let tree = go_module();
     let mut client = compact(&[tree.path()]);

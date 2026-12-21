@@ -5,7 +5,8 @@ mod render;
 use std::path::Path;
 
 use kartta_fs::{
-    Capped, Filter, FuzzyMatches, FuzzyOptions, GlobOptions, Index, ListError, ListOptions, Listing,
+    Capped, EntryKind, Filter, FuzzyMatches, FuzzyOptions, GlobOptions, Index, ListError,
+    ListOptions, Listing,
 };
 use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
@@ -53,8 +54,8 @@ impl Server {
                     "pattern",
                     json!({
                         "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
-                        "description": "Globs as **/*Store.ts, file names, or a directory ending in / to list; \
-                                        with path alone, the call lists that directory."
+                        "description": "Globs as **/*Store.ts or src/*/ for directories, file names, or a directory \
+                                        ending in / to list; path alone lists it."
                     })
                 ),
                 (
@@ -125,7 +126,9 @@ struct Asked {
 enum Sought {
     /// The entries of a directory: a pattern that ends in `/`, or `.` for the root.
     Dir(String),
-    /// The files a glob selects: a pattern with a glob character.
+    /// The directories a glob selects: a pattern with a glob character that ends in `/`, kept with its `/`.
+    Dirs(String),
+    /// The files a glob selects: any other pattern with a glob character.
     Glob(String),
     /// The files whose paths match a name, ranked: any other pattern.
     Name(String),
@@ -134,6 +137,8 @@ enum Sought {
 /// What the index answered for one pattern.
 enum Found<'i> {
     Globbed(Capped<'i>),
+    /// The positions of the first [`GLOBBED`] directories a glob selects, in path order, and how many it selects.
+    Dirs(Vec<usize>, usize),
     Named(FuzzyMatches<'i>),
     Listed(Listing<'i>),
     /// Why the pattern asked nothing the index answers.
@@ -160,7 +165,9 @@ impl Asked {
                 path = format!("{base}/{path}");
             }
         }
-        let sought = if path.is_empty() || path == "." || path.ends_with('/') {
+        let sought = if path.ends_with('/') && path.contains(GLOB_CHARACTERS) {
+            Sought::Dirs(path)
+        } else if path.is_empty() || path == "." || path.ends_with('/') {
             Sought::Dir(match path.trim_end_matches('/') {
                 "." => String::new(),
                 dir => dir.to_owned(),
@@ -186,6 +193,10 @@ impl Asked {
                     Err(error) => Found::Wrong(error.to_string()),
                 }
             }
+            Sought::Dirs(glob) => match Filter::new([glob]) {
+                Ok(filter) => directories(index, &filter),
+                Err(error) => Found::Wrong(error.to_string()),
+            },
             Sought::Glob(glob) => match Filter::new([glob]) {
                 Ok(filter) => {
                     Found::Globbed(index.glob(&filter, &GlobOptions::default().limit(GLOBBED)))
@@ -197,4 +208,28 @@ impl Asked {
             }
         }
     }
+}
+
+/// The directories `filter` selects in `index`, each matched as its path followed by `/`, so a glob that ends in `/`
+/// reads as written: `*/` selects the directories at the root and `**/test/` every `test` directory.
+fn directories<'i>(index: &Index, filter: &Filter) -> Found<'i> {
+    let mut paths = index.paths();
+    let mut dir = String::new();
+    let mut shown = Vec::new();
+    let mut matched = 0;
+    for at in 0..index.len() {
+        if index.kind_at(at) != EntryKind::Dir {
+            continue;
+        }
+        dir.clear();
+        dir.push_str(paths.get(at));
+        dir.push('/');
+        if filter.matches(&dir) {
+            if shown.len() < GLOBBED {
+                shown.push(at);
+            }
+            matched += 1;
+        }
+    }
+    Found::Dirs(shown, matched)
 }
