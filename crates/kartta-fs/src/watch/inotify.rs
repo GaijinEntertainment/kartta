@@ -56,7 +56,7 @@ impl Backend {
         // nothing else holds.
         let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if raw < 0 {
-            return Err(start_error(root, io::Error::last_os_error()));
+            return Err(instance_refused(root, io::Error::last_os_error()));
         }
         // SAFETY: `raw` was just opened by inotify_init1 and is owned by nothing else.
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
@@ -346,6 +346,18 @@ fn gone(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR))
 }
 
+// constraint: inotify_init1 answers EMFILE both when the user holds every instance fs.inotify.max_user_instances allows
+// (fs/notify/inotify/inotify_user.c, inotify_new_group) and when the process holds every file its open-file limit
+// allows (fs/file.c, get_unused_fd_flags), whose text names only the second
+fn instance_refused(root: &Path, error: io::Error) -> WatchError {
+    if error.raw_os_error() == Some(libc::EMFILE) {
+        return WatchError::InstanceLimit {
+            native_path: root.to_path_buf(),
+        };
+    }
+    start_error(root, error)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -355,6 +367,22 @@ mod tests {
     use super::*;
     use crate::watch::{LONGEST, Watcher};
     use crate::{BuildError, BuildOptions, Index};
+
+    #[test]
+    fn an_inotify_instance_refused_for_a_limit_names_the_instance_limit_to_raise() {
+        let refused = instance_refused(Path::new("/r"), io::Error::from_raw_os_error(libc::EMFILE));
+
+        std::assert_matches!(&refused, WatchError::InstanceLimit { native_path } if native_path == Path::new("/r"));
+        let told = refused.to_string();
+        assert!(
+            told.contains("the inotify instance limit or the open-file limit ran out"),
+            "{told}"
+        );
+        assert!(
+            told.contains("raise fs.inotify.max_user_instances, or the open-file limit"),
+            "{told}"
+        );
+    }
 
     #[test]
     fn a_queue_overflow_loses_the_batch() {
