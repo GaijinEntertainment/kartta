@@ -12,7 +12,7 @@ use crate::graph::{
     last_segment, names_as_parent, narrow,
 };
 use crate::resolve::{Cascade, Derived, derived};
-use crate::stored::{Parent, StoredAssertion, SymbolAt};
+use crate::stored::{Parent, StoredAssertion, StoredImplSite, SymbolAt};
 use crate::strings::Str;
 
 /// A type that names another as its parent, or names one of that type's implementors, or that implements it by its
@@ -181,7 +181,9 @@ impl Graph {
             found,
             total,
             unexpanded: level.len(),
-            blanket_impls: types.blanket_impls_of(root),
+            blanket_impls: (types.impls_of(self.blanket_impls(), root))
+                .map(|(file, line)| BlanketImpl { file, line })
+                .collect(),
         })
     }
 
@@ -335,22 +337,23 @@ impl<'g> Types<'g> {
         )
     }
 
-    fn blanket_impls_of(&self, ty: SymbolAt) -> Vec<BlanketImpl<'g>> {
+    fn impls_of<'s>(
+        &self,
+        sites: impl Iterator<Item = (u32, &'s StoredImplSite)>,
+        ty: SymbolAt,
+    ) -> impl Iterator<Item = (&'g str, u32)> {
         let name = Some(self.graph.sym(ty).name);
-        let mut found: Vec<(u32, u32)> = (self.graph.blanket_impls())
-            .filter(|(_, blanket)| self.graph.listing_key(blanket.interface) == name)
-            .filter(|&(slot, blanket)| {
-                self.asserted_name(slot, (blanket.interface, blanket.interface_file)) == Some(ty)
+        let mut found: Vec<(u32, u32)> = sites
+            .filter(|(_, site)| self.graph.listing_key(site.interface) == name)
+            .filter(|&(slot, site)| {
+                self.asserted_name(slot, (site.interface, site.interface_file)) == Some(ty)
             })
-            .map(|(slot, blanket)| (slot, blanket.line))
+            .map(|(slot, site)| (slot, site.line))
             .collect();
         found.sort_unstable_by_key(|&(slot, line)| (self.graph.path_rank(slot), line));
+        let graph = self.graph;
         (found.into_iter())
-            .map(|(slot, line)| BlanketImpl {
-                file: self.graph.strings.resolve(self.graph.file(slot).path),
-                line,
-            })
-            .collect()
+            .map(move |(slot, line)| (graph.strings.resolve(graph.file(slot).path), line))
     }
 }
 
