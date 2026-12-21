@@ -16,6 +16,7 @@
 //!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
 //!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
 //!   a field and the deeper levels; for a type others name as a parent, its implementations, at most [`IMPLEMENTORS`].
+//!   A name's queries of one graph share what they resolve, so that graph resolves the name once for them all.
 //!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
 //!   includers, the references of each type it defines for its uses as a type and of each function or method read as
 //!   a value for those reads, and the implementations of each type others name as a parent; uses inside the file are
@@ -60,9 +61,9 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use kartta::{
-    Access, Ambiguous, Definition, FileScope, Graph, Limits, References, SegmentQuery, Selector,
-    SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, confidence, is_parent, is_referent,
-    namesakes,
+    Access, Ambiguous, Definition, FileScope, Graph, Limits, Queries, References, SegmentQuery,
+    Selector, SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, confidence, is_parent,
+    is_referent, namesakes,
 };
 use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
@@ -501,11 +502,9 @@ impl<'g> Ask<'g, '_> {
             [written],
             is_referent,
             |(family, graph), [named]| {
-                Some((
-                    family,
-                    graph,
-                    graph.references(named, SiteQuery::new(usize::MAX))?,
-                ))
+                let mut queries = graph.queries();
+                let references = queries.references(named, SiteQuery::new(usize::MAX))?;
+                Some((family, graph, queries, references))
             },
         );
         if found.is_empty() {
@@ -525,22 +524,23 @@ impl<'g> Ask<'g, '_> {
         &self,
         asked: &'g Asked,
         name: &'g str,
-        found: Vec<(&'g str, &'g Graph, References<'g>)>,
+        found: Vec<(&'g str, &'g Graph, Queries<'g>, References<'g>)>,
     ) -> Subject<'g> {
         let total = (found.iter())
-            .map(|(_, _, references)| 1 + references.passed_over)
+            .map(|(_, _, _, references)| 1 + references.passed_over)
             .sum();
-        let order = namesakes(found.iter().map(|(_, _, references)| references));
+        let order = namesakes(found.iter().map(|(_, _, _, references)| references));
         let mut found: Vec<_> = (found.into_iter())
-            .map(|(family, graph, references)| (family, graph, Some(references)))
+            .map(|(family, graph, queries, references)| (family, graph, queries, Some(references)))
             .collect();
         let mut sections = Vec::new();
         let mut others = Vec::new();
         for namesake in order {
-            let (family, graph, references) = &mut found[namesake.part];
+            let (family, graph, queries, references) = &mut found[namesake.part];
             let pick = Pick {
                 family,
                 graph,
+                queries,
                 symbol: namesake.symbol,
                 sites: namesake.sites,
                 references: if namesake.picked {
@@ -570,7 +570,7 @@ impl<'g> Ask<'g, '_> {
     /// has sites; else the pick with its count of sites and the uses of its kind that count holds none of, to name.
     fn answered(
         &self,
-        pick: Pick<'g>,
+        pick: Pick<'_, 'g>,
         answered: usize,
     ) -> Result<Usages<'g>, (Definition<'g>, usize, Option<&'static str>)> {
         let gap = unrecorded_uses(pick.graph.conventions(), pick.symbol.kind);
@@ -578,20 +578,26 @@ impl<'g> Ask<'g, '_> {
         if answered >= DEFINITIONS || (pick.references.is_none() && pick.sites == 0) {
             return Err(named);
         }
-        let references = (pick.references)
-            .or_else(|| (pick.graph).references(pinned(&pick.symbol), SiteQuery::new(usize::MAX)));
+        let references = (pick.references).or_else(|| {
+            (pick.queries).references(pinned(&pick.symbol), SiteQuery::new(usize::MAX))
+        });
         references
-            .map(|references| self.usages(pick.family, pick.graph, &references))
+            .map(|references| self.usages((pick.family, pick.graph), pick.queries, &references))
             .ok_or(named)
     }
 
     /// The usages of the symbol `references` selected in `graph`: its sites, and for a callable the callers a walk
     /// reaches to the call's depth, and for a type its implementors.
-    fn usages(&self, family: &'g str, graph: &'g Graph, references: &References<'g>) -> Usages<'g> {
+    fn usages(
+        &self,
+        (family, graph): (&'g str, &'g Graph),
+        queries: &mut Queries<'g>,
+        references: &References<'g>,
+    ) -> Usages<'g> {
         let symbol = references.symbol;
         let walk = (is_callable(symbol.kind) || references.counts.calls > 0)
             .then(|| {
-                graph.callers(
+                queries.callers(
                     pinned(&symbol),
                     Limits::new(self.depth)
                         .with_max_symbols(WALKED)
@@ -768,9 +774,11 @@ fn unrecorded(graph: &Graph, kind: SymbolKind) -> Option<&'static str> {
 }
 
 /// A definition a name selects, and what selected it.
-struct Pick<'g> {
+struct Pick<'p, 'g> {
     family: &'g str,
     graph: &'g Graph,
+    /// The queries of its graph, which share what they resolve.
+    queries: &'p mut Queries<'g>,
     symbol: Definition<'g>,
     sites: usize,
     /// The references query that selected it as its family's pick; `None` for one it passed over.
