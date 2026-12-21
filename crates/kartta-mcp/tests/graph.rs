@@ -193,6 +193,31 @@ fn find_callers_marks_a_typescript_getter_read_inside_an_arrow_function() {
 }
 
 #[test]
+fn find_callers_marks_a_csharp_property_read_inside_a_lambda() {
+    let tree = tree(&[(
+        "C.cs",
+        "class C\n{\n    int P { get { return 1; } }\n\n\
+         System.Func<int> Later()\n    {\n        return () => P;\n    }\n\n\
+         int Now()\n    {\n        return P;\n    }\n}\n",
+    )]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let callers = client.answer("find_callers", &json!({"name": "C.P", "hops": 1}));
+
+    let later = record(&callers, "Later");
+    assert!(
+        later.contains(r#"at="7""#) && later.contains(r#"in_closure="true""#),
+        "{callers}"
+    );
+    let now = record(&callers, "Now");
+    assert!(
+        now.contains(r#"at="12""#) && !now.contains("in_closure"),
+        "{callers}"
+    );
+}
+
+#[test]
 fn read_definitions_names_vendored_code_as_its_scope() {
     let tree = go_module();
     let vendored = tree.path().join("vendor/lib");

@@ -100,6 +100,52 @@ fn a_call_inside_a_lambda_is_marked_and_one_in_a_method_body_is_not() {
     );
 }
 
+#[test]
+fn a_use_inside_a_lambda_is_marked_and_one_in_a_method_body_is_not() {
+    let raw = extract(
+        r"class Service
+{
+    int count;
+
+    int Direct()
+    {
+        return count;
+    }
+
+    Func<int> Deferred()
+    {
+        return () => count;
+    }
+
+    void Handler()
+    {
+        Action once = delegate { count = 1; };
+        int Local() => count;
+        count += 1;
+    }
+}
+",
+    );
+    let marked: Vec<(&str, u32, bool)> = (raw.uses.iter())
+        .filter(|site| site.name == "count")
+        .map(|site| {
+            let user = raw.symbols[site.site_of.0 as usize].name.as_str();
+            (user, site.line, site.in_closure)
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("Direct", 7, false),
+            ("Deferred", 12, true),
+            ("Handler", 17, true),
+            ("Handler", 18, true),
+            ("Handler", 19, false),
+        ]
+    );
+}
+
 fn symbol<'r>(symbols: &'r [Symbol], qualified: &str) -> &'r Symbol {
     symbols
         .iter()
