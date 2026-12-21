@@ -113,6 +113,53 @@ def outer():
 }
 
 #[test]
+fn a_use_inside_a_lambda_is_marked_and_one_in_its_user_is_not() {
+    let raw = extract(
+        b"LIMIT = 3
+
+class Box:
+    def size(self):
+        return self.count
+
+    def later(self):
+        cap = LIMIT
+        return lambda: self.count + LIMIT
+
+def direct():
+    return LIMIT
+
+handler = lambda: LIMIT
+",
+    );
+    let name =
+        |id: SymbolId| (raw.symbols.get(id.0 as usize)).map_or("", |symbol| symbol.name.as_str());
+
+    let marked: Vec<(&str, &str, u32, bool)> = (raw.uses.iter())
+        .filter(|site| matches!(site.name.as_str(), "count" | "LIMIT"))
+        .map(|site| {
+            (
+                name(site.site_of),
+                site.name.as_str(),
+                site.line,
+                site.in_closure,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("size", "count", 5, false),
+            ("later", "count", 9, true),
+            ("later", "LIMIT", 8, false),
+            ("later", "LIMIT", 9, true),
+            ("direct", "LIMIT", 12, false),
+            ("", "LIMIT", 14, true),
+        ]
+    );
+}
+
+#[test]
 fn a_call_inside_a_lambda_at_module_level_is_marked() {
     let raw = extract(b"(lambda: parse(\"z\"))()\nhandler = lambda: parse(\"a\")\nparse(\"b\")\n");
 
