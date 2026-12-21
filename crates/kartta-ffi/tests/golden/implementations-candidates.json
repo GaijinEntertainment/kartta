@@ -30,7 +30,10 @@
             "qualified_name": "lib.closer"
           },
           "total": 0,
-          "unexpanded": 0
+          "unexpanded": 0,
+          "unnamed_implementors": [
+            "embedded_field"
+          ]
         }
       ]
     }

@@ -7,8 +7,8 @@ use crate::built::{Built, Instead, Matches};
 use crate::error::Error;
 use crate::wire::files::{FuzzyParams, FuzzyView, GlobParams, GlobView, ListParams, ListView};
 use crate::wire::graph::{
-    CallersView, ChangeView, DefinitionsView, DependentsView, FileView, OutlineView,
-    ReferencesView, Wired,
+    CallersView, ChangeView, DefinitionsView, DependentsView, FileView, ImplementationsView,
+    OutlineView, ReferencesView, Wired,
 };
 use crate::wire::params::{
     CallPathParams, ChangeParams, DeadCodeParams, DefinitionsParams, DependentsParams,
@@ -173,7 +173,7 @@ fn implementations(built: &Built, params: &[u8]) -> Result<Vec<u8>, Error> {
         },
         |(name, graph), named| {
             let found = graph.implementations(named, params.depth, params.limit)?;
-            Some((name, Wired(found)))
+            Some((name, ImplementationsView::new(name, found)))
         },
     ))
 }

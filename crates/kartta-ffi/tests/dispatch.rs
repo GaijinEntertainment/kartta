@@ -926,6 +926,81 @@ fn an_implementations_limit_of_0_answers_the_total_alone() {
 }
 
 #[test]
+fn an_implementations_part_names_the_implementors_its_root_admits_that_never_name_it() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    for (path, text) in [
+        (
+            "shapes.ts",
+            "export interface Shape {\n  area(): number;\n}\n\nexport class Box {\n  size = 1;\n}\n\n\
+             export class Vault {\n  private key = 1;\n}\n\nexport type Point = {\n  x: number;\n};\n",
+        ),
+        (
+            "readers.py",
+            "import typing as t\n\n\nclass Readable(t.Protocol):\n    def read(self): ...\n\n\n\
+             class Plain:\n    pass\n\n\nclass Sub(Plain):\n    pass\n",
+        ),
+        (
+            "streams.py",
+            "from asyncio import Protocol\n\n\nclass Stream(Protocol):\n    pass\n",
+        ),
+        (
+            "sinks.py",
+            "from typing_extensions import Protocol\n\n\nclass Sink(Protocol):\n    pass\n",
+        ),
+        ("bare.py", "class Bare(Protocol):\n    pass\n"),
+        ("widget.js", "export class Widget {\n  size = 1;\n}\n"),
+        ("hollow.ts", "export class Hollow {}\n"),
+        ("card.tsx", "export class Card {}\n"),
+        ("unit.mts", "export class Unit {}\n"),
+        ("common.cts", "export class Common {}\n"),
+        ("LOUD.TS", "export class Loud {}\n"),
+        (
+            "closer.go",
+            "package main\n\ntype Closer interface {\n\tClose()\n}\n\ntype Shut = Closer\n",
+        ),
+    ] {
+        fs::write(tree.path().join(path), text).expect("the file");
+    }
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+    let unnamed = |name: &str| {
+        let answer = ok(
+            &kartta,
+            "implementations",
+            &json!({ "name": name, "depth": 1, "limit": 10 }),
+        );
+        let part = &answer["matches"][0];
+        assert_eq!(part["root"]["name"], name, "{answer}");
+        part.get("unnamed_implementors").cloned()
+    };
+
+    let members = || Some(json!(["members"]));
+    let expected = [
+        ("Closer", Some(json!(["embedded_field"]))),
+        ("Shape", members()),
+        ("Box", members()),
+        ("Hollow", members()),
+        ("Card", members()),
+        ("Unit", members()),
+        ("Common", members()),
+        ("Loud", members()),
+        ("Point", members()),
+        ("Readable", members()),
+        ("Sink", members()),
+        ("Bare", members()),
+        ("Shut", Some(json!(["aliased_type"]))),
+        ("Vault", None),
+        ("Plain", None),
+        ("Sub", None),
+        ("Stream", None),
+        ("Widget", None),
+    ];
+
+    let answered = expected.clone().map(|(name, _)| (name, unnamed(name)));
+    assert_eq!(answered, expected);
+}
+
+#[test]
 fn a_depth_of_0_follows_nothing_and_counts_what_it_left() {
     let tree = tree();
     let kartta = open(tree.path());
