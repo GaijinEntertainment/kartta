@@ -194,6 +194,25 @@ fn the_limit_is_spent_in_index_order_and_an_exact_fit_is_whole() {
 }
 
 #[test]
+fn a_file_whose_match_proves_an_exact_fill_cut_is_left_unsearched() {
+    let dir = tree(&[("a.txt", "hit\n"), ("b.txt", "miss\nhit\n")]);
+    let index = index(dir.path());
+
+    let found = index.grep(&patterns(&["hit"]), &GrepOptions::default().limit(1));
+
+    assert_eq!(printed(&index, &found), ["a.txt:1:hit"]);
+    assert!(found.truncated(), "b.txt's match proved the cut");
+    assert_eq!(
+        found.unsearched(),
+        1,
+        "b.txt holds a match the answer neither shows nor counts, so the answer does not cover it"
+    );
+    assert_eq!(found.searched(), 1);
+    assert_eq!(found.files().len(), 1, "b.txt is not listed with no line");
+    assert_accounted(&found);
+}
+
+#[test]
 fn a_cut_inside_a_file_keeps_the_last_kept_matchs_trailing_context_only() {
     let dir = tree(&[("f.txt", "hit\n2\n3\n4\n5\nhit\n7\n")]);
     let index = index(dir.path());
@@ -242,11 +261,11 @@ fn a_limit_that_fills_with_its_batch_reads_on_until_a_further_match_proves_the_c
         filled.truncated(),
         "the first batch filled the limit exactly, and the next one holds the match that proves the cut"
     );
-    assert_eq!(filled.searched(), 257);
+    assert_eq!(filled.searched(), 256);
     assert_eq!(
         filled.unsearched(),
-        43,
-        "the rest of the second batch was read after the cut was proven"
+        44,
+        "the second batch's first file proved the cut with no line kept, and its other 43 fold after the proof"
     );
     assert_accounted(&filled);
 
@@ -632,8 +651,12 @@ fn a_cut_proven_early_leaves_the_rest_unsearched() {
 
     assert_eq!(found.lines(), 10);
     assert!(found.truncated());
-    assert_eq!(found.searched(), 11, "the eleventh file proved the cut");
-    assert_eq!(found.unsearched(), 289);
+    assert_eq!(
+        found.searched(),
+        10,
+        "the eleventh file proved the cut, and none of its lines fit"
+    );
+    assert_eq!(found.unsearched(), 290);
     assert_eq!(found.total_lines(), None, "nothing was asked to count");
     assert_accounted(&found);
 }

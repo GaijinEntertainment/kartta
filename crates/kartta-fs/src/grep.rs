@@ -560,10 +560,7 @@ impl<'a> Fold<'a> {
         self.seen += 1;
         match outcome {
             Scanned::Searched(found) => match found.get_mut(set).and_then(Option::take) {
-                Some(Ok(found)) if !self.proven() => {
-                    self.tally.searched += 1;
-                    self.take_found(at, found);
-                }
+                Some(Ok(found)) if !self.proven() => self.take_found(at, found),
                 Some(Err(error)) => self.failures.push(Failure {
                     position: at,
                     error,
@@ -586,9 +583,11 @@ impl<'a> Fold<'a> {
         }
     }
 
+    /// Folds a file the set searched. One whose every match lies past the limit, with no count asked, is left
+    /// unsearched: the answer neither shows nor counts what it holds.
     fn take_found(&mut self, at: usize, mut found: Found) {
-        let matched = found.kept + found.past;
         if let Some(total) = &mut self.total {
+            let matched = found.kept + found.past;
             total.lines += matched;
             total.files += usize::from(matched > 0);
         }
@@ -603,6 +602,11 @@ impl<'a> Fold<'a> {
         }
 
         self.lines += found.kept;
+        if found.kept == 0 && self.proven() {
+            self.tally.unsearched += 1;
+            return;
+        }
+        self.tally.searched += 1;
         if !found.lines.is_empty() {
             self.files.push(MatchedFile {
                 position: at,

@@ -520,7 +520,7 @@ fn grep_cuts_a_large_answer_to_its_budget_and_names_the_files_it_left_out() {
         .collect();
     let expected = format!(
         "== hit: the first 300 lines in 15 files\n{}\nalso in: dir/{{f10.txt (20), f11.txt (20), f12.txt (20), \
-         f13.txt (20), f14.txt (20)}}\n(the limit of 300 lines stopped the search with 15 files \
+         f13.txt (20), f14.txt (20)}}\n(the limit of 300 lines stopped the search with 16 files \
          unsearched - raise limit, or narrow with path or glob)\n\n== rare: 1 line in 1 file\none.txt\n1:rare",
         shown.join("\n\n")
     );
