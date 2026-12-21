@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use crate::extraction::{
     Access, BlanketImpl, CallRef, Callable, CallableRole, FoldedDeclaration, ImplementsAssertion,
-    LocalCall, OutsideTypeImpl, RawDirective, RawExtraction, RawReExport, Receiver, UseRef,
+    LocalCall, OutsideTypeImpl, RawDirective, RawExtraction, RawReExport, Receiver, Registration,
+    UseRef,
 };
 use crate::symbol::{Symbol, SymbolFlags, SymbolId, SymbolKind};
 
@@ -69,6 +70,12 @@ impl RawExtraction {
             writer.text(&outside.interface);
             writer.uint(outside.line);
         });
+        writer.seq(&self.registrations, |writer, registration| {
+            writer.id(registration.site_of);
+            writer.text(&registration.type_name);
+            writer.text(&registration.interface);
+            writer.uint(registration.line);
+        });
         writer.seq(&self.directives, Writer::directive);
         writer.seq(&self.entry_candidates, |writer, &id| writer.id(id));
         writer.typed(
@@ -116,6 +123,14 @@ impl RawExtraction {
                 .seq(|reader| Ok(BlanketImpl::new(reader.text()?, reader.uint()?)))?,
             outside_type_impls: reader
                 .seq(|reader| Ok(OutsideTypeImpl::new(reader.text()?, reader.uint()?)))?,
+            registrations: reader.seq(|reader| {
+                Ok(Registration::new(
+                    reader.id()?,
+                    reader.text()?,
+                    reader.text()?,
+                    reader.uint()?,
+                ))
+            })?,
             directives: reader.seq(Reader::directive)?,
             entry_candidates: reader.seq(Reader::id)?,
         };
@@ -634,6 +649,12 @@ mod tests {
             }],
             blanket_impls: vec![BlanketImpl::new("crate::a::Tr".to_owned(), 7)],
             outside_type_impls: vec![OutsideTypeImpl::new("crate::a::Tr".to_owned(), 9)],
+            registrations: vec![Registration::new(
+                SymbolId(1),
+                "pkg.Cls".to_owned(),
+                "Base".to_owned(),
+                9,
+            )],
             directives: vec![RawDirective {
                 form: 2,
                 spec: "example.com/app/lib".to_owned(),

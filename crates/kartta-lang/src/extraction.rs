@@ -37,6 +37,8 @@ pub struct RawExtraction {
     pub blanket_impls: Vec<BlanketImpl>,
     /// The impls the file states for a type no symbol stands for; empty for a language without them.
     pub outside_type_impls: Vec<OutsideTypeImpl>,
+    /// The registrations the file states; empty for a language without them.
+    pub registrations: Vec<Registration>,
     /// The file's imports and includes, in source order, for the resolver to replay, and whatever else of the file only
     /// its resolver reads.
     pub directives: Vec<RawDirective>,
@@ -72,6 +74,7 @@ impl RawExtraction {
             assertions,
             blanket_impls,
             outside_type_impls,
+            registrations,
             directives,
             entry_candidates: _,
         } = self;
@@ -90,6 +93,7 @@ impl RawExtraction {
             assertions,
             blanket_impls,
             outside_type_impls,
+            registrations,
             ..Extraction::default()
         };
         (extraction, directives)
@@ -181,6 +185,8 @@ pub struct Extraction {
     pub blanket_impls: Vec<BlanketImpl>,
     /// The impls the file states for a type no symbol stands for, each trait read as an assertion's interface is.
     pub outside_type_impls: Vec<OutsideTypeImpl>,
+    /// The registrations the file states.
+    pub registrations: Vec<Registration>,
     /// Files of `includes` that this file pulls in as test-only modules. A file is test code, with every symbol in
     /// it, when every file that includes it lists it here or is such a file itself; one that a production file
     /// includes is not. Under [`IncludeReach::Transitive`](crate::IncludeReach) it must also include a test file
@@ -668,6 +674,37 @@ impl OutsideTypeImpl {
         Self {
             interface,
             interface_file: None,
+            line,
+        }
+    }
+}
+
+/// A class that a statement makes a virtual subclass of another, which neither class's declaration names.
+///
+/// Python's `Base.register(Cls)`, or `@Base.register` over `class Cls`, states one: `Cls` is a subclass of `Base` to
+/// a subclass check, and inherits none of its members (`Doc/library/abc.rst:55-68` of cpython).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Registration {
+    /// The symbol whose body states the registration, or [`FILE_SCOPE`](crate::FILE_SCOPE) at file scope: both names
+    /// are read where it is written.
+    pub site_of: SymbolId,
+    /// The registered class as written: `Cls` or `mod.Cls`.
+    pub type_name: String,
+    /// The class it is registered with as written: `Base` or `abc.Base`.
+    pub interface: String,
+    /// The one-based line of the registration.
+    pub line: u32,
+}
+
+impl Registration {
+    /// A registration at `line` in the body of `site_of` of `type_name` with `interface`.
+    #[must_use]
+    pub const fn new(site_of: SymbolId, type_name: String, interface: String, line: u32) -> Self {
+        Self {
+            site_of,
+            type_name,
+            interface,
             line,
         }
     }
