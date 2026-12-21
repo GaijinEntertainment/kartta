@@ -87,7 +87,7 @@ fn a_symbol_lists_each_place_that_calls_it_with_its_line_its_holder_and_its_mark
          \x20 7: run(s)  [call in main.main]\n\
          cmd/app/main_test.go [test]\n\
          \x20 6: run(nil)  [call in main.TestRun] ~package\n\
-         ~package bound in the caller's package; exact: true lists the unmarked alone"
+         ~package bound in the caller's package; unmarked bound exactly, and exact: true lists those alone"
     );
 }
 
@@ -137,7 +137,7 @@ fn a_loosely_bound_use_is_marked_with_what_bound_it() {
          main.ts\n\
          \x20 4: return helper(x) + once();  [call in run] ~unique\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
-         ~unique bound to the one definition of its name; exact: true lists the unmarked alone"
+         ~unique bound to its name's one definition; unmarked bound exactly, and exact: true lists those alone"
     );
 }
 
@@ -339,7 +339,7 @@ fn past_the_first_level_test_callers_are_counted_and_not_listed() {
          a.go\n\
          \x20 10: mid()  [call in d.top]\n\
          3 callers 2 calls away not followed further\n\
-         ~package bound in the caller's package; exact: true lists the unmarked alone"
+         ~package bound in the caller's package; unmarked bound exactly, and exact: true lists those alone"
     );
 }
 
@@ -374,7 +374,7 @@ fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
          bin/tool.sh\n\
          \x20 2: run  [use in file-level code] ~import\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
-         exact: true lists the unmarked alone\n\
+         unmarked bound exactly, and exact: true lists those alone\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts",
         "run.sh's first line that names shared, though it calls run too, and tool.sh's call of run"
     );
@@ -422,8 +422,8 @@ fn a_file_lists_the_files_whose_top_level_uses_its_definitions_each_once_at_its_
          \x20 2: listUsers();  [use in file-level code] ~import\n\
          file-level code of 1 more file names only a member of its types or namespaces: unlisted\n\
          imported or included by 2 more files with no use listed: member.js, unused.js\n\
-         ~import bound through what the caller's file imports or includes, or to one of several overloads; exact: \
-         true lists the unmarked alone",
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; \
+         unmarked bound exactly, and exact: true lists those alone",
         "app.js once, at the first line its top level names a definition no type owns on, calls.js for its call, \
          member.js counted once for its two member names, and unused.js, which imports and uses none"
     );
@@ -494,7 +494,7 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
          routes2.js\n\
          \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
-         exact: true lists the unmarked alone\n\
+         unmarked bound exactly, and exact: true lists those alone\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts"
     );
     assert_eq!(
@@ -506,7 +506,7 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
          routes2.js\n\
          \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
-         exact: true lists the unmarked alone",
+         unmarked bound exactly, and exact: true lists those alone",
         "file-level users of the first level alone draw no note: its header counts them"
     );
 }

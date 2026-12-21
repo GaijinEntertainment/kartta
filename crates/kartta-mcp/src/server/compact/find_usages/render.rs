@@ -209,17 +209,17 @@ const MARKS: [(u8, &str, &str); 6] = [
     (
         confidence::UNIQUE,
         " ~unique",
-        "~unique bound to the one definition of its name",
+        "~unique bound to its name's one definition",
     ),
     (
         confidence::MADE,
         " ~macro",
-        "~macro bound to a definition a macro writes",
+        "~macro bound to what a macro writes",
     ),
     (
         confidence::SAME_DIR,
         " ~dir",
-        "~dir bound to the one definition of its name in the caller's directory",
+        "~dir bound to its name's one definition in the caller's directory",
     ),
     (0, " ?", "? bound by name alone"),
 ];
@@ -1071,9 +1071,9 @@ impl Writer {
         })
     }
 
-    /// Ends `answer` with what the marks it holds mean, and that `exact` leaves them out, one line for those it holds,
-    /// and that file-level code has no caller when it lists such a user past the first level; nothing when it holds
-    /// neither.
+    /// Ends `answer` with what the marks it holds mean, that an unmarked use is bound exactly and that `exact` leaves
+    /// the marked ones out, one line for those it holds, and that file-level code has no caller when it lists such a
+    /// user past the first level; nothing when it holds neither.
     fn legend(&self, answer: &mut String) {
         let held: Vec<&str> = (MARKS.iter().enumerate())
             .filter(|(at, _)| self.marks & (1 << at) != 0)
@@ -1082,7 +1082,7 @@ impl Writer {
         if !held.is_empty() {
             answer.push('\n');
             answer.push_str(&held.join("; "));
-            answer.push_str("; exact: true lists the unmarked alone");
+            answer.push_str("; unmarked bound exactly, and exact: true lists those alone");
         }
         if self.closure {
             answer.push_str(
