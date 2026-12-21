@@ -161,6 +161,7 @@ impl Emitter<'_> {
         let spelled = String::from_utf8_lossy(&self.source[name.byte_range()]).into_owned();
         let mut site = UseRef::new(caller, spelled, receiver, start_line(name));
         site.access = access;
+        site.in_closure = self.in_closure(name);
         self.raw.uses.push(site);
     }
 }

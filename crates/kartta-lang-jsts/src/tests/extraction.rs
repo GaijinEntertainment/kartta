@@ -142,6 +142,60 @@ function measure(items) {
 }
 
 #[test]
+fn a_use_inside_a_function_no_name_binds_is_marked_and_one_in_its_user_is_not() {
+    let source = r"export let count = 0;
+
+export class C {
+    get size() {
+        return 1;
+    }
+
+    later() {
+        return () => this.size;
+    }
+
+    now() {
+        count += 1;
+        return this.size;
+    }
+}
+
+export const bump = () => {
+    count = 2;
+};
+
+(() => { count = 3; })();
+";
+    let extraction = extracted("src/uses.ts", source);
+    let name = |id: SymbolId| {
+        (extraction.symbols.get(id.0 as usize)).map_or("", |symbol| symbol.name.as_str())
+    };
+
+    let marked: Vec<(&str, &str, u32, bool)> = (extraction.uses.iter())
+        .filter(|site| matches!(site.name.as_str(), "size" | "count"))
+        .map(|site| {
+            (
+                name(site.site_of),
+                site.name.as_str(),
+                site.line,
+                site.in_closure,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("later", "size", 9, true),
+            ("now", "count", 13, false),
+            ("now", "size", 14, false),
+            ("bump", "count", 19, false),
+            ("", "count", 22, true),
+        ]
+    );
+}
+
+#[test]
 fn a_call_inside_a_function_expression_at_file_scope_is_marked() {
     let extraction = extracted(
         "src/top.js",

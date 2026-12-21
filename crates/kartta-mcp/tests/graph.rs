@@ -168,6 +168,31 @@ fn find_references_marks_a_go_read_inside_a_function_literal() {
 }
 
 #[test]
+fn find_callers_marks_a_typescript_getter_read_inside_an_arrow_function() {
+    let tree = tree(&[(
+        "ts/a.ts",
+        "export class C {\n  get size(): number {\n    return 1;\n  }\n\n\
+         later(): () => number {\n    return () => this.size;\n  }\n\n\
+         now(): number {\n    return this.size;\n  }\n}\n",
+    )]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let callers = client.answer("find_callers", &json!({"name": "C.size", "hops": 1}));
+
+    let later = record(&callers, "later");
+    assert!(
+        later.contains(r#"at="7""#) && later.contains(r#"in_closure="true""#),
+        "{callers}"
+    );
+    let now = record(&callers, "now");
+    assert!(
+        now.contains(r#"at="11""#) && !now.contains("in_closure"),
+        "{callers}"
+    );
+}
+
+#[test]
 fn read_definitions_names_vendored_code_as_its_scope() {
     let tree = go_module();
     let vendored = tree.path().join("vendor/lib");
