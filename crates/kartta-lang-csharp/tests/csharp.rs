@@ -1101,6 +1101,60 @@ fn invoking_a_delegate_field_or_property_of_the_class_records_no_call() {
 
     assert_eq!(callees, ["Stop", "Stop"]);
 }
+
+#[test]
+fn each_member_a_conditional_access_chain_binds_first_reads_the_value_of_its_condition() {
+    let raw = extract(concat!(
+        "public class C\n{\n",
+        "    private User _user;\n",
+        "    public void Run()\n    {\n",
+        "        _user?.Profile.Save();\n",
+        "        _user?.Load()?.Close();\n",
+        "        _user?.Profile?.Save();\n",
+        "        _user?.Name = null;\n",
+        "    }\n}\n",
+    ));
+    let calls: Vec<(&str, Option<&str>, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref(), call.line))
+        .collect();
+    let uses: Vec<(&str, &Receiver, Access, u32)> = (raw.uses.iter())
+        .filter(|site| site.access != Access::Type)
+        .map(|site| (site.name.as_str(), &site.receiver, site.access, site.line))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Save", Some(""), 6),
+            ("Load", Some("User"), 7),
+            ("Close", Some(""), 7),
+            ("Save", Some(""), 8),
+        ]
+    );
+    assert_eq!(
+        uses,
+        [
+            ("_user", &Receiver::Bare, Access::Read, 6),
+            (
+                "Profile",
+                &Receiver::Path("User".to_owned()),
+                Access::Read,
+                6
+            ),
+            ("_user", &Receiver::Bare, Access::Read, 7),
+            ("_user", &Receiver::Bare, Access::Read, 8),
+            (
+                "Profile",
+                &Receiver::Path("User".to_owned()),
+                Access::Read,
+                8
+            ),
+            ("_user", &Receiver::Bare, Access::Read, 9),
+            ("Name", &Receiver::Path("User".to_owned()), Access::Write, 9),
+        ]
+    );
+}
+
 #[test]
 fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_receiver_names_it() {
     let raw = extract(concat!(
