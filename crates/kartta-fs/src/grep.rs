@@ -59,6 +59,13 @@ pub struct GrepOptions<'a> {
     /// Off by default, because it reads the rest of the tree, where a search without it stops at the first match past
     /// the limit. On, the answer carries [`Matches::total_lines`] and [`Matches::total_files`].
     pub count_all: bool,
+    /// Whether a file's search ends at its first matching line, so each matched file reports one and
+    /// [`GrepOptions::limit`] counts files.
+    ///
+    /// Off by default. On, a file's search ends at that match, so no context line follows it, and
+    /// [`GrepOptions::count_all`] counts one line a matched file: [`Matches::total_lines`] equals
+    /// [`Matches::total_files`].
+    pub first_match: bool,
     /// How many bytes of a line to report. A longer matching line is cut around its first match and a longer context
     /// line keeps its start; [`Line::cut`] says how much each lost. `None` reports lines whole.
     ///
@@ -112,6 +119,13 @@ impl<'a> GrepOptions<'a> {
     #[must_use]
     pub const fn count_all(mut self) -> Self {
         self.count_all = true;
+        self
+    }
+
+    /// Ends each file's search at its first matching line.
+    #[must_use]
+    pub const fn first_match(mut self) -> Self {
+        self.first_match = true;
         self
     }
 

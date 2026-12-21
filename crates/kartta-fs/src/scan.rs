@@ -163,6 +163,7 @@ struct LineSink<'a> {
     context: u64,
     max_line_bytes: Option<NonZeroUsize>,
     counting: bool,
+    first_match: bool,
     lines: Vec<Line>,
     kept: usize,
     past: usize,
@@ -177,6 +178,7 @@ impl<'a> LineSink<'a> {
             context: options.context as u64,
             max_line_bytes: options.max_line_bytes,
             counting: options.count_all,
+            first_match: options.first_match,
             lines: Vec::new(),
             kept: 0,
             past: 0,
@@ -199,7 +201,7 @@ impl Sink for LineSink<'_> {
     fn matched(&mut self, _searcher: &Searcher, found: &SinkMatch<'_>) -> Result<bool, io::Error> {
         if self.kept == self.budget {
             self.past += 1;
-            return Ok(self.counting);
+            return Ok(self.counting && !self.first_match);
         }
 
         let number = line_number(found.line_number());
@@ -213,7 +215,7 @@ impl Sink for LineSink<'_> {
         self.kept += 1;
         self.last_kept = number;
 
-        Ok(true)
+        Ok(!self.first_match)
     }
 
     fn context(
