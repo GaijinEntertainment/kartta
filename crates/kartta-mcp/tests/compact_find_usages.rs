@@ -224,6 +224,43 @@ fn a_type_lists_its_uses_as_a_type_and_its_implementors_and_a_field_its_writes()
 }
 
 #[test]
+fn a_python_abc_lists_a_class_registered_with_it_and_counts_those_outside_the_graph() {
+    let tree = tree(&[
+        (
+            "p/abcs.py",
+            "from abc import ABCMeta\nfrom _io import FileIO\n\n\
+             class Sized(metaclass=ABCMeta):\n    pass\n\nclass Plain:\n    pass\n\nclass Sub(Sized):\n    pass\n\n\
+             class Router:\n    def register(self, handler):\n        pass\n\nclass Handler:\n    pass\n\n\
+             @Sized.register\nclass Decorated:\n    pass\n\ndef setup():\n    class Local:\n        pass\n    \
+             Sized.register(Local)\n\nSized.register(Plain)\nSized.register(tuple)\nSized.register(FileIO)\n\
+             Router.register(Handler)\n\nclass Deep:\n    pass\n\nSub.register(Deep)\n",
+        ),
+        ("p/pyio.py", "class FileIO:\n    pass\n"),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": ["Sized"]}));
+
+    assert_eq!(
+        answer,
+        "== p.abcs.Sized (python class) p/abcs.py:4-5: 1 read, 1 type use, 5 implementors in 1 file; file-level code \
+         of 1 file\n\
+         p/abcs.py\n\
+         \x20 7: class Plain:  [implementor by register]\n\
+         \x20 10: class Sub(Sized):  [type use in p.abcs.Sub]\n\
+         \x20 10: class Sub(Sized):  [implementor]\n\
+         \x20 20: @Sized.register  [implementor by register]\n\
+         \x20 25: class Local:  [implementor by register]\n\
+         \x20 27: Sized.register(Local)  [read in p.abcs.setup]\n\
+         \x20 34: class Deep:  [implementor by register, 2 parents away]\n\
+         file-level code of 1 file uses it:\n\
+         p/abcs.py\n\
+         \x20 20: @Sized.register  [first use in file-level code]\n\
+         2 registrations register classes that bind to no one type of the graph"
+    );
+}
+
+#[test]
 fn a_file_lists_the_users_of_every_definition_it_holds_from_the_other_files() {
     let tree = module();
     let mut client = compact(tree.path());

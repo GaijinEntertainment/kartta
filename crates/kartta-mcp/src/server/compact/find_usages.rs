@@ -368,12 +368,14 @@ pub(super) struct Usages<'g> {
 }
 
 /// What the rows of a type's implementors leave out: the implementors the engine counts past them, the blanket impls
-/// that give the type to types they name none of, and the impls that give it to types outside the graph.
+/// that give the type to types they name none of, the impls that give it to types outside the graph, and the
+/// registrations with it whose class binds to no one type of the graph.
 #[derive(Debug, Default)]
 pub(super) struct ImplementorsLeftOut {
     pub(super) past: usize,
     pub(super) blanket_impls: usize,
     pub(super) outside_type_impls: usize,
+    pub(super) registrations: usize,
 }
 
 /// One place that uses a subject.
@@ -401,8 +403,12 @@ pub(super) enum Used<'g> {
     Access(Access),
     /// Calls or touches it; the engine does not say which.
     Use,
-    /// Names it as a parent, so many parents away, or implements it by its method set alone.
-    Implements { depth: u32, by_methods: bool },
+    /// Names it as a parent, so many parents away, implements it by its method set alone, or is registered with it.
+    Implements {
+        depth: u32,
+        by_methods: bool,
+        registered: bool,
+    },
 }
 
 /// The users of every definition a file holds, outside the file.
@@ -867,6 +873,7 @@ fn implementors<'g>(
             used: Used::Implements {
                 depth: implementor.depth,
                 by_methods: implementor.by_method_set,
+                registered: implementor.by_registration,
             },
             holder: implementor.symbol,
             target: None,
@@ -878,6 +885,7 @@ fn implementors<'g>(
         past: found.total - found.found.len(),
         blanket_impls: found.blanket_impls.len(),
         outside_type_impls: found.outside_type_impls.len(),
+        registrations: found.outside_registrations.len(),
     };
     (rows, left_out)
 }
