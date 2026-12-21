@@ -11,13 +11,14 @@ questions.json: {"root": "<abs root>" or "{kartta}" for the configured checkout,
   "answer": [regex, ...]}]}. --root asks about another checkout than the file names, as one at a unit's own base.
 harness/audit/questions.json holds 38 questions over the kartta repository, two per tool, written at 23ced88b; an
 answer regex that counts files reads that state, so point --root at a checkout of it to grade answers as written.
-index_root and index_stats calls are skipped as bookkeeping when finding the first tool, unless the question expects
-one of them. A call the server refused only because its root holds no index (`has not indexed`) counts as accepted:
-the server took its arguments. Each server runs with --threads (default 2), so a run takes --threads times --parallel
-(default 4) threads, plus the agents.
+The server starts on the root, so a call that names none answers for it. index_root and index_stats calls are
+skipped as bookkeeping when finding the first tool, unless the question expects one of them. A call the server refused
+only because its root holds no index (`has not indexed`) counts as accepted: the server took its arguments. Each
+server runs with --threads (default 2), so a run takes --threads times --parallel (default 4) threads, plus the agents.
 Writes <out-dir>/<id>.jsonl (the stream-json transcript) and <out-dir>/summary.json; prints one TSV row per question:
-id, expected, first tool, right tool, args accepted, answer holds, kartta calls, tool errors, input tokens, cost, then
-the totals.
+id, expected, first tool, right tool, args accepted, answer holds, kartta calls, tool errors, input tokens, cost, ran,
+then the totals. A run that exits non-zero, outlives its 600 s, or whose result is an error, a failed login say, did
+not run: its answer does not hold, and the command exits 1 naming each such run.
 """
 import json
 import os
@@ -46,7 +47,7 @@ def shown(value):
 
 def grade(transcript, question):
     """One question's row from its stream-json transcript."""
-    calls, results, final, tokens, cost = [], {}, "", 0, 0.0
+    calls, results, final, tokens, cost, ran = [], {}, "", 0, 0.0, False
     for line in transcript.splitlines():
         try:
             event = json.loads(line)
@@ -63,6 +64,7 @@ def grade(transcript, question):
                 failed = bool(block.get("is_error")) or text.startswith("failed to deserialize")
                 results[block.get("tool_use_id")] = (failed, failed and "has not indexed" not in text)
         if event.get("type") == "result":
+            ran = not event.get("is_error")
             final = event.get("result") or ""
             usage = event.get("usage") or {}
             tokens = sum(usage.get(key, 0) for key in
@@ -82,24 +84,32 @@ def grade(transcript, question):
     # a call with no result, or one refused for its arguments, is not accepted; one refused for an unindexed root is
     accepted = any(name in expected and not results.get(ident, (True, True))[1] and fits(arguments)
                    for ident, name, arguments in calls)
-    holds = bool(final) and all(re.search(pattern, final, re.I | re.S) for pattern in question.get("answer", []))
+    holds = ran and bool(final) and all(re.search(pattern, final, re.I | re.S)
+                                        for pattern in question.get("answer", []))
     return {"id": question["id"], "expected": "/".join(expected), "first": first, "right": first in expected,
             "args": accepted, "answer": holds, "calls": len(calls), "errors": sum(r[0] for r in results.values()),
-            "tokens": tokens, "cost": round(cost, 4), "sequence": [name for _, name, _ in calls], "final": final}
+            "tokens": tokens, "cost": round(cost, 4), "sequence": [name for _, name, _ in calls], "final": final,
+            "ran": ran}
 
 
 def run(binary, root, threads, cwd, out_dir, model, question):
-    config = json.dumps({"mcpServers": {"kartta": {"command": binary, "args": [],
+    config = json.dumps({"mcpServers": {"kartta": {"command": binary, "args": [root],
                                                     "env": {"KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off",
                                                             "KARTTA_UPDATE_CHECK": "off", "KARTTA_THREADS": threads}}}})
     prompt = f"Repository root: {root}\n\n{question['q']}\nAnswer in a few lines."
-    proc = subprocess.run(["claude", "-p", prompt, "--model", model, "--mcp-config", config, "--strict-mcp-config",
-                           "--tools", "", "--allowedTools", "mcp__kartta", "--setting-sources", "",
-                           "--output-format", "stream-json", "--verbose", "--no-session-persistence"],
-                          cwd=cwd, capture_output=True, text=True, timeout=600)
+    try:
+        proc = subprocess.run(["claude", "-p", prompt, "--model", model, "--mcp-config", config,
+                               "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__kartta",
+                               "--setting-sources", "", "--output-format", "stream-json", "--verbose",
+                               "--no-session-persistence"],
+                              cwd=cwd, capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        proc = subprocess.CompletedProcess([], "timeout", "")
     with open(os.path.join(out_dir, question["id"] + ".jsonl"), "w") as transcript:
         transcript.write(proc.stdout)
-    return {**grade(proc.stdout, question), "exit": proc.returncode}
+    row = grade(proc.stdout, question)
+    ran = row["ran"] and proc.returncode == 0
+    return {**row, "ran": ran, "answer": row["answer"] and ran, "exit": proc.returncode}
 
 
 def main():
@@ -127,10 +137,15 @@ def main():
         json.dump(rows, handle, indent=1)
     for row in rows:
         print("\t".join(str(row[key]) for key in
-                        ("id", "expected", "first", "right", "args", "answer", "calls", "errors", "tokens", "cost")))
+                        ("id", "expected", "first", "right", "args", "answer", "calls", "errors", "tokens", "cost",
+                         "ran")))
+    failed = [row["id"] for row in rows if not row["ran"]]
     print("right", sum(r["right"] for r in rows), "args", sum(r["args"] for r in rows), "answer",
           sum(r["answer"] for r in rows), "of", len(rows), "tokens", sum(r["tokens"] for r in rows), "cost",
-          round(sum(r["cost"] for r in rows), 2))
+          round(sum(r["cost"] for r in rows), 2), "failed", len(failed))
+    if failed:
+        sys.exit(f"agentcheck: {len(failed)} runs ended in an error, such as a failed login, and hold no answer to "
+                 f"grade: {','.join(failed)}; read their transcripts")
 
 
 if __name__ == "__main__":

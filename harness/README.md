@@ -122,7 +122,8 @@ refresh measurement on a tree with no history to replay; `selftest` checks it ov
 What one server does with a scripted session the plan never asks: `client` drives a server through a JSON script of
 calls, raw requests, sleeps and file edits (the sessions and fixtures live in `audit/`), and the other actions measure
 `tools/list`, answer sizes, caps, cancellation and the handshake. `agent` asks an agent questions through `claude -p`
-with the server as its only tool, and grades the tool it picked, its arguments and its answer.
+with the server as its only tool, and grades the tool it picked, its arguments and its answer; `selftest` checks that
+grading with a stand-in agent.
 
 ### Agent evaluation: `harness eval` (`notes/agent-eval.md`)
 

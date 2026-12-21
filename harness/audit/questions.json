@@ -31,7 +31,7 @@
     "coverage": "^true$"
    },
    "answer": [
-    "(?<![\\d,])\\d[\\d,]*(?![\\d,])[\\s\\S]*?(?<![\\d,])\\d[\\d,]*(?![\\d,])"
+    "(?:(?<![\\w-])(?:bound|resolved)\\b(?!\\s+(?:none|nothing|no\\b))[^\\d\\n]{0,30}(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)|(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)[^\\d\\n]{0,30}(?<![\\w-])(?:bound|resolved)\\b(?!\\s+(?:none|nothing|no\\b)))[\\s\\S]*?(?:(?:unbound|unresolved|bound\\s+(?:none|nothing|no\\s+definition)|no\\s+definition)[^\\d\\n]{0,30}(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)|(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)[^\\d\\n]{0,30}(?:unbound|unresolved|bound\\s+(?:none|nothing|no\\s+definition)|no\\s+definition))|(?:(?:unbound|unresolved|bound\\s+(?:none|nothing|no\\s+definition)|no\\s+definition)[^\\d\\n]{0,30}(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)|(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)[^\\d\\n]{0,30}(?:unbound|unresolved|bound\\s+(?:none|nothing|no\\s+definition)|no\\s+definition))[\\s\\S]*?(?:(?<![\\w-])(?:bound|resolved)\\b(?!\\s+(?:none|nothing|no\\b))[^\\d\\n]{0,30}(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)|(?<![\\d,.])\\d[\\d,.]*(?![\\d,.]|\\s+(?:Rust\\s+)?(?:files?|symbols?)\\b)[^\\d\\n]{0,30}(?<![\\w-])(?:bound|resolved)\\b(?!\\s+(?:none|nothing|no\\b)))"
    ]
   },
   {
