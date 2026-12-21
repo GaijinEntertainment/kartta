@@ -308,7 +308,8 @@ fn grep_counts_what_its_limit_leaves_unsearched() {
     assert_eq!(
         answer,
         "== hit: the first 4 files\nmany/f00.txt\nmany/f01.txt\nmany/f02.txt\nmany/f03.txt\n(the limit of 4 files \
-         stopped the search with 35 files unsearched - raise limit, or narrow with path or glob)"
+         stopped the search with 36 files unsearched, the only other files that can match - raise limit, or narrow \
+         with path or glob)"
     );
 }
 
@@ -343,8 +344,8 @@ fn grep_lists_the_files_up_to_its_limit_whatever_lines_each_holds_when_it_lists_
     assert_eq!(
         first,
         format!(
-            "== user: the first 10 files\n{}\n(the limit of 10 files stopped the search with 23 files unsearched - \
-             raise limit, or narrow with path or glob)",
+            "== user: the first 10 files\n{}\n(the limit of 10 files stopped the search with 24 files unsearched, \
+             the only other files that can match - raise limit, or narrow with path or glob)",
             paths[..10].join("\n")
         )
     );
@@ -392,7 +393,7 @@ fn grep_names_the_files_its_budget_left_out_without_a_count_when_it_lists_files_
 }
 
 #[test]
-fn grep_names_the_unsearched_files_the_only_ones_that_can_match_where_the_index_narrowed() {
+fn grep_names_the_unsearched_files_the_only_ones_that_can_match() {
     let files: Vec<(String, &str)> = (0..11)
         .map(|at| {
             let text = if at < 10 { "hit\nhit\nhit\n" } else { "miss\n" };
@@ -433,19 +434,20 @@ fn grep_names_the_unsearched_files_the_only_ones_that_can_match_where_the_index_
     assert_eq!(
         narrowed,
         "== hit: the first 4 files\nmany/f00.txt\nmany/f01.txt\nmany/f02.txt\nmany/f03.txt\n(the limit of 4 files \
-         stopped the search with 5 files unsearched, the only other files that can match - raise limit, or narrow with \
+         stopped the search with 6 files unsearched, the only other files that can match - raise limit, or narrow with \
          path or glob)"
     );
     assert_eq!(
         unnarrowed,
         "== h.t: the first 4 files\nmany/f00.txt\nmany/f01.txt\nmany/f02.txt\nmany/f03.txt\n(the limit of 4 files \
-         stopped the search with 6 files unsearched - raise limit, or narrow with path or glob)",
-        "a pattern that needs no trigram leaves every candidate able to match"
+         stopped the search with 7 files unsearched, the only other files that can match - raise limit, or narrow with \
+         path or glob)",
+        "a pattern that needs no trigram rules out no candidate, so every one the search did not read is unsearched"
     );
     assert_eq!(
         one_left,
-        "== hit: the first 1 file\nmany/f07.txt\n(the limit of 1 file stopped the search with 1 file unsearched, the \
-         only other file that can match - raise limit, or narrow with path or glob)"
+        "== hit: the first 1 file\nmany/f07.txt\n(the limit of 1 file stopped the search with 2 files unsearched, the \
+         only other files that can match - raise limit, or narrow with path or glob)"
     );
     assert_eq!(
         none_left,
@@ -481,8 +483,8 @@ fn grep_counts_the_files_it_did_not_read_beside_the_files_that_can_match() {
 
     assert_eq!(
         answer,
-        "== hit: the first 2 files\nmany/f00.txt\nmany/f01.txt\n(the limit of 2 files stopped the search with 1 file \
-         unsearched, the only other file that can match besides 1 not read - raise limit, or narrow with path or glob)\
+        "== hit: the first 2 files\nmany/f00.txt\nmany/f01.txt\n(the limit of 2 files stopped the search with 2 files \
+         unsearched, the only other files that can match besides 1 not read - raise limit, or narrow with path or glob)\
          \n\n(files not read: 1 over 4 MiB)"
     );
 }
@@ -521,7 +523,8 @@ fn grep_cuts_a_large_answer_to_its_budget_and_names_the_files_it_left_out() {
     let expected = format!(
         "== hit: the first 300 lines in 15 files\n{}\nalso in: dir/{{f10.txt (20), f11.txt (20), f12.txt (20), \
          f13.txt (20), f14.txt (20)}}\n(the limit of 300 lines stopped the search with 16 files \
-         unsearched - raise limit, or narrow with path or glob)\n\n== rare: 1 line in 1 file\none.txt\n1:rare",
+         unsearched, the only other files that can match - raise limit, or narrow with path or glob)\n\n== rare: 1 \
+         line in 1 file\none.txt\n1:rare",
         shown.join("\n\n")
     );
     assert_eq!(answer, expected);

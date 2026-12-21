@@ -24,9 +24,9 @@
 //!   `<path>/**/<glob>` without a `/` and `<path>/<glob>` with one unless it repeats the path; one led by `!` leaves
 //!   files out, and one that names a directory selects its files. No default excludes apply. `context` is 0 a side by
 //!   default and 20 at most; `limit` is 300 matching lines a pattern by default, files where the files are listed
-//!   alone, and 2,000 at most, and a search it stops counts the files it left unsearched, and where the content index
-//!   narrowed the search, that they are the only other files that can match, as of the content the build read, besides
-//!   the files over 4 MiB or unreadable it did not read.
+//!   alone, and 2,000 at most, and a search it stops counts the files it left unsearched, and that they are the only
+//!   other files that can match, besides the files over 4 MiB or unreadable it did not read: where the content index
+//!   narrowed the search, as of the content the build read.
 //! - **No file to search.** A path the index does not hold answers the nearest paths, a shell extended glob such as
 //!   `!(...)` answers how to leave files out, and a path and glob that select no file answer what the globs select
 //!   without the path: each one line alone.
