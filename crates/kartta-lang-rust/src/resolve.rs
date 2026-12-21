@@ -7,7 +7,7 @@ use std::sync::Arc;
 use kartta_lang::path::{base, child, dir, join, shared_segments};
 use kartta_lang::{
     Extraction, ImplementsAssertion, ImportBinding, IncludeRef, RawDirective, RawExtraction,
-    Repository, Resolver, Symbol, SymbolFlags,
+    Repository, Resolver, SymbolFlags,
 };
 
 use crate::manifest;
@@ -540,16 +540,15 @@ impl Resolver for Crates {
         (extraction.assertions)
             .retain_mut(|assertion| self.read_assertion(assertion, &caller, repository));
         let declared = &extraction.symbols;
-        (extraction.blanket_impls).retain_mut(|blanket| {
-            let own = |symbol: &Symbol| {
-                symbol.kind.is_type() && symbol.qualified_name == blanket.interface
-            };
-            if declared.iter().any(own) {
-                return true;
-            }
-            let interface = (&mut blanket.interface, &mut blanket.interface_file);
-            self.read_trait(interface, &caller, repository)
-        });
+        let read = |interface: (&mut String, &mut Option<String>)| {
+            (declared.iter())
+                .any(|symbol| symbol.kind.is_type() && symbol.qualified_name == *interface.0)
+                || self.read_trait(interface, &caller, repository)
+        };
+        (extraction.blanket_impls)
+            .retain_mut(|blanket| read((&mut blanket.interface, &mut blanket.interface_file)));
+        (extraction.outside_type_impls)
+            .retain_mut(|outside| read((&mut outside.interface, &mut outside.interface_file)));
         read_renamed_types(&mut extraction);
 
         extraction

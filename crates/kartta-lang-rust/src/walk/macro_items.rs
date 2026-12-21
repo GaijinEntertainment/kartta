@@ -1,4 +1,4 @@
-use kartta_lang::tree::{child_nodes, text};
+use kartta_lang::tree::{child_nodes, line, text};
 use kartta_lang::{Symbol, SymbolId, SymbolKind};
 use tree_sitter::Node;
 
@@ -81,6 +81,7 @@ enum Made<'a> {
     Parent {
         name: &'a [u8],
         trait_path: Vec<&'a [u8]>,
+        generics: Vec<&'a [u8]>,
     },
     Member {
         name: &'a [u8],
@@ -190,6 +191,17 @@ fn angle_depth(depth: usize, kind: &str) -> usize {
         ">>" => depth.saturating_sub(2),
         _ => depth,
     }
+}
+
+// constraint: a generics list declares a parameter at its first angle depth, right after `<` or `,`; a metavariable
+// in a bound, `T: From<$t>`, names a type and declares none
+fn declared_parameters<'t>(generics: &[Node<'t>]) -> impl Iterator<Item = Node<'t>> {
+    let mut depth = 0usize;
+    generics.windows(2).filter_map(move |pair| {
+        depth = angle_depth(depth, pair[0].kind());
+        let declares = depth == 1 && matches!(pair[0].kind(), "<" | ",");
+        (declares && pair[1].kind() == "metavariable").then_some(pair[1])
+    })
 }
 
 fn generics_end(header: &[Node<'_>]) -> usize {
@@ -352,9 +364,10 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    // constraint: `impl<..> Trait for $name { .. }` adds the trait to the parents of the type the invocation binds, and
-    // the functions, constants and types of an impl for `$name`, with or without a trait, are its members; an impl for
-    // a type the transcriber spells adds nothing, and the reading resumes after the body
+    // constraint: `impl<..> Trait for $name { .. }` adds the trait to the parents of the type the invocation binds,
+    // unless a metavariable the generics declare binds what `$name` binds, which makes the impl a blanket one over that
+    // parameter, and the functions, constants and types of an impl for `$name`, with or without a trait, are its
+    // members; an impl for a type the transcriber spells adds nothing, and the reading resumes after the body
     fn made_impl(&self, tokens: &[Node<'_>], from: usize, made: &mut Vec<Made<'a>>) -> usize {
         let body = tokens[from..]
             .iter()
@@ -386,6 +399,9 @@ impl<'a> Emitter<'a> {
                 trait_path: header[generics..target]
                     .iter()
                     .map(|token| self.bytes(*token))
+                    .collect(),
+                generics: declared_parameters(&header[..generics])
+                    .map(|token| self.bytes(token))
                     .collect(),
             });
         }
@@ -476,7 +492,8 @@ impl<'a> Emitter<'a> {
                 }
                 MadeOf::Parent(trait_path) => {
                     let (target, impl_owner) = self.impl_target(text(name, self.source));
-                    self.queue_parent(&target, trait_path, impl_owner);
+                    let at = line(name.start_position().row);
+                    self.queue_parent(&target, (trait_path, at, false), impl_owner);
                 }
                 MadeOf::Member(kind, exported, member) => {
                     self.push_made_member((kind, exported), name, member);
@@ -793,7 +810,12 @@ impl<'a, 't> Matching<'a, 't> {
         }
         owners
             .into_iter()
-            .map(|(owner, pass)| {
+            .filter_map(|(owner, pass)| {
+                if let Made::Parent { name, generics, .. } = made
+                    && self.binds_a_parameter(name, generics, pass)
+                {
+                    return None;
+                }
                 let of = match made {
                     Made::Item {
                         kind, visibility, ..
@@ -812,9 +834,14 @@ impl<'a, 't> Matching<'a, 't> {
                         String::from_utf8_lossy(member).into_owned(),
                     ),
                 };
-                (of, owner)
+                Some((of, owner))
             })
             .collect()
+    }
+
+    fn binds_a_parameter(&self, target: &[u8], generics: &[&[u8]], pass: usize) -> bool {
+        let target = self.value_text(target, pass);
+        (generics.iter()).any(|&parameter| self.value_text(parameter, pass) == target)
     }
 
     // constraint: a value pairs with the name bound in the same pass of a repetition; one bound outside every

@@ -99,9 +99,12 @@ fn open_impls_over<'a>(types: &'a [TypeScope], name: &'a str) -> impl Iterator<I
         .filter_map(|scope| scope.impl_owner)
 }
 
+type PendingParent = (String, String, u32, Option<SymbolId>, bool);
+
 struct ModuleScope {
     end: usize,
     chain: String,
+    id: SymbolId,
 }
 
 // constraint: an impl's owner settles after the walk, once every declaration of the file is known: `tentative` is the
@@ -129,8 +132,9 @@ struct Emitter<'a> {
     imports: Vec<imports::Import>,
     globs: Vec<usize>,
     written_paths: Vec<imports::WrittenPath>,
-    pending_parents: Vec<(String, String)>,
+    pending_parents: Vec<PendingParent>,
     pending_blankets: Vec<(String, u32, Option<String>)>,
+    pending_outside: Vec<(String, u32, Option<SymbolId>)>,
     generated: bool,
     test_scopes: Vec<usize>,
     block_items: HashMap<String, Vec<BlockItem>>,
@@ -169,6 +173,7 @@ impl<'a> Emitter<'a> {
             written_paths: Vec::new(),
             pending_parents: Vec::new(),
             pending_blankets: Vec::new(),
+            pending_outside: Vec::new(),
             generated: BANNER.opens(source),
             test_scopes: Vec::new(),
             block_items: HashMap::new(),
@@ -301,6 +306,24 @@ impl Emitter<'_> {
     }
 
     fn implementation(&mut self, node: Node<'_>) {
+        let at = line(node.start_position().row);
+        let mut trait_name = node
+            .child_by_field_name("trait")
+            .map(|trait_node| text(type_base(trait_node), self.source));
+        let (blanket, item) = match trait_name {
+            Some(_) => (
+                is_blanket(node, self.source),
+                targets_an_item(node, self.source),
+            ),
+            None => (false, false),
+        };
+        if !item
+            && !blanket
+            && let Some(trait_name) = trait_name.take()
+        {
+            let module = self.modules.last().map(|module| module.id);
+            self.pending_outside.push((trait_name, at, module));
+        }
         let written = impl_type_name(node, self.source).or_else(|| {
             node.child_by_field_name("type")
                 .filter(|_| !self.functions.is_empty())
@@ -311,15 +334,13 @@ impl Emitter<'_> {
         };
         let (name, impl_owner) = self.impl_target(written);
 
-        if let Some(trait_node) = node.child_by_field_name("trait") {
-            let trait_name = text(type_base(trait_node), self.source);
-            if is_blanket(node, self.source) {
-                let at = line(node.start_position().row);
+        if let Some(trait_name) = trait_name {
+            if blanket {
                 let chain = self.modules.last().map(|module| module.chain.clone());
                 self.pending_blankets.push((trait_name.clone(), at, chain));
             }
-            if targets_an_item(node, self.source) {
-                self.queue_parent(&name, trait_name, impl_owner);
+            if item {
+                self.queue_parent(&name, (trait_name, at, blanket), impl_owner);
             }
         }
         self.types.push(TypeScope {
@@ -345,7 +366,12 @@ impl Emitter<'_> {
     }
 
     // constraint: the impl may precede the type it names, so the pair waits for the end of the walk
-    fn queue_parent(&mut self, type_name: &str, trait_name: String, impl_owner: Option<usize>) {
+    fn queue_parent(
+        &mut self,
+        type_name: &str,
+        (trait_name, impl_line, blanket): (String, u32, bool),
+        impl_owner: Option<usize>,
+    ) {
         if trait_name.is_empty() {
             return;
         }
@@ -353,8 +379,9 @@ impl Emitter<'_> {
         for at in open_impls_over(&self.types, type_name).chain(impl_owner) {
             self.impl_owners[at].pairs.push(pair);
         }
+        let module = self.modules.last().map(|module| module.id);
         self.pending_parents
-            .push((type_name.to_owned(), trait_name));
+            .push((type_name.to_owned(), trait_name, impl_line, module, blanket));
     }
 
     // constraint: the scope whose chain qualifies an item is the innermost type scope, unless an inline module inside
@@ -595,16 +622,15 @@ impl Emitter<'_> {
     }
 
     fn module(&mut self, node: Node<'_>) {
-        let chain = self
-            .item(node, SymbolKind::Namespace)
-            .map(|id| self.qualified_name(id));
+        let id = self.item(node, SymbolKind::Namespace);
         let body = node.child_by_field_name("body");
-        if let Some(chain) = chain
+        if let Some(id) = id
             && body.is_some()
         {
             self.modules.push(ModuleScope {
                 end: node.end_byte(),
-                chain,
+                chain: self.qualified_name(id),
+                id,
             });
         }
         if body.is_none() {

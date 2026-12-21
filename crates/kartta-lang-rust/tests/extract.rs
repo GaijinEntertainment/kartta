@@ -858,6 +858,127 @@ fn a_trait_impl_for_the_impl_s_own_parameter_bare_or_under_a_fundamental_type_is
 }
 
 #[test]
+fn a_trait_impl_for_a_type_no_item_names_or_the_standard_library_declares_is_for_a_type_outside_the_tree()
+ {
+    let raw = extract(
+        b"use std::collections::HashMap;\nuse crate::a::Imported;\ntrait Own {}\nimpl Own for u32 {}\n\
+          impl Imported for &str {}\nimpl<T> Own for [T] {}\nimpl Own for () {}\nimpl<A, B> Own for (A, B) {}\n\
+          impl Own for fn() {}\nimpl Own for dyn Imported {}\nimpl Own for ! {}\nimpl Own for *const u8 {}\n\
+          impl Own for String {}\nimpl<T> Own for Vec<T> {}\nimpl<K, V> Own for HashMap<K, V> {}\n\
+          impl Own for ::std::path::PathBuf {}\nimpl<T> Own for T {}\nimpl<T> Own for Box<T> {}\n\
+          pub struct Held;\nimpl Own for Held {}\n\
+          impl Display for u32 {}\nimpl Own for other::Far {}\nimpl Own for crate::b::Near {}\n\
+          impl<T> Own for Box<T> {} impl Own for ::std::path::PathBuf {}\n\
+          impl Own for core::num::NonZeroU8 {} impl Own for alloc::rc::Rc<u8> {}\nimpl<T> Own for *const T {}\n",
+    );
+
+    let mut outside: Vec<(&str, u32)> = (raw.outside_type_impls.iter())
+        .map(|outside| (outside.interface.as_str(), outside.line))
+        .collect();
+    outside.sort_by_key(|&(_, line)| line);
+
+    assert_eq!(
+        outside,
+        [
+            ("Own", 4),
+            ("crate::a::Imported", 5),
+            ("Own", 6),
+            ("Own", 7),
+            ("Own", 8),
+            ("Own", 9),
+            ("Own", 10),
+            ("Own", 11),
+            ("Own", 12),
+            ("Own", 13),
+            ("Own", 14),
+            ("Own", 15),
+            ("Own", 16),
+            ("Own", 24),
+            ("Own", 25),
+            ("Own", 25),
+            ("Own", 26),
+        ]
+    );
+}
+
+#[test]
+fn a_type_name_a_glob_may_bring_two_uses_bind_the_file_declares_or_a_module_reaches_is_no_type_outside_the_tree()
+ {
+    let globbed =
+        extract(b"use crate::t::*;\ntrait Own {}\nimpl Own for String {}\nimpl Own for u32 {}\n");
+    let twice = extract(
+        b"mod a {\n    use x::Held;\n}\nmod b {\n    use y::Held;\n}\ntrait Own {}\nimpl Own for Held {}\n",
+    );
+    let aliased = extract(b"pub type Alias = u32;\ntrait Own {}\nimpl Own for Alias {}\n");
+    let own_core = extract(b"mod core;\ntrait Own {}\nimpl Own for core::Local {}\n");
+    let own_std = extract(
+        b"mod std {\n    mod path;\n}\nmod a {\n    mod alloc {}\n    impl super::Own for alloc::Local {}\n}\n\
+          trait Own {}\nimpl Own for std::path::Local {}\n",
+    );
+
+    let lines = |raw: &RawExtraction| -> Vec<u32> {
+        (raw.outside_type_impls.iter())
+            .map(|outside| outside.line)
+            .collect()
+    };
+
+    assert_eq!(lines(&globbed), [4]);
+    assert_eq!(lines(&twice), [] as [u32; 0]);
+    assert_eq!(lines(&aliased), [] as [u32; 0]);
+    assert_eq!(lines(&own_core), [] as [u32; 0]);
+    assert_eq!(lines(&own_std), [] as [u32; 0]);
+}
+
+#[test]
+fn an_impl_for_a_type_outside_the_tree_of_a_trait_its_inline_module_declares_spells_the_trait_by_the_module_chain()
+ {
+    let raw = extract(
+        b"mod a {\n    pub trait Host {}\n    impl Host for u32 {}\n    impl Host for String {}\n}\nmod b {\n\
+          pub trait Host {}\n    impl Host for u32 {}\n}\nmod c {\n    mod d {\n        pub trait Host {}\n\
+          impl Host for u32 {}\n    }\n}\nmod e { pub trait Host {} impl Host for u32 {} } \
+          mod f { pub trait Host {} impl Host for u32 {} }\nmod g {\n    pub trait Host {}\n\
+          impl self::Host for u32 {}\n    mod h {\n        impl super::Host for u32 {}\n    }\n}\n",
+    );
+
+    let mut outside: Vec<&str> = (raw.outside_type_impls.iter())
+        .map(|outside| outside.interface.as_str())
+        .collect();
+    outside.sort_unstable();
+
+    assert_eq!(
+        outside,
+        [
+            "a::Host",
+            "a::Host",
+            "b::Host",
+            "c::d::Host",
+            "e::Host",
+            "f::Host",
+            "g::Host",
+            "g::Host"
+        ]
+    );
+}
+
+#[test]
+fn an_impl_a_macro_makes_for_a_type_outside_the_tree_is_on_the_line_of_the_name_the_invocation_binds()
+ {
+    let raw = extract(
+        b"trait Own {}\nmacro_rules! own {\n    ($name:ident) => {\n        impl Own for $name {}\n    };\n}\n\n\
+          own!(\n    String\n);\nmacro_rules! every {\n    ($t:ident) => {\n        impl<$t> Own for $t {}\n    };\n}\n\
+          every!(T);\nmacro_rules! twin {\n    ($p:ident, $t:ident) => {\n        impl<$p> Own for $t {}\n    };\n}\n\
+          twin!(U, U);\ntwin!(U, String);\nmacro_rules! bound {\n    ($t:ident) => {\n\
+          impl<T: From<$t>> Own for $t {}\n    };\n}\nbound!(String);\n",
+    );
+
+    let outside: Vec<(&str, u32)> = (raw.outside_type_impls.iter())
+        .map(|outside| (outside.interface.as_str(), outside.line))
+        .collect();
+
+    assert_eq!(outside, [("Own", 9), ("Own", 23), ("Own", 29)]);
+}
+
+#[test]
 fn a_blanket_impl_of_a_trait_its_inline_module_declares_spells_the_trait_by_the_module_chain() {
     let raw = extract(
         b"mod a {\n    pub trait Host {}\n    impl<T> Host for &mut T {}\n}\nmod b {\n    use crate::c::Host;\n\

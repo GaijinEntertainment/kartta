@@ -84,12 +84,21 @@ pub(super) fn impl_type_name(node: Node<'_>, source: &[u8]) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-// constraint: a primitive and a type parameter of the impl itself, `impl<T> Tr for &T`, are no item a path reaches
+// constraint: a primitive, a tuple, a function pointer, a trait object, `!` and a type parameter of the impl itself,
+// `impl<T> Tr for &T`, are no item a path reaches (the Reference, `src/types.md`, "Type expressions")
 pub(super) fn targets_an_item(implementation: Node<'_>, source: &[u8]) -> bool {
     let Some(base) = implementation.child_by_field_name("type").map(type_base) else {
         return false;
     };
-    base.kind() != "primitive_type" && !is_own_type_parameter(implementation, base, source)
+    !matches!(
+        base.kind(),
+        "primitive_type"
+            | "tuple_type"
+            | "unit_type"
+            | "function_type"
+            | "dynamic_type"
+            | "never_type"
+    ) && !is_own_type_parameter(implementation, base, source)
 }
 
 // constraint: `&`, `&mut`, `Box` and `Pin` cover no type (the Reference, `glossary.md`, "Fundamental type

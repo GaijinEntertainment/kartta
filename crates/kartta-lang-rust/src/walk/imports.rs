@@ -4,7 +4,9 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use kartta_lang::tree::{line, named_child_nodes, text};
-use kartta_lang::{BlanketImpl, ImplementsAssertion, RawDirective, Symbol, SymbolKind};
+use kartta_lang::{
+    BlanketImpl, ImplementsAssertion, OutsideTypeImpl, RawDirective, Symbol, SymbolId, SymbolKind,
+};
 use tree_sitter::Node;
 
 use super::syntax::path_text;
@@ -242,16 +244,17 @@ impl Emitter<'_> {
 
     // constraint: an impl of a type the file does not declare is an assertion whose two names the resolver reads, each
     // the path it reaches, or a bare name the file's own scope reads, which a declaration or a glob may answer; a name
-    // that neither reaches is the prelude's, a macro's or the standard library's, so the impl says nothing of the tree;
-    // a path whose last name the file also declares says nothing either, as its name alone would read as the file's
-    // own; a blanket impl's trait is read as an assertion's, but inside an inline module a bare name, or a path through
-    // `self::` or `super::`, which starts at that module, is spelled by its path from the file's top where the file
-    // declares that type, as two modules of a file may each declare one, or where it climbs past the file's own module,
-    // and is otherwise read as a bare name or path without that prefix
+    // that neither reaches is the prelude's, a macro's or the standard library's, so the impl asserts nothing of the
+    // tree; a path whose last name the file also declares asserts nothing either, as its name alone would read as the
+    // file's own; an impl other than a blanket one whose bare type name nothing of the file reaches, or whose type path
+    // starts at `std`, `core` or `alloc` and at no module the impl's own module declares, gives its trait to a type no
+    // symbol stands for, as one for a type no item names does: a module's own items and globs come before the extern
+    // prelude and the standard library prelude (`compiler/rustc_resolve/src/ident.rs:199-229`)
     fn assert_undeclared_impls(&mut self) {
         let pairs = std::mem::take(&mut self.pending_parents);
         let blankets = std::mem::take(&mut self.pending_blankets);
-        if pairs.is_empty() && blankets.is_empty() {
+        let mut outside = std::mem::take(&mut self.pending_outside);
+        if pairs.is_empty() && blankets.is_empty() && outside.is_empty() {
             return;
         }
         let (imported, _) = self.imported_names();
@@ -276,41 +279,95 @@ impl Emitter<'_> {
             };
             (names_a_module(head(&path)) && !self.starts_inside_the_file(&path)).then_some(path)
         };
+        let in_the_library = |written: &str, module: Option<SymbolId>| {
+            let (first, rest) = written.split_once("::").unwrap_or((written, ""));
+            match imported.get(first) {
+                Some(Some((path, _))) => names_the_standard_library(head(path)),
+                Some(None) => false,
+                None if rest.is_empty() => !declared.contains(written) && self.globs.is_empty(),
+                None => {
+                    names_the_standard_library(head(written.trim_start_matches("::")))
+                        && (first.is_empty() || !self.declares_module(first, module))
+                }
+            }
+        };
         let assertions = (pairs.iter())
-            .filter(|(type_name, _)| {
+            .filter(|(type_name, ..)| {
                 !type_name.contains("::") || !declared.contains(last(type_name))
             })
-            .filter_map(|(type_name, trait_name)| {
+            .filter_map(|(type_name, trait_name, ..)| {
                 Some(ImplementsAssertion::new(
                     reached(type_name)?,
                     reached(trait_name)?,
                 ))
             })
             .collect();
-        let qualified: HashSet<&str> = (self.raw.symbols.iter())
-            .filter(|symbol| symbol.kind.is_type())
-            .map(|symbol| symbol.qualified_name.as_str())
-            .collect();
-        let blanket_impls = (blankets.into_iter())
-            .filter_map(|(trait_name, line, chain)| {
-                let relative = match chain.as_deref() {
-                    Some(chain) if trait_name.contains("::") => under_module(&trait_name, chain),
-                    Some(chain) => Some((chain, trait_name.as_str())),
-                    None => None,
-                };
-                let own = match relative {
-                    Some((module, rest)) => {
-                        let own = from_the_top(module, rest);
-                        let kept = qualified.contains(own.as_str()) || head(rest) == "super";
-                        kept.then_some(own).or_else(|| reached(rest))
-                    }
-                    None => reached(&trait_name),
-                };
-                Some(BlanketImpl::new(own?, line))
-            })
-            .collect();
+        outside.extend(
+            (pairs.into_iter())
+                .filter(|(type_name, .., module, blanket)| {
+                    !blanket && in_the_library(type_name, *module)
+                })
+                .map(|(_, trait_name, at, module, _)| (trait_name, at, module)),
+        );
+        let (blanket_impls, outside_type_impls) =
+            self.spell_impl_traits(blankets, outside, &reached);
         self.raw.assertions = assertions;
         self.raw.blanket_impls = blanket_impls;
+        self.raw.outside_type_impls = outside_type_impls;
+    }
+
+    // constraint: the trait of a blanket impl or of an impl for a type outside the tree is read as an assertion's, but
+    // inside an inline module a bare name, or a path through `self::` or `super::`, which starts at that module, is
+    // spelled by its path from the file's top where the file declares that type, as two modules of a file may each
+    // declare one, or where it climbs past the file's own module, and is otherwise read as a bare name or path without
+    // that prefix
+    fn spell_impl_traits(
+        &self,
+        blankets: Vec<(String, u32, Option<String>)>,
+        outside: Vec<(String, u32, Option<SymbolId>)>,
+        reached: &dyn Fn(&str) -> Option<String>,
+    ) -> (Vec<BlanketImpl>, Vec<OutsideTypeImpl>) {
+        let qualified = OnceCell::new();
+        let declares = |name: &str| {
+            let qualified: &HashSet<&str> = qualified.get_or_init(|| {
+                (self.raw.symbols.iter())
+                    .filter(|symbol| symbol.kind.is_type())
+                    .map(|symbol| symbol.qualified_name.as_str())
+                    .collect()
+            });
+            qualified.contains(name)
+        };
+        let spelled = |trait_name: &str, chain: Option<&str>| {
+            let relative = match chain {
+                Some(chain) if trait_name.contains("::") => under_module(trait_name, chain),
+                Some(chain) => Some((chain, trait_name)),
+                None => None,
+            };
+            match relative {
+                Some((module, rest)) => {
+                    let own = from_the_top(module, rest);
+                    let kept = declares(&own) || head(rest) == "super";
+                    kept.then_some(own).or_else(|| reached(rest))
+                }
+                None => reached(trait_name),
+            }
+        };
+        let blanket_impls = (blankets.into_iter())
+            .filter_map(|(trait_name, line, chain)| {
+                Some(BlanketImpl::new(
+                    spelled(&trait_name, chain.as_deref())?,
+                    line,
+                ))
+            })
+            .collect();
+        let outside_type_impls = (outside.into_iter())
+            .filter_map(|(trait_name, line, module)| {
+                let chain =
+                    module.map(|id| self.raw.symbols[id.0 as usize].qualified_name.as_str());
+                Some(OutsideTypeImpl::new(spelled(&trait_name, chain)?, line))
+            })
+            .collect();
+        (blanket_impls, outside_type_impls)
     }
 
     // constraint: a path call through `crate` or `super` that then ends at a name the file declares at its top level,
@@ -537,6 +594,16 @@ impl Emitter<'_> {
             .collect()
     }
 
+    fn declares_module(&self, name: &str, module: Option<SymbolId>) -> bool {
+        let qualified = module.map_or_else(
+            || name.to_owned(),
+            |id| format!("{}::{name}", self.raw.symbols[id.0 as usize].qualified_name),
+        );
+        (self.raw.symbols.iter()).any(|symbol| {
+            symbol.kind == SymbolKind::Namespace && symbol.qualified_name == qualified
+        })
+    }
+
     fn file_items(&self) -> impl Iterator<Item = &Symbol> {
         let local: HashSet<u32> = self.raw.local_symbols.iter().map(|id| id.0).collect();
         (0..)
@@ -622,7 +689,8 @@ fn names_a_type(item: &str) -> bool {
 // library's, or the caller's own crate or module through `crate`, `self` or `super`
 fn names_a_module(head: &str) -> bool {
     head.starts_with(|first: char| first.is_ascii_lowercase() || first == '_')
-        && !matches!(head, "std" | "core" | "alloc" | "_")
+        && !names_the_standard_library(head)
+        && head != "_"
 }
 
 // constraint: inside an inline module, a path through `self::` starts at that module and one through `super::` at its
@@ -644,4 +712,8 @@ fn from_the_top(module: &str, name: &str) -> String {
     } else {
         format!("{module}::{name}")
     }
+}
+
+fn names_the_standard_library(head: &str) -> bool {
+    matches!(head, "std" | "core" | "alloc")
 }
