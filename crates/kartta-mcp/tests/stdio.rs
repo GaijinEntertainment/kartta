@@ -19,6 +19,9 @@ use serde_json::{Map, Value, json};
 
 use common::{Client, go_module, rooted};
 
+const LINE_CUT: &str = "a fixed cap cut each line marked [... omitted N bytes] to 1024 bytes - no call shows it \
+                        whole, and a grep that matches a line shows up to 1024 bytes around its first match";
+
 #[test]
 fn a_grep_index_that_cannot_be_kept_costs_only_itself_and_stays_named_through_a_refresh() {
     let tree = go_module();
@@ -917,6 +920,74 @@ fn grep_keeps_every_match_whose_lines_alone_pass_the_answer_s_size_and_shows_no_
         "every match is listed"
     );
     assert!(!answer.contains("-filler"), "no context line fits");
+}
+
+#[test]
+fn grep_ends_an_answer_that_shows_cut_lines_with_one_line_saying_no_call_shows_them_whole() {
+    let tree = go_module();
+    let tail = "t".repeat(1500);
+    let head = "h".repeat(1500);
+    std::fs::write(
+        tree.path().join("long.txt"),
+        format!("needle {tail}\n{head} needle\nneedle\n"),
+    )
+    .expect("the file is written");
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let answer = client.answer(
+        "grep",
+        &json!({"patterns": ["needle"], "includes": ["long.txt"]}),
+    );
+
+    assert_eq!(
+        answer,
+        format!(
+            "<grep patterns=\"needle\" candidates=\"1\" files=\"1\" total=\"3\" grep_index=\"off\">\n\
+             <file path=\"long.txt\" total=\"3\">\n\
+             1:needle {} [... omitted 483 bytes]\n\
+             2:[... omitted 483 bytes] {} needle\n\
+             3:needle\n\
+             </file>\n\
+             {LINE_CUT}\n\
+             </grep>",
+            &tail[..1017],
+            &head[483..],
+        )
+    );
+}
+
+#[test]
+fn grep_names_no_way_past_a_cut_context_line_its_size_left_out() {
+    let tree = go_module();
+    let long = "c".repeat(1500);
+    let wide = format!("wide {}\n{long}\n", "x".repeat(1000)).repeat(50);
+    std::fs::write(tree.path().join("wide.txt"), wide).expect("the file is written");
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+    let grep = |client: &mut Client, max_results: usize| {
+        client.answer(
+            "grep",
+            &json!({
+                "patterns": ["wide"],
+                "includes": ["wide.txt"],
+                "context_lines": 1,
+                "max_results": max_results
+            }),
+        )
+    };
+
+    let one = grep(&mut client, 1);
+    let every = grep(&mut client, 50);
+
+    assert!(
+        one.contains(&format!("\n2-{} [... omitted 476 bytes]\n", &long[..1024])),
+        "{one}"
+    );
+    assert!(one.ends_with(&format!("\n{LINE_CUT}\n</grep>")), "{one}");
+    assert!(every.contains("context_shown=\"0\""), "{every}");
+    assert!(!every.contains("[... omitted"), "{every}");
+    assert!(!every.contains(LINE_CUT), "{every}");
 }
 
 #[test]

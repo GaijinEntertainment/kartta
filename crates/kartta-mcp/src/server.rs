@@ -47,7 +47,7 @@ mod compact;
 const GREP_MATCHES: usize = 100;
 
 /// How many bytes of a line `grep` answers: minified code puts a whole file on one line.
-const GREP_LINE_BYTES: usize = 1024;
+pub(crate) const GREP_LINE_BYTES: usize = 1024;
 
 /// The largest file `grep` reads.
 const GREP_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -83,7 +83,7 @@ const DEFINITIONS: usize = 3;
 pub(crate) const SOURCE_LINES: usize = 500;
 
 /// How many bytes of a line `read_definitions` answers.
-const SOURCE_LINE_BYTES: usize = 1024;
+pub(crate) const SOURCE_LINE_BYTES: usize = 1024;
 
 /// How many implementors `find_implementations` lists.
 const IMPLEMENTORS: usize = 500;

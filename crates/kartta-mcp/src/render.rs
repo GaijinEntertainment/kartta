@@ -6,6 +6,7 @@ mod symbols;
 mod task;
 mod unused;
 
+use std::cell::Cell;
 use std::fmt::{Display, Write};
 use std::path::Path;
 
@@ -30,6 +31,7 @@ pub(crate) use self::task::{Ranked, task_files};
 pub(crate) use self::unused::{UnusedAsk, unused};
 use crate::languages::CATALOG;
 use crate::llmxml::Element;
+use crate::server::GREP_LINE_BYTES;
 use crate::state::{Gitignore, Indexed, Progress, Refreshed, Unready};
 
 /// How an answer echoes an empty `languages` filter.
@@ -46,6 +48,27 @@ const LIMIT_CUT: &str = "the limit cut this list - a higher limit lists the rest
 fn fixed_cut(what: &str, way: Option<&str>) -> String {
     let way = way.unwrap_or("no parameter or call");
     format!("a fixed cap cut {what} - {way} lists the rest")
+}
+
+/// The last line of an answer that shows a line cut to `shown` of its bytes, which `[... omitted N bytes]` marks: no
+/// call shows such a line whole, and a `grep` that matches a line shows the bytes around its first match.
+fn line_cut(shown: usize) -> String {
+    format!(
+        "a fixed cap cut each line marked [... omitted N bytes] to {shown} bytes - no call shows it whole, and a grep \
+         that matches a line shows up to {GREP_LINE_BYTES} bytes around its first match"
+    )
+}
+
+/// A rendered record, once `shown` notes whether it shows a line cut at its bytes.
+fn noting_cut((record, cut): (String, bool), shown: &Cell<bool>) -> String {
+    shown.set(shown.get() | cut);
+    record
+}
+
+/// The [`line_cut`] line where `shown` holds when the iterator is first polled, so it comes after every record
+/// [`noting_cut`] notes in `shown` in the chain it ends; `bytes` is the cap that cut the line.
+fn line_cut_after(shown: &Cell<bool>, bytes: usize) -> impl Iterator<Item = String> + '_ {
+    std::iter::once_with(move || shown.get().then(|| line_cut(bytes))).flatten()
 }
 
 /// The last line of a list of the symbols a name selects, when the cap `cut` it: `find_symbols` of `name` over

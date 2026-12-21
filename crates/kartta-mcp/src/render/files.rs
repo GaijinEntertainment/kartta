@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fmt::Write;
 
 use kartta::{Engine, References, references_of_word};
@@ -6,9 +7,10 @@ use kartta_fs::{
     Paths,
 };
 
-use super::{fixed_cut, lines, named, push_cut_end, span};
+use super::{fixed_cut, line_cut_after, lines, named, noting_cut, push_cut_end, span};
 use crate::llmxml::{Element, List};
 use crate::paths::GLOB_CHARACTERS;
+use crate::server::GREP_LINE_BYTES;
 
 /// How many unreadable files a `grep` answer lists before it counts the rest.
 const LISTED_FAILURES: usize = 5;
@@ -207,8 +209,10 @@ pub(crate) struct GrepShape<'e> {
 ///
 /// The lines answer at most [`ANSWER_LINE_BYTES`] bytes with their context: past it, every match keeps the most context
 /// lines a side that fit, `context_shown` says how many, and a last line says how to see more. A match line is never
-/// cut, so an answer whose matches alone pass the budget shows no context. With `shape.enclosing`, an `<in/>` record
-/// heads each run of matches one definition holds, and its bytes count toward that budget as a match line's do.
+/// dropped, so an answer whose matches alone pass the budget shows no context. With `shape.enclosing`, an `<in/>`
+/// record heads each run of matches one definition holds, and its bytes count toward that budget as a match line's do.
+/// An answer that shows a line cut at [`GREP_LINE_BYTES`] ends with a line saying that no call shows it whole, outside
+/// that budget.
 ///
 /// An answer that lists matches of one pattern that is a word opens with a `<symbol>` record for each graph in which
 /// the word selects a symbol, as [`references_of_word`] answers it, outside that budget: a record a graph, of counts
@@ -285,10 +289,9 @@ pub(crate) fn grep(
     };
     let mut paths = includes.index.paths();
     let failures = failures_block(matches.failures(), &mut paths);
-    let blocks = matches.files().iter().enumerate().map(|(at, file)| {
-        let held = held.as_ref().and_then(|held| held.get(at));
-        file_block(paths.get(file.position()), file.lines(), reach, held)
-    });
+    let cut_shown = Cell::new(false);
+    let blocks = file_blocks(matches.files(), held.as_deref(), &mut paths, reach)
+        .map(|block| noting_cut(block, &cut_shown));
     let note = directories.map(|fix| Element::new("note").inline(&fix));
     let cut = shown.map(|_| CONTEXT_CUT.to_owned());
     element.children(
@@ -296,7 +299,8 @@ pub(crate) fn grep(
             .chain(blocks)
             .chain(failures)
             .chain(note)
-            .chain(cut),
+            .chain(cut)
+            .chain(line_cut_after(&cut_shown, GREP_LINE_BYTES)),
     )
 }
 
@@ -467,7 +471,22 @@ impl Held {
     }
 }
 
-fn file_block(path: &str, lines: &[Line], reach: usize, held: Option<&Held>) -> String {
+/// The `<file>` block of each of `files` in order, with its `<in/>` records from `held` where asked, and whether it
+/// shows a cut line.
+fn file_blocks<'a>(
+    files: &'a [MatchedFile<'_>],
+    held: Option<&'a [Held]>,
+    paths: &'a mut Paths<'_>,
+    reach: usize,
+) -> impl Iterator<Item = (String, bool)> + 'a {
+    files.iter().enumerate().map(move |(at, file)| {
+        let held = held.and_then(|held| held.get(at));
+        file_block(paths.get(file.position()), file.lines(), reach, held)
+    })
+}
+
+/// A matched file's `<file>` block with the lines within `reach` of a match, and whether one of them is cut.
+fn file_block(path: &str, lines: &[Line], reach: usize, held: Option<&Held>) -> (String, bool) {
     let mut records = held
         .map_or(&[][..], |held| held.records.as_slice())
         .iter()
@@ -475,6 +494,7 @@ fn file_block(path: &str, lines: &[Line], reach: usize, held: Option<&Held>) -> 
     let mut body = String::new();
     let mut previous: Option<u64> = None;
     let mut matched = 0;
+    let mut cut = false;
     for (line, _) in distances(lines).filter(|&(_, distance)| distance <= reach) {
         if let Some(previous) = previous {
             body.push_str(if line.number() > previous + 1 {
@@ -488,17 +508,19 @@ fn file_block(path: &str, lines: &[Line], reach: usize, held: Option<&Held>) -> 
             body.push('\n');
         }
         matched += usize::from(line.kind() == LineKind::Match);
+        cut |= line.cut().is_some();
         push_grep_line(&mut body, line);
         previous = Some(line.number());
     }
-    Element::new("file")
+    let block = Element::new("file")
         .attr("path", path)
         .attr("total", matched)
         .optional(
             "graph",
             held.is_some_and(|held| held.graphless).then_some("none"),
         )
-        .wrap(&body)
+        .wrap(&body);
+    (block, cut)
 }
 
 /// Appends one line: `12:text` for a match, `11-text` for context, and the bytes a long line lost on each side.
