@@ -265,8 +265,8 @@ impl Asked {
         })
     }
 
-    /// The answer `indexed` gives this call: the section of each pattern, each the search of that pattern alone, or
-    /// the one line that says why the call's path and globs select no file to search.
+    /// The answer `indexed` gives this call: the section of each pattern, each answered apart by one search of them all,
+    /// or the one line that says why the call's path and globs select no file to search.
     fn answer(&self, indexed: &Indexed, cancel: &CancelToken) -> String {
         let index = indexed.engine.index();
         let scope = match Scope::of(index, self.path.as_deref(), &self.globs) {
@@ -290,15 +290,13 @@ impl Asked {
         if let Some(excludes) = &scope.excludes {
             options = options.exclude(excludes);
         }
-        let mut found = Vec::with_capacity(self.patterns.len());
-        for pattern in &self.patterns {
-            let one = search(index, pattern, self.case, &options);
-            if let Found::Matched(matches) = &one
-                && matches.candidates() == 0
-            {
-                return scope.selects_nothing(index, matches);
-            }
-            found.push((pattern.as_str(), one));
+        let found = search(index, &self.patterns, self.case, &options);
+        let selected_none = found.iter().find_map(|(_, one)| match one {
+            Found::Matched(matches) if matches.candidates() == 0 => Some(matches),
+            _ => None,
+        });
+        if let Some(matches) = selected_none {
+            return scope.selects_nothing(index, matches);
         }
         let left_out = left_out_line(&self.left_out, "pattern", "patterns")
             .map_or_else(String::new, |line| format!("\n\n{line}"));
@@ -306,26 +304,69 @@ impl Asked {
     }
 }
 
-/// What `index` finds for `pattern` alone: its lines, or, where it holds a pair of quotes around the rest and no line
-/// holds them, the lines of what they enclose when some line holds that.
-fn search<'i>(index: &'i Index, pattern: &str, case: Case, options: &GrepOptions<'_>) -> Found<'i> {
-    let matches = match Patterns::new([pattern], case) {
-        Ok(patterns) => index.grep(&patterns, options),
-        Err(PatternError::Pattern { reason, .. }) => {
-            return Found::Wrong(format!("not a regex the engine reads: {reason}"));
-        }
-        Err(error) => return Found::Wrong(error.to_string()),
-    };
-    if matches.lines() == 0
-        && let Some(inner) = unquoted(pattern)
-        && let Ok(patterns) = Patterns::new([inner], case)
-    {
-        let again = index.grep(&patterns, options);
-        if again.lines() > 0 {
-            return Found::Unquoted(again);
+/// What `index` finds for each of `patterns`, from one search of them all: its lines, or, where a pattern holds a pair
+/// of quotes around the rest and no line holds them, the lines of what they enclose when some line holds that, from
+/// one more search of those patterns alone.
+fn search<'p, 'i>(
+    index: &'i Index,
+    patterns: &'p [String],
+    case: Case,
+    options: &GrepOptions<'_>,
+) -> Vec<(&'p str, Found<'i>)> {
+    let mut sets = Vec::with_capacity(patterns.len());
+    let reads: Vec<Result<(), String>> = patterns
+        .iter()
+        .map(|pattern| regex(pattern, case).map(|set| sets.push(set)))
+        .collect();
+    let mut answers = index.grep_each(&sets, options).into_iter();
+    let mut found: Vec<(&str, Found<'_>)> = patterns
+        .iter()
+        .zip(reads)
+        .filter_map(|(pattern, read)| {
+            let one = match read {
+                Ok(()) => Found::Matched(answers.next()?),
+                Err(line) => Found::Wrong(line),
+            };
+            Some((pattern.as_str(), one))
+        })
+        .collect();
+    unquote(index, &mut found, case, options);
+    found
+}
+
+/// Reads each pattern of `found` that matched no line and holds a pair of its own quotes without them, in one search,
+/// and keeps what that finds where it finds a line.
+fn unquote<'i>(
+    index: &'i Index,
+    found: &mut [(&str, Found<'i>)],
+    case: Case,
+    options: &GrepOptions<'_>,
+) {
+    let mut sets = Vec::new();
+    let mut quoted = Vec::new();
+    for (at, (pattern, one)) in found.iter().enumerate() {
+        if let Found::Matched(matches) = one
+            && matches.lines() == 0
+            && let Some(inner) = unquoted(pattern)
+            && let Ok(set) = Patterns::new([inner], case)
+        {
+            sets.push(set);
+            quoted.push(at);
         }
     }
-    Found::Matched(matches)
+    for (at, again) in quoted.into_iter().zip(index.grep_each(&sets, options)) {
+        if again.lines() > 0 {
+            found[at].1 = Found::Unquoted(again);
+        }
+    }
+}
+
+/// `pattern` compiled alone, or the line that says why the engine does not read it.
+fn regex(pattern: &str, case: Case) -> Result<Patterns, String> {
+    Patterns::new([pattern], case).map_err(|error| match error {
+        PatternError::Pattern { reason, .. } => format!("not a regex the engine reads: {reason}"),
+        error => error.to_string(),
+    })
 }
 
 /// What `pattern` holds between a pair of its own quotes, `"`, `'` or a backtick, around the whole of it.
