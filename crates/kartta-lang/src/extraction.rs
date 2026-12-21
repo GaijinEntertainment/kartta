@@ -35,6 +35,8 @@ pub struct RawExtraction {
     pub assertions: Vec<ImplementsAssertion>,
     /// The blanket impls the file states; empty for a language without them.
     pub blanket_impls: Vec<BlanketImpl>,
+    /// The impls the file states for a type no symbol stands for; empty for a language without them.
+    pub outside_type_impls: Vec<OutsideTypeImpl>,
     /// The file's imports and includes, in source order, for the resolver to replay, and whatever else of the file only
     /// its resolver reads.
     pub directives: Vec<RawDirective>,
@@ -69,6 +71,7 @@ impl RawExtraction {
             package,
             assertions,
             blanket_impls,
+            outside_type_impls,
             directives,
             entry_candidates: _,
         } = self;
@@ -86,6 +89,7 @@ impl RawExtraction {
             package,
             assertions,
             blanket_impls,
+            outside_type_impls,
             ..Extraction::default()
         };
         (extraction, directives)
@@ -175,6 +179,8 @@ pub struct Extraction {
     pub assertions: Vec<ImplementsAssertion>,
     /// The blanket impls the file states, each trait read as an assertion's interface is.
     pub blanket_impls: Vec<BlanketImpl>,
+    /// The impls the file states for a type no symbol stands for, each trait read as an assertion's interface is.
+    pub outside_type_impls: Vec<OutsideTypeImpl>,
     /// Files of `includes` that this file pulls in as test-only modules. A file is test code, with every symbol in
     /// it, when every file that includes it lists it here or is such a file itself; one that a production file
     /// includes is not. Under [`IncludeReach::Transitive`](crate::IncludeReach) it must also include a test file
@@ -630,6 +636,32 @@ pub struct BlanketImpl {
 
 impl BlanketImpl {
     /// A blanket impl of `interface` at `line`, the trait read from the implementing file.
+    #[must_use]
+    pub const fn new(interface: String, line: u32) -> Self {
+        Self {
+            interface,
+            interface_file: None,
+            line,
+        }
+    }
+}
+
+/// An implementation of a trait for a type no symbol stands for: one outside the tree, as Rust's `impl Tr for u32`,
+/// or one a macro the extraction does not expand declares.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct OutsideTypeImpl {
+    /// The trait as the implementing file reaches it: `Tr`, `crate::a::Tr`, or `a::Tr` for one an inline module of
+    /// the file declares.
+    pub interface: String,
+    /// The root-relative path of the file `interface` is read from, where it is not the implementing file.
+    pub interface_file: Option<String>,
+    /// The one-based line the impl starts on, or for an impl a macro makes, the line of the name the invocation binds.
+    pub line: u32,
+}
+
+impl OutsideTypeImpl {
+    /// An impl of `interface` at `line` for a type no symbol stands for, the trait read from the implementing file.
     #[must_use]
     pub const fn new(interface: String, line: u32) -> Self {
         Self {
