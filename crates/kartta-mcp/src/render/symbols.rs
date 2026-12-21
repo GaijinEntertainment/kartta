@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fmt::Write;
 use std::io;
 
@@ -9,11 +10,11 @@ use kartta::{
 use super::calls::{DIRECT_RECORD_BYTES, records_shown};
 use super::{
     Asked, CallersAsk, Graphless, LIMIT_CUT, Unmatched, candidate, candidates_cut,
-    empty_languages_note, fixed_cut, flat, kind, lines, named, noted, one_edit, push_cut_end, role,
-    span, unresolved,
+    empty_languages_note, fixed_cut, flat, kind, line_cut, line_cut_after, lines, named, noted,
+    noting_cut, one_edit, push_cut_end, role, span, unresolved,
 };
 use crate::llmxml::Element;
-use crate::server::SOURCE_LINES;
+use crate::server::{SOURCE_LINE_BYTES, SOURCE_LINES};
 use crate::state::GraphRow;
 
 /// What a `find_symbols` search found across the graphs it searched.
@@ -155,7 +156,8 @@ pub(crate) struct Read<'g> {
 /// nearest first with their text numbered from its first line, then a `<candidate/>` for each of the next nearest.
 /// The bodies give way, the same number of lines for each, so that the answer fills at most
 /// [`DIRECT_RECORD_BYTES`] past the marks of what it cut; where the rest of the answer alone passes that, no body
-/// shows a line.
+/// shows a line. An answer that shows a line cut at [`SOURCE_LINE_BYTES`] ends with a line saying that no call shows
+/// it whole, a mark outside that budget too.
 pub(crate) fn definitions(
     languages: Option<&str>,
     built: Option<&str>,
@@ -173,7 +175,12 @@ pub(crate) fn definitions(
         bodies: &bodies,
         lines,
     };
-    let whole = definitions_shown(languages, built, answers, ask(usize::MAX));
+    let (whole, cut_shown) = definitions_shown(languages, built, answers, ask(usize::MAX));
+    let line_cut_bytes = if cut_shown {
+        line_cut(SOURCE_LINE_BYTES).len() + 1
+    } else {
+        0
+    };
     let body_bytes: usize = bodies
         .iter()
         .flatten()
@@ -181,12 +188,12 @@ pub(crate) fn definitions(
         .sum();
     let shown = records_shown(
         bodies.iter().flatten().map(Body::line_bytes),
-        DIRECT_RECORD_BYTES.saturating_sub(whole.len() - body_bytes),
+        DIRECT_RECORD_BYTES.saturating_sub(whole.len() - body_bytes - line_cut_bytes),
     );
     if shown == usize::MAX {
         return whole;
     }
-    definitions_shown(languages, built, answers, ask(shown))
+    definitions_shown(languages, built, answers, ask(shown)).0
 }
 
 /// The bodies of a `read_definitions` answer, one for each definition it answers in order, and how many lines of each
@@ -197,18 +204,20 @@ struct Shown<'b> {
     lines: usize,
 }
 
-/// The `read_definitions` answer with the lines of each body that `shown` shows.
+/// The `read_definitions` answer with the lines of each body that `shown` shows, and whether it shows a line its byte
+/// cap cut.
 fn definitions_shown(
     languages: Option<&str>,
     built: Option<&str>,
     answers: &[NameDefinitions<'_>],
     shown: Shown<'_>,
-) -> String {
+) -> (String, bool) {
     let mut bodies = shown.bodies.iter();
+    let cut_shown = Cell::new(false);
     let element = Element::new("definitions")
         .optional("languages", languages)
         .attr("total", answers.len());
-    element.children(answers.iter().map(|answer| {
+    let names = answers.iter().map(|answer| {
         let name = Element::new("name")
             .attr("of", answer.selector.name)
             .optional("read_as", answer.read_as.as_deref())
@@ -231,7 +240,9 @@ fn definitions_shown(
             .flag("truncated", cut)
             .children(
                 (answer.definitions.iter().zip(&mut bodies))
-                    .map(|(read, body)| definition(read, body.as_ref(), shown.lines))
+                    .map(|(read, body)| {
+                        noting_cut(definition(read, body.as_ref(), shown.lines), &cut_shown)
+                    })
                     .chain(others)
                     .chain(candidates_cut(
                         answer.total > listed,
@@ -241,7 +252,9 @@ fn definitions_shown(
                     ))
                     .chain(cut.then(|| LIMIT_CUT.to_owned())),
             )
-    }))
+    });
+    let text = element.children(names.chain(line_cut_after(&cut_shown, SOURCE_LINE_BYTES)));
+    (text, cut_shown.get())
 }
 
 /// A definition's text as the answer numbers it, and where each of its lines ends in it.
@@ -277,8 +290,8 @@ impl Body {
 }
 
 /// A definition with the first `shown` lines of its `body`, where it has one, then the line that ends a body cut
-/// short of its last line, by the answer's size or by the fixed cap.
-fn definition(read: &Read<'_>, body: Option<&Body>, shown: usize) -> String {
+/// short of its last line, by the answer's size or by the fixed cap; and whether it shows a line its byte cap cut.
+fn definition(read: &Read<'_>, body: Option<&Body>, shown: usize) -> (String, bool) {
     let definition = &read.definition;
     let element = named("definition", definition)
         .optional("owner", definition.owner)
@@ -290,10 +303,11 @@ fn definition(read: &Read<'_>, body: Option<&Body>, shown: usize) -> String {
     let source = match &read.source {
         Ok(source) => source,
         Err(error) => {
-            return element
+            let text = element
                 .attr("error", error)
                 .optional("sig", definition.signature.map(flat))
                 .close();
+            return (text, false);
         }
     };
     let sized = body.is_some_and(|body| body.ends.len() > shown);
@@ -303,22 +317,21 @@ fn definition(read: &Read<'_>, body: Option<&Body>, shown: usize) -> String {
         source.lines
     };
     let answered_through = source.first_line + lines.saturating_sub(1);
+    let cut_lines = (source.cut_lines.iter())
+        .filter(|cut| cut.line < source.first_line + lines)
+        .count();
     let element = element
         .flag(
             "truncated",
             lines == 0 || answered_through < definition.end_line,
         )
         .flag("resized", source.resized)
-        .count(
-            "cut_lines",
-            (source.cut_lines.iter())
-                .filter(|cut| cut.line < source.first_line + lines)
-                .count(),
-        );
+        .count("cut_lines", cut_lines);
     let Some(whole) = body else {
-        return element
+        let text = element
             .optional("sig", definition.signature.map(flat))
             .close();
+        return (text, cut_lines > 0);
     };
     let end = if sized {
         shown.checked_sub(1).map_or(0, |last| whole.ends[last])
@@ -350,7 +363,7 @@ fn definition(read: &Read<'_>, body: Option<&Body>, shown: usize) -> String {
         }
         body.push_str(&ending);
     }
-    element.wrap(&body)
+    (element.wrap(&body), cut_lines > 0)
 }
 
 /// Where a definition sits from the file a lookup asks from: its directory, vendored code, or elsewhere.

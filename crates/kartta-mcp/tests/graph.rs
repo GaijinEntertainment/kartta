@@ -20,6 +20,9 @@ use common::{Client, go_module, rooted, tree};
 const NOT_HELD: &str =
     "no indexed language claims this file, so no code graph holds it - read or grep it";
 
+const LINE_CUT: &str = "a fixed cap cut each line marked [... omitted N bytes] to 1024 bytes - no call shows it \
+                        whole, and a grep that matches a line shows up to 1024 bytes around its first match";
+
 const GO_COUNTS: &str = "<note>the go graph counts the files whose import names this file's package, the same ones \
                          for every file of the package and none for a _test.go file</note>";
 
@@ -222,9 +225,54 @@ fn read_definitions_marks_each_line_it_cut_and_counts_them() {
             "     7\t}",
             "</definition>",
             "</name>",
+            LINE_CUT,
             "</definitions>",
         ])
     );
+}
+
+#[test]
+fn read_definitions_names_no_way_past_a_cut_line_its_size_left_out() {
+    let tree = go_module();
+    let body = |long_at: usize| {
+        let mut body = String::new();
+        for at in 0..400 {
+            let fill = if at == long_at { 1100 } else { 100 };
+            writeln!(body, "\t_ = \"{}\"", "f".repeat(fill)).expect("a string takes the text");
+        }
+        body
+    };
+    std::fs::create_dir_all(tree.path().join("long")).expect("the directory");
+    std::fs::write(
+        tree.path().join("long/long.go"),
+        format!(
+            "package long\n\nfunc Kept() {{\n{}}}\n\nfunc Hidden() {{\n{}}}\n",
+            body(5),
+            body(390)
+        ),
+    )
+    .expect("the file");
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let kept = client.answer("read_definitions", &json!({"names": ["Kept"]}));
+    let hidden = client.answer("read_definitions", &json!({"names": ["Hidden"]}));
+
+    for answer in [&kept, &hidden] {
+        assert!(answer.contains("truncated=\"true\""), "{answer}");
+        assert!(
+            answer.contains("the answer's size cut this body"),
+            "{answer}"
+        );
+    }
+    assert!(kept.contains("cut_lines=\"1\""), "{kept}");
+    assert!(
+        kept.ends_with(&format!("</name>\n{LINE_CUT}\n</definitions>")),
+        "{kept}"
+    );
+    assert!(!hidden.contains("cut_lines="), "{hidden}");
+    assert!(!hidden.contains("[... omitted"), "{hidden}");
+    assert!(!hidden.contains(LINE_CUT), "{hidden}");
 }
 
 #[test]
