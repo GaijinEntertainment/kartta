@@ -13,6 +13,7 @@ pub(super) struct NameUse<'a> {
     line: u32,
     at: usize,
     attribute_object: bool,
+    in_closure: bool,
 }
 
 impl NameUse<'_> {
@@ -47,6 +48,7 @@ impl<'a> Emitter<'a> {
             line: line(name.start_position().row),
             at: object.start_byte(),
             attribute_object: false,
+            in_closure: self.in_closure(),
         };
         if self.own_receiver(object).is_some() {
             self.push_site(&used, attribute_name, Receiver::Own);
@@ -78,6 +80,7 @@ impl<'a> Emitter<'a> {
             line: line(identifier.start_position().row),
             at: identifier.start_byte(),
             attribute_object: is_attribute_object(identifier),
+            in_closure: self.in_closure(),
         });
     }
 
@@ -162,6 +165,7 @@ impl<'a> Emitter<'a> {
         let name = String::from_utf8_lossy(name).into_owned();
         let mut site = UseRef::new(used.caller, name, receiver, used.line);
         site.access = used.access;
+        site.in_closure = used.in_closure;
         self.raw.uses.push(site);
     }
 }
