@@ -974,7 +974,8 @@ pub(crate) struct Calls<'g> {
     lists_ambiguous: bool,
     /// Whether the resolutions serve every later query, as [`Queries`] needs: each name resolved keeps its ambiguous
     /// calls and uses, since a name one query resolved for a walk can be the symbol's name of a later query that lists
-    /// them, and its accessors' callers apart in `accessor_callers`, since a later query can want what this one does not.
+    /// them, and its accessors' callers apart in `accessor_callers`, since a later query can want what this one does
+    /// not.
     shared: bool,
     ambiguous_sites: HashMap<Str, Vec<AmbiguousAt>, FixedState>,
     /// The symbols a walk expanded, each with its depth, in the order it expanded them, while a walk over callers keeps
