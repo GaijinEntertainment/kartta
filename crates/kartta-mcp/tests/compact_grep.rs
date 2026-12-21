@@ -663,3 +663,77 @@ fn grep_names_no_way_past_a_cut_line_its_budget_left_out() {
     assert!(answer.contains("(+195 more matching lines)"), "{answer}");
     assert!(!answer.contains("omitted"), "{answer}");
 }
+
+#[test]
+fn grep_marks_a_file_whose_size_changed_since_the_build_and_names_the_way_to_read_it_again() {
+    let tree = common::tree(&[
+        (
+            "m.ts",
+            "export function aaaa(): string {\n  return 'hit1';\n}\n\nexport function bbbb(): string {\n  return \
+             'nope';\n}\n",
+        ),
+        ("notes.md", "hit1\n"),
+    ]);
+    let mut command = Client::command(&[tree.path()], "off");
+    command.env("KARTTA_TOOLS", "compact");
+    let mut client = Served {
+        client: Client::launch(command),
+        root: tree.path().to_path_buf(),
+    };
+    let mut command = Client::command(&[tree.path()], "off");
+    command
+        .env("KARTTA_TOOLS", "compact")
+        .env("KARTTA_COMPACT_GREP_BUDGET", "600");
+    let mut small = Served {
+        client: Client::launch(command),
+        root: tree.path().to_path_buf(),
+    };
+    let before = grep(&mut client, &json!({"pattern": "hit1"}));
+    grep(&mut small, &json!({"pattern": "hit1"}));
+    for edited in ["m.ts", "notes.md"] {
+        let path = tree.path().join(edited);
+        let text = std::fs::read_to_string(&path).expect("the file reads");
+        std::fs::write(&path, format!("// a\n// b\n// c\n// d\n{text}"))
+            .expect("the file is written");
+    }
+
+    let after = grep(&mut client, &json!({"pattern": "hit1"}));
+    let files = grep(
+        &mut client,
+        &json!({"pattern": "hit1", "output_mode": "files_with_matches"}),
+    );
+    let cut = grep(
+        &mut small,
+        &json!({"pattern": [".", "e", "n", "r", "t", "u", "o", "s"]}),
+    );
+
+    assert_eq!(
+        before,
+        "== hit1: 2 lines in 2 files\nm.ts\nin aaaa (1-3)\n2:  return 'hit1';\n\nnotes.md\n1:hit1"
+    );
+    assert_eq!(
+        after,
+        "== hit1: 2 lines in 2 files\n\
+         m.ts (changed since indexed)\n\
+         in bbbb (5-7)\n\
+         6:  return 'hit1';\n\
+         \n\
+         notes.md\n\
+         5:hit1\n\
+         \n\
+         a file marked (changed since indexed) no longer has the size the index read, so a definition named over its \
+         lines may not hold them now; index_stats with root and refresh: true reads it again"
+    );
+    assert_eq!(files, "== hit1: 2 lines in 2 files\nm.ts (1)\nnotes.md (1)");
+    assert!(
+        cut.contains("(+") && cut.contains("m.ts (changed since indexed)"),
+        "{cut}"
+    );
+    assert!(
+        cut.ends_with(
+            "\n\na file marked (changed since indexed) no longer has the size the index read, so a definition named \
+             over its lines may not hold them now; index_stats with root and refresh: true reads it again"
+        ),
+        "{cut}"
+    );
+}
