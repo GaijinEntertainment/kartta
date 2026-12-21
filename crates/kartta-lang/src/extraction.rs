@@ -365,11 +365,15 @@ pub struct UseRef {
     pub access: Access,
     /// The one-based line of the use.
     pub line: u32,
+    /// Whether the use is written inside a closure that the code of [`site_of`](Self::site_of) holds, as
+    /// [`CallRef::in_closure`] says of a call: the use is made when the closure is called, and not when `site_of`
+    /// runs. False for every use of a language that marks none.
+    pub in_closure: bool,
 }
 
 impl UseRef {
-    /// A read of `name`, written on `receiver`, from `site_of` on `line`. Set [`access`](Self::access) for any other
-    /// use.
+    /// A read of `name`, written on `receiver`, from `site_of` on `line`, outside every closure. Set
+    /// [`access`](Self::access) for any other use.
     #[inline]
     #[must_use]
     pub const fn new(site_of: SymbolId, name: String, receiver: Receiver, line: u32) -> Self {
@@ -379,6 +383,7 @@ impl UseRef {
             receiver,
             access: Access::Read,
             line,
+            in_closure: false,
         }
     }
 }

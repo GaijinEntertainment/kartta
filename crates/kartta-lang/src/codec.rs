@@ -73,7 +73,7 @@ impl RawExtraction {
                 .map(|symbol| symbol.parameter_types.as_deref()),
         );
         writer.typed(self.calls.iter().map(|call| call.argument_types.as_deref()));
-        writer.closures(&self.calls, &self.local_calls);
+        writer.closures(&self.calls, &self.local_calls, &self.uses);
     }
 
     /// The extraction [`RawExtraction::encode`] wrote into `bytes`, or `None` when `bytes` is not exactly one such
@@ -127,11 +127,27 @@ impl RawExtraction {
                 raw.local_calls.get_mut(at).ok_or(Malformed)?.in_closure = true;
             }
         }
+        if reader.at < reader.bytes.len() {
+            let uses = reader.seq(Reader::len)?;
+            if uses.is_empty() {
+                return Err(Malformed);
+            }
+            for at in uses {
+                raw.uses.get_mut(at).ok_or(Malformed)?.in_closure = true;
+            }
+        }
         Ok(raw)
     }
 }
 
 struct Writer<'a>(&'a mut Vec<u8>);
+
+/// The positions of the marked records, in order.
+fn marked(marks: impl Iterator<Item = bool>) -> Vec<usize> {
+    (marks.enumerate())
+        .filter_map(|(at, marked)| marked.then_some(at))
+        .collect()
+}
 
 impl Writer<'_> {
     fn uint(&mut self, mut value: u32) {
@@ -205,19 +221,18 @@ impl Writer<'_> {
         }
     }
 
-    // constraint: the closure marks ride after every other record, as the positions of the calls a closure holds and
-    // then of the local calls, and an extraction with none writes nothing, so it is written as before they existed
-    fn closures(&mut self, calls: &[CallRef], local_calls: &[LocalCall]) {
-        let calls =
-            (calls.iter().enumerate()).filter_map(|(at, call)| call.in_closure.then_some(at));
-        let local_calls =
-            (local_calls.iter().enumerate()).filter_map(|(at, call)| call.in_closure.then_some(at));
-        let (calls, local_calls): (Vec<usize>, Vec<usize>) =
-            (calls.collect(), local_calls.collect());
-        if calls.is_empty() && local_calls.is_empty() {
+    // constraint: the closure marks ride after every other record, as the positions of the calls a closure holds, then
+    // of the local calls, then of the uses where a closure holds one; an extraction with none writes nothing, and one
+    // whose closures hold no use writes no third list, so each is written as before the marks it lacks existed
+    fn closures(&mut self, calls: &[CallRef], local_calls: &[LocalCall], uses: &[UseRef]) {
+        let calls = marked(calls.iter().map(|call| call.in_closure));
+        let local_calls = marked(local_calls.iter().map(|call| call.in_closure));
+        let uses = marked(uses.iter().map(|site| site.in_closure));
+        if calls.is_empty() && local_calls.is_empty() && uses.is_empty() {
             return;
         }
-        for positions in [calls, local_calls] {
+        let lists = 2 + usize::from(!uses.is_empty());
+        for positions in [calls, local_calls, uses].into_iter().take(lists) {
             let written = self.len(positions.len());
             for &at in &positions[..written] {
                 self.uint(u32::try_from(at).unwrap_or(u32::MAX));
@@ -527,6 +542,7 @@ impl<'a> Reader<'a> {
             receiver,
             access,
             line: self.uint()?,
+            in_closure: false,
         })
     }
 
@@ -577,6 +593,8 @@ mod tests {
         if let Some(call) = calls.last_mut() {
             call.argument_types = Some("fi|;a::b;=std".to_owned());
         }
+        let mut uses = every_receiver_and_access();
+        uses[1].in_closure = true;
 
         RawExtraction {
             symbols: vec![method, free],
@@ -594,7 +612,7 @@ mod tests {
                 in_closure: true,
                 ..LocalCall::new(SymbolId(0), SymbolId(1), 5)
             }],
-            uses: every_receiver_and_access(),
+            uses,
             local_symbols: vec![SymbolId(1)],
             re_exports: vec![RawReExport {
                 local_name: "*".to_owned(),
@@ -695,6 +713,7 @@ mod tests {
             receiver,
             access,
             line: 7,
+            in_closure: false,
         };
         vec![
             site(
@@ -783,6 +802,23 @@ mod tests {
     }
 
     #[test]
+    fn the_uses_a_closure_holds_ride_as_a_third_list_that_only_a_marked_use_writes() {
+        let read = |line| UseRef::new(SymbolId(0), "n".to_owned(), Receiver::Bare, line);
+        let unmarked = RawExtraction {
+            symbols: vec![Symbol::new("f", SymbolKind::Function, 1, 3)],
+            uses: vec![read(2), read(3)],
+            ..RawExtraction::default()
+        };
+        let mut marked = unmarked.clone();
+        marked.uses[1].in_closure = true;
+
+        let bytes = encoded(&marked);
+
+        assert_eq!(bytes, [encoded(&unmarked), vec![0, 0, 1, 1]].concat());
+        assert_eq!(RawExtraction::decode(&bytes), Some(marked));
+    }
+
+    #[test]
     fn bytes_that_are_not_exactly_one_encoding_decode_to_nothing() {
         let bytes = encoded(&every_channel());
         let truncated = &bytes[..bytes.len() - 1];
@@ -800,6 +836,7 @@ mod tests {
                 receiver: Receiver::Bare,
                 access: Access::Read,
                 line: 1,
+                in_closure: false,
             }],
             ..RawExtraction::default()
         });
