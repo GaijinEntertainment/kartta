@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::fmt::Write;
 
 use kartta::Engine;
-use kartta_fs::{Index, Line, LineKind, Matches, Narrowing};
+use kartta_fs::{Index, Line, LineKind, Matches};
 
 use super::Found;
 use crate::llmxml::line;
@@ -574,8 +574,8 @@ fn no_match(pattern: &str) -> String {
     text
 }
 
-/// The lines that end a section that matched: what the limit left out, and, where the content index narrowed the
-/// search, that the files left unsearched are the only others that can match.
+/// The lines that end a section that matched: what the limit left out, and that the files left unsearched are the only
+/// others that can match.
 fn footers(matches: &Matches<'_>, shape: &Shape) -> Vec<String> {
     let mut footers = Vec::new();
     if matches.truncated() && !matches.cancelled() {
@@ -593,12 +593,12 @@ fn footers(matches: &Matches<'_>, shape: &Shape) -> Vec<String> {
     footers
 }
 
-/// `, the only other files that can match`, where the content index narrowed the search and it left files unsearched,
-/// as of the content the build read, and ` besides <n> not read` where files over the size bound or unreadable could
-/// match too; empty otherwise.
+/// `, the only other files that can match`, where the search left files unsearched: every other candidate was read, or
+/// ruled out by the content index as of the content the build read. ` besides <n> not read` where files over the size
+/// bound or unreadable could match too; empty where nothing was left unsearched.
 fn bound(matches: &Matches<'_>) -> String {
     let unsearched = matches.unsearched();
-    if unsearched == 0 || matches.narrowing() != Narrowing::Narrowed {
+    if unsearched == 0 {
         return String::new();
     }
     let files = if unsearched == 1 { "file" } else { "files" };
