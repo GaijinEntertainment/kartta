@@ -29,9 +29,10 @@
 //!   through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. Past the
 //!   first level of callers, those in test code are counted on the level's line and not listed. A `~` mark names the
 //!   tier that bound a use the explicit set marks `likely`, as `~import` for one bound through what the caller's
-//!   file imports or includes, `?` marks one it marks `guess`, and a legend ends an answer that holds a mark. The
-//!   files whose top level uses the symbol, or calls a caller, follow their level's blocks under a line that counts
-//!   them, a block each with the first line that names it, as a use in file-level code
+//!   file imports or includes, `?` marks one it marks `guess`, and a legend ends an answer that holds a mark, saying
+//!   too that an unmarked use is bound exactly. The files whose top level uses the symbol, or calls a caller, follow
+//!   their level's blocks under a line that counts them, a block each with the first line that names it, as a use in
+//!   file-level code
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)); past the first level, the level's line counts them
 //!   too, and an answer that lists one there ends saying once that file-level code has no caller, so a walk ends at
 //!   its file. What the symbol's language records nowhere, a type's
