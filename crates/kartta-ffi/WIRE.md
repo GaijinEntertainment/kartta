@@ -87,7 +87,7 @@ is no substitute: its `-lunwind` fails on Alpine, where gcc brings the unwinder.
   order.
 - `grep`: params [`GrepParams`](#grepparams), answer [`GrepView`](#grepview). Searches file content.
 - `implementations`: params [`ImplementationsParams`](#implementationsparams), answer [`Matches`](#matches) of
-  [`Implementations`](#implementations). The types that implement or extend a type.
+  [`ImplementationsView`](#implementationsview). The types that implement or extend a type.
 - `list`: params [`ListParams`](#listparams), answer [`ListView`](#listview). A directory's entries.
 - `merge_cache`: params [`MergeCacheParams`](#mergecacheparams), answer [`MergeCacheAnswer`](#mergecacheanswer). Merges
   a content cache directory with no build, as a build that names the directory merges it at its end: folds its packs
@@ -1058,6 +1058,15 @@ A call or a use of the symbol's name that bound no definition, since several may
 - `exact` (boolean, always): The name is the query as written.
 - `fuzzy` (boolean, always): The fill-up by characters found it.
 
+### ImplementationsView
+
+The fields of [`Implementations`](#implementations), and:
+
+- `unnamed_implementors` (array of [`UnnamedImplementor`](#unnamedimplementor), optional): The implementors that
+  `root`'s language admits and `found` cannot hold, because they never name `root`, as the MCP's
+  `find_implementations` notes them. `blanket_impls` names the impls that give it to types instead. Absent when
+  none.
+
 ### Implementations
 
 - `root` ([`Definition`](#definition), always): The type asked about.
@@ -1514,3 +1523,12 @@ The highest band whose rule holds answers.
 - `one_edit`: It names no definition of any kind, and these are named one edit from it.
 - `other_kind`: It names definitions and none is of a kind the method selects: these are every one of them, wherever
   it lies. Only `references` and `implementations` refuse a kind, so only they carry it.
+
+### UnnamedImplementor
+
+- `embedded_field`: Of a Go interface, a type that holds one of its methods through an embedded field.
+- `members`: Of a TypeScript interface, a TypeScript type alias that declares members, a class of a TypeScript file
+  that declares no private member, or a Python class whose bases list typing's `Protocol`, a type that implements it
+  by its members alone.
+- `aliased_type`: Of a type alias that declares no members, a type that implements or extends the type it aliases,
+  without naming the alias: `implementations` of that type lists them.

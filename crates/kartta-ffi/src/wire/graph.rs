@@ -618,6 +618,100 @@ struct ImplementorDef<'g> {
     by_method_set: bool,
 }
 
+/// An implementations part with the implementors its root's language admits that `found` cannot hold, as
+/// `find_implementations` of the MCP notes them.
+#[derive(Serialize)]
+pub(crate) struct ImplementationsView<'g> {
+    #[serde(flatten)]
+    implementations: Wired<Implementations<'g>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unnamed_implementors: Vec<UnnamedImplementor>,
+}
+
+impl<'g> ImplementationsView<'g> {
+    // constraint: `unnamed_implementors` in kartta-mcp's `render/symbols.rs` notes the same implementors, so a root one
+    // of them gains or loses changes this one too
+    /// The part `graph` answered with `implementations`.
+    pub(crate) fn new(graph: &str, implementations: Implementations<'g>) -> Self {
+        let kind = implementations.root.kind;
+        let interface = kind == SymbolKind::Interface;
+        let members = match graph {
+            "jsts" => interface || by_members_alone(&implementations),
+            "python" => is_protocol(&implementations),
+            _ => false,
+        };
+        let aliased = kind == SymbolKind::TypeAlias && implementations.root_members.is_empty();
+        let unnamed_implementors = [
+            (
+                graph == "go" && interface,
+                UnnamedImplementor::EmbeddedField,
+            ),
+            (members, UnnamedImplementor::Members),
+            (aliased, UnnamedImplementor::AliasedType),
+        ]
+        .into_iter()
+        .filter_map(|(admitted, unnamed)| admitted.then_some(unnamed))
+        .collect();
+        Self {
+            implementations: Wired(implementations),
+            unnamed_implementors,
+        }
+    }
+}
+
+/// An implementor an implementations part cannot list, because it never names the root.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum UnnamedImplementor {
+    /// A Go type that holds a method of the interface through an embedded field.
+    EmbeddedField,
+    /// A type that implements a TypeScript interface, a TypeScript class or type alias, or a Python protocol by its
+    /// members alone.
+    Members,
+    /// A type that implements or extends the type an alias aliases, without naming the alias.
+    AliasedType,
+}
+
+/// Whether a TypeScript class or type alias admits a type that implements it by its members alone: an alias that
+/// declares members, and a class of a TypeScript file whose members are all exported.
+fn by_members_alone(found: &Implementations<'_>) -> bool {
+    match found.root.kind {
+        SymbolKind::TypeAlias => !found.root_members.is_empty(),
+        SymbolKind::Class => {
+            is_typescript(found.root.file)
+                && found.root_members.iter().all(|member| member.exported)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a Python class is a protocol, its bases listing typing's `Protocol`: spelled so where no import binds its
+/// first name to a module outside the repository, and named `Protocol` in `typing` or `typing_extensions` where one
+/// does.
+fn is_protocol(found: &Implementations<'_>) -> bool {
+    let modules = found.root_parent_modules.iter().copied();
+    (found.root_parents.iter().zip(modules)).any(|(parent, module)| {
+        let spelled = matches!(
+            *parent,
+            "Protocol" | "typing.Protocol" | "typing_extensions.Protocol"
+        );
+        let named = *parent == "Protocol"
+            || (parent.split_once('.')).is_some_and(|(_, name)| name == "Protocol");
+        module.map_or(spelled, |module| {
+            named && matches!(module, "typing" | "typing_extensions")
+        })
+    })
+}
+
+/// Whether the file at `path` is a TypeScript one, by its extension in any case.
+fn is_typescript(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["ts", "tsx", "mts", "cts"]
+            .iter()
+            .any(|typescript| extension.eq_ignore_ascii_case(typescript))
+    })
+}
+
 #[derive(Debug, Serialize)]
 #[expect(
     clippy::struct_excessive_bools,

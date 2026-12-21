@@ -30,7 +30,10 @@
             "qualified_name": "lib.flusher"
           },
           "total": 1,
-          "unexpanded": 1
+          "unexpanded": 1,
+          "unnamed_implementors": [
+            "embedded_field"
+          ]
         }
       ]
     }

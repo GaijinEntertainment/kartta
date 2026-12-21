@@ -1131,6 +1131,11 @@ export type Implementations = {
 	 * order: the types they give it are none of `found`.
 	 */
 	blanket_impls?: Array<{file: string; line: number}>;
+	/**
+	 * The implementors `root`'s language admits that `found` cannot hold, because they never name `root`:
+	 * `embedded_field`, `members` or `aliased_type`; absent when none.
+	 */
+	unnamed_implementors?: string[];
 };
 
 /** The params of `dead_code`. */

@@ -583,6 +583,9 @@ type Implementations struct {
 	// BlanketImpls lists the impls that give Root to every type their bounds admit, as Rust's impl<T: Display> Tr for T
 	// does, in path order: the types they give it are none of Found.
 	BlanketImpls []BlanketImpl `json:"blanket_impls,omitempty"`
+	// UnnamedImplementors names the implementors Root's language admits that Found cannot hold, because they never name
+	// Root: embedded_field, members or aliased_type.
+	UnnamedImplementors []string `json:"unnamed_implementors,omitempty"`
 }
 
 // BlanketImpl is an impl that names no type it gives its trait to, where it starts.
