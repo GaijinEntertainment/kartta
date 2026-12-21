@@ -302,7 +302,7 @@ impl Walk<'_> {
     /// Whether `node` is declared in a namespace or at the top of its file, outside every type.
     fn in_namespace(node: Node<'_>) -> bool {
         parent_past_conditionals(node).is_some_and(|parent| match parent.kind() {
-            "compilation_unit" => true,
+            "compilation_unit" | "file_scoped_namespace_declaration" => true,
             "declaration_list" => parent
                 .parent()
                 .is_some_and(|outer| outer.kind() == "namespace_declaration"),
