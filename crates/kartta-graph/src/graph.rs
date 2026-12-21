@@ -14,10 +14,9 @@ use kartta_lang::{
 use crate::order::PathOrder;
 use crate::resolve::derives;
 use crate::stored::{
-    Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding,
-    StoredBlanketImpl, StoredCall, StoredCallable, StoredFile, StoredLocalCall, StoredReExport,
-    StoredSymbol, StoredUse, SymbolAt, TypeTexts, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR,
-    ValueTypes,
+    Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
+    StoredCallable, StoredFile, StoredImplSite, StoredLocalCall, StoredReExport, StoredSymbol,
+    StoredUse, SymbolAt, TypeTexts, UseAt, UseReceiver, VALUE_TYPE_SEPARATOR, ValueTypes,
 };
 use crate::strings::{Str, Strings};
 use crate::task::TaskTerms;
@@ -58,7 +57,7 @@ pub struct Graph {
     // constraint: by slot and apart from `StoredFile`, as only a language of modules marks a file so
     exports_only: HashSet<u32, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a Rust file holds one, and few of those
-    blanket_impls: HashMap<u32, Box<[StoredBlanketImpl]>, FixedState>,
+    blanket_impls: HashMap<u32, Box<[StoredImplSite]>, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a C++ file that names its library's namespace in a
     // `using` holds one, and few of those
     library_uses: HashMap<u32, Box<[HeldLibraryUse]>, FixedState>,
@@ -380,7 +379,13 @@ impl Graph {
             self.exports_only.insert(slot);
         }
         if !extraction.blanket_impls.is_empty() {
-            let held = self.store_blanket_impls(extraction);
+            let held = self.store_impl_sites((extraction.blanket_impls.iter()).map(|blanket| {
+                (
+                    &*blanket.interface,
+                    blanket.interface_file.as_deref(),
+                    blanket.line,
+                )
+            }));
             self.blanket_impls.insert(slot, held);
         }
         if !extraction.library_uses.is_empty() {
@@ -932,21 +937,22 @@ impl Graph {
         }
     }
 
-    fn store_blanket_impls(&mut self, extraction: &Extraction) -> Box<[StoredBlanketImpl]> {
-        (extraction.blanket_impls.iter())
-            .map(|blanket| StoredBlanketImpl {
-                interface: self.strings.intern(&blanket.interface),
-                interface_file: (blanket.interface_file.as_deref())
-                    .map(|file| self.strings.intern(file)),
-                line: blanket.line,
+    fn store_impl_sites<'e>(
+        &mut self,
+        sites: impl Iterator<Item = (&'e str, Option<&'e str>, u32)>,
+    ) -> Box<[StoredImplSite]> {
+        sites
+            .map(|(interface, interface_file, line)| StoredImplSite {
+                interface: self.strings.intern(interface),
+                interface_file: interface_file.map(|file| self.strings.intern(file)),
+                line,
             })
             .collect()
     }
 
     /// Each blanket impl the graph holds, with the slot of its file.
-    pub(crate) fn blanket_impls(&self) -> impl Iterator<Item = (u32, &StoredBlanketImpl)> {
-        (self.blanket_impls.iter())
-            .flat_map(|(&slot, held)| held.iter().map(move |blanket| (slot, blanket)))
+    pub(crate) fn blanket_impls(&self) -> impl Iterator<Item = (u32, &StoredImplSite)> {
+        each_site(&self.blanket_impls)
     }
 
     fn store_assertions(&mut self, extraction: &Extraction) -> Box<[StoredAssertion]> {
@@ -1442,6 +1448,12 @@ pub(crate) fn listed<'a, K: Eq + Hash, T>(
     key: &K,
 ) -> &'a [T] {
     index.get(key).map_or(&[], Vec::as_slice)
+}
+
+fn each_site(
+    held: &HashMap<u32, Box<[StoredImplSite]>, FixedState>,
+) -> impl Iterator<Item = (u32, &StoredImplSite)> {
+    (held.iter()).flat_map(|(&slot, held)| held.iter().map(move |site| (slot, site)))
 }
 
 pub(crate) fn distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> Vec<T> {

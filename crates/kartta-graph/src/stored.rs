@@ -612,7 +612,7 @@ pub(crate) struct StoredAssertion {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct StoredBlanketImpl {
+pub(crate) struct StoredImplSite {
     pub(crate) interface: Str,
     pub(crate) interface_file: Option<Str>,
     pub(crate) line: u32,
