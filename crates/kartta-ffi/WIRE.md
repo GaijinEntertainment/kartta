@@ -1065,8 +1065,8 @@ The fields of [`Implementations`](#implementations), and:
 
 - `unnamed_implementors` (array of [`UnnamedImplementor`](#unnamedimplementor), optional): The implementors that
   `root`'s language admits and `found` cannot hold, because they never name `root`, as the MCP's
-  `find_implementations` notes them. `blanket_impls` names the impls that give it to types instead. Absent when
-  none.
+  `find_implementations` notes them, but for a Rust type outside the graph that an impl gives `root`, which the wire
+  does not carry. `blanket_impls` names the impls that give it to types instead. Absent when none.
 
 ### Implementations
 

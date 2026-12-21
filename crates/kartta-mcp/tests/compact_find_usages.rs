@@ -938,6 +938,42 @@ fn a_type_whose_language_records_no_use_of_a_type_says_so() {
 }
 
 #[test]
+fn a_rust_trait_counts_the_impls_that_give_it_to_types_outside_the_graph() {
+    let tree = tree(&[
+        ("Cargo.toml", "[package]\nname = \"app\"\n"),
+        (
+            "src/lib.rs",
+            "mod held;\n\npub trait Tr {}\n\nimpl Tr for u32 {}\n\nimpl<T> Tr for Vec<T> {}\n\npub trait Other {}\n\n\
+             impl Other for i64 {}\n",
+        ),
+        (
+            "src/held.rs",
+            "use crate::Tr;\n\npub struct Held;\n\nimpl Tr for Held {}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Tr"}));
+    let file = usages(&mut client, tree.path(), &json!({"of": "src/lib.rs"}));
+    let other = usages(&mut client, tree.path(), &json!({"of": "Other"}));
+
+    assert!(
+        answer.contains("src/held.rs")
+            && answer.contains("\n2 impls give it to types outside the graph"),
+        "{answer}"
+    );
+    assert!(
+        file.contains("src/held.rs")
+            && file.contains("\n3 impls give its traits to types outside the graph"),
+        "{file}"
+    );
+    assert!(
+        other.contains(": no bound use\n1 impl gives it to types outside the graph\n"),
+        "{other}"
+    );
+}
+
+#[test]
 fn a_miss_answers_the_names_one_edit_from_it() {
     let tree = module();
     let mut client = compact(tree.path());

@@ -12,8 +12,8 @@ use kartta::{
 use kartta_fs::Index;
 
 use super::{
-    FileUsers, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject, USE_FILES, Usages, Used,
-    WALKED,
+    FileUsers, ImplementorsLeftOut, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject,
+    USE_FILES, Usages, Used, WALKED,
 };
 use crate::render::{Graphless, SUGGESTIONS, kind, span};
 use crate::server::compact::{counted, echoed, left_out_line};
@@ -561,6 +561,22 @@ fn top_level<'s, 'g>(usages: &'s Usages<'g>, depth: u32) -> Option<TopLevel<'s, 
     })
 }
 
+/// The lines that count the impls that give a type to types its implementors leave out.
+fn given_unlisted(draft: &mut Draft<'_, '_>, left_out: &ImplementorsLeftOut) {
+    if left_out.blanket_impls > 0 {
+        draft.line(format!(
+            "{} give it to types they do not name",
+            counted(left_out.blanket_impls, "blanket impl", "blanket impls")
+        ));
+    }
+    if left_out.outside_type_impls > 0 {
+        draft.line(format!(
+            "{} it to types outside the graph",
+            counted(left_out.outside_type_impls, "impl gives", "impls give")
+        ));
+    }
+}
+
 /// The lines that end a symbol's section: what the walk and the implementors left out, why it has no use, and the
 /// sites of its name that bound none.
 fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
@@ -576,21 +592,14 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
             "the walk stopped at {WALKED} symbols: levels past {whole} are partial, {turned_away} callers turned away"
         ));
     }
-    if usages.implementors_unlisted > 0 {
-        draft.line(format!(
-            "{} more implementors not read",
-            usages.implementors_unlisted
-        ));
+    let left_out = &usages.implementors_left_out;
+    if left_out.past > 0 {
+        draft.line(format!("{} more implementors not read", left_out.past));
     }
     if usages.loose > 0 {
         draft.line(loose(usages.loose));
     }
-    if usages.blanket_impls > 0 {
-        draft.line(format!(
-            "{} give it to types they do not name",
-            counted(usages.blanket_impls, "blanket impl", "blanket impls")
-        ));
-    }
+    given_unlisted(draft, left_out);
     let silent = usages.rows.is_empty()
         && usages.loose == 0
         && usages.top_level.is_empty()
@@ -780,6 +789,12 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
         draft.line(format!(
             "{} more implementors not read",
             users.implementors_unlisted
+        ));
+    }
+    if users.outside_type_impls > 0 {
+        draft.line(format!(
+            "{} its traits to types outside the graph",
+            counted(users.outside_type_impls, "impl gives", "impls give")
         ));
     }
     if !users.ambiguous.is_empty() {

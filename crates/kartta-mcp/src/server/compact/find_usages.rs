@@ -41,9 +41,11 @@
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)); past the first level, the level's line counts them
 //!   too, first where the level holds no caller, and an answer that lists one there ends saying once that file-level
 //!   code has no caller, so a walk ends at its file. What the symbol's language records nowhere, a type's
-//!   uses as one or a kind of value's reads and writes, is said. A file's or a span's section says what its language
-//!   counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language
-//!   records nowhere for the kinds it defines.
+//!   uses as one or a kind of value's reads and writes, is said. A type's section counts the impls that give it to
+//!   types its implementors leave out, blanket impls and impls for types outside the graph, and a file's the impls
+//!   that give its traits to types outside the graph. A file's or a span's section says what its language counts as
+//!   including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language records
+//!   nowhere for the kinds it defines.
 //! - **A changed file.** A file that no longer has the size the index read, or no longer reads, is marked `(changed
 //!   since indexed)` after its path, or after a site's line where that line names the file, since the uses the graph
 //!   recorded may sit on other lines now; an answer that shows the mark ends with a line, outside the budget, that
@@ -353,9 +355,7 @@ pub(super) struct Usages<'g> {
     pub(super) ambiguous_other_arity: usize,
     /// For a callable, the uses of its name outside a call that bound no definition, in the engine's order.
     pub(super) ambiguous_uses: Vec<Ambiguous<'g>>,
-    /// The implementors past those listed, and the blanket impls that give the type to types they name none of.
-    pub(super) implementors_unlisted: usize,
-    pub(super) blanket_impls: usize,
+    pub(super) implementors_left_out: ImplementorsLeftOut,
     /// The caller levels the call asked for, and what the walk over them left out.
     pub(super) depth: u32,
     pub(super) unexpanded: usize,
@@ -365,6 +365,15 @@ pub(super) struct Usages<'g> {
     pub(super) unrecorded: Option<&'static str>,
     /// The uses `exact` left out, as the engine counts the callers its floor leaves out.
     pub(super) loose: usize,
+}
+
+/// What the rows of a type's implementors leave out: the implementors the engine counts past them, the blanket impls
+/// that give the type to types they name none of, and the impls that give it to types outside the graph.
+#[derive(Debug, Default)]
+pub(super) struct ImplementorsLeftOut {
+    pub(super) past: usize,
+    pub(super) blanket_impls: usize,
+    pub(super) outside_type_impls: usize,
 }
 
 /// One place that uses a subject.
@@ -416,6 +425,8 @@ pub(super) struct FileUsers<'g> {
     pub(super) unrecorded: Vec<&'static str>,
     /// The implementors of its parent types the engine counts past those it lists.
     pub(super) implementors_unlisted: usize,
+    /// The impls that give its traits to types outside the graph.
+    pub(super) outside_type_impls: usize,
     /// The uses `exact` left out.
     pub(super) loose: usize,
     /// The other files whose top level calls or uses one of its definitions that no type owns, each once with its
@@ -671,7 +682,7 @@ impl<'g> Ask<'g, '_> {
             confidence: site.confidence,
             in_closure: site.in_closure,
         }));
-        let (implementors, implementors_unlisted, blanket_impls) = implementors(graph, &symbol);
+        let (implementors, implementors_left_out) = implementors(graph, &symbol);
         rows.extend(implementors);
         let loose = left_out_below(self.floor, walk.as_ref(), &mut rows, &mut top_level);
         let callable = walk.is_some();
@@ -686,8 +697,7 @@ impl<'g> Ask<'g, '_> {
             ambiguous_other_arity: references.ambiguous_other_arity,
             ambiguous,
             ambiguous_uses,
-            implementors_unlisted,
-            blanket_impls,
+            implementors_left_out,
             depth: self.depth,
             unexpanded: walked.unexpanded,
             turned_away: walked.turned_away,
@@ -838,14 +848,16 @@ impl Walked {
     }
 }
 
-/// The rows of the implementors of `symbol` when it is a type others name as a parent, with how many the engine
-/// counts past them and how many blanket impls give it to types they name none of.
-fn implementors<'g>(graph: &'g Graph, symbol: &Definition<'g>) -> (Vec<Row<'g>>, usize, usize) {
+/// The rows of the implementors of `symbol` when it is a type others name as a parent, with what they leave out.
+fn implementors<'g>(
+    graph: &'g Graph,
+    symbol: &Definition<'g>,
+) -> (Vec<Row<'g>>, ImplementorsLeftOut) {
     if !is_parent(symbol.kind) {
-        return (Vec::new(), 0, 0);
+        return (Vec::new(), ImplementorsLeftOut::default());
     }
     let Some(found) = graph.implementations(pinned(symbol), u32::MAX, IMPLEMENTORS) else {
-        return (Vec::new(), 0, 0);
+        return (Vec::new(), ImplementorsLeftOut::default());
     };
     let rows = (found.found.iter())
         .map(|implementor| Row {
@@ -862,11 +874,12 @@ fn implementors<'g>(graph: &'g Graph, symbol: &Definition<'g>) -> (Vec<Row<'g>>,
             in_closure: false,
         })
         .collect();
-    (
-        rows,
-        found.total - found.found.len(),
-        found.blanket_impls.len(),
-    )
+    let left_out = ImplementorsLeftOut {
+        past: found.total - found.found.len(),
+        blanket_impls: found.blanket_impls.len(),
+        outside_type_impls: found.outside_type_impls.len(),
+    };
+    (rows, left_out)
 }
 
 /// The users of the definitions `segment` holds, outside `file`: their callers, a value's users, a type's uses as a
@@ -881,6 +894,7 @@ fn file_users<'g>(
     let mut ambiguous = Vec::new();
     let mut ambiguous_other_arity = Vec::new();
     let mut implementors_unlisted = 0;
+    let mut outside_type_impls = 0;
     let mut top_level: Vec<FileScope<'g>> = Vec::new();
     let mut member_scope: Vec<&'g str> = Vec::new();
     let mut unresolved = Vec::new();
@@ -910,8 +924,9 @@ fn file_users<'g>(
         if let Some(access) = access {
             rows.extend(uses_as(graph, definition, access).filter(|row| row.file != file));
         }
-        let (implementors, unlisted, _) = implementors(graph, definition);
-        implementors_unlisted += unlisted;
+        let (implementors, left_out) = implementors(graph, definition);
+        implementors_unlisted += left_out.past;
+        outside_type_impls += left_out.outside_type_impls;
         let target = Some(definition.name);
         rows.extend(
             (implementors.into_iter())
@@ -932,11 +947,6 @@ fn file_users<'g>(
                 .is_err()
         })
         .count();
-    let mut unrecorded: Vec<&'static str> = (segment.symbols.iter())
-        .filter_map(|symbol| unrecorded(graph, symbol.definition.kind))
-        .collect();
-    unrecorded.sort_unstable();
-    unrecorded.dedup();
     unresolved.sort_unstable_by_key(|&(name, files)| (std::cmp::Reverse(files), name));
     FileUsers {
         file,
@@ -947,14 +957,25 @@ fn file_users<'g>(
         ambiguous,
         ambiguous_other_arity,
         includers: graph.conventions().includers,
-        unrecorded,
+        unrecorded: unrecorded_kinds(graph, &segment.symbols),
         implementors_unlisted,
+        outside_type_impls,
         loose: 0,
         top_level,
         top_level_members,
         unresolved,
         depth: 1,
     }
+}
+
+/// What the language of `graph` records nowhere for the kinds `symbols` define, each once.
+fn unrecorded_kinds(graph: &Graph, symbols: &[kartta::SegmentSymbol<'_>]) -> Vec<&'static str> {
+    let mut unrecorded: Vec<&'static str> = (symbols.iter())
+        .filter_map(|symbol| unrecorded(graph, symbol.definition.kind))
+        .collect();
+    unrecorded.sort_unstable();
+    unrecorded.dedup();
+    unrecorded
 }
 
 /// Drops the `rows` bound below `floor` and counts them.

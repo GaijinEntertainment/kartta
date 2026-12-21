@@ -619,7 +619,8 @@ struct ImplementorDef<'g> {
 }
 
 /// An implementations part with the implementors its root's language admits that `found` cannot hold, as
-/// `find_implementations` of the MCP notes them.
+/// `find_implementations` of the MCP notes them, but for a Rust type outside the graph an impl gives the root, which
+/// the wire does not carry.
 #[derive(Serialize)]
 pub(crate) struct ImplementationsView<'g> {
     #[serde(flatten)]
@@ -629,8 +630,8 @@ pub(crate) struct ImplementationsView<'g> {
 }
 
 impl<'g> ImplementationsView<'g> {
-    // constraint: `unnamed_implementors` in kartta-mcp's `render/symbols.rs` notes the same implementors, so a root one
-    // of them gains or loses changes this one too
+    // constraint: `unnamed_implementors` in kartta-mcp's `render/symbols.rs` notes the same implementors, Rust types
+    // outside the graph aside, so a root one of them gains or loses changes this one too
     /// The part `graph` answered with `implementations`.
     pub(crate) fn new(graph: &str, implementations: Implementations<'g>) -> Self {
         let kind = implementations.root.kind;
