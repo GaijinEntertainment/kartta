@@ -214,6 +214,7 @@ lost, and what would reopen it.
 - [3.261 Mark a call or a use made inside a function literal of its user](/design-docs/adr/3.261-closure-calls.md)
 - [3.263 Rank a tree's files by the words of a task](/design-docs/adr/3.263-task-file-search.md)
 - [3.264 Keep room under a callee walk's cap for the callees calls bind](/design-docs/adr/3.264-callee-walk-cap.md)
+- [3.265 List the classes a register call registers with a type as its implementors](/design-docs/adr/3.265-registered-implementors.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 
 ## crates/kartta-lang
