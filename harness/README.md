@@ -123,8 +123,8 @@ refresh measurement on a tree with no history to replay; `selftest` checks it ov
 What one server does with a scripted session the plan never asks: `client` drives a server through a JSON script of
 calls, raw requests, sleeps and file edits (the sessions and fixtures live in `audit/`), and the other actions measure
 `tools/list`, answer sizes, caps, cancellation and the handshake. `agent` asks an agent questions through `claude -p`
-with the server as its only tool, and grades the tool it picked, its arguments and its answer; `selftest` checks that
-grading with a stand-in agent.
+with the server, of either tool set, as its only tool, and grades the tool it picked, its arguments and its answer;
+`selftest` checks that grading with a stand-in agent.
 
 ### Agent evaluation: `harness eval` (`notes/agent-eval.md`)
 
@@ -203,8 +203,8 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   its own per revision: two revisions built by hand into one target reused each other's path-crate artifacts and
   failed to compile (#1627).
 - `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off`
-  and `KARTTA_UPDATE_CHECK=off`, the default of every server the harness starts, which `audit client --env` and an
-  eval arm's `env` can change,
+  and `KARTTA_UPDATE_CHECK=off`, the default of every server the harness starts, which `audit client --env`,
+  `audit agent`'s question file or `--tools`, and an eval arm's `env` can change,
   runs `index_repo` on the tree, then runs the plan below. A server that lists `index_root` (kartta #170 on) gets it as
   `index_root` and the tree's root on every later call, through the `Dialect` `notes/mcp-answers.md` describes; the
   answers file keeps the plan's words either way. An index call that fails stops the run with exit 1. It writes a `meta`

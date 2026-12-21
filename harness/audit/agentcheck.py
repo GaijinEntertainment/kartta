@@ -4,13 +4,15 @@ server and no built-in tools, then record the first kartta tool the agent called
 carried the expected arguments and was accepted, and whether the final answer holds the expected facts.
 
 usage: harness audit agent <kartta-mcp> <questions.json> <out-dir> [--root ROOT] [--threads N] [--parallel N] [--only id,id]
-                     [--model sonnet]
+                     [--model sonnet] [--tools explicit|compact]
 
 questions.json: {"root": "<abs root>" or "{kartta}" for the configured checkout, "questions": [{"id", "tool": name | [names], "q": prompt,
   "args": {"key" | "key|key": regex on the argument (strings bare, other values as JSON, absent as undefined)},
-  "answer": [regex, ...]}]}. --root asks about another checkout than the file names, as one at a unit's own base.
-harness/audit/questions.json holds 38 questions over the kartta repository, two per tool, written at 23ced88b; an
-answer regex that counts files reads that state, so point --root at a checkout of it to grade answers as written.
+  "answer": [regex, ...]}], "tools": "compact" for a file written for the compact set}. --root asks about another
+checkout than the file names, as one at a unit's own base. --tools sets the server's KARTTA_TOOLS, by default the
+file's "tools" or explicit. harness/audit/questions.json holds 38 questions over the kartta repository, two per
+explicit tool, and questions-compact.json 33 over the compact set, both written at 23ced88b; an answer regex that
+counts files reads that state, so point --root at a checkout of it to grade answers as written.
 The server starts on the root, so a call that names none answers for it. index_root and index_stats calls are
 skipped as bookkeeping when finding the first tool, unless the question expects one of them. A call the server refused
 only because its root holds no index (`has not indexed`) counts as accepted: the server took its arguments. Each
@@ -92,9 +94,9 @@ def grade(transcript, question):
             "ran": ran}
 
 
-def run(binary, root, threads, cwd, out_dir, model, question):
+def run(binary, root, threads, tools, cwd, out_dir, model, question):
     config = json.dumps({"mcpServers": {"kartta": {"command": binary, "args": [root],
-                                                    "env": {"KARTTA_TOOLS": "explicit", "KARTTA_WATCH": "off",
+                                                    "env": {"KARTTA_TOOLS": tools, "KARTTA_WATCH": "off",
                                                             "KARTTA_UPDATE_CHECK": "off", "KARTTA_THREADS": threads}}}})
     prompt = f"Repository root: {root}\n\n{question['q']}\nAnswer in a few lines."
     try:
@@ -120,9 +122,11 @@ def main():
     model = option("--model", "sonnet")
     root = option("--root", None)
     threads = option("--threads", "2")
+    tools = option("--tools", None)
     binary, questions_path, out_dir = sys.argv[1:4]
     with open(questions_path, encoding="utf-8") as handle:
         spec = json.load(handle)
+    tools = tools or spec.get("tools", "explicit")
     root = os.path.abspath(root) if root else spec["root"]
     if root == "{kartta}":
         import harnesscfg
@@ -132,7 +136,8 @@ def main():
     cwd = os.path.join(out_dir, "cwd")
     os.makedirs(cwd, exist_ok=True)
     with ThreadPoolExecutor(parallel) as pool:
-        rows = list(pool.map(lambda q: run(os.path.abspath(binary), root, threads, cwd, out_dir, model, q), questions))
+        rows = list(pool.map(lambda q: run(os.path.abspath(binary), root, threads, tools, cwd, out_dir, model, q),
+                             questions))
     with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as handle:
         json.dump(rows, handle, indent=1)
     for row in rows:
