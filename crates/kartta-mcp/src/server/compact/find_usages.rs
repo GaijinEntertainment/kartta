@@ -10,8 +10,8 @@
 //! - **`exact`.** `exact: true` lists only the uses the explicit set leaves unmarked: the callers walk takes
 //!   `SAME_FILE` as its floor, so a deeper level follows exact calls alone, and the other uses and file-level users
 //!   bound below it are dropped. A section counts what it left out, the callers and file-level users the walk's floor
-//!   left out as the engine counts them; a span's reach still counts every bound call. The legend of an answer that
-//!   holds a mark names it, and the schema does not, since the compact `tools/list` has no room for it.
+//!   left out as the engine counts them; a span's reach still counts every bound call. The schema declares it, and the
+//!   legend of an answer that holds a mark names it too.
 //! - **The queries.** A name's references query selects as the explicit `find_references` does, and each definition
 //!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
 //!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
@@ -112,21 +112,20 @@ impl Server {
     #[tool(
         name = "find_usages",
         description = "Find every place that calls, reads, writes, implements or imports a symbol or a file, with \
-                       its line where the graph records one, in place of a text search; several subjects in one call.",
+                       its line where recorded, in place of a text search; several subjects in one call.",
         input_schema = schema(
             vec![
                 (
                     "of",
                     json!({
                         "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
-                        "description": "A name or Owner.name; Name@path or Name@path:line, one definition; a \
-                                        file path, users of all it defines; path:10-40, what an edit of those lines \
-                                        reaches."
+                        "description": "A name or Owner.name, alone or as Name@path[:line]; a file path, users \
+                                        of all it defines; path:10-40, what an edit there reaches."
                     })
                 ),
                 (
                     "depth",
-                    json!({"type": "integer", "description": "Caller levels to follow: 1 by default, up to 3."})
+                    json!({"type": "integer", "description": "Caller levels: 1 by default, up to 3."})
                 ),
                 (
                     "language",
@@ -134,6 +133,10 @@ impl Server {
                         "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                         "description": "Only this language, as go, cpp or typescript."
                     })
+                ),
+                (
+                    "exact",
+                    json!({"type": "boolean", "description": "Only uses bound exactly."})
                 ),
             ]
         ),
