@@ -1,6 +1,6 @@
 <h1 align="center">kartta</h1>
 
-<p align="center"><b>A code graph engine for LLM agents, with an MCP server.</b></p>
+<p align="center"><b>The last code intelligence tool your agents will need.</b></p>
 
 <p align="center">
   <a href="https://github.com/GaijinEntertainment/kartta/actions/workflows/ci.yml"><img src="https://github.com/GaijinEntertainment/kartta/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -18,8 +18,7 @@ in the repository. The agent uses the same tools for all of them. It can ask whe
 calls it and what it calls, what implements a type, which files include a given file, and what an edit reaches. Path
 and content search use the same index.
 
-To connect your agent, see [Quick start](#quick-start). Rust, Go, Node and C programs can also use kartta as a
-library.
+It answers LLM agents first, through an MCP server. Rust, Go, Node and C programs use it as a library.
 
 ## What it saves
 
@@ -115,8 +114,6 @@ question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of
 ([the server's README](crates/kartta-mcp/README.md)).
 
 ## What kartta is after
-
-We want kartta to be the only code intelligence tool your agents need.
 
 - One call answers the agent's question, in as few tokens as the answer needs.
 - Every language of a repository answers through the same tools. A language is a plug-in.
