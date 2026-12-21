@@ -1066,7 +1066,8 @@ The fields of [`Implementations`](#implementations), and:
 - `unnamed_implementors` (array of [`UnnamedImplementor`](#unnamedimplementor), optional): The implementors that
   `root`'s language admits and `found` cannot hold, because they never name `root`, as the MCP's
   `find_implementations` notes them, but for a Rust type outside the graph that an impl gives `root`, which the wire
-  does not carry. `blanket_impls` names the impls that give it to types instead. Absent when none.
+  does not carry. `blanket_impls` names the impls that give it to types instead, and `outside_registrations` the
+  registrations whose class binds to no one type of the graph. Absent when none.
 
 ### Implementations
 
@@ -1080,11 +1081,20 @@ The fields of [`Implementations`](#implementations), and:
 - `blanket_impls` (array of [`BlanketImpl`](#blanketimpl), optional): The impls that give the type asked about to every
   type their bounds admit, as Rust's `impl<T: Display> Tr for T` does, in path order: the types they give it are none of
   `found`. Absent when none.
+- `outside_registrations` (array of [`OutsideRegistration`](#outsideregistration), optional): The registrations with
+  the type asked about, or with an implementor the query looked for implementors of, as Python's `Base.register(Cls)`
+  or `@Base.register`, whose class binds to no one type of the graph, in path order: the classes they register are none
+  of `found`. Absent when none.
 
 ### BlanketImpl
 
 - `file` (string, always): The root-relative path of the file that holds the impl.
 - `line` (integer, always): The line it starts on.
+
+### OutsideRegistration
+
+- `file` (string, always): The root-relative path of the file that holds the registration.
+- `line` (integer, always): The one-based line it stands on.
 
 ### Implementor
 
@@ -1092,6 +1102,9 @@ The fields of [`Implementations`](#implementations), and:
 - `depth` (integer, always): How many levels below the root it is.
 - `by_method_set` (boolean, optional): Present, and true, when the implementor names the root nowhere and implements it
   by its method set alone, as a Go type implements an interface.
+- `by_registration` (boolean, optional): Present, and true, when a register call or decorator registers the
+  implementor with the root, or with an implementor nearer the root, that its declaration names nowhere, as Python's
+  `Base.register(Cls)` makes `Cls` a virtual subclass of `Base`.
 
 ### OutlineView
 

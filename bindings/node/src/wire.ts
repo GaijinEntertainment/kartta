@@ -1125,6 +1125,12 @@ export type Implementations = {
 		 * type implements an interface.
 		 */
 		by_method_set?: boolean;
+		/**
+		 * Present, and true, when a register call or decorator registers the implementor with the root, or with an
+		 * implementor nearer the root, that its declaration names nowhere, as Python's `Base.register(Cls)` makes `Cls`
+		 * a virtual subclass of `Base`.
+		 */
+		by_registration?: boolean;
 	}>;
 	/** The implementors within the depth bound, before the limit. */
 	total: number;
@@ -1134,6 +1140,12 @@ export type Implementations = {
 	 * order: the types they give it are none of `found`.
 	 */
 	blanket_impls?: Array<{file: string; line: number}>;
+	/**
+	 * The registrations with `root`, or with an implementor the query looked for implementors of, as Python's
+	 * `Base.register(Cls)` or `@Base.register`, whose class binds to no one type of the graph, each by its file and
+	 * one-based line, in path order: the classes they register are none of `found`.
+	 */
+	outside_registrations?: Array<{file: string; line: number}>;
 	/**
 	 * The implementors `root`'s language admits that `found` cannot hold, because they never name `root`:
 	 * `embedded_field`, `members` or `aliased_type`; absent when none.

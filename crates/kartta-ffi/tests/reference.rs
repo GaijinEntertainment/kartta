@@ -820,9 +820,9 @@ fn every_key_of_a_golden_is_a_name_of_the_reference() {
 }
 
 /// The keys no golden holds, because what answers them is no file of a fixture: an unreadable or removed file, a
-/// symlink a Windows checkout does not make, a machine's own path, a watcher that failed. Each comes with the file
-/// whose test pins it.
-const PINNED_ELSEWHERE: [(&str, &str, &str); 32] = [
+/// symlink a Windows checkout does not make, a machine's own path, a watcher that failed, a language the fixture holds
+/// no file of. Each comes with the file whose test pins it.
+const PINNED_ELSEWHERE: [(&str, &str, &str); 34] = [
     ("ContentIndexView", "unindexed", "tests/dispatch.rs"),
     ("FileScope", "certainty", "tests/dispatch.rs"),
     ("FileView", "special", "tests/dispatch.rs"),
@@ -833,6 +833,12 @@ const PINNED_ELSEWHERE: [(&str, &str, &str); 32] = [
     ("GrepFailureView", "message", "tests/dispatch.rs"),
     ("GrepFailureView", "path", "tests/dispatch.rs"),
     ("GrepView", "stopped_build", "src/handle.rs"),
+    (
+        "Implementations",
+        "outside_registrations",
+        "tests/dispatch.rs",
+    ),
+    ("Implementor", "by_registration", "tests/dispatch.rs"),
     ("ListView", "stopped_build", "src/handle.rs"),
     ("ListedView", "target", "tests/dispatch.rs"),
     ("Matches", "nearest", "tests/dispatch.rs"),
@@ -973,7 +979,7 @@ fn every_key_of_the_wire_is_in_a_golden_or_listed_with_the_test_that_pins_it() {
 }
 
 /// The Go and the Node type of each object [`PINNED_ELSEWHERE`] names.
-const BINDING_TYPES: [(&str, &str, &str); 20] = [
+const BINDING_TYPES: [(&str, &str, &str); 22] = [
     ("BuildParams", "BuildOptions", "BuildParams"),
     ("ContentIndexView", "ContentIndexStats", "ContentIndexStats"),
     ("FileScope", "FileScope", "FileScope"),
@@ -983,6 +989,8 @@ const BINDING_TYPES: [(&str, &str, &str); 20] = [
     ("GlobView", "Glob", "Glob"),
     ("GrepFailureView", "GrepFailure", "Grep"),
     ("GrepView", "Grep", "Grep"),
+    ("Implementations", "Implementations", "Implementations"),
+    ("Implementor", "Implementor", "Implementations"),
     ("ListView", "Listing", "Listing"),
     ("ListedView", "Listed", "Listed"),
     ("Matches", "Matches[T any]", "Matches<T>"),
