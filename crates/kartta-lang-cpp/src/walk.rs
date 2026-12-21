@@ -140,21 +140,24 @@ impl<'s, 't> Replayer<'s, 't> {
     fn handle(&mut self, node: Node<'t>) {
         self.close_scopes(node.start_byte());
         self.reads_as_cpp = self.reads_as_cpp || marks_cpp(node, self.source);
-        let recorded = self.raw.calls.len();
+        let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
         self.handle_declaration(node);
         if self.functions.is_empty() {
             self.handle_at_file_scope(node);
         } else {
             self.handle_in_body(node);
         }
-        if self.raw.calls.len() > recorded
+        if (self.raw.calls.len() > calls || self.raw.uses.len() > uses)
             && self.closures.hold(
                 node.start_byte(),
                 self.functions.last().map_or(0, |scope| scope.start),
             )
         {
-            for call in &mut self.raw.calls[recorded..] {
+            for call in &mut self.raw.calls[calls..] {
                 call.in_closure = true;
+            }
+            for site in &mut self.raw.uses[uses..] {
+                site.in_closure = true;
             }
         }
         if node.kind() == "lambda_expression" {
@@ -1522,6 +1525,45 @@ struct Holder {
                 ("<file>", "parse", 19, true),
                 ("Holder", "parse", 22, true),
                 ("Holder", "parse", 22, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_use_inside_a_lambda_is_marked_and_one_in_a_function_body_is_not() {
+        let raw = extract(
+            b"int limit = 3;
+
+struct Box {
+    int count;
+    int direct() { return count; }
+    auto deferred() { return [this] { return count + limit; }; }
+};
+
+void handler() {
+    auto bump = [] { limit = 4; };
+    limit = 5;
+}
+",
+        );
+
+        let marked: Vec<(&str, &str, u32, bool)> = (raw.uses.iter())
+            .filter(|site| matches!(site.name.as_str(), "count" | "limit"))
+            .map(|site| {
+                let user = (raw.symbols.get(site.site_of.0 as usize))
+                    .map_or("<file>", |symbol| symbol.name.as_str());
+                (user, site.name.as_str(), site.line, site.in_closure)
+            })
+            .collect();
+
+        assert_eq!(
+            marked,
+            [
+                ("direct", "count", 5, false),
+                ("deferred", "count", 6, true),
+                ("deferred", "limit", 6, true),
+                ("handler", "limit", 10, true),
+                ("handler", "limit", 11, false),
             ]
         );
     }
