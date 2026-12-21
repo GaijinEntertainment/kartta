@@ -418,7 +418,14 @@ fn symbol<'s, 'g>(usages: &'s Usages<'g>) -> Draft<'s, 'g> {
         let level = blocks(callers.into_iter(), |block| block.file);
         let callers = level.iter().map(|block| block.rows.len()).sum::<usize>();
         let top = top_level(usages, depth);
-        if level.is_empty() && tests.is_empty() && top.is_none() {
+        if level.is_empty() && tests.is_empty() {
+            if let Some(top) = top {
+                draft.line(format!(
+                    "-- {depth} calls away: file-level code of {}; no bound use inside a definition",
+                    counted(top.files.len(), "file", "files")
+                ));
+                draft.pieces.push(Piece::TopLevel(top));
+            }
             continue;
         }
         let mut head = format!(
