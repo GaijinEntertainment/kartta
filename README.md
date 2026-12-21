@@ -1,6 +1,6 @@
 <h1 align="center">kartta</h1>
 
-<p align="center"><b>The last code intelligence tool your agents will need.</b></p>
+<p align="center"><b>A code graph engine for LLM agents, with an MCP server.</b></p>
 
 <p align="center">
   <a href="https://github.com/GaijinEntertainment/kartta/actions/workflows/ci.yml"><img src="https://github.com/GaijinEntertainment/kartta/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -13,17 +13,21 @@ An agent that wants to know who calls a function searches for its name. Then it 
 sorts the calls from the comments, the strings and the namesakes by itself. It pays with a context full of source for
 an answer that a code graph holds as one edge. The problem is old and was solved long ago, only not for agents.
 
-kartta indexes a repository in one walk and builds a code graph for each supported language in it. A repository of
-many languages then answers through one set of tools: where a symbol is defined, who calls it and what it calls, where
-it is used, what implements a type, which files include a file, and what an edit reaches. Path and content search
-come from the same index.
+kartta indexes a repository in one walk. It builds one graph for each [family of supported languages](#languages)
+in the repository. The agent uses the same tools for all of them. It can ask where a symbol is defined and used, who
+calls it and what it calls, what implements a type, which files include a given file, and what an edit reaches. Path
+and content search use the same index.
 
-It answers LLM agents first, through an MCP server. Rust, Go, Node and C programs use it as a library.
+To connect your agent, see [Quick start](#quick-start). Rust, Go, Node and C programs can also use kartta as a
+library.
 
 ## What it saves
 
-We ran the same agent with kartta and without it: 12 runs each, on questions of the kind "which files does this change
-reach", in three private repositories (2026-12-15, one model at one effort).
+We gave the agent the name of a function or type that a change would affect. We asked which files contained functions
+that reached it within three levels of callers. We left out tests and generated files.
+
+We ran the same agent 12 times with kartta and 12 times without it in three private repositories. With kartta, the
+agent used the default tools and the [standing instructions](crates/kartta-mcp/README.md#standing-instructions).
 
 | Over the 12 runs | With kartta | Without | Difference |
 | --- | --- | --- | --- |
@@ -31,38 +35,52 @@ reach", in three private repositories (2026-12-15, one model at one effort).
 | Seconds, mean a run | 12.8 | 31.6 | 60% fewer |
 | Tool calls, mean a run | 3.3 | 9.7 | 66% fewer |
 
-Each difference is larger than the spread between two runs of one question. The answers with kartta named more of
-the affected files or the same number, depending on the question.
+With kartta the agent named more of the affected files on some questions and the same number on the rest. In each row
+of the table, the difference exceeded the spread between two runs of the same question.
 
-These figures come from one kind of question: what a change reaches, where the agent starts from a place in the code and
-explores outward. On other work in the same repositories kartta did not save tokens. Reviewing an incomplete change took
-30% fewer seconds and planning a change from its description 27% fewer, with token use inside the spread between runs.
-Coding tasks started from the repository root, in which the agent named the files to change and made no edit, showed no
-difference in tokens or time beyond the spread between runs; the runs with kartta named more of those files or the same
-number, depending on the task, a difference inside that spread too. In all of these the agent reads the code it is
-judging or changing, and kartta does not replace that reading; a harness that makes it read a file in full before
-editing adds to it. kartta is still useful in that work: it shows the agent what a change touches, where it would
-otherwise find out file by file.
+That kind of question suits kartta, because the agent starts from a place in the code and explores outward. On other
+work in the same repositories kartta did not save tokens:
 
-This says nothing about other repositories or other models. The setup is in
-[the server's README](crates/kartta-mcp/README.md#measured).
+- Reviewing an incomplete change took 30% fewer seconds, with token use inside the spread between runs.
+- Planning a change from its description took 27% fewer seconds, with token use inside that spread too.
+- On the coding tasks, the agent started at the repository root and named the files to change. It made no edits.
+  With kartta it named more of those files on some tasks and the same number on the rest. The differences in file
+  count, token use and time were all within the spread between runs.
+
+In all of this work the agent reads the code it is judging or changing, and kartta does not replace that reading. A
+harness that makes the agent read a file in full before it edits adds to the reading. kartta still helps there: it
+shows the agent what a change touches, where the agent would otherwise find out file by file.
+
+We ran one model at one effort, so these figures say nothing about other models or other repositories
+([the setup](crates/kartta-mcp/README.md#measured)).
 
 ## Quick start
 
+To build the MCP server, you need Rust 1.92 or later and a C compiler for the grammars.
+
 ```sh
 cargo install --locked kartta-mcp
+```
+
+For Claude Code, add the server to all your projects:
+
+```sh
 claude mcp add --scope user kartta -- kartta-mcp
 ```
 
-Then ask the agent a question about the repository. The first call builds the index.
+For other MCP clients, use `{ "command": "kartta-mcp", "args": [] }`.
 
-Two lines for the agent's standing instructions make it use these tools before its built-in search. They are in
-[the server's README](crates/kartta-mcp/README.md#standing-instructions). Other clients, the library and the bindings
-are under [Install](#install).
+To have the agent use kartta before its built-in search, give it the
+[standing instructions](crates/kartta-mcp/README.md#standing-instructions). For Claude Code, put the two instructions
+in `CLAUDE.md`.
+
+Ask the agent who calls a function in your repository. The first such query builds the index.
+
+For the library and bindings, see [Install](#install).
 
 ## What an agent gets
 
-Six tools by default. Each answers a question the agent would otherwise answer by reading files:
+Of the six default tools, five answer questions about the code:
 
 | The agent asks | Tool |
 | --- | --- |
@@ -73,29 +91,32 @@ Six tools by default. Each answers a question the agent would otherwise answer b
 | Which lines match this regular expression? | `grep` |
 | Which file has this name or matches this glob, and what is in this directory? | `glob` |
 
-`index_stats` shows what each index holds and whether it is still building. Every other call answers for the
-repository the server was launched in unless it names another one. It builds that repository's index on first use and
-waits for a build that is under way.
+One server can index several repositories. The sixth tool, `index_stats`, lists them and shows what each index holds
+and whether it is still building. It does not start a build or wait for one.
 
-The agent asks by name. It names a symbol, bare or qualified, and needs no file, line or column. A name that nothing
-defines gets what the index does hold.
+Unless the agent names another repository, the five query tools use the repository where the server started. The
+first query for a repository builds its index. If a build is under way, the query waits for it.
+
+The agent can give a bare or qualified symbol name without a file, line or column. If the index has no definition for
+that name, kartta suggests similar names when it finds them.
 
 The answers are small: a caller or a use is one line with its file and line number. Where the graph bound a call
 through the module layout or by its name alone, the answer marks it.
 
-The index is current. By default it follows the tree: it takes in each edit as the operating system reports it, so an
-answer describes the code as it is now. On Kubernetes, a caller in a new file was listed 56 ms to 1.4 s after the
-write, over five writes.
+By default kartta updates the index when the operating system reports a change. An answer can miss a recent edit until
+the index updates. On Kubernetes, the delay before a caller in a new file appeared in the answer ranged from 56 ms to
+1.4 s over five writes.
 
-Structure and text come from one index, so the agent needs no second tool for the lines a graph does not hold.
-Vendored code answers too: a dependency committed to the tree is in the graph and ranks after the repository's own
-code. One server holds several repositories, and `index_stats` lists them all.
+Structure and text come from one index, so the agent needs no second tool for the lines a graph does not hold. A
+dependency committed to the tree is in the graph too. It ranks after the repository's own code.
 
-A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit`. That gives 19 tools, one per engine
+A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit`. That gives 20 tools, one per engine
 question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of_change` and `find_unused` among them
 ([the server's README](crates/kartta-mcp/README.md)).
 
 ## What kartta is after
+
+We want kartta to be the only code intelligence tool your agents need.
 
 - One call answers the agent's question, in as few tokens as the answer needs.
 - Every language of a repository answers through the same tools. A language is a plug-in.
@@ -115,9 +136,9 @@ question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of
 - Not a semantic search. It answers from structure and text, so the same question gets the same answer.
 - Not a framework model. It follows no HTTP route to its handler, no event emitter and no dependency injection
   container.
-- Not a cross-language linker. No answer follows a call from one language's graph into another, such as a call through
-  FFI. Answering that well has so far taken a model's inference, and nothing cheap enough has shown a use. That can
-  change.
+- Not a cross-language linker. Some languages, such as Java and Kotlin, share a graph. kartta cannot follow a call
+  from one graph into another, for example through FFI. So far, following such calls well has taken a model's
+  inference. No method cheap enough for kartta has proved useful yet.
 - Not a database. The index lives in memory, and a new server rebuilds it over a cache.
 
 ## Languages
@@ -159,8 +180,8 @@ Queries, each the median of three:
 
 ## Install
 
-Any client other than Claude Code launches the server from `{ "command": "kartta-mcp", "args": [] }`. For the toolchain
-the build needs, the tools and the settings, see [the server's README](crates/kartta-mcp/README.md).
+To install the MCP server, see [Quick start](#quick-start). For its build requirements, tools and settings, see
+[the server's README](crates/kartta-mcp/README.md).
 
 The engine in a Rust program, with every language kartta ships:
 
@@ -172,8 +193,9 @@ The C library, for any other language, is one `kartta-ffi-<version>-<target>.tar
 release, holding the static library, `kartta.h` and the wire's description
 ([`kartta-ffi`](crates/kartta-ffi/README.md)).
 
-The Go module, which links the static library `libkartta_ffi.a` from the GitHub release of the same version, named in
-`CGO_LDFLAGS` ([the package documentation](bindings/go/doc.go)):
+For Go, get `libkartta_ffi.a` from the GitHub release that matches the module version. In `CGO_LDFLAGS`, use `-L`
+with the directory that contains the library, as shown in the [package documentation](bindings/go/doc.go). To install
+the module:
 
 ```sh
 go get dev.gaijin.team/go/kartta
