@@ -709,6 +709,32 @@ fn a_constant_lists_its_direct_users_up_to_the_call_limit() {
 }
 
 #[test]
+fn a_constant_whose_name_more_files_use_than_the_use_file_limit_resolves_no_user() {
+    let graph = limit_read_and_written();
+    let past = SegmentQuery::new(Limits::new(3)).with_use_file_limit(0);
+    let within = SegmentQuery::new(Limits::new(3)).with_use_file_limit(1);
+
+    let left_out = graph
+        .analyze_segment("lib/limits.h", 1..=1, past)
+        .expect("held");
+    let resolved = graph
+        .analyze_segment("lib/limits.h", 1..=1, within)
+        .expect("held");
+    let limit = &left_out.symbols[0];
+
+    assert_eq!(limit.users_unresolved, 1);
+    assert_eq!(limit.users.total, 0);
+    assert_eq!(listed(&limit.users), []);
+    assert_eq!(limit.blast.reach, 0, "the blast walks on from no user");
+    assert_eq!(resolved.symbols[0].users_unresolved, 0);
+    assert_eq!(
+        listed(&resolved.symbols[0].users),
+        [("check", 2), ("reset", 5)]
+    );
+    assert_eq!(resolved.symbols[0].blast.reach, 3);
+}
+
+#[test]
 fn a_segment_names_the_files_its_file_includes_and_is_included_by_directly() {
     let graph = chain();
 
