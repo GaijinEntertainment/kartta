@@ -5,8 +5,8 @@ use foldhash::fast::FixedState;
 use hashbrown::HashSet;
 use kartta_lang::{SymbolFlags, SymbolKind};
 
-use crate::calls::{Calls, Edge, FileScope, Limits, Reached, WalkState};
-use crate::graph::{Definition, Graph, narrow};
+use crate::calls::{Calls, Edge, EdgesOf, FileScope, Limits, Reached, WalkState};
+use crate::graph::{Definition, Graph, is_data_kind, narrow};
 use crate::stored::SymbolAt;
 
 /// How far [`Graph::analyze_segment`] walks from each symbol, and how many direct calls it lists.
@@ -18,6 +18,9 @@ pub struct SegmentQuery {
     /// How many of each side of a symbol's direct calls are listed; `usize::MAX` lists them all, and 0 counts them
     /// alone.
     pub call_limit: usize,
+    /// For a field, a variable or a constant, the most files that may record a use of its name for its users to be
+    /// resolved; `usize::MAX` resolves them all. The count takes its own name alone, not a name a re-export gives it.
+    pub use_file_limit: usize,
 }
 
 impl SegmentQuery {
@@ -27,6 +30,7 @@ impl SegmentQuery {
         Self {
             limits,
             call_limit: usize::MAX,
+            use_file_limit: usize::MAX,
         }
     }
 
@@ -34,6 +38,16 @@ impl SegmentQuery {
     #[must_use]
     pub const fn with_call_limit(self, call_limit: usize) -> Self {
         Self { call_limit, ..self }
+    }
+
+    /// This query, resolving the users of a field, a variable or a constant only where at most `use_file_limit` files
+    /// record a use of its name.
+    #[must_use]
+    pub const fn with_use_file_limit(self, use_file_limit: usize) -> Self {
+        Self {
+            use_file_limit,
+            ..self
+        }
     }
 }
 
@@ -153,6 +167,10 @@ pub struct SegmentSymbol<'g> {
     /// most confident site; none for a symbol of any other kind. A change to one reaches them as a change to a
     /// function reaches its callers.
     pub users: DirectCalls<'g>,
+    /// For a field, a variable or a constant whose name more files use than the query's
+    /// [`use_file_limit`](SegmentQuery::use_file_limit), how many files do: its users were not resolved, so neither
+    /// `users` nor `blast` holds them. 0 otherwise.
+    pub users_unresolved: usize,
     /// The calls of its name that [`Walk::ambiguous`](crate::Walk::ambiguous) counts for a walk from it: any of them
     /// may call it, and neither `callers` nor `blast` holds them.
     pub ambiguous: usize,
@@ -200,11 +218,12 @@ impl Graph {
     /// `1..=u32::MAX` asks about the whole file, and a range that starts past its end overlaps no symbol.
     ///
     /// A declaration answers for the definition it links to. A field, a variable or a constant also answers its direct
-    /// users, the symbols whose code reads or writes it, and the walk from it starts from them. Each symbol also
-    /// answers the files whose top level names it, as [`Graph::references`] lists them. The direct calls take the
-    /// confidence floor of the limits, and each side lists at most the query's call limit; their depth and symbol cap
-    /// bound the walk over each symbol's callers, and their depth the files that include the file. Calls and uses are
-    /// resolved when this asks, and each name's sites once for the whole segment.
+    /// users, the symbols whose code reads or writes it, and the walk from it starts from them, unless more files use
+    /// its name than the query's use file limit, when it resolves none of them. Each symbol also answers the files
+    /// whose top level names it, as [`Graph::references`] lists them. The direct calls take the confidence floor of the
+    /// limits, and each side lists at most the query's call limit; their depth and symbol cap bound the walk over each
+    /// symbol's callers, and their depth the files that include the file. Calls and uses are resolved when this asks,
+    /// and each name's sites once for the whole segment.
     #[must_use]
     pub fn analyze_segment(
         &self,
@@ -212,7 +231,8 @@ impl Graph {
         lines: RangeInclusive<u32>,
         query: impl Into<SegmentQuery>,
     ) -> Option<Segment<'_>> {
-        let SegmentQuery { limits, call_limit } = query.into();
+        let query = query.into();
+        let limits = query.limits;
         let slot = self.slot_of(self.strings.get(path)?)?;
         let file = self.file(slot);
 
@@ -224,7 +244,7 @@ impl Graph {
             let mut analysis = Analysis::new(self, limits);
             overlapping
                 .into_iter()
-                .map(|at| analysis.segment_symbol(at, &includers, call_limit))
+                .map(|at| analysis.segment_symbol(at, &includers, query))
                 .collect()
         };
 
@@ -319,18 +339,29 @@ impl<'g> Analysis<'g> {
         &mut self,
         at: SymbolAt,
         includers: &HashSet<u32, FixedState>,
-        call_limit: usize,
+        query: SegmentQuery,
     ) -> SegmentSymbol<'g> {
+        let call_limit = query.call_limit;
         let root = self.calls.canonical(at);
         let floor = self.limits.min_confidence;
         let callers =
             DirectCalls::dependents(self.graph, &self.calls.callers_of(root), floor, call_limit);
-        let users =
-            DirectCalls::dependents(self.graph, &self.calls.user_edges(root), floor, call_limit);
+        let symbol = self.graph.sym(root);
+        let users_unresolved = (is_data_kind(symbol.kind))
+            .then(|| self.graph.files_using(symbol.name))
+            .filter(|&using| using > query.use_file_limit)
+            .unwrap_or(0);
+        let (users, dependents_of): (DirectCalls<'g>, EdgesOf<'g>) = if users_unresolved > 0 {
+            (DirectCalls::none(), Calls::callers_of)
+        } else {
+            let edges = self.calls.user_edges(root);
+            let users = DirectCalls::dependents(self.graph, &edges, floor, call_limit);
+            (users, Calls::dependents_of)
+        };
         let unresolved_before = self.calls.unresolved();
         let outgoing = self.calls.callees_of(root);
         let unresolved = self.calls.unresolved() - unresolved_before;
-        let blast = self.blast(at, root, includers);
+        let blast = self.blast(at, includers, dependents_of);
         let value_reads = self.calls.value_reads(root, floor);
         let (ambiguous, ambiguous_other_arity) = self.calls.ambiguous_calls(root);
         let (file_scope, file_scope_below_confidence) =
@@ -340,6 +371,7 @@ impl<'g> Analysis<'g> {
             definition: self.graph.definition_at(at),
             callers,
             users,
+            users_unresolved,
             ambiguous,
             ambiguous_other_arity,
             callees: DirectCalls::of(self.graph, &outgoing, floor, call_limit),
@@ -354,13 +386,13 @@ impl<'g> Analysis<'g> {
     fn blast(
         &mut self,
         at: SymbolAt,
-        root: SymbolAt,
         includers: &HashSet<u32, FixedState>,
+        dependents_of: EdgesOf<'g>,
     ) -> Blast {
         let mut by_depth: Vec<usize> = Vec::new();
         let mut caller_files: HashSet<u32, FixedState> = HashSet::default();
-        let walk = WalkState::new(root, self.limits);
-        let left_out = self.calls.reach(walk, Calls::dependents_of, |edge, depth| {
+        let walk = WalkState::new(self.calls.canonical(at), self.limits);
+        let left_out = self.calls.reach(walk, dependents_of, |edge, depth| {
             let index = depth as usize - 1;
             if by_depth.len() <= index {
                 by_depth.resize(index + 1, 0);
@@ -393,6 +425,14 @@ pub(crate) const fn listed_last(flags: SymbolFlags) -> bool {
 }
 
 impl<'g> DirectCalls<'g> {
+    const fn none() -> Self {
+        Self {
+            listed: Vec::new(),
+            total: 0,
+            below_confidence: 0,
+        }
+    }
+
     fn of(graph: &'g Graph, edges: &[Edge], floor: u8, limit: usize) -> Self {
         let passing = edges.iter().filter(|edge| edge.confidence >= floor);
         Self::listing(graph, edges, floor, passing.take(limit))

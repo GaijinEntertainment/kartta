@@ -640,6 +640,11 @@ impl Graph {
         qualified_tail(unargued).map_or(Some(name), |last| self.strings.get(last))
     }
 
+    /// How many files record a use of `name`.
+    pub(crate) fn files_using(&self, name: Str) -> usize {
+        self.uses.get(&name).map_or(0, Vec::len)
+    }
+
     pub(crate) fn uses(&self, name: Str) -> impl Iterator<Item = UseAt> + '_ {
         self.uses
             .get(&name)
