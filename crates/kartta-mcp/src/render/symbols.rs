@@ -522,7 +522,8 @@ fn sized_types(
 /// written bare or as `typing.Protocol` or `typing_extensions.Protocol`, or through a name an import binds to
 /// `typing` or `typing_extensions`, and subscripted, a bare one an import binds to another module outside the
 /// repository aside, by its members alone, as [`by_members_alone`] reads a TypeScript class or alias, a type that
-/// names the type an alias aliases, and a type a blanket impl of a root gives it, with where each such impl is.
+/// names the type an alias aliases, a type a blanket impl of a root gives it, and a type outside the graph an impl of a
+/// root gives it, with where each such impl is.
 fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, String)> {
     let go = found
         .iter()
@@ -554,23 +555,40 @@ fn unnamed_implementors(found: &[(&str, Implementations<'_>)]) -> Option<(bool, 
             languages.join(" or ")
         )
     });
-    let blankets: Vec<String> = (found.iter())
-        .flat_map(|(_, found)| &found.blanket_impls)
-        .map(|blanket| format!("{}:{}", blanket.file, blanket.line))
-        .collect();
-    let given = (!blankets.is_empty()).then(|| {
-        let impls = if blankets.len() == 1 { "impl" } else { "impls" };
-        format!(
-            "a type that a blanket impl gives it is not listed: the blanket {impls} at {}",
-            blankets.join(", ")
-        )
-    });
+    let given = placed(
+        &(found.iter())
+            .flat_map(|(_, found)| &found.blanket_impls)
+            .map(|blanket| format!("{}:{}", blanket.file, blanket.line))
+            .collect::<Vec<_>>(),
+        "a type that a blanket impl gives it",
+        ("blanket impl", "blanket impls"),
+    );
+    let outside = placed(
+        &(found.iter())
+            .flat_map(|(_, found)| &found.outside_type_impls)
+            .map(|outside| format!("{}:{}", outside.file, outside.line))
+            .collect::<Vec<_>>(),
+        "a type outside the graph that an impl gives it",
+        ("impl", "impls"),
+    );
     let unlisted: Vec<String> = (embedded.into_iter())
         .chain(members)
         .chain(aliased)
         .chain(given)
+        .chain(outside)
         .collect();
     (!unlisted.is_empty()).then(|| (go, unlisted.join("; ")))
+}
+
+/// The clause that says `unlisted` is not listed and names `sites`, the impls that give it, when there are any.
+fn placed(sites: &[String], unlisted: &str, (one, many): (&str, &str)) -> Option<String> {
+    let impls = if sites.len() == 1 { one } else { many };
+    (!sites.is_empty()).then(|| {
+        format!(
+            "{unlisted} is not listed: the {impls} at {}",
+            sites.join(", ")
+        )
+    })
 }
 
 // constraint: a type relates to a class only where each private member of the class is the same declaration

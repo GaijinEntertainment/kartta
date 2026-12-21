@@ -8837,6 +8837,55 @@ fn find_implementations_lists_a_rust_impl_in_a_file_that_does_not_declare_its_ty
 }
 
 #[test]
+fn find_implementations_names_a_rust_impl_in_another_file_for_a_type_outside_the_graph() {
+    for (implementing, outside) in [
+        (
+            "use crate::tr::Tr;
+
+impl Tr for u32 {}
+",
+            "src/i.rs:3",
+        ),
+        (
+            "impl crate::tr::Tr for String {}
+",
+            "src/i.rs:1",
+        ),
+        (
+            "use std::collections::HashMap;
+use crate::tr::Tr;
+
+impl<K, V> Tr for HashMap<K, V> {}
+",
+            "src/i.rs:4",
+        ),
+    ] {
+        let answer = implementors_of_a_trait_a_third_file_implements(implementing);
+        let note = format!(
+            "a type outside the graph that an impl gives it is not listed: the impl at {outside}<"
+        );
+
+        assert!(
+            answer.contains("total=\"0\"") && answer.contains(&note),
+            "{implementing} implements the trait for a type outside the graph: {answer}"
+        );
+    }
+    let own = implementors_of_a_trait_a_third_file_implements(
+        "use crate::other::Vec;
+use crate::tr::Tr;
+
+impl Tr for Vec {}
+",
+    );
+
+    assert!(
+        own.contains(r#"name="Vec" lang="rust" loc="src/other.rs:2""#)
+            && !own.contains("outside the graph"),
+        "{own}"
+    );
+}
+
+#[test]
 fn find_implementations_of_a_rust_trait_a_blanket_impl_gives_names_where_the_impl_is() {
     let answers = answers_over(
         &[
@@ -8876,7 +8925,49 @@ fn find_implementations_of_a_rust_trait_a_blanket_impl_gives_names_where_the_imp
             ]),
             lines(&[
                 r#"<implementations of="Named" total="1">"#,
+                "<note>a type outside the graph that an impl gives it is not listed: the impl at src/lib.rs:23</note>",
                 r#"<type name="Plain" lang="rust" loc="src/lib.rs:19"/>"#,
+                "</implementations>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn find_implementations_of_a_rust_trait_implemented_for_a_type_outside_the_graph_names_where_the_impl_is()
+ {
+    let answers = answers_over(
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            (
+                "src/lib.rs",
+                "pub trait Tr {}\n\nimpl Tr for u32 {}\n\nimpl<T> Tr for Vec<T> {}\n\n\
+                 pub trait Local {}\n\npub struct Held;\n\nimpl Local for Held {}\n\n\
+                 impl Local for String {}\n",
+            ),
+        ],
+        &[
+            ("find_implementations", json!({"name": "Tr"})),
+            ("find_implementations", json!({"name": "Local"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            concat!(
+                r#"<implementations of="Tr" total="0">the symbol is indexed but no type names it as a parent - a "#,
+                "type outside the graph that an impl gives it is not listed: the impls at src/lib.rs:3, ",
+                "src/lib.rs:5</implementations>",
+            )
+            .to_owned(),
+            lines(&[
+                r#"<implementations of="Local" total="1">"#,
+                concat!(
+                    "<note>a type outside the graph that an impl gives it is not listed: the impl at ",
+                    "src/lib.rs:13</note>",
+                ),
+                r#"<type name="Held" lang="rust" loc="src/lib.rs:9"/>"#,
                 "</implementations>",
             ]),
         ]
