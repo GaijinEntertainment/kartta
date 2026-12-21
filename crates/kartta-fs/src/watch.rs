@@ -244,8 +244,9 @@ impl Index {
     /// # Errors
     ///
     /// As [`Index::build_with`]. The second value is the watcher, or [`WatchError::Start`] when the operating system
-    /// refused a watch, [`WatchError::Limit`] when Linux's inotify watch limit is too low for the directories the walk
-    /// kept, and [`WatchError::Unsupported`] on a platform other than Linux, macOS and Windows.
+    /// refused a watch, [`WatchError::InstanceLimit`] when Linux refused the watcher an inotify instance,
+    /// [`WatchError::Limit`] when Linux's inotify watch limit is too low for the directories the walk kept, and
+    /// [`WatchError::Unsupported`] on a platform other than Linux, macOS and Windows.
     pub fn build_watched(
         root: impl AsRef<Path>,
         options: &BuildOptions,
@@ -372,6 +373,17 @@ pub enum WatchError {
         watched: usize,
         /// How many directories were to be watched, the root included.
         wanted: usize,
+    },
+    /// Linux refused the watcher an inotify instance: the user holds as many as `fs.inotify.max_user_instances` allows,
+    /// a limit shared by every process of the user, or the process holds as many files as its open-file limit allows.
+    #[error(
+        "cannot watch {}: the inotify instance limit or the open-file limit ran out; raise \
+         fs.inotify.max_user_instances, or the open-file limit",
+        native_path.display()
+    )]
+    InstanceLimit {
+        /// The root that was to be watched.
+        native_path: PathBuf,
     },
     /// The notifications stopped arriving.
     #[error("the watch stopped: {source}")]
