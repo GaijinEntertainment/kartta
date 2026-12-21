@@ -1110,3 +1110,86 @@ fn a_symbol_a_file_and_a_span_count_the_calls_of_a_name_whose_count_of_arguments
         "{span}"
     );
 }
+
+/// A TypeScript tree with a call in a definition, a call at file scope and a call of a method name two classes define.
+fn edited_tree() -> tempfile::TempDir {
+    tree(&[
+        (
+            "m.ts",
+            "export function target(): number {\n  return 1;\n}\n\nexport function caller(): number {\n  target();\n  \
+             return 0;\n}\n",
+        ),
+        ("n.ts", "import { target } from './m';\n\ntarget();\n"),
+        ("a.ts", "export class A {\n  run(): void {}\n}\n"),
+        ("b.ts", "export class B {\n  run(): void {}\n}\n"),
+        (
+            "c.ts",
+            "export function go(x: any): void {\n  x.run();\n}\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_use_in_a_file_whose_size_changed_since_the_build_is_marked_with_the_way_to_read_it_again() {
+    let tree = edited_tree();
+    let mut command = Client::command(&[tree.path()], "off");
+    command.env("KARTTA_TOOLS", "compact");
+    let mut client = Client::launch(command);
+    let asked = json!({"of": ["target", "A.run"]});
+    let before = usages(&mut client, tree.path(), &asked);
+    for edited in ["m.ts", "c.ts"] {
+        let path = tree.path().join(edited);
+        let text = std::fs::read_to_string(&path).expect("the file reads");
+        std::fs::write(&path, format!("// moved\n{text}")).expect("the file is written");
+    }
+    std::fs::remove_file(tree.path().join("n.ts")).expect("the file is removed");
+
+    let after = usages(&mut client, tree.path(), &asked);
+    let exact = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "target", "exact": true}),
+    );
+
+    assert_eq!(
+        before,
+        "== target (jsts function) m.ts:1-3: 1 call in 1 file; file-level code of 1 file\n\
+         m.ts\n\
+         \x20 6: target();  [call in caller]\n\
+         file-level code of 1 file uses it:\n\
+         n.ts\n\
+         \x20 3: target();  [first use in file-level code] ~import\n\
+         \n\
+         == A.run (jsts method) a.ts:2: no bound use\n\
+         1 call of the name bound no definition, since several may be meant; nearest the definition first:\n\
+         \x20 c.ts:2: x.run();  [call in go]\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; unmarked \
+         bound exactly, and exact: true lists those alone"
+    );
+    assert_eq!(
+        after,
+        "== target (jsts function) m.ts:1-3: 1 call in 1 file; file-level code of 1 file\n\
+         m.ts (changed since indexed)\n\
+         \x20 6: export function caller(): number {  [call in caller]\n\
+         file-level code of 1 file uses it:\n\
+         n.ts (changed since indexed)\n\
+         \x20 3:   [first use in file-level code] ~import\n\
+         \n\
+         == A.run (jsts method) a.ts:2: no bound use\n\
+         1 call of the name bound no definition, since several may be meant; nearest the definition first:\n\
+         \x20 c.ts:2: export function go(x: any): void {  [call in go] (changed since indexed)\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; unmarked \
+         bound exactly, and exact: true lists those alone\n\
+         a file marked (changed since indexed) no longer has the size the index read, so a use may sit on another \
+         line now; index_stats with root and refresh: true reads it again"
+    );
+    assert!(
+        exact.contains("\nm.ts (changed since indexed)\n")
+            && !exact.contains("n.ts (changed")
+            && exact.ends_with(
+                "\na file marked (changed since indexed) no longer has the size the index read, so a use may sit \
+                 on another line now; index_stats with root and refresh: true reads it again"
+            ),
+        "{exact}"
+    );
+}

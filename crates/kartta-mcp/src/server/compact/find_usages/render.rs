@@ -4,12 +4,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
-use std::path::Path;
 
 use kartta::confidence::{self, Certainty};
 use kartta::{
     Access, Ambiguous, Definition, Engine, FileScope, Graph, Selector, UnmatchedKind, is_referent,
 };
+use kartta_fs::Index;
 
 use super::{
     FileUsers, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject, Usages, Used, WALKED,
@@ -37,9 +37,9 @@ const LINE_BYTES: usize = 160;
 /// out before its file is read.
 const ROW_BYTES_LEAST: usize = 10;
 
-/// The most bytes a file-level user's block takes past its path: its row's line number, its line of code cut at
-/// [`LINE_BYTES`], its label and its mark.
-const TOP_LEVEL_ROW_BYTES_MOST: usize = LINE_BYTES + 59;
+/// The most bytes a file-level user's block takes past its path: the mark of a file changed since indexed, its row's
+/// line number, its line of code cut at [`LINE_BYTES`], its label and its mark.
+const TOP_LEVEL_ROW_BYTES_MOST: usize = CHANGED.len() + LINE_BYTES + 59;
 
 /// How many bytes a line that names what a cut left out holds before it counts the rest.
 const NAMED_BYTES: usize = 1000;
@@ -51,16 +51,24 @@ const NO_DEFINITION: &str =
 /// How many of the sites that bound no definition a section lists.
 const AMBIGUOUS_LISTED: usize = crate::render::AMBIGUOUS_LISTED;
 
-/// Writes the answer of `subjects`, read from the files under `root`, and the line that names the subjects past
+/// What follows the path of a file that is gone or no longer has the size the index read.
+const CHANGED: &str = " (changed since indexed)";
+
+/// The line that ends an answer showing a file marked [`CHANGED`], outside the budget.
+const CHANGED_LINE: &str = "a file marked (changed since indexed) no longer has the size the index read, so a use \
+                            may sit on another line now; index_stats with root and refresh: true reads it again";
+
+/// Writes the answer of `subjects`, read from the files of `index`, and the line that names the subjects past
 /// those a call answers.
-pub(super) fn answer(root: &Path, subjects: &[Subject<'_>], left_out: &[String]) -> String {
+pub(super) fn answer(index: &Index, subjects: &[Subject<'_>], left_out: &[String]) -> String {
     let drafts: Vec<Vec<Draft<'_, '_>>> = subjects.iter().map(drafts).collect();
     let full: usize = drafts.iter().flatten().map(Draft::estimate).sum();
     let mut writer = Writer {
-        texts: Texts::new(root),
+        texts: Texts::new(index),
         marks: 0,
         closure: false,
         file_level: false,
+        changed: false,
     };
     let echoes: Vec<String> = (left_out.iter())
         .map(|subject| echoed(subject).into_owned())
@@ -854,16 +862,17 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
 }
 
 /// What writes the drafts: the lines of code it has read, the marks it has written, a bit each by its place in
-/// [`MARKS`], which the legend explains, and whether it has listed file-level users past the first level, which the
-/// note on file-level code explains.
-struct Writer {
-    texts: Texts,
+/// [`MARKS`], which the legend explains, whether it has listed file-level users past the first level, which the note
+/// on file-level code explains, and whether it has marked a file [`CHANGED`].
+struct Writer<'i> {
+    texts: Texts<'i>,
     marks: u8,
     closure: bool,
     file_level: bool,
+    changed: bool,
 }
 
-impl Writer {
+impl Writer<'_> {
     /// Writes `draft` into `answer` within `share` bytes, its lines first held back from what its lists may take.
     fn draft(&mut self, answer: &mut String, draft: &Draft<'_, '_>, share: usize) {
         let start = answer.len();
@@ -923,6 +932,7 @@ impl Writer {
                 answer.push('\n');
             }
             answer.push_str(&written);
+            self.changed |= self.texts.changed(block.file);
         }
         if let Some(first) = left_out {
             let left_out = &blocks[first..];
@@ -939,12 +949,15 @@ impl Writer {
         }
     }
 
-    /// Writes `block`: its file, marked when every row is test code, then a line per row while `room` bytes hold
-    /// them, the first always, and a count of the rows past them.
+    /// Writes `block`: its file, marked when every row is test code and when it changed since indexed, then a line per
+    /// row while `room` bytes hold them, the first always, and a count of the rows past them.
     fn block(&mut self, out: &mut String, block: &Block<'_, '_>, room: usize) {
         out.push_str(block.file);
         if block.test {
             out.push_str(" [test]");
+        }
+        if self.texts.changed(block.file) {
+            out.push_str(CHANGED);
         }
         for (at, row) in block.rows.iter().enumerate() {
             let held = (self.marks, self.closure);
@@ -996,8 +1009,9 @@ impl Writer {
         format!("  {}: {text}  [{what}]{mark}", row.line)
     }
 
-    /// Writes the head of `unbound` and its sites, a line each, alike sites on one line merged, while `room` bytes and
-    /// [`AMBIGUOUS_LISTED`] lines hold them, then counts those left out and those in vendored code.
+    /// Writes the head of `unbound` and its sites, a line each, alike sites on one line merged, a site of a file that
+    /// changed since indexed marked, while `room` bytes and [`AMBIGUOUS_LISTED`] lines hold them, then counts those
+    /// left out and those in vendored code.
     fn unbound(&mut self, answer: &mut String, unbound: &Unbound<'_, '_>, room: usize) {
         let start = answer.len();
         answer.push_str(&unbound.head);
@@ -1015,13 +1029,18 @@ impl Writer {
                 (false, 1) => site.access.label().to_owned(),
                 (false, uses) => format!("{uses} uses, {}", site.access.label()),
             };
+            let changed = self.texts.changed(site.site_of.file);
             let line = format!(
-                "  {}:{}: {text}  [{what} in {}]",
-                site.site_of.file, site.line, site.site_of.qualified_name
+                "  {}:{}: {text}  [{what} in {}]{}",
+                site.site_of.file,
+                site.line,
+                site.site_of.qualified_name,
+                if changed { CHANGED } else { "" }
             );
             if shown > 0 && answer.len() - start + 1 + line.len() > room {
                 break;
             }
+            self.changed |= changed;
             answer.push('\n');
             answer.push_str(&line);
             shown += same.len();
@@ -1035,9 +1054,9 @@ impl Writer {
         }
     }
 
-    /// Writes the head of `top`, then a block per file, its file and its line as a row writes one, while `room` bytes
-    /// hold each at the most it can take, the first always, and a line that names the files left out, none of them
-    /// read.
+    /// Writes the head of `top`, then a block per file, its file, marked when it changed since indexed, and its line as
+    /// a row writes one, while `room` bytes hold each at the most it can take, the first always, and a line that names
+    /// the files left out, none of them read.
     fn top_level(&mut self, answer: &mut String, top: &TopLevel<'_, '_>, room: usize) {
         let start = answer.len();
         answer.push_str(&top.head);
@@ -1051,11 +1070,15 @@ impl Writer {
                 return;
             }
             let text = self.texts.line(scope.file, scope.line);
+            let changed = self.texts.changed(scope.file);
+            self.changed |= changed;
             let mark = self.mark(scope.confidence);
             let _ = write!(
                 answer,
-                "\n{}\n  {}: {text}  [first use in file-level code]{mark}",
-                scope.file, scope.line
+                "\n{}{}\n  {}: {text}  [first use in file-level code]{mark}",
+                scope.file,
+                if changed { CHANGED } else { "" },
+                scope.line
             );
         }
     }
@@ -1085,8 +1108,8 @@ impl Writer {
     }
 
     /// Ends `answer` with what the marks it holds mean, that an unmarked use is bound exactly and that `exact` leaves
-    /// the marked ones out, one line for those it holds, and that file-level code has no caller when it lists such a
-    /// user past the first level; nothing when it holds neither.
+    /// the marked ones out, one line for those it holds, that file-level code has no caller when it lists such a user
+    /// past the first level, and [`CHANGED_LINE`] when it marks a file [`CHANGED`]; nothing when it holds none.
     fn legend(&self, answer: &mut String) {
         let held: Vec<&str> = (MARKS.iter().enumerate())
             .filter(|(at, _)| self.marks & (1 << at) != 0)
@@ -1107,43 +1130,71 @@ impl Writer {
                 "\nfile-level code has no caller, so a walk ends at its file, where the chain starts",
             );
         }
+        if self.changed {
+            answer.push('\n');
+            answer.push_str(CHANGED_LINE);
+        }
     }
 }
 
 /// The files whose lines the answer shows, each read once, when its first row is written.
-struct Texts {
-    root: std::path::PathBuf,
-    read: HashMap<String, Option<Text>>,
+struct Texts<'i> {
+    index: &'i Index,
+    read: HashMap<String, Text>,
 }
 
-/// A file's bytes and the offset each of its lines starts at, so a row finds its line without a scan.
+/// A file's bytes and the offset each of its lines starts at, so a row finds its line without a scan, both empty for a
+/// file that cannot be read, and whether it changed since indexed: it cannot be read, or its size is not the size the
+/// index read, so the lines the graph recorded may have moved. An edit that keeps the size goes unseen.
 struct Text {
     bytes: Vec<u8>,
     starts: Vec<usize>,
+    changed: bool,
 }
 
-impl Texts {
-    fn new(root: &Path) -> Self {
+impl<'i> Texts<'i> {
+    fn new(index: &'i Index) -> Self {
         Self {
-            root: root.to_owned(),
+            index,
             read: HashMap::new(),
         }
+    }
+
+    /// The text of `file`, read on the first ask.
+    fn text(&mut self, file: &str) -> &Text {
+        if !self.read.contains_key(file) {
+            let text = match std::fs::read(self.index.root().join(file)) {
+                Ok(bytes) => {
+                    let changed = self.index.size(file) != u64::try_from(bytes.len()).ok();
+                    let ends = (bytes.iter().enumerate())
+                        .filter_map(|(at, &byte)| (byte == b'\n').then_some(at + 1));
+                    let starts = std::iter::once(0).chain(ends).collect();
+                    Text {
+                        bytes,
+                        starts,
+                        changed,
+                    }
+                }
+                Err(_) => Text {
+                    bytes: Vec::new(),
+                    starts: Vec::new(),
+                    changed: true,
+                },
+            };
+            self.read.insert(file.to_owned(), text);
+        }
+        &self.read[file]
+    }
+
+    /// Whether `file` changed since indexed, as [`Text`] reads it.
+    fn changed(&mut self, file: &str) -> bool {
+        self.text(file).changed
     }
 
     /// Line `line` of `file`, trimmed, its control characters read as spaces, cut at [`LINE_BYTES`]; empty when the
     /// file cannot be read or now ends before it.
     fn line(&mut self, file: &str, line: u32) -> String {
-        let root = &self.root;
-        let bytes = self.read.entry(file.to_owned()).or_insert_with(|| {
-            let bytes = std::fs::read(root.join(file)).ok()?;
-            let ends = (bytes.iter().enumerate())
-                .filter_map(|(at, &byte)| (byte == b'\n').then_some(at + 1));
-            let starts = std::iter::once(0).chain(ends).collect();
-            Some(Text { bytes, starts })
-        });
-        let Some(Text { bytes, starts }) = bytes else {
-            return String::new();
-        };
+        let Text { bytes, starts, .. } = self.text(file);
         let at = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
         let Some(&from) = starts.get(at) else {
             return String::new();
@@ -1187,11 +1238,16 @@ mod tests {
 
     #[test]
     fn the_legend_of_every_mark_and_a_closure_fits_the_bytes_held_back_for_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let index = Index::build(dir.path(), &kartta_fs::BuildOptions::default())
+            .expect("an empty directory indexes")
+            .index;
         let writer = Writer {
-            texts: Texts::new(Path::new(".")),
+            texts: Texts::new(&index),
             marks: u8::MAX,
             closure: true,
             file_level: true,
+            changed: false,
         };
         let mut answer = String::new();
 
@@ -1222,7 +1278,7 @@ mod tests {
             .unwrap_or(0);
         let text = format!("{}…", "x".repeat(LINE_BYTES));
         let row = format!(
-            "\n  99999: {text}  [first use in file-level code]{}",
+            "{CHANGED}\n  99999: {text}  [first use in file-level code]{}",
             " ".repeat(longest)
         );
 

@@ -42,6 +42,11 @@
 //!   uses as one or a kind of value's reads and writes, is said. A file's or a span's section says what its language
 //!   counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language
 //!   records nowhere for the kinds it defines.
+//! - **A changed file.** A file that no longer has the size the index read, or no longer reads, is marked `(changed
+//!   since indexed)` after its path, or after a site's line where that line names the file, since the uses the graph
+//!   recorded may sit on other lines now; an answer that shows the mark ends with a line, outside the budget, that
+//!   says so and names `index_stats` with `root` and `refresh: true`. The size is the length of the read that shows
+//!   the line, so the check reads nothing more; an edit that keeps the size goes unseen.
 //! - **Namesakes.** Each graph's pick, then the definitions it passed over that have sites, those outside vendored code
 //!   first, answer as sections, [`DEFINITIONS`] at most; the rest are named with their counts of sites, the uses of
 //!   their kind their language records nowhere, which those counts hold none of, and `file:line` to pin.
@@ -188,7 +193,7 @@ impl Server {
                 floor,
             };
             let found: Vec<Subject<'_>> = asked.iter().map(|asked| ask.subject(asked)).collect();
-            render::answer(indexed.engine.index().root(), &found, &left_out)
+            render::answer(indexed.engine.index(), &found, &left_out)
         })
         .await
     }
