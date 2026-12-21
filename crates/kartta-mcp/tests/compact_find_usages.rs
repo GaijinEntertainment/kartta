@@ -185,6 +185,20 @@ fn exact_lists_the_uses_bound_exactly_and_counts_the_ones_it_left_out() {
 }
 
 #[test]
+fn the_schema_declares_exact_as_a_boolean() {
+    let tree = imports();
+    let mut client = compact(tree.path());
+
+    let listed = client.request("tools/list", &json!({}));
+    let tools = listed["tools"].as_array().expect("a tool list");
+    let declared = (tools.iter())
+        .find(|tool| tool["name"] == "find_usages")
+        .map(|tool| &tool["inputSchema"]["properties"]["exact"]["type"]);
+
+    assert_eq!(declared, Some(&json!("boolean")));
+}
+
+#[test]
 fn a_type_lists_its_uses_as_a_type_and_its_implementors_and_a_field_its_writes() {
     let tree = module();
     let mut client = compact(tree.path());
