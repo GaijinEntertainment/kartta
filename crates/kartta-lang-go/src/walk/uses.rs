@@ -379,9 +379,10 @@ impl<'a> Emitter<'a> {
         (name, receiver, access): (String, Receiver, Access),
     ) {
         let line = line(site.start_position().row);
-        let mut site = UseRef::new(owner, name, receiver, line);
-        site.access = access;
-        self.raw.uses.push(site);
+        let mut used = UseRef::new(owner, name, receiver, line);
+        used.access = access;
+        used.in_closure = self.in_closure(site);
+        self.raw.uses.push(used);
     }
 
     // constraint: an import binds the name its package clause declares, which the import path need not spell, so a

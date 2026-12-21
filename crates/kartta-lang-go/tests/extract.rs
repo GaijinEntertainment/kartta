@@ -212,6 +212,61 @@ func stepper() {
 }
 
 #[test]
+fn a_use_in_a_function_literal_is_marked_and_one_in_the_body_around_it_is_not() {
+    let raw = extract(
+        br"package fx
+
+type T struct {
+	n int
+}
+
+var limit = 3
+
+func f(t *T) func() int {
+	t.n = 1
+	return func() int {
+		t.n = 2
+		return t.n + limit
+	}
+}
+
+var handler = func(t *T) int { return t.n }
+
+func g(t *T) int {
+	return t.n + limit
+}
+",
+    );
+
+    let marked: Vec<(&str, &str, u32, Access, bool)> = (raw.uses.iter())
+        .filter(|site| matches!(site.name.as_str(), "n" | "limit"))
+        .map(|site| {
+            let user = symbol(&raw, site.site_of).name.as_str();
+            (
+                user,
+                site.name.as_str(),
+                site.line,
+                site.access,
+                site.in_closure,
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("f", "n", 10, Access::Write, false),
+            ("f", "n", 12, Access::Write, true),
+            ("f", "n", 13, Access::Read, true),
+            ("f", "limit", 13, Access::Read, true),
+            ("handler", "n", 17, Access::Read, true),
+            ("g", "n", 20, Access::Read, false),
+            ("g", "limit", 20, Access::Read, false),
+        ]
+    );
+}
+
+#[test]
 fn go_claims_files_with_the_go_extension_in_any_case() {
     let go = Go::new();
 
