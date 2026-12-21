@@ -978,7 +978,10 @@ export type Site = {
 	certainty?: string;
 	/** A call rather than a use. */
 	call: boolean;
-	/** Present, and true, when the site is a call that a closure in `site_of`'s code holds, as {@link Reached} says. */
+	/**
+	 * Present, and true, when a closure in `site_of`'s code holds the site: a call, as {@link Reached} says, or a use,
+	 * where the closure holds every use on the line that touches the symbol as `access` says.
+	 */
 	in_closure?: boolean;
 	/** How the site touches the symbol: an `Access`, as `kind` is a `Definition`'s label. */
 	access: string;
