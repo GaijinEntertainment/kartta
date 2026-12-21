@@ -106,6 +106,42 @@ fn a_call_inside_a_lambda_is_marked_and_one_in_a_method_body_is_not() {
 }
 
 #[test]
+fn a_use_inside_a_lambda_is_marked_and_one_in_a_method_body_is_not() {
+    let raw = extract(
+        r"class Service {
+    int count;
+
+    int direct() {
+        return this.count;
+    }
+
+    Runnable deferred() {
+        return () -> this.count = 2;
+    }
+
+    java.util.function.IntSupplier field = () -> count;
+}
+",
+    );
+    let marked: Vec<(&str, u32, bool)> = (raw.uses.iter())
+        .filter(|site| site.name == "count")
+        .map(|site| {
+            let user = raw.symbols[site.site_of.0 as usize].name.as_str();
+            (user, site.line, site.in_closure)
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", 5, false),
+            ("deferred", 9, true),
+            ("field", 12, true)
+        ]
+    );
+}
+
+#[test]
 fn a_call_in_an_anonymous_class_method_stays_with_the_enclosing_method_unmarked() {
     let raw = extract(
         "class S {\n  void local() {\n    Runnable r = new Runnable() {\n      public void run() { parse(1); }\n    \

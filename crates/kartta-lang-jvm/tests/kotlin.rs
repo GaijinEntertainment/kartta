@@ -120,6 +120,44 @@ fn a_call_inside_a_lambda_is_marked_and_one_in_a_function_body_is_not() {
 }
 
 #[test]
+fn a_use_inside_a_lambda_is_marked_and_one_in_a_function_body_is_not() {
+    let raw = extract(
+        r"class Service {
+    var count = 0
+
+    fun direct(): Int {
+        return this.count
+    }
+
+    fun deferred(): () -> Unit {
+        return { count = 2 }
+    }
+
+    val field = lazy { count }
+    val once = fun() { count = 3 }
+}
+",
+    );
+    let marked: Vec<(&str, u32, bool)> = (raw.uses.iter())
+        .filter(|site| site.name == "count")
+        .map(|site| {
+            let user = raw.symbols[site.site_of.0 as usize].name.as_str();
+            (user, site.line, site.in_closure)
+        })
+        .collect();
+
+    assert_eq!(
+        marked,
+        [
+            ("direct", 5, false),
+            ("deferred", 9, true),
+            ("field", 12, true),
+            ("once", 13, true)
+        ]
+    );
+}
+
+#[test]
 fn a_call_in_an_object_expression_method_stays_with_the_enclosing_function_unmarked() {
     let raw = extract(
         "class S {\n  fun local() {\n    val r = object : Runnable {\n      \
