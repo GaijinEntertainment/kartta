@@ -2,7 +2,7 @@ use std::cell::LazyCell;
 use std::rc::Rc;
 
 use kartta_lang::{
-    DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind, TypeArguments,
+    DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind, TypeArguments, ValueUses,
 };
 
 use crate::confidence;
@@ -277,6 +277,11 @@ pub(crate) fn dispatched_confidence(
     (method, parent): (SymbolAt, SymbolAt),
     bound: u8,
 ) -> u8 {
+    // constraint: only `Cascade::imported_base` reads a parent through an import's name, and only under
+    // `ValueUses::Imported`, so elsewhere no class reaches a parent that way
+    if cascade.conventions.value_uses != ValueUses::Imported {
+        return bound;
+    }
     let only = cascade
         .class_of(method)
         .and_then(|class| types.imported_only(class, method.file));
