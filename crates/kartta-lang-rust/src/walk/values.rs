@@ -20,6 +20,7 @@ pub(super) struct ValueRead {
     through_module: Option<usize>,
     module: Option<usize>,
     out_of_use_scope: bool,
+    pub(super) in_closure: bool,
 }
 
 impl Emitter<'_> {
@@ -71,6 +72,7 @@ impl Emitter<'_> {
         (receiver, through_module): (Receiver, Option<usize>),
         scope: usize,
     ) {
+        let in_closure = self.in_closure(name);
         self.value_reads.push(ValueRead {
             name: name.byte_range(),
             receiver,
@@ -80,6 +82,7 @@ impl Emitter<'_> {
             through_module,
             module: self.modules.last().map(|module| module.end),
             out_of_use_scope: false,
+            in_closure,
         });
     }
 
@@ -170,7 +173,12 @@ impl Emitter<'_> {
                     }
                     _ => false,
                 };
-                known.then(|| UseRef::new(read.site_of, name.into_owned(), receiver, read.line))
+                known.then(|| {
+                    let mut site =
+                        UseRef::new(read.site_of, name.into_owned(), receiver, read.line);
+                    site.in_closure = read.in_closure;
+                    site
+                })
             }));
     }
 }

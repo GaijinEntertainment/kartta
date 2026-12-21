@@ -271,7 +271,7 @@ impl Emitter<'_> {
         }
     }
 
-    fn in_closure(&mut self, node: Node<'_>) -> bool {
+    pub(super) fn in_closure(&mut self, node: Node<'_>) -> bool {
         let holder_start = self.functions.last().map_or(0, |scope| scope.start);
         self.closures.hold(node.start_byte(), holder_start)
     }
