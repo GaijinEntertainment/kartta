@@ -20,10 +20,11 @@
 //!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
 //!   includers, the references of each type it defines for its uses as a type and of each function or method read as
 //!   a value for those reads, and the implementations of each type others name as a parent; uses inside the file are
-//!   left out. The files whose top level uses one of its definitions follow the files that use them, each once with
-//!   its first such line; a file whose top level names only a member of one is counted, not listed: of 30 such files
-//!   sampled, at most 2 used the file (#1965). A span asks the segment analysis `impact_of_edit` asks, every call kept
-//!   where that tool keeps 50.
+//!   left out. In the [`USE_FILES_FAMILY`] graph, the users of a field, a variable or a constant whose name more than
+//!   [`USE_FILES`] files use go unread, and the section names it with that count of files. The files whose top level
+//!   uses one of its definitions follow the files that use them, each once with its first such line; a file whose top
+//!   level names only a member of one is counted, not listed: of 30 such files sampled, at most 2 used the file
+//!   (#1965). A span asks the segment analysis `impact_of_edit` asks, every call kept where that tool keeps 50.
 //! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, its
 //!   file-level users counted after them, or `file-level code of <n> files; no bound use inside a definition` where it
 //!   has those alone, or `no bound use` where it has neither, then a
@@ -99,6 +100,13 @@ const IMPLEMENTORS: usize = 500;
 
 /// How many calls away a span of lines counts the reach of a change, as `impact_of_edit` counts it.
 const REACH_DEPTH: u32 = 3;
+
+/// The most files that may use the name of a field, a variable or a constant of [`USE_FILES_FAMILY`] whose users a
+/// file's section reads; past it the section names the definition with that count of files and reads none of its users.
+const USE_FILES: usize = 2_000;
+
+/// The graph whose file sections read users within [`USE_FILES`]; every other graph's read them all.
+const USE_FILES_FAMILY: &str = "cpp";
 
 /// The names a call's subjects are read by: the schema's, and those an agent guesses for them.
 const OF_NAMES: [&str; 9] = [
@@ -320,7 +328,7 @@ pub(super) enum Section<'g> {
     /// The usages of one symbol.
     Symbol(Box<Usages<'g>>),
     /// The users of a file's definitions.
-    File(FileUsers<'g>),
+    File(Box<FileUsers<'g>>),
     /// What an edit of a span of lines reaches.
     Span(SpanReach<'g>),
     /// Why the subject answers no usages: a miss, a path the index does not hold, a file no graph holds.
@@ -414,6 +422,9 @@ pub(super) struct FileUsers<'g> {
     pub(super) top_level: Vec<FileScope<'g>>,
     /// The other files whose top level names only a member of one of its types or namespaces, which go unlisted.
     pub(super) top_level_members: usize,
+    /// The definitions whose users went unread because more than [`USE_FILES`] files use their names, each by its
+    /// qualified name with that count of files, the most first.
+    pub(super) unresolved: Vec<(&'g str, usize)>,
 }
 
 /// What an edit of a span of one file's lines reaches.
@@ -693,7 +704,14 @@ impl<'g> Ask<'g, '_> {
                 Section::Said(left_out_by_language(file, family))
             }
             Some((family, graph)) => {
-                let query = SegmentQuery::new(Limits::new(1)).with_call_limit(usize::MAX);
+                let use_files = if family == USE_FILES_FAMILY {
+                    USE_FILES
+                } else {
+                    usize::MAX
+                };
+                let query = SegmentQuery::new(Limits::new(1))
+                    .with_call_limit(usize::MAX)
+                    .with_use_file_limit(use_files);
                 graph
                     .analyze_segment(file, 1..=u32::MAX, query)
                     .map_or_else(
@@ -706,7 +724,7 @@ impl<'g> Ask<'g, '_> {
                                 .top_level
                                 .retain(|scope| scope.confidence >= self.floor);
                             users.loose += listed - users.top_level.len();
-                            Section::File(users)
+                            Section::File(Box::new(users))
                         },
                     )
             }
@@ -861,8 +879,12 @@ fn file_users<'g>(
     let mut implementors_unlisted = 0;
     let mut top_level: Vec<FileScope<'g>> = Vec::new();
     let mut member_scope: Vec<&'g str> = Vec::new();
+    let mut unresolved = Vec::new();
     for symbol in &segment.symbols {
         let definition = &symbol.definition;
+        if symbol.users_unresolved > 0 {
+            unresolved.push((definition.qualified_name, symbol.users_unresolved));
+        }
         let scopes = symbol.file_scope.iter().filter(|scope| scope.file != file);
         if definition.owner.is_some() {
             member_scope.extend(scopes.map(|scope| scope.file));
@@ -911,6 +933,7 @@ fn file_users<'g>(
         .collect();
     unrecorded.sort_unstable();
     unrecorded.dedup();
+    unresolved.sort_unstable_by_key(|&(name, files)| (std::cmp::Reverse(files), name));
     FileUsers {
         file,
         family,
@@ -925,6 +948,7 @@ fn file_users<'g>(
         loose: 0,
         top_level,
         top_level_members,
+        unresolved,
     }
 }
 
