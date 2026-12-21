@@ -211,7 +211,7 @@ lost, and what would reopen it.
 - [3.250 Bind a call into the standard library's namespace only to a reached definition of the program's own](/design-docs/adr/3.250-library-namespace-calls.md)
 - [3.251 Bind a C++ bare call to the overload its builtin arithmetic arguments match exactly](/design-docs/adr/3.251-cpp-scalar-overloads.md)
 - [3.258 Bind a member use of a property's accessor as a call of the accessor it runs](/design-docs/adr/3.258-accessor-uses.md)
-- [3.261 Mark a call made inside a function literal of its caller](/design-docs/adr/3.261-closure-calls.md)
+- [3.261 Mark a call or a use made inside a function literal of its user](/design-docs/adr/3.261-closure-calls.md)
 - [3.263 Rank a tree's files by the words of a task](/design-docs/adr/3.263-task-file-search.md)
 - [3.264 Keep room under a callee walk's cap for the callees calls bind](/design-docs/adr/3.264-callee-walk-cap.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
