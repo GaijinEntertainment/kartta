@@ -82,8 +82,8 @@ pub use crate::banner::Banner;
 pub use crate::doc::{BlockComment, DocComments};
 pub use crate::extraction::{
     Access, BlanketImpl, CallRef, Callable, CallableRole, Extraction, FoldedDeclaration,
-    ImplementsAssertion, ImportBinding, ImportRef, IncludeRef, LibraryUse, LocalCall, RawDirective,
-    RawExtraction, RawReExport, ReExport, Receiver, UseRef,
+    ImplementsAssertion, ImportBinding, ImportRef, IncludeRef, LibraryUse, LocalCall,
+    OutsideTypeImpl, RawDirective, RawExtraction, RawReExport, ReExport, Receiver, UseRef,
 };
 pub use crate::language::{
     BareReceivers, BuiltApart, CallsApart, CallsOnValues, Conventions, DataUses, DeclaredTypes,
