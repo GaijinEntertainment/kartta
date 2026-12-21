@@ -124,14 +124,14 @@ async fn main() -> ExitCode {
     } else if let Ok(dir) = std::env::current_dir() {
         server.work_in(&dir);
     }
-    let service = match server.serve(stdio()).await {
-        Ok(service) => service,
+    let quit = match server.serve(stdio()).await {
+        Ok(service) => service.waiting().await,
         Err(error) => {
             warn(&format!("the handshake failed: {error}"));
             return ExitCode::FAILURE;
         }
     };
-    if let Err(error) = service.waiting().await {
+    if let Err(error) = quit {
         warn(&error.to_string());
         return ExitCode::FAILURE;
     }
