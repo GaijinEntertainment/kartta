@@ -128,7 +128,7 @@ This is the default: six tools with plain-line answers, for an agent that carrie
 A query call answers for the repository that its `root` or an absolute path in its arguments names. Without either it
 answers for the launch root, and without a launch root for the git repository of the directory the server was launched
 in. Its answer names the repository it read. On a repository the server holds no index of, a query call starts the
-build and waits for it, 15 minutes at most. `index_stats` neither builds nor waits.
+build and waits for it, 15 minutes at most. `index_stats` neither starts nor waits for a build.
 
 ### The explicit set
 
@@ -152,10 +152,11 @@ walks the tree, and the index refreshes itself from each change, those made whil
 says whether the index follows the tree, or why not: `KARTTA_WATCH` turned it off, the inotify watch limit is too low
 for the tree's directories, the notifications stopped, or the platform has none.
 
-The explicit set's `refresh` brings the index up to the tree, at the paths it is given or across the whole tree. It is
-for a watch that is off, or for a change made where notifications do not reach, such as a network mount or a container
-bind mount. The watch and `refresh` both read again only what changed, because every build keeps the change time of
-each file it read. A query waits for a refresh that is under way.
+If the watch is off or misses a change, call `index_stats` with `root` set to the absolute path of one indexed
+repository and `refresh: true`. It walks that repository, then reports its state and the refresh error count. An
+ordinary query or status check does not ask for a refresh. In the explicit set, use `refresh` for the whole tree or for
+named paths. Both sets read again only what changed, because every build keeps the change time of each file it read. A
+query waits for a refresh that is under way.
 
 ### Settings
 
@@ -167,7 +168,7 @@ each file it read. A query waits for a refresh that is under way.
 | `KARTTA_GREP_INDEX` | `memory`, `file` or `mmap`: where the trigram index that narrows `grep` lives; `mmap` by default, none when empty |
 | `KARTTA_GREP_INDEX_DIR` | where a `file` or `mmap` trigram index lives; the temporary directory by default |
 | `KARTTA_THREADS` | how many threads builds and queries run on; every core by default |
-| `KARTTA_WATCH` | `off`, `0`, `false` or `no`: take in edits only through the explicit set's `refresh`; the tree is followed by default |
+| `KARTTA_WATCH` | `off`, `0`, `false` or `no`: refresh on request only; the tree is followed by default |
 | `KARTTA_MAX_ROOTS` | how many roots the server holds an index of at once; 4 by default |
 | `KARTTA_UPDATE_CHECK` | `off`, `0`, `false` or `no`: ask for no newer release; on by default, and off when `CI` is set |
 | `KARTTA_TOOLS` | `compact` or `explicit`: the tool set served; `compact` by default |

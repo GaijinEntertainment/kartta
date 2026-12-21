@@ -2,13 +2,16 @@
 
 pub(super) mod render;
 
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use kartta::Followed;
 use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
+use serde_json::json;
 
-use super::{Arguments, ROOT_NAMES, loaded_upfront, schema};
+use super::{Arguments, ROOT_NAMES, counted, loaded_upfront, schema};
 use crate::server::{Server, answer_from};
 use crate::state::{Served, Unready};
 use crate::update::Told;
@@ -17,16 +20,24 @@ use crate::update::Told;
 impl Server {
     #[tool(
         name = "index_stats",
-        description = "Show each repository the server holds: whether its index is built, building or failed, the \
-                       files and symbols of each language family, and whether it follows file changes. root narrows \
-                       it to one repository.",
-        input_schema = schema(Vec::new()),
+        description = "Show index and watch status, files and symbols. Pass root and refresh: true to rescan one \
+                       repository when the watch is off or missed edits.",
+        input_schema = schema(vec![("refresh", json!({"type": "boolean"}))]),
         annotations(read_only_hint = true),
         meta = loaded_upfront()
     )]
     async fn compact_index_stats(&self, arguments: JsonObject) -> Result<String, String> {
         let launch = self.launch.get().map(PathBuf::as_path);
+        let refresh = arguments
+            .get("refresh")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
         let Some(root) = Arguments(arguments).string(&ROOT_NAMES) else {
+            if refresh {
+                return Ok(
+                    "to refresh, pass root, the absolute path of one indexed repository".to_owned(),
+                );
+            }
             let mut answer = String::new();
             for held in self.roots.listed() {
                 if !answer.is_empty() {
@@ -44,12 +55,42 @@ impl Server {
         }
         match self.roots.served(&root) {
             Err(Unready::Unheld(_)) => Ok(render::unheld(&root)),
+            Ok(served) if refresh => self.refreshed_lines(served, launch).await,
             held => Ok(self.held_lines(held, launch).await),
         }
     }
 }
 
 impl Server {
+    async fn refreshed_lines(
+        &self,
+        served: Arc<Served>,
+        launch: Option<&Path>,
+    ) -> Result<String, String> {
+        let index = Arc::clone(&served);
+        let refreshed = tokio::task::spawn_blocking(move || {
+            index
+                .refresh(std::iter::empty())
+                .map(|done| done.refresh.errors().count())
+        })
+        .await;
+        let errors = match refreshed {
+            _ if served.token().is_cancelled() => {
+                return Ok(format!(
+                    "{}: the server dropped this index during the refresh - query it again to rebuild it",
+                    served.root().display()
+                ));
+            }
+            Ok(Ok(errors)) => errors,
+            Ok(Err(error)) if served.is_broken() => return Ok(render::broken(&served, &error)),
+            Ok(Err(error)) => return Ok(error),
+            Err(error) => return Err(format!("the refresh stopped before it answered: {error}")),
+        };
+        let mut lines = self.held_lines(Ok(served), launch).await;
+        let _ = write!(lines, "\nrefreshed, {}", counted(errors, "error", "errors"));
+        Ok(lines)
+    }
+
     /// The lines of a root the server holds, `held`: its index's, the state it holds in place of one, or why its index
     /// cannot answer.
     async fn held_lines(

@@ -85,6 +85,40 @@ fn the_compact_set_lists_its_tools_loaded_upfront_and_read_only_within_its_budge
 }
 
 #[test]
+fn compact_index_stats_refreshes_a_named_index_with_the_watch_off() {
+    let tree = common::tree(&[("a.go", "package a\n")]);
+    let mut command = Client::command(&[], "off");
+    command.env("KARTTA_TOOLS", "compact");
+    let mut client = Client::launch(command);
+    let args = json!({"root": tree.path(), "pattern": "*.go"});
+    let before = glob(&mut client, tree.path(), &args);
+    std::fs::write(tree.path().join("b.go"), "package a\n").expect("add a file");
+
+    let missing = client.answer("index_stats", &json!({"refresh": true}));
+    assert!(missing.contains("pass root"), "{missing}");
+    for request in [
+        json!({"root": tree.path()}),
+        json!({"root": tree.path(), "refresh": false}),
+        json!({"root": tree.path(), "refresh": "true"}),
+    ] {
+        let listed = client.answer("index_stats", &request);
+        assert!(listed.contains(": built, 1 file, watch off:"), "{listed}");
+    }
+    assert_eq!(glob(&mut client, tree.path(), &args), before);
+
+    let stats = client.answer(
+        "index_stats",
+        &json!({"root": tree.path(), "refresh": true}),
+    );
+    let after = glob(&mut client, tree.path(), &args);
+
+    assert_eq!(before, "== *.go\na.go");
+    assert_eq!(after, "== *.go\na.go\nb.go");
+    assert!(stats.contains(": built, 2 files, watch off:"), "{stats}");
+    assert!(stats.ends_with("\nrefreshed, 0 errors"), "{stats}");
+}
+
+#[test]
 fn the_compact_index_stats_lists_each_root_in_plain_lines() {
     let tree = go_module();
     let mut client = compact(&[tree.path()]);
