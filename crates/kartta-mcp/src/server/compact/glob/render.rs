@@ -28,7 +28,19 @@ pub(super) fn section(answer: &mut String, index: &Index, pattern: &str, found: 
                     break;
                 }
             }
-            section.end(capped.matched(), "paths, in path order");
+            section.end(capped.matched(), "paths, in path order", "no file matches");
+        }
+        Found::Dirs(shown, matched) => {
+            for &at in shown {
+                if !section.push(&format!("{}/", line(paths.get(at)))) {
+                    break;
+                }
+            }
+            section.end(
+                *matched,
+                "directories, in path order",
+                "no directory matches",
+            );
         }
         Found::Named(ranked) => {
             let items = ranked.items();
@@ -40,6 +52,7 @@ pub(super) fn section(answer: &mut String, index: &Index, pattern: &str, found: 
             section.end(
                 ranked.matched().unwrap_or(items.len()),
                 "matching paths, best first",
+                "no file matches",
             );
         }
         Found::Listed(listing) => {
@@ -108,10 +121,10 @@ impl Section<'_> {
     }
 
     /// Ends the section of a search that matched `total` paths, `what` naming them: a last line counts those it left
-    /// out, and one that shows none says no file matches.
-    fn end(mut self, total: usize, what: &str) {
+    /// out, and one that matched none says `none`.
+    fn end(mut self, total: usize, what: &str, none: &str) {
         if total == 0 {
-            self.say("no file matches");
+            self.say(none);
         } else if self.shown < total {
             let shown = self.shown;
             self.say(&format!("({shown} of {total} {what} - narrow the pattern)"));
