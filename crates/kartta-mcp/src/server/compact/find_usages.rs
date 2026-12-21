@@ -1011,7 +1011,7 @@ fn uses_as<'g>(
             holder: site.site_of,
             target,
             confidence: site.confidence,
-            in_closure: false,
+            in_closure: site.in_closure,
         })
 }
 
