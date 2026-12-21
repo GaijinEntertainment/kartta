@@ -7,14 +7,18 @@ server, and the answer checks of its question files. It starts no agent and no s
 import contextlib
 import io
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-AUDIT = Path(__file__).resolve().parent.parent / "audit"
+HARNESS = Path(__file__).resolve().parent.parent / "harness"
+AUDIT = HARNESS.parent / "audit"
 sys.path.insert(0, str(AUDIT))
 
 import agentcheck  # noqa: E402
@@ -119,6 +123,30 @@ class AgentCheck(unittest.TestCase):
         self.assertTrue(holds("Unbound: 9,876 of the calls, bound: 41,203."))
         self.assertFalse(holds("42 bound; the unbound count is not reported."))
         self.assertFalse(holds("bound none: 12; unbound: 8"))
+
+
+class Entry(unittest.TestCase):
+    def test_the_entry_runs_through_uv_where_python3_is_missing(self):
+        bin_dir = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="agentcheck-selftest.")))
+        log = bin_dir / "uv.log"
+        stand_in = bin_dir / "uv"
+        stand_in.write_text('#!/bin/sh\necho "$@" > "$UV_LOG"\nshift 5\nexec "$UV_PYTHON" "$@"\n')
+        stand_in.chmod(0o755)
+        env = dict(os.environ, PATH=str(bin_dir), UV_LOG=str(log), UV_PYTHON=sys.executable)
+        done = subprocess.run([shutil.which("sh"), str(HARNESS), "help"], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("usage: harness", done.stdout)
+        self.assertTrue(log.read_text().startswith("run --no-project --python >=3.11 python "))
+
+    def test_audit_agent_on_a_named_root_reads_no_configuration(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="agentcheck-selftest.")))
+        questions = out / "questions.json"
+        questions.write_text(json.dumps({"root": "{kartta}", "questions": []}))
+        env = dict(os.environ, HARNESS_CONFIG=str(out / "missing.toml"))
+        done = subprocess.run([sys.executable, str(HARNESS), "audit", "agent", "kartta-mcp", str(questions),
+                               str(out / "runs"), "--root", str(out)], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("of 0", done.stdout)
 
 
 if __name__ == "__main__":

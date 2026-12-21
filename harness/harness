@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/bin/sh
+''':'
+command -v python3 >/dev/null 2>&1 && exec python3 "$0" "$@"
+exec uv run --no-project --python '>=3.11' python "$0" "$@"
+'''
 """The kartta evaluation harness: one entry point for every flow that measures or gates a kartta change.
 
 Run `harness help` for the groups, `harness help <group>` for a group's actions, and
@@ -187,7 +191,7 @@ GROUPS = {
         "handshake": ("handshake.py", [], (), "protocol version negotiation"),
         "initsize": ("initsize.py", [], (), "bytes of the initialize answer"),
         "special": ("mkspecial.sh", [], (), "a Go module holding fifos, for special-file handling"),
-        "agent": ("agentcheck.py", [], ("kartta.checkout",), "an agent check through claude -p over a question file"),
+        "agent": ("agentcheck.py", [], (), "an agent check through claude -p over a question file"),
         "selftest": ("agentcheckselftest.py", [], (), "how agent grades and starts the server, with a stand-in agent"),
     }),
     "eval": ("what an agent configuration reaches on changes taken from a repository's history", {

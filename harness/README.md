@@ -7,7 +7,8 @@ proofs a change owes; this manual says how to run each one and how to read what 
 
 ## Setup on a new machine
 
-1. Tools on `PATH`: Python 3.11 or newer (the harness reads TOML with the standard library), git, cargo with rustup,
+1. Tools on `PATH`: Python 3.11 or newer as `python3` (the harness reads TOML with the standard library), or `uv`,
+   through which `harness/harness` runs such a Python where `python3` is missing, as on Windows; git, cargo with rustup,
    `rg`, `jq`, `zsh` and `bash`, `gh` for landing, `actionlint`, `shellcheck` and `rumdl` for the lint gates, Go for the
    Go gates and probes, Node through `vp` for the Node gates, Docker for the Linux gates and the PHP probes. The timing
    commands run macOS's `/usr/bin/time -l` and its output, so they run on macOS only.
