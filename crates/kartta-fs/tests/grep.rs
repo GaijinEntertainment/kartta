@@ -267,6 +267,57 @@ fn a_limit_that_fills_with_its_batch_reads_on_until_a_further_match_proves_the_c
 }
 
 #[test]
+fn a_first_match_search_reports_one_line_a_file_so_its_limit_counts_files() {
+    let dir = tree(&[
+        ("a.txt", "hit\nhit\nhit\n"),
+        ("b.txt", "miss\nhit\nafter\nhit\n"),
+        ("c.txt", "hit\n"),
+    ]);
+    let index = index(dir.path());
+    let hit = patterns(&["hit"]);
+    let first = GrepOptions::default().first_match();
+
+    let limited = index.grep(&hit, &first.limit(2));
+    let whole = index.grep(&hit, &first.limit(3));
+    let context = index.grep(&hit, &first.context(1));
+
+    assert_eq!(printed(&index, &limited), ["a.txt:1:hit", "b.txt:2:hit"]);
+    assert!(
+        limited.truncated(),
+        "c.txt holds a match past the limit of two files"
+    );
+    assert_accounted(&limited);
+    assert_eq!(whole.lines(), 3);
+    assert!(!whole.truncated(), "three files fit a limit of three");
+    assert_eq!(
+        printed(&index, &context),
+        ["a.txt:1:hit", "b.txt-1-miss", "b.txt:2:hit", "c.txt:1:hit"],
+        "a file's search ends at its first match, so context leads it and none follows it"
+    );
+}
+
+#[test]
+fn a_first_match_search_counts_one_line_a_file_past_its_limit() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    for at in 0..300 {
+        write(dir.path(), &format!("f{at:04}.txt"), b"needle\nneedle\n");
+    }
+    let index = index(dir.path());
+
+    let counted = index.grep(
+        &patterns(&["needle"]),
+        &GrepOptions::default().first_match().limit(256).count_all(),
+    );
+
+    assert_eq!(counted.lines(), 256);
+    assert_eq!(
+        (counted.total_lines(), counted.total_files()),
+        (Some(300), Some(300)),
+        "the second batch is searched past the spent limit, each file to its first match"
+    );
+}
+
+#[test]
 fn a_limited_search_answers_truncated_alike_whatever_shares_the_batch_that_fills_it() {
     let dir = tempfile::tempdir().expect("create temp dir");
     for at in 0..512 {
