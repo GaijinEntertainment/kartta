@@ -382,11 +382,11 @@ fn a_file_level_user_lists_its_line_as_a_site_does_at_each_level() {
          \x20 6: shared  [call in run]\n\
          file-level code of 1 file uses it:\n\
          bin/run.sh\n\
-         \x20 4: shared  [use in file-level code] ~import\n\
+         \x20 4: shared  [first use in file-level code] ~import\n\
          -- 2 calls away: 0 callers in 0 files; file-level code of 1 file\n\
          file-level code of 1 file calls one of them:\n\
          bin/tool.sh\n\
-         \x20 2: run  [use in file-level code] ~import\n\
+         \x20 2: run  [first use in file-level code] ~import\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
          unmarked bound exactly, and exact: true lists those alone\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts",
@@ -431,9 +431,9 @@ fn a_file_lists_the_files_whose_top_level_uses_its_definitions_each_once_at_its_
          import, so grep finds those\n\
          file-level code of 2 files uses its definitions:\n\
          app.js\n\
-         \x20 3: app.post('/users', saveUser);  [use in file-level code] ~import\n\
+         \x20 3: app.post('/users', saveUser);  [first use in file-level code] ~import\n\
          calls.js\n\
-         \x20 2: listUsers();  [use in file-level code] ~import\n\
+         \x20 2: listUsers();  [first use in file-level code] ~import\n\
          file-level code of 1 more file names only a member of its types or namespaces: unlisted\n\
          imported or included by 2 more files with no use listed: member.js, unused.js\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
@@ -450,7 +450,7 @@ fn a_file_lists_the_files_whose_top_level_uses_its_definitions_each_once_at_its_
 
     assert!(
         exact.contains("exact left out 2 uses bound loosely")
-            && !exact.contains("[use in file-level code]"),
+            && !exact.contains("[first use in file-level code]"),
         "exact drops the top-level users bound through the import and counts them: {exact}"
     );
 }
@@ -497,31 +497,63 @@ fn a_caller_level_counts_its_file_level_users_and_the_answer_says_once_the_walk_
          -- 2 calls away: 0 callers in 0 files; file-level code of 2 files\n\
          file-level code of 2 files calls one of them:\n\
          app.js\n\
-         \x20 7: listUsers(req, res);  [use in file-level code] ~import\n\
+         \x20 7: listUsers(req, res);  [first use in file-level code] ~import\n\
          routes2.js\n\
-         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
+         \x20 6: router.post('/users2', saveUser);  [first use in file-level code] ~import\n\
          \n\
-         == saveUser (jsts function) users.js:9-11: no bound use; file-level code of 2 files\n\
+         == saveUser (jsts function) users.js:9-11: file-level code of 2 files; no bound use inside a definition\n\
          file-level code of 2 files uses it:\n\
          app.js\n\
-         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~import\n\
+         \x20 10: app.post('/users', saveUser);  [first use in file-level code] ~import\n\
          routes2.js\n\
-         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
+         \x20 6: router.post('/users2', saveUser);  [first use in file-level code] ~import\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
          unmarked bound exactly, and exact: true lists those alone\n\
          file-level code has no caller, so a walk ends at its file, where the chain starts"
     );
     assert_eq!(
         first_level,
-        "== saveUser (jsts function) users.js:9-11: no bound use; file-level code of 2 files\n\
+        "== saveUser (jsts function) users.js:9-11: file-level code of 2 files; no bound use inside a definition\n\
          file-level code of 2 files uses it:\n\
          app.js\n\
-         \x20 10: app.post('/users', saveUser);  [use in file-level code] ~import\n\
+         \x20 10: app.post('/users', saveUser);  [first use in file-level code] ~import\n\
          routes2.js\n\
-         \x20 6: router.post('/users2', saveUser);  [use in file-level code] ~import\n\
+         \x20 6: router.post('/users2', saveUser);  [first use in file-level code] ~import\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; \
          unmarked bound exactly, and exact: true lists those alone",
         "file-level users of the first level alone draw no note: its header counts them"
+    );
+}
+
+#[test]
+fn a_subject_used_only_at_file_level_leads_with_those_files_and_marks_each_row_as_the_first_use() {
+    let tree = tree(&[
+        ("track.js", "export function track(event) {}\n"),
+        (
+            "a.js",
+            "import { track } from './track.js';\ntrack('open');\ntrack('close');\n",
+        ),
+        (
+            "b.js",
+            "import { track } from './track.js';\ntrack('load');\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "track"}));
+
+    assert_eq!(
+        answer,
+        "== track (jsts function) track.js:1: file-level code of 2 files; no bound use inside a definition\n\
+         file-level code of 2 files uses it:\n\
+         a.js\n\
+         \x20 2: track('open');  [first use in file-level code] ~import\n\
+         b.js\n\
+         \x20 2: track('load');  [first use in file-level code] ~import\n\
+         ~import bound through what the caller's file imports or includes, or to one of several overloads; \
+         unmarked bound exactly, and exact: true lists those alone",
+        "the header leads with the file-level users it lists, and a.js, which calls track twice, shows its first call \
+         marked as the first"
     );
 }
 
