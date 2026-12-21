@@ -188,6 +188,7 @@ GROUPS = {
         "initsize": ("initsize.py", [], (), "bytes of the initialize answer"),
         "special": ("mkspecial.sh", [], (), "a Go module holding fifos, for special-file handling"),
         "agent": ("agentcheck.py", [], ("kartta.checkout",), "an agent check through claude -p over a question file"),
+        "selftest": ("agentcheckselftest.py", [], (), "how agent grades and starts the server, with a stand-in agent"),
     }),
     "eval": ("what an agent configuration reaches on changes taken from a repository's history", {
         "run": ("agenteval.py", ["run"], (), "run each task in each arm through claude -p, then score"),

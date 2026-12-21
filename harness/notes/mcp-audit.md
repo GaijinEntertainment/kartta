@@ -44,9 +44,11 @@
   (every list a `limit` cut ends with `LIMIT_CUT`), `audit grepmask` (grep answers that differ once `ruled_out` and
   `unsearched` are stripped), `audit cancel` and `audit handshake`.
 - `audit agent <kartta-mcp> <questions.json> <out-dir> [--root R] [--threads N] [--parallel N]` asks each question
-  through `claude -p` with the server as its only tool, and grades the first tool, the arguments and the answer.
-  `audit/questions.json` holds 38 questions about this repository at 23ced88b; point `--root` at a checkout of that
-  commit to grade answers as written. It needs the `claude` CLI and its credentials.
+  through `claude -p` with the server as its only tool, started on the root, and grades the first tool, the arguments
+  and the answer. `audit/questions.json` holds 38 questions about this repository at 23ced88b; point `--root` at a
+  checkout of that commit to grade answers as written. It needs the `claude` CLI and its credentials: a run that
+  ends in an error, a failed login say, holds no answer, counts under `failed`, and makes the command exit 1.
+  `audit selftest` checks the grading and the server's start with a stand-in agent.
 
 ## Traps
 
