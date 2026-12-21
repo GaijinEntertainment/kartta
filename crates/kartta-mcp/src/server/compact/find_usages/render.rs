@@ -662,6 +662,18 @@ fn unbound<'s, 'g>(
     }
 }
 
+/// The line that says a file's section follows no depth past its definitions' direct users, when the call asked for
+/// one.
+fn deeper(users: &FileUsers<'_>) -> Option<String> {
+    (users.depth > 1).then(|| {
+        format!(
+            "depth {} reaches no further for a file, which lists the direct users of each definition; find_usages of \
+             a function, a method or a macro by name follows its callers",
+            users.depth
+        )
+    })
+}
+
 /// The line that names the definitions of a file whose users went unread, each with the count of files that use its
 /// name.
 fn unread(users: &FileUsers<'_>) -> Option<String> {
@@ -737,6 +749,7 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
     if users.loose > 0 {
         draft.line(loose(users.loose));
     }
+    draft.pieces.extend(deeper(users).map(Piece::Line));
     draft.pieces.extend(unread(users).map(Piece::Line));
     for unrecorded in &users.unrecorded {
         draft.line(format!(

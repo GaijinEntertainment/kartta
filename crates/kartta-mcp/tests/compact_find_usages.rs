@@ -296,6 +296,29 @@ fn a_file_names_the_fields_whose_names_more_than_two_thousand_files_use_and_read
 }
 
 #[test]
+fn a_file_asked_past_the_first_depth_says_it_lists_direct_users_alone() {
+    let tree = module();
+    let mut client = compact(tree.path());
+    let deeper = "depth 2 reaches no further for a file, which lists the direct users of each definition; \
+                  find_usages of a function, a method or a macro by name follows its callers";
+
+    let first = usages(&mut client, tree.path(), &json!({"of": "pkg/service.go"}));
+    let second = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "pkg/service.go", "depth": 2}),
+    );
+
+    assert!(!first.contains("reaches no further"), "{first}");
+    assert_eq!(second.lines().nth(2), Some(deeper), "{second}");
+    assert_eq!(
+        second.replace(&format!("{deeper}\n"), ""),
+        first,
+        "the deeper ask lists what the first does"
+    );
+}
+
+#[test]
 fn a_file_of_another_graph_reads_the_users_of_every_field_however_many_files_use_its_name() {
     let users: Vec<(String, String)> = (0..2_001)
         .map(|at| {

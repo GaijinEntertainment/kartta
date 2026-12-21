@@ -5,8 +5,9 @@
 //! - **What it reads.** A call answers [`SUBJECTS`] subjects of `of` and names the rest after its sections. Each is
 //!   read in this order: a file the index holds, for the users of all it defines; `path:start-end` or `path:line` of
 //!   one, for what an edit of those lines reaches; `Name@path` or `Name@path:line`, the definitions under that path or
-//!   starting on that line; else a name or `Owner.name`. `depth` follows 1 to [`DEEPEST`] levels of callers, 1 by
-//!   default, and `language` keeps the graphs it names, a file or a span of another graph answering so.
+//!   starting on that line; else a name or `Owner.name`. `depth` follows 1 to [`DEEPEST`] levels of callers of a name,
+//!   1 by default; a file lists the direct users of its definitions at any depth, and says so past 1. `language` keeps
+//!   the graphs it names, a file or a span of another graph answering so.
 //! - **`exact`.** `exact: true` lists only the uses the explicit set leaves unmarked: the callers walk takes
 //!   `SAME_FILE` as its floor, so a deeper level follows exact calls alone, and the other uses and file-level users
 //!   bound below it are dropped. A section counts what it left out, the callers and file-level users the walk's floor
@@ -425,6 +426,8 @@ pub(super) struct FileUsers<'g> {
     /// The definitions whose users went unread because more than [`USE_FILES`] files use their names, each by its
     /// qualified name with that count of files, the most first.
     pub(super) unresolved: Vec<(&'g str, usize)>,
+    /// The levels of callers the call asked for, which a file does not follow: it lists direct users alone.
+    pub(super) depth: u32,
 }
 
 /// What an edit of a span of one file's lines reaches.
@@ -724,6 +727,7 @@ impl<'g> Ask<'g, '_> {
                                 .top_level
                                 .retain(|scope| scope.confidence >= self.floor);
                             users.loose += listed - users.top_level.len();
+                            users.depth = self.depth;
                             Section::File(Box::new(users))
                         },
                     )
@@ -949,6 +953,7 @@ fn file_users<'g>(
         top_level,
         top_level_members,
         unresolved,
+        depth: 1,
     }
 }
 
