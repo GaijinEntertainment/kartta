@@ -169,6 +169,10 @@ limit proved the cut or a cancellation stopped the search. A limited search read
 one more match, so `truncated` is exact. Finding none, it reads every searchable candidate, as a search without a limit
 does. `count_all` reads every searchable candidate and counts the matches past the limit.
 
+`grep_each` searches several `Patterns` sets at once and answers each as `grep` answers it alone over the same file
+contents, with its own limit, counts and truncation, while opening a file at most once for all of them. Its
+documentation names the one exception, a cancellation.
+
 A build given `BuildOptions::content_index` also records each text file's trigrams as the walk reads it, and a search
 then rules out, before opening it, every indexed file missing a trigram its patterns need. A file the index holds no
 trigrams for, such as one the build could not read, stays a candidate. Builds of nearly identical trees can share that

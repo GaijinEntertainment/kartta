@@ -132,6 +132,7 @@
 //! matcher and searcher, so a pattern written for `rg` means the same here. It reads each candidate as it is when
 //! searched, applies the binary rule above before it searches a byte, and answers in index order — and its [`Matches`]
 //! account for every candidate the answer does not cover, because an agent cannot see what it was not given.
+//! [`Index::grep_each`] answers several pattern sets apart from one search that opens a file at most once.
 //!
 //! A build asked for a content index, through [`BuildOptions::content_index`], reads every text file during the walk
 //! and records which files hold which trigrams. It reads each file once, except that with

@@ -292,6 +292,242 @@ fn a_limited_search_answers_truncated_alike_whatever_shares_the_batch_that_fills
     }
 }
 
+/// What a search answered, every count, line and failure of it, for comparing two searches.
+type Answered = (
+    Vec<String>,
+    [usize; 6],
+    [Option<usize>; 2],
+    bool,
+    bool,
+    Narrowing,
+    Vec<(usize, std::io::ErrorKind, Option<i32>)>,
+);
+
+fn answered(index: &Index, matches: &Matches<'_>) -> Answered {
+    let counts = [
+        matches.lines(),
+        matches.searched(),
+        matches.binary(),
+        matches.oversized(),
+        matches.ruled_out(),
+        matches.unsearched(),
+    ];
+    let totals = [matches.total_lines(), matches.total_files()];
+    let failures = matches
+        .failures()
+        .iter()
+        .map(|failure| {
+            (
+                failure.position(),
+                failure.error().kind(),
+                failure.error().raw_os_error(),
+            )
+        })
+        .collect();
+    (
+        printed(index, matches),
+        counts,
+        totals,
+        matches.truncated(),
+        matches.cancelled(),
+        matches.narrowing(),
+        failures,
+    )
+}
+
+#[test]
+fn each_set_of_one_search_answers_as_its_own_search_does() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    for at in 0..600 {
+        let text = match at % 3 {
+            0 => "needle\nhay\n",
+            1 => "hay\n",
+            _ => "before\nstraw\nafter\n",
+        };
+        write(dir.path(), &format!("f{at:04}.txt"), text);
+    }
+    write(dir.path(), "blob.txt", b"needle\0");
+    let several = [
+        patterns(&["needle"]),
+        patterns(&["hay", "straw"]),
+        patterns(&["absent"]),
+        patterns(&[r"\w+"]),
+    ];
+    let proven_early = [patterns(&["needle"]), patterns(&["straw"])];
+    let plain = index(dir.path());
+    let content_indexed = build(dir.path(), None).index;
+
+    for (build, index) in [
+        ("no content index", &plain),
+        ("a content index", &content_indexed),
+    ] {
+        for options in [
+            GrepOptions::default(),
+            GrepOptions::default().limit(150),
+            GrepOptions::default().limit(150).count_all(),
+            GrepOptions::default().context(1).limit(3),
+        ] {
+            assert_each_answers_alone(index, &several, &options, build);
+            assert_each_answers_alone(index, &proven_early, &options, build);
+        }
+    }
+}
+
+fn assert_each_answers_alone(
+    index: &Index,
+    sets: &[Patterns],
+    options: &GrepOptions<'_>,
+    build: &str,
+) {
+    let each = index.grep_each(sets, options);
+
+    assert_eq!(each.len(), sets.len());
+    for (set, answer) in sets.iter().zip(&each) {
+        let alone = index.grep(set, options);
+        assert_eq!(
+            answered(index, answer),
+            answered(index, &alone),
+            "with {build} and {options:?}, {set:?} answers as it does alone"
+        );
+        assert_accounted(answer);
+    }
+}
+
+#[test]
+fn a_set_proven_before_a_batch_leaves_it_unsearched_whatever_another_set_learns_there() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    for at in 0..300 {
+        write(dir.path(), &format!("f{at:04}.txt"), "needle\n");
+    }
+    write(dir.path(), "z.txt", b"straw\0");
+    let sets = [patterns(&["needle"]), patterns(&["straw"])];
+    let options = GrepOptions::default().limit(1);
+
+    let each_index = index(dir.path());
+    let each = each_index.grep_each(&sets, &options);
+    let alone_index = index(dir.path());
+    let alone = alone_index.grep(&sets[0], &options);
+
+    assert_eq!(
+        answered(&alone_index, &each[0]),
+        answered(&alone_index, &alone),
+        "the needle's cut is proven in the first batch, so the binary file the straw opens later is unsearched for it"
+    );
+    assert_eq!(
+        each[1].binary(),
+        1,
+        "the straw's search learns the file is binary"
+    );
+}
+
+#[test]
+fn each_set_answers_a_cancellation_and_a_vanished_file_as_its_own_search_does() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    for at in 0..40 {
+        write(dir.path(), &format!("f{at:04}.txt"), "needle\nhay\n");
+    }
+    let index = index(dir.path());
+    fs::remove_file(dir.path().join("f0003.txt")).expect("remove a file after the build");
+    let sets = [
+        patterns(&["needle"]),
+        patterns(&["hay"]),
+        patterns(&["absent"]),
+    ];
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    assert_each_answers_alone(&index, &sets, &GrepOptions::default(), "a vanished file");
+    assert_each_answers_alone(
+        &index,
+        &sets,
+        &GrepOptions::default().cancel(&cancel),
+        "a cancelled search",
+    );
+    for answer in index.grep_each(&sets, &GrepOptions::default()) {
+        assert_eq!(
+            answer.failures().len(),
+            1,
+            "every set that searched the vanished file fails it"
+        );
+    }
+}
+
+#[test]
+fn a_set_its_narrowing_leaves_nothing_answers_a_cancellation_as_its_own_search_does() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    for at in 0..40 {
+        write(dir.path(), &format!("f{at:04}.txt"), "needle\n");
+    }
+    let index = build(dir.path(), None).index;
+    let sets = [patterns(&["needle"]), patterns(&["nowhere"])];
+    let cancel = CancelToken::new();
+    cancel.cancel();
+
+    assert_each_answers_alone(
+        &index,
+        &sets,
+        &GrepOptions::default().cancel(&cancel),
+        "a cancelled search where one set's narrowing admits no file",
+    );
+}
+
+#[test]
+fn a_set_keeps_what_it_found_in_a_file_another_set_fails_to_read() {
+    const CEILING: u64 = 256 * 1024 * 1024;
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let mut long = fs::File::create(dir.path().join("long.txt")).expect("create");
+    long.write_all(b"needle\nneedle\n")
+        .expect("two matches first");
+    long.write_all("a".repeat(64 * 1024).as_bytes())
+        .expect("a text head, so the file is not binary");
+    long.set_len(CEILING + 1024 * 1024)
+        .expect("extend the one line past the ceiling");
+    drop(long);
+    let index = index(dir.path());
+    let sets = [patterns(&["needle"]), patterns(&["nowhere"])];
+    let options = GrepOptions::default().limit(1);
+
+    let each = index.grep_each(&sets, &options);
+
+    assert_eq!(
+        answered(&index, &each[0]),
+        answered(&index, &index.grep(&sets[0], &options)),
+        "the needle's search stops at its second match, short of the line past the ceiling"
+    );
+    assert_eq!(
+        each[1].failures().len(),
+        1,
+        "the other set reads on to the line past the ceiling and fails the file"
+    );
+}
+
+#[test]
+fn a_proven_set_reads_to_the_end_of_its_own_batch_whatever_another_set_admits_between() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    for at in 0..300 {
+        write(dir.path(), &format!("f{at:04}a.txt"), "needle\n");
+        write(dir.path(), &format!("f{at:04}b.txt"), "hay\n");
+    }
+    let index = build(dir.path(), None).index;
+    fs::remove_file(dir.path().join("f0200a.txt")).expect("remove a file after the build");
+    let sets = [patterns(&["needle"]), patterns(&[r"[0-9]{9}"])];
+
+    assert_each_answers_alone(
+        &index,
+        &sets,
+        &GrepOptions::default().limit(1),
+        "the needle's 201st file in its own first batch, past the first batch of both sets",
+    );
+}
+
+#[test]
+fn a_search_of_no_set_answers_nothing() {
+    let dir = tree(&[("f.txt", "hit\n")]);
+    let index = index(dir.path());
+
+    assert!(index.grep_each(&[], &GrepOptions::default()).is_empty());
+}
+
 #[test]
 fn counting_past_a_spent_limit_returns_no_context_for_the_matches_it_omits() {
     let dir = tempfile::tempdir().expect("create temp dir");
