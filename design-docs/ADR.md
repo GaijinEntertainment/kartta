@@ -382,6 +382,7 @@ lost, and what would reopen it.
 - [4.100 Bound a find_importers answer by its depth and its importers](/design-docs/adr/4.100-mcp-importer-limits.md)
 - [4.101 Name the tier behind a compact usages mark, and list the exact uses alone on request](/design-docs/adr/4.101-compact-usages-marks.md)
 - [4.102 Wait up to 30 seconds for an index_root build](/design-docs/adr/4.102-mcp-index-root-wait.md)
+- [4.103 Group compact find_usages results by file](/design-docs/adr/4.103-compact-find-usages.md)
 
 ## crates/kartta-node
 
