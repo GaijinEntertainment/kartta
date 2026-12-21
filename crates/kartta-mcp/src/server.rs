@@ -1409,10 +1409,10 @@ impl Server {
         annotations(read_only_hint = true),
         description = "List every site where a symbol is used: its calls, its uses as a type, and each read and write \
                        of a field, a constant or a variable. Answers \"where is this type, field, constant or function \
-                       used?\" and \"who sets Config.Timeout?\" (access=\"write\") in one call, without a text search \
-                       that also matches strings, comments and namesakes. It answers per language a <match> whose \
-                       sites come in <file> records, the most sites first, one <ref/> per enclosing symbol and site \
-                       kind with site= call, type, read, write or update. A match lists 100 sites and names 50 more \
+                       used?\" and \"who sets Config.Timeout?\" (access=\"write\") without a text search that also \
+                       matches strings, comments and namesakes. It answers per language a <match> whose sites come in \
+                       <file> records, most sites first, one <ref/> per enclosing symbol, site kind and in_closure= \
+                       with site= call, type, read, write or update. A match lists 100 sites and names 50 more \
                        files by count; sites_under lists those under a path. file_scope= counts the files whose top \
                        level names the symbol, at= its first line. A match names its language where that language \
                        records none of its symbol's uses, and a <candidate/> names them in unrecorded=; no language \

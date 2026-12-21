@@ -123,6 +123,50 @@ fn find_callers_and_find_references_mark_a_call_inside_a_function_literal() {
     );
 }
 
+/// The line of `answer` that records the symbol `name`, or an empty one where none does.
+fn record<'a>(answer: &'a str, name: &str) -> &'a str {
+    let needle = format!(r#"name="{name}""#);
+    (answer.lines())
+        .find(|line| line.contains(&needle))
+        .unwrap_or_default()
+}
+
+#[test]
+fn find_references_marks_a_go_read_inside_a_function_literal() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/fx\n"),
+        (
+            "a.go",
+            "package fx\n\ntype T struct {\n\tn int\n}\n\nfunc (t *T) m() int {\n\treturn 1\n}\n\n\
+             func f(t *T) func() int {\n\treturn func() int {\n\t\t_ = t.m()\n\t\treturn t.n\n\t}\n}\n\n\
+             func g(t *T) int {\n\treturn t.n\n}\n",
+        ),
+        (
+            "b.go",
+            "package fx\n\nfunc h(t *T) func() int {\n\t_ = t.n\n\treturn func() int { return t.n }\n}\n",
+        ),
+    ]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+
+    let references = client.answer("find_references", &json!({"name": "T.n"}));
+
+    let inside = record(&references, "f");
+    assert!(inside.contains(r#"site="read" at="14""#), "{references}");
+    assert!(inside.contains(r#"in_closure="true""#), "{references}");
+    let outside = record(&references, "g");
+    assert!(outside.contains(r#"site="read" at="19""#), "{references}");
+    assert!(!outside.contains("in_closure"), "{references}");
+    assert!(
+        references.contains(concat!(
+            r#"<ref name="h" qn="fx.h" lines="3-6" role="consumer" site="read" at="4"/>"#,
+            "\n",
+            r#"<ref name="h" qn="fx.h" lines="3-6" role="consumer" site="read" at="5" in_closure="true"/>"#,
+        )),
+        "a symbol that reads inside a literal and outside one has a record for each: {references}"
+    );
+}
+
 #[test]
 fn read_definitions_names_vendored_code_as_its_scope() {
     let tree = go_module();
