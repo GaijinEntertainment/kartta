@@ -21,6 +21,7 @@ mod implementations;
 mod members;
 mod one_edit;
 mod packages;
+mod queries;
 mod resolution;
 mod search;
 mod stats;

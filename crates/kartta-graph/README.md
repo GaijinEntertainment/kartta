@@ -177,6 +177,10 @@ stale when another file changes.
   member's name it could not tell apart, and the calls of the symbol's name that `Graph::callers` counts as left
   ambiguous between several of its definitions.
 
+- `Graph::queries`: `references` and `callers` asked through one `Queries`, which resolves each name once between
+  them, so the queries one answer asks of a name pay its resolution once. Each answers as the `Graph` method of its
+  name does, and what they resolved is held until the `Queries` drops.
+
 - `Graph::call_path`: the shortest chain of calls from one callable to another, counting what the cap, the depth bound
   and the floor left out.
 

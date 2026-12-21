@@ -74,8 +74,8 @@ mod words;
 
 pub use crate::analyze::{Blast, DirectCalls, ReachBand, Segment, SegmentQuery, SegmentSymbol};
 pub use crate::calls::{
-    Ambiguous, CallPath, FileScope, Limits, Reach, Reached, Reference, References, SelfCall,
-    SiteCounts, SiteQuery, Undispatched, Walk,
+    Ambiguous, CallPath, FileScope, Limits, Queries, Reach, Reached, Reference, References,
+    SelfCall, SiteCounts, SiteQuery, Undispatched, Walk,
 };
 pub use crate::change::{Change, ChangeQuery, DirCount, Hotspot, Region, Seed};
 pub use crate::dead::{Dead, DeadCode, Excluded};
