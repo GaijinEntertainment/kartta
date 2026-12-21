@@ -1,4 +1,5 @@
-use std::io::{self, Read};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -12,12 +13,15 @@ use crate::index::{Index, Paths};
 use crate::inspection::{PROBE, read_prefix};
 use crate::matches::{Cut, Line, LineKind};
 use crate::open::{Symlinks, open_regular};
+use crate::patterns::Patterns;
 
 const LINE_CEILING: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum Scanned {
-    Searched(Found),
+    /// What each pattern set found, or the error its read met, in the order of the sets, `None` for a set that did not
+    /// search the file. Empty when no set searched it, so the file was not opened.
+    Searched(Vec<Option<io::Result<Found>>>),
     Binary,
     Oversized,
     Failed(io::Error),
@@ -33,7 +37,7 @@ pub(crate) struct Found {
 
 pub(crate) struct Scanner<'a> {
     index: &'a Index,
-    matcher: &'a RegexMatcher,
+    sets: &'a [Patterns],
     options: &'a GrepOptions<'a>,
     searcher: Searcher,
     paths: Paths<'a>,
@@ -44,7 +48,7 @@ pub(crate) struct Scanner<'a> {
 impl<'a> Scanner<'a> {
     pub(crate) fn new(
         index: &'a Index,
-        matcher: &'a RegexMatcher,
+        sets: &'a [Patterns],
         options: &'a GrepOptions<'a>,
     ) -> Self {
         let searcher = SearcherBuilder::new()
@@ -59,7 +63,7 @@ impl<'a> Scanner<'a> {
 
         Self {
             index,
-            matcher,
+            sets,
             options,
             searcher,
             paths: index.paths(),
@@ -68,17 +72,27 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    pub(crate) fn scan(&mut self, at: usize, budget: usize) -> Scanned {
+    pub(crate) fn scan(&mut self, at: usize, budgets: &[Option<usize>]) -> Scanned {
+        if budgets.iter().all(Option::is_none) {
+            return Scanned::Searched(Vec::new());
+        }
         if self.options.cancel.is_some_and(CancelToken::is_cancelled) {
             return Scanned::Unsearched;
         }
 
+        match self.open_text(at) {
+            Ok(text) => self.search_sets(text, budgets),
+            Err(scanned) => scanned,
+        }
+    }
+
+    fn open_text(&mut self, at: usize) -> Result<Text, Scanned> {
         self.native_path.as_mut_os_string().clear();
         self.native_path.push(self.index.root());
         self.native_path.push(self.paths.get(at));
         let (mut file, size) = match open_regular(&self.native_path, Symlinks::Refuse) {
             Ok((file, metadata)) => (file, metadata.len()),
-            Err(error) => return Scanned::Failed(error),
+            Err(error) => return Err(Scanned::Failed(error)),
         };
         let inspection = self.index.inspection();
         inspection.record_size(at, size);
@@ -89,7 +103,7 @@ impl<'a> Scanner<'a> {
             .max_file_bytes
             .is_some_and(|max| size > max.get())
         {
-            return Scanned::Oversized;
+            return Err(Scanned::Oversized);
         }
 
         let probed = if inspection.known_binary(at) == Some(false) {
@@ -98,23 +112,49 @@ impl<'a> Scanner<'a> {
             self.head.resize(PROBE, 0);
             let filled = match read_prefix(&mut file, &mut self.head) {
                 Ok(filled) => filled,
-                Err(error) => return Scanned::Failed(error),
+                Err(error) => return Err(Scanned::Failed(error)),
             };
             let binary = self.head[..filled].contains(&0);
             inspection.record_binary(at, binary);
             if inspection.known_binary(at).unwrap_or(binary) {
-                return Scanned::Binary;
+                return Err(Scanned::Binary);
             }
             filled
         };
 
-        let mut sink = LineSink::new(self.matcher, self.options, budget);
-        let source = (&self.head[..probed]).chain(file);
-        match self.searcher.search_reader(self.matcher, source, &mut sink) {
-            Ok(()) => Scanned::Searched(sink.into_found()),
-            Err(error) => Scanned::Failed(error),
-        }
+        Ok(Text { file, probed })
     }
+
+    fn search_sets(&mut self, mut text: Text, budgets: &[Option<usize>]) -> Scanned {
+        let mut found = Vec::with_capacity(self.sets.len());
+        let mut read = false;
+        for (set, &budget) in self.sets.iter().zip(budgets) {
+            let Some(budget) = budget else {
+                found.push(None);
+                continue;
+            };
+            if read && let Err(error) = text.file.seek(SeekFrom::Start(text.probed as u64)) {
+                found.push(Some(Err(error)));
+                continue;
+            }
+            read = true;
+
+            let mut sink = LineSink::new(set.matcher(), self.options, budget);
+            let source = (&self.head[..text.probed]).chain(&mut text.file);
+            let searched = self
+                .searcher
+                .search_reader(set.matcher(), source, &mut sink)
+                .map(|()| sink.into_found());
+            found.push(Some(searched));
+        }
+
+        Scanned::Searched(found)
+    }
+}
+
+struct Text {
+    file: File,
+    probed: usize,
 }
 
 struct LineSink<'a> {

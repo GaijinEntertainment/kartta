@@ -1,6 +1,8 @@
+use std::io;
 use std::marker::PhantomData;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::ops::Range;
+use std::{iter, slice};
 
 use kartta_walk::{CancelToken, EntryKind};
 use rayon::prelude::*;
@@ -204,65 +206,79 @@ impl Index {
     /// ```
     #[must_use]
     pub fn grep(&self, patterns: &Patterns, options: &GrepOptions<'_>) -> Matches<'_> {
-        self.on_threads(|| self.grep_on_current_threads(patterns, options))
+        let mut answers = self.on_threads(|| {
+            self.grep_on_current_threads(slice::from_ref(patterns), options, PLAN_CHUNK_LEN)
+        });
+        answers.swap_remove(0)
     }
 
     fn grep_on_current_threads(
         &self,
-        patterns: &Patterns,
+        sets: &[Patterns],
         options: &GrepOptions<'_>,
-    ) -> Matches<'_> {
-        let narrowed = self.narrowed(patterns.requirement());
-        let narrowing = narrowed
-            .as_ref()
-            .err()
-            .copied()
-            .unwrap_or(Narrowing::Narrowed);
-        let (runs, tally) = self.plan_grep(options, narrowed.as_ref().ok());
-        let mut fold = Fold::new(options, tally);
-        let mut batches = runs.iter().flat_map(|run| run.chunks(BATCH));
+        run_len: usize,
+    ) -> Vec<Matches<'_>> {
+        let narrowed: Vec<Result<Narrowed, Narrowing>> = sets
+            .iter()
+            .map(|set| self.narrowed(set.requirement()))
+            .collect();
+        let (runs, tally) = self.plan_grep(options, &narrowed, run_len);
+        let mut folds: Vec<Fold<'_>> = narrowed
+            .into_iter()
+            .map(|narrowed| Fold::new(options, tally, narrowed))
+            .collect();
+        let mut batches = runs.iter().flat_map(|run| run.chunks(BATCH).enumerate());
 
-        for batch in batches.by_ref() {
-            if fold.proven() {
-                fold.leave_unsearched(batch.len());
+        while let Some((chunk, batch)) = batches.next() {
+            if chunk == 0 {
+                folds.iter_mut().for_each(Fold::begin_run);
+            }
+            let done = folds.iter().all(Fold::done);
+            let cancelled = !done && options.cancel.is_some_and(CancelToken::is_cancelled);
+            if done || cancelled {
+                let rest = iter::once(batch).chain(batches.map(|(_, rest)| rest));
+                stop_all(&mut folds, &rest, cancelled);
                 break;
             }
-            if options.cancel.is_some_and(CancelToken::is_cancelled) {
-                fold.cancelled = true;
-                fold.leave_unsearched(batch.len());
-                break;
-            }
 
-            let budget = fold.budget();
             let scanned: Vec<Scanned> = batch
                 .par_iter()
                 .with_min_len(MIN_FILES_PER_SCANNER)
                 .map_init(
-                    || Scanner::new(self, patterns.matcher(), options),
-                    |scanner, &at| scanner.scan(at as usize, budget),
+                    || {
+                        (
+                            Scanner::new(self, sets, options),
+                            Vec::with_capacity(sets.len()),
+                        )
+                    },
+                    |(scanner, wanted), &at| {
+                        let at = at as usize;
+                        wanted.clear();
+                        wanted.extend(folds.iter().map(|fold| fold.wanted(at)));
+                        scanner.scan(at, wanted)
+                    },
                 )
                 .collect();
 
             for (&at, outcome) in batch.iter().zip(scanned) {
-                fold.take(at as usize, outcome);
+                fold_file(&mut folds, at as usize, outcome);
             }
         }
 
-        let rest: usize = batches.map(<[u32]>::len).sum();
-        fold.leave_unsearched(rest);
-        fold.finish(narrowing)
+        folds.into_iter().map(Fold::finish).collect()
     }
 
     fn plan_grep(
         &self,
         options: &GrepOptions<'_>,
-        narrowed: Option<&Narrowed>,
+        narrowed: &[Result<Narrowed, Narrowing>],
+        run_len: usize,
     ) -> (Vec<Vec<u32>>, Tally) {
         let planned: Vec<(Vec<u32>, Tally)> = (0..self.len())
             .into_par_iter()
-            .step_by(PLAN_CHUNK_LEN)
+            .step_by(run_len)
             .map(|start| {
-                let positions = start..self.len().min(start + PLAN_CHUNK_LEN);
+                let positions = start..self.len().min(start + run_len);
                 self.plan_chunk(positions, options, narrowed)
             })
             .collect();
@@ -283,7 +299,7 @@ impl Index {
         &self,
         positions: Range<usize>,
         options: &GrepOptions<'_>,
-        narrowed: Option<&Narrowed>,
+        narrowed: &[Result<Narrowed, Narrowing>],
     ) -> (Vec<u32>, Tally) {
         let mut paths = self.paths();
         let mut planner = Planner {
@@ -312,7 +328,7 @@ impl Index {
 struct Planner<'a, 'o> {
     index: &'a Index,
     options: &'a GrepOptions<'o>,
-    narrowed: Option<&'a Narrowed>,
+    narrowed: &'a [Result<Narrowed, Narrowing>],
     // constraint: index order is depth-first — once an entry is not beneath this directory, no later one is
     excluded_dir: Option<String>,
     candidates: Vec<u32>,
@@ -378,7 +394,11 @@ impl Planner<'_, '_> {
             self.tally.oversized += 1;
         } else if inspection.known_binary(at) == Some(true) {
             self.tally.binary += 1;
-        } else if self.narrowed.is_some_and(|narrowed| !narrowed.admits(at)) {
+        } else if self
+            .narrowed
+            .iter()
+            .all(|narrowed| narrowed.as_ref().is_ok_and(|narrowed| !narrowed.admits(at)))
+        {
             self.tally.ruled_out += 1;
         } else {
             self.candidates.push(node_sized(at));
@@ -387,6 +407,7 @@ impl Planner<'_, '_> {
 }
 
 struct Fold<'a> {
+    narrowed: Result<Narrowed, Narrowing>,
     limit: usize,
     context: u64,
     files: Vec<MatchedFile<'a>>,
@@ -396,11 +417,14 @@ struct Fold<'a> {
     cancelled: bool,
     tally: Tally,
     failures: Vec<Failure>,
+    /// The candidates of the current run this set's narrowing admits and its search took, which place its own batches.
+    seen: usize,
 }
 
 impl<'a> Fold<'a> {
-    fn new(options: &GrepOptions<'_>, tally: Tally) -> Self {
+    fn new(options: &GrepOptions<'_>, tally: Tally, narrowed: Result<Narrowed, Narrowing>) -> Self {
         Self {
+            narrowed,
             limit: options.limit.map_or(usize::MAX, NonZeroUsize::get),
             context: options.context as u64,
             files: Vec::new(),
@@ -410,6 +434,7 @@ impl<'a> Fold<'a> {
             cancelled: false,
             tally,
             failures: Vec::new(),
+            seen: 0,
         }
     }
 
@@ -421,23 +446,80 @@ impl<'a> Fold<'a> {
         self.truncated && self.total.is_none()
     }
 
-    const fn leave_unsearched(&mut self, count: usize) {
-        self.tally.unsearched += count;
+    fn rules_out(&self, at: usize) -> bool {
+        self.narrowed
+            .as_ref()
+            .is_ok_and(|narrowed| !narrowed.admits(at))
     }
 
-    fn take(&mut self, at: usize, outcome: Scanned) {
+    /// Starts a run of the plan, where a search of this set alone starts a batch.
+    const fn begin_run(&mut self) {
+        self.seen = 0;
+    }
+
+    /// Whether a search of this set alone has stopped, or stops at its next candidate: its cut is proven and its own
+    /// batch, of the candidates its narrowing admits, has ended.
+    const fn done(&self) -> bool {
+        self.proven() && self.seen.is_multiple_of(BATCH)
+    }
+
+    /// The room this set has for the file at `at`, or `None` where the set does not search it: it is done, or its
+    /// narrowing rules the file out.
+    fn wanted(&self, at: usize) -> Option<usize> {
+        (!self.done() && !self.rules_out(at)).then(|| self.budget())
+    }
+
+    /// Leaves the batches past the search's end unsearched, and takes a cancellation only where it turned away a file
+    /// this set would have searched.
+    fn stop<'b>(&mut self, rest: impl Iterator<Item = &'b [u32]>, cancelled: bool) {
+        let left: usize = rest.map(|positions| self.leave_unsearched(positions)).sum();
+        self.cancelled |= cancelled && !self.proven() && left > 0;
+    }
+
+    fn leave_unsearched(&mut self, positions: &[u32]) -> usize {
+        let ruled_out = positions
+            .iter()
+            .filter(|&&at| self.rules_out(at as usize))
+            .count();
+        let unsearched = positions.len() - ruled_out;
+        self.tally.ruled_out += ruled_out;
+        self.tally.unsearched += unsearched;
+        unsearched
+    }
+
+    /// Folds what the scan of the file at `at` found for the set at `set`. A failure is handed on to the next set as a
+    /// copy of itself.
+    fn take(&mut self, at: usize, outcome: &mut Scanned, set: usize) {
+        if self.rules_out(at) {
+            self.tally.ruled_out += 1;
+            return;
+        }
+        if self.done() {
+            self.tally.unsearched += 1;
+            return;
+        }
+        self.seen += 1;
         match outcome {
-            Scanned::Searched(_) if self.proven() => self.tally.unsearched += 1,
-            Scanned::Searched(found) => {
-                self.tally.searched += 1;
-                self.take_found(at, found);
-            }
+            Scanned::Searched(found) => match found.get_mut(set).and_then(Option::take) {
+                Some(Ok(found)) if !self.proven() => {
+                    self.tally.searched += 1;
+                    self.take_found(at, found);
+                }
+                Some(Err(error)) => self.failures.push(Failure {
+                    position: at,
+                    error,
+                }),
+                _ => self.tally.unsearched += 1,
+            },
             Scanned::Binary => self.tally.binary += 1,
             Scanned::Oversized => self.tally.oversized += 1,
-            Scanned::Failed(error) => self.failures.push(Failure {
-                position: at,
-                error,
-            }),
+            Scanned::Failed(error) => {
+                let copy = copied(error);
+                self.failures.push(Failure {
+                    position: at,
+                    error: std::mem::replace(error, copy),
+                });
+            }
             Scanned::Unsearched => {
                 self.cancelled = true;
                 self.tally.unsearched += 1;
@@ -471,7 +553,8 @@ impl<'a> Fold<'a> {
         }
     }
 
-    fn finish(self, narrowing: Narrowing) -> Matches<'a> {
+    fn finish(self) -> Matches<'a> {
+        let narrowing = self.narrowed.err().unwrap_or(Narrowing::Narrowed);
         Matches {
             files: self.files,
             lines: self.lines,
@@ -483,6 +566,29 @@ impl<'a> Fold<'a> {
             narrowing,
         }
     }
+}
+
+fn stop_all<'b>(
+    folds: &mut [Fold<'_>],
+    rest: &(impl Iterator<Item = &'b [u32]> + Clone),
+    cancelled: bool,
+) {
+    for fold in folds {
+        fold.stop(rest.clone(), cancelled);
+    }
+}
+
+fn fold_file(folds: &mut [Fold<'_>], at: usize, mut outcome: Scanned) {
+    for (set, fold) in folds.iter_mut().enumerate() {
+        fold.take(at, &mut outcome, set);
+    }
+}
+
+fn copied(error: &io::Error) -> io::Error {
+    error.raw_os_error().map_or_else(
+        || io::Error::new(error.kind(), error.to_string()),
+        io::Error::from_raw_os_error,
+    )
 }
 
 fn truncate_to_matches(lines: &mut Vec<Line>, kept: usize, context: u64) {
@@ -524,7 +630,7 @@ mod tests {
         let exclude = Filter::new(["vendor"]).expect("compile");
         let options = GrepOptions::default().exclude(&exclude);
 
-        let (candidates, tally) = index.plan_chunk(2..4, &options, None);
+        let (candidates, tally) = index.plan_chunk(2..4, &options, &[Err(Narrowing::NoIndex)]);
 
         assert_eq!(
             index.paths().get(2),
@@ -537,22 +643,28 @@ mod tests {
 
     #[test]
     fn a_file_scanned_after_the_limit_proved_the_cut_still_reports_what_it_was() {
-        let mut fold = Fold::new(&GrepOptions::default().limit(1), Tally::default());
+        let mut fold = Fold::new(
+            &GrepOptions::default().limit(1),
+            Tally::default(),
+            Err(Narrowing::NoIndex),
+        );
         fold.lines = 1;
         fold.truncated = true;
+        fold.seen = 1;
         let found = Found {
             lines: Vec::new(),
             kept: 1,
             past: 0,
         };
 
-        fold.take(0, Scanned::Searched(found));
-        fold.take(1, Scanned::Binary);
+        fold.take(0, &mut Scanned::Searched(vec![Some(Ok(found))]), 0);
+        fold.take(1, &mut Scanned::Binary, 0);
         fold.take(
             2,
-            Scanned::Failed(std::io::ErrorKind::PermissionDenied.into()),
+            &mut Scanned::Failed(io::ErrorKind::PermissionDenied.into()),
+            0,
         );
-        fold.take(3, Scanned::Unsearched);
+        fold.take(3, &mut Scanned::Unsearched, 0);
 
         assert_eq!(
             fold.tally.unsearched, 2,
@@ -566,5 +678,36 @@ mod tests {
             "a file that would not read is reported"
         );
         assert!(fold.cancelled, "the cancellation turned a file away");
+    }
+
+    #[test]
+    fn each_run_starts_a_batch_of_its_own() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        for at in 0..254 {
+            std::fs::write(dir.path().join(format!("a{at:03}.txt")), "hay\n").expect("write file");
+        }
+        for (name, content) in [
+            ("b0.txt", "needle\n"),
+            ("b1.txt", "needle\n"),
+            ("b2.txt", "\0needle\n"),
+        ] {
+            std::fs::write(dir.path().join(name), content).expect("write file");
+        }
+        let index = Index::build(dir.path(), &BuildOptions::default())
+            .expect("build")
+            .index;
+        let sets = [Patterns::new(["needle"], crate::Case::Sensitive).expect("compile")];
+        let run_len = (0..index.len())
+            .find(|&at| index.paths().get(at) == "b0.txt")
+            .expect("b0.txt is indexed");
+
+        let found = index.grep_on_current_threads(&sets, &GrepOptions::default().limit(1), run_len);
+
+        assert!(found[0].truncated(), "the second file proved the cut");
+        assert_eq!(
+            found[0].binary(),
+            1,
+            "the cut is proven by the second file of a run, so the third is still in that run's first batch"
+        );
     }
 }
