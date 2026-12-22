@@ -76,10 +76,16 @@ A call that passes one type argument, `check<User>(owner)`, is a call though the
 call of a local function records nothing, and neither does a read of a local, a parameter or a lambda's `it`. A property
 read or written and a type named are uses, as a Java field and type are.
 
-A top-level Kotlin extension function, `fun String.shout()`, names the type it extends as its parent. A Kotlin call on a
-value that no member of the value's type answers, `s.shout()`, binds the extension function of its name that the file
-sees nearest: its own, its package's or an imported file's, whose type is the value's or one above it. On a value whose
-type the walk cannot name, it binds one of any type, as a guess.
+A Kotlin extension function or property, `fun String.shout()`, names the type it extends as its parent, and after a type
+parameter its bound, which a bare call alone reads. A Kotlin call on a value that no member of the value's type answers,
+`s.shout()`, binds the top-level extension function of its name that the file sees nearest: its own, its package's or an
+imported file's, whose type is the value's or one above it. On a value whose type the walk cannot name, it binds one of
+any type, as a guess.
+
+A bare Kotlin call, `shout()`, binds an extension function only of a type that a class around it, or the type
+its own function or property extends, is or derives from, and one of a type no indexed file declares in any class and
+any extension. It binds one of any type in a script, and where it may run on a value no declaration around it names, as
+in a lambda, an object expression or an extension local to a body.
 
 ## Resolution
 
