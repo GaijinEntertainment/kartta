@@ -1611,8 +1611,7 @@ impl Cascade<'_> {
         } else {
             Cow::Borrowed(&*named)
         };
-        let tier = self.reached_tier(call.file, &owned);
-        let tier = self.with_specializations(call.file, tier, &owned);
+        let tier = self.tier_spelled(call, (class, spelled), &owned);
         match self.twin(call.caller_at(), spelled, &tier) {
             Some(Twin::Member(at) | Twin::Namesake(at)) => OwnerMember::Member(at),
             Some(Twin::Unnamed(_)) => OwnerMember::Ambiguous,
@@ -1680,8 +1679,7 @@ impl Cascade<'_> {
         let types = kept(self.named(class), |&at| {
             derives(self.graph.sym(at).kind) && (!library || self.the_library_holds(call, at))
         });
-        let tier = self.reached_tier(call.file, &types);
-        let tier = self.with_specializations(call.file, tier, &types);
+        let tier = self.tier_spelled(call, (class, written), &types);
         let Some(Twin::Member(ty) | Twin::Namesake(ty)) =
             self.twin(call.caller_at(), written, &tier)
         else {
@@ -1723,6 +1721,33 @@ impl Cascade<'_> {
         } else {
             OwnerMember::Ambiguous
         }
+    }
+
+    /// The members of `owned`, classes of the bare name `class` or members of such, that the call's file reaches
+    /// nearest, where `written` names a class through a scope and none of theirs, those of the class it names.
+    fn tier_spelled<'o>(
+        &self,
+        call: &Call,
+        (class, written): (Str, &str),
+        owned: &'o [SymbolAt],
+    ) -> Cow<'o, [SymbolAt]> {
+        let nearest = self.reached_tier(call.file, owned);
+        if nearest.is_empty() {
+            return nearest;
+        }
+        let nearest = self.with_specializations(call.file, nearest, owned);
+        let Some(named) = self.class_past(call, (class, written), &nearest) else {
+            return nearest;
+        };
+        let of_the_class = kept(owned, |&at| {
+            self.class_named(class, at)
+                .is_some_and(|class| self.graph.sym(class).qualified_name == named)
+        });
+        let tier = self.reached_tier(call.file, &of_the_class);
+        Cow::Owned(
+            self.with_specializations(call.file, tier, &of_the_class)
+                .into_owned(),
+        )
     }
 
     /// The members of `owned` in the nearest of the file itself, the files it includes and the files those reach.
