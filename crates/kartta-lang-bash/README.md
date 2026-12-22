@@ -19,9 +19,10 @@ Bash has no namespaces, so the qualified name of a symbol is its name.
 
 ## Calls and uses
 
-Every command is a call of its name from the function around it. A subshell, a loop or a command substitution opens no
-scope. Outside every function, a command is a call from file scope, before the script's first definition too. It binds a
-function or an alias of its name and never a variable.
+Every command is a call of its name, read without the quotes around it, from the function around it. A name computed at
+run time, `"${DOCKER[@]}" run`, is a call of the expansion as written, `${DOCKER[@]}`, and binds nothing. A subshell,
+a loop or a command substitution opens no scope. Outside every function, a command is a call from file scope, before the
+script's first definition too. It binds a function or an alias of its name and never a variable.
 
 The handler of `trap cleanup EXIT` and the completer of `complete -F _tool tool`, named as one word, are uses of them.
 
