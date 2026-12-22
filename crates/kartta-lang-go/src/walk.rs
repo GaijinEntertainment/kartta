@@ -18,7 +18,8 @@ use self::syntax::{
     unparenthesized,
 };
 use self::types::{
-    element_of, holds_channel, is_container_path, is_container_type, is_one_container, named_type,
+    element_of, first_of, holds_channel, is_container_path, is_container_type, is_one_container,
+    named_type,
 };
 
 mod anonymous;
@@ -420,8 +421,9 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    // constraint: a range yields an index or a key first, which no path names, and an element second; a channel yields
-    // its element and takes one name, and it is the one holder of a channel whose path has a single container step
+    // constraint: a range yields an index or a key first, which reaches no type, and an element second, or the values a
+    // function hands its `yield`; a channel yields its element and takes one name, and it is the one holder of a
+    // channel whose path has a single container step
     fn declared_paths(
         &self,
         node: Node<'_>,
@@ -438,7 +440,7 @@ impl<'a> Emitter<'a> {
             return if over_channel {
                 vec![element]
             } else {
-                vec![None, element]
+                vec![path.as_deref().and_then(first_of), element]
             };
         }
         (0..names)

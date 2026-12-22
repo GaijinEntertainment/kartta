@@ -1,10 +1,10 @@
-use kartta_lang::SymbolId;
 use kartta_lang::tree::named_child_nodes;
+use kartta_lang::{Receivers, SymbolId};
 use tree_sitter::Node;
 
-use super::Emitter;
 use super::locals::{Local, LocalKind};
-use super::syntax::{first_operand, is_pointer_indirection};
+use super::syntax::{first_operand, is_pointer_indirection, unparenthesized};
+use super::{Emitter, IMPORT_FORM};
 
 // constraint: a path grows with the expression it names, and a long chain is rare, so a path past this length is
 // left unnamed rather than carried into every call site and value type that repeats it
@@ -14,9 +14,13 @@ pub(super) const MAX_STEPS: usize = 2 * MAX_PATH;
 
 const CONTAINER: &str = "[]";
 
+const FIRST: &str = "[]#0";
+
 const UNDERLYING: &str = "~";
 
 const RESULTS: &str = "()";
+
+const DOT_IMPORT: &str = ".";
 
 impl Emitter<'_> {
     pub(super) fn underlying_path(&self, node: Node<'_>) -> Option<String> {
@@ -26,7 +30,12 @@ impl Emitter<'_> {
         }
         match node.kind() {
             "type_identifier" | "qualified_identifier" | "generic_type" => {
-                Some(format!("{UNDERLYING}{}", self.type_path(node)?))
+                let path = self.type_path(node)?;
+                Some(if path.starts_with('[') {
+                    path
+                } else {
+                    format!("{UNDERLYING}{path}")
+                })
             }
             _ => None,
         }
@@ -38,7 +47,9 @@ impl Emitter<'_> {
         loop {
             match node.kind() {
                 "pointer_type" | "parenthesized_type" => node = first_operand(node)?,
-                "generic_type" => node = node.child_by_field_name("type")?,
+                "generic_type" if !self.is_sequence(node) => {
+                    node = node.child_by_field_name("type")?;
+                }
                 _ if is_container_type(node) => {
                     containers += 1;
                     node = node.child_by_field_name("element")?;
@@ -78,8 +89,54 @@ impl Emitter<'_> {
                 ))
             }
             "struct_type" => self.anonymous_name(node),
+            "generic_type" => {
+                let arguments = named_child_nodes(node.child_by_field_name("type_arguments")?);
+                let paths = arguments.filter(|argument| argument.kind() != "comment");
+                yielded_path(paths.map(|argument| self.type_path(argument)))
+            }
+            "function_type" => self.iterator_path(node),
             _ => None,
         }
+    }
+
+    // constraint: `iter.Seq[V]` is `func(yield func(V) bool)` and `iter.Seq2[K, V]` `func(yield func(K, V) bool)`
+    // (`src/iter/iter.go`), and only the walk sees the type arguments, which no path spells
+    fn is_sequence(&self, generic: Node<'_>) -> bool {
+        let Some(named) = generic.child_by_field_name("type") else {
+            return false;
+        };
+        let package = (named.child_by_field_name("package"))
+            .map_or(DOT_IMPORT, |package| self.borrowed(package));
+        let name = named.child_by_field_name("name").unwrap_or(named);
+        matches!(self.borrowed(name), "Seq" | "Seq2")
+            && (self.raw.directives.iter())
+                .filter(|import| import.form == IMPORT_FORM && import.spec == "iter")
+                .any(|import| import.names.first().map_or("iter", |alias| alias) == package)
+    }
+
+    // constraint: a range over a function gives its names what the function hands its one parameter, a function of up
+    // to two parameters that returns `bool`, and the function returns nothing (`doc/go_spec.html`, For statements with
+    // range clause)
+    /// The path of the values that a range over `function` yields, or `None` for a function no range takes.
+    fn iterator_path(&self, function: Node<'_>) -> Option<String> {
+        let mut parameters = named_child_nodes(function.child_by_field_name("parameters")?)
+            .filter(|parameter| parameter.kind() == "parameter_declaration");
+        let (parameter, None) = (parameters.next()?, parameters.next()) else {
+            return None;
+        };
+        let mut cursor = parameter.walk();
+        let several = (parameter.children_by_field_name("name", &mut cursor)).nth(1);
+        let handed = unparenthesized(parameter.child_by_field_name("type")?);
+        let returned = handed.child_by_field_name("result")?;
+        if several.is_some()
+            || function.child_by_field_name("result").is_some()
+            || handed.kind() != "function_type"
+            || self.borrowed(returned) != "bool"
+        {
+            return None;
+        }
+        let yielded = self.parameter_paths(handed.child_by_field_name("parameters")?);
+        yielded_path(yielded.into_iter())
     }
 
     // constraint: a step lengthens a path but for an element, which can take off at most `MAX_PATH / 2` containers, so
@@ -123,6 +180,7 @@ impl Emitter<'_> {
             "type_assertion_expression" | "composite_literal" => {
                 PathStep::Start(self.type_path(node.child_by_field_name("type")?)?)
             }
+            "function_literal" => PathStep::Start(self.iterator_path(node)?),
             "unary_expression" => match node.child_by_field_name("operator")?.kind() {
                 "&" | "*" => PathStep::Inside(operand()?),
                 _ if is_arithmetic(node) => PathStep::Inside(operand()?),
@@ -251,32 +309,36 @@ impl Emitter<'_> {
 
     pub(super) fn result_paths(&self, function: Node<'_>) -> Vec<String> {
         let Some(result) = function.child_by_field_name("result") else {
-            return Vec::new();
+            return self.iterator_path(function).into_iter().collect();
         };
         if result.kind() != "parameters" {
             return self.type_path(result).into_iter().collect();
         }
+        let paths = self.parameter_paths(result);
+        if paths.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        paths.into_iter().map(Option::unwrap_or_default).collect()
+    }
+
+    fn parameter_paths(&self, list: Node<'_>) -> Vec<Option<String>> {
         let mut paths = Vec::new();
-        for declaration in named_child_nodes(result) {
+        for declaration in named_child_nodes(list) {
             let path = declaration
                 .child_by_field_name("type")
-                .and_then(|written| self.type_path(written))
-                .unwrap_or_default();
+                .and_then(|written| self.type_path(written));
             let mut cursor = declaration.walk();
             let names = declaration
                 .children_by_field_name("name", &mut cursor)
                 .count();
             paths.extend(std::iter::repeat_n(path, names.max(1)));
         }
-        if paths.iter().all(String::is_empty) {
-            paths.clear();
-        }
         paths
     }
 
     pub(super) fn function_type_paths(&self, function: Node<'_>) -> Vec<String> {
         let mut paths = self.result_paths(function);
-        if !paths.is_empty() {
+        if !paths.is_empty() && function.child_by_field_name("result").is_some() {
             paths.insert(0, RESULTS.to_owned());
         }
         paths
@@ -414,10 +476,28 @@ pub(super) fn named_type(path: &str) -> &str {
 }
 
 pub(super) fn element_of(path: &str) -> Option<String> {
-    path.strip_prefix(CONTAINER).map_or_else(
+    Receivers::yielded(path).map_or_else(
         || bounded(format!("{path}{CONTAINER}")),
-        |element| Some(element.to_owned()),
+        |(_, element)| (!element.is_empty()).then(|| element.to_owned()),
     )
+}
+
+/// The path of the first value a range over a value of `path` yields.
+pub(super) fn first_of(path: &str) -> Option<String> {
+    Receivers::yielded(path).map_or_else(
+        || bounded(format!("{path}{FIRST}")),
+        |(first, _)| (!first.is_empty()).then(|| first.to_owned()),
+    )
+}
+
+fn yielded_path(mut paths: impl Iterator<Item = Option<String>>) -> Option<String> {
+    let first = paths.next()?;
+    let element = paths.next().flatten();
+    if paths.next().is_some() || (first.is_none() && element.is_none()) {
+        return None;
+    }
+    let (first, element) = (first.unwrap_or_default(), element.unwrap_or_default());
+    bounded(format!("[{first}]{element}"))
 }
 
 pub(super) fn bounded(path: String) -> Option<String> {

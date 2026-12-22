@@ -272,6 +272,8 @@ fn fields_results_and_elements_carry_the_path_to_the_receiver_s_type() {
                     typed("main", "Holders", SymbolKind::TypeAlias, 9),
                     &["[]Holder"],
                 ),
+                yielding(function("main", "Pairs", 11), &["[Holder]srv.Server"]),
+                yielding(function("main", "Each", 13), &["[Holder]"]),
             ],
             Vec::new(),
         ),
@@ -287,15 +289,19 @@ fn fields_results_and_elements_carry_the_path_to_the_receiver_s_type() {
             member_call("All()[].server", "Close", 4),
             member_call("Factory~().server", "Close", 5),
             member_call("Holders[].server", "Close", 6),
+            member_call("Pairs()[]#0.server", "Close", 7),
+            member_call("Pairs()[]", "Close", 8),
+            member_call("Each[]#0.server", "Close", 9),
         ],
     );
 
     let graph = graph(&[namesake_package(), server_package(), declarations, caller]);
 
-    let walk = graph
-        .callees("main.Run", Limits::new(1))
-        .expect("the caller is held");
-    assert_eq!(walk.reached.len(), 1, "every path reaches one method");
+    assert_eq!(
+        callees_of(&graph, "main.Run"),
+        [("srv/server.go:srv.Server.Close".to_owned(), 85)],
+        "every path reaches one method"
+    );
     assert_eq!(misses_of(&graph), Vec::new(), "every path binds");
 }
 

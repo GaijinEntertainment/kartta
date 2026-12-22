@@ -33,9 +33,10 @@ pub(crate) enum Value<'g> {
     /// type: a local's path spells the type of the value it holds. A read past its last step never holds one.
     Named(SymbolAt),
     Callable(SymbolAt),
+    /// A value a range takes, or a function type a range calls, by its path, which [`Receivers::yielded`] reads.
     Container {
         body: SymbolAt,
-        element: &'g str,
+        path: &'g str,
     },
     /// A name several files of a package declare, read where no file of them is the reader's own.
     Declarations(PackageName),
@@ -76,6 +77,7 @@ enum Step<'p> {
     Select(&'p str),
     Result(usize),
     Element,
+    First,
     Held,
 }
 
@@ -102,7 +104,8 @@ fn step(rest: &str) -> Option<(Step<'_>, &str)> {
         let index = numbered[..digits].parse().ok()?;
         return Some((Step::Result(index), &numbered[digits..]));
     }
-    rest.strip_prefix("[]").map(|after| (Step::Element, after))
+    (rest.strip_prefix("[]#0").map(|after| (Step::First, after)))
+        .or_else(|| rest.strip_prefix("[]").map(|after| (Step::Element, after)))
 }
 
 impl<'g> Cascade<'g> {
@@ -180,8 +183,8 @@ impl<'g> Cascade<'g> {
         if path.is_empty() {
             return Value::Unknown;
         }
-        if let Some(element) = path.strip_prefix("[]") {
-            return Value::Container { body, element };
+        if path.starts_with('[') {
+            return Value::Container { body, path };
         }
         let (name, rest) = head(path);
         let value = self
@@ -204,7 +207,8 @@ impl<'g> Cascade<'g> {
             value = match step {
                 Step::Select(name) => self.select(value, name, depth),
                 Step::Result(index) => self.result(value, index, depth),
-                Step::Element => self.element(value, depth),
+                Step::Element => self.ranged(value, |(_, element)| element, depth),
+                Step::First => self.ranged(value, |(first, _)| first, depth),
                 Step::Held => value.held(),
             };
             if matches!(value, Value::Unknown | Value::Imported | Value::Undeclared) {
@@ -235,7 +239,7 @@ impl<'g> Cascade<'g> {
             Value::Type(at) | Value::Named(at) | Value::Callable(at) => {
                 (3, strings.resolve(self.graph.sym(at).qualified_name))
             }
-            Value::Container { element, .. } => (3, element),
+            Value::Container { path, .. } => (3, path),
             Value::Package(dir) => (3, strings.resolve(dir)),
             Value::Imported => (2, ""),
             Value::Unknown | Value::Unbounded | Value::Declarations(_) => (1, ""),
@@ -418,8 +422,16 @@ impl<'g> Cascade<'g> {
             .is_some_and(|types| self.graph.strings.resolve(types).starts_with(RESULTS))
     }
 
-    fn element(&self, value: Value<'g>, depth: u8) -> Value<'g> {
+    // constraint: a function with no result that a range calls records what it yields where another records its result,
+    // and a range takes only such a function by its name
+    fn ranged(
+        &self,
+        value: Value<'g>,
+        read: impl Fn((&'g str, &'g str)) -> &'g str,
+        depth: u8,
+    ) -> Value<'g> {
         let holder = match value {
+            Value::Callable(at) => self.value_type(at, 0, depth),
             Value::Type(ty) | Value::Named(ty) => match self.underlying(ty, depth) {
                 Some(Value::Type(under)) => self.value_type(under, 0, depth),
                 Some(reached) => reached,
@@ -428,7 +440,10 @@ impl<'g> Cascade<'g> {
             value => value,
         };
         match holder {
-            Value::Container { body, element } => self.evaluate(body, element, depth + 1),
+            Value::Container { body, path } => Receivers::yielded(path)
+                .map_or(Value::Unknown, |values| {
+                    self.evaluate(body, read(values), depth + 1)
+                }),
             Value::Imported | Value::Undeclared | Value::Unbounded => holder,
             _ => Value::Unknown,
         }
