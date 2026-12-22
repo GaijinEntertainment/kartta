@@ -28,8 +28,9 @@
 //! that body binds is a member of the class; the name reaches no method, nested class, lambda or comprehension past
 //! its first iterable.
 //!
-//! A call records its callee and, for a member call, its receiver: `self.greet()` records `greet` on `self`, and a
-//! member call on anything but a name, `items[0].close()`, records the empty receiver. A call `Base.register(Cls)` of
+//! A call records its callee and, for a member call, its receiver: `self.greet()` records `greet` on `self`, a call on
+//! an attribute of `self`, `cls` or `other`, `self.io.raw.save()`, records `self.io.raw`, and a member call on
+//! anything else but a name, `items[0].close()`, records the empty receiver. A call `Base.register(Cls)` of
 //! one argument, and a decorator `@Base.register` over `class Cls`, where `Base` and `Cls` are each a name or a chain
 //! of names, also record a registration of `Cls` with `Base`, attributed as a call there is. A call is attributed to
 //! the function around it, and a call in a class body outside every method, a lambda's, a comprehension's and a method
@@ -69,6 +70,10 @@
 //! that of the value a subscripted base subscripts, `Base` for `Base[int]`, among the classes of the module and of the
 //! files its imports reach, unless the name the base starts with comes from outside the repository.
 //!
+//! A member call on an attribute of `self`, `cls` or `other` asks the object the attribute holds, so it binds no
+//! member that the class around the call declares: `self.io.save()` in `Editor.save` binds no `Editor.save`. A member
+//! of the name that a file the module imports, or a tier past it, offers in its place is a guess.
+//!
 //! A file named `test_*`, `*_test` or `conftest`, or below a `test` or `tests` directory in any case, is test code. A
 //! `*_pb2` or `*_pb2_grpc` file, or one with a `@generated` or `DO NOT EDIT` marker in the comments and module
 //! docstring that open it, outside a backtick span, is generated code. The header is read after a UTF-8 byte order
@@ -106,7 +111,7 @@
 use kartta_lang::path::has_extension;
 use kartta_lang::{
     Conventions, DocComments, Language, NamedMemberCalls, OwnMembers, RawExtraction,
-    ReceiverMembers, Repository, Resolver, ValueUses,
+    ReceiverMembers, Repository, Resolver, UnlistedReceivers, ValueUses,
 };
 
 use crate::resolve::Modules;
@@ -129,13 +134,17 @@ impl Python {
     }
 }
 
+/// The names a value of the caller's own class goes by.
+pub(crate) const OWN_TYPE_RECEIVERS: &[&str] = &["cls", "other", "self"];
+
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
     conventions.own_members = OwnMembers::Unreached;
     conventions.owner_chain_separator = Some(".");
     conventions.runtime_methods = runtime::METHODS;
     conventions.value_uses = ValueUses::Imported;
-    conventions.own_type_receivers = Some(&["cls", "other", "self"]);
+    conventions.own_type_receivers = Some(OWN_TYPE_RECEIVERS);
+    conventions.unlisted_receivers = UnlistedReceivers::NoOwnMemberOnFields;
     conventions.receiver_members = ReceiverMembers::InheritedUpToAnyField;
     conventions.constructor = Some("__init__");
     conventions.named_member_calls = NamedMemberCalls::OnClasses;

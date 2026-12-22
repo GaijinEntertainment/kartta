@@ -12,6 +12,7 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree};
 
+use crate::OWN_TYPE_RECEIVERS;
 use crate::banner::is_generated_source;
 use crate::runtime::BUILTINS;
 
@@ -930,6 +931,24 @@ fn registered_with(expression: Node<'_>, source: &[u8]) -> Option<String> {
     Some(text(object, source))
 }
 
+/// The chain of attributes `node` reads from a name of [`OWN_TYPE_RECEIVERS`], `self.io.raw`, without the space or the
+/// comments between its names.
+fn own_field(node: Node<'_>, source: &[u8]) -> Option<String> {
+    let object = node.child_by_field_name("object")?;
+    let attribute = node.child_by_field_name("attribute")?;
+    let mut chain = if object.kind() == IDENTIFIER {
+        let root = &source[object.byte_range()];
+        (OWN_TYPE_RECEIVERS.iter())
+            .find(|name| name.as_bytes() == root)
+            .map(|name| (*name).to_owned())
+    } else {
+        own_field(object, source)
+    }?;
+    chain.push('.');
+    chain.push_str(&String::from_utf8_lossy(&source[attribute.byte_range()]));
+    Some(chain)
+}
+
 fn is_dotted(node: Node<'_>) -> bool {
     match node.kind() {
         IDENTIFIER => true,
@@ -1001,7 +1020,8 @@ fn superclasses(node: Node<'_>, source: &[u8]) -> Vec<String> {
         .collect()
 }
 
-// constraint: a member call on anything but a name records the empty receiver, a call on a value of no known type
+// constraint: a member call on anything but a name or a field of the caller's own value records the empty receiver, a
+// call on a value of no known type
 fn callee(node: Node<'_>, source: &[u8]) -> Option<(String, Option<String>)> {
     let function = node.child_by_field_name("function")?;
 
@@ -1012,7 +1032,7 @@ fn callee(node: Node<'_>, source: &[u8]) -> Option<(String, Option<String>)> {
                 if object.kind() == IDENTIFIER {
                     text(object, source)
                 } else {
-                    String::new()
+                    own_field(object, source).unwrap_or_default()
                 }
             });
             let attribute = function.child_by_field_name("attribute")?;
