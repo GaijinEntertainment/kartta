@@ -827,3 +827,196 @@ fn a_construction_reaches_a_secondary_constructor_tied_with_the_primary_one_belo
         ]
     );
 }
+
+const PACKAGES: &[(&str, &str)] = &[
+    (
+        "common/src/locks.kt",
+        concat!(
+            "package q\n",
+            "\n",
+            "inline fun <T> synchronized(lock: Any, block: () -> T): T = block()\n",
+            "\n",
+            "inline fun <T> guarded(lock: Any, block: () -> T): T = block()\n",
+        ),
+    ),
+    (
+        "lib/text.kt",
+        "package kotlin.text\n\nfun trimmed(text: String): String = text\n",
+    ),
+    (
+        "p/a.kt",
+        concat!(
+            "package p\n",
+            "\n",
+            "class C {\n",
+            "    fun m() {\n",
+            "        synchronized(this) { }\n",
+            "        guarded(this) { }\n",
+            "        trimmed(\"c\")\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "r/named.kt",
+        concat!(
+            "package r\n",
+            "\n",
+            "import q.synchronized\n",
+            "import q.guarded as held\n",
+            "\n",
+            "class Named {\n",
+            "    fun m() {\n",
+            "        synchronized(this) { }\n",
+            "        guarded(this) { }\n",
+            "        held(this) { }\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "common/src/held.kt",
+        "package r\n\ninline fun <T> held(lock: Any, block: () -> T): T = block()\n\nfun shut() {}\n",
+    ),
+    (
+        "q/Guards.kt",
+        "package q\n\nobject Guards {\n    fun close() {}\n}\n",
+    ),
+    (
+        "r/member.kt",
+        concat!(
+            "package r\n",
+            "\n",
+            "import q.Guards.close as shut\n",
+            "\n",
+            "class Member {\n",
+            "    fun m() {\n",
+            "        shut()\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "r/star.kt",
+        concat!(
+            "package r\n",
+            "\n",
+            "import q.*\n",
+            "\n",
+            "class Star {\n",
+            "    fun m() {\n",
+            "        guarded(this) { }\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "r/Outside.java",
+        concat!(
+            "package r;\n",
+            "\n",
+            "import q.*;\n",
+            "\n",
+            "class Outside {\n",
+            "    void m() {\n",
+            "        guarded(this, null);\n",
+            "        trimmed(\"c\");\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "elsewhere/own.kt",
+        concat!(
+            "package q\n",
+            "\n",
+            "class Own {\n",
+            "    fun m() {\n",
+            "        guarded(this) { }\n",
+            "    }\n",
+            "}\n",
+        ),
+    ),
+];
+
+#[test]
+fn a_bare_call_binds_a_function_of_another_package_only_where_its_file_imports_it() {
+    let answers = answers(
+        PACKAGES,
+        &[
+            ("find_callees", json!({"name": "p.C.m"})),
+            ("find_callees", json!({"name": "r.Named.m"})),
+            ("find_callees", json!({"name": "r.Member.m"})),
+            ("find_callees", json!({"name": "r.Star.m"})),
+            ("find_callees", json!({"name": "q.Own.m"})),
+            ("find_callees", json!({"name": "r.Outside.m"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            concat!(
+                "<callees of=\"p.C.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"p.C.m\" loc=\"p/a.kt:4-8\" total=\"1\" unexpanded=\"1\"",
+                " unresolved=\"2\">\n",
+                "<ref name=\"trimmed\" qn=\"kotlin.text.trimmed\" loc=\"lib/text.kt:3\"",
+                " role=\"consumer\" confidence=\"likely\" hops=\"1\" at=\"7\"/>\n",
+                "<unresolved name=\"synchronized\" at=\"5\" miss=\"not_admitted\"/>\n",
+                "<unresolved name=\"guarded\" at=\"6\" miss=\"not_admitted\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+            concat!(
+                "<callees of=\"r.Named.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"r.Named.m\" loc=\"r/named.kt:7-11\" total=\"1\" unexpanded=\"1\"",
+                " unresolved=\"2\">\n",
+                "<ref name=\"synchronized\" qn=\"q.synchronized\" loc=\"common/src/locks.kt:3\"",
+                " role=\"consumer\" confidence=\"likely\" hops=\"1\" at=\"8\"/>\n",
+                "<unresolved name=\"guarded\" at=\"9\" miss=\"not_admitted\"/>\n",
+                "<unresolved name=\"held\" at=\"10\" miss=\"external_import\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+            concat!(
+                "<callees of=\"r.Member.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"r.Member.m\" loc=\"r/member.kt:6-8\" total=\"0\"",
+                " unresolved=\"1\">\n",
+                "no callees - no call in its body binds a definition the graph holds; each unresolved record is a",
+                " call that binds none, and its miss says why\n",
+                "<unresolved name=\"shut\" at=\"7\" miss=\"external_import\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+            concat!(
+                "<callees of=\"r.Star.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"r.Star.m\" loc=\"r/star.kt:6-8\" total=\"1\" unexpanded=\"1\"",
+                ">\n",
+                "<ref name=\"guarded\" qn=\"q.guarded\" loc=\"common/src/locks.kt:5\"",
+                " role=\"consumer\" confidence=\"likely\" hops=\"1\" at=\"7\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+            concat!(
+                "<callees of=\"q.Own.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"q.Own.m\" loc=\"elsewhere/own.kt:4-6\" total=\"1\" unexpanded=\"1\"",
+                ">\n",
+                "<ref name=\"guarded\" qn=\"q.guarded\" loc=\"common/src/locks.kt:5\"",
+                " role=\"consumer\" confidence=\"likely\" hops=\"1\" at=\"5\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+            concat!(
+                "<callees of=\"r.Outside.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"r.Outside.m\" loc=\"r/Outside.java:6-9\" total=\"0\"",
+                " unresolved=\"2\">\n",
+                "no callees - no call in its body binds a definition the graph holds; each unresolved record is a",
+                " call that binds none, and its miss says why\n",
+                "<unresolved name=\"guarded\" at=\"7\" miss=\"not_admitted\"/>\n",
+                "<unresolved name=\"trimmed\" at=\"8\" miss=\"not_admitted\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+        ]
+    );
+}
