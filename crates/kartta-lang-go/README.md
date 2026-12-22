@@ -26,7 +26,9 @@ An embedded type is a parent of the type that embeds it. A compile-time assertio
 A call records its callee and, for a member call, its receiver as a type path: the type of the operand's value, as far
 as the file's declarations spell it. `s.client.Do()` in `func f(s *Server)` records `Server.client`, and `w.draw()` in
 `func (w *Widget) run()` records `Widget`. The graph follows the path through the value types each definition records, a
-field's type or a function's results, to the method the call reaches.
+field's type or a function's results, to the method the call reaches. A range over a function gives its variables the
+types the function hands its `yield`, whether the function's type is spelled out or is `iter.Seq` or `iter.Seq2`. A
+value whose type is a type parameter has no path.
 
 A member call that binds no method and reaches a struct field of function type calls the value the field holds. The
 graph binds it to each function or method that code of the caller's own package assigns to the field on a line that

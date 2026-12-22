@@ -2419,6 +2419,103 @@ func held(p unsafe.Pointer) {
     );
 }
 
+const GO_ITERATORS: &str = "type Each func(yield func(E) bool)
+type Over iter.Seq2[Z, E]
+type Alias = Over
+
+type Tree struct{ each iter.Seq[E] }
+
+func (Tree) All() iter.Seq[E] { return nil }
+func (Tree) Pairs() iter.Seq2[Z, E] { return nil }
+func (Tree) Walk(yield func(E) bool) {}
+func (Tree) Chunks() iter.Seq[[]E] { return nil }
+
+func Free(yield func(Z, E) bool) {}
+
+type Source interface { All() iter.Seq[E] }
+
+func result(t Tree) {
+\tfor e := range t.All() {
+\t\te.M()
+\t}
+}
+func first(t Tree) {
+\tfor z, _ := range t.Pairs() {
+\t\tz.M()
+\t}
+}
+func second(t Tree) {
+\tfor _, e := range t.Pairs() {
+\t\te.M()
+\t}
+}
+func containers(t Tree) {
+\tfor es := range t.Chunks() {
+\t\tes[0].M()
+\t}
+}
+func method(t Tree) {
+\tfor e := range t.Walk {
+\t\te.M()
+\t}
+}
+func free() {
+\tfor _, e := range Free {
+\t\te.M()
+\t}
+}
+func field(t Tree) {
+\tfor e := range t.each {
+\t\te.M()
+\t}
+}
+func named(each Each) {
+\tfor e := range each {
+\t\te.M()
+\t}
+}
+func overAlias(pairs Alias) {
+\tfor z := range pairs {
+\t\tz.M()
+\t}
+}
+func dispatched(s Source) {
+\tfor e := range s.All() {
+\t\te.M()
+\t}
+}
+func closure() {
+\tyields := func(yield func(E) bool) {}
+\tfor e := range yields {
+\t\te.M()
+\t}
+}
+";
+
+#[test]
+fn a_go_range_over_a_function_reads_the_values_the_function_yields() {
+    let declarations = GO_DECLARATIONS.replacen("package a", "package a\n\nimport \"iter\"", 1);
+    let source = format!("{declarations}\n{GO_ITERATORS}");
+
+    let cases = [
+        ("result", "a.E.M"),
+        ("first", "a.Z.M"),
+        ("second", "a.E.M"),
+        ("containers", "a.E.M"),
+        ("method", "a.E.M"),
+        ("free", "a.E.M"),
+        ("field", "a.E.M"),
+        ("named", "a.E.M"),
+        ("overAlias", "a.Z.M"),
+        ("dispatched", "a.E.M"),
+        ("closure", "a.E.M"),
+    ];
+    assert_eq!(
+        methods_bound_by(&source, &cases.map(|(caller, _)| caller)),
+        each_binds(&cases),
+    );
+}
+
 const GO_BODY_TYPES: &str = "package a
 
 type E struct{}

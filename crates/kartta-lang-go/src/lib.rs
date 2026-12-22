@@ -26,11 +26,12 @@
 //! file's declarations spell it. `s.client.Do()` in `func f(s *Server)` records `Server.client`, `w.draw()` in
 //! `func (w *Widget) run()` records `Widget`, and a variable records the path of what its declaration gives it: a
 //! type it names, a composite literal's type, a call's result, an operand of `a + b`, `new(T)`, an element of a
-//! container, a type switch's one type. A definition records the types of the values it yields: a variable's or a
-//! field's type, a function's results, an alias's target. A member call on a value the walk cannot type, a range's
-//! index or key `k.f()`, records the empty receiver. A member call calls a method or a field of its value and reaches
-//! a function only through an import, so no tier binds it to a function of the caller's file, package or neighbors. A
-//! chained call records every call in the chain. A call of a symbol that a body declares, a local `var`, `const` or
+//! container, a value a range over a function yields, a type switch's one type. A definition records the types of the
+//! values it yields: a variable's or a field's type, a function's results or the values it hands a range's `yield`, an
+//! alias's target. A member call on a value the walk cannot type, as one whose type is a type parameter, records the
+//! empty receiver. A member call calls a method or a field of its value and reaches a function only through an import,
+//! so no tier binds it to a function of the caller's file, package or neighbors. A chained call records every call in
+//! the chain. A call of a symbol that a body declares, a local `var`, `const` or
 //! `type`, is a local call of
 //! that symbol; a call of a local value with no symbol — a parameter, a `:=` variable — and a computed callee, `(*p)()`
 //! or `fns[i]()`, record nothing. An index call names the generic function or method it instantiates, `f[T](x)` and

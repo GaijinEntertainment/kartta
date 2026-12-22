@@ -712,6 +712,29 @@ fn one_name_over_a_channel_holds_the_element() {
 }
 
 #[test]
+fn a_marshal_call_reaches_the_struct_fields_of_the_value_a_spelled_iterator_yields() {
+    for (parameter, ranged, reflected) in [
+        ("seq iter.Seq[S]", "seq", true),
+        ("seq func(yield func(S) bool)", "seq", true),
+        ("", "all()", false),
+    ] {
+        let source = format!(
+            "package b\n\nimport \"iter\"\n\ntype S struct {{\n\tName string\n}}\n\n\
+             func all() iter.Seq[S] {{ return nil }}\n\n\
+             func run({parameter}) {{\n\tfor s := range {ranged} {{\n\t\t_, _ = json.Marshal(s)\n\t}}\n}}\n"
+        );
+
+        let raw = extract(source.as_bytes());
+
+        assert_eq!(
+            qualified(&raw, "b.S.Name").flags.is_reflected(),
+            reflected,
+            "{parameter} {ranged}"
+        );
+    }
+}
+
+#[test]
 fn one_name_stays_unread_where_the_walk_cannot_tell_a_channel_yields_it() {
     for (declared, parameter, ranged) in [
         ("", "h []S", "h"),
@@ -2137,6 +2160,166 @@ func (r Recv) F(g G, q pkg.G) {
             ("J", Some("G~()#1")),
             ("K", Some("{1}")),
         ]
+    );
+}
+
+#[test]
+fn a_definition_a_range_calls_records_the_values_it_hands_its_yield() {
+    let raw = extract(
+        br#"package p
+
+import (
+	"iter"
+	stditer "iter"
+
+	"example.com/other/seq"
+)
+
+func One() iter.Seq[*pkg.Item] { return nil }
+
+func Two() stditer.Seq2[Key, []Item] { return nil }
+
+func Parameter[T any]() iter.Seq[T] { return nil }
+
+func Second[T any]() iter.Seq2[T, Item] { return nil }
+
+func FirstContainer() iter.Seq[[]Item] { return nil }
+
+func Namesake() seq.Seq[Item] { return nil }
+
+func Spelled() func(yield func(Key, Item) bool) { return nil }
+
+func Grouped(yield func(first, second Item) bool) {}
+
+func (s S) All(yield func(Item) bool) {}
+
+func Visit(visit func(Item)) {}
+
+func Three(yield func(A, B, C) bool) {}
+
+func Failing(visit func(Item) error) {}
+
+func Pair(first, second func(Item) bool) {}
+
+func Counted(yield func(Item) bool) int { return 0 }
+
+type Named func(func(Item) bool)
+
+type Over iter.Seq[Item]
+
+type Alias = iter.Seq[Item]
+
+type Held struct {
+	each iter.Seq[Item]
+	many []iter.Seq[Item]
+	count func(yield func(Item) bool) int
+}
+"#,
+    );
+
+    let expected: [(&str, &[&str]); 20] = [
+        ("p.One", &["[pkg.Item]"]),
+        ("p.Two", &["[Key][]Item"]),
+        ("p.Parameter", &[]),
+        ("p.Second", &["[]Item"]),
+        ("p.FirstContainer", &["[[]Item]"]),
+        ("p.Namesake", &["seq.Seq"]),
+        ("p.Spelled", &["[Key]Item"]),
+        ("p.Grouped", &["[Item]Item"]),
+        ("p.S.All", &["[Item]"]),
+        ("p.Visit", &[]),
+        ("p.Three", &[]),
+        ("p.Failing", &[]),
+        ("p.Pair", &[]),
+        ("p.Counted", &["int"]),
+        ("p.Named", &["[Item]"]),
+        ("p.Over", &["[Item]"]),
+        ("p.Alias", &["[Item]"]),
+        ("p.Held.each", &["[Item]"]),
+        ("p.Held.many", &["[][Item]"]),
+        ("p.Held.count", &[]),
+    ];
+    for (name, value_types) in expected {
+        assert_eq!(qualified(&raw, name).value_types, value_types, "{name}");
+    }
+}
+
+#[test]
+fn a_bare_sequence_name_is_the_library_s_only_where_a_dot_imports_it() {
+    for (import, one, two) in [
+        (". \"iter\"", "[Item]", "[Key]Item"),
+        ("\"iter\"", "Seq", "Seq2"),
+        (". \"example.com/seq\"", "Seq", "Seq2"),
+    ] {
+        let raw = extract(
+            format!(
+                "package p\n\nimport {import}\n\n\
+                 func One() Seq[Item] {{ return nil }}\n\n\
+                 func Two() Seq2[Key, Item] {{ return nil }}\n"
+            )
+            .as_bytes(),
+        );
+
+        assert_eq!(qualified(&raw, "p.One").value_types, [one], "{import}");
+        assert_eq!(qualified(&raw, "p.Two").value_types, [two], "{import}");
+    }
+}
+
+#[test]
+fn a_range_s_names_spell_the_two_values_it_yields() {
+    let raw = extract(
+        br#"package p
+
+import "iter"
+
+func f[T any](spelled iter.Seq2[Key, Item], xs []Item, s S, half iter.Seq2[Key, T]) {
+	for one := range s.All() {
+		one.A()
+	}
+	for one, two := range s.All() {
+		one.B()
+		two.C()
+	}
+	for one, two := range spelled {
+		one.D()
+		two.E()
+	}
+	for one := range func(yield func(Item) bool) {} {
+		one.F()
+	}
+	for one := range xs {
+		one.G()
+	}
+	for one := range s.Each {
+		one.H()
+	}
+	for one, two := range half {
+		one.I()
+		two.J()
+	}
+}
+"#,
+    );
+
+    let bound: Vec<_> = receivers(&raw)
+        .into_iter()
+        .filter(|(callee, _)| callee.len() == 1)
+        .collect();
+    assert_eq!(
+        bound,
+        [
+            ("A", Some("S.All()[]#0")),
+            ("B", Some("S.All()[]#0")),
+            ("C", Some("S.All()[]")),
+            ("D", Some("Key")),
+            ("E", Some("Item")),
+            ("F", Some("Item")),
+            ("G", Some("")),
+            ("H", Some("S.Each[]#0")),
+            ("I", Some("Key")),
+            ("J", Some("")),
+        ],
+        "an index of a slice and a value of a type parameter's type have no path"
     );
 }
 

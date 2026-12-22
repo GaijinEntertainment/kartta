@@ -658,10 +658,12 @@ pub enum Receivers {
     /// file's package declares or that an import of the file binds, `Server` or `http`, and goes on in steps: `.name`
     /// selects a member of a package or a field or a method of a type, `()` takes the first result of calling what
     /// precedes and `()#n` its result `n`, counted from zero, so `()` is `()#0` and `pkg.Open()#1` is the second
-    /// result of `pkg.Open`, and `[]` takes an element of a container. A path that starts with `[]` is a container of
-    /// what follows, `[]Item`. The graph follows the paths that definitions give as their
-    /// [value types](crate::Symbol::value_types) and binds a member of the type the receiver reaches or of a type that
-    /// type embeds; a path that leaves the code the graph holds binds nothing.
+    /// result of `pkg.Open`, `[]` takes an element of a container, the second value a range over it yields, and `[]#0`
+    /// the first. A path that starts with `[]` is a container of what follows, `[]Item`, and one that starts with
+    /// `[Key]` yields `Key` first, as a function a range calls does: `[Item]` for one value, `[Key]Item` for two. A
+    /// definition a range calls by its name records such a path as its first value type. The graph follows the paths
+    /// that definitions give as their [value types](crate::Symbol::value_types) and binds a member of the type the
+    /// receiver reaches or of a type that type embeds; a path that leaves the code the graph holds binds nothing.
     TypePaths,
     /// As [`Receivers::Owners`], where a receiver can also spell a chain of calls from an owner, which the extraction
     /// cannot follow past its file: `T::m()::n()?` calls `m` on `T`, then `n` on what `m` returns, and `?` takes what
@@ -694,6 +696,35 @@ pub enum Receivers {
     /// owner that the [value type](crate::Symbol::value_types) of the chain's last field names, each field found in the
     /// owner the one before it reached.
     FieldChains,
+}
+
+impl Receivers {
+    /// The two values a range yields over the container that a [`Receivers::TypePaths`] path spells, each empty where
+    /// the path names none, or `None` for a path of no container.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kartta_lang::Receivers;
+    ///
+    /// assert_eq!(Receivers::yielded("[]Item"), Some(("", "Item")));
+    /// assert_eq!(Receivers::yielded("[Key]Item"), Some(("Key", "Item")));
+    /// assert_eq!(Receivers::yielded("[[]Key]Item"), Some(("[]Key", "Item")));
+    /// assert_eq!(Receivers::yielded("Items"), None);
+    /// ```
+    #[must_use]
+    pub fn yielded(path: &str) -> Option<(&str, &str)> {
+        let held = path.strip_prefix('[')?;
+        let mut open = 0_usize;
+        for (at, bracket) in held.match_indices(['[', ']']) {
+            match (bracket, open) {
+                ("[", _) => open += 1,
+                (_, 0) => return Some((&held[..at], &held[at + 1..])),
+                _ => open -= 1,
+            }
+        }
+        None
+    }
 }
 
 /// What a receiver written as a bare name, of letters, digits and `_`, names.
