@@ -104,6 +104,10 @@ pub const RE_EXPORT: u8 = 65;
 /// A DSHL use its own file and includes leave unbound binds here the one file that declares the name, of all the
 /// scripts the use's file compiles in.
 ///
+/// Under [`UntypedMembers::FileFieldByName`](kartta_lang::UntypedMembers::FileFieldByName), a member use on a value of
+/// no known type binds here the field of the name its own file declares, where the tree holds no other field of the
+/// name, and at [`FIRST_PARTY`] where it holds one.
+///
 /// Under [`IncludeReach::Script`](kartta_lang::IncludeReach::Script), a bare call whose name several callables share
 /// binds here what the files including the caller's file offer it through their other includes, directly or else in
 /// turn, where each that offers one offers the same definition: a call in an included `.glsl` file binds the first of
@@ -149,8 +153,8 @@ pub const FIRST_PARTY: u8 = 15;
 ///
 /// It is certain from [`SAME_FILE`], where the call binds by structure; likely from [`SAME_DIR`], where it binds by
 /// the module layout, to a definition a macro writes, to the first of the overloads its argument count leaves, or by
-/// its name alone to its one callable in the tree or in the caller's directory; and a guess below, where it binds by
-/// its name alone otherwise.
+/// its name alone to its one callable in the tree or in the caller's directory or to its one field in the tree; and a
+/// guess below, where it binds by its name alone otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Certainty {
     /// Bound at [`SAME_FILE`] or above.

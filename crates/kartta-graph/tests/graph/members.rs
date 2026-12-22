@@ -281,6 +281,41 @@ fn a_member_of_a_value_of_no_known_type_binds_the_file_s_one_field_only_where_th
 }
 
 #[test]
+fn a_member_bound_by_its_name_alone_is_likely_where_no_other_field_has_the_name_and_else_a_guess() {
+    let mut card = file(
+        "ui/card.cs",
+        vec![
+            free("Props", SymbolKind::Class, [1, 3]),
+            member("Props", "title", SymbolKind::Field, 2),
+            free("Card", SymbolKind::Function, [5, 9]),
+        ],
+        &[],
+    );
+    card.uses = vec![using(2, "title", Receiver::Path(String::new()), 6)];
+    let titled = |kind| file("ui/page.cs", vec![member("Page", "title", kind, 2)], &[]);
+    let mut by_name = script();
+    by_name.untyped_members = UntypedMembers::FileFieldByName;
+    let title =
+        |conventions, files: &[Extraction]| sites_of(&graph(conventions, files), "Props.title");
+    let bound_at = |tier| (vec![("Card".to_owned(), 6, tier)], 0);
+
+    assert_eq!(title(by_name, std::slice::from_ref(&card)), bound_at(60));
+    assert_eq!(
+        title(by_name, &[card.clone(), titled(SymbolKind::Method)]),
+        bound_at(60),
+        "a method of the name is no field the value could hold"
+    );
+    assert_eq!(
+        title(by_name, &[card.clone(), titled(SymbolKind::Field)]),
+        bound_at(15)
+    );
+    assert_eq!(
+        title(script(), &[card, titled(SymbolKind::Field)]),
+        bound_at(80)
+    );
+}
+
+#[test]
 fn a_receiver_that_ends_an_included_module_s_name_binds_that_module_s_own_definition() {
     let mut limit = free("LIMIT", SymbolKind::Variable, [1, 1]);
     limit.qualified_name = "lib.consts.LIMIT".to_owned();

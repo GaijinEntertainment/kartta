@@ -1152,6 +1152,9 @@ pub enum UntypedMembers {
     /// The one field of the name its own file declares outside other bodies.
     #[default]
     FileField,
+    /// That field by its name alone: as likely where no other field of the tree has the name, and as a guess where
+    /// one does, which the value's type may declare instead.
+    FileFieldByName,
     /// Nothing, where values are most often built from literals and inline types, so that the file's one field of the
     /// name is a namesake of the member a value holds.
     Unbound,
