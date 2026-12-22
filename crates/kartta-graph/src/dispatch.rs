@@ -423,7 +423,21 @@ pub(crate) fn implementations<'g>(
     cascade: &Cascade<'g>,
     parent: SymbolAt,
 ) -> Vec<(SymbolAt, Dispatching)> {
+    implementations_of_each(types, cascade, &[parent])
+}
+
+/// [`implementations`] of each of `parents`, the methods of one name, each as [`Cascade::canonical`] reads it: the
+/// methods whose parents hold one of them, each once, in the order the graph holds them, with the ones of `parents`
+/// it may run in place of in [`Dispatching::parents`].
+pub(crate) fn implementations_of_each<'g>(
+    types: &Types<'g>,
+    cascade: &Cascade<'g>,
+    parents: &[SymbolAt],
+) -> Vec<(SymbolAt, Dispatching)> {
     let graph = cascade.graph;
+    let Some(&parent) = parents.first() else {
+        return Vec::new();
+    };
     let symbol = graph.sym(parent);
     if symbol.kind != SymbolKind::Method {
         return Vec::new();
@@ -443,13 +457,13 @@ pub(crate) fn implementations<'g>(
     };
     let named = graph.named(symbol.name);
     let spelled: Vec<SymbolAt> = (named.iter().copied())
-        .filter(|&at| cascade.canonical(at) == parent && may_be_a_parent(at))
+        .filter(|&at| parents.contains(&cascade.canonical(at)) && may_be_a_parent(at))
         .collect();
     if spelled.is_empty() {
         return Vec::new();
     }
     (named.iter().copied())
-        .filter(|&method| method != parent && cascade.canonical(method) == method)
+        .filter(|&method| cascade.canonical(method) == method)
         .filter_map(|method| {
             let dispatching = parent_methods(types, cascade, method, spelled.iter().copied());
             (!dispatching.parents.is_empty()).then_some((method, dispatching))
