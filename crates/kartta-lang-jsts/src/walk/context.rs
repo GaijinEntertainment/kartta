@@ -1,7 +1,7 @@
 use tree_sitter::Node;
 
 use super::uses::annotated_type;
-use super::{Emitter, Span};
+use super::{Emitter, Held, Span};
 use crate::syntax::{named_child_nodes, type_name};
 
 /// How many type names a context's lookup follows to the declaration they name, so that a cycle of aliases ends.
@@ -19,9 +19,54 @@ impl Emitter<'_> {
             .child_by_field_name("parameters")
     }
 
-    /// The span of the one type a parameter's annotation spells, under [`Emitter::named_type`].
-    pub(super) fn parameter_type(&self, parameter: Node<'_>) -> Option<Span> {
-        self.named_type(parameter.child_by_field_name("type")?)
+    /// What the annotation of a parameter or a variable says the value holds: its one type, under
+    /// [`Emitter::named_type`], or the types of its union.
+    pub(super) fn annotated(&mut self, declared: Node<'_>) -> Option<Held> {
+        let annotation = declared.child_by_field_name("type")?;
+        if let Some(typed) = self.named_type(annotation) {
+            return Some(Held::Type(typed));
+        }
+        let union = self.spelled_union(annotation)?;
+        Some(self.held_through(union))
+    }
+
+    /// The receiver a union an annotation spells is, as [`kartta_lang::Receivers::ReturnPaths`] writes one: `| A | B`
+    /// for `A | B | null`, `|` for `string | null`. `None` for another annotation, and for a union of no named type
+    /// one of whose types the walk cannot name.
+    pub(super) fn spelled_union(&self, annotation: Node<'_>) -> Option<String> {
+        let mut written = written_type(annotation)?;
+        while written.kind() == "parenthesized_type" {
+            written = written.named_child(0)?;
+        }
+        if written.kind() != "union_type" {
+            return None;
+        }
+        let mut waiting = vec![written];
+        let mut names: Vec<&[u8]> = Vec::new();
+        while let Some(member) = waiting.pop() {
+            match member.kind() {
+                "union_type" | "parenthesized_type" | "readonly_type" => {
+                    waiting.extend(named_child_nodes(member).rev());
+                }
+                _ if holds_no_member_of_the_tree(member, self.source) => {}
+                _ => names.push(
+                    self.named_type(member)
+                        .map_or(&b"?"[..], |(start, end)| &self.source[start..end]),
+                ),
+            }
+        }
+        if names.iter().all(|&name| name == b"?") {
+            return names.is_empty().then(|| "|".to_owned());
+        }
+        let mut spelled = String::new();
+        for (at, name) in names.iter().enumerate() {
+            if names[..at].contains(name) {
+                continue;
+            }
+            spelled.push_str(if at == 0 { "| " } else { " | " });
+            spelled.push_str(&String::from_utf8_lossy(name));
+        }
+        Some(spelled)
     }
 
     /// The span of the one type an annotation spells, unless that type is a type parameter of a declaration around it.
@@ -174,6 +219,25 @@ pub(super) fn literal_annotation(object: Node<'_>) -> Option<Node<'_>> {
         }
         "as_expression" | "satisfies_expression" => parent.named_child(1),
         _ => None,
+    }
+}
+
+/// Whether a type of a union is one the language defines, whose members no file declares: a primitive, a literal, an
+/// array, a tuple, a function or a constructor type, and `null` and `undefined`.
+fn holds_no_member_of_the_tree(written: Node<'_>, source: &[u8]) -> bool {
+    match written.kind() {
+        "predefined_type" => !matches!(
+            &source[written.byte_range()],
+            b"any" | b"unknown" | b"object"
+        ),
+        "literal_type"
+        | "template_literal_type"
+        | "array_type"
+        | "tuple_type"
+        | "function_type"
+        | "constructor_type"
+        | "comment" => true,
+        _ => false,
     }
 }
 

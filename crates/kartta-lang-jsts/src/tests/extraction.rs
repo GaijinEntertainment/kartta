@@ -833,6 +833,7 @@ fn a_parameter_its_context_types_names_the_type_the_context_spells() {
          type Generic<T> = (value: T, rest: Rest) => void;\n\
          const replays: { [M in keyof Methods]: Replay<M> } = { build: (kartta, params) => kartta.build(params) };\n\
          const one: Replay<number> = (kartta) => kartta.one();\n\
+         const either: (kartta: Kartta | null) => void = (kartta) => kartta.either();\n\
          const handlers: Handlers = { open(store) { store.open(); }, close: (pool) => pool.close() };\n\
          const wrapped: Wrapped = function (kartta) { kartta.wrapped(); };\n\
          const inline = { run: (task) => task.run() } satisfies { run: (task: Task) => void };\n\
@@ -852,6 +853,7 @@ fn a_parameter_its_context_types_names_the_type_the_context_spells() {
         [
             ("build", Some("Kartta")),
             ("one", Some("Kartta")),
+            ("either", Some("| Kartta")),
             ("open", Some("Store")),
             ("close", Some("Pool")),
             ("wrapped", Some("Kartta")),
@@ -876,8 +878,8 @@ fn a_parameter_names_the_one_type_its_annotation_spells() {
         "export function f(a: Svc, b?: Svc, c: Svc = make(), d: ns.Svc, e: Box<Svc>) {\n  \
          a.required(); b.optional(); c.defaulted(); d.qualified(); e.generic();\n  \
          new a.Pool();\n  [1].forEach(() => a.nested());\n  { const a = 1; a.shadowed(); }\n}\n\
-         export function g(s: string, u: Svc | null, l: Svc[], o: { go(): void }, { w }: Svc) {\n  \
-         s.go(); u.go(); l.go(); o.go(); w.go();\n}\n\
+         export function g(s: string, l: Svc[], o: { go(): void }, { w }: Svc) {\n  \
+         s.go(); l.go(); o.go(); w.go();\n}\n\
          export function h<T extends Svc>(t: T) { t.go(); }\n\
          export class Box<V> { put(v: V) { v.go(); } }\n",
     );
@@ -901,9 +903,53 @@ fn a_parameter_names_the_one_type_its_annotation_spells() {
             ("go", Some("")),
             ("go", Some("")),
             ("go", Some("")),
-            ("go", Some("")),
         ]
     );
+}
+
+#[test]
+fn a_value_a_union_annotates_names_the_types_of_the_union() {
+    let extraction = extracted(
+        "src/f.ts",
+        "export function f<T>(\n  a: Svc | null, b?: Svc | string, c: Svc | Box<Svc> | ns.Svc | undefined,\n  \
+         d: Svc | Svc[] | [Svc] | (() => Svc) | (new () => Svc) | 'on' | 1 | true | `a${string}`,\n  \
+         e: (Svc | null) | (Box<T> | Svc),\n  \
+         g: string | null, h: T | Svc, i: { go(): void } | Svc, j: T | null, k: unknown | string,\n  \
+         l: | Svc /* one */ | null, s: Svc | any, u: Svc | object, v: ((Svc | null)),\n) {\n  \
+         a.a(); b.b(); c.c(); d.d(); e.e(); g.g(); h.h(); i.i(); j.j(); k.k(); l.l(); s.s(); u.u(); v.v();\n  \
+         const local: Svc | undefined = make();\n  local.m();\n  const plain: T | null = make();\n  plain.n();\n  \
+         a.next().o();\n  h.next().p();\n  g.next().q();\n  c.next().r();\n}\n",
+    );
+
+    let receiver_of = |callee: &str| {
+        (extraction.calls.iter())
+            .find(|call| call.callee == callee)
+            .and_then(|call| call.receiver.as_deref())
+    };
+    for (callee, receiver) in [
+        ("a", "| Svc"),
+        ("b", "| Svc"),
+        ("c", "| Svc | Box | ns.Svc"),
+        ("d", "| Svc"),
+        ("e", "| Svc | Box"),
+        ("g", "|"),
+        ("h", "| ? | Svc"),
+        ("i", "| ? | Svc"),
+        ("j", ""),
+        ("k", ""),
+        ("l", "| Svc"),
+        ("m", "| Svc"),
+        ("n", "make()"),
+        ("o", "Svc::next()"),
+        ("p", ""),
+        ("q", ""),
+        ("r", ""),
+        ("s", "| Svc | ?"),
+        ("u", "| Svc | ?"),
+        ("v", "| Svc"),
+    ] {
+        assert_eq!(receiver_of(callee), Some(receiver), "{callee}");
+    }
 }
 
 #[test]

@@ -54,7 +54,12 @@
 //!   a variable written as one name whose annotation or `new` spells it, which it records, or that a call initializes,
 //!   which records the call as a path the graph follows through return types
 //!   ([`Receivers::ReturnPaths`]); an import binding, a class, a namespace and a class declared in a nearer scope keep
-//!   their name. A `!` after the name changes none of this.
+//!   their name. An annotation that spells a union records the types it names, spelled as that convention spells a
+//!   union: `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor type are
+//!   left out, and a type with no name to give, as a type parameter, an object type, `any`, `unknown` and `object`
+//!   have none, is `?`. A union left with `?` alone records what a value without an annotation does. A `new` or an
+//!   object literal that initializes the variable goes ahead of the union, and the union goes ahead of a call. A `!`
+//!   after the name changes none of this.
 //! - A variable, a constant or a function a function body declares by one name, unless a class is its value, is local
 //!   to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or a call
 //!   of a namesake the module declares never binds it. A function an object literal holds as a property or a method is
