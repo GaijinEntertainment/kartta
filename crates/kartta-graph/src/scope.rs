@@ -1318,13 +1318,51 @@ impl Cascade<'_> {
     fn nearest(
         &self,
         call: &Call,
+        candidates: &Candidates<'_>,
         owned: impl Iterator<Item = SymbolAt> + Clone,
     ) -> Option<SymbolAt> {
         let of_the_kind = owned
             .clone()
             .filter(|&at| self.is_of_the_kind(call.on_a_class, at));
         self.nearest_of(call, of_the_kind)
+            .or_else(|| self.class_method_above(call, candidates, owned.clone().next()?))
             .or_else(|| self.nearest_of(call, owned))
+    }
+
+    // constraint: the class of a class derives from its superclass's class (`make_metaclass`, `class.c`:786, Ruby
+    // 3.4.12), so a class inherits its superclass's own methods, and none a module it includes declares for itself; a
+    // block in a type's body often runs on an instance, as `define_method`'s does, so a call the body makes keeps the
+    // instance method
+    /// The own method of the name that the nearest class above the one holding `instance` declares, where `call` is on
+    /// a class and no type's body makes it on that type.
+    fn class_method_above(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'_>,
+        instance: SymbolAt,
+    ) -> Option<SymbolAt> {
+        let caller = self.graph.sym(call.caller_at());
+        if !call.on_a_class || Some(caller.qualified_name) == call.receiver {
+            return None;
+        }
+        let mut level: Vec<SymbolAt> = (self.qualified_as(self.owner(instance)?))
+            .filter(|&at| derives(self.graph.sym(at).kind))
+            .collect();
+        let mut walked: HashSet<SymbolAt, FixedState> = level.iter().copied().collect();
+        while !level.is_empty() {
+            level = self.parents_of(&level, derives);
+            level.retain(|&ty| walked.insert(ty));
+            let held = level.iter().find_map(|&ty| {
+                let owner = self.graph.sym(ty).qualified_name;
+                let members = candidates.with_owner(self.graph, owner);
+                let own = (members.iter().copied()).filter(|&at| self.is_of_the_kind(true, at));
+                self.nearest_of(call, own)
+            });
+            if held.is_some() {
+                return held;
+            }
+        }
+        None
     }
 
     fn nearest_of(
@@ -1725,11 +1763,13 @@ impl Cascade<'_> {
             }
             return self.nearest(
                 call,
+                candidates,
                 candidates.with_owner(self.graph, owner).iter().copied(),
             );
         }
         if let Some(at) = self.nearest(
             call,
+            candidates,
             candidates.with_owner(self.graph, receiver).iter().copied(),
         ) {
             return Some(at);
@@ -1744,7 +1784,7 @@ impl Cascade<'_> {
         if !ending.clone().all(|at| self.owner(at) == owner) {
             return None;
         }
-        self.nearest(call, std::iter::once(first).chain(ending))
+        self.nearest(call, candidates, std::iter::once(first).chain(ending))
     }
 
     /// The type of exactly the qualified name a receiver spells from the root, under [`ParentSpelling::FromRoot`]; the
@@ -1820,7 +1860,7 @@ impl Cascade<'_> {
         let members = candidates.with_owner(self.graph, owner);
         let own = (members.iter().copied())
             .filter(|&at| classes.is_empty() || self.is_of_the_kind(true, at));
-        self.nearest(call, own).or_else(|| {
+        self.nearest(call, candidates, own).or_else(|| {
             let class = self.nearest_of(call, classes.iter().copied())?;
             self.member_above(class, candidates)
         })
@@ -2039,9 +2079,10 @@ impl Cascade<'_> {
         let at = match self.qualified_owner(call.caller_at()) {
             Some(own) => self.nearest(
                 call,
+                candidates,
                 owned.filter(|&at| self.qualified_owner(at).is_none_or(|other| other == own)),
             ),
-            None => self.nearest(call, owned),
+            None => self.nearest(call, candidates, owned),
         }?;
         Some((at, confidence::SAME_FILE))
     }
