@@ -560,7 +560,8 @@ pub enum NamespaceTypes {
     /// that declares it and no package encloses another; a name qualified from the root names its type.
     Package,
     /// The namespace and the types around the name, then each namespace enclosing them, up to the global one, as C#
-    /// looks a name up.
+    /// looks a name up. A type of such a namespace hides one the file imports, but one an import written inside a
+    /// nearer namespace's declaration brings in; one of test code hides none from code outside it.
     Enclosing,
 }
 

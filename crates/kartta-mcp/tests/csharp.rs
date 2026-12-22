@@ -2143,10 +2143,11 @@ fn bases_read_in_far(declaring: &[(&str, &str)], far: &str) -> Vec<(String, Stri
         .iter()
         .map(|(directory, namespace)| {
             let class = "public class Base\n{\n    public int Count;\n}\n";
-            (
-                format!("{directory}/Base.cs"),
-                format!("namespace {namespace};\n\n{class}"),
-            )
+            let source = match *namespace {
+                "" => class.to_owned(),
+                _ => format!("namespace {namespace};\n\n{class}"),
+            };
+            (format!("{directory}/Base.cs"), source)
         })
         .collect();
     let mut files = vec![("Fx.csproj", "<Project />\n"), ("App/Far.cs", far)];
@@ -2158,6 +2159,7 @@ fn bases_read_in_far(declaring: &[(&str, &str)], far: &str) -> Vec<(String, Stri
     let names: Vec<String> = declaring
         .iter()
         .map(|(_, namespace)| format!("{namespace}.Base.Count"))
+        .map(|name| name.trim_start_matches('.').to_owned())
         .collect();
     let calls: Vec<(&str, Value)> = names
         .iter()
@@ -2201,6 +2203,190 @@ fn a_read_on_a_value_of_a_qualified_or_aliased_type_binds_that_type_and_no_names
     assert_eq!(
         bases_read_in_far(&bases, aliased),
         read_at("Fx.Model.Base.Count", "7")
+    );
+}
+
+#[test]
+fn a_read_binds_the_type_of_an_enclosing_namespace_before_one_the_compilation_unit_s_using_imports()
+{
+    let far = concat!(
+        "using Fx.Model;\n\nnamespace Fx.App;\n\npublic class Far : Base\n{\n}\n\npublic class FarUse\n{\n",
+        "    public int Inherited(Far far) { return far.Count; }\n",
+        "    public int Declared(Base held) { return held.Count; }\n}\n",
+    );
+    let model = ("Model", "Fx.Model");
+
+    assert_eq!(
+        bases_read_in_far(&[model, ("App", "Fx.App")], far),
+        read_at("Fx.App.Base.Count", "11 12"),
+        "the use's own namespace"
+    );
+    assert_eq!(
+        bases_read_in_far(&[model, ("Root", "Fx")], far),
+        read_at("Fx.Base.Count", "11 12"),
+        "a namespace enclosing the use's"
+    );
+    assert_eq!(
+        bases_read_in_far(&[model, ("Global", "")], far),
+        read_at("Base.Count", "11 12"),
+        "the global namespace"
+    );
+    assert_eq!(
+        bases_read_in_far(&[model, ("Other", "Fx.Other")], far),
+        read_at("Fx.Model.Base.Count", "11 12"),
+        "no namespace around the use holds another"
+    );
+    assert_eq!(
+        bases_read_in_far(&[model, ("Tests", "Fx.App")], far),
+        read_at("Fx.Model.Base.Count", "11 12"),
+        "test code is built apart, so its type hides none from code outside it"
+    );
+}
+
+#[test]
+fn a_read_binds_the_part_a_using_imports_of_a_partial_type_of_an_enclosing_namespace() {
+    let part = |member: &str| {
+        format!(
+            "namespace Fx.Model;\n\npublic partial class Base\n{{\n    public int {member};\n}}\n"
+        )
+    };
+    let (count, size) = (part("Count"), part("Size"));
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            ("Model/Base.cs", &count),
+            ("Model/Base.Size.cs", &size),
+            (
+                "Model/Deep/Far.cs",
+                concat!(
+                    "using Fx.Model;\n\nnamespace Fx.Model.Deep;\n\npublic class Far\n{\n",
+                    "    public int Read(Base held) { return held.Count; }\n}\n",
+                ),
+            ),
+        ],
+        &[("find_references", json!({"name": "Fx.Model.Base.Count"}))],
+    );
+
+    assert!(
+        answers[0].contains(
+            r#"qn="Fx.Model.Deep.Far.Read" lines="7" role="consumer" site="read" at="7"/>"#
+        ),
+        "{answers:?}"
+    );
+}
+
+#[test]
+fn a_read_binds_the_type_of_its_namespace_that_the_file_of_an_imported_namesake_declares_too() {
+    let base = "public class Base\n    {\n        public int Count;\n    }";
+    let both =
+        format!("namespace Fx.Model\n{{\n    {base}\n}}\n\nnamespace Fx.App\n{{\n    {base}\n}}\n");
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            ("Model/Base.cs", &both),
+            (
+                "App/Far.cs",
+                concat!(
+                    "using Fx.Model;\n\nnamespace Fx.App;\n\npublic class Far\n{\n",
+                    "    public int Read(Base held) { return held.Count; }\n}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_references", json!({"name": "Fx.App.Base.Count"})),
+            ("find_references", json!({"name": "Fx.Model.Base.Count"})),
+        ],
+    );
+
+    let read = r#"qn="Fx.App.Far.Read" lines="7" role="consumer" site="read" at="7"/>"#;
+    assert!(answers[0].contains(read), "{answers:?}");
+    assert!(!answers[1].contains(read), "{answers:?}");
+}
+
+#[test]
+fn a_read_binds_a_type_a_using_inside_the_namespace_imports_before_an_enclosing_namespace_s() {
+    let far = concat!(
+        "namespace Fx.App;\n\nusing Fx.Model;\n\npublic class Far : Base\n{\n}\n\npublic class FarUse\n{\n",
+        "    public int Inherited(Far far) { return far.Count; }\n",
+        "    public int Declared(Base held) { return held.Count; }\n}\n",
+    );
+    let (model, root) = (("Model", "Fx.Model"), ("Root", "Fx"));
+
+    assert_eq!(
+        bases_read_in_far(&[model, root], far),
+        read_at("Fx.Model.Base.Count", "11 12"),
+        "the directive counts at the namespace that holds it, before the one enclosing that"
+    );
+    assert_eq!(
+        bases_read_in_far(&[model, root, ("App", "Fx.App")], far),
+        read_at("Fx.App.Base.Count", "11 12"),
+        "the namespace's own type counts before the directive its declaration holds"
+    );
+    for outside in [("Early", "Fx.Early"), ("Other", "Fx.Other")] {
+        assert_eq!(
+            bases_read_in_far(&[outside, model], &format!("using {};\n\n{far}", outside.1)),
+            read_at("Fx.Model.Base.Count", "13 14"),
+            "the directive counts before the compilation unit's of {outside:?}"
+        );
+    }
+    let tied = far.replace("using Fx.Model;", "using Fx.Model; using Fx.Other;");
+    assert_eq!(
+        bases_read_in_far(&[("Other", "Fx.Other"), model], &tied),
+        [
+            read_at("Fx.Other.Base.Count", "11 12"),
+            read_at("Fx.Model.Base.Count", "11 12"),
+        ]
+        .concat(),
+        "two directives of one declaration leave the read ambiguous between their types"
+    );
+}
+
+#[test]
+fn a_read_binds_a_type_a_static_using_inside_the_namespace_imports_before_an_enclosing_namespace_s()
+{
+    let read_in_far = |outer: &str| {
+        let answers = answers(
+            &[
+                ("Fx.csproj", "<Project />\n"),
+                ("Model/Outer.cs", outer),
+                (
+                    "Root/Base.cs",
+                    "namespace Fx;\n\npublic class Base\n{\n    public int Count;\n}\n",
+                ),
+                (
+                    "App/Far.cs",
+                    concat!(
+                        "using Fx.Model;\n\nnamespace Fx.App;\n\nusing static Fx.Model.Outer;\n\n",
+                        "public class Far\n{\n",
+                        "    public int Read(Base held) { return held.Count; }\n}\n",
+                    ),
+                ),
+            ],
+            &[
+                (
+                    "find_references",
+                    json!({"name": "Fx.Model.Outer.Base.Count"}),
+                ),
+                ("find_references", json!({"name": "Fx.Base.Count"})),
+            ],
+        );
+        let read = r#"qn="Fx.App.Far.Read" lines="9" role="consumer" site="read" at="9"/>"#;
+        [answers[0].contains(read), answers[1].contains(read)]
+    };
+    let nested = concat!(
+        "namespace Fx.Model;\n\npublic class Outer\n{\n",
+        "    public class Base\n    {\n        public int Count;\n    }\n}\n",
+    );
+    let beside = concat!(
+        "namespace Fx.Model;\n\npublic class Outer\n{\n}\n\n",
+        "public class Base\n{\n    public int Count;\n}\n",
+    );
+
+    assert_eq!(read_in_far(nested), [true, false]);
+    assert_eq!(
+        read_in_far(beside),
+        [false, true],
+        "the directive imports no type beside the one it names"
     );
 }
 

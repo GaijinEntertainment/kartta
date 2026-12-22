@@ -1,5 +1,5 @@
 use std::cell::OnceCell;
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::rc::Rc;
 
 use foldhash::fast::FixedState;
@@ -144,13 +144,13 @@ impl<'g> Cascade<'g> {
             return Ok((at, confidence::RECEIVER));
         }
         let includes = self.includes(site.file);
-        let mut declared = includes
+        let separator = self.conventions.owner_chain_separator.unwrap_or(".");
+        let class_of = |at| self.graph.enclosing_scope(at, separator);
+        let declared = includes
             .iter()
             .filter_map(|&included| self.member_in(included, (owner, on_a_class), name));
-        match (declared.next(), declared.next()) {
-            (Some(at), None) => return Ok((at, confidence::RECEIVER)),
-            (Some(_), Some(_)) => return Err(UseMiss::Ambiguous),
-            (None, _) => {}
+        if let Some(at) = self.nearest_import((site, owner), declared, class_of)? {
+            return Ok((at, confidence::RECEIVER));
         }
         let mut in_module = includes
             .iter()
@@ -682,8 +682,8 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a type is seen from `scope`'s file where it declares it, else from the one file of those it includes
-    // that does, else as the one type of the innermost namespace around `scope` that the language's `NamespaceTypes`
-    // reads by qualified name, else from the one file of the directories it dot-imports
+    // that does and that no nearer namespace hides, else as the one type of the innermost namespace around `scope` that
+    // the language's `NamespaceTypes` reads by qualified name, else from the one file of the directories it dot-imports
     fn type_seen_from(
         &self,
         scope: SymbolAt,
@@ -695,13 +695,12 @@ impl<'g> Cascade<'g> {
             return Some(ty);
         }
         let includes = self.includes(file);
-        let mut declared = includes
+        let declared = includes
             .iter()
             .filter_map(|&included| self.types_named(included, written).find(|&ty| in_scope(ty)));
-        match (declared.next(), declared.next()) {
-            (Some(ty), None) => return Some(ty),
-            (Some(_), Some(_)) => return None,
-            (None, _) => {}
+        let class_of = |ty| Some(self.qualified_name(ty));
+        if let Some(ty) = (self.nearest_import((scope, written), declared, class_of)).ok()? {
+            return Some(ty);
         }
         let dirs = OnceCell::new();
         let dot_imported = |&ty: &SymbolAt| {
@@ -718,6 +717,87 @@ impl<'g> Cascade<'g> {
             return only(held.clone()).or_else(|| only(held.filter(dot_imported)));
         }
         only(named.filter(dot_imported))
+    }
+
+    // constraint: C# looks a name up in the namespace around it, then in what the using directives of that namespace's
+    // declaration import, and so on outward, the directives of the compilation unit after the global namespace, C#
+    // standard `basic-concepts.md`:1007-1020 and Roslyn `BinderFactory.BinderFactoryVisitor.cs`:925-932 and :1021;
+    // test code is built apart, so its types hide none from code outside it
+    /// Whether the type of the qualified name `class`, which `written` names in `included`, a file `scope`'s file
+    /// includes, is hidden behind another of a namespace nearer to `scope` than the using directive that imports it.
+    fn is_hidden(
+        &self,
+        scope: SymbolAt,
+        written: Str,
+        (class, included): (Option<&str>, u32),
+    ) -> bool {
+        if self.conventions.namespace_types != NamespaceTypes::Enclosing {
+            return false;
+        }
+        let in_test = self.graph.flags(scope).is_test();
+        let innermost = (self.last_named(written).iter().copied())
+            .filter(|&ty| in_test || !self.graph.flags(ty).is_test())
+            .filter(|&ty| self.is_type_spelled(ty, written))
+            .filter_map(|ty| Some((self.namespace_depth(scope, ty, written)?, ty)))
+            .max_by_key(|&(depth, _)| depth);
+        innermost.is_some_and(|(depth, held)| {
+            Some(self.qualified_name(held)) != class
+                && self.directive_depth(scope, (class, included)) <= depth
+        })
+    }
+
+    /// The one of `declared`, definitions of files `scope`'s file includes, each of the class `written` names whose
+    /// qualified name `class_of` gives, that no nearer namespace hides and that the import nearest to `scope` brings in,
+    /// `None` where there is none, or [`UseMiss::Ambiguous`] where several are as near.
+    fn nearest_import(
+        &self,
+        (scope, written): (SymbolAt, Str),
+        declared: impl Iterator<Item = SymbolAt>,
+        class_of: impl Fn(SymbolAt) -> Option<&'g str>,
+    ) -> Result<Option<SymbolAt>, UseMiss> {
+        let mut declared =
+            declared.filter(|&at| !self.is_hidden(scope, written, (class_of(at), at.file)));
+        let Some(first) = declared.next() else {
+            return Ok(None);
+        };
+        let Some(second) = declared.next() else {
+            return Ok(Some(first));
+        };
+        if self.conventions.namespace_types != NamespaceTypes::Enclosing {
+            return Err(UseMiss::Ambiguous);
+        }
+        let depth = |at: SymbolAt| self.directive_depth(scope, (class_of(at), at.file));
+        let (mut nearest, mut deepest, mut is_tied) = (first, depth(first), false);
+        for at in std::iter::once(second).chain(declared) {
+            let depth = depth(at);
+            match depth.cmp(&deepest) {
+                Ordering::Greater => (nearest, deepest, is_tied) = (at, depth, false),
+                Ordering::Equal => is_tied = true,
+                Ordering::Less => {}
+            }
+        }
+        if is_tied {
+            return Err(UseMiss::Ambiguous);
+        }
+        Ok(Some(nearest))
+    }
+
+    /// The length of the innermost namespace around `scope` whose declaration holds a using directive that imports the
+    /// type of the qualified name `class` in the file `included`, by its directory or by the type around it, and 0 where
+    /// only the compilation unit's do.
+    fn directive_depth(&self, scope: SymbolAt, (class, included): (Option<&str>, u32)) -> usize {
+        let separator = self.conventions.owner_chain_separator.unwrap_or(".");
+        let around = (self.graph.enclosing_scope(scope, separator)).unwrap_or_default();
+        let dir = self.graph.file(included).dir;
+        let outer = (class.and_then(|class| class.rsplit_once(separator)))
+            .and_then(|(outer, _)| self.graph.strings.get(outer));
+        (self.graph.file(scope.file).bindings.iter())
+            .filter(|binding| (binding.target_dir).is_some_and(|to| to == dir || Some(to) == outer))
+            .map(|binding| self.graph.strings.resolve(binding.last_segment))
+            .filter(|namespace| encloses(namespace, around, separator))
+            .map(str::len)
+            .max()
+            .unwrap_or(0)
     }
 
     /// The length of the namespace around `scope` that holds `ty` as `written` names it, its qualified name that
@@ -737,9 +817,6 @@ impl<'g> Cascade<'g> {
             .graph
             .enclosing_scope(scope, separator)
             .unwrap_or_default();
-        let encloses = namespace.is_empty()
-            || (around.strip_prefix(namespace))
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator));
         let floor = match self.conventions.namespace_types {
             NamespaceTypes::Enclosing => 0,
             NamespaceTypes::Package => (self.graph.file(scope.file).package)
@@ -747,7 +824,8 @@ impl<'g> Cascade<'g> {
             _ => return None,
         };
         let from_root = namespace.is_empty() && written.contains(separator);
-        (encloses && (namespace.len() >= floor || from_root)).then_some(namespace.len())
+        (encloses(namespace, around, separator) && (namespace.len() >= floor || from_root))
+            .then_some(namespace.len())
     }
 
     fn is_type_spelled(&self, ty: SymbolAt, written: Str) -> bool {
@@ -788,6 +866,13 @@ impl<'g> Cascade<'g> {
             .resolve(self.graph.sym(at).qualified_name);
         self.ends_chain(qualified, written)
     }
+}
+
+/// Whether `namespace` is the global one, `around` itself or a namespace around it.
+fn encloses(namespace: &str, around: &str, separator: &str) -> bool {
+    namespace.is_empty()
+        || (around.strip_prefix(namespace))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
 }
 
 /// Whether a chain is a bare name a member's body reads and does not declare, `.lock` or `->lock`, which may name a
