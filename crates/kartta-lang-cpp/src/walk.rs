@@ -2418,6 +2418,21 @@ void handler() {
     }
 
     #[test]
+    fn a_lone_macro_line_above_a_using_keeps_the_alias() {
+        let raw = extract(
+            b"namespace fmt {\ntemplate <typename Char> class basic_string_view {\n public:\n\
+              \x20 const Char* data() const;\n};\n\nFMT_EXPORT\n\
+              using string_view = basic_string_view<char>;\n\nusing wstring_view = basic_string_view<wchar_t>;\n}\n",
+        );
+
+        for (name, line) in [("fmt::string_view", 8), ("fmt::wstring_view", 10)] {
+            let alias = qualified(&raw, name);
+            assert_eq!((alias.kind, alias.line), (SymbolKind::TypeAlias, line));
+            assert_eq!(alias.value_types, ["basic_string_view"]);
+        }
+    }
+
+    #[test]
     fn a_lone_macro_line_above_a_template_head_keeps_the_class_and_its_members() {
         let raw = extract(
             br"FMT_BEGIN_EXPORT

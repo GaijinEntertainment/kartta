@@ -103,9 +103,9 @@ Five constructs the grammar cannot reduce take the declarations around them down
 - An empty trailing macro argument, `CHECK(ptr, )`.
 - An export, `final` or alignment macro beside the class name or around its key: `class TORRENT_EXPORT torrent : base`,
   `class Builder FINAL_CLASS {`, `ATTRIBUTE_ALIGNED16(class) btX {`.
-- A macro alone on its line above a class, a template or a namespace, `JPH_NAMESPACE_BEGIN`, or at a namespace's edges:
-  `ABSL_NAMESPACE_BEGIN` after `namespace absl {` where a blank or a comment line sets it apart from the code below, and
-  `ABSL_NAMESPACE_END` before its `}`.
+- A macro alone on its line above a class, a template, a namespace or a `using`, `JPH_NAMESPACE_BEGIN`, or at a
+  namespace's edges: `ABSL_NAMESPACE_BEGIN` after `namespace absl {` where a blank or a comment line sets it apart from
+  the code below, and `ABSL_NAMESPACE_END` before its `}`.
 - An indented macro alone on its line above a block that holds a `;`, `MY_TRY` above `{`, where the code before it, if
   any, ends in a `;`, a `}` or a `{`.
 - A function-like macro where a declaration belongs.
