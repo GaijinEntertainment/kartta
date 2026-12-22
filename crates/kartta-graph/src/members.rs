@@ -683,7 +683,9 @@ impl<'g> Cascade<'g> {
 
     // constraint: a type is seen from `scope`'s file where it declares it, else from the one file of those it includes
     // that does and that no nearer namespace hides, else as the one type of the innermost namespace around `scope` that
-    // the language's `NamespaceTypes` reads by qualified name, else from the one file of the directories it dot-imports
+    // the language's `NamespaceTypes` reads by qualified name, else from the one file of the directories it
+    // dot-imports; where a script pastes its includes in, the one file its includes reach in turn that declares it
+    // stands in for the last two
     fn type_seen_from(
         &self,
         scope: SymbolAt,
@@ -701,6 +703,22 @@ impl<'g> Cascade<'g> {
         let class_of = |ty| Some(self.qualified_name(ty));
         if let Some(ty) = (self.nearest_import((scope, written), declared, class_of)).ok()? {
             return Some(ty);
+        }
+        if self.conventions.include_reach == IncludeReach::Script {
+            let closure = OnceCell::new();
+            let in_closure = |target: u32| {
+                (closure.get_or_init(|| self.closure(file)))
+                    .binary_search(&target)
+                    .is_ok()
+            };
+            let reached = (self.last_named(written))
+                .chunk_by(|left, right| left.file == right.file)
+                .filter(|named| in_closure(named[0].file))
+                .filter_map(|named| {
+                    (named.iter().copied())
+                        .find(|&ty| self.is_type_spelled(ty, written) && in_scope(ty))
+                });
+            return only(reached);
         }
         let dirs = OnceCell::new();
         let dot_imported = |&ty: &SymbolAt| {
