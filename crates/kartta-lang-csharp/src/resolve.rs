@@ -27,7 +27,7 @@ impl Resolver for Namespaces {
         };
         // constraint: a type of the file's own namespace is in scope with no using directive, C# standard
         // `basic-concepts.md`:685, and the namespace's other files most often share the file's directory
-        extraction.bindings.push(dot_import(directory));
+        extraction.bindings.push(import(".", directory, ""));
 
         let lookup = Lookup {
             path,
@@ -43,16 +43,24 @@ impl Resolver for Namespaces {
                 // standard `namespaces.md` 14.6.3, as a dot import puts a directory's names in it
                 NAMESPACE_USING => {
                     let dirs = lookup.namespace_dirs(&directive.spec);
+                    let holder = directive.names.first().map_or("", String::as_str);
                     extraction
                         .bindings
-                        .extend(dirs.iter().map(|dir| dot_import(dir)));
+                        .extend(dirs.iter().map(|dir| import(".", dir, holder)));
                     lookup.files_of(&dirs)
                 }
                 ALIAS_USING => lookup.type_file(&directive.spec).map_or_else(
                     || lookup.files_of(&lookup.namespace_dirs(&directive.spec)),
                     |file| vec![file],
                 ),
-                _ => lookup.type_file(&directive.spec).into_iter().collect(),
+                _ => {
+                    // constraint: a static using directive imports the types nested in its type and no other of the
+                    // file's, C# standard `namespaces.md` 14.6.4, so its binding names that type; one of the compilation
+                    // unit stores none, which the graph reads as standing there
+                    let held = directive.names.first_chunk();
+                    (extraction.bindings).extend(held.map(|[holder, ty]| import("_", ty, holder)));
+                    lookup.type_file(&directive.spec).into_iter().collect()
+                }
             };
             if files.is_empty() {
                 extraction
@@ -162,12 +170,14 @@ impl Lookup<'_> {
     }
 }
 
-/// A binding that puts the names the files of `directory` declare in the file's scope, as a dot import does.
-fn dot_import(directory: &str) -> ImportBinding {
+/// A binding of a directive the declaration of the namespace `holder` holds, or the compilation unit where it is empty:
+/// under the alias `.`, one that puts the names the files of the directory `target` declare in scope, and under `_`,
+/// one that puts the types nested in the type `target` in scope.
+fn import(alias: &str, target: &str, holder: &str) -> ImportBinding {
     ImportBinding::new(
-        Some(".".to_owned()),
-        Some(directory.to_owned()),
-        String::new(),
+        Some(alias.to_owned()),
+        Some(target.to_owned()),
+        holder.to_owned(),
     )
 }
 
