@@ -341,6 +341,7 @@ lost, and what would reopen it.
 - [3.262 Count a TypeScript call's arguments and bind the definition its count leaves](/design-docs/adr/3.262-typescript-call-arguments.md)
 - [3.269 Type a Go range over a function by what the function yields](/design-docs/adr/3.269-go-range-functions.md)
 - [3.270 Record a daslang `[implements]` annotation as an assertion, not as a parent](/design-docs/adr/3.270-daslang-interface-annotations.md)
+- [3.272 Export the Quirrel definitions a file hands to other files](/design-docs/adr/3.272-quirrel-exports.md)
 
 ## crates/kartta-languages
 
