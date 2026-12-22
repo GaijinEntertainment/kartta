@@ -2136,6 +2136,74 @@ fn a_read_through_a_base_two_files_of_the_namespace_declare_binds_the_one_in_its
     );
 }
 
+/// The members `Count` that `App/Far.cs`, whose source is `far`, reads, each of a class `Base` declared in a file of its
+/// own in a directory and a namespace that `declaring` names, with the lines that read it.
+fn bases_read_in_far(declaring: &[(&str, &str)], far: &str) -> Vec<(String, String)> {
+    let bases: Vec<(String, String)> = declaring
+        .iter()
+        .map(|(directory, namespace)| {
+            let class = "public class Base\n{\n    public int Count;\n}\n";
+            (
+                format!("{directory}/Base.cs"),
+                format!("namespace {namespace};\n\n{class}"),
+            )
+        })
+        .collect();
+    let mut files = vec![("Fx.csproj", "<Project />\n"), ("App/Far.cs", far)];
+    files.extend(
+        bases
+            .iter()
+            .map(|(path, source)| (path.as_str(), source.as_str())),
+    );
+    let names: Vec<String> = declaring
+        .iter()
+        .map(|(_, namespace)| format!("{namespace}.Base.Count"))
+        .collect();
+    let calls: Vec<(&str, Value)> = names
+        .iter()
+        .map(|name| ("find_references", json!({ "name": name })))
+        .collect();
+    let lines_read = |answer: &str| {
+        let read: Vec<&str> = (answer.split(r#" at=""#).skip(1))
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        read.join(" ")
+    };
+    let read = answers(&files, &calls);
+    (names.into_iter())
+        .zip(read.iter().map(|answer| lines_read(answer)))
+        .filter(|(_, lines)| !lines.is_empty())
+        .collect()
+}
+
+fn read_at(member: &str, lines: &str) -> Vec<(String, String)> {
+    vec![(member.to_owned(), lines.to_owned())]
+}
+
+#[test]
+fn a_read_on_a_value_of_a_qualified_or_aliased_type_binds_that_type_and_no_namesake_of_its_own_namespace()
+ {
+    let bases = [("Model", "Fx.Model"), ("App", "Fx.App")];
+    let qualified = concat!(
+        "namespace Fx.App;\n\npublic class FarUse\n{\n",
+        "    public int Qualified(Fx.Model.Base held) { return held.Count; }\n",
+        "    public int Partly(Model.Base held) { return held.Count; }\n}\n",
+    );
+    let aliased = concat!(
+        "using Held = Fx.Model.Base;\n\nnamespace Fx.App;\n\npublic class FarUse\n{\n",
+        "    public int Aliased(Held held) { return held.Count; }\n}\n",
+    );
+
+    assert_eq!(
+        bases_read_in_far(&bases, qualified),
+        read_at("Fx.Model.Base.Count", "5 6")
+    );
+    assert_eq!(
+        bases_read_in_far(&bases, aliased),
+        read_at("Fx.Model.Base.Count", "7")
+    );
+}
+
 #[test]
 fn a_property_whose_accessor_has_a_body_and_no_caller_says_no_read_or_write_binds_it() {
     let answers = answers(

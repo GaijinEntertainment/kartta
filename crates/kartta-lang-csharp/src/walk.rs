@@ -270,9 +270,10 @@ impl Walk<'_> {
         let mut directive = match alias {
             Some(alias) => {
                 let alias = text(alias, self.source);
+                let class = self.value_type(target);
                 let mut target = spec.clone();
                 target.retain(|c| !c.is_whitespace());
-                self.names.alias(&alias, &target);
+                self.names.alias(&alias, &target, class);
                 let mut directive =
                     RawDirective::new(ALIAS_USING, spec, line(node.start_position().row));
                 directive.names.push(alias);
