@@ -564,7 +564,7 @@ impl<'g> Cascade<'g> {
         self.graph.file(site.file).symbols.get(site.index as usize)
     }
 
-    fn qualified_name(&self, class: SymbolAt) -> &'g str {
+    pub(crate) fn qualified_name(&self, class: SymbolAt) -> &'g str {
         self.graph
             .strings
             .resolve(self.graph.sym(class).qualified_name)
