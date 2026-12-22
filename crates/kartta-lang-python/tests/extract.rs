@@ -342,7 +342,7 @@ fn an_attribute_a_method_gives_its_instance_is_a_field_declared_once_after_the_c
         [CallRef::new(
             id_of(&raw, "grow"),
             "append".to_owned(),
-            Some(String::new()),
+            Some("self.free".to_owned()),
             17
         )]
     );
@@ -1070,7 +1070,7 @@ fn a_member_call_on_a_name_records_the_name_as_its_receiver() {
 
 #[test]
 fn a_member_call_on_an_unnamed_expression_keeps_an_empty_receiver() {
-    let raw = extract(b"def f():\n    items[0].close()\n    self.pool.get()\n    make().run()\n");
+    let raw = extract(b"def f():\n    items[0].close()\n    app.pool.get()\n    make().run()\n");
     let calls: Vec<(&str, Option<&str>)> = raw
         .calls
         .iter()
@@ -1084,6 +1084,40 @@ fn a_member_call_on_an_unnamed_expression_keeps_an_empty_receiver() {
             ("get", Some("")),
             ("run", Some("")),
             ("make", None)
+        ]
+    );
+}
+
+#[test]
+fn a_member_call_on_an_attribute_of_the_caller_s_own_value_records_the_attributes_it_reads() {
+    let raw = extract(
+        b"def f(self, cls, other):
+    self.pool.get()
+    (cls.pool  # the class's own
+        . raw
+        .take())
+    other.pool.put()
+    self.pools[0].drop()
+    self.pool().run()
+    self.pools[0].raw.stop()
+",
+    );
+    let calls: Vec<(&str, Option<&str>)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("get", Some("self.pool")),
+            ("take", Some("cls.pool.raw")),
+            ("put", Some("other.pool")),
+            ("drop", Some("")),
+            ("run", Some("")),
+            ("pool", Some("self")),
+            ("stop", Some("")),
         ]
     );
 }
