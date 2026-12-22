@@ -78,11 +78,15 @@
 //! `: Base(name)`, calls a constructor of the base class; and an infix call, `owner to user`, calls its function on
 //! its left side. A call that passes one type argument, `check<User>(owner)`, is a call though the grammar reads it as
 //! two comparisons. A call of a local function, and a read of a local, a parameter or a lambda's `it`, record nothing;
-//! a property read or written and a type named are uses, as a Java field and type are. A top-level extension function,
-//! `fun String.shout()`, names the type it extends as its parent, and a call on a value that no member of the value's
-//! type answers, `s.shout()`, binds the extension function of its name that the file sees nearest, its own, its
-//! package's or an imported file's, whose type is the value's or one above it, and one of any type, as a guess, on a
-//! value whose type the walk cannot name.
+//! a property read or written and a type named are uses, as a Java field and type are. An extension function or
+//! property, `fun String.shout()`, names the type it extends as its parent, and after a type parameter its bound,
+//! which a bare call alone reads. A call on a value that no member of the value's type answers, `s.shout()`, binds the
+//! top-level extension function of its name that the file sees nearest, its own, its package's or an imported file's,
+//! whose type is the value's or one above it, and one of any type, as a guess, on a value whose type the walk cannot
+//! name. A bare call, `shout()`, binds an extension function only of a type that a class around it, or the
+//! type its own function or property extends, is or derives from, and one of a type no indexed file declares in any
+//! class and any extension. It binds one of any type in a script and where it may run on a value no declaration around
+//! it names, as in a lambda, an object expression or an extension local to a body.
 //!
 //! # Fingerprint
 //!
@@ -107,10 +111,10 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DefaultImports, DocComments,
-    ExtensionCallers, FreeFunctions, Implements, InheritedMembers, Language, MemberCalls,
-    NamespaceTypes, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers, Receivers,
-    Repository, Resolver, SameMethod, Twins, TypeArguments, ValueUses,
+    BareExtensions, BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DefaultImports,
+    DocComments, ExtensionCallers, FreeFunctions, Implements, InheritedMembers, Language,
+    MemberCalls, NamespaceTypes, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers,
+    Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, ValueUses,
 };
 
 pub use crate::kotlin::Kotlin;
@@ -166,6 +170,10 @@ const CONVENTIONS: Conventions = {
     // `packages.md`:22-24
     conventions.namespace_types = NamespaceTypes::Package;
     conventions.free_functions = FreeFunctions::Imported(DefaultImports(imported_by_default));
+    // constraint: a bare Kotlin call takes its extension receiver from the implicit receivers in scope, Kotlin
+    // specification `overload-resolution.md`:312-324
+    conventions.bare_extensions =
+        BareExtensions::OfReceiversInScope(ExtensionCallers(shows_its_receivers));
     // constraint: javac picks the most specific applicable method by its parameters' types, `Resolve.java`:1678
     // (`mostSpecific`), and Kotlin the most specific candidate, Kotlin specification `overload-resolution.md`:389
     conventions.twins = Twins::Overloads;
@@ -191,6 +199,14 @@ const CONVENTIONS: Conventions = {
 /// cannot.
 fn calls_extensions(path: &str) -> bool {
     Kotlin.claims(path)
+}
+
+// constraint: a script's host gives it a base class and implicit receivers that its file does not name,
+// `scriptCompilation.kt`:97 and :114 of Kotlin 2.4.21
+/// Whether the file at `path` names each value that its bare calls run on where no function literal does: a `.kt` file
+/// does, and a script does not.
+fn shows_its_receivers(path: &str) -> bool {
+    has_extension(path, &["kt"])
 }
 
 // constraint: every compilation unit imports the types of `java.lang` and no method, JLS 7.3

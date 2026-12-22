@@ -1020,3 +1020,110 @@ fn a_bare_call_binds_a_function_of_another_package_only_where_its_file_imports_i
         ]
     );
 }
+
+/// A class that is no `E`, one that is, and a caller per value that a bare call may run on.
+const RECEIVERS: &[(&str, &str)] = &[
+    (
+        "p/a.kt",
+        concat!(
+            "package p\n",
+            "\n",
+            "interface E\n",
+            "\n",
+            "fun E.check(value: Boolean, lazyMessage: () -> Any) {}\n",
+            "\n",
+            "fun <T : E> T.probe() {}\n",
+            "\n",
+            "class C {\n",
+            "    fun m() {\n",
+            "        check(true) { \"c\" }\n",
+            "        probe()\n",
+            "    }\n",
+            "\n",
+            "    fun lambda(e: E) = with(e) { check(true) { \"l\" } }\n",
+            "\n",
+            "    fun literal() = object : E {\n",
+            "        fun go() = check(true) { \"o\" }\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "class D : E {\n",
+            "    fun m() {\n",
+            "        check(true) { \"d\" }\n",
+            "        probe()\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "fun D.outside() = check(true) { \"e\" }\n",
+            "\n",
+            "fun C.other() = check(true) { \"f\" }\n",
+            "\n",
+            "fun plain() = check(true) { \"g\" }\n",
+            "\n",
+            "class Host {\n",
+            "    fun E.member() = check(true) { \"h\" }\n",
+            "\n",
+            "    val E.label get() = check(true) { \"i\" }\n",
+            "\n",
+            "    fun own() = check(true) { \"j\" }\n",
+            "}\n",
+        ),
+    ),
+    (
+        "p/build.kts",
+        "package p\n\nfun scripted() = check(true) { \"s\" }\n",
+    ),
+];
+
+#[test]
+fn a_bare_call_binds_an_extension_only_of_a_type_a_receiver_in_scope_may_be() {
+    let answers = answers(
+        RECEIVERS,
+        &[
+            ("find_callees", json!({"name": "p.C.m"})),
+            ("find_callees", json!({"name": "p.D.m"})),
+            ("find_callers", json!({"name": "p.check"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            concat!(
+                "<callees of=\"p.C.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"p.C.m\" loc=\"p/a.kt:10-13\" total=\"0\" unresolved=\"2\">\n",
+                "no callees - no call in its body binds a definition the graph holds; each unresolved record is a",
+                " call that binds none, and its miss says why\n",
+                "<unresolved name=\"check\" at=\"11\" miss=\"not_admitted\"/>\n",
+                "<unresolved name=\"probe\" at=\"12\" miss=\"not_admitted\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+            concat!(
+                "<callees of=\"p.D.m\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"m\" qn=\"p.D.m\" loc=\"p/a.kt:23-26\" total=\"2\" unexpanded=\"2\">\n",
+                "<ref name=\"check\" qn=\"p.check\" loc=\"p/a.kt:5\" role=\"consumer\" hops=\"1\" at=\"24\"/>\n",
+                "<ref name=\"probe\" qn=\"p.probe\" loc=\"p/a.kt:7\" role=\"consumer\" hops=\"1\" at=\"25\"/>\n",
+                "</match>\n",
+                "</callees>",
+            ),
+            concat!(
+                "<callers of=\"p.check\" total=\"1\">\n",
+                "<match lang=\"jvm\" of=\"check\" qn=\"p.check\" loc=\"p/a.kt:5\" total=\"7\" consumers=\"7\">\n",
+                "<ref name=\"lambda\" qn=\"p.C.lambda\" loc=\"p/a.kt:15\" role=\"consumer\" in_closure=\"true\"",
+                " hops=\"1\" at=\"15\"/>\n",
+                "<ref name=\"literal\" qn=\"p.C.literal\" loc=\"p/a.kt:17-19\" role=\"consumer\" hops=\"1\"",
+                " at=\"18\"/>\n",
+                "<ref name=\"m\" qn=\"p.D.m\" loc=\"p/a.kt:23-26\" role=\"consumer\" hops=\"1\" at=\"24\"/>\n",
+                "<ref name=\"outside\" qn=\"p.outside\" loc=\"p/a.kt:29\" role=\"consumer\" hops=\"1\" at=\"29\"/>\n",
+                "<ref name=\"member\" qn=\"p.Host.member\" loc=\"p/a.kt:36\" role=\"consumer\" hops=\"1\"",
+                " at=\"36\"/>\n",
+                "<ref name=\"label\" qn=\"p.Host.label\" loc=\"p/a.kt:38\" role=\"consumer\" hops=\"1\" at=\"38\"/>\n",
+                "<ref name=\"scripted\" qn=\"p.scripted\" loc=\"p/build.kts:3\" role=\"consumer\" hops=\"1\"",
+                " at=\"3\"/>\n",
+                "</match>\n",
+                "</callers>",
+            ),
+        ]
+    );
+}

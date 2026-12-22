@@ -175,6 +175,75 @@ fn a_call_in_an_object_expression_method_stays_with_the_enclosing_function_unmar
     assert_eq!(marked, [("local", 4, false), ("local", 6, false)]);
 }
 
+#[test]
+fn a_bare_call_is_marked_where_it_may_run_on_a_value_no_definition_around_it_shows() {
+    let raw = extract(
+        r"class Service : Base() {
+    fun plain() {
+        check(3)
+        other.check(4)
+        run { check(5); other.check(5) }
+        check(6)
+        val once = fun() { check(7) }
+        val made = object : Runnable {
+            override fun run() { check(9) }
+        }
+        class Local { fun go() { check(11) } }
+        fun Box.local() { check(12) }
+        fun nested() { check(13) }
+    }
+
+    fun tested() {
+        check(17)
+        if (this is Box) check(18)
+        check(19)
+    }
+
+    fun chosen() = when (this) {
+        is Box -> check(23)
+        else -> check(24)
+    }
+
+    fun compared(x: Any) {
+        if (x is Box) check(28)
+    }
+
+    companion object : Factory {
+        fun make() { check(32) }
+    }
+}
+
+class Plain {
+    companion object {
+        fun make() { check(38) }
+    }
+}
+
+fun Box.open() { check(42) }
+fun (() -> Unit).runIt() { check(43) }
+val Box.size get() = check(44)
+object Single { fun go() { check(45) } }
+fun Any.cast() { (this as Box).run(); check(46) }
+val (() -> Unit).label get() = check(47)
+",
+    );
+    let marked = |on_a_value: bool| -> Vec<u32> {
+        (raw.calls.iter())
+            .filter(|call| call.callee == "check" && call.receiver.is_some() == on_a_value)
+            .filter(|call| call.on_an_unseen_value)
+            .map(|call| call.line)
+            .collect()
+    };
+
+    assert_eq!(
+        marked(false),
+        [5, 7, 9, 11, 12, 18, 19, 23, 24, 32, 43, 46, 47]
+    );
+    assert_eq!(marked(true), Vec::<u32>::new());
+    let bare = (raw.calls.iter()).filter(|call| call.callee == "check" && call.receiver.is_none());
+    assert_eq!(bare.count(), 22);
+}
+
 fn symbol<'r>(symbols: &'r [Symbol], qualified: &str) -> &'r Symbol {
     symbols
         .iter()
@@ -392,7 +461,7 @@ fn a_type_names_the_types_it_extends_from_the_root() {
 }
 
 #[test]
-fn a_top_level_extension_function_names_the_type_it_extends_from_the_root() {
+fn an_extension_names_the_type_it_extends_from_the_root() {
     let raw = extract(concat!(
         "package fx.app\n\n",
         "import fx.model.User\n\n",
@@ -405,7 +474,9 @@ fn a_top_level_extension_function_names_the_type_it_extends_from_the_root() {
         "fun (() -> Unit).runIt() {}\n",
         "class Holder {\n",
         "    fun String.inner() {}\n",
+        "    val User.label get() = 1\n",
         "}\n",
+        "val Box.size get() = 1\n",
     ));
 
     let parents = |qualified| symbol(&raw.symbols, qualified).parents.clone();
@@ -415,7 +486,9 @@ fn a_top_level_extension_function_names_the_type_it_extends_from_the_root() {
     assert_eq!(parents("fx.app.greet"), ["fx.model.User"]);
     assert_eq!(parents("fx.app.plain"), Vec::<String>::new());
     assert_eq!(parents("fx.app.runIt"), Vec::<String>::new());
-    assert_eq!(parents("fx.app.Holder.inner"), Vec::<String>::new());
+    assert_eq!(parents("fx.app.Holder.inner"), ["fx.app.String"]);
+    assert_eq!(parents("fx.app.Holder.label"), ["fx.model.User"]);
+    assert_eq!(parents("fx.app.size"), ["fx.app.Box"]);
 
     let unpackaged = extract(
         "class Box
@@ -426,6 +499,33 @@ fun String.shout() {}
     let parents = |qualified| symbol(&unpackaged.symbols, qualified).parents.clone();
     assert_eq!(parents("open"), ["Box"]);
     assert_eq!(parents("shout"), ["String"]);
+}
+
+#[test]
+fn an_extension_of_a_type_parameter_names_the_parameter_and_then_its_bound() {
+    let raw = extract(concat!(
+        "package fx.app\n\n",
+        "import fx.model.User\n\n",
+        "class Box\n\n",
+        "fun <T : User> T.bound() {}\n",
+        "fun <T> T.clause() where T : Box {}\n",
+        "fun <T> T.unbound() {}\n",
+        "val <T : Box> T.width get() = 1\n",
+        "class Host<T : User, V> where V : Box {\n",
+        "    fun T.member() {}\n",
+        "    val V.size get() = 1\n",
+        "    fun <T : Box> T.own() {}\n",
+        "}\n",
+    ));
+
+    let parents = |qualified| symbol(&raw.symbols, qualified).parents.clone();
+    assert_eq!(parents("fx.app.bound"), ["fx.app.T", "fx.model.User"]);
+    assert_eq!(parents("fx.app.clause"), ["fx.app.T", "fx.app.Box"]);
+    assert_eq!(parents("fx.app.unbound"), ["fx.app.T", "fx.app.Any"]);
+    assert_eq!(parents("fx.app.width"), ["fx.app.T", "fx.app.Box"]);
+    assert_eq!(parents("fx.app.Host.member"), ["fx.app.T", "fx.model.User"]);
+    assert_eq!(parents("fx.app.Host.size"), ["fx.app.V", "fx.app.Box"]);
+    assert_eq!(parents("fx.app.Host.own"), ["fx.app.T", "fx.app.Box"]);
 }
 
 #[test]

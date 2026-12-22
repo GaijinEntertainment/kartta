@@ -31,6 +31,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         scopes: Vec::new(),
         pending: Vec::new(),
         parents: Vec::new(),
+        unseen_until: 0,
         raw: RawExtraction::default(),
     };
     preorder(tree.root_node(), |node| walk.visit(node));
@@ -69,6 +70,8 @@ struct Walk<'s> {
     /// The types each type declaration extends or implements, as written, which the walk names once it has seen the
     /// whole file.
     parents: Vec<(SymbolId, Vec<String>)>,
+    /// The byte up to which a bare call may run on a value that no definition around it shows.
+    unseen_until: usize,
     raw: RawExtraction,
 }
 
@@ -90,7 +93,12 @@ impl Walk<'_> {
             }
         }
 
-        match node.kind() {
+        let kind = node.kind();
+        if let Some(end) = self.unseen_receiver(node, kind) {
+            self.unseen_until = self.unseen_until.max(end);
+        }
+
+        match kind {
             "package_header" => {
                 self.raw.package = named_child_nodes(node)
                     .find(|part| matches!(part.kind(), "identifier" | "qualified_identifier"))
@@ -122,13 +130,13 @@ impl Walk<'_> {
                 true
             }
             _ if self.sites.is_empty() => true,
-            _ => self.body_in_closures(node),
+            _ => self.body_in_closures(node, kind),
         }
     }
 
     /// Visits `node` inside a symbol's declaration, and marks each call and each use it records that a closure inside
     /// that declaration holds.
-    fn body_in_closures(&mut self, node: Node<'_>) -> bool {
+    fn body_in_closures(&mut self, node: Node<'_>, kind: &str) -> bool {
         let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
         let goes_on = self.body(node);
         let holder_start = self.sites.last().map_or(0, |(span, _)| span.start);
@@ -141,14 +149,56 @@ impl Walk<'_> {
                 site.in_closure = true;
             }
         }
-        if matches!(node.kind(), "lambda_literal" | "anonymous_function") {
+        if node.start_byte() < self.unseen_until {
+            for call in &mut self.raw.calls[calls..] {
+                call.on_an_unseen_value = true;
+            }
+        }
+        if matches!(kind, "lambda_literal" | "anonymous_function") {
             self.closures.open(node);
         }
         goes_on
     }
 
+    // constraint: the implicit receivers of a bare call are those of the declarations around it, a function literal's,
+    // an anonymous object's and a smart cast's among them, Kotlin specification overload-resolution.md:27-45; a smart
+    // cast holds past the branch of its test where the other branch leaves, type-inference.md:201-210
+    /// The byte up to which a bare call past the start of `node`, of the kind `kind`, may run on a value that no symbol
+    /// around the call shows: the end of `node` where its code runs on a function literal's receiver, on an object that
+    /// makes no symbol or on the value an extension local to a body extends, and the end of the symbol around it where
+    /// `node` tests or casts `this`, which may then be of another type; `None` where it brings no such value.
+    fn unseen_receiver(&self, node: Node<'_>, kind: &str) -> Option<usize> {
+        let brings_one = match kind {
+            "lambda_literal" | "anonymous_function" | "object_literal" => true,
+            "companion_object" => {
+                child_nodes(node).any(|part| part.kind() == "delegation_specifiers")
+            }
+            "class_declaration" | "object_declaration" => self.is_local(node),
+            "function_declaration" | "property_declaration" => {
+                extended_type(node, declared_name(node)?).is_some() && self.is_local(node)
+            }
+            "is_expression" | "as_expression" | "when_subject" => {
+                let tested = named_child_nodes(node).next()?;
+                return (self.sites.last())
+                    .filter(|_| tested.kind() == "this_expression")
+                    .map(|(span, _)| span.end);
+            }
+            _ => false,
+        };
+        brings_one.then(|| node.end_byte())
+    }
+
+    /// Whether the declaration `node` is local to a body, and makes no symbol.
+    fn is_local(&self, node: Node<'_>) -> bool {
+        !is_top_level(node) && self.owner_of(node).is_none()
+    }
+
     fn finish(self) -> RawExtraction {
-        deferred::finish(self.raw, &self.names, self.parents, self.pending)
+        let mut raw = deferred::finish(self.raw, &self.names, self.parents, self.pending);
+        for call in &mut raw.calls {
+            call.on_an_unseen_value &= call.receiver.is_none();
+        }
+        raw
     }
 
     /// The symbol whose declaration holds the node the walk visits.
@@ -399,12 +449,26 @@ impl Walk<'_> {
             .find(|part| part.kind() == "function_value_parameters")
             .map_or((0, 0), parameter_counts);
         let id = self.raw.push_symbol(symbol);
-        if kind == SymbolKind::Function
-            && let Some(extended) = extended_type(node, self.source)
-        {
-            self.parents.push((id, vec![extended]));
+        if let Some(name) = node.child_by_field_name("name") {
+            self.extends(id, node, name);
         }
         self.open_site(node, id);
+    }
+
+    /// Keeps the type that `node`, the declaration of the symbol `id` by the name `name`, extends as the symbol's
+    /// parents, and after a type parameter its upper bound; the calls in a declaration that extends a function type,
+    /// which no parent can name, may run on a value no symbol shows.
+    fn extends(&mut self, id: SymbolId, node: Node<'_>, name: Node<'_>) {
+        let Some(extended) = extended_type(node, name) else {
+            return;
+        };
+        if let Some(written) = type_written(extended, self.source) {
+            let bound = bound_of(node, &written, self.source);
+            let parents = std::iter::once(written).chain(bound).collect();
+            self.parents.push((id, parents));
+        } else {
+            self.unseen_until = self.unseen_until.max(node.end_byte());
+        }
     }
 
     fn property(&mut self, node: Node<'_>) {
@@ -455,6 +519,7 @@ impl Walk<'_> {
         symbol.exported = exported(node);
         symbol.signature = signature_through(node, declaration, self.source);
         let id = self.raw.push_symbol(symbol);
+        self.extends(id, node, declaration);
         self.open_site(node, id);
     }
 
@@ -561,13 +626,42 @@ fn type_kind(node: Node<'_>) -> SymbolKind {
 
 // constraint: a function declared with a receiver type before its name is an extension of that type, Kotlin
 // specification declarations.md:1130-1131
-/// The type the function `node` is an extension of, as [`type_written`] reads it, or `None` for a function of no
-/// receiver type and one whose receiver is a function type.
-fn extended_type(node: Node<'_>, source: &[u8]) -> Option<String> {
-    let name = node.child_by_field_name("name")?;
+/// The type that `node`, a declaration of the name `name`, is an extension of, or `None` for a declaration of no
+/// receiver type.
+fn extended_type<'t>(node: Node<'t>, name: Node<'_>) -> Option<Node<'t>> {
     child_nodes(node)
         .take_while(|part| part.id() != name.id())
+        .find(|part| part.kind().ends_with("_type"))
+}
+
+/// What names the declaration `node` of a function or a property.
+fn declared_name(node: Node<'_>) -> Option<Node<'_>> {
+    node.child_by_field_name("name")
+        .or_else(|| child_nodes(node).find(|part| part.kind() == "variable_declaration"))
+}
+
+// constraint: a type parameter with no bound written is bounded by `Any?`, Kotlin specification type-system.md:346-349
+/// The upper bound of the type parameter `name` of the declaration `node` or of the innermost class around it that has
+/// one, as [`type_written`] reads it, `Any` where none is written; `None` where none has a type parameter of that name.
+fn bound_of(node: Node<'_>, name: &str, source: &[u8]) -> Option<String> {
+    let in_a = |declaration, list: &'static str| {
+        child_nodes(declaration)
+            .filter(move |part| part.kind() == list)
+            .flat_map(named_child_nodes)
+            .filter(|&part| {
+                named_child_nodes(part)
+                    .find(|part| part.kind() == "identifier")
+                    .is_some_and(|parameter| identifier(parameter, source) == name)
+            })
+    };
+    let (declaration, parameter) = std::iter::successors(Some(node), Node::parent)
+        .filter(|around| around.kind().ends_with("_declaration"))
+        .find_map(|around| Some((around, in_a(around, "type_parameters").next()?)))?;
+    std::iter::once(parameter)
+        .chain(in_a(declaration, "type_constraints"))
+        .flat_map(named_child_nodes)
         .find_map(|part| type_written(part, source))
+        .or_else(|| Some("Any".to_owned()))
 }
 
 /// The body of a class, an object or a function, which its signature stops before.
