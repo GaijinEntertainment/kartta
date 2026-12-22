@@ -227,7 +227,12 @@ pub(crate) fn call_target<'t>(call: Node<'t>, source: &[u8]) -> (String, Option<
         "identifier" => (text(function, source), None, function),
         "import" => ("import".to_owned(), None, function),
         "member_expression" => {
-            let receiver = (function.child_by_field_name("object")).map(|object| {
+            let receiver = (function.child_by_field_name("object")).map(|mut object| {
+                while object.kind() == "non_null_expression"
+                    && let Some(asserted) = object.named_child(0)
+                {
+                    object = asserted;
+                }
                 if object.kind() == "identifier" {
                     text(object, source)
                 } else {

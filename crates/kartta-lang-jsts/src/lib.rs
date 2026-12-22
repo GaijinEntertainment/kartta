@@ -54,7 +54,7 @@
 //!   a variable written as one name whose annotation or `new` spells it, which it records, or that a call initializes,
 //!   which records the call as a path the graph follows through return types
 //!   ([`Receivers::ReturnPaths`]); an import binding, a class, a namespace and a class declared in a nearer scope keep
-//!   their name.
+//!   their name. A `!` after the name changes none of this.
 //! - A variable, a constant or a function a function body declares by one name, unless a class is its value, is local
 //!   to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or a call
 //!   of a namesake the module declares never binds it. A function an object literal holds as a property or a method is
