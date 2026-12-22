@@ -775,10 +775,11 @@ fn bounded_find(text: &[u8], needle: &[u8]) -> Option<usize> {
 // constraint: a macro alone on its line above a template, a class or a namespace head, `JPH_NAMESPACE_BEGIN` or
 // `RTM_IMPL_FILE_PRAGMA_PUSH` above `namespace rtm {`, parses as the type of a declaration whose declarator is the key
 // or the name below it, with the class body or the namespace read as a function's body, and the errors that leaves
-// span too few rows for the spill gate; the Objective-C grammar reads no class below one above an `@interface`, a
-// `@protocol` or an `@implementation`. Above a function the macro reads as its return type and stays; a macro call,
-// as the `TABLE_END(name)` that closes a table an earlier line opens, is no such macro, and blanking it unbalances what
-// it closes. A macro that opens a namespace of its own inside another, `ABSL_NAMESPACE_BEGIN` right after `namespace
+// span too few rows for the spill gate; above a `using`, `FMT_EXPORT` does the same and the alias reads as a
+// variable. The Objective-C grammar reads no class below one above an `@interface`, a `@protocol` or an
+// `@implementation`. Above a function the macro reads as its return type and stays; a macro call, as the
+// `TABLE_END(name)` that closes a table an earlier line opens, is no such macro, and blanking it unbalances what it
+// closes. A macro that opens a namespace of its own inside another, `ABSL_NAMESPACE_BEGIN` right after `namespace
 // absl {`, reads as the type of the declaration below it, which loses an enum or a constant and starts a function at
 // the macro; the one that closes it, right before the outer `}`, reads as a declaration that takes the brace, after
 // which a misread member elsewhere can take the whole namespace. Only a namespace's edges: before the `}` of a table or
@@ -813,6 +814,7 @@ fn lone_macro_line(source: &[u8], line: usize, run: &mut MacroRun) -> Option<(us
         run.code = code;
         run.blanked = word == b"template"
             || word == b"namespace"
+            || word == b"using"
             || CLASS_KEYS.contains(&word)
             || (OBJC_CLASS_KEYS.iter()).any(|key| source[code..].starts_with(key))
             || (source[code..].starts_with(b"}") && run.closes_a_namespace(source, code))
@@ -2829,7 +2831,8 @@ void free_fn() {}
         const SOURCE: &[u8] = b"PUSH_PACK\n// a note\n\nnamespace a {\nEXPORT_BEGIN\n/* doc */\n  INNER_OPEN\n\
                                   template <class T> class B {};\nNAMESPACE_END\nSTDAPI_(bool) f();\nTABLE_END(x)\n\
                                 class C {};\n#define X \\\nFOO\nstruct D {};\nOK\nunion E {};\nPACK_UNION\n\
-                                union G {};\nPACK_STRUCT\nstruct H {};\nNOTED // why\nclass F {};\n}\n";
+                                union G {};\nPACK_STRUCT\nstruct H {};\nNOTED // why\nclass F {};\n\
+                                ALIAS_EXPORT\nusing I = int;\nUSED_AS_TYPE\nusing_it();\n}\n";
 
         let repaired = for_parse(SOURCE).expect("lone macros above heads");
 
@@ -2840,7 +2843,7 @@ void free_fn() {}
             .filter(|(_, line)| !line.is_empty() && line.iter().all(|byte| *byte == b' '))
             .map(|(row, _)| row + 1)
             .collect();
-        assert_eq!(blanked, [1, 5, 7, 18, 20]);
+        assert_eq!(blanked, [1, 5, 7, 18, 20, 24]);
         assert_eq!(repaired.len(), SOURCE.len());
     }
 

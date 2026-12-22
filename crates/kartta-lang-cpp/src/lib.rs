@@ -163,7 +163,7 @@
 //! `class TORRENT_EXPORT torrent : public base {}`, `class Builder FINAL_CLASS {}` and the specialization `struct
 //! EXPORT hash<Key> {}`, and so does the call around the key of `ATTRIBUTE_ALIGNED16(class) btX {}`, while `struct
 //! STAT st;` is left as written. So does a macro alone
-//! on its line above a template, a class or a namespace head, past comments and other such lines, Jolt's
+//! on its line above a template, a class, a namespace head or a `using`, past comments and other such lines, Jolt's
 //! `JPH_NAMESPACE_BEGIN` or rtm's `RTM_IMPL_FILE_PRAGMA_PUSH`; above a function it stays, read as the function's return
 //! type, and a macro call alone on its line stays too. So do the macros that open and close a namespace inside a
 //! namespace, alone on their lines at its edges: `ABSL_NAMESPACE_BEGIN` right after `namespace absl {` and set apart
