@@ -180,8 +180,9 @@ enum Held {
     Type(Span),
     /// The span of the name its `new` constructs.
     Constructed(Span),
-    /// The index in [`Emitter::returned`] of the call that initializes it, spelled as a path of calls.
-    Returned(usize),
+    /// The index in [`Emitter::receivers`] of the path of calls the call that initializes it spells, or of the union
+    /// that annotates it.
+    Receiver(usize),
     /// The first byte of the object literal that initializes it.
     Literal(usize),
 }
@@ -195,8 +196,8 @@ enum Binding {
     /// it.
     Local(SymbolId, Option<Held>),
     Module(Option<Held>),
-    /// A parameter, of the one type its annotation or, with no annotation, the function type of its context spells: a
-    /// call of the name calls the value a caller passes.
+    /// A parameter, of the one type or the union its annotation or, with no annotation, the function type of its
+    /// context spells: a call of the name calls the value a caller passes.
     Parameter(Option<Held>),
     Type,
     /// A name an import or a `require` binds, or a function or a class the module declares at its top level: a name
@@ -234,8 +235,9 @@ struct Emitter<'s> {
     module_bindings: HashMap<&'s [u8], Binding>,
     /// The span of each type alias and interface the module declares at its top level, by its name.
     type_declarations: HashMap<&'s [u8], Range<usize>>,
-    /// The path of calls each value a call initializes spells, by the index its [`Held::Returned`] carries.
-    returned: Vec<String>,
+    /// The receiver each value a call initializes or a union annotates spells, by the index its [`Held::Receiver`]
+    /// carries.
+    receivers: Vec<String>,
     exported_ids: (Option<usize>, Option<usize>),
     exported_names: Vec<String>,
     /// The end of the `declare global` block the walk is in, whose declarations every file sees.
@@ -268,7 +270,7 @@ impl<'s> Emitter<'s> {
             bindings: HashMap::new(),
             module_bindings: HashMap::new(),
             type_declarations: HashMap::new(),
-            returned: Vec::new(),
+            receivers: Vec::new(),
             exported_ids: (None, None),
             exported_names: Vec::new(),
             global_until: 0,
@@ -639,12 +641,11 @@ impl<'s> Emitter<'s> {
                 Some(parameter)
             };
             let name = name.or_else(|| parameter_name(parameter));
-            match name.zip(written.and_then(|written| self.parameter_type(written))) {
-                Some((name, typed)) => {
-                    let held = Some(Held::Type(typed));
-                    self.declare(name.byte_range(), until, Binding::Parameter(held));
-                }
-                None => self.declare_pattern(parameter, until, Binding::Parameter),
+            if let Some(name) = name {
+                let held = written.and_then(|written| self.annotated(written));
+                self.declare(name.byte_range(), until, Binding::Parameter(held));
+            } else {
+                self.declare_pattern(parameter, until, Binding::Parameter);
             }
         }
     }
@@ -690,25 +691,30 @@ impl<'s> Emitter<'s> {
     }
 
     fn held_by(&mut self, declarator: Node<'_>) -> Option<Held> {
-        let annotated = (declarator.child_by_field_name("type"))
-            .and_then(|annotation| self.named_type(annotation));
-        if annotated.is_some() {
-            return annotated.map(Held::Type);
-        }
-        if let Some(constructed) = constructed_type(declarator) {
-            return Some(Held::Constructed(constructed));
-        }
-        let value = declarator.child_by_field_name("value")?;
-        if value.kind() == "object" {
-            return Some(Held::Literal(value.start_byte()));
-        }
-        let path = self.returned_path(value)?;
-        self.returned.push(path);
-        Some(Held::Returned(self.returned.len() - 1))
+        let annotation = declarator.child_by_field_name("type");
+        annotation
+            .and_then(|annotation| self.named_type(annotation))
+            .map(Held::Type)
+            .or_else(|| constructed_type(declarator).map(Held::Constructed))
+            .or_else(|| {
+                let value = declarator.child_by_field_name("value");
+                if let Some(literal) = value.filter(|value| value.kind() == "object") {
+                    return Some(Held::Literal(literal.start_byte()));
+                }
+                let receiver = annotation
+                    .and_then(|annotation| self.spelled_union(annotation))
+                    .or_else(|| self.returned_path(value?))?;
+                Some(self.held_through(receiver))
+            })
+    }
+
+    fn held_through(&mut self, receiver: String) -> Held {
+        self.receivers.push(receiver);
+        Held::Receiver(self.receivers.len() - 1)
     }
 
     // constraint: a pattern binds its identifiers and its shorthand properties; a property key, a default value and a
-    // type annotation bind nothing, though a parameter's name keeps the one type its annotation spells
+    // type annotation bind nothing
     fn declare_pattern(&mut self, pattern: Node<'_>, until: usize, value: ValueBinding) {
         let mut waiting = Vec::new();
         let mut next = Some(pattern);
@@ -718,13 +724,7 @@ impl<'s> Emitter<'s> {
                 "identifier" | "shorthand_property_identifier_pattern" => {
                     self.declare(pattern.byte_range(), until, value(None));
                 }
-                "required_parameter" | "optional_parameter" => match inner("pattern") {
-                    Some(bound) if bound.kind() == "identifier" => {
-                        let typed = inner("type").and_then(|written| self.named_type(written));
-                        self.declare(bound.byte_range(), until, value(typed.map(Held::Type)));
-                    }
-                    bound => waiting.extend(bound),
-                },
+                "required_parameter" | "optional_parameter" => waiting.extend(inner("pattern")),
                 "assignment_pattern" | "object_assignment_pattern" => {
                     waiting.extend(inner("left"));
                 }

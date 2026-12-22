@@ -45,6 +45,12 @@ because a value's name names no type. These values are the exceptions and name t
 - A parameter written as one name whose annotation spells its one type, a type parameter aside. With no annotation, its
   function's context, an annotation the file writes, spells the type.
 - A variable written as one name whose annotation or `new` spells it.
+- A parameter or a variable written as one name whose annotation spells a union. It names the types of the union.
+  `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor type are left out.
+  A call binds a member of the one type that declares it and is ambiguous where several do. Where none does and a type
+  of the union has no name to give, as a type parameter, an object type, `any`, `unknown` and `object` have none, the
+  call binds as one on a value that names no type. A `new` or an object literal that initializes the variable goes
+  ahead of the union. The union goes ahead of a call, unless only types with no name to give are left of it.
 - A variable written as one name that a call initializes. It names the type the call's return annotation spells, where
   the call's definition has one.
 

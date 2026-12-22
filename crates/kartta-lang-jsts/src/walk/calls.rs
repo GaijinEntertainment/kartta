@@ -158,7 +158,7 @@ impl Emitter<'_> {
             ) => match held {
                 Some(Held::Type(typed)) => self.spelled(*typed),
                 Some(Held::Constructed(class)) => format!("{}()", self.spelled(*class)),
-                Some(Held::Returned(path)) => self.returned[*path].clone(),
+                Some(Held::Receiver(receiver)) => self.receivers[*receiver].clone(),
                 Some(Held::Literal(_)) | None => String::new(),
             },
             _ => name,
@@ -195,7 +195,10 @@ impl Emitter<'_> {
                 None if self.holds_a_value(&callee) => return None,
                 None => format!("{callee}(){awaited}"),
                 Some("") => return None,
-                Some(owner) => format!("{owner}::{callee}(){awaited}"),
+                Some(owner) => {
+                    let owner = sole_type(owner)?;
+                    format!("{owner}::{callee}(){awaited}")
+                }
             };
             for (callee, awaited) in outer_calls.iter().rev() {
                 path.push_str("::");
@@ -361,6 +364,15 @@ fn called_object(call: Node<'_>) -> Option<Node<'_>> {
         object = object.named_child(0)?;
     }
     matches!(object.kind(), "call_expression" | "await_expression").then_some(object)
+}
+
+/// The owner a path of calls starts from: the one named type of a union, every other type of which the walk can name,
+/// and any receiver no union spells.
+fn sole_type(owner: &str) -> Option<&str> {
+    let Some(members) = owner.strip_prefix('|') else {
+        return Some(owner);
+    };
+    (!members.is_empty() && !members.contains('|')).then(|| members.trim_start())
 }
 
 fn registers_a_test(callee: &str, receiver: Option<&str>) -> bool {

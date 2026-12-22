@@ -115,7 +115,7 @@ impl Emitter<'_> {
                 | Binding::Parameter(held),
             ) => match held {
                 Some(Held::Type(typed) | Held::Constructed(typed)) => self.spelled(*typed),
-                Some(Held::Returned(_) | Held::Literal(_)) | None => String::new(),
+                Some(Held::Receiver(_) | Held::Literal(_)) | None => String::new(),
             },
             Some(Binding::Type | Binding::Definition | Binding::Script(_)) | None => {
                 String::from_utf8_lossy(name).into_owned()

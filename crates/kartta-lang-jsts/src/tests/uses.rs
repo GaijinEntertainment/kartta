@@ -85,6 +85,38 @@ fn a_member_use_names_the_type_a_parameter_s_context_spells() {
 }
 
 #[test]
+fn a_member_use_on_a_value_a_union_annotates_names_no_type() {
+    let extraction = extracted(
+        "src/f.ts",
+        "function f(pool: Pool | null) {\n  return pool!.size + pool.size;\n}\n",
+    );
+
+    assert_eq!(
+        uses(&extraction),
+        [
+            ("f", "size", path(""), Access::Read, 2),
+            ("f", "size", path(""), Access::Read, 2),
+        ]
+    );
+}
+
+#[test]
+fn a_union_annotation_leaves_a_local_the_type_of_the_new_or_the_literal_that_initializes_it() {
+    for initializer in ["new Pool()", "{ size: () => 1 }"] {
+        let sources = ["", ": Pool | undefined"].map(|annotation| {
+            format!(
+                "function f() {{\n  let pool{annotation} = {initializer};\n  pool.grow();\n  return pool.size;\n}}\n"
+            )
+        });
+        let [inferred, annotated] =
+            (sources.each_ref()).map(|source| extracted("src/f.ts", source));
+
+        assert_eq!(uses(&annotated), uses(&inferred), "{initializer}");
+        assert_eq!(annotated.calls, inferred.calls, "{initializer}");
+    }
+}
+
+#[test]
 fn a_shorthand_a_default_and_an_early_use_read_a_module_value_and_a_cast_literal_writes() {
     let extraction = extracted(
         "src/limits.ts",
