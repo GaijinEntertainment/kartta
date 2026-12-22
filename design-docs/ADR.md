@@ -340,6 +340,7 @@ lost, and what would reopen it.
 - [3.260 Record a daslang name read in place as a use of the global the compiler would find](/design-docs/adr/3.260-daslang-global-reads.md)
 - [3.262 Count a TypeScript call's arguments and bind the definition its count leaves](/design-docs/adr/3.262-typescript-call-arguments.md)
 - [3.269 Type a Go range over a function by what the function yields](/design-docs/adr/3.269-go-range-functions.md)
+- [3.270 Record a daslang `[implements]` annotation as an assertion, not as a parent](/design-docs/adr/3.270-daslang-interface-annotations.md)
 
 ## crates/kartta-languages
 
