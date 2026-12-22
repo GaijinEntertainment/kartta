@@ -462,6 +462,44 @@ fn extracts_functions_types_members_and_enumerators() {
     );
 }
 
+fn asserted(raw: &RawExtraction) -> Vec<(&str, &str)> {
+    (raw.assertions.iter())
+        .map(|assertion| (assertion.type_name.as_str(), assertion.interface.as_str()))
+        .collect()
+}
+
+#[test]
+fn an_implements_annotation_asserts_its_interface_of_the_type_and_adds_no_parent() {
+    let raw = extract(
+        "options gen2\n[implements(ITick), implements(ILogger)]\nclass Actor : Base {\n}\n\
+         [implements(name=\"ITick\")]\nstruct Quoted {\n}\n[implements(name=ITick)]\nstruct Named {\n}\n\
+         [interfaces::implements(ITick)]\nclass Qualified {\n}\n",
+    );
+
+    assert_eq!(
+        asserted(&raw),
+        [
+            ("Actor", "ITick"),
+            ("Actor", "ILogger"),
+            ("Quoted", "ITick"),
+            ("Named", "ITick"),
+            ("Qualified", "ITick"),
+        ]
+    );
+    assert_eq!(named(&raw, "Actor").parents, ["Base"]);
+}
+
+#[test]
+fn an_annotation_that_names_no_one_interface_asserts_nothing() {
+    let raw = extract(
+        "options gen2\n[interface]\nclass Plain {\n}\n[implements]\nclass Bare {\n}\n\
+         [implements(ITick, ILogger)]\nclass Two {\n}\n[implements(other=\"ITick\")]\nclass Other {\n}\n\
+         [implements(name=1)]\nclass Number {\n}\n",
+    );
+
+    assert_eq!(asserted(&raw), []);
+}
+
 #[test]
 fn covers_include_member_typedef_and_alias_declarations() {
     let raw = extract(COVERAGE_SAMPLE);
