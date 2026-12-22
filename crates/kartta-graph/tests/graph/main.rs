@@ -20,6 +20,7 @@ mod go_code;
 mod implementations;
 mod members;
 mod one_edit;
+mod overrides;
 mod packages;
 mod queries;
 mod resolution;
