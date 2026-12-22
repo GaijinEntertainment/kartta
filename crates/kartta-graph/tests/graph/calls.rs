@@ -2,11 +2,11 @@
 
 use kartta_graph::{Candidate, Graph, Limits, Miss, Selector, SiteQuery, Walk};
 use kartta_lang::{
-    BareReceivers, CallRef, Callable, CallableRole, CallsOnValues, Conventions, Extraction,
-    FILE_SCOPE, ImportBinding, IncludeReach, IncludeRef, IncludedRuntimeMembers, InheritedMembers,
-    LocalCall, MemberCalls, NamespaceCalls, OwnMembers, RawReExport, ReExport, Receiver,
-    ScalarOverloads, Symbol, SymbolFlags, SymbolId, SymbolKind, UnlistedReceivers, UntypedOwners,
-    UseRef,
+    BareReceivers, CallRef, Callable, CallableRole, CallsOnValues, Conventions, DefaultImports,
+    Extraction, FILE_SCOPE, FreeFunctions, ImportBinding, IncludeReach, IncludeRef,
+    IncludedRuntimeMembers, InheritedMembers, LocalCall, MemberCalls, NamespaceCalls, OwnMembers,
+    RawReExport, ReExport, Receiver, ScalarOverloads, Symbol, SymbolFlags, SymbolId, SymbolKind,
+    UnlistedReceivers, UntypedOwners, UseRef,
 };
 
 use crate::{call, function, graph, graph_of};
@@ -2647,6 +2647,67 @@ fn a_dot_import_binds_before_the_package_of_the_caller_s_directory() {
     );
 
     assert_eq!(callees(&graph, "TestRun"), ["lib/helper.go:1@95"]);
+}
+
+#[test]
+fn a_bare_call_binds_by_name_alone_only_the_free_functions_its_file_s_imports_and_package_offer() {
+    let free = |package: &str, name: &str| {
+        let mut symbol = function(name, 1);
+        symbol.qualified_name = format!("{package}.{name}");
+        symbol
+    };
+    let caller = |path: &str, of: &str, name: &str, imports: &[&str], callee: &str| {
+        let mut extraction = package(path, of, vec![function(name, 1)]);
+        extraction.bindings = imports
+            .iter()
+            .map(|import| ImportBinding::new(Some(".".to_owned()), None, (*import).to_owned()))
+            .collect();
+        extraction.calls = vec![call(0, callee, 2)];
+        extraction
+    };
+    let files = [
+        package("common/src/locks.kt", "q", vec![free("q", "guarded")]),
+        package(
+            "common/src/lock.kt",
+            "q",
+            vec![Symbol::new("Lock", SymbolKind::Class, 3, 4)],
+        ),
+        package("near/locks.kt", "r", vec![free("r", "guarded")]),
+        package("lib/text.kt", "std.text", vec![free("std.text", "trimmed")]),
+        caller("p/a.kt", "p", "alone", &["q.other", "std"], "guarded"),
+        caller("p/b.kt", "p", "named", &["q.guarded"], "guarded"),
+        caller("p/c.kt", "p", "starred", &["q"], "guarded"),
+        caller("own/d.kt", "q", "own", &[], "guarded"),
+        caller("p/e.kt", "p", "everywhere", &[], "trimmed"),
+        caller("java/e.java", "p", "without_defaults", &[], "trimmed"),
+        caller("p/f.kt", "p", "constructing", &[], "Lock"),
+        caller("p/g.kt", "p", "listed_nowhere", &[], "lone"),
+        package("common/src/lone.kt", "q", vec![free("q", "lone")]),
+    ];
+    let mut conventions = Conventions::default();
+    conventions.free_functions = FreeFunctions::Imported(DefaultImports(|path| {
+        if path.starts_with("java/") {
+            &[]
+        } else {
+            &["std.text"]
+        }
+    }));
+
+    let graph = graph_of(conventions, &files);
+
+    assert_eq!(callees(&graph, "alone"), [""; 0]);
+    assert_eq!(callees(&graph, "listed_nowhere"), [""; 0]);
+    assert_eq!(callees(&graph, "named"), ["common/src/locks.kt:1@60"]);
+    assert_eq!(callees(&graph, "starred"), ["common/src/locks.kt:1@60"]);
+    assert_eq!(callees(&graph, "own"), ["common/src/locks.kt:1@60"]);
+    assert_eq!(callees(&graph, "everywhere"), ["lib/text.kt:1@60"]);
+    assert_eq!(callees(&graph, "without_defaults"), [""; 0]);
+    assert_eq!(callees(&graph, "constructing"), ["common/src/lock.kt:3@60"]);
+    let control = graph_of(Conventions::default(), &files);
+    assert_eq!(
+        callees(&control, "listed_nowhere"),
+        ["common/src/lone.kt:1@60"]
+    );
 }
 
 fn including(path: &str, targets: &[&str], calls: Vec<CallRef>) -> Extraction {

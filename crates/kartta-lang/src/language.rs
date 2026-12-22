@@ -247,6 +247,8 @@ pub struct Conventions {
     /// Which namespaces around a type name hand it their types by qualified name, wherever the files that declare
     /// those types sit.
     pub namespace_types: NamespaceTypes,
+    /// Which packages' free functions a bare call binds by name alone.
+    pub free_functions: FreeFunctions,
     /// How far through its includes a file's calls bind the names they define.
     pub include_reach: IncludeReach,
     /// The files the language records as including a file, as a phrase an answer can quote after "counts", where a
@@ -400,6 +402,7 @@ impl Conventions {
         parent_spelling: ParentSpelling::Written,
         directory_packages: false,
         namespace_types: NamespaceTypes::Directories,
+        free_functions: FreeFunctions::OfAnyPackage,
         include_reach: IncludeReach::Direct,
         includers: None,
         foreign_includers: None,
@@ -544,6 +547,39 @@ pub enum NamespaceTypes {
     /// The namespace and the types around the name, then each namespace enclosing them, up to the global one, as C#
     /// looks a name up.
     Enclosing,
+}
+
+/// Which packages' free functions a bare call binds by name alone, where no scope the graph reads offers the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum FreeFunctions {
+    /// Any package's.
+    #[default]
+    OfAnyPackage,
+    /// Those of the caller's own package, those its file imports, by name or with their whole package, as an
+    /// [`ImportBinding`](crate::ImportBinding) under `.` with no directory names either, and those of the packages
+    /// the language imports into the file itself.
+    Imported(DefaultImports),
+}
+
+/// Lists, from a file's path, the packages whose functions the language brings into the file with no import written.
+///
+/// A Kotlin file gets the standard library's, and a Java file of the same family gets none.
+#[derive(Debug, Clone, Copy)]
+pub struct DefaultImports(pub fn(&str) -> &'static [&'static str]);
+
+impl PartialEq for DefaultImports {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for DefaultImports {}
+
+impl Hash for DefaultImports {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
 }
 
 /// What a member call on a class the graph holds, named by the receiver or one of

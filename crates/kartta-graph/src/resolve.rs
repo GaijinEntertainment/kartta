@@ -8,9 +8,9 @@ use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
-    ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions,
-    MemberCalls, NamespaceCalls, Overloads, OwnMembers, Receivers, Recursion, SymbolFlags,
-    SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
+    FreeFunctions, ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers,
+    LocalFunctions, MemberCalls, NamespaceCalls, Overloads, OwnMembers, Receivers, Recursion,
+    SymbolFlags, SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -143,6 +143,7 @@ struct Bindings {
     named: Vec<(Str, Option<Str>, Str)>,
     defaults: Vec<(Str, u32)>,
     dot_dirs: Vec<Str>,
+    dot_names: Vec<Str>,
     modules: bool,
     required: Vec<(Str, u32)>,
 }
@@ -794,7 +795,10 @@ impl<'g> Cascade<'g> {
             match binding.alias.map(|alias| self.graph.strings.resolve(alias)) {
                 Some("_") => continue,
                 Some(".") => {
-                    bindings.dot_dirs.extend(binding.target_dir);
+                    match binding.target_dir {
+                        Some(dir) => bindings.dot_dirs.push(dir),
+                        None => bindings.dot_names.push(binding.last_segment),
+                    }
                     continue;
                 }
                 _ => {}
@@ -2148,7 +2152,27 @@ impl<'g> Cascade<'g> {
         if call.receiver.is_some() || call.calls_a_value {
             return false;
         }
-        !self.graph.sym(at).exported() && self.graph.exports_only(at.file)
+        (!self.graph.sym(at).exported() && self.graph.exports_only(at.file))
+            || self.is_of_an_unimported_package(call.file, at)
+    }
+
+    // constraint: a Kotlin file's scope holds the functions of its own package, those it imports and those of the
+    // packages the compiler imports into every file, `ImportingScopes.kt`:45-111 (`computeImportingScopes`)
+    fn is_of_an_unimported_package(&self, file: u32, at: SymbolAt) -> bool {
+        let FreeFunctions::Imported(defaults) = self.conventions.free_functions else {
+            return false;
+        };
+        let symbol = self.graph.sym(at);
+        let package = self.graph.file(at.file).package;
+        let caller = self.graph.file(file);
+        if symbol.kind != SymbolKind::Function || package == caller.package {
+            return false;
+        }
+        let defaults = (defaults.0)(self.graph.strings.resolve(caller.path));
+        let imported = |&name: &Str| name == symbol.qualified_name || Some(name) == package;
+        !self.bindings(file).dot_names.iter().any(imported)
+            && !package
+                .is_some_and(|package| defaults.contains(&self.graph.strings.resolve(package)))
     }
 
     // constraint: a variable or a constant a body declares, and a function one declares where values carry it out of
