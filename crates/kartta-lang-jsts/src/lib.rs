@@ -187,6 +187,11 @@ const CONVENTIONS: Conventions = {
     conventions.untyped_members = UntypedMembers::Unbound;
     conventions.accessor_words = Some(("get", &["set"]));
     conventions.type_uses = TypeUses::Nowhere;
+    // constraint: a class's `constructor` is no method of it: the class body sets it apart from its other elements
+    // (ECMA-262 spec.html:25704, 25733), a derived class runs its base's only through `super()`
+    // (spec.html:19907-19910), and TypeScript checks overrides over a base's properties (checker.ts:47524), its
+    // constructor not among them
+    conventions.constructor = Some("constructor");
     // constraint: TypeScript rejects an overload signature the implementation does not directly follow
     // (checker.ts:43223)
     conventions.overloads = Overloads::Together;
