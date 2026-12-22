@@ -871,7 +871,8 @@ pub enum NamedMemberCalls {
     /// As [`NamedMemberCalls::BaseReceivers`], and a member call on a receiver that is the name of the class of the
     /// method it binds or of a class below it, as PHP's `Base::make()`, Python's `Base.f(self)` and Quirrel's
     /// `Base.f()` are. A language whose extraction writes a value's type as its receiver as written states no such
-    /// calls.
+    /// calls. Under [`BareReceivers::Classes`], of the members that classes of one name hold, such a call binds the
+    /// one of the class its receiver names in the caller's scope, else the nearest.
     OnClasses,
 }
 
