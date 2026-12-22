@@ -746,6 +746,50 @@ const TREE: &[&str] = &[
 ];
 
 #[test]
+fn a_using_of_a_namespace_or_of_a_type_s_members_keeps_the_namespace_whose_declaration_holds_it() {
+    let tree = [
+        "Fx/Fx.csproj",
+        "Fx/App/Far.cs",
+        "Fx/Model/A.cs",
+        "Fx/Store/B.cs",
+        "Fx/Text/C.cs",
+        "Fx/Util/Strings.cs",
+    ];
+    let extraction = resolve(
+        concat!(
+            "using Fx.Model;\nusing static Fx.Util.Strings;\n",
+            "namespace Fx.App\n{\n    using Fx.Store;\n    using static Fx.Util.Strings;\n    using static Tables;\n",
+            "    namespace Inner { using Fx.Text; class A { } }\n}\n",
+        ),
+        tree[1],
+        &tree,
+    );
+    let held: Vec<[Option<&str>; 3]> = (extraction.bindings.iter())
+        .map(|binding| {
+            let (alias, target) = (&binding.alias, &binding.target_dir);
+            [
+                alias.as_deref(),
+                target.as_deref(),
+                Some(&binding.last_segment),
+            ]
+        })
+        .collect();
+
+    assert_eq!(
+        held,
+        [
+            [".", "Fx/App", ""],
+            [".", "Fx/Model", ""],
+            [".", "Fx/Store", "Fx.App"],
+            ["_", "Fx.Util.Strings", "Fx.App"],
+            ["_", "Tables", "Fx.App"],
+            [".", "Fx/Text", "Fx.App.Inner"],
+        ]
+        .map(|binding| binding.map(Some))
+    );
+}
+
+#[test]
 fn a_using_of_a_namespace_includes_the_files_its_project_places_it_in() {
     let extraction = resolve(USINGS, TREE[0], TREE);
 

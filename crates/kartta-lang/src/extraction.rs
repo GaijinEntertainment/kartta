@@ -550,7 +550,8 @@ impl ImportRef {
     }
 }
 
-/// The name under which the file refers to a module it imports, and where in the repository that module lives.
+/// The name under which the file refers to a module it imports, and where in the repository that module lives, or the
+/// type whose nested types an import brings in.
 ///
 /// A binding whose `target_dir` is `None` names code outside the repository: knowing that lets a call through it stop
 /// rather than guess.
@@ -562,13 +563,17 @@ pub struct ImportBinding {
     pub alias: Option<String>,
     /// The imported module's root-relative directory, or its file where a module is one file, as a Rust module is, or
     /// `None` when it lies outside the repository. A call through a file binds what that file exports at its top
-    /// level, and so does a call of the bound name itself.
+    /// level, and so does a call of the bound name itself. Under the alias `_`, where the language's
+    /// [`NamespaceTypes`](crate::NamespaceTypes) are `Enclosing`, the qualified name of the type whose nested types the
+    /// import brings into the file's scope.
     pub target_dir: Option<String>,
     /// The name the import binds when no alias is written and the module's declared name is unknown: the specifier's
     /// last path segment, or the segment before it where the language's convention skips a version suffix, `yaml` for
     /// Go's `gopkg.in/yaml.v3`. Under the alias `.` with no `target_dir`, where the language's
     /// [`FreeFunctions`](crate::FreeFunctions) are `Imported`, the qualified name of the package or the function
-    /// the import brings into the file's scope.
+    /// the import brings into the file's scope. Under the alias `.` or `_` with a `target_dir`, where the language's
+    /// [`NamespaceTypes`](crate::NamespaceTypes) are `Enclosing`, the namespace whose declaration holds the import,
+    /// empty where none does.
     pub last_segment: String,
 }
 
@@ -579,7 +584,7 @@ impl ImportBinding {
     /// name, else nothing, and no member is reached through it.
     pub const DEFAULT_EXPORT: &str = "default";
 
-    /// A binding of the module at `target_dir`, under `alias` where the import writes one.
+    /// A binding of the module or type `target_dir` names, under `alias` where the import writes one.
     #[inline]
     #[must_use]
     pub const fn new(

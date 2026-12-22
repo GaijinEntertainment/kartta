@@ -15,9 +15,11 @@ use crate::walk::names::{Names, Pending};
 mod body;
 mod names;
 
-/// `using a.b;`, its specifier the namespace's name.
+/// `using a.b;`, its specifier the namespace's name and its one name the namespace whose declaration holds it, where one
+/// does.
 pub(crate) const NAMESPACE_USING: u32 = 0;
-/// `using static a.b.C;`, its specifier the type's name.
+/// `using static a.b.C;`, its specifier the type's name as written and its names, where the declaration of a namespace
+/// holds it, that namespace and the type's qualified name.
 pub(crate) const STATIC_USING: u32 = 1;
 /// `using X = a.b.C;`, its specifier the name it aliases and its one name the alias.
 pub(crate) const ALIAS_USING: u32 = 2;
@@ -266,25 +268,27 @@ impl Walk<'_> {
         let Some(target) = named_child_nodes(node).rfind(|part| Some(*part) != alias) else {
             return;
         };
-        let spec = text(target, self.source);
-        let mut directive = match alias {
-            Some(alias) => {
-                let alias = text(alias, self.source);
-                let class = self.value_type(target);
-                let mut target = spec.clone();
-                target.retain(|c| !c.is_whitespace());
-                self.names.alias(&alias, &target, class);
-                let mut directive =
-                    RawDirective::new(ALIAS_USING, spec, line(node.start_position().row));
-                directive.names.push(alias);
-                directive
-            }
-            None if child_nodes(node).any(|part| part.kind() == "static") => {
-                RawDirective::new(STATIC_USING, spec, line(node.start_position().row))
-            }
-            None => RawDirective::new(NAMESPACE_USING, spec, line(node.start_position().row)),
+        let mut spec = text(target, self.source);
+        spec.retain(|c| !c.is_whitespace());
+        let (form, names) = if let Some(alias) = alias {
+            let alias = text(alias, self.source);
+            let class = self.value_type(target);
+            self.names.alias(&alias, &spec, class);
+            (ALIAS_USING, vec![alias])
+        } else {
+            let is_static = child_nodes(node).any(|part| part.kind() == "static");
+            let form = if is_static {
+                STATIC_USING
+            } else {
+                NAMESPACE_USING
+            };
+            let holder = self.namespaces.last().map(|(_, holder)| holder.clone());
+            let imported = holder.as_ref().filter(|_| is_static);
+            let imported = imported.and_then(|_| self.type_written(target));
+            (form, holder.into_iter().chain(imported).collect())
         };
-        directive.spec.retain(|c| !c.is_whitespace());
+        let mut directive = RawDirective::new(form, spec, line(node.start_position().row));
+        directive.names = names;
         self.raw.directives.push(directive);
     }
 
