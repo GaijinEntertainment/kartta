@@ -6,7 +6,7 @@
 )]
 
 use kartta_lang::{
-    Access, Conventions, Exports, FILE_SCOPE, IncludedRuntimeMembers, Language, NamedMemberCalls,
+    Access, Conventions, FILE_SCOPE, IncludedRuntimeMembers, Language, NamedMemberCalls,
     OwnMembers, RawExtraction, Receiver, ReceiverMembers, Symbol, SymbolId, SymbolKind,
     UnlistedReceivers, UntypedOwners,
 };
@@ -95,6 +95,14 @@ fn uses(raw: &RawExtraction) -> Vec<(&str, SymbolId, u32)> {
         .collect()
 }
 
+fn exported(source: &str) -> Vec<String> {
+    let symbols = extract(source).symbols.into_iter();
+    symbols
+        .filter(|symbol| symbol.exported)
+        .map(|symbol| symbol.qualified_name)
+        .collect()
+}
+
 fn imports(raw: &RawExtraction) -> Vec<(&str, Vec<&str>)> {
     raw.directives
         .iter()
@@ -133,9 +141,156 @@ fn a_bare_call_in_a_member_reaches_the_class_first() {
     expected.includers = Some(
         "the scripts whose import, from ... import, require or require_optional of a string literal names this file",
     );
-    expected.exports = Exports::Unrecorded;
 
     assert_eq!(conventions, expected);
+}
+
+#[test]
+fn a_file_exports_the_names_its_return_hands_out_and_no_other() {
+    let module = "const LIMIT = 240
+const HIDDEN = 1
+function reload(state) { return refill(state) }
+function refill(state) { return state }
+class Gun { ammo = 0; function fire() {} }
+class Belt { size = 0; function feed() {} }
+enum Mode { single }
+enum Secret { one }
+return freeze({
+  LIMIT
+  reload
+  Mode
+  weapon = Gun
+  isEmpty = @(state) state.ammo <= 0
+  nested = { function deep() {} }
+})
+";
+
+    assert_eq!(
+        exported(module),
+        [
+            "LIMIT",
+            "reload",
+            "Gun",
+            "Gun.ammo",
+            "Gun.fire",
+            "Mode",
+            "Mode.single",
+            "isEmpty",
+            "deep"
+        ]
+    );
+    assert_eq!(
+        exported("function main() {}\nlet help = @() null\nmain()\n"),
+        [""; 0]
+    );
+}
+
+#[test]
+fn a_file_exports_what_a_name_its_return_reads_holds() {
+    let module = "let inner = @() null
+let hidden = @() null
+let common = { inner, count = 0 }
+let private = { hidden, size = 0 }
+let late = @() null
+let exports = common.__merge({ function own() {} })
+exports.late <- late
+exports.table.added <- function() {}
+private.lost <- function() {}
+exports.__update({ function extra() {} })
+private.__update({ function gone() {} })
+return freeze(exports)
+";
+
+    assert_eq!(
+        exported(module),
+        [
+            "inner",
+            "common.count",
+            "late",
+            "own",
+            "exports.table.added",
+            "extra"
+        ]
+    );
+}
+
+#[test]
+fn a_name_a_function_body_reads_or_defines_is_not_handed_out_with_the_function() {
+    let module = "function helper() {}
+let table = { function slot() {} }
+function shown() {
+  table.__merge({})
+  function nested() {}
+  class Local { field = 0 }
+  return { nested, helper, Local }
+}
+return { shown, make = @() helper }
+";
+
+    assert_eq!(exported(module), ["shown", "make"]);
+}
+
+#[test]
+fn a_file_exports_what_it_writes_into_a_value_another_module_returned() {
+    let script = "import \"app\" as app
+from \"daRg\" import scene as gui
+let events = require(\"events\")
+let stage = require(\"daRg\").stage
+let { interop, unused = @() null } = require_optional(\"interop.nut\")
+let own = {}
+let made = make(require)
+app.onStart <- function() {}
+gui.setHandler = @() null
+events.send = @() null
+stage.clear = @() null
+interop.update <- function() {}
+require(\"bus\").post = @() null
+own.hidden <- function() {}
+made.hidden <- function() {}
+";
+
+    assert_eq!(
+        exported(script),
+        [
+            "app.onStart",
+            "gui.setHandler",
+            "events.send",
+            "stage.clear",
+            "interop.update",
+            "require(\"bus\").post"
+        ]
+    );
+}
+
+#[test]
+fn a_global_constant_or_enum_and_a_root_table_slot_are_exported_with_no_return() {
+    let script = "global const LIMIT = 1
+global enum Mode { single }
+global const function twice(x) { return x * 2 }
+const LOCAL = 2
+function setup() {
+  global const INNER = 3
+  const HIDDEN = 4
+}
+function shared() {}
+::handler <- shared
+::other <- function() {}
+";
+    let named_from_the_root = "function print() {}\nreturn { log = ::print }\n";
+
+    assert_eq!(
+        exported(script),
+        [
+            "LIMIT",
+            "Mode",
+            "Mode.single",
+            "twice",
+            "INNER",
+            "shared",
+            "other"
+        ]
+    );
+    assert_eq!(exported(named_from_the_root), [""; 0]);
 }
 
 #[test]
@@ -339,7 +494,6 @@ fn extracts_functions_classes_methods_and_the_constructor() {
             ("Foo.method", SymbolKind::Method, Some("Foo")),
         ]
     );
-    assert!(raw.symbols.iter().all(|symbol| symbol.exported));
     assert_eq!(caller_of(&raw, "print"), id_of(&raw, "greet"));
     assert_eq!(caller_of(&raw, "helper"), id_of(&raw, "Foo.method"));
 }

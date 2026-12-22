@@ -18,6 +18,11 @@ A data slot with a plain name, of a class or of a table a file-scope `let` or `l
 a table declares, `let t = { function f() {} }`, is a method of it. A function a slot of that table binds,
 `{ f = @() 1 }`, stays a free function, as an importer calls it by its bare name.
 
+A definition is exported where its file hands it out: what the `return` of the file holds, straight or through a name it
+reads, with the members of a class or a table so handed out; a `global const` or `global enum`; and a value its top
+level writes into the root table or into what an import or a `require` loads. Everything else a file declares is private
+to it.
+
 With no binding and no name of its own, a function value is no symbol. Its calls and uses belong to the function around
 it, or to the file at its top level.
 

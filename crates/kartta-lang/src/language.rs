@@ -1122,9 +1122,8 @@ pub enum Exports {
     /// file or module can name.
     #[default]
     Recorded,
-    /// The extraction marks a definition exported that the language keeps to its file, as Quirrel's does a function at
-    /// file scope, which its file hands out only as part of what it returns: no answer counts what the language exports
-    /// by the mark.
+    /// The extraction marks a definition exported that the language keeps to its file: no answer counts what the
+    /// language exports by the mark.
     Unrecorded,
 }
 

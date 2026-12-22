@@ -8248,6 +8248,33 @@ fn find_unused_lists_what_nothing_reaches_and_counts_what_it_did_not_judge() {
 }
 
 #[test]
+fn a_quirrel_function_its_file_keeps_private_ranks_high_from_a_wider_reach_than_one_it_hands_out() {
+    let mut script = String::from("function hidden() {}\nfunction shown() {}\n");
+    for at in 0..20 {
+        writeln!(script, "function user{at}() {{ hidden(); shown() }}")
+            .expect("a string takes the text");
+    }
+    script.push_str("return { shown }\n");
+    let edit_of = |line: u32| {
+        let edit = json!({"file": "hud.nut", "start_line": line, "end_line": line});
+        ("impact_of_edit", edit)
+    };
+
+    let answers = answers_over(&[("hud.nut", &script)], &[edit_of(1), edit_of(2)]);
+
+    assert!(
+        answers[0].contains(r#"reach="20" reach_files="0" reach_band="medium""#),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains(r#"reach="20" reach_files="0" reach_band="high""#),
+        "{}",
+        answers[1]
+    );
+}
+
+#[test]
 fn find_unused_marks_what_a_language_exports_and_counts_it_past_the_limit() {
     let tree = tree(&[
         ("go.mod", "module example.com/app\n\ngo 1.22\n"),
@@ -8255,7 +8282,10 @@ fn find_unused_marks_what_a_language_exports_and_counts_it_past_the_limit() {
             "pkg/pkg.go",
             "package pkg\n\nfunc Exported() {}\n\nfunc internal() {}\n\nfunc Tail() {}\n",
         ),
-        ("ui/hud.nut", "function hud() {}\n"),
+        (
+            "ui/hud.nut",
+            "function hidden() {}\n\nreturn { hud = @() null }\n",
+        ),
     ]);
     let mut client = Client::start(&[]);
     client.index(tree.path());
@@ -8268,9 +8298,7 @@ fn find_unused_marks_what_a_language_exports_and_counts_it_past_the_limit() {
         ],
         [
             lines(&[
-                r#"<unused total="4" exported="2" live="0">"#,
-                "<note>the quirrel graph records no export, so exported= counts none of its definitions and marks \
-                 none</note>",
+                r#"<unused total="5" exported="3" live="0">"#,
                 concat!(
                     r#"<symbol name="Exported" qn="pkg.Exported" kind="function" lang="go" loc="pkg/pkg.go:3" "#,
                     r#"exported="true"/>"#,
@@ -8280,7 +8308,8 @@ fn find_unused_marks_what_a_language_exports_and_counts_it_past_the_limit() {
                     r#"<symbol name="Tail" qn="pkg.Tail" kind="function" lang="go" loc="pkg/pkg.go:7" "#,
                     r#"exported="true"/>"#,
                 ),
-                r#"<symbol name="hud" kind="function" lang="quirrel" loc="ui/hud.nut:1"/>"#,
+                r#"<symbol name="hidden" kind="function" lang="quirrel" loc="ui/hud.nut:1"/>"#,
+                r#"<symbol name="hud" kind="function" lang="quirrel" loc="ui/hud.nut:3" exported="true"/>"#,
                 "</unused>",
             ]),
             lines(&[

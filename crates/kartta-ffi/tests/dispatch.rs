@@ -873,7 +873,7 @@ fn a_list_of_0_answers_the_counts_alone() {
 }
 
 #[test]
-fn dead_code_counts_the_exported_past_the_limit_and_none_where_exports_are_unrecorded() {
+fn dead_code_counts_the_exported_past_the_limit_and_says_0_where_none_is() {
     let tree = tempfile::tempdir().expect("a temporary directory");
     fs::write(
         tree.path().join("go.mod"),
@@ -908,7 +908,7 @@ fn dead_code_counts_the_exported_past_the_limit_and_none_where_exports_are_unrec
         "{answer}"
     );
     assert_eq!(part("quirrel")["total"], 1, "{answer}");
-    assert!(part("quirrel").get("exported").is_none(), "{answer}");
+    assert_eq!(part("quirrel")["exported"], 0, "{answer}");
 }
 
 #[test]

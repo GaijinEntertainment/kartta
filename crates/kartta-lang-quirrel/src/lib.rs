@@ -16,6 +16,14 @@
 //! `[k] = v` or quoted `"k": v` slot is none. `class C(Base)` names `Base` as a parent. A callable's signature is its
 //! header, from its declaration or binding to its body.
 //!
+//! A definition is exported where its file hands it out: what a `return` at the top level holds, straight or through a
+//! name of the file it reads, with the members of a class or a table so handed out; a `global const` or a `global
+//! enum`; and a value its top level writes into the root table or into what an import or a `require` loads, which
+//! every file that loads it shares. Everything else a file declares is private to it. A value holds what its text reads
+//! outside a function body, the arguments of a call and the receiver of a `__merge` among them. A value
+//! read as one member of a table, `t.slot`, takes nothing of the table along, and what a call of a handed-out function
+//! returns, a table of its closures or an instance of a private class, is not followed.
+//!
 //! A call records its callee: a bare name, a root-table `::f`, or the field of a member call, whose receiver is the
 //! whole receiver expression as written, but for a field of `this`, below. A computed callee, `a[k]()` or `f()()`,
 //! records nothing, and neither does a bare call of a parameter or a local of an enclosing function, `cb()` in
@@ -92,13 +100,14 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BlockComment, Conventions, DocComments, Exports, IncludedRuntimeMembers, Language,
-    NamedMemberCalls, OwnMembers, RawExtraction, ReceiverMembers, Repository, Resolver,
-    UnlistedReceivers, UntypedOwners,
+    BlockComment, Conventions, DocComments, IncludedRuntimeMembers, Language, NamedMemberCalls,
+    OwnMembers, RawExtraction, ReceiverMembers, Repository, Resolver, UnlistedReceivers,
+    UntypedOwners,
 };
 
 use crate::resolve::QuirrelResolver;
 
+mod exports;
 mod resolve;
 mod runtime;
 mod sqconfig;
@@ -134,9 +143,6 @@ const CONVENTIONS: Conventions = {
     conventions.includers = Some(
         "the scripts whose import, from ... import, require or require_optional of a string literal names this file",
     );
-    // constraint: a function, a class, a `let` or a `local` at file scope is local to its file, which hands out only
-    // what it returns, yet the walk marks every definition exported
-    conventions.exports = Exports::Unrecorded;
     conventions
 };
 
