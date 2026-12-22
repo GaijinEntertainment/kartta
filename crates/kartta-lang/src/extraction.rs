@@ -566,7 +566,9 @@ pub struct ImportBinding {
     pub target_dir: Option<String>,
     /// The name the import binds when no alias is written and the module's declared name is unknown: the specifier's
     /// last path segment, or the segment before it where the language's convention skips a version suffix, `yaml` for
-    /// Go's `gopkg.in/yaml.v3`.
+    /// Go's `gopkg.in/yaml.v3`. Under the alias `.` with no `target_dir`, where the language's
+    /// [`FreeFunctions`](crate::FreeFunctions) are `Imported`, the qualified name of the package or the function
+    /// the import brings into the file's scope.
     pub last_segment: String,
 }
 
