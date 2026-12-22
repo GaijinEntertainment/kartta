@@ -20,7 +20,10 @@ starts at its first decorator. A name that starts with `_` is not exported.
 ## Calls and uses
 
 A call records its callee and, for a member call, its receiver: `self.greet()` records `greet` on `self`. A member call
-on anything but a name records the empty receiver.
+on anything but a name records the empty receiver. Where a function gives a name what calls of one class return and
+nothing else, `srv = web.Server()`, a call on `srv` also records that call, and it binds the member `Server` holds or
+inherits. Where `Server` has no such member, the call binds none, or one by its name alone where `Server` may take it
+from elsewhere, as from what its own `__new__` returns.
 
 A call belongs to the function around it. A call in a class body outside every method, or in the class's bases, belongs
 to the class. A name in the bases is looked up in the scope around the class.

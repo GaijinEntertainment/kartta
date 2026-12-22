@@ -18,7 +18,7 @@ pub(super) struct NameUse<'a> {
 
 impl NameUse<'_> {
     // constraint: a use that shares its bytes with a binding is that binding's target, which only an update reads
-    fn is_target(&self, bindings: &[(&[u8], Binding)]) -> bool {
+    fn is_target(&self, bindings: &[(&[u8], Binding<'_>)]) -> bool {
         self.access != Access::Update
             && bindings
                 .iter()
@@ -111,7 +111,7 @@ impl<'a> Emitter<'a> {
     // it to the scope around, and a class body's names reach no function inside it
     pub(super) fn settle_uses(
         &mut self,
-        bindings: &[(&[u8], Binding)],
+        bindings: &[(&[u8], Binding<'_>)],
         class: Option<SymbolId>,
         uses: Vec<NameUse<'a>>,
     ) {

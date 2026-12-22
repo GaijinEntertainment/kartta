@@ -1,5 +1,6 @@
 mod uses;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::iter;
 use std::ops::Range;
@@ -68,15 +69,17 @@ enum FrameKind {
 }
 
 #[derive(Clone, Copy)]
-enum Binding {
+enum Binding<'a> {
     Module,
     Imported,
     Enclosing,
     Definition(SymbolId),
     Value,
+    /// What a call of this name, or of this chain of names, returns.
+    Returned(&'a [u8]),
 }
 
-impl Binding {
+impl Binding<'_> {
     // constraint: a `global` or `nonlocal` declaration holds for the whole of its scope, so it outranks every other
     // binding of the name there
     const fn strength(self) -> u8 {
@@ -84,7 +87,7 @@ impl Binding {
             Self::Module | Self::Imported => 3,
             Self::Enclosing => 2,
             Self::Definition(_) => 1,
-            Self::Value => 0,
+            Self::Value | Self::Returned(_) => 0,
         }
     }
 }
@@ -97,6 +100,16 @@ struct BareCall<'a> {
     in_closure: bool,
 }
 
+/// A member call on a name, `call` its place among the file's calls, waiting for the scope that binds the name.
+struct NamedCall<'a> {
+    call: usize,
+    at: usize,
+    receiver: &'a [u8],
+    /// The class or function whose call gave the receiver its value, once a scope says so: its own name is then what
+    /// waits for its scope.
+    returned_by: Option<&'a [u8]>,
+}
+
 // constraint: Python binds a name for the whole of the scope that binds it, so a call made before the binding, one in a
 // nested function included, is decided only when the frame closes
 struct Frame<'a> {
@@ -104,8 +117,9 @@ struct Frame<'a> {
     caller: SymbolId,
     kind: FrameKind,
     outside: Range<usize>,
-    bindings: Vec<(&'a [u8], Binding)>,
+    bindings: Vec<(&'a [u8], Binding<'a>)>,
     calls: Vec<BareCall<'a>>,
+    named_calls: Vec<NamedCall<'a>>,
     uses: Vec<NameUse<'a>>,
 }
 
@@ -147,7 +161,7 @@ struct Emitter<'a> {
     /// functions can share a qualified name.
     members: HashSet<(usize, String)>,
     /// The names the module binds, each with what binds it.
-    module_names: HashMap<&'a [u8], Binding>,
+    module_names: HashMap<&'a [u8], Binding<'a>>,
     /// Where each name the module binds is written as bound, a site that is no use of it.
     module_targets: HashSet<usize>,
     module_uses: Vec<NameUse<'a>>,
@@ -214,7 +228,7 @@ impl<'a> Emitter<'a> {
             "attribute" => self.attribute_use(node, caller),
             IDENTIFIER => self.name_use(node, caller),
             "assignment" => {
-                self.bind_field(node, "left");
+                self.bind_assigned(node);
                 self.assignment(node);
             }
             "import_statement" => {
@@ -247,6 +261,7 @@ impl<'a> Emitter<'a> {
             outside,
             bindings: Vec::new(),
             calls: Vec::new(),
+            named_calls: Vec::new(),
             uses: Vec::new(),
         });
     }
@@ -273,6 +288,7 @@ impl<'a> Emitter<'a> {
             kind,
             bindings,
             calls,
+            named_calls,
             uses,
             ..
         }: Frame<'a>,
@@ -300,13 +316,62 @@ impl<'a> Emitter<'a> {
                 }
                 Some(Binding::Definition(_) | Binding::Imported) => self.push_call(&call),
                 Some(Binding::Module) => self.push_free_call(&call),
-                Some(Binding::Value) => {}
+                Some(Binding::Value | Binding::Returned(_)) => {}
                 Some(Binding::Enclosing) | None => match self.scope_frame(call.at) {
                     Some(outer) => outer.calls.push(call),
                     None => self.push_free_call(&call),
                 },
             }
         }
+        for call in named_calls {
+            self.settle_named_call(call, &bindings, binds_locals);
+        }
+    }
+
+    // constraint: a scope binds a name to one class's instance only where every binding of the name there is a call of
+    // that class, since nothing tells which of several ran last
+    fn settle_named_call(
+        &mut self,
+        mut call: NamedCall<'a>,
+        bindings: &[(&'a [u8], Binding<'a>)],
+        binds_locals: bool,
+    ) {
+        if call.returned_by.is_none() {
+            call.returned_by = match only_binding(bindings, call.receiver) {
+                Bound::Once(Binding::Returned(callee)) => Some(callee),
+                Bound::Nowhere => None,
+                Bound::Once(_) | Bound::Apart => return,
+            };
+        }
+        if let Some(callee) = call.returned_by {
+            let head = callee.split(|&byte| byte == b'.').next().unwrap_or(callee);
+            let class = |local: SymbolId| {
+                head.len() == callee.len()
+                    && self.raw.symbols[local.0 as usize].kind == SymbolKind::Class
+            };
+            let spelled = match only_binding(bindings, head) {
+                Bound::Once(Binding::Definition(local)) if binds_locals && class(local) => {
+                    Some(Cow::Owned(format!("{{{}}}", local.0)))
+                }
+                Bound::Once(Binding::Imported | Binding::Module) => Some(called(callee)),
+                Bound::Once(_) | Bound::Apart => return,
+                Bound::Nowhere => None,
+            };
+            if let Some(spelled) = spelled {
+                self.record_returned(&call, &spelled);
+                return;
+            }
+        }
+        if let Some(outer) = self.scope_frame(call.at) {
+            outer.named_calls.push(call);
+        } else if let Some(callee) = call.returned_by {
+            self.record_returned(&call, &called(callee));
+        }
+    }
+
+    fn record_returned(&mut self, call: &NamedCall<'_>, callee: &str) {
+        let receiver = String::from_utf8_lossy(call.receiver);
+        self.raw.calls[call.call].receiver = Some(format!("{callee}()|{receiver}"));
     }
 
     // constraint: the names a class body binds reach neither its methods nor the function around the class
@@ -329,6 +394,16 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn bind_assigned(&mut self, assignment: Node<'_>) {
+        let Some(target) = assignment.child_by_field_name("left") else {
+            return;
+        };
+        let callee = (assignment.child_by_field_name("right"))
+            .filter(|_| target.kind() == IDENTIFIER && !self.frames.is_empty())
+            .and_then(|value| dotted_callee(value, self.source));
+        self.bind(target, callee.map_or(Binding::Value, Binding::Returned));
+    }
+
     // constraint: an assignment expression in a comprehension binds its name in the scope around the comprehension
     fn bind_outside_comprehensions(&mut self, node: Node<'_>) {
         let Some(name) = node.child_by_field_name("name") else {
@@ -348,7 +423,7 @@ impl<'a> Emitter<'a> {
     }
 
     // constraint: only a value's target is read as a name; a definition's name and an import's are not
-    fn bind_in_module(&mut self, name: Node<'_>, binding: Binding) {
+    fn bind_in_module(&mut self, name: Node<'_>, binding: Binding<'a>) {
         self.module_names
             .insert(&self.source[name.byte_range()], binding);
         if matches!(binding, Binding::Value) {
@@ -395,7 +470,7 @@ impl<'a> Emitter<'a> {
     }
 
     // constraint: an attribute or a subscript target binds no name, and a default value or an annotation is no target
-    fn bind(&mut self, target: Node<'_>, binding: Binding) {
+    fn bind(&mut self, target: Node<'_>, binding: Binding<'a>) {
         let mut waiting = Vec::new();
         let mut next = Some(target);
         while let Some(target) = next.take().or_else(|| waiting.pop()) {
@@ -423,7 +498,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn bind_identifier(&mut self, target: Node<'_>, binding: Binding) {
+    fn bind_identifier(&mut self, target: Node<'_>, binding: Binding<'a>) {
         if let Some(frame) = self.frames.last_mut() {
             frame
                 .bindings
@@ -684,6 +759,19 @@ impl<'a> Emitter<'a> {
         };
         if receiver.is_none() {
             self.mark_builtin(callee.as_bytes());
+        }
+
+        if let Some(object) = (node.child_by_field_name("function"))
+            .and_then(|function| function.child_by_field_name("object"))
+            .filter(|object| object.kind() == IDENTIFIER)
+            && let Some(frame) = self.frames.iter().rposition(|frame| frame.holds(at))
+        {
+            self.frames[frame].named_calls.push(NamedCall {
+                call: self.raw.calls.len(),
+                at,
+                receiver: &source[object.byte_range()],
+                returned_by: None,
+            });
         }
 
         let registers = receiver.is_some() && callee == "register";
@@ -947,6 +1035,55 @@ fn own_field(node: Node<'_>, source: &[u8]) -> Option<String> {
     chain.push('.');
     chain.push_str(&String::from_utf8_lossy(&source[attribute.byte_range()]));
     Some(chain)
+}
+
+/// How the bindings of one scope bind a name.
+enum Bound<'a> {
+    /// Not at all, or as a name a function around the scope binds.
+    Nowhere,
+    /// Once, or every time to what a call of the same name returns.
+    Once(Binding<'a>),
+    /// To more than one thing.
+    Apart,
+}
+
+fn only_binding<'a>(bindings: &[(&'a [u8], Binding<'a>)], name: &[u8]) -> Bound<'a> {
+    let mut bound = (bindings.iter())
+        .filter(|&&(bound, _)| bound == name)
+        .map(|&(_, binding)| binding);
+    let Some(first) = bound.next() else {
+        return Bound::Nowhere;
+    };
+    let alike = bound.all(|binding| match (first, binding) {
+        (Binding::Returned(first), Binding::Returned(other)) => first == other,
+        (Binding::Imported, Binding::Imported) => true,
+        _ => false,
+    });
+    match first {
+        _ if !alike => Bound::Apart,
+        Binding::Enclosing => Bound::Nowhere,
+        _ => Bound::Once(first),
+    }
+}
+
+/// The name or the chain of names `value` calls, where it is a call of one written without a break.
+fn dotted_callee<'a>(value: Node<'_>, source: &'a [u8]) -> Option<&'a [u8]> {
+    let callee = (value.kind() == "call")
+        .then(|| value.child_by_field_name("function"))
+        .flatten()
+        .filter(|callee| is_dotted(*callee))?;
+    let written = &source[callee.byte_range()];
+    (!written.iter().any(u8::is_ascii_whitespace)).then_some(written)
+}
+
+/// `callee`, a name or a chain of names, spelled as a call of it records its receiver and its name: a chain past one
+/// name keeps its last name alone, `.C` for `a.b.C`.
+fn called(callee: &[u8]) -> Cow<'_, str> {
+    let callee = String::from_utf8_lossy(callee);
+    match callee.rsplit_once('.') {
+        Some((object, name)) if object.contains('.') => Cow::Owned(format!(".{name}")),
+        _ => callee,
+    }
 }
 
 fn is_dotted(node: Node<'_>) -> bool {

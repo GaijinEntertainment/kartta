@@ -30,15 +30,20 @@
 //!
 //! A call records its callee and, for a member call, its receiver: `self.greet()` records `greet` on `self`, a call on
 //! an attribute of `self`, `cls` or `other`, `self.io.raw.save()`, records `self.io.raw`, and a member call on
-//! anything else but a name, `items[0].close()`, records the empty receiver. A call `Base.register(Cls)` of
-//! one argument, and a decorator `@Base.register` over `class Cls`, where `Base` and `Cls` are each a name or a chain
-//! of names, also record a registration of `Cls` with `Base`, attributed as a call there is. A call is attributed to
-//! the function around it, and a call in a class body outside every method, a lambda's, a comprehension's and a method
-//! decorator's included, or in the class's bases, to the class; a class with no name, which only a broken parse
-//! leaves, keeps the caller around it. A name in the bases is looked up in the scope around the class, where Python
-//! evaluates them. A call in a default argument, `def f(x=make()):`, is attributed to `f`, and its name is looked up
-//! in the scope of `f`. A call outside every function and class is a call from file scope, before the file's first
-//! definition too.
+//! anything else but a name, `items[0].close()`, records the empty receiver. A member call on a name that a function
+//! around it binds to calls of one name or chain of names alone, `srv = web.Server()`, records that call before the
+//! name, `web.Server()|srv`, and `{n}()|srv` where such a function defines the class called, `n` its place among the
+//! file's definitions. A name bound any other way too, as by `:=` or `with`, a parameter and a name the module binds
+//! record the name.
+//!
+//! A call `Base.register(Cls)` of one argument, and a decorator `@Base.register` over `class Cls`, where `Base` and
+//! `Cls` are each a name or a chain of names, also record a registration of `Cls` with `Base`, attributed as a call
+//! there is. A call is attributed to the function around it, and a call in a class body outside every method, a
+//! lambda's, a comprehension's and a method decorator's included, or in the class's bases, to the class; a class with
+//! no name, which only a broken parse leaves, keeps the caller around it. A name in the bases is looked up in the scope
+//! around the class, where Python evaluates them. A call in a default argument, `def f(x=make()):`, is attributed to
+//! `f`, and its name is looked up in the scope of `f`. A call outside every function and class is a call from file
+//! scope, before the file's first definition too.
 //!
 //! A bare call of a function or class that a function around the call defines is a local call to that definition, as
 //! Python's scoping finds the name, and a bare call of a value that such a function binds, a parameter or the target
@@ -73,6 +78,14 @@
 //! A member call on an attribute of `self`, `cls` or `other` asks the object the attribute holds, so it binds no
 //! member that the class around the call declares: `self.io.save()` in `Editor.save` binds no `Editor.save`. A member
 //! of the name that a file the module imports, or a tier past it, offers in its place is a guess.
+//!
+//! A member call on a name that holds what a call of a class returned, `srv = web.Server()`, binds the member that
+//! class holds, else the one the nearest class above it does, and where none does no method of another class. An
+//! instance answers a name from its class and that class's bases, and calling a class makes an instance of it unless
+//! its `__new__` returns another object (the language reference, "Custom classes", "Class instances" and
+//! `object.__new__`). So a class that holds a `__new__`, itself or above it, that names a parent its file sees as
+//! something else than a class, or that shares its name with a class that holds the member, leaves a member it lacks to
+//! the call's name alone.
 //!
 //! A file named `test_*`, `*_test` or `conftest`, or below a `test` or `tests` directory in any case, is test code. A
 //! `*_pb2` or `*_pb2_grpc` file, or one with a `@generated` or `DO NOT EDIT` marker in the comments and module
@@ -111,7 +124,7 @@
 use kartta_lang::path::has_extension;
 use kartta_lang::{
     Conventions, DocComments, Language, NamedMemberCalls, OwnMembers, RawExtraction,
-    ReceiverMembers, Repository, Resolver, UnlistedReceivers, ValueUses,
+    ReceiverMembers, Receivers, Repository, Resolver, UnlistedReceivers, ValueUses,
 };
 
 use crate::resolve::Modules;
@@ -145,6 +158,7 @@ const CONVENTIONS: Conventions = {
     conventions.value_uses = ValueUses::Imported;
     conventions.own_type_receivers = Some(OWN_TYPE_RECEIVERS);
     conventions.unlisted_receivers = UnlistedReceivers::NoOwnMemberOnFields;
+    conventions.receivers = Receivers::ReturnedInstances("__new__");
     conventions.receiver_members = ReceiverMembers::InheritedUpToAnyField;
     conventions.constructor = Some("__init__");
     conventions.named_member_calls = NamedMemberCalls::OnClasses;
