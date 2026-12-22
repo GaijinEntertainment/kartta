@@ -12,6 +12,9 @@
 //! runs only with the function, is no symbol. Bash has no namespaces, so a symbol's qualified name is its name, and
 //! every symbol is exported.
 //!
+//! An alias takes its name without the quotes around it, `drm!` of `alias 'drm!'='docker rm'`. A name computed at run
+//! time, `alias "$name=ls"`, and one no command can spell, zsh's `alias -g '${1+"$@"}'='"$@"'`, are no symbols.
+//!
 //! Every command is a call of its name, attributed to the function around it — a subshell, a loop, a `case` arm or a
 //! command substitution opens no scope of its own. A command outside every function is a call from file scope, before
 //! the script's first definition too. `alias` with definitions, `source` and `.` are no calls. A command binds a
