@@ -290,6 +290,7 @@ impl StoredCall {
     const BY_A_CONTAINER: u32 = 1 << 23;
     const NAMES_NO_TYPE: u32 = 1 << 22;
     const IN_CLOSURE: u32 = 1 << 21;
+    const ON_AN_UNSEEN_VALUE: u32 = 1 << 20;
     const MARKS: u32 = Self::FROM_ROOT
         | Self::QUALIFIED
         | Self::ON_A_CLASS
@@ -300,8 +301,9 @@ impl StoredCall {
         | Self::INITIALIZES_BY_DEFAULT
         | Self::BY_A_CONTAINER
         | Self::NAMES_NO_TYPE
-        | Self::IN_CLOSURE;
-    pub(crate) const CALLERS: u32 = Self::IN_CLOSURE;
+        | Self::IN_CLOSURE
+        | Self::ON_AN_UNSEEN_VALUE;
+    pub(crate) const CALLERS: u32 = Self::ON_AN_UNSEEN_VALUE;
 
     pub(crate) const fn new(
         caller_index: u32,
@@ -407,8 +409,19 @@ impl StoredCall {
         }
     }
 
+    pub(crate) const fn on_an_unseen_value(self) -> Self {
+        Self {
+            caller: self.caller | Self::ON_AN_UNSEEN_VALUE,
+            ..self
+        }
+    }
+
     pub(crate) const fn caller(self) -> u32 {
         self.caller & !Self::MARKS
+    }
+
+    pub(crate) const fn is_on_an_unseen_value(self) -> bool {
+        self.caller & Self::ON_AN_UNSEEN_VALUE != 0
     }
 
     pub(crate) const fn is_in_closure(self) -> bool {
@@ -703,7 +716,8 @@ mod tests {
             .initializing_by_default()
             .by_a_container()
             .naming_no_type()
-            .in_a_closure();
+            .in_a_closure()
+            .on_an_unseen_value();
 
         assert_eq!((call.caller(), marked.caller()), (last, last));
         assert_eq!((marked.line(), marked.arguments()), (9, u8::MAX));
@@ -715,6 +729,7 @@ mod tests {
         assert!(marked.is_made_by_a_container() && !call.is_made_by_a_container());
         assert!(marked.names_no_type() && !call.names_no_type());
         assert!(marked.is_in_closure() && !call.is_in_closure());
+        assert!(marked.is_on_an_unseen_value() && !call.is_on_an_unseen_value());
         assert!(!call.is_written_from_root() && !call.is_qualified() && !call.is_on_a_class());
         assert!(!call.binds_apart() && !call.calls_a_method() && !call.calls_a_value());
     }

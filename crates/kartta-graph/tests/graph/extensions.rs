@@ -2,8 +2,9 @@
 
 use kartta_graph::{Graph, Limits};
 use kartta_lang::{
-    BareReceivers, CallRef, CallsOnValues, Conventions, ExtensionCallers, Extraction, LibraryType,
-    LibraryTypes, MemberCalls, ParentSpelling, Symbol, SymbolFlags, SymbolId, SymbolKind, Twins,
+    BareExtensions, BareReceivers, CallRef, CallsOnValues, Conventions, ExtensionCallers,
+    Extraction, LibraryType, LibraryTypes, MemberCalls, ParentSpelling, Symbol, SymbolFlags,
+    SymbolId, SymbolKind, Twins,
 };
 
 use crate::go_code::{callees_of, file, function};
@@ -520,5 +521,320 @@ fn a_type_the_extension_s_file_sees_under_a_library_type_s_name_takes_no_value_t
     assert_eq!(
         [lines("p.onObj"), lines("p.onPail"), lines("p.onBox")],
         [vec![5], Vec::new(), vec![6]]
+    );
+}
+
+fn shows_its_receivers(path: &str) -> bool {
+    !kartta_lang::path::has_extension(path, &["script"])
+}
+
+/// A file at `path` whose callers each make one bare call of `check`, an extension function of `extended`, the type
+/// `p.Base` or another as written; `mark` sets how the calls are written.
+fn bare_calls(path: &str, extended: &[&str], mark: fn(&mut CallRef)) -> Graph {
+    bare_calls_among(0, path, extended, mark)
+}
+
+/// The calls of [`bare_calls`] in a graph where `fields` fields of another type share the name `check`.
+fn bare_calls_among(fields: u32, path: &str, extended: &[&str], mark: fn(&mut CallRef)) -> Graph {
+    let mut inner = class("p.Outer.Inner", [6, 7], &[]);
+    inner.owner = Some("Outer".to_owned());
+    let mut check = extension("p", "check", 1, "");
+    check.parents = extended.iter().map(|&ty| ty.to_owned()).collect();
+    let library = file(
+        "lib.x",
+        "p",
+        vec![
+            check,
+            class("p.Base", [3, 3], &[]),
+            class("p.Middle", [4, 4], &["p.Base"]),
+        ],
+        Vec::new(),
+    );
+    let callers = file(
+        path,
+        "p",
+        vec![
+            class("p.C", [1, 2], &[]),
+            method("p.C", "apart", 2),
+            class("p.D", [3, 4], &["p.Middle"]),
+            method("p.D", "derived", 4),
+            class("p.Outer", [5, 8], &["p.Base"]),
+            inner,
+            method("p.Outer.Inner", "inner", 7),
+            extension("p", "onBase", 9, "p.Middle"),
+            extension("p", "onC", 11, "p.C"),
+            function("p", "plain", 13),
+            class("p.G", [15, 16], &["star.Middle"]),
+            method("p.G", "guessed", 16),
+        ],
+        [1, 3, 6, 7, 8, 9, 11]
+            .into_iter()
+            .map(|caller| {
+                let mut call =
+                    CallRef::new(SymbolId(caller), "check".to_owned(), None, 20 + caller);
+                mark(&mut call);
+                call
+            })
+            .collect(),
+    );
+    let mut conventions = conventions(MemberCalls::Members);
+    conventions.bare_extensions =
+        BareExtensions::OfReceiversInScope(ExtensionCallers(shows_its_receivers));
+    let namesakes = (1..=fields)
+        .map(|line| {
+            let mut field = Symbol::new("check", SymbolKind::Field, line, line);
+            field.owner = Some("Fields".to_owned());
+            field
+        })
+        .collect();
+    let namesakes = file("fields.x", "p", namesakes, Vec::new());
+    graph_of(conventions, &[library, callers, namesakes])
+}
+
+const BARE_CALLERS: [&str; 7] = [
+    "p.C.apart",
+    "p.D.derived",
+    "p.Outer.Inner.inner",
+    "p.onBase",
+    "p.onC",
+    "p.plain",
+    "p.G.guessed",
+];
+
+/// The callers of [`bare_calls`] whose call binds `check`.
+fn that_bind(graph: &Graph) -> Vec<&'static str> {
+    BARE_CALLERS
+        .into_iter()
+        .filter(|caller| !callees_of(graph, caller).is_empty())
+        .collect()
+}
+
+#[test]
+fn a_bare_call_binds_an_extension_only_of_a_type_that_a_class_around_it_or_its_caller_s_own_receiver_may_be()
+ {
+    let graph = bare_calls("use.x", &["p.Base"], |_| {});
+
+    assert_eq!(
+        that_bind(&graph),
+        [
+            "p.D.derived",
+            "p.Outer.Inner.inner",
+            "p.onBase",
+            "p.G.guessed"
+        ],
+        "a base written as a type of another package may be the held type of its last name"
+    );
+    let callers = graph
+        .callers("p.check", Limits::new(1))
+        .expect("the extension is held");
+    assert_eq!(callers.reached.len(), 4);
+}
+
+#[test]
+fn a_name_many_definitions_share_binds_an_extension_by_the_receivers_in_scope_too() {
+    let graph = bare_calls_among(100, "use.x", &["p.Base"], |_| {});
+
+    assert_eq!(
+        that_bind(&graph),
+        that_bind(&bare_calls("use.x", &["p.Base"], |_| {}))
+    );
+}
+
+#[test]
+fn a_bare_call_binds_an_extension_of_a_type_parameter_by_the_bound_it_keeps_last() {
+    let graph = bare_calls("use.x", &["p.T", "p.Base"], |_| {});
+
+    assert_eq!(
+        that_bind(&graph),
+        [
+            "p.D.derived",
+            "p.Outer.Inner.inner",
+            "p.onBase",
+            "p.G.guessed"
+        ]
+    );
+}
+
+#[test]
+fn a_bare_call_binds_an_extension_of_a_type_the_graph_does_not_hold_only_where_a_value_is_in_scope()
+{
+    let graph = bare_calls("use.x", &["lib.Any"], |_| {});
+
+    assert_eq!(
+        that_bind(&graph),
+        [
+            "p.C.apart",
+            "p.D.derived",
+            "p.Outer.Inner.inner",
+            "p.onBase",
+            "p.onC",
+            "p.G.guessed"
+        ]
+    );
+}
+
+#[test]
+fn a_bare_call_on_a_value_no_definition_shows_or_in_a_file_that_shows_none_binds_any_type_s_extension()
+ {
+    let unseen = bare_calls("use.x", &["p.Base"], |call| call.on_an_unseen_value = true);
+    let script = bare_calls("use.script", &["p.Base"], |_| {});
+
+    assert_eq!(that_bind(&unseen), BARE_CALLERS);
+    assert_eq!(that_bind(&script), BARE_CALLERS);
+}
+
+#[test]
+fn the_mark_of_one_call_on_an_unseen_value_frees_no_other_call() {
+    let graph = bare_calls("use.x", &["p.Base"], |call| {
+        call.on_an_unseen_value = call.site_of == SymbolId(1);
+    });
+
+    assert_eq!(
+        that_bind(&graph),
+        [
+            "p.C.apart",
+            "p.D.derived",
+            "p.Outer.Inner.inner",
+            "p.onBase",
+            "p.G.guessed"
+        ]
+    );
+}
+
+#[test]
+fn a_bare_call_picks_the_extension_of_its_receiver_among_those_of_one_name_an_enum_s_too() {
+    let mut color = Symbol::new("Color", SymbolKind::Enum, 5, 7);
+    color.qualified_name = "p.Color".to_owned();
+    color.parents = vec!["p.Base".to_owned()];
+    let library = file(
+        "lib.x",
+        "p",
+        vec![
+            extension("p", "check", 1, "p.C"),
+            extension("p", "check", 2, "p.Color"),
+            extension("p", "probe", 3, "p.Base"),
+            class("p.Base", [4, 4], &[]),
+        ],
+        Vec::new(),
+    );
+    let callers = [
+        ("p.C.m", method("p.C", "m", 3)),
+        ("p.Color.m", method("p.Color", "m", 6)),
+        ("p.onC", extension("p", "onC", 8, "p.C")),
+        ("p.onColor", extension("p", "onColor", 9, "p.Color")),
+    ];
+    let calls = (2..6)
+        .flat_map(|caller| {
+            ["check", "probe"]
+                .map(|callee| CallRef::new(SymbolId(caller), callee.to_owned(), None, 10 + caller))
+        })
+        .collect();
+    let symbols = [class("p.C", [2, 4], &[]), color].into_iter();
+    let symbols = symbols.chain(callers.iter().map(|(_, symbol)| symbol.clone()));
+    let mut conventions = conventions(MemberCalls::Members);
+    conventions.bare_extensions =
+        BareExtensions::OfReceiversInScope(ExtensionCallers(shows_its_receivers));
+    let graph = graph_of(
+        conventions,
+        &[library, file("use.x", "p", symbols.collect(), calls)],
+    );
+
+    let lines = callers.map(|(caller, _)| {
+        let walk = graph
+            .callees(caller, Limits::new(1))
+            .expect("the caller is held");
+        let mut lines: Vec<u32> = (walk.reached.iter())
+            .map(|reached| reached.symbol.line)
+            .collect();
+        lines.sort_unstable();
+        lines
+    });
+    assert_eq!(lines, [vec![1], vec![2, 3], vec![1], vec![2, 3]]);
+}
+
+#[test]
+fn a_bare_call_binds_a_member_extension_by_the_receivers_in_scope_as_a_top_level_one() {
+    let member = |extended: &str, line| {
+        let mut read = method("p.Host", "read", line);
+        read.parents = vec![extended.to_owned()];
+        read
+    };
+    let mut on_right = method("p.Host", "onRight", 6);
+    on_right.parents = vec!["p.T".to_owned(), "p.Right".to_owned()];
+    let host = file(
+        "host.x",
+        "p",
+        vec![
+            class("p.Left", [1, 1], &[]),
+            class("p.Right", [2, 2], &[]),
+            class("p.Host", [3, 8], &[]),
+            member("p.Left", 4),
+            member("p.Right", 5),
+            on_right,
+            method("p.Host", "plain", 7),
+        ],
+        [5, 6]
+            .into_iter()
+            .map(|caller| CallRef::new(SymbolId(caller), "read".to_owned(), None, 1 + caller))
+            .collect(),
+    );
+    let mut conventions = conventions(MemberCalls::Members);
+    conventions.bare_extensions =
+        BareExtensions::OfReceiversInScope(ExtensionCallers(shows_its_receivers));
+    let graph = graph_of(conventions, &[host]);
+
+    let callers = graph
+        .callees("p.Host.onRight", Limits::new(1))
+        .expect("the caller is held");
+    let lines: Vec<u32> = (callers.reached.iter())
+        .map(|reached| reached.symbol.line)
+        .collect();
+    assert_eq!(lines, [5]);
+    assert_eq!(callees_of(&graph, "p.Host.plain"), []);
+}
+
+#[test]
+fn a_type_alias_may_stand_for_the_type_an_extension_extends() {
+    let mut alias = Symbol::new("Alias", SymbolKind::TypeAlias, 5, 5);
+    alias.qualified_name = "p.Alias".to_owned();
+    let library = file(
+        "lib.x",
+        "p",
+        vec![
+            extension("p", "check", 1, "p.Alias"),
+            extension("p", "probe", 2, "p.Base"),
+            class("p.Base", [4, 4], &[]),
+            alias,
+        ],
+        Vec::new(),
+    );
+    let callers = file(
+        "use.x",
+        "p",
+        vec![
+            class("p.C", [1, 2], &[]),
+            method("p.C", "ofAnAlias", 2),
+            class("p.D", [3, 4], &["p.Alias"]),
+            method("p.D", "belowAnAlias", 4),
+            extension("p", "onAnAlias", 5, "p.Alias"),
+        ],
+        [(1, "check"), (3, "probe"), (4, "probe")]
+            .into_iter()
+            .map(|(caller, callee)| CallRef::new(SymbolId(caller), callee.to_owned(), None, 9))
+            .collect(),
+    );
+    let mut conventions = conventions(MemberCalls::Members);
+    conventions.bare_extensions =
+        BareExtensions::OfReceiversInScope(ExtensionCallers(shows_its_receivers));
+    let graph = graph_of(conventions, &[library, callers]);
+
+    let bound = |caller| callees_of(&graph, caller).len();
+    assert_eq!(
+        [
+            bound("p.C.ofAnAlias"),
+            bound("p.D.belowAnAlias"),
+            bound("p.onAnAlias")
+        ],
+        [1, 1, 1]
     );
 }
