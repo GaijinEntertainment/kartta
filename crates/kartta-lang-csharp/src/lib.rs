@@ -75,7 +75,10 @@
 //! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,
 //! are uses; an attribute names its class with the `Attribute` suffix. An assignment in an object initializer, `new
 //! User { Name = n }`, writes the member of the class created. A type whose name a type around it gives a field or a
-//! property, `Color` beside `public Color Color`, records no use, since the graph would bind the member.
+//! property, `Color` beside `public Color Color`, records no use, since the graph would bind the member. A member read
+//! or written on any other value, a lambda's parameter or a call's result among them, binds only the one field or
+//! property of its name its own file declares, as likely where the repository holds no other of the name and else as a
+//! guess.
 //!
 //! # Fingerprint
 //!
@@ -103,7 +106,7 @@ use kartta_lang::{
     BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
     Implements, InheritedMembers, Language, LibraryTypes, MemberCalls, NamespaceTypes, OwnMembers,
     RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins,
-    TypeArguments, TypeParts,
+    TypeArguments, TypeParts, UntypedMembers,
 };
 
 use crate::resolve::Namespaces;
@@ -133,6 +136,10 @@ const CONVENTIONS: Conventions = {
     // constraint: the class of a value the extraction cannot name, a call's result or a library's object, is most
     // often declared far from the call, so the nearest namesake of its method is most often not the one it runs
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
+    // constraint: a member access names a member of the type its expression has, C# standard `expressions.md`:2089 and
+    // Roslyn's `BindInstanceMemberAccess`, `Binder_Expressions.cs`:8313, so on a value whose type the extraction cannot
+    // name, any type's member of the name may be the one it reads, not only the one its file declares
+    conventions.untyped_members = UntypedMembers::FileFieldByName;
     conventions.receivers = Receivers::InheritedFields;
     conventions.receiver_members = ReceiverMembers::Inherited;
     conventions.own_type_receivers = Some(&["this"]);
