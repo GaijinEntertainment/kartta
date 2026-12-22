@@ -25,7 +25,7 @@ pub(crate) use self::files::{
 };
 pub(crate) use self::symbols::{
     Elsewhere, Found, ImportersAsk, NameDefinitions, Read, TypesUnder, definitions, hits,
-    implementations, implementations_outside, importers, outline,
+    implementations, implementations_outside, importers, outline, overrides,
 };
 pub(crate) use self::task::{Ranked, task_files};
 pub(crate) use self::unused::{UnusedAsk, unused};

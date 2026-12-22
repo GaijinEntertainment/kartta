@@ -4,7 +4,7 @@ use std::io;
 
 use kartta::{
     Definition, Dependents, Hit, Implementations, Implementor, Nearness, OutsideImplementations,
-    Selector, Source, SymbolKind,
+    Overrides, Selector, Source, SymbolKind,
 };
 
 use super::calls::{DIRECT_RECORD_BYTES, records_shown};
@@ -418,7 +418,7 @@ pub(crate) fn implementations(
                 .close()
         })
     });
-    let (shown, types) = sized_types(lists, kept);
+    let (shown, types) = sized_types(lists, kept, TYPES_SIZE_CUT);
     let element = Element::new("implementations")
         .attr("of", ask.selector.name)
         .optional("read_as", ask.read_as)
@@ -464,6 +464,79 @@ pub(crate) fn implementations(
     element.children(note.into_iter().chain(selection).chain(types))
 }
 
+/// The `find_implementations` answer for a method: a `<method/>` per method `listed` keeps that overrides or implements
+/// it, nearest first, `depth` marking one whose type lies more than one parent below the method's own. Where the name
+/// selects several methods, a `<root/>` names the one answered for, and `<candidate/>` records the most overridden of
+/// the others. Where `owners`, the implementations of each root's type, leave out a type the answer cannot list, the
+/// answer says its methods are not listed either.
+pub(crate) fn overrides(
+    ask: &CallersAsk<'_>,
+    listed: TypesUnder<'_>,
+    found: &[(&str, Overrides<'_>)],
+    owners: &[(&str, Implementations<'_>)],
+) -> String {
+    let count: usize = found.iter().map(|(_, found)| found.found.len()).sum();
+    let total: usize = found.iter().map(|(_, found)| found.total).sum();
+    let kept = total - listed.excluded;
+    let passed_over: usize = found.iter().map(|(_, found)| found.passed_over).sum();
+    let lists = found.iter().map(|(family, found)| {
+        found.found.iter().map(move |method| {
+            named("method", &method.symbol)
+                .attr("lang", *family)
+                .attr("loc", span(&method.symbol))
+                .optional("depth", (method.depth > 1).then_some(method.depth))
+                .close()
+        })
+    });
+    let (shown, methods) = sized_types(lists, kept, OVERRIDES_SIZE_CUT);
+    let element = Element::new("overrides")
+        .attr("of", ask.selector.name)
+        .optional("read_as", ask.read_as)
+        .optional("languages", ask.languages)
+        .optional("types_under", listed.under)
+        .attr("total", total)
+        .optional("shown", (total > shown).then_some(shown))
+        .flag("truncated", kept > shown)
+        .count("excluded", listed.excluded)
+        .count("passed_over", passed_over);
+    let selection: Vec<String> = (found.iter())
+        .filter(|(_, found)| found.passed_over > 0)
+        .flat_map(|(family, found)| {
+            let root = named("root", &found.root)
+                .attr("lang", *family)
+                .attr("loc", span(&found.root))
+                .close();
+            let others = found.candidates.iter().map(move |listed| {
+                candidate(&listed.symbol)
+                    .attr("lang", *family)
+                    .attr("overrides", listed.count)
+                    .close()
+            });
+            let cut = candidates_cut(
+                found.passed_over > found.candidates.len(),
+                found.passed_over + 1,
+                "this name",
+                Some(*family),
+            );
+            std::iter::once(root).chain(others).chain(cut)
+        })
+        .collect();
+    let unnamed = unnamed_implementors(owners)
+        .map(|(_, unnamed)| format!("the methods of these types are not listed either: {unnamed}"));
+    if count == 0 {
+        let text = if listed.excluded > 0 {
+            "no override is under types_under - excluded= counts them, and a call without types_under lists them as \
+             far as its cap and size allow"
+        } else {
+            NO_OVERRIDE
+        };
+        let text = unnamed.map_or_else(|| text.to_owned(), |unnamed| format!("{text} - {unnamed}"));
+        return noted(element, &text, selection);
+    }
+    let note = unnamed.map(|unnamed| Element::new("note").inline(&unnamed));
+    element.children(note.into_iter().chain(selection).chain(methods))
+}
+
 /// The note of a `find_implementations` answer that lists no type: that `types_under` left out the `excluded` ones,
 /// or that nothing names the symbol as a parent, then the types the answer cannot list, which `unnamed` names.
 fn none_listed(excluded: usize, unnamed: Option<&(bool, String)>) -> String {
@@ -487,6 +560,14 @@ fn none_listed(excluded: usize, unnamed: Option<&(bool, String)>) -> String {
 const TYPES_SIZE_CUT: &str = "the answer's size cut this list - types_under, or a narrower one, lists the types under \
     a path up to the same size, and find_implementations of a listed type lists the types that implement it";
 
+/// The line that ends a `find_implementations` list of the overrides of a method the answer's size cut.
+const OVERRIDES_SIZE_CUT: &str = "the answer's size cut this list - types_under, or a narrower one, lists the \
+    overrides under a path up to the same size";
+
+/// The note of a `find_implementations` answer for a method that lists no override, where `types_under` left none out.
+const NO_OVERRIDE: &str = "the method is indexed but no type below its own declares a method of its name that \
+    overrides or implements it";
+
 /// The line that ends a `find_implementations` list the fixed cap of 500 types cut, which a path narrows down to one
 /// file's types and no further.
 const TYPES_FIXED_CUT: &str = "a fixed cap cut this list - types_under, or a narrower one, lists the first 500 under a \
@@ -501,12 +582,13 @@ fn by(implementor: &Implementor<'_>) -> Option<&'static str> {
     }
 }
 
-/// The `<type/>` records of `lists`, one list per graph, each cut to its first records, the same number for each, so
-/// that they fill at most [`DIRECT_RECORD_BYTES`], then the line that ends a list cut short of the `kept` types, by the
-/// answer's size or by the fixed cap; and how many records they list.
+/// The records of `lists`, one list per graph, each cut to its first records, the same number for each, so that they
+/// fill at most [`DIRECT_RECORD_BYTES`], then the line that ends a list cut short of the `kept` records, `size_cut`
+/// where the answer's size cut it, or the fixed cap's; and how many records they list.
 fn sized_types(
     lists: impl Iterator<Item = impl Iterator<Item = String>>,
     kept: usize,
+    size_cut: &str,
 ) -> (usize, Vec<String>) {
     let lists: Vec<Vec<String>> = lists.map(Iterator::collect).collect();
     let shown = records_shown(
@@ -519,7 +601,7 @@ fn sized_types(
         .collect();
     let listed = types.len();
     if sized {
-        types.push(TYPES_SIZE_CUT.to_owned());
+        types.push(size_cut.to_owned());
     } else if kept > listed {
         types.push(TYPES_FIXED_CUT.to_owned());
     }
@@ -678,7 +760,7 @@ pub(crate) fn implementations_outside(
                 .close()
         })
     });
-    let (shown, types) = sized_types(lists, kept);
+    let (shown, types) = sized_types(lists, kept, TYPES_SIZE_CUT);
     let element = Element::new("implementations")
         .attr("of", ask.selector.name)
         .optional("languages", ask.languages)

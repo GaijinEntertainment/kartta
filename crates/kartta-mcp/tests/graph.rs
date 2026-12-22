@@ -10656,6 +10656,210 @@ fn a_name_held_only_as_kinds_a_tool_refuses_names_its_kinds_and_definitions() {
 }
 
 #[test]
+fn find_implementations_of_a_method_lists_the_methods_that_override_it_nearest_first() {
+    let answers = answers_over(
+        &[
+            (
+                "shapes.py",
+                "class Shape:\n    def area(self):\n        return 0\n\n\nclass Circle(Shape):\n    \
+                 def area(self):\n        return 1\n\n\nclass Ring(Circle):\n    def area(self):\n        \
+                 return 2\n\n\nclass Lone:\n    def area(self):\n        return 3\n",
+            ),
+            ("other/x.py", "x = 1\n"),
+        ],
+        &[
+            ("find_implementations", json!({"name": "Shape.area"})),
+            ("find_implementations", json!({"name": "area"})),
+            ("find_implementations", json!({"name": "Ring.area"})),
+            (
+                "find_implementations",
+                json!({"name": "Shape.area", "types_under": "other/"}),
+            ),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<overrides of="Shape.area" total="2">"#,
+                r#"<method name="area" qn="shapes.Circle.area" lang="python" loc="shapes.py:7-8"/>"#,
+                r#"<method name="area" qn="shapes.Ring.area" lang="python" loc="shapes.py:12-13" depth="2"/>"#,
+                "</overrides>",
+            ]),
+            lines(&[
+                r#"<overrides of="area" total="2" passed_over="3">"#,
+                r#"<root name="area" qn="shapes.Shape.area" lang="python" loc="shapes.py:2-3"/>"#,
+                concat!(
+                    r#"<candidate name="area" qn="shapes.Circle.area" kind="method" loc="shapes.py:7-8" "#,
+                    r#"lang="python" overrides="1"/>"#,
+                ),
+                concat!(
+                    r#"<candidate name="area" qn="shapes.Ring.area" kind="method" loc="shapes.py:12-13" "#,
+                    r#"lang="python" overrides="0"/>"#,
+                ),
+                concat!(
+                    r#"<candidate name="area" qn="shapes.Lone.area" kind="method" loc="shapes.py:17-18" "#,
+                    r#"lang="python" overrides="0"/>"#,
+                ),
+                r#"<method name="area" qn="shapes.Circle.area" lang="python" loc="shapes.py:7-8"/>"#,
+                r#"<method name="area" qn="shapes.Ring.area" lang="python" loc="shapes.py:12-13" depth="2"/>"#,
+                "</overrides>",
+            ]),
+            concat!(
+                r#"<overrides of="Ring.area" total="0">the method is indexed but no type below its own declares a "#,
+                "method of its name that overrides or implements it</overrides>",
+            )
+            .to_owned(),
+            concat!(
+                r#"<overrides of="Shape.area" types_under="other/" total="2" shown="0" excluded="2">no override is "#,
+                "under types_under - excluded= counts them, and a call without types_under lists them as far as its \
+                 cap and size allow</overrides>",
+            )
+            .to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn find_implementations_of_a_method_ends_a_list_its_cap_or_its_size_cut_with_the_line_that_says_so()
+{
+    let mut short = String::from("class B:\n    def r(self):\n        pass\n");
+    let mut long = String::from("class L:\n    def run(self):\n        pass\n");
+    for at in 0..=500 {
+        let _ = write!(
+            short,
+            "\n\nclass J{at}(B):\n    def r(self):\n        pass\n"
+        );
+        let _ = write!(
+            long,
+            "\n\nclass AnOverridingClassWithALongDescriptiveName{at:04}(L):\n    def run(self):\n        pass\n"
+        );
+    }
+    let answers = answers_over(
+        &[("s.py", short.as_str()), ("l.py", long.as_str())],
+        &[
+            ("find_implementations", json!({"name": "B.r"})),
+            ("find_implementations", json!({"name": "L.run"})),
+        ],
+    );
+
+    assert_eq!(
+        answers[0].matches("<method ").count(),
+        500,
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[0].starts_with(r#"<overrides of="B.r" total="501" shown="500" truncated="true">"#)
+            && answers[0].ends_with(
+                "a fixed cap cut this list - types_under, or a narrower one, lists the first 500 under a path\n\
+                 </overrides>"
+            ),
+        "{}",
+        answers[0]
+    );
+    let shown = answers[1].matches("<method ").count();
+    assert!(shown < 500, "{}", answers[1]);
+    assert!(
+        answers[1].starts_with(&format!(
+            r#"<overrides of="L.run" total="501" shown="{shown}" truncated="true">"#
+        )) && answers[1].ends_with(
+                "the answer's size cut this list - types_under, or a narrower one, lists the overrides under a path \
+                 up to the same size\n</overrides>"
+            ),
+        "{}",
+        answers[1]
+    );
+}
+
+#[test]
+fn find_implementations_of_a_method_picks_one_of_several_by_path_prefix_and_line() {
+    let base = "class Base:\n    def run(self):\n        pass\n\n\n";
+    let answers = answers_over(
+        &[
+            (
+                "a.py",
+                &format!("{base}class A(Base):\n    def run(self):\n        pass\n"),
+            ),
+            (
+                "b.py",
+                &format!("{base}class B(Base):\n    def run(self):\n        pass\n"),
+            ),
+        ],
+        &[
+            (
+                "find_implementations",
+                json!({"name": "Base.run", "path_prefix": "a.py", "line": 2}),
+            ),
+            (
+                "find_implementations",
+                json!({"name": "Base.run", "path_prefix": "b.py"}),
+            ),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<overrides of="Base.run" total="1">"#,
+                r#"<method name="run" qn="a.A.run" lang="python" loc="a.py:7-8"/>"#,
+                "</overrides>",
+            ]),
+            lines(&[
+                r#"<overrides of="Base.run" total="1">"#,
+                r#"<method name="run" qn="b.B.run" lang="python" loc="b.py:7-8"/>"#,
+                "</overrides>",
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn find_implementations_of_a_method_says_the_types_its_type_s_answer_cannot_list_and_wins_over_an_outside_parent()
+ {
+    let answers = answers_over(
+        &[(
+            "p.py",
+            "from typing import Protocol\nfrom lib import Handler\n\n\nclass Shape(Protocol):\n    \
+             def area(self):\n        ...\n\n\nclass Square(Shape):\n    def area(self):\n        return 1\n\n\n\
+             class H(Handler):\n    pass\n\n\nclass Router:\n    def Handler(self):\n        pass\n\n\n\
+             class Sub(Router):\n    def Handler(self):\n        pass\n",
+        )],
+        &[
+            ("find_implementations", json!({"name": "Shape.area"})),
+            ("find_implementations", json!({"name": "Handler"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<overrides of="Shape.area" total="1">"#,
+                concat!(
+                    "<note>the methods of these types are not listed either: a Python type that implements it by its ",
+                    "members alone, without naming it, is not listed</note>",
+                ),
+                r#"<method name="area" qn="p.Square.area" lang="python" loc="p.py:11-12"/>"#,
+                "</overrides>",
+            ]),
+            lines(&[
+                r#"<overrides of="Handler" total="1" passed_over="1">"#,
+                r#"<root name="Handler" qn="p.Router.Handler" lang="python" loc="p.py:20-21"/>"#,
+                concat!(
+                    r#"<candidate name="Handler" qn="p.Sub.Handler" kind="method" loc="p.py:25-26" lang="python" "#,
+                    r#"overrides="0"/>"#,
+                ),
+                r#"<method name="Handler" qn="p.Sub.Handler" lang="python" loc="p.py:25-26"/>"#,
+                "</overrides>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn an_impl_of_an_outside_trait_does_not_implement_an_enum_of_its_name() {
     let answers = answers_over(
         &[

@@ -530,10 +530,10 @@ pub(crate) struct ReadDefinitionsParams {
 pub(crate) struct FindImplementationsParams {
     #[schemars(description = ROOT)]
     pub(crate) root: String,
-    /// The interface, base class, trait, mixed-in module or type alias, bare or qualified with its language's separator
-    /// ("io.Reader", "ui::Widget"); a name that selects nothing is read again with "." and "::" swapped, named in
-    /// read_as=. Among several types of the name, the pick prefers an exact qualified-name match, then the most
-    /// implemented. A type alias answers the types whose parent names the alias, not its target.
+    /// The interface, base class, trait, mixed-in module, type alias or method, bare or qualified with its language's
+    /// separator ("io.Reader", "ui::Widget"); a name that selects nothing is read again with "." and "::" swapped,
+    /// named in read_as=. Among several types of the name, the pick prefers an exact qualified-name match, then the
+    /// most implemented. A type alias answers the types whose parent names the alias, not its target.
     pub(crate) name: String,
     #[serde(default)]
     #[schemars(description = PATH_PREFIX)]
@@ -542,8 +542,8 @@ pub(crate) struct FindImplementationsParams {
     #[schemars(range(max = u32::MAX))]
     #[schemars(description = LINE)]
     pub(crate) line: Option<NonZeroU32>,
-    /// List only the types in files under this repo-relative path prefix, e.g. a directory past the types a cut answer
-    /// lists. It narrows what is listed; path_prefix narrows the type picked.
+    /// List only the types or overrides in files under this repo-relative path prefix, e.g. a directory past the types
+    /// a cut answer lists. It narrows what is listed; path_prefix narrows the type or method picked.
     #[serde(default)]
     pub(crate) types_under: Option<String>,
     #[serde(default)]
