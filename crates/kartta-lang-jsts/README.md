@@ -48,6 +48,8 @@ because a value's name names no type. These values are the exceptions and name t
 - A variable written as one name that a call initializes. It names the type the call's return annotation spells, where
   the call's definition has one.
 
+A `!` after the name asserts nothing of the type, so `p!` names what `p` names.
+
 As a receiver a `var` counts for the block that declares it only. So a call on it after that block keeps the name,
 though a use of it is a use of a module-level value as below.
 

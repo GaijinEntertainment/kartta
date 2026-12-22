@@ -907,6 +907,27 @@ fn a_parameter_names_the_one_type_its_annotation_spells() {
 }
 
 #[test]
+fn a_call_on_a_name_asserted_not_null_records_the_receiver_of_the_name() {
+    let extraction = extracted(
+        "src/f.ts",
+        "import { Svc } from './svc';\nexport function f(a?: Svc) {\n  \
+         a!.a(); a!!.b(); Svc!.c(); a!.next().d(); a.held!.e();\n}\n",
+    );
+
+    assert_eq!(
+        calls(&extraction),
+        [
+            ("a", Some("Svc")),
+            ("b", Some("Svc")),
+            ("c", Some("Svc")),
+            ("d", Some("Svc::next()")),
+            ("next", Some("Svc")),
+            ("e", Some("")),
+        ]
+    );
+}
+
+#[test]
 fn a_declared_value_names_no_type_only_inside_the_scope_that_declares_it() {
     let extraction = extracted(
         "src/f.ts",
