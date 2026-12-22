@@ -174,6 +174,47 @@ fn a_command_is_a_call_from_the_function_around_it() {
 }
 
 #[test]
+fn a_quoted_command_is_called_by_what_its_quotes_hold() {
+    let raw =
+        extract(b"\"deploy\" prod\n'gre'\"et\" world\n\"source\" lib/util.sh\n'./my tool' -v\n");
+
+    let commands: Vec<&str> = raw.calls.iter().map(|call| call.callee.as_str()).collect();
+    assert_eq!(commands, ["deploy", "greet", "./my tool"]);
+    assert_eq!(specs(&raw), ["lib/util.sh"]);
+}
+
+#[test]
+fn a_command_whose_name_the_script_computes_is_a_call_of_the_expansion_without_its_quotes() {
+    let raw = extract(
+        br#"run() {
+    "${DOCKER[@]}" version
+    $CC -o tool tool.c
+    "$DIR"/bin/tool
+    ./build-"$ARCH".sh
+    "$@"
+}
+"#,
+    );
+    let run = id_of(&raw, "run");
+
+    let commands: Vec<(&str, SymbolId)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.site_of))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            ("${DOCKER[@]}", run),
+            ("$CC", run),
+            ("$DIR/bin/tool", run),
+            ("./build-$ARCH.sh", run),
+            ("$@", run),
+        ]
+    );
+}
+
+#[test]
 fn a_command_outside_every_function_is_made_from_file_scope() {
     let raw = extract(SAMPLE);
 

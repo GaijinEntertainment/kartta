@@ -105,11 +105,15 @@ impl Emitter<'_> {
         }
     }
 
+    // constraint: the shell looks a command up by its word after quote removal; a word that holds an expansion is known
+    // only as the script runs, and stays a call that binds nothing, so its caller never reads as one that makes none
     fn command(&mut self, node: Node<'_>, site_of: SymbolId) {
         let Some(name) = node.child_by_field_name("name") else {
             return;
         };
-        let command = &self.source[name.byte_range()];
+        let word = name.named_child(0).unwrap_or(name);
+        let callee = unquoted(word, word.end_byte(), self.source);
+        let command = callee.as_bytes();
 
         if command == b"alias" && self.alias_definitions(node) {
             return;
@@ -122,12 +126,9 @@ impl Emitter<'_> {
             self.handler_use(node, command, site_of);
         }
 
-        self.raw.calls.push(CallRef::new(
-            site_of,
-            text(name, self.source),
-            None,
-            start_line(node),
-        ));
+        self.raw
+            .calls
+            .push(CallRef::new(site_of, callee, None, start_line(node)));
     }
 
     // constraint: a function the shell runs later is named as a word, the handler of `trap cleanup EXIT` and the
