@@ -87,13 +87,13 @@ pub use crate::extraction::{
     UseRef,
 };
 pub use crate::language::{
-    BareReceivers, BuiltApart, CallsApart, CallsOnValues, Conventions, DataUses, DeclaredTypes,
-    DefaultImports, Exports, ExtensionCallers, FreeFunctions, Implements, IncludeReach,
-    IncludedRuntimeMembers, InheritedMembers, IsBelow, Language, LibraryType, LibraryTypes,
-    LocalFunctions, MemberCalls, NamedMemberCalls, NamespaceCalls, NamespaceTypes, Overloads,
-    OwnMembers, ParentSpelling, ReceiverMembers, Receivers, Recursion, Repository, Resolver,
-    SameMethod, ScalarOverloads, Twins, TypeArguments, TypeConstructions, TypeParts, TypeUses,
-    UnlistedReceivers, UntypedMembers, UntypedOwners, ValueUses,
+    BareExtensions, BareReceivers, BuiltApart, CallsApart, CallsOnValues, Conventions, DataUses,
+    DeclaredTypes, DefaultImports, Exports, ExtensionCallers, FreeFunctions, Implements,
+    IncludeReach, IncludedRuntimeMembers, InheritedMembers, IsBelow, Language, LibraryType,
+    LibraryTypes, LocalFunctions, MemberCalls, NamedMemberCalls, NamespaceCalls, NamespaceTypes,
+    Overloads, OwnMembers, ParentSpelling, ReceiverMembers, Receivers, Recursion, Repository,
+    Resolver, SameMethod, ScalarOverloads, Twins, TypeArguments, TypeConstructions, TypeParts,
+    TypeUses, UnlistedReceivers, UntypedMembers, UntypedOwners, ValueUses,
 };
 pub use crate::memory::MemoryRepository;
 pub use crate::symbol::{FILE_SCOPE, Symbol, SymbolFlags, SymbolId, SymbolKind};

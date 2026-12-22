@@ -280,6 +280,12 @@ pub struct CallRef {
     /// which can be later, elsewhere or never, and not when `site_of` runs. False for every other call, and for every
     /// call of a language that marks none.
     pub in_closure: bool,
+    /// Whether the call is a bare one written where it may run on a value that no definition around it shows, as inside
+    /// a function literal, an object expression or a declaration local to a body, and past a test that reads `this` as
+    /// another type: under [`BareExtensions::OfReceiversInScope`](crate::BareExtensions::OfReceiversInScope), such a
+    /// call binds an extension function of any type. False for every other call, and for every call of a language that
+    /// marks none.
+    pub on_an_unseen_value: bool,
     /// How many arguments the call passes at least, the object of a member call among them, where the language counts
     /// them, or `0`. A call binds no definition that takes fewer ([`Symbol::most_arguments`](crate::Symbol)), and a
     /// count past `0` binds none that requires more ([`Symbol::fewest_arguments`](crate::Symbol)), so such a count
@@ -298,9 +304,10 @@ pub struct CallRef {
 impl CallRef {
     /// A call of `callee` from `site_of` on `line`, with [`binds_apart`](Self::binds_apart),
     /// [`calls_a_method`](Self::calls_a_method), [`calls_a_value`](Self::calls_a_value),
-    /// [`sends_a_message`](Self::sends_a_message), [`initializes_by_default`](Self::initializes_by_default) and
-    /// [`made_by_a_container`](Self::made_by_a_container) and [`in_closure`](Self::in_closure) false and
-    /// [`arguments`](Self::arguments) 0. Set the fields that apply.
+    /// [`sends_a_message`](Self::sends_a_message), [`initializes_by_default`](Self::initializes_by_default),
+    /// [`made_by_a_container`](Self::made_by_a_container), [`in_closure`](Self::in_closure) and
+    /// [`on_an_unseen_value`](Self::on_an_unseen_value) false and [`arguments`](Self::arguments) 0. Set the fields
+    /// that apply.
     #[inline]
     #[must_use]
     pub const fn new(
@@ -321,6 +328,7 @@ impl CallRef {
             initializes_by_default: false,
             made_by_a_container: false,
             in_closure: false,
+            on_an_unseen_value: false,
             arguments: 0,
             argument_types: None,
         }

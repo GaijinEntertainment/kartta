@@ -256,6 +256,8 @@ pub struct Conventions {
     pub namespace_types: NamespaceTypes,
     /// Which packages' free functions a bare call binds by name alone.
     pub free_functions: FreeFunctions,
+    /// Which extension functions a bare call binds.
+    pub bare_extensions: BareExtensions,
     /// How far through its includes a file's calls bind the names they define.
     pub include_reach: IncludeReach,
     /// The files the language records as including a file, as a phrase an answer can quote after "counts", where a
@@ -411,6 +413,7 @@ impl Conventions {
         directory_packages: false,
         namespace_types: NamespaceTypes::Directories,
         free_functions: FreeFunctions::OfAnyPackage,
+        bare_extensions: BareExtensions::OfAnyType,
         include_reach: IncludeReach::Direct,
         includers: None,
         foreign_includers: None,
@@ -596,6 +599,23 @@ impl Hash for DefaultImports {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.hash(state);
     }
+}
+
+/// Which extension functions a bare call binds.
+///
+/// An extension function is one with parents: the first names the type it extends as written, and the last, where there
+/// are two, the bound that a type parameter written there stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum BareExtensions {
+    /// Any type's.
+    #[default]
+    OfAnyType,
+    /// Those of a type that a value in scope where the call is written may be, in the files [`ExtensionCallers`] names:
+    /// an instance of a class around the caller, or the value the caller extends. A call
+    /// [on a value no definition shows](crate::CallRef::on_an_unseen_value) and a call in any other file bind any
+    /// type's.
+    OfReceiversInScope(ExtensionCallers),
 }
 
 /// What a member call on a class the graph holds, named by the receiver or one of
