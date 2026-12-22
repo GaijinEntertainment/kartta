@@ -89,12 +89,13 @@ definition of a callable, so the two are a conditional's alternatives, as a head
 source file that defines the function. Where several files hold one, the call binds none of them.
 
 Where scopes nest, as C++'s do, a member call on an operand of a declared class binds the member of the class of that
-name nearest the caller's file, and of namesakes equally near, the one the class's spelling names from the caller's
-scope outward. Of a template and its specializations, which share one qualified name, that is the explicit
-specialization that takes the template arguments the spelling writes, else the partial specialization that takes them as
-written, else the primary template where no partial specialization may take them, else the first, as of copies of one
-class. Namesakes of other names it names none of leave the call ambiguous. Where that class declares no member of the
-name, the call binds the member of its bases that the lookup of a bare call in its member finds.
+name nearest the caller's file, or of the farther one its includes reach where the class's spelling writes a scope that
+names that one alone. Of namesakes equally near, it binds the one the spelling names from the caller's scope outward. Of
+a template and its specializations, which share one qualified name, that is the explicit specialization that takes the
+template arguments the spelling writes, else the partial specialization that takes them as written, else the primary
+template where no partial specialization may take them, else the first, as of copies of one class. Namesakes of other
+names it names none of leave the call ambiguous. Where that class declares no member of the name, the call binds the
+member of its bases that the lookup of a bare call in its member finds.
 
 There, a call in a member on a field, `lock.acquire()` or `lock->acquire()`, binds the same way through the class the
 field is declared as, where the caller's class, else the nearest of its bases that declares the name, declares that

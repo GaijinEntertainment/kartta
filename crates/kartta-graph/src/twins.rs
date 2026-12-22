@@ -16,7 +16,7 @@
 use std::borrow::Cow;
 
 use crate::resolution::Miss;
-use crate::resolve::{Cascade, derives};
+use crate::resolve::{Call, Cascade, derives};
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
 
@@ -218,6 +218,46 @@ impl<'g> Cascade<'g> {
             return tier;
         }
         tier.iter().chain(deeper.iter()).copied().collect()
+    }
+
+    // constraint: a type written through a scope is looked up in that scope alone (clang `lib/Sema/SemaDecl.cpp:394`,
+    // C++ draft `source/basic.tex:2461`), so a nearer class of its bare name in another scope never stands for it
+    /// The qualified name of the class of the bare name `class` that `written` names through a scope and the call's
+    /// file reaches, where it names no class of `nearest`, members or classes of that name; `None` where it names one
+    /// of those, writes no scope or names no class the file reaches.
+    pub(crate) fn class_past(
+        &self,
+        call: &Call,
+        (class, written): (Str, &str),
+        nearest: &[SymbolAt],
+    ) -> Option<Str> {
+        let separator = self.conventions.scope_separator?;
+        let written = without_arguments(written);
+        if !written.contains(separator) {
+            return None;
+        }
+        let scope = self.scope_around(call.caller_at());
+        let depth = |at| holder_depth(self.qualified_name(at), &written, scope, separator);
+        let mut held = nearest.iter().filter_map(|&at| self.class_named(class, at));
+        if held.any(|at| depth(at).is_some()) {
+            return None;
+        }
+        self.named(class)
+            .iter()
+            .filter(|&&at| derives(self.graph.sym(at).kind))
+            .filter_map(|&at| Some((depth(at)?, at)))
+            .filter(|&(_, at)| self.reaches(call.file, at.file))
+            .max_by_key(|&(depth, _)| depth)
+            .map(|(_, at)| self.graph.sym(at).qualified_name)
+    }
+
+    /// The class of the bare name `class` that `at` is or is a member of, a type it declares among its members.
+    pub(crate) fn class_named(&self, class: Str, at: SymbolAt) -> Option<SymbolAt> {
+        if self.graph.sym(at).owner == Some(class) {
+            self.class_of(at)
+        } else {
+            self.class_holding(at)
+        }
     }
 
     /// The class a member belongs to, or a class itself; `None` for a type that holds no members, an alias.
