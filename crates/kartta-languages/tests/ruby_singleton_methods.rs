@@ -2,7 +2,8 @@
 //! `Formula#build` and `Formula.build`: a constant receiver, `self.class` in an instance method, and `self` or no
 //! receiver in a class method, name the class, so they reach its class method, while `self` or no receiver in an
 //! instance method, a bare `new` in a class method and a value reach the instance method, in either declaration order;
-//! a class that declares one kind offers it to every receiver but `self.class`, which reaches no instance method.
+//! a class that declares one kind offers it to every receiver but `self.class`, which reaches no instance method, and
+//! `ruby_calls_on_a_class.rs` pins the calls on a class that another class's method answers first.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \

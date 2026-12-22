@@ -1402,7 +1402,8 @@ impl<'g> Cascade<'g> {
     // can gain it at run time, as a module's `included` hook extends it
     /// Whether the call reaches `at`: where the receiver names a constant, `at` is a member of the class or the module
     /// the receiver names or of one it derives from, or the graph holds only values of the name; any other receiver
-    /// reaches every definition.
+    /// reaches every definition. No call on a class outside the class's body reaches an instance method of a name the
+    /// runtime gives every class.
     fn constant_receiver_reaches(&self, call: &Call, at: SymbolAt) -> bool {
         let (BareReceivers::Constants, Some(separator), Some(receiver)) = (
             self.conventions.bare_receivers,
@@ -1412,13 +1413,16 @@ impl<'g> Cascade<'g> {
             return true;
         };
         let caller = self.graph.sym(call.caller_at());
-        if caller.owner == Some(receiver) || caller.qualified_name == receiver {
+        if caller.qualified_name == receiver {
             return true;
+        }
+        if caller.owner == Some(receiver) {
+            return !self.class_object_answers(call, at);
         }
         let strings = &self.graph.strings;
         let written = strings.resolve(receiver);
         if !ends_in_a_constant(written, separator) {
-            return true;
+            return !self.class_object_answers(call, at);
         }
         let on_own_class = self.is_on_the_caller_s_class(call);
         if on_own_class && self.is_instance_member(at) {
@@ -1432,7 +1436,7 @@ impl<'g> Cascade<'g> {
             |qualified: Str| spelled_from(from, (written, separator), strings.resolve(qualified));
         let owner = self.graph.sym(at).owner;
         if owner.is_some_and(spells) {
-            return true;
+            return !self.class_object_answers(call, at);
         }
         let symbols = std::iter::successors(Some(written), |tail| {
             tail.split_once(separator).map(|(_, tail)| tail)
@@ -1457,7 +1461,20 @@ impl<'g> Cascade<'g> {
         (on_own_class && !self.is_of_the_kind(true, at))
             || owner.is_some_and(|owner| {
                 classes.any(|class| self.owner_derives_from(class.qualified_name, owner))
+                    && !self.class_object_answers(call, at)
             })
+    }
+
+    // constraint: a call on a class looks the name up in the class's own methods, in those of each class above it, and
+    // then in the instance methods of `Class`, `Module` and `Object` (`search_method0`, `vm_method.c`:1322, Ruby
+    // 3.4.12), before `method_missing` can hand it to an instance
+    /// Whether `call`, on a class, runs a method the runtime gives every class where `at` is an instance method.
+    fn class_object_answers(&self, call: &Call, at: SymbolAt) -> bool {
+        call.on_a_class
+            && (self.conventions.class_object_methods)
+                .binary_search(&self.graph.strings.resolve(call.callee))
+                .is_ok()
+            && self.is_instance_member(at)
     }
 
     /// Whether `call`'s receiver is the class that owns the caller, written from the root, as an extraction records a

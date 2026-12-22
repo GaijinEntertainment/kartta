@@ -32,7 +32,10 @@ A receiver that is a class ends in `.`, the separator of a class method's name. 
 method or a type's body, `self.class` in an instance method, or a constant. For `self` it is `Geo::Shape.`. For a
 constant it is the path as written, `Shape.`. For `self.class` it is the owner from the root, `::Geo::Shape.`, or `.`
 alone in a module's method or a class written as a path. So a call on the class binds `Shape.build` before
-`Shape#build`, and a call on any other receiver the reverse.
+`Shape#build`, and a call on any other receiver the reverse. Where the class declares only an instance method of the
+name, a call on the class outside a type's body binds the class method its nearest superclass declares. Of a name Ruby
+gives every class, as `name` and `new`, it binds no instance method of a class, though one of a module, which a class
+can `extend`.
 
 A call on a literal, or on a constant the tree holds no value of, binds only a method of the class it names or of one
 that class derives from. So `Hash.new` binds nothing where the tree defines no `Hash`.
