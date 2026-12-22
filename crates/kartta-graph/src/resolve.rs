@@ -71,6 +71,9 @@ pub(crate) struct Call {
     pub(crate) returns_a_type_outside_the_graph: bool,
     /// Whether a closure in the caller's code holds the call, as [`kartta_lang::CallRef::in_closure`] says.
     pub(crate) in_closure: bool,
+    /// Whether the call may run on a value no definition around it shows, as
+    /// [`kartta_lang::CallRef::on_an_unseen_value`] says.
+    pub(crate) on_an_unseen_value: bool,
     pub(crate) arguments: u8,
     /// The scalar types of the arguments of a bare call or of a call through the library namespace, and the namespaces
     /// a bare call looks its name up in, as [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the
@@ -103,6 +106,7 @@ impl Call {
             names_no_type: false,
             returns_a_type_outside_the_graph: false,
             in_closure: false,
+            on_an_unseen_value: false,
             arguments: 0,
             argument_types: None,
             local: None,
@@ -265,6 +269,7 @@ impl<'g> Cascade<'g> {
                     names_no_type: call.names_no_type(),
                     returns_a_type_outside_the_graph: false,
                     in_closure: call.is_in_closure(),
+                    on_an_unseen_value: call.is_on_an_unseen_value(),
                     arguments: call.arguments(),
                     argument_types: file.argument_types(index),
                     local: None,
@@ -293,6 +298,7 @@ impl<'g> Cascade<'g> {
                     names_no_type: false,
                     returns_a_type_outside_the_graph: false,
                     in_closure: call.is_in_closure(),
+                    on_an_unseen_value: false,
                     arguments: 0,
                     argument_types: None,
                     local: Some(SymbolAt::new(site.file, call.local)),
@@ -400,6 +406,7 @@ impl<'g> Cascade<'g> {
             && self.answers_the_send(call, symbol)
             && self.takes_its_arguments(call, at, symbol)
             && self.binds_if_made(symbol.kind, symbol.flags)
+            && !self.extends_no_receiver_in_scope(call, at)
             && (file.locals.is_empty()
                 || file.holder(at.index).is_none_or(|holder| {
                     (symbol.owner.is_some() && SymbolAt::new(at.file, holder) == scope)
@@ -2240,6 +2247,7 @@ impl<'g> Cascade<'g> {
         }
         (!self.graph.sym(at).exported() && self.graph.exports_only(at.file))
             || self.is_of_an_unimported_package(call.file, at)
+            || self.extends_no_receiver_in_scope(call, at)
     }
 
     // constraint: a Kotlin file's scope holds the functions of its own package, those it imports and those of the

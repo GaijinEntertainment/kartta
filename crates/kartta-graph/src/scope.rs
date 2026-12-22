@@ -308,12 +308,26 @@ impl Cascade<'_> {
         (caller_type, declared_in_file)
     }
 
-    fn body_holding(&self, own: Str, (file, line): (u32, u32)) -> Option<SymbolAt> {
+    fn body_holding(&self, own: Str, position: (u32, u32)) -> Option<SymbolAt> {
+        self.body_of_a_type_holding(own, position, derives)
+    }
+
+    fn body_of_a_type_holding(
+        &self,
+        own: Str,
+        (file, line): (u32, u32),
+        is_one: impl Fn(SymbolKind) -> bool,
+    ) -> Option<SymbolAt> {
         self.graph
             .in_file(self.named(own), file)
             .iter()
             .copied()
-            .find(|&ty| derives(self.graph.sym(ty).kind) && self.body(ty).contains(file, line))
+            .find(|&ty| is_one(self.graph.sym(ty).kind) && self.body(ty).contains(file, line))
+    }
+
+    /// The type, an enum among them, whose body in its own file holds `at`.
+    pub(crate) fn type_around(&self, at: SymbolAt) -> Option<SymbolAt> {
+        self.body_of_a_type_holding(self.owner(at)?, self.position(at), has_values)
     }
 
     /// The class whose body declares `at`, a member, read through a declaration where the member is defined outside
@@ -783,6 +797,45 @@ impl Cascade<'_> {
                 .iter()
                 .any(|&(_, home)| home.qualified == Some(qualified))
         })
+    }
+
+    /// The types the graph holds that `written` may name: those of that qualified name, else those of its last name;
+    /// `None` where the last name is also a type alias's, which may stand for any type.
+    pub(crate) fn types_meant(&self, written: Str) -> Option<Vec<SymbolAt>> {
+        let types = |at: &SymbolAt| has_values(self.graph.sym(*at).kind);
+        let exact: Vec<SymbolAt> = self.qualified_as(written).filter(types).collect();
+        if !exact.is_empty() {
+            return Some(exact);
+        }
+        let last = last_segment(self.graph.strings.resolve(written));
+        let named = (self.graph.strings.get(last)).map_or(&[][..], |last| self.named(last));
+        let aliased = |&at: &SymbolAt| self.graph.sym(at).kind == SymbolKind::TypeAlias;
+        (!named.iter().any(aliased)).then(|| named.iter().copied().filter(types).collect())
+    }
+
+    /// Whether one of `types` is one of `wanted`, or its bases lead to one, each base read as every type it may name.
+    pub(crate) fn lead_to(&self, types: Vec<SymbolAt>, wanted: &[SymbolAt]) -> bool {
+        let base_types = |base: DeclaredBase, ty: SymbolAt| {
+            Some(self.located_base_types(base, ty))
+                .filter(|located| !located.is_empty())
+                .or_else(|| self.types_meant(base.written))
+        };
+        let mut walked: HashSet<SymbolAt, FixedState> = HashSet::default();
+        let mut pending = types;
+        while let Some(ty) = pending.pop() {
+            if wanted.contains(&ty) {
+                return true;
+            }
+            if !walked.insert(ty) {
+                continue;
+            }
+            let known = (self.declared_bases(ty).into_iter())
+                .try_for_each(|base| base_types(base, ty).map(|types| pending.extend(types)));
+            if known.is_none() {
+                return true;
+            }
+        }
+        false
     }
 
     fn type_ancestors(&self, ty: SymbolAt) -> Option<Rc<Ancestors>> {
@@ -2652,6 +2705,11 @@ impl Cascade<'_> {
 /// Whether a type of `kind` can hold a member's body.
 fn holds_a_body(kind: SymbolKind) -> bool {
     kind != SymbolKind::Interface
+}
+
+/// Whether a value can be of a type of `kind`: of one that derives, or of an enum.
+pub(crate) const fn has_values(kind: SymbolKind) -> bool {
+    derives(kind) || matches!(kind, SymbolKind::Enum)
 }
 
 /// Whether a base of `kind` hands its members on to the types that name it: a class, a struct, an interface, a trait or

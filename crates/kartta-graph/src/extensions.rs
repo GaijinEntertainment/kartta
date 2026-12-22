@@ -1,10 +1,11 @@
 //! How a member call binds an extension function, a function declared outside the type it is called on.
 
-use kartta_lang::{ExtensionCallers, MemberCalls, SymbolKind};
+use kartta_lang::{BareExtensions, ExtensionCallers, MemberCalls, SymbolKind};
 
 use crate::confidence;
 use crate::graph::QUALIFIER_SEPARATORS;
 use crate::resolve::{Bound, Call, Cascade, derives};
+use crate::scope::has_values;
 use crate::stored::{StoredSymbol, SymbolAt};
 use crate::strings::Str;
 
@@ -83,6 +84,68 @@ impl Cascade<'_> {
                 .then(|| self.extension_on(call, None, false))
                 .flatten()
         })
+    }
+
+    // constraint: a call written on no value runs an extension only on an implicit receiver of its scope, whose type
+    // the extension's receiver type is a supertype of, and finds no extension among the functions outside every
+    // receiver's scope, Kotlin specification overload-resolution.md:186-208 and :312-324,
+    // `FirTowerResolveTask.kt`:398-446 (`runResolverForNoReceiver`) and `TowerLevels.kt`:444-446 of Kotlin 2.4.21
+    /// Whether `at` is an extension function that the bare `call` cannot run, under
+    /// [`BareExtensions::OfReceiversInScope`]: one of a type that neither a class around the caller nor the type the
+    /// caller extends may be, and one of any type where the caller is in no class and extends none. A call on a value
+    /// no definition shows runs any, and so does one in a file whose path [`ExtensionCallers`] refuses; any value may
+    /// be of a type the graph does not hold.
+    pub(crate) fn extends_no_receiver_in_scope(&self, call: &Call, at: SymbolAt) -> bool {
+        let BareExtensions::OfReceiversInScope(ExtensionCallers(shown)) =
+            self.conventions.bare_extensions
+        else {
+            return false;
+        };
+        if call.receiver.is_some()
+            || call.on_an_unseen_value
+            || !matches!(
+                self.graph.sym(at).kind,
+                SymbolKind::Function | SymbolKind::Method
+            )
+        {
+            return false;
+        }
+        let Some(extended) = self.graph.file(at.file).parents_of(at.index).last() else {
+            return false;
+        };
+        if !shown(self.graph.strings.resolve(self.graph.file(call.file).path)) {
+            return false;
+        }
+        let extended = (self.types_meant(extended.written)).filter(|held| !held.is_empty());
+        !self
+            .receivers_in_scope(call.caller_at())
+            .any(|types| match (types, &extended) {
+                (Some(types), Some(extended)) => self.lead_to(types, extended),
+                _ => true,
+            })
+    }
+
+    /// The types a value in scope in the body of `caller` may be of, for each such value: those the type it extends
+    /// names, and each class around it; `None` for a value whose type the graph cannot tell.
+    fn receivers_in_scope(
+        &self,
+        caller: SymbolAt,
+    ) -> impl Iterator<Item = Option<Vec<SymbolAt>>> + '_ {
+        let symbol = self.graph.sym(caller);
+        let is_a_type = has_values(symbol.kind);
+        let extended = (self.graph.file(caller.file).parents_of(caller.index).last())
+            .filter(|_| !is_a_type)
+            .map(|extended| self.types_meant(extended.written));
+        let class_around = |at: SymbolAt| self.graph.sym(at).owner.map(|_| self.type_around(at));
+        let innermost = if is_a_type {
+            Some(Some(caller))
+        } else {
+            class_around(caller)
+        };
+        let around = std::iter::successors(innermost, move |&class| class_around(class?));
+        extended
+            .into_iter()
+            .chain(around.map(|class| class.map(|class| vec![class])))
     }
 
     /// The extension function `call` binds on a value of `receiving`, or of a type it does not show, a method that

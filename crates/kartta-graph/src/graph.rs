@@ -1662,7 +1662,7 @@ fn folded(extraction: &Extraction) -> Box<[Folded]> {
 /// `stored` with the marks of how `call` is written that the call's own record carries.
 fn with_written_marks(mut stored: StoredCall, call: &kartta_lang::CallRef) -> StoredCall {
     type Mark = fn(StoredCall) -> StoredCall;
-    let marks: [(bool, Mark); 7] = [
+    let marks: [(bool, Mark); 8] = [
         (call.binds_apart, StoredCall::binding_apart),
         (call.calls_a_method, StoredCall::calling_a_method),
         (call.calls_a_value, StoredCall::calling_a_value),
@@ -1673,6 +1673,7 @@ fn with_written_marks(mut stored: StoredCall, call: &kartta_lang::CallRef) -> St
         ),
         (call.made_by_a_container, StoredCall::by_a_container),
         (call.in_closure, StoredCall::in_a_closure),
+        (call.on_an_unseen_value, StoredCall::on_an_unseen_value),
     ];
     for (set, mark) in marks {
         if set {
