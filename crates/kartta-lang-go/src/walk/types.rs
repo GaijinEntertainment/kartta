@@ -83,15 +83,20 @@ impl Emitter<'_> {
     }
 
     // constraint: a step lengthens a path but for an element, which can take off at most `MAX_PATH / 2` containers, so
-    // more steps than `MAX_STEPS` always leave the path past `MAX_PATH`, whatever the operand under them reads as
+    // more steps than `MAX_STEPS` always leave the path past `MAX_PATH`, whatever the operand under them reads as; an
+    // operation counts as a step, which bounds how deep one operation's operand can hold the next
     pub(super) fn value_path(&self, node: Node<'_>) -> Option<String> {
+        self.value_path_within(node, MAX_STEPS)
+    }
+
+    fn value_path_within(&self, node: Node<'_>, steps: usize) -> Option<String> {
         let mut outer_steps = Vec::new();
         let mut node = node;
         let start = loop {
-            match self.path_step(node)? {
+            match self.path_step(node, steps - outer_steps.len())? {
                 PathStep::Start(path) => break path,
                 PathStep::Inside(inner) => node = inner,
-                PathStep::Through(_, _) if outer_steps.len() == MAX_STEPS => return None,
+                PathStep::Through(_, _) if outer_steps.len() == steps => return None,
                 PathStep::Through(step, inner) => {
                     outer_steps.push(step);
                     node = inner;
@@ -104,7 +109,7 @@ impl Emitter<'_> {
             .try_fold(start, |path, step| self.stepped(path, *step))
     }
 
-    fn path_step<'t>(&self, node: Node<'t>) -> Option<PathStep<'t>> {
+    fn path_step<'t>(&self, node: Node<'t>, steps: usize) -> Option<PathStep<'t>> {
         let operand = || node.child_by_field_name("operand");
         Some(match node.kind() {
             "identifier" => PathStep::Start(self.identifier_path(node)?),
@@ -120,11 +125,58 @@ impl Emitter<'_> {
             }
             "unary_expression" => match node.child_by_field_name("operator")?.kind() {
                 "&" | "*" => PathStep::Inside(operand()?),
+                _ if is_arithmetic(node) => PathStep::Inside(operand()?),
                 "<-" => PathStep::Through(Step::Element, operand()?),
                 _ => return None,
             },
+            "binary_expression" => {
+                PathStep::Start(self.operation_path(node, steps.checked_sub(1)?)?)
+            }
             _ => return None,
         })
+    }
+
+    // constraint: an operator yields the one type of its operands, where an untyped constant takes the other operand's,
+    // a shift the type of its left one, and a comparison an untyped boolean (`doc/go_spec.html`, Operators); a name of
+    // the package or of another can be such a constant, which its path does not show, so it stands only alone
+    fn operation_path(&self, operation: Node<'_>, steps: usize) -> Option<String> {
+        let mut named = None;
+        let mut operands = vec![operation];
+        while let Some(operand) = operands.pop() {
+            match operand.kind() {
+                "parenthesized_expression" => operands.extend(first_operand(operand)),
+                "unary_expression" if is_arithmetic(operand) => {
+                    operands.extend(operand.child_by_field_name("operand"));
+                }
+                "binary_expression" => match operand.child_by_field_name("operator")?.kind() {
+                    "==" | "!=" | "<" | "<=" | ">" | ">=" => {}
+                    "<<" | ">>" => operands.extend(operand.child_by_field_name("left")),
+                    _ => {
+                        operands.extend(operand.child_by_field_name("right"));
+                        operands.extend(operand.child_by_field_name("left"));
+                    }
+                },
+                _ => match self.value_path_within(operand, steps) {
+                    Some(path) if self.may_be_constant(operand, &path) => {
+                        named.get_or_insert(path);
+                    }
+                    Some(path) => return Some(path),
+                    None => {}
+                },
+            }
+        }
+        named
+    }
+
+    // constraint: a name that no local binds is its own path, and so is a selector on one
+    fn may_be_constant(&self, operand: Node<'_>, path: &str) -> bool {
+        let is_name = match operand.kind() {
+            "identifier" => true,
+            "selector_expression" => (operand.child_by_field_name("operand"))
+                .is_some_and(|qualifier| qualifier.kind() == "identifier"),
+            _ => false,
+        };
+        is_name && path == self.borrowed(operand)
     }
 
     // constraint: `new(T)` and `make(T, n)` yield a value of the type they name, which only their first argument spells
@@ -313,6 +365,11 @@ enum Step<'t> {
 // declare (ADR 3.170), and no Go identifier or path step holds a brace
 pub(super) fn symbol_path(symbol: SymbolId) -> String {
     format!("{{{}}}", symbol.0)
+}
+
+fn is_arithmetic(unary: Node<'_>) -> bool {
+    (unary.child_by_field_name("operator"))
+        .is_some_and(|operator| matches!(operator.kind(), "+" | "-" | "!" | "^"))
 }
 
 pub(super) fn is_container_type(node: Node<'_>) -> bool {
