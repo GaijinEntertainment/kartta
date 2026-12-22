@@ -216,6 +216,7 @@ lost, and what would reopen it.
 - [3.264 Keep room under a callee walk's cap for the callees calls bind](/design-docs/adr/3.264-callee-walk-cap.md)
 - [3.265 List the classes a register call registers with a type as its implementors](/design-docs/adr/3.265-registered-implementors.md)
 - [3.266 List the methods that may run in place of a method as its overrides](/design-docs/adr/3.266-method-overrides.md)
+- [3.267 Bind a Ruby call on a class to a class method before an instance method of its name](/design-docs/adr/3.267-ruby-instance-methods-on-a-class.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 
 ## crates/kartta-lang
