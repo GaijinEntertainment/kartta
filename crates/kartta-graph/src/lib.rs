@@ -60,6 +60,7 @@ mod members;
 mod one_edit;
 mod order;
 mod overloads;
+mod overrides;
 mod resolution;
 mod resolve;
 mod scope;
@@ -89,6 +90,7 @@ pub use crate::implementations::{
     OutsideTypeImpl,
 };
 pub use crate::one_edit::each_one_edit;
+pub use crate::overrides::{Override, Overrides};
 pub use crate::resolution::{CallSite, Miss, Misses, Resolution, Unbound};
 pub use crate::search::{Hit, Search};
 pub use crate::stats::Stats;

@@ -343,8 +343,8 @@ pub struct OutsideImplementations<'g> {
 }
 
 pub(crate) struct Types<'g> {
-    graph: &'g Graph,
-    cascade: Cascade<'g>,
+    pub(crate) graph: &'g Graph,
+    pub(crate) cascade: Cascade<'g>,
     ancestors: Derived<(SymbolAt, u32), Rc<[SymbolAt]>>,
     /// The ancestors of a type that only a parent an import's name reads reaches, held only for a type that has some.
     imported_only: Derived<(SymbolAt, u32), Rc<[SymbolAt]>>,

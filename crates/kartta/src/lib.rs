@@ -108,10 +108,11 @@ pub use kartta_graph::{
     Ambiguous, BlanketImpl, Blast, CallPath, CallSite, Candidate, Change, ChangeQuery, Dead,
     DeadCode, Definition, Definitions, Dependent, Dependents, DirCount, DirectCalls, Enclosing,
     Excluded, FileScope, Found, Graph, Hit, Hotspot, Implementations, Implementor, Limits, Miss,
-    Misses, Nearness, OutsideImplementations, OutsideRegistration, OutsideTypeImpl, Queries, Reach,
-    ReachBand, Reached, Reference, References, Region, Resolution, Search, Seed, Segment,
-    SegmentQuery, SegmentSymbol, Selector, SelfCall, SiteCounts, SiteQuery, Stats, TaskFile,
-    TaskFiles, Unbound, Undispatched, Walk, confidence, each_one_edit, is_parent, is_referent,
+    Misses, Nearness, OutsideImplementations, OutsideRegistration, OutsideTypeImpl, Override,
+    Overrides, Queries, Reach, ReachBand, Reached, Reference, References, Region, Resolution,
+    Search, Seed, Segment, SegmentQuery, SegmentSymbol, Selector, SelfCall, SiteCounts, SiteQuery,
+    Stats, TaskFile, TaskFiles, Unbound, Undispatched, Walk, confidence, each_one_edit, is_parent,
+    is_referent,
 };
 pub use kartta_lang::{
     Access, BlockComment, Conventions, DocComments, Extraction, Language, RawExtraction,
