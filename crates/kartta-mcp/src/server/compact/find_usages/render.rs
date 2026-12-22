@@ -480,6 +480,8 @@ fn symbol_head(usages: &Usages<'_>) -> String {
         ("update", "updates", 0),
         ("type use", "type uses", 0),
         ("implementor", "implementors", 0),
+        ("override", "overrides", 0),
+        ("implementation", "implementations", 0),
     ];
     let mut files: Vec<&str> = Vec::new();
     for row in usages.rows.iter().filter(|row| row.depth == 1) {
@@ -490,6 +492,12 @@ fn symbol_head(usages: &Usages<'_>) -> String {
             Used::Access(Access::Update) => 3,
             Used::Access(Access::Type) => 4,
             Used::Implements { .. } => 5,
+            Used::Overrides {
+                implements: false, ..
+            } => 6,
+            Used::Overrides {
+                implements: true, ..
+            } => 7,
         };
         counts[at].2 += 1;
         files.push(row.file);
@@ -583,8 +591,8 @@ fn given_unlisted(draft: &mut Draft<'_, '_>, left_out: &ImplementorsLeftOut) {
     }
 }
 
-/// The lines that end a symbol's section: what the walk and the implementors left out, why it has no use, and the
-/// sites of its name that bound none.
+/// The lines that end a symbol's section: what the walk, the implementors and the overrides left out, why it has no
+/// use, and the sites of its name that bound none.
 fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
     if usages.unexpanded > 0 {
         draft.line(format!(
@@ -601,6 +609,12 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
     let left_out = &usages.implementors_left_out;
     if left_out.past > 0 {
         draft.line(format!("{} more implementors not read", left_out.past));
+    }
+    if usages.overrides_unlisted > 0 {
+        draft.line(format!(
+            "{} more overriding or implementing methods not read",
+            usages.overrides_unlisted
+        ));
     }
     if usages.loose > 0 {
         draft.line(loose(usages.loose));
@@ -1050,11 +1064,23 @@ impl Writer<'_> {
                 by_methods: true, ..
             } => "implementor by its methods".to_owned(),
             Used::Implements { depth, .. } => format!("implementor, {depth} parents away"),
+            Used::Overrides { depth, implements } => {
+                let by = if implements {
+                    "implemented"
+                } else {
+                    "overridden"
+                };
+                let mut what = format!("{by} by {}", row.holder.qualified_name);
+                if depth > 1 {
+                    let _ = write!(what, ", {depth} parents away");
+                }
+                what
+            }
         };
         if let Some(target) = row.target {
             let _ = write!(what, " of {target}");
         }
-        if !matches!(row.used, Used::Implements { .. }) {
+        if !matches!(row.used, Used::Implements { .. } | Used::Overrides { .. }) {
             let inside = if row.in_closure {
                 " in a closure in "
             } else {
