@@ -219,6 +219,7 @@ lost, and what would reopen it.
 - [3.267 Bind a Ruby call on a class to a class method before an instance method of its name](/design-docs/adr/3.267-ruby-instance-methods-on-a-class.md)
 - [3.268 Bind a C++ member call to the class its receiver's scopes name past a nearer namesake](/design-docs/adr/3.268-cpp-receiver-scopes.md)
 - [3.273 Bind a Python call on a constructed local to the member its class holds or inherits](/design-docs/adr/3.273-python-constructed-receivers.md)
+- [3.274 Bind a bare Kotlin call to an extension only of a type a receiver in scope may be](/design-docs/adr/3.274-bare-extension-calls.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 
 ## crates/kartta-lang
