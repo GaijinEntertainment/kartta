@@ -100,6 +100,28 @@ fn an_alias_defines_a_function_and_is_no_call() {
 }
 
 #[test]
+fn a_quoted_alias_definition_names_what_its_quotes_hold() {
+    let raw = extract(
+        b"alias 'drm!'='docker rm -f'\nalias \"whole=ls -l\"\nalias q'uot'\"ed\"=ls e=$EDITOR ..='cd ..'\n",
+    );
+
+    assert_eq!(names(&raw), ["drm!", "whole", "quoted", "e", ".."]);
+}
+
+#[test]
+fn an_alias_whose_name_no_command_can_spell_is_no_symbol_and_no_call() {
+    let raw = extract(
+        br#"alias -g '${1+"$@"}'='"$@"'
+alias 'a b'=ls 'a/b'=ls
+alias "$name=$command" "${prefix}tail=$command" "head$name=ls" $prefix"ls=ls"
+"#,
+    );
+
+    assert_eq!(names(&raw), Vec::<&str>::new());
+    assert!(raw.calls.is_empty(), "{:?}", raw.calls);
+}
+
+#[test]
 fn a_bare_alias_lookup_stays_a_call() {
     let raw = extract(b"run() {\n    alias ll\n}\n");
 

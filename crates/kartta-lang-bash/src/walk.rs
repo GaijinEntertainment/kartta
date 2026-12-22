@@ -1,3 +1,5 @@
+use std::iter;
+
 use kartta_lang::tree::{line, named_child_nodes, preorder, text};
 use kartta_lang::{
     Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags,
@@ -182,24 +184,24 @@ impl Emitter<'_> {
     }
 
     fn alias_definitions(&mut self, node: Node<'_>) -> bool {
-        let mut emitted = false;
+        let mut defines = false;
         let mut cursor = node.walk();
         for argument in node.children_by_field_name("argument", &mut cursor) {
-            let assignment = &self.source[argument.byte_range()];
-            let Some(name) = assignment
+            let Some(name_length) = self.source[argument.byte_range()]
                 .iter()
                 .position(|&byte| byte == b'=')
-                .map(|end| &assignment[..end])
-                .filter(|name| !name.is_empty())
+                .filter(|&length| length > 0)
             else {
                 continue;
             };
-            let name = String::from_utf8_lossy(name).into_owned();
-            let symbol = self.symbol(name, SymbolKind::Function, argument);
-            self.raw.push_symbol(symbol);
-            emitted = true;
+            defines = true;
+            let name = unquoted(argument, argument.start_byte() + name_length, self.source);
+            if is_alias_name(&name) {
+                let symbol = self.symbol(name, SymbolKind::Function, argument);
+                self.raw.push_symbol(symbol);
+            }
         }
-        emitted
+        defines
     }
 }
 
@@ -209,6 +211,30 @@ fn start_line(node: Node<'_>) -> u32 {
 
 fn end_line(node: Node<'_>) -> u32 {
     line(node.end_position().row)
+}
+
+// constraint: bash refuses a name that holds a character a command word ends at, is quoted by or is expanded at (bash
+// 5.3, `valid_alias_name` in `general.c`), and a parameter or a command substitution starts with one, so a computed
+// name fails too; zsh defines such a name, but no command spells it
+fn is_alias_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(|c| "()<>;&| \t\n\"`'\\$/".contains(c))
+}
+
+/// The text of `word` up to the byte `end`, without the quotes around it or around the parts it joins.
+fn unquoted(word: Node<'_>, end: usize, source: &[u8]) -> String {
+    let mut held = String::new();
+    let mut read = word.start_byte();
+    let quoted = iter::once(word)
+        .chain(named_child_nodes(word))
+        .filter(|part| matches!(part.kind(), "raw_string" | "string"));
+    for quote in quoted.flat_map(|part| [part.start_byte(), part.end_byte().saturating_sub(1)]) {
+        if (read..end).contains(&quote) && matches!(source[quote], b'\'' | b'"') {
+            held.push_str(&String::from_utf8_lossy(&source[read..quote]));
+            read = quote + 1;
+        }
+    }
+    held.push_str(&String::from_utf8_lossy(&source[read..end]));
+    held
 }
 
 const EXPANSIONS: [&str; 4] = [
