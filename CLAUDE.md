@@ -26,6 +26,10 @@ so cost per entry is the design pressure on every surface.
   bar.
 - While a call stays under ~500 ms, memory and simplicity outrank speed, and a sub-millisecond difference decides
   nothing. Check each candidate's worst case against 500 ms before ranking it on memory.
+- The 500 ms bar binds a call whose work an index, a limit or a cap bounds. A call whose answer needs work that grows
+  with the tree, such as a search for a rare pattern the content index cannot narrow, may pass it. The change or issue
+  then names what makes the work grow, shows that the call repeats none of it, and states the measured time with the
+  tree's entry count.
 - Report every candidate on every measured row in absolute units (ms, MB). A ratio goes beside the values, never in
   place of them.
 - Take no time or memory figure inside a Linux container on a macOS host: its filesystem sits in the VM's memory, so the
