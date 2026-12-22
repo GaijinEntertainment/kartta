@@ -1088,6 +1088,88 @@ fn a_member_call_on_an_unnamed_expression_keeps_an_empty_receiver() {
     );
 }
 
+/// The receiver of the one call of `go` in `source`.
+fn receiver_of_go(source: &str) -> String {
+    let raw = extract(source.as_bytes());
+    let mut receivers = raw.calls.iter().filter(|call| call.callee == "go");
+    let receiver = receivers.next().and_then(|call| call.receiver.clone());
+    assert!(receivers.next().is_none(), "{source}: one call of go");
+    receiver.unwrap_or_else(|| panic!("{source}: go is a member call"))
+}
+
+#[test]
+fn a_member_call_on_a_name_bound_to_one_call_records_that_call_before_the_name() {
+    for (source, receiver) in [
+        ("def f():\n    s = Server()\n    s.go()\n", "Server()|s"),
+        (
+            "def f():\n    s = web.Server(1)\n    s.go()\n",
+            "web.Server()|s",
+        ),
+        (
+            "def f():\n    s = a.web.Server()\n    s.go()\n",
+            ".Server()|s",
+        ),
+        (
+            "def f():\n    s: Server = Server()\n    s.go()\n",
+            "Server()|s",
+        ),
+        (
+            "def f():\n    s = Server()\n    s = Server(1)\n    s.go()\n",
+            "Server()|s",
+        ),
+        (
+            "def f():\n    s = Server()\n    return [s.go() for _ in x]\n",
+            "Server()|s",
+        ),
+        (
+            "def f():\n    def g():\n        s.go()\n    s = Server()\n",
+            "Server()|s",
+        ),
+        (
+            "def f():\n    s = Server()\n    def g():\n        nonlocal s\n        s.go()\n",
+            "Server()|s",
+        ),
+        (
+            "def f():\n    from web import Server\n    s = Server()\n    s.go()\n",
+            "Server()|s",
+        ),
+        (
+            "def f():\n    class Server:\n        pass\n    s = Server()\n    s.go()\n",
+            "{1}()|s",
+        ),
+        (
+            "def f():\n    class S:\n        pass\n    def g():\n        s = S()\n        s.go()\n",
+            "{1}()|s",
+        ),
+    ] {
+        assert_eq!(receiver_of_go(source), receiver, "{source}");
+    }
+}
+
+#[test]
+fn a_member_call_on_a_name_no_one_call_binds_records_the_name_alone() {
+    for source in [
+        "def f(s):\n    s.go()\n",
+        "def f(s):\n    s = Server()\n    s.go()\n",
+        "def f():\n    s = Server()\n    s = Client()\n    s.go()\n",
+        "def f():\n    s = None\n    s = Server()\n    s.go()\n",
+        "def f():\n    if s := Server():\n        s.go()\n",
+        "def f():\n    s = Server\n    s.go()\n",
+        "def f():\n    s = servers[0]()\n    s.go()\n",
+        "def f():\n    s, t = Server()\n    s.go()\n",
+        "def f():\n    for s in Server():\n        s.go()\n",
+        "def f():\n    s = Server()\n    def g(s):\n        s.go()\n",
+        "def f(Server):\n    s = Server()\n    s.go()\n",
+        "def f(self):\n    s = self.kind.Server()\n    s.go()\n",
+        "def f():\n    def make():\n        pass\n    s = make()\n    s.go()\n",
+        "def f():\n    global s\n    s = Server()\n    s.go()\n",
+        "def f():\n    s = Server()\n    def g():\n        nonlocal s\n        s = Client()\n        s.go()\n",
+        "s = Server()\ns.go()\n",
+    ] {
+        assert_eq!(receiver_of_go(source), "s", "{source}");
+    }
+}
+
 #[test]
 fn a_member_call_on_an_attribute_of_the_caller_s_own_value_records_the_attributes_it_reads() {
     let raw = extract(
