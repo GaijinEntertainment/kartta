@@ -1662,6 +1662,31 @@ NS_ASSUME_NONNULL_END
         );
     }
 
+    #[test]
+    fn a_macro_above_the_block_it_opens_keeps_the_sends_after_it_in_the_method() {
+        let raw = extract(
+            b"@implementation W
+- (void)load {
+  MY_TRY
+  {
+    [self open];
+  }
+  MY_CATCH(...) {}
+  [self close];
+}
+@end
+",
+        );
+
+        assert_eq!(
+            calls(&raw),
+            [
+                ("W::load -> open".to_owned(), Some("W"), 5),
+                ("W::load -> close".to_owned(), Some("W"), 8),
+            ]
+        );
+    }
+
     const SENDS: &[u8] = b"@interface Widget : NSObject
 - (void)drawIn:(int)rect;
 @property (nonatomic) int title;

@@ -156,7 +156,7 @@
 //!
 //! # Parse repairs
 //!
-//! Four constructs the grammar cannot reduce take the declarations around them down with them, so the parser reads a
+//! Five constructs the grammar cannot reduce take the declarations around them down with them, so the parser reads a
 //! repaired copy of the file while every name, signature and text comes from the original bytes. An empty trailing
 //! call argument, `CHECK(ptr, )`, has its comma blanked before the first parse, and so do the upper-case words around
 //! the name after `class`, `struct` or `union` of a class that goes on to a base list or a body, the export macros of
@@ -167,7 +167,10 @@
 //! `JPH_NAMESPACE_BEGIN` or rtm's `RTM_IMPL_FILE_PRAGMA_PUSH`; above a function it stays, read as the function's return
 //! type, and a macro call alone on its line stays too. So do the macros that open and close a namespace inside a
 //! namespace, alone on their lines at its edges: `ABSL_NAMESPACE_BEGIN` right after `namespace absl {` and set apart
-//! from the code below it by a blank or a comment line, and `ABSL_NAMESPACE_END` right before its `}`. A conditional
+//! from the code below it by a blank or a comment line, and `ABSL_NAMESPACE_END` right before its `}`. So does an
+//! indented macro alone on its line above a block that holds a `;`, `MY_TRY` above `{`, where the code before it, if
+//! any, ends in a `;`, a `}` or a `{`; at the first column it stays, as it may head a function or a namespace, and the
+//! first of several such lines in a row decides for all. A conditional
 //! whose branches each write one head of one name before the `{` after it, `#ifdef A` `void f(int a)` `#else` `void
 //! f(int a, int b)` `#endif` `{`, is read with its first branch taken, and so is one whose branches each write a type
 //! alone before a function's name, `#if A` `auto` `#else` `std::tuple<int>` `#endif` `reflect() const`, one that holds

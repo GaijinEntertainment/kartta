@@ -98,7 +98,7 @@ and the C++ walk reads the copy:
 
 ## Parse repairs
 
-Four constructs the grammar cannot reduce take the declarations around them down with them:
+Five constructs the grammar cannot reduce take the declarations around them down with them:
 
 - An empty trailing macro argument, `CHECK(ptr, )`.
 - An export, `final` or alignment macro beside the class name or around its key: `class TORRENT_EXPORT torrent : base`,
@@ -106,6 +106,8 @@ Four constructs the grammar cannot reduce take the declarations around them down
 - A macro alone on its line above a class, a template or a namespace, `JPH_NAMESPACE_BEGIN`, or at a namespace's edges:
   `ABSL_NAMESPACE_BEGIN` after `namespace absl {` where a blank or a comment line sets it apart from the code below, and
   `ABSL_NAMESPACE_END` before its `}`.
+- An indented macro alone on its line above a block that holds a `;`, `MY_TRY` above `{`, where the code before it, if
+  any, ends in a `;`, a `}` or a `{`.
 - A function-like macro where a declaration belongs.
 
 So does a conditional whose first branch leaves a brace open or closes one it did not open, `#ifdef A` `if (x) {`
