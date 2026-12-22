@@ -5,8 +5,8 @@ use kartta_lang::{
     BareReceivers, CallRef, Callable, CallableRole, CallsOnValues, Conventions, DefaultImports,
     Extraction, FILE_SCOPE, FreeFunctions, ImportBinding, IncludeReach, IncludeRef,
     IncludedRuntimeMembers, InheritedMembers, LocalCall, MemberCalls, NamespaceCalls, OwnMembers,
-    RawReExport, ReExport, Receiver, ScalarOverloads, Symbol, SymbolFlags, SymbolId, SymbolKind,
-    UnlistedReceivers, UntypedOwners, UseRef,
+    RawReExport, ReExport, Receiver, ReceiverMembers, Receivers, ScalarOverloads, Symbol,
+    SymbolFlags, SymbolId, SymbolKind, UnlistedReceivers, UntypedOwners, UseRef,
 };
 
 use crate::{call, function, graph, graph_of};
@@ -4650,6 +4650,138 @@ fn a_language_whose_own_fields_hold_other_objects_passes_over_an_own_member_on_o
         ["lib/conn.py:3@15"],
         "a member an included file offers in its place is a guess"
     );
+}
+
+/// What a call of `method` on `receiver` binds from a file that includes a server, the class below its base that
+/// overrides the base's member, and a maker of servers.
+fn on_an_instance(receiver: &str, method: &str) -> Vec<String> {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnedInstances("make");
+    conventions.receiver_members = ReceiverMembers::InheritedUpToAnyField;
+    let bind = |owner: &str, line| member(owner, "bind", SymbolKind::Method, line);
+    let servers = file(
+        "lib/servers.py",
+        vec![
+            derived_in("", "Base", (1, 4), &[]),
+            bind("Base", 2),
+            derived_in("", "Server", (5, 9), &["Base"]),
+            member("Server", "log", SymbolKind::Field, 6),
+            derived_in("", "Http", (10, 14), &["Base"]),
+            bind("Http", 11),
+            member("Http", "log", SymbolKind::Method, 12),
+            member("Http", "serve", SymbolKind::Method, 13),
+            derived_in("", "Made", (15, 16), &["Base"]),
+            member("Made", "make", SymbolKind::Method, 16),
+            derived_in("", "BelowMade", (17, 17), &["Made"]),
+            derived_in("", "Assigned", (18, 18), &["Base"]),
+            member("Assigned", "make", SymbolKind::Field, 18),
+            derived_in("", "Aliased", (19, 20), &["serving"]),
+            function("serving", 21),
+            function("open_server", 22),
+            derived_in("", "Proxy", (23, 25), &[]),
+            member("Proxy", "ping", SymbolKind::Method, 24),
+        ],
+        Vec::new(),
+    );
+    let mut caller = file(
+        "a/x.py",
+        vec![
+            function("run", 1),
+            derived_in("run", "Local", (2, 4), &["Http"]),
+            derived_in("", "Proxy", (6, 7), &[]),
+            derived_in("", "Near", (8, 9), &["Proxy"]),
+        ],
+        vec![
+            member_call(0, receiver, method, 5),
+            member_call(3, "servers", "Server", 9),
+        ],
+    );
+    caller.includes = vec![IncludeRef::new("lib/servers.py".to_owned())];
+    let far = |path: &str| file(path, vec![derived_in("", "Far", (1, 2), &[])], Vec::new());
+    let files = [servers, caller, far("a/far.py"), far("z/far.py")];
+    callees(&graph_of(conventions, &files), "run")
+}
+
+#[test]
+fn a_call_on_what_a_class_s_call_returned_binds_the_member_that_class_holds_or_inherits() {
+    assert_eq!(
+        on_an_instance("Http()|srv", "bind"),
+        ["lib/servers.py:11@85"]
+    );
+    assert_eq!(
+        on_an_instance("Server()|srv", "bind"),
+        ["lib/servers.py:2@85"],
+        "the class below the same base holds another member of the name"
+    );
+    assert_eq!(
+        on_an_instance("servers.Server()|srv", "bind"),
+        ["lib/servers.py:2@85"],
+        "a class the call names through its module"
+    );
+    assert_eq!(
+        on_an_instance("{1}()|srv", "bind"),
+        ["lib/servers.py:11@85"],
+        "a class of the caller's file, by its place there"
+    );
+}
+
+#[test]
+fn a_call_on_what_a_class_s_call_returned_reaches_no_override_below_that_class() {
+    assert_eq!(
+        on_an_instance("Base()|srv", "bind"),
+        ["lib/servers.py:2@85"]
+    );
+}
+
+#[test]
+fn a_call_on_what_a_class_s_call_returned_binds_no_member_outside_that_class_s_parents() {
+    assert_eq!(
+        on_an_instance("Http()|srv", "serve"),
+        ["lib/servers.py:13@85"]
+    );
+    for (callee, reason) in [
+        (
+            "serve",
+            "no class above the constructed one holds the member",
+        ),
+        ("log", "a field of the constructed class answers the name"),
+    ] {
+        assert_eq!(
+            on_an_instance("Server()|srv", callee),
+            Vec::<String>::new(),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_value_no_class_settles_reads_as_one_on_its_name() {
+    let on_its_name = on_an_instance("srv", "serve");
+
+    assert_eq!(on_its_name, ["lib/servers.py:13@70"]);
+    for (receiver, reason) in [
+        ("open_server()|srv", "a function's result has no class"),
+        ("missing()|srv", "no definition has the name"),
+        ("{99}()|srv", "the caller's file holds no such definition"),
+        ("{0}()|srv", "the definition is no class"),
+        ("Made()|srv", "the class makes its instances itself"),
+        ("BelowMade()|srv", "a parent makes its instances"),
+        ("Assigned()|srv", "a value of the class makes its instances"),
+        ("Aliased()|srv", "a parent is a definition that is no class"),
+        (
+            "Far()|srv",
+            "only its nearness tells the class from its namesake",
+        ),
+    ] {
+        assert_eq!(on_an_instance(receiver, "serve"), on_its_name, "{reason}");
+    }
+    for receiver in ["srv", "Proxy()|srv", "Near()|srv"] {
+        assert_eq!(
+            on_an_instance(receiver, "ping"),
+            ["lib/servers.py:24@70"],
+            "{receiver}: the class may stand in for the one of its name that holds the member"
+        );
+    }
 }
 
 #[test]

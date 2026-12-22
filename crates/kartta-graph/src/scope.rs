@@ -1880,6 +1880,54 @@ impl Cascade<'_> {
         self.member_above(class, candidates)
     }
 
+    /// The member a call on an instance of `class` runs: the one `class` holds, else the nearest type above it, unless
+    /// a field answers ahead of it.
+    pub(crate) fn member_of_an_instance(&self, call: &Call, class: SymbolAt) -> Option<SymbolAt> {
+        let candidates = self.candidates(call);
+        self.held_by(class, &candidates)
+            .or_else(|| self.member_above(class, &candidates))
+            .filter(|&at| self.graph.sym(at).kind != SymbolKind::Field)
+    }
+
+    /// Whether an instance made by calling `class` may hold the callee's member though neither `class` nor a type the
+    /// graph finds above it does: one of them holds a member named `maker`, names as a parent a definition its file
+    /// sees that is no type, or goes by the name of another owner that holds one, as a class that stands in for an
+    /// import that failed does.
+    pub(crate) fn may_hold_other_members(&self, call: &Call, class: SymbolAt, maker: &str) -> bool {
+        let strings = &self.graph.strings;
+        let makers = strings
+            .get(maker)
+            .map_or(&[][..], |maker| self.named(maker));
+        let candidates = self.candidates(call);
+        let holds_one = |owner: Str| !candidates.with_owner(self.graph, owner).is_empty();
+        let unsettled = |ty: SymbolAt| {
+            let mut parents = self.graph.file(ty.file).parents_of(ty.index).iter();
+            makers.iter().any(|&at| self.class_of(at) == Some(ty))
+                || parents.any(|parent| {
+                    (strings.get(last_segment(strings.resolve(parent.written))))
+                        .is_some_and(holds_one)
+                        || self.names_no_type(ty, parent)
+                })
+        };
+        holds_one(self.graph.sym(class).name)
+            || unsettled(class)
+            || self.has_above(class, unsettled)
+    }
+
+    /// Whether `parent`, as `ty` writes it, names a definition the file of `ty` sees, and no type.
+    fn names_no_type(&self, ty: SymbolAt, parent: &Parent) -> bool {
+        let Some(owner) = self.parent_name(ty, parent.written) else {
+            return false;
+        };
+        let base = DeclaredBase {
+            owner,
+            written: parent.written,
+            written_from_root: parent.written_from_root,
+        };
+        self.named(owner).iter().any(|&at| self.sees(ty.file, at))
+            && self.base_types(base, ty, |_| true).is_empty()
+    }
+
     /// The types of the qualified name of `class`, `class` among them, where [`TypeParts::OneType`] makes them parts
     /// of one type; `class` alone otherwise.
     pub(crate) fn parts(&self, class: SymbolAt) -> impl Iterator<Item = SymbolAt> + '_ {
@@ -2294,11 +2342,16 @@ impl Cascade<'_> {
 
     /// Whether `above` is among the types the member walk reaches above `class`, however far up.
     pub(crate) fn is_above(&self, above: SymbolAt, class: SymbolAt) -> bool {
+        self.has_above(class, |ty| ty == above)
+    }
+
+    /// Whether `matches` holds for a type the member walk reaches above `class`, however far up.
+    fn has_above(&self, class: SymbolAt, matches: impl Fn(SymbolAt) -> bool) -> bool {
         let mut walked = vec![class];
         let mut level = vec![class];
         while !level.is_empty() {
             let mut parents = self.parents_of(&level, |_| true);
-            if parents.contains(&above) {
+            if parents.iter().any(|&ty| matches(ty)) {
                 return true;
             }
             parents.retain(|at| !walked.contains(at));
