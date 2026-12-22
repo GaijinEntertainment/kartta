@@ -4591,6 +4591,68 @@ fn a_language_that_guesses_its_own_fields_binds_only_those_at_the_guess_tier() {
 }
 
 #[test]
+fn a_language_whose_own_fields_hold_other_objects_passes_over_an_own_member_on_one() {
+    let mut conventions = Conventions::default();
+    conventions.own_type_receivers = Some(&["self"]);
+    conventions.unlisted_receivers = UnlistedReceivers::NoOwnMemberOnFields;
+    let drain = |owner: &str| member(owner, "drain", SymbolKind::Method, 3);
+    let with = |receiver: &str, drains: Vec<Symbol>| {
+        let mut symbols = vec![member("Pool", "run", SymbolKind::Method, 1)];
+        symbols.extend(drains);
+        let calls = vec![member_call(0, receiver, "drain", 2)];
+        callees(
+            &graph_of(conventions, &[file("a/x.py", symbols, calls)]),
+            "Pool::run",
+        )
+    };
+    let calling = |receiver: &str, owner: &str| with(receiver, vec![drain(owner)]);
+
+    assert_eq!(calling("self", "Pool"), ["a/x.py:3@80"]);
+    for receiver in ["self.conn", "self.a.b"] {
+        assert_eq!(
+            calling(receiver, "Pool"),
+            Vec::<String>::new(),
+            "{receiver}: no tier past the file binds the own member again"
+        );
+        assert_eq!(
+            calling(receiver, "Conn"),
+            ["a/x.py:3@80"],
+            "{receiver}: another owner's member keeps its tier"
+        );
+    }
+    assert_eq!(
+        calling("conn.pool", "Pool"),
+        ["a/x.py:3@80"],
+        "a field of another value keeps the tiers it had"
+    );
+    let mut namesake = drain("Pool");
+    namesake.qualified_name = "Outer::Pool::drain".to_owned();
+    assert_eq!(
+        with("self.conn", vec![namesake]),
+        ["a/x.py:3@80"],
+        "a class of the owner's name in another scope is another class"
+    );
+    assert_eq!(
+        with("self.conn", vec![drain("Pool"), drain("Conn")]),
+        Vec::<String>::new(),
+        "the own member binds nowhere beside another owner's"
+    );
+
+    let mut caller = file(
+        "a/x.py",
+        vec![member("Pool", "run", SymbolKind::Method, 1), drain("Pool")],
+        vec![member_call(0, "self.conn", "drain", 2)],
+    );
+    caller.includes = vec![IncludeRef::new("lib/conn.py".to_owned())];
+    let included = file("lib/conn.py", vec![drain("Conn")], Vec::new());
+    assert_eq!(
+        callees(&graph_of(conventions, &[caller, included]), "Pool::run"),
+        ["lib/conn.py:3@15"],
+        "a member an included file offers in its place is a guess"
+    );
+}
+
+#[test]
 fn a_member_call_of_a_runtime_method_binds_the_one_callable_whose_owner_its_receiver_spells() {
     let mut conventions = Conventions::default();
     conventions.runtime_methods = &["push"];
