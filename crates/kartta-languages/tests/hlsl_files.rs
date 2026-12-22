@@ -119,6 +119,130 @@ fn a_read_binds_the_global_an_included_file_declares() {
     assert_eq!(readers, [("main_ps", 2)]);
 }
 
+const RAY: &str = "struct RayState {\n  float3 origin;\n  float3 go();\n};\n";
+
+const TRACE: &str = "#include \"ray.hlsli\"\nstruct Trace {\n  RayState state;\n};\n";
+
+fn readers<'g, 's>(graph: &'g Graph, name: impl Into<Selector<'s>>) -> Vec<(&'g str, u8)> {
+    let mut readers: Vec<(&str, u8)> = (graph.references(name, SiteQuery::new(usize::MAX)))
+        .expect("the name is defined")
+        .sites
+        .iter()
+        .filter(|site| !site.call)
+        .map(|site| (site.site_of.qualified_name, site.confidence))
+        .collect();
+    readers.sort_unstable();
+    readers
+}
+
+#[test]
+fn a_read_of_a_field_binds_the_struct_an_include_of_an_include_declares() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("trace.hlsli", TRACE),
+        (
+            "a.hlsl",
+            "#include \"trace.hlsli\"\n\
+             float3 viaRay(RayState r) { return r.origin; }\n\
+             float3 viaCall(RayState r) { return r.go(); }\n\
+             float3 viaChain(Trace t) { return t.state.origin; }\n",
+        ),
+        (
+            "one.hlsl",
+            "#include \"ray.hlsli\"\nfloat3 oneHop(RayState r) { return r.origin; }\n",
+        ),
+    ]);
+    let graph = graph(&engine, "a.hlsl");
+
+    assert_eq!(
+        readers(graph, "RayState::origin"),
+        [
+            ("oneHop", confidence::RECEIVER),
+            ("viaChain", confidence::RECEIVER),
+            ("viaRay", confidence::RECEIVER)
+        ]
+    );
+    assert_eq!(
+        callers(graph, "RayState::go"),
+        [("viaCall", confidence::RECEIVER)]
+    );
+}
+
+#[test]
+fn a_read_of_a_field_binds_no_struct_two_files_past_the_direct_includes_declare() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("trace.hlsli", TRACE),
+        ("copy.hlsli", RAY),
+        ("other.hlsli", "#include \"copy.hlsli\"\n"),
+        (
+            "a.hlsl",
+            "#include \"trace.hlsli\"\n#include \"other.hlsli\"\n\
+             float3 viaRay(RayState r) { return r.origin; }\n",
+        ),
+    ]);
+    let graph = graph(&engine, "a.hlsl");
+
+    for declaring in ["ray.hlsli", "copy.hlsli"] {
+        let origin = Selector::new("RayState::origin", Some(declaring));
+        assert_eq!(readers(graph, origin), [], "{declaring}");
+    }
+}
+
+#[test]
+fn a_read_of_a_field_binds_the_struct_of_a_direct_include_before_one_further_in() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        (
+            "trace.hlsli",
+            "#include \"ray.hlsli\"\nstruct RayCore {\n  float3 origin;\n};\nstruct RayState : RayCore {\n};\n",
+        ),
+        (
+            "a.hlsl",
+            "#include \"trace.hlsli\"\nfloat3 viaRay(RayState r) { return r.origin; }\n",
+        ),
+    ]);
+    let graph = graph(&engine, "a.hlsl");
+    let of = |field, declaring| readers(graph, Selector::new(field, Some(declaring)));
+
+    assert_eq!(
+        of("RayCore::origin", "trace.hlsli"),
+        [("viaRay", confidence::SAME_FILE)]
+    );
+    assert_eq!(of("RayState::origin", "ray.hlsli"), []);
+}
+
+#[test]
+fn a_read_of_a_field_binds_no_struct_its_includes_do_not_reach() {
+    let (_tree, engine) = build(&[
+        ("apart.hlsli", RAY),
+        ("a.hlsl", "float3 viaRay(RayState r) { return r.origin; }\n"),
+    ]);
+
+    assert_eq!(readers(graph(&engine, "a.hlsl"), "RayState::origin"), []);
+}
+
+#[test]
+fn a_read_of_a_field_binds_the_base_an_include_of_an_include_declares() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("trace.hlsli", TRACE),
+        (
+            "cone.hlsli",
+            "#include \"trace.hlsli\"\nstruct Cone : RayState {\n  float angle;\n};\n",
+        ),
+        (
+            "a.hlsl",
+            "#include \"cone.hlsli\"\nfloat3 viaCone(Cone c) { return c.origin; }\n",
+        ),
+    ]);
+
+    assert_eq!(
+        readers(graph(&engine, "a.hlsl"), "RayState::origin"),
+        [("viaCone", confidence::SAME_FILE)]
+    );
+}
+
 #[test]
 fn a_call_of_an_intrinsic_binds_no_namesake_a_file_declares() {
     let (_tree, engine) = build(&[

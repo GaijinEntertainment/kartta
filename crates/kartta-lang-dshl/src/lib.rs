@@ -68,7 +68,9 @@
 //! declare binds neither. An `interval` names the ranges of the global of its name, so a read it would take, or tie
 //! on, binds the one variable of the name those files hold, where they hold one. A use all that leaves unbound binds
 //! the one file that declares the name of all the scripts its file compiles in, since an included file reads what its
-//! includers declare, and of several the copy nearest the use, since a game keeps its own copy of a global's file.
+//! includers declare, and of several the copy nearest the use, since a game keeps its own copy of a global's file. A
+//! use of a field, `r.origin`, binds the field of the structure `r` is declared as, or of a base of it, each looked for
+//! in the file, then in the files it includes, then in those they include in turn.
 //!
 //! A macro call binds what its own file declares, else the one file it includes directly, else the one file those
 //! include in turn, as [`IncludeReach::Script`] says, unless a copy of the macro sits nearer the call, else the macro
