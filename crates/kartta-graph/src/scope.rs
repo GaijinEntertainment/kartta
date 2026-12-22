@@ -1,11 +1,13 @@
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
-    BareReceivers, CallableRole, CallsOnValues, InheritedMembers, MemberCalls, ParentSpelling,
-    ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers, UntypedOwners, ValueUses,
+    BareReceivers, CallableRole, CallsOnValues, InheritedMembers, MemberCalls, NamedMemberCalls,
+    ParentSpelling, ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers,
+    UntypedOwners, ValueUses, path,
 };
 
 use crate::candidates::Candidates;
@@ -1794,11 +1796,11 @@ impl Cascade<'_> {
                 candidates.with_owner(self.graph, owner).iter().copied(),
             );
         }
-        if let Some(at) = self.nearest(
-            call,
-            candidates,
-            candidates.with_owner(self.graph, receiver).iter().copied(),
-        ) {
+        let members = candidates.with_owner(self.graph, receiver);
+        if let Some(at) = self
+            .member_of_the_named_class(call, receiver, (candidates, &members))
+            .or_else(|| self.nearest(call, candidates, members.iter().copied()))
+        {
             return Some(at);
         }
         let separator = self.conventions.owner_chain_separator?;
@@ -1812,6 +1814,33 @@ impl Cascade<'_> {
             return None;
         }
         self.nearest(call, candidates, std::iter::once(first).chain(ending))
+    }
+
+    // constraint: classes of one name in two namespaces share the owner a bare receiver spells, and PHP compiles that
+    // name to the class a `use` imports, else to the one of the file's namespace (`zend_resolve_class_name`,
+    // `Zend/zend_compile.c`), wherever their files stand; an enum's name compiles as a class's does
+    /// The member the class a bare receiver names in the caller's scope holds, where more than one class can hold the
+    /// `members` of that owner and the extraction writes a receiver as the source does.
+    fn member_of_the_named_class(
+        &self,
+        call: &Call,
+        receiver: Str,
+        (candidates, members): (&Candidates<'_>, &[SymbolAt]),
+    ) -> Option<SymbolAt> {
+        if self.conventions.named_member_calls != NamedMemberCalls::OnClasses || members.len() < 2 {
+            return None;
+        }
+        let class = self.class_in_the_caller_s_scope(call, receiver, |kind| {
+            derives(kind) || kind == SymbolKind::Enum
+        })?;
+        self.held_by(class, candidates)
+    }
+
+    // constraint: a `use` maps a class's name to the file PSR-4 names for it, and the graph keeps the file alone
+    /// Whether the file at `slot` has `name` for its stem.
+    fn is_named_for(&self, slot: u32, name: Str) -> bool {
+        let base = path::base(self.graph.strings.resolve(self.graph.file(slot).path));
+        base.rsplit_once('.').map_or(base, |(stem, _)| stem) == self.graph.strings.resolve(name)
     }
 
     /// The type of exactly the qualified name a receiver spells from the root, under [`ParentSpelling::FromRoot`]; the
@@ -2026,7 +2055,7 @@ impl Cascade<'_> {
         if (self.conventions.own_type_receivers).is_some_and(|own| own.contains(&written)) {
             return self.class_of(call.caller_at());
         }
-        self.class_in_the_caller_s_scope(call, receiver)
+        self.class_in_the_caller_s_scope(call, receiver, derives)
             .or_else(|| {
                 let located = self.located_types(receiver, call.file, |_| true);
                 if self.past_the_imports(call.file, &located) {
@@ -2038,26 +2067,38 @@ impl Cascade<'_> {
 
     // constraint: where a bare receiver names a class, the language reads that name through the file's imports, else
     // under the file's namespace, so a type those give stands ahead of a namesake a transitive include reaches
-    /// The class of the receiver's name that the caller's file holds or includes itself, else one of the caller's
-    /// scope.
-    fn class_in_the_caller_s_scope(&self, call: &Call, receiver: Str) -> Option<SymbolAt> {
+    /// The class of the receiver's name, of a kind `admits` takes, that the caller's file holds or includes itself,
+    /// else one of the caller's scope. Under [`NamedMemberCalls::OnClasses`] the file's own class is one of that scope,
+    /// and an included one stands in a file named for it.
+    fn class_in_the_caller_s_scope(
+        &self,
+        call: &Call,
+        receiver: Str,
+        admits: fn(SymbolKind) -> bool,
+    ) -> Option<SymbolAt> {
         if !matches!(self.conventions.bare_receivers, BareReceivers::Classes(_)) {
             return None;
         }
         let types =
-            (self.named(receiver).iter().copied()).filter(|&ty| derives(self.graph.sym(ty).kind));
+            (self.named(receiver).iter().copied()).filter(|&ty| admits(self.graph.sym(ty).kind));
         let includes = self.includes(call.file);
         let rank = |&slot: &u32| self.graph.path_rank(slot);
-        let imported = types.clone().filter(|ty| {
-            ty.file == call.file || includes.binary_search_by_key(&rank(&ty.file), rank).is_ok()
-        });
-        self.nearest_of(call, imported).or_else(|| {
+        let scope = LazyCell::new(|| {
             let caller = call.caller_at();
-            let scope = self
-                .graph
-                .qualifier(self.class_of(caller).unwrap_or(caller));
-            self.nearest_of(call, types.filter(|&ty| self.graph.qualifier(ty) == scope))
-        })
+            self.graph
+                .qualifier(self.class_of(caller).unwrap_or(caller))
+        });
+        let in_scope = |&ty: &SymbolAt| self.graph.qualifier(ty) == *scope;
+        let by_name = self.conventions.named_member_calls == NamedMemberCalls::OnClasses;
+        let imported = types.clone().filter(|ty| {
+            if ty.file == call.file {
+                return !by_name || in_scope(ty);
+            }
+            includes.binary_search_by_key(&rank(&ty.file), rank).is_ok()
+                && (!by_name || self.is_named_for(ty.file, receiver))
+        });
+        self.nearest_of(call, imported)
+            .or_else(|| self.nearest_of(call, types.filter(in_scope)))
     }
 
     /// Whether the call's receiver, at its last segment, spells the owner of `at` in any case: `session` or
