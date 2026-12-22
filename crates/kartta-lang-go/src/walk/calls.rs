@@ -164,7 +164,7 @@ impl Emitter<'_> {
 
     // constraint: the walk reads one file, so a package-level variable that another file of the package declares
     // passes as a generic function
-    fn instantiated<'t>(&self, index: Node<'t>) -> Option<Node<'t>> {
+    pub(super) fn instantiated<'t>(&self, index: Node<'t>) -> Option<Node<'t>> {
         let operand = index.child_by_field_name("operand")?;
         let at = index.start_byte();
         let generic = match operand.kind() {

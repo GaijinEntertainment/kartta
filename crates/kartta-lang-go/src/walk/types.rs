@@ -4,7 +4,7 @@ use tree_sitter::Node;
 
 use super::Emitter;
 use super::locals::{Local, LocalKind};
-use super::syntax::first_operand;
+use super::syntax::{first_operand, is_pointer_indirection};
 
 // constraint: a path grows with the expression it names, and a long chain is rare, so a path past this length is
 // left unnamed rather than carried into every call site and value type that repeats it
@@ -129,10 +129,7 @@ impl Emitter<'_> {
 
     // constraint: `new(T)` and `make(T, n)` yield a value of the type they name, which only their first argument spells
     fn call_step<'t>(&self, call: Node<'t>) -> Option<PathStep<'t>> {
-        let mut function = call.child_by_field_name("function")?;
-        if function.kind() == "index_expression" {
-            function = function.child_by_field_name("operand")?;
-        }
+        let function = self.called(call.child_by_field_name("function")?)?;
         if self.is_allocator(function) {
             let argument = first_operand(call.child_by_field_name("arguments")?)?;
             if let Some(path) = self.type_path(argument) {
@@ -141,8 +138,26 @@ impl Emitter<'_> {
             return matches!(argument.kind(), "identifier" | "selector_expression")
                 .then_some(PathStep::Inside(argument));
         }
-        matches!(function.kind(), "identifier" | "selector_expression")
-            .then_some(PathStep::Through(Step::Result(function), function))
+        Some(match function.kind() {
+            "identifier" | "selector_expression" => {
+                PathStep::Through(Step::Result(function), function)
+            }
+            _ => PathStep::Start(self.type_path(function)?),
+        })
+    }
+
+    // constraint: a conversion to a pointer type, `(*T)(x)`, and a call of the function a pointer holds, `(*f)(x)`,
+    // have one tree, and the path of either is that of `T(x)` or `f(x)`, which what the name declares tells apart
+    fn called<'t>(&self, function: Node<'t>) -> Option<Node<'t>> {
+        let mut function = function;
+        loop {
+            function = match function.kind() {
+                "parenthesized_expression" => first_operand(function)?,
+                "index_expression" => self.instantiated(function)?,
+                _ if is_pointer_indirection(function) => function.child_by_field_name("operand")?,
+                _ => return Some(function),
+            };
+        }
     }
 
     fn stepped(&self, path: String, step: Step<'_>) -> Option<String> {

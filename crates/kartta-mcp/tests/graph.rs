@@ -2379,6 +2379,46 @@ func held(s struct{ E }) {
     );
 }
 
+#[test]
+fn a_go_conversion_to_a_parenthesized_type_binds_as_the_bare_one() {
+    let source = "package a
+
+import \"unsafe\"
+
+type E struct{ Data int }
+
+func (E) M() {}
+
+type Z struct{}
+
+func (Z) M() {}
+
+func plain(s struct{ Data int }) { E(s).M() }
+
+func pointer(p unsafe.Pointer) { (*E)(p).M() }
+
+func local(p unsafe.Pointer) {
+\ttype L struct{ E }
+\t(*L)(p).M()
+}
+
+func held(p unsafe.Pointer) {
+\tconverted := (*E)(p)
+\tconverted.M()
+}
+";
+
+    assert_eq!(
+        methods_bound_by(source, &["plain", "pointer", "local", "held"]),
+        each_binds(&[
+            ("plain", "a.E.M"),
+            ("pointer", "a.E.M"),
+            ("local", "a.E.M"),
+            ("held", "a.E.M"),
+        ]),
+    );
+}
+
 const GO_BODY_TYPES: &str = "package a
 
 type E struct{}

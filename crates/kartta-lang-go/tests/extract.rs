@@ -2141,6 +2141,52 @@ func (r Recv) F(g G, q pkg.G) {
 }
 
 #[test]
+fn a_parenthesized_conversion_or_callee_spells_what_the_bare_name_does() {
+    let raw = extract(
+        br"package p
+
+func f(x X, held *G, s S, fs []G) {
+	(*T)(x).A()
+	(T)(x).B()
+	(*pkg.T)(x).C()
+	((*T))(x).D()
+	(*T[int])(x).E()
+	([]T)(x)[0].F()
+	(*held)(x).H()
+	(s.make)(x).I()
+	converted := (*T)(nil)
+	converted.J()
+	type L struct{}
+	(*L)(x).K()
+	(map[K]V)(x)[0].M()
+	(fs[0])(x).N()
+	fs[0](x)[0].O()
+}
+",
+    );
+
+    assert_eq!(
+        receivers(&raw),
+        [
+            ("A", Some("T()")),
+            ("B", Some("T()")),
+            ("C", Some("pkg.T()")),
+            ("D", Some("T()")),
+            ("E", Some("T()")),
+            ("F", Some("T")),
+            ("H", Some("G~()")),
+            ("I", Some("S.make()")),
+            ("J", Some("T()")),
+            ("K", Some("{1}")),
+            ("M", Some("V")),
+            ("N", Some("")),
+            ("O", Some("")),
+        ],
+        "an element of `fs` is no function the path can name"
+    );
+}
+
+#[test]
 fn a_type_a_body_declares_is_spelled_by_its_symbol_from_its_identifier_on() {
     let raw = extract(
         br"package p
