@@ -16,7 +16,8 @@
 //! - **The queries.** A name's references query selects as the explicit `find_references` does, and each definition
 //!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
 //!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
-//!   a field and the deeper levels; for a type others name as a parent, its implementations, at most [`IMPLEMENTORS`].
+//!   a field and the deeper levels; for a type others name as a parent, its implementations, and for a method, the
+//!   methods that override or implement it, at most [`IMPLEMENTORS`] of each.
 //!   A name's queries of one graph share what they resolve, so that graph resolves the name once for them all.
 //!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
 //!   includers, the references of each type it defines for its uses as a type and of each function or method read as
@@ -343,7 +344,7 @@ pub(super) enum Section<'g> {
 pub(super) struct Usages<'g> {
     pub(super) family: &'g str,
     pub(super) symbol: Definition<'g>,
-    /// Every bound site and implementor, each with the level it sits at: 1 for a site of the symbol itself.
+    /// Every bound site, implementor and override, each with the level it sits at: 1 for a site of the symbol itself.
     pub(super) rows: Vec<Row<'g>>,
     /// The files whose top level calls or uses the symbol, or a caller of it, each with its first such line.
     pub(super) top_level: Vec<FileScope<'g>>,
@@ -356,6 +357,8 @@ pub(super) struct Usages<'g> {
     /// For a callable, the uses of its name outside a call that bound no definition, in the engine's order.
     pub(super) ambiguous_uses: Vec<Ambiguous<'g>>,
     pub(super) implementors_left_out: ImplementorsLeftOut,
+    /// The overrides of a method the engine counts past those it lists.
+    pub(super) overrides_unlisted: usize,
     /// The caller levels the call asked for, and what the walk over them left out.
     pub(super) depth: u32,
     pub(super) unexpanded: usize,
@@ -409,6 +412,9 @@ pub(super) enum Used<'g> {
         by_methods: bool,
         registered: bool,
     },
+    /// Overrides it, or implements it where its own type is an interface or a trait, declared by a type so many parents
+    /// below its own.
+    Overrides { depth: u32, implements: bool },
 }
 
 /// The users of every definition a file holds, outside the file.
@@ -625,7 +631,7 @@ impl<'g> Ask<'g, '_> {
     }
 
     /// The usages of the symbol `references` selected in `graph`: its sites, and for a callable the callers a walk
-    /// reaches to the call's depth, and for a type its implementors.
+    /// reaches to the call's depth, for a type its implementors, and for a method its overrides.
     fn usages(
         &self,
         (family, graph): (&'g str, &'g Graph),
@@ -670,10 +676,7 @@ impl<'g> Ask<'g, '_> {
             }));
             top_level.extend(walk.file_scope.iter().filter(|scope| scope.depth > 1));
         }
-        let sites = references
-            .sites
-            .iter()
-            .filter(|site| walk.is_none() || !site.call);
+        let sites = (references.sites.iter()).filter(|site| walk.is_none() || !site.call);
         rows.extend(sites.map(|site| Row {
             file: site.site_of.file,
             line: site.line,
@@ -690,6 +693,8 @@ impl<'g> Ask<'g, '_> {
         }));
         let (implementors, implementors_left_out) = implementors(graph, &symbol);
         rows.extend(implementors);
+        let (overrides, overrides_unlisted) = overrides(graph, &symbol);
+        rows.extend(overrides);
         let loose = left_out_below(self.floor, walk.as_ref(), &mut rows, &mut top_level);
         let callable = walk.is_some();
         let (ambiguous, ambiguous_uses): (Vec<Ambiguous<'g>>, Vec<Ambiguous<'g>>) =
@@ -704,6 +709,7 @@ impl<'g> Ask<'g, '_> {
             ambiguous,
             ambiguous_uses,
             implementors_left_out,
+            overrides_unlisted,
             depth: self.depth,
             unexpanded: walked.unexpanded,
             turned_away: walked.turned_away,
@@ -888,6 +894,35 @@ fn implementors<'g>(
         registrations: found.outside_registrations.len(),
     };
     (rows, left_out)
+}
+
+/// The rows of the methods that override or implement `symbol` when it is a method, with how many the engine counts
+/// past them.
+fn overrides<'g>(graph: &'g Graph, symbol: &Definition<'g>) -> (Vec<Row<'g>>, usize) {
+    if symbol.kind != SymbolKind::Method {
+        return (Vec::new(), 0);
+    }
+    let Some(found) = graph.overrides(pinned(symbol), u32::MAX, IMPLEMENTORS) else {
+        return (Vec::new(), 0);
+    };
+    let implements = (found.owner)
+        .is_some_and(|owner| matches!(owner.kind, SymbolKind::Interface | SymbolKind::Trait));
+    let rows = (found.found.iter())
+        .map(|method| Row {
+            file: method.symbol.file,
+            line: method.symbol.line,
+            depth: 1,
+            used: Used::Overrides {
+                depth: method.depth,
+                implements,
+            },
+            holder: method.symbol,
+            target: None,
+            confidence: 95,
+            in_closure: false,
+        })
+        .collect();
+    (rows, found.total - found.found.len())
 }
 
 /// The users of the definitions `segment` holds, outside `file`: their callers, a value's users, a type's uses as a

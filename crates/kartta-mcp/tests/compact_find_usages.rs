@@ -12,6 +12,7 @@
 )]
 mod common;
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -75,9 +76,11 @@ fn a_symbol_lists_each_place_that_calls_it_with_its_line_its_holder_and_its_mark
          \x20 11: s.Greet(\"z\")  [call in a closure in main.main]\n\
          \x20 16: s.Greet(\"x\")  [call in main.run]\n\
          \n\
-         == pkg.Greeter.Greet (go method) pkg/service.go:5: 1 call in 1 file\n\
+         == pkg.Greeter.Greet (go method) pkg/service.go:5: 1 call, 1 implementation in 2 files\n\
          cmd/app/main.go\n\
          \x20 9: g.Greet(\"y\")  [call in main.main]\n\
+         pkg/service.go\n\
+         \x20 19: func (s *Service) Greet(name string) string {  [implemented by pkg.Service.Greet]\n\
          a closure runs when it is called, not necessarily when the definition that holds it runs"
     );
     assert_eq!(
@@ -257,6 +260,70 @@ fn a_python_abc_lists_a_class_registered_with_it_and_counts_those_outside_the_gr
          p/abcs.py\n\
          \x20 20: @Sized.register  [first use in file-level code]\n\
          2 registrations register classes that bind to no one type of the graph"
+    );
+}
+
+#[test]
+fn a_method_lists_the_methods_that_override_it_with_how_far_below_their_types_lie() {
+    let tree = tree(&[(
+        "shapes.py",
+        "class Shape:\n    def area(self):\n        return 0\n\n\nclass Circle(Shape):\n    def area(self):\n        \
+         return 1\n\n\nclass Ring(Circle):\n    def area(self):\n        return 2\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Shape.area"}));
+
+    assert_eq!(
+        answer,
+        "== shapes.Shape.area (python method) shapes.py:2-3: 2 overrides in 1 file\n\
+         shapes.py\n\
+         \x20 7: def area(self):  [overridden by shapes.Circle.area]\n\
+         \x20 12: def area(self):  [overridden by shapes.Ring.area, 2 parents away]"
+    );
+}
+
+#[test]
+fn a_trait_method_lists_the_methods_of_its_impls_as_implementations() {
+    let tree = tree(&[(
+        "src/lib.rs",
+        "pub trait Shape {\n    fn area(&self) -> u32;\n}\n\npub struct Square;\n\nimpl Shape for Square {\n    \
+         fn area(&self) -> u32 {\n        1\n    }\n}\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Shape::area"}));
+
+    assert_eq!(
+        answer,
+        "== Shape::area (rust method) src/lib.rs:2: 1 implementation in 1 file\n\
+         src/lib.rs\n\
+         \x20 8: fn area(&self) -> u32 {  [implemented by Square::area]"
+    );
+}
+
+#[test]
+fn a_method_counts_the_overrides_past_those_it_reads() {
+    let mut source = String::from("class Base:\n    def run(self):\n        pass\n");
+    for at in 0..=500 {
+        let _ = write!(
+            source,
+            "\n\nclass Job{at}(Base):\n    def run(self):\n        pass\n"
+        );
+    }
+    let tree = tree(&[("jobs.py", source.as_str())]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Base.run"}));
+
+    assert!(
+        answer
+            .starts_with("== jobs.Base.run (python method) jobs.py:2-3: 500 overrides in 1 file\n"),
+        "{answer}"
+    );
+    assert!(
+        answer.contains("\n1 more overriding or implementing methods not read"),
+        "{answer}"
     );
 }
 
