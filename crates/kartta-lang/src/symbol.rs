@@ -298,9 +298,10 @@ pub struct Symbol {
     /// The type or namespace that declares a member, as written.
     pub owner: Option<String>,
     /// The types this definition extends or implements, as written; the implementations of a type are found from
-    /// these. A function's first names the type it is an extension of, where the language declares such functions, and
-    /// so does a method's, the type of the parameter that takes the value a call is written on, as a C# extension
-    /// method's `this` parameter does.
+    /// these. A function's or a property's first names the type it is an extension of, where the language declares
+    /// such extensions, and so does a method's, the type of the parameter that takes the value a call is written on,
+    /// as a C# extension method's `this` parameter does; a second gives the bound where the first names a type
+    /// parameter.
     pub parents: Vec<String>,
     /// The one-based line the definition starts on.
     pub line: u32,

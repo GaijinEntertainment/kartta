@@ -150,11 +150,20 @@ impl RawExtraction {
         }
         if reader.at < reader.bytes.len() {
             let uses = reader.seq(Reader::len)?;
-            if uses.is_empty() {
+            if uses.is_empty() && reader.at == reader.bytes.len() {
                 return Err(Malformed);
             }
             for at in uses {
                 raw.uses.get_mut(at).ok_or(Malformed)?.in_closure = true;
+            }
+        }
+        if reader.at < reader.bytes.len() {
+            let unseen = reader.seq(Reader::len)?;
+            if unseen.is_empty() {
+                return Err(Malformed);
+            }
+            for at in unseen {
+                raw.calls.get_mut(at).ok_or(Malformed)?.on_an_unseen_value = true;
             }
         }
         Ok(raw)
@@ -242,18 +251,21 @@ impl Writer<'_> {
         }
     }
 
-    // constraint: the closure marks ride after every other record, as the positions of the calls a closure holds, then
-    // of the local calls, then of the uses where a closure holds one; an extraction with none writes nothing, and one
-    // whose closures hold no use writes no third list, so each is written as before the marks it lacks existed
+    // constraint: the marks ride after every other record, as the positions of the calls a closure holds, then of the
+    // local calls, then of the uses a closure holds, then of the calls on an unseen value; an extraction with none
+    // writes nothing, and one that lacks the last of these marks writes no list for them, so each is written as before
+    // the marks it lacks existed
     fn closures(&mut self, calls: &[CallRef], local_calls: &[LocalCall], uses: &[UseRef]) {
-        let calls = marked(calls.iter().map(|call| call.in_closure));
-        let local_calls = marked(local_calls.iter().map(|call| call.in_closure));
-        let uses = marked(uses.iter().map(|site| site.in_closure));
-        if calls.is_empty() && local_calls.is_empty() && uses.is_empty() {
+        let lists = [
+            marked(calls.iter().map(|call| call.in_closure)),
+            marked(local_calls.iter().map(|call| call.in_closure)),
+            marked(uses.iter().map(|site| site.in_closure)),
+            marked(calls.iter().map(|call| call.on_an_unseen_value)),
+        ];
+        let Some(last) = lists.iter().rposition(|positions| !positions.is_empty()) else {
             return;
-        }
-        let lists = 2 + usize::from(!uses.is_empty());
-        for positions in [calls, local_calls, uses].into_iter().take(lists) {
+        };
+        for positions in &lists[..=last.max(1)] {
             let written = self.len(positions.len());
             for &at in &positions[..written] {
                 self.uint(u32::try_from(at).unwrap_or(u32::MAX));
@@ -523,6 +535,7 @@ impl<'a> Reader<'a> {
             initializes_by_default: marks & INITIALIZES_BY_DEFAULT != 0,
             made_by_a_container: marks & MADE_BY_A_CONTAINER != 0,
             in_closure: false,
+            on_an_unseen_value: false,
             arguments,
             argument_types: None,
         })
@@ -681,6 +694,7 @@ mod tests {
                 initializes_by_default: false,
                 made_by_a_container: container,
                 in_closure: false,
+                on_an_unseen_value: false,
                 arguments,
                 argument_types: None,
             };
@@ -725,6 +739,7 @@ mod tests {
             },
             CallRef {
                 in_closure: true,
+                on_an_unseen_value: true,
                 ..call(
                     (SymbolId(0), "parse", None),
                     10,
@@ -795,6 +810,7 @@ mod tests {
                 initializes_by_default: false,
                 made_by_a_container: false,
                 in_closure: false,
+                on_an_unseen_value: false,
                 arguments: 0,
                 argument_types: None,
             };
@@ -844,6 +860,27 @@ mod tests {
 
         assert_eq!(bytes, [encoded(&unmarked), vec![0, 0, 1, 1]].concat());
         assert_eq!(RawExtraction::decode(&bytes), Some(marked));
+    }
+
+    #[test]
+    fn the_calls_on_an_unseen_value_ride_as_a_fourth_list_that_only_such_a_call_writes() {
+        let call = |line| CallRef::new(SymbolId(0), "parse".to_owned(), None, line);
+        let unmarked = RawExtraction {
+            symbols: vec![Symbol::new("f", SymbolKind::Function, 1, 3)],
+            calls: vec![call(2), call(3)],
+            ..RawExtraction::default()
+        };
+        let mut marked = unmarked.clone();
+        marked.calls[1].on_an_unseen_value = true;
+        let with_lists = |lists: &[u8]| [&encoded(&unmarked), lists].concat();
+
+        let bytes = encoded(&marked);
+
+        assert_eq!(bytes, with_lists(&[0, 0, 0, 1, 1]));
+        assert_eq!(RawExtraction::decode(&bytes), Some(marked));
+        for lists in [&[0, 0, 0][..], &[0, 0, 0, 0], &[0, 0, 0, 1, 2]] {
+            assert_eq!(RawExtraction::decode(&with_lists(lists)), None, "{lists:?}");
+        }
     }
 
     #[test]
