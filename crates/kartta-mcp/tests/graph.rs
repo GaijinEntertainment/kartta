@@ -2776,9 +2776,18 @@ fn a_go_closure_reads_a_field_through_the_type_its_enclosing_function_declares()
                 r#"total="3" files="1" reads="1" writes="1" updates="1" passed_over="1">"#,
             ),
             r#"<file path="app/app.go" total="3">"#,
-            r#"<ref name="Second" qn="app.Second" lines="10-19" role="consumer" site="write" at="15" in_closure="true"/>"#,
-            r#"<ref name="Second" qn="app.Second" lines="10-19" role="consumer" site="update" at="16" in_closure="true"/>"#,
-            r#"<ref name="Second" qn="app.Second" lines="10-19" role="consumer" site="read" at="17" in_closure="true"/>"#,
+            concat!(
+                r#"<ref name="Second" qn="app.Second" lines="10-19" role="consumer" "#,
+                r#"site="write" at="15" in_closure="true"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Second" qn="app.Second" lines="10-19" role="consumer" "#,
+                r#"site="update" at="16" in_closure="true"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Second" qn="app.Second" lines="10-19" role="consumer" "#,
+                r#"site="read" at="17" in_closure="true"/>"#,
+            ),
             "</file>",
             r#"<candidate name="Size" qn="app.fields.Size" kind="field" loc="app/app.go:5" sites="2"/>"#,
             "</match>",
