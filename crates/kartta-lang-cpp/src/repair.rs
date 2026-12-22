@@ -816,9 +816,31 @@ fn lone_macro_line(source: &[u8], line: usize, run: &mut MacroRun) -> Option<(us
             || CLASS_KEYS.contains(&word)
             || (OBJC_CLASS_KEYS.iter()).any(|key| source[code..].starts_with(key))
             || (source[code..].starts_with(b"}") && run.closes_a_namespace(source, code))
-            || (is_set_apart(&source[line_end..code]) && opens_a_namespace_body(source, line));
+            || (is_set_apart(&source[line_end..code]) && opens_a_namespace_body(source, line))
+            || (start > line && opens_a_block(source, code) && ends_a_whole_item(&source[..line]));
     }
     run.blanked.then_some((start, end))
+}
+
+// constraint: a macro that opens a block, a `try` one spells or a loop, `MY_TRY` above `{`, parses as the type of a
+// compound literal whose elements are the block's statements; the literal ends at the first `;`, the block's own `}`
+// closes the function, and the definitions and calls after it fall outside. The same two lines in an initializer are a
+// table's entry above another, `READ_METHODDEF` above `{NULL, NULL}`, whose braces hold clauses parted by commas alone
+/// Whether a brace group that holds a `;`, as only a block does, opens at `open`.
+fn opens_a_block(source: &[u8], open: usize) -> bool {
+    let mut depth = 0usize;
+    let mut at = open;
+    while let Some(&byte) = source.get(at) {
+        match byte {
+            b'{' => depth += 1,
+            b'}' if depth > 1 => depth -= 1,
+            b';' if depth > 0 => return true,
+            _ if depth == 0 || byte == b'}' => return false,
+            _ => {}
+        }
+        at += opaque_len(source, at);
+    }
+    false
 }
 
 /// The code a run of lone macro lines leads to, which every line of the run shares, so the run is scanned once, and
@@ -2841,6 +2863,28 @@ void free_fn() {}
             .map(|(row, _)| row + 1)
             .collect();
         assert_eq!(blanked, [2, 6]);
+        assert_eq!(repaired.len(), SOURCE.len());
+    }
+
+    #[test]
+    fn a_lone_macro_line_is_blanked_above_a_block_and_not_above_an_initializer_or_a_body() {
+        const SOURCE: &[u8] = b"void f()\n{\n  MY_TRY\n  {\n    g();\n  }\n  SCOPE_OUTER // no\n  { g(); }\n\
+                                \x20 int x = 0;\n  // note\n  SCOPE_OUTER\nSCOPE_INNER\n\n  { if (x) { g(); } }\n\
+                                \x20 AFTER_BLOCK\n  { g(); }\n  EMPTY_BLOCK\n  {}\n}\n\
+                                void annotated()\n  NO_ANALYSIS\n{\n  g();\n}\n\
+                                MAIN_FUNCTION\n{\n  g();\n}\n\
+                                static T t[] = {\n  FIRST_ROW\n  {\";\", ';', 0}, /* ; */\n  NEXT_ROW\n  {0}\n};\n";
+
+        let repaired = for_parse(SOURCE).expect("lone macros above blocks");
+
+        let lines: Vec<&[u8]> = repaired.split(|byte| *byte == b'\n').collect();
+        let blanked: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !line.is_empty() && line.iter().all(|byte| *byte == b' '))
+            .map(|(row, _)| row + 1)
+            .collect();
+        assert_eq!(blanked, [3, 11, 12, 15]);
         assert_eq!(repaired.len(), SOURCE.len());
     }
 
