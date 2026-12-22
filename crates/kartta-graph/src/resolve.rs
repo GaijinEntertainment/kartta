@@ -3392,9 +3392,10 @@ impl<'g> Cascade<'g> {
             return Err(UseMiss::Ambiguous);
         }
         let body = self.holder(site).unwrap_or(site);
+        let named = self.named(name);
         let mut fields = self
             .graph
-            .in_file(self.named(name), site.file)
+            .in_file(named, site.file)
             .iter()
             .copied()
             .filter(|&at| {
@@ -3402,12 +3403,26 @@ impl<'g> Cascade<'g> {
                     && self.holder(at).is_none_or(|holder| holder == body)
             });
         match (fields.next(), fields.next()) {
-            (Some(field), None) => Ok((field, confidence::SAME_FILE)),
+            (Some(field), None) => Ok((field, self.file_field_tier(named, field))),
             (None, _) if self.conventions.untyped_members == UntypedMembers::IncludedField => {
                 self.included_field(site.file, name)
             }
             (None, _) => Err(UseMiss::Ambiguous),
             (Some(_), Some(_)) => Err(UseMiss::AmbiguousField),
+        }
+    }
+
+    /// The tier a member use on a value of no known type binds `field` at, the one of its name, whose symbols are
+    /// `named`, that the use's own file declares.
+    fn file_field_tier(&self, named: &[SymbolAt], field: SymbolAt) -> u8 {
+        if self.conventions.untyped_members != UntypedMembers::FileFieldByName {
+            return confidence::SAME_FILE;
+        }
+        let another = |&at: &SymbolAt| at != field && self.graph.sym(at).kind == SymbolKind::Field;
+        if named.iter().any(another) {
+            confidence::FIRST_PARTY
+        } else {
+            confidence::UNIQUE
         }
     }
 
