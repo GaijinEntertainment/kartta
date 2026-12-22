@@ -1,9 +1,10 @@
 //! Member calls whose receiver spells a type path.
 
-use kartta_graph::{Graph, Limits, Miss, SiteCounts, SiteQuery};
+use kartta_graph::{Graph, Limits, Miss, Selector, SiteCounts, SiteQuery};
 use kartta_lang::{
-    Access, BuiltApart, Conventions, Extraction, Implements, MemberCalls, OwnMembers, Receiver,
-    Receivers, SameMethod, Symbol, SymbolFlags, SymbolId, SymbolKind, Twins, UseRef,
+    Access, BuiltApart, Conventions, Extraction, Implements, ImportBinding, IncludeRef,
+    MemberCalls, OwnMembers, RawReExport, ReExport, Receiver, ReceiverMembers, Receivers,
+    SameMethod, Symbol, SymbolFlags, SymbolId, SymbolKind, Twins, UseRef,
 };
 
 use crate::go_code::{callees_of, file, function, importing};
@@ -1851,6 +1852,564 @@ fn a_return_path_that_reaches_no_type_leaves_the_value_after_it_or_the_empty_rec
             .collect::<Vec<_>>(),
         [(3, Some(".held")), (4, Some(""))]
     );
+}
+
+fn unions(separator: Option<&'static str>) -> Graph {
+    let mut conventions = Conventions::default();
+    conventions.own_members = OwnMembers::Unreached;
+    conventions.owner_chain_separator = separator;
+    conventions.receivers = Receivers::ReturnPaths;
+    let calls = [
+        ("| Missing | Held", 2),
+        ("| Held | Other | Flag | Narrow", 3),
+        ("| Missing", 4),
+        ("|", 5),
+        ("| Empty | Missing | Flag", 6),
+        ("| ? | Empty", 7),
+        ("| Nested | Held", 8),
+        ("| Gone", 9),
+        ("| ? | Held", 10),
+        ("| ?", 11),
+    ]
+    .map(|(receiver, line)| {
+        let mut call = member_call(receiver, "drain", line);
+        call.arguments = 2;
+        call
+    });
+    let mut narrow = member("b.Narrow", "drain", SymbolKind::Method, 16);
+    narrow.most_arguments = 0;
+    let mut caller = file(
+        "a/a.ts",
+        "a",
+        vec![
+            function("a", "caller", 1),
+            member("a.Local", "drain", SymbolKind::Method, 20),
+        ],
+        calls.into(),
+    );
+    caller.bindings = vec![ImportBinding::new(
+        Some("Gone".to_owned()),
+        Some("absent.ts".to_owned()),
+        "Held".to_owned(),
+    )];
+    graph_of(
+        conventions,
+        &[
+            caller,
+            file(
+                "b/b.ts",
+                "b",
+                vec![
+                    typed("b", "Held", SymbolKind::Class, 1),
+                    member("b.Held", "drain", SymbolKind::Method, 2),
+                    typed("b", "Other", SymbolKind::Class, 4),
+                    member("b.Other", "drain", SymbolKind::Method, 5),
+                    typed("b", "Empty", SymbolKind::Class, 7),
+                    typed("b", "Flag", SymbolKind::Class, 9),
+                    member("b.Flag", "drain", SymbolKind::Field, 10),
+                    typed("b.Space", "Nested", SymbolKind::Class, 12),
+                    member("b.Space.Nested", "drain", SymbolKind::Method, 13),
+                    typed("b", "Narrow", SymbolKind::Class, 15),
+                    narrow,
+                ],
+                Vec::new(),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_union_binds_the_member_of_its_one_type_that_declares_it_and_no_other_of_the_caller_s_file() {
+    let graph = unions(Some("."));
+    let sites = graph.call_sites("a/a.ts").expect("the file is held");
+    let bound = sites.iter().filter_map(|site| {
+        let (callee, confidence) = site.binding.ok()?;
+        Some((site.line, site.receiver?, callee.qualified_name, confidence))
+    });
+    let unbound = graph.resolution(usize::MAX).unbound;
+
+    assert_eq!(
+        bound.collect::<Vec<_>>(),
+        [
+            (2, "| Missing | Held", "b.Held.drain", 85),
+            (7, "| ? | Empty", "a.Local.drain", 80),
+            (10, "| ? | Held", "b.Held.drain", 85),
+            (11, "| ?", "a.Local.drain", 80),
+        ],
+        "a type the extraction cannot name leaves the call to the tiers of a value where no other declares the member"
+    );
+    assert_eq!(
+        unbound
+            .iter()
+            .map(|unbound| (unbound.line, unbound.receiver, unbound.miss))
+            .collect::<Vec<_>>(),
+        [
+            (3, Some("Held | Other | Flag | Narrow"), Miss::Ambiguous),
+            (4, Some("Missing"), Miss::NotAdmitted),
+            (5, Some(""), Miss::NotAdmitted),
+            (6, Some("Empty | Missing | Flag"), Miss::NotAdmitted),
+            (8, Some("Nested | Held"), Miss::Ambiguous),
+            (9, Some("Gone"), Miss::NotAdmitted),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_several_types_of_a_union_is_ambiguous_for_the_members_of_those_alone() {
+    for (separator, nested, held) in [(None, vec![], vec![3]), (Some("."), vec![8], vec![3, 8])] {
+        let graph = unions(separator);
+        let ambiguous = |name: &str| {
+            let references = graph
+                .references(name, SiteQuery::new(usize::MAX))
+                .expect("the name selects a symbol");
+            let walk = graph
+                .callers(name, Limits::new(1).with_ambiguous(10))
+                .expect("the name selects a symbol");
+            let lines: Vec<u32> = walk.ambiguous_sites.iter().map(|site| site.line).collect();
+            assert_eq!(walk.ambiguous, lines.len(), "{separator:?} {name}");
+            assert_eq!(references.ambiguous, lines.len(), "{separator:?} {name}");
+            (lines, walk.ambiguous_other_arity)
+        };
+
+        assert_eq!(ambiguous("Nested.drain"), (nested, 0), "{separator:?}");
+        assert_eq!(ambiguous("Held.drain"), (held, 0), "{separator:?}");
+        assert_eq!(ambiguous("Other.drain"), (vec![3], 0), "{separator:?}");
+        assert_eq!(ambiguous("Narrow.drain"), (vec![], 1), "{separator:?}");
+        assert_eq!(ambiguous("Local.drain"), (vec![], 0), "{separator:?}");
+        assert_eq!(
+            ambiguous("Flag.drain"),
+            (vec![], 0),
+            "a field no call reaches"
+        );
+    }
+}
+
+/// The lines of the calls the walk over the callers of the method `name` of `path` lists as ambiguous, each counted.
+fn ambiguous_lines(graph: &Graph, path: &str, name: &str) -> Vec<u32> {
+    let walk = graph
+        .callers(
+            Selector::new(name, Some(path)),
+            Limits::new(1).with_ambiguous(10),
+        )
+        .expect("the name selects a symbol");
+    assert_eq!(walk.ambiguous, walk.ambiguous_sites.len(), "{path} {name}");
+    walk.ambiguous_sites.iter().map(|site| site.line).collect()
+}
+
+fn renaming(alias: &str, target: &str, source: &str) -> ImportBinding {
+    ImportBinding::new(
+        Some(alias.to_owned()),
+        Some(target.to_owned()),
+        source.to_owned(),
+    )
+}
+
+#[test]
+fn a_union_of_two_types_that_imports_rename_from_one_name_looks_each_up_in_its_own_file() {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+    let thing = |path: &str, package: &str, methods: &[&str]| {
+        let owner = format!("{package}.Thing");
+        let mut symbols = vec![typed(package, "Thing", SymbolKind::Class, 1)];
+        symbols.extend(
+            (2..)
+                .zip(methods)
+                .map(|(line, method)| member(&owner, method, SymbolKind::Method, line)),
+        );
+        file(path, package, symbols, Vec::new())
+    };
+    let calls = [
+        ("| Left | Right", "drain", 2),
+        ("| Left | Same", "drain", 3),
+        ("| Left | Right", "fill", 4),
+        ("| Right | Left", "fill", 5),
+    ]
+    .map(|(receiver, callee, line)| member_call(receiver, callee, line));
+    let mut caller = file(
+        "a/a.ts",
+        "a",
+        vec![function("a", "caller", 1)],
+        calls.into(),
+    );
+    caller.bindings = [("Left", "x/x.ts"), ("Right", "y/y.ts"), ("Same", "x/x.ts")]
+        .map(|(alias, target)| renaming(alias, target, "Thing"))
+        .into();
+    let graph = graph_of(
+        conventions,
+        &[
+            caller,
+            thing("x/x.ts", "x", &["drain"]),
+            thing("y/y.ts", "y", &["drain", "fill"]),
+            thing("z/z.ts", "z", &["drain"]),
+        ],
+    );
+
+    let sites = graph.call_sites("a/a.ts").expect("the file is held");
+    let bound: Vec<_> = (sites.iter())
+        .map(|site| {
+            (
+                site.line,
+                site.binding.map(|(callee, _)| callee.qualified_name),
+            )
+        })
+        .collect();
+    assert_eq!(
+        bound,
+        [
+            (2, Err(Miss::Ambiguous)),
+            (3, Ok("x.Thing.drain")),
+            (4, Ok("y.Thing.fill")),
+            (5, Ok("y.Thing.fill")),
+        ]
+    );
+    assert_eq!(ambiguous_lines(&graph, "x/x.ts", "Thing.drain"), [2]);
+    assert_eq!(ambiguous_lines(&graph, "y/y.ts", "Thing.drain"), [2]);
+    assert_eq!(
+        ambiguous_lines(&graph, "z/z.ts", "Thing.drain"),
+        [] as [u32; 0],
+        "a third type of the name stands outside the union"
+    );
+}
+
+#[test]
+fn a_union_s_one_type_an_import_renames_binds_the_type_it_reaches_beside_a_namesake_of_the_caller_s_file()
+ {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+    let thing = |path: &str, package: &str, method: &str| {
+        let owner = format!("{package}.Thing");
+        let symbols = vec![
+            typed(package, "Thing", SymbolKind::Class, 11),
+            member(&owner, method, SymbolKind::Method, 12),
+        ];
+        file(path, package, symbols, Vec::new())
+    };
+    for (imported, bound) in [
+        ("drain", Ok(("x.Thing.drain", 85))),
+        ("tick", Err(Miss::NotAdmitted)),
+    ] {
+        let mut caller = thing("a/a.ts", "a", "drain");
+        caller.symbols.insert(0, function("a", "caller", 1));
+        caller.calls = vec![member_call("| T", "drain", 2)];
+        caller.bindings = vec![renaming("T", "x/x.ts", "Thing")];
+        let graph = graph_of(conventions, &[caller, thing("x/x.ts", "x", imported)]);
+
+        let sites = graph.call_sites("a/a.ts").expect("the file is held");
+        let binding =
+            (sites[0].binding).map(|(callee, confidence)| (callee.qualified_name, confidence));
+        assert_eq!(binding, bound, "{imported}");
+    }
+}
+
+#[test]
+fn a_union_takes_a_member_of_the_caller_s_file_from_no_type_but_one_above_its_own() {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+    let local = |package: &str, method: &str| {
+        let owner = format!("{package}.Local");
+        vec![
+            typed(package, "Local", SymbolKind::Class, 20),
+            member(&owner, method, SymbolKind::Method, 21),
+        ]
+    };
+    let thing = |package: &str, parents: &[&str]| {
+        let mut thing = typed(package, "Thing", SymbolKind::Class, 30);
+        thing.parents = parents.iter().map(|&parent| parent.to_owned()).collect();
+        thing
+    };
+    let inherits = |package: &str, method: &str| {
+        let mut symbols = local(package, method);
+        symbols.push(thing(package, &["Local"]));
+        symbols
+    };
+    let declares = vec![
+        thing("a", &[]),
+        member("a.Thing", "drain", SymbolKind::Method, 31),
+    ];
+    let mut beside_a_parent = inherits("a", "tick");
+    beside_a_parent.push(member("a.Other", "drain", SymbolKind::Method, 41));
+    let bound = Ok("a.Local.drain");
+    let missed = Err(Miss::NotAdmitted);
+    let none = Vec::new;
+    for (case, receiver, (own, target), binding) in [
+        (
+            "declares here",
+            "| Local",
+            (local("a", "drain"), none()),
+            bound,
+        ),
+        (
+            "inherits here",
+            "| Thing",
+            (inherits("a", "drain"), none()),
+            bound,
+        ),
+        (
+            "inherits another",
+            "| Thing",
+            (beside_a_parent, none()),
+            missed,
+        ),
+        (
+            "its namesake inherits",
+            "| T",
+            (inherits("a", "drain"), vec![thing("x", &[])]),
+            missed,
+        ),
+        (
+            "inherits there",
+            "| T",
+            (local("a", "drain"), inherits("x", "tick")),
+            missed,
+        ),
+        (
+            "not held there",
+            "| T",
+            (declares, local("x", "tick")),
+            missed,
+        ),
+    ] {
+        let mut symbols = vec![function("a", "caller", 1)];
+        symbols.extend(own);
+        let calls = vec![member_call(receiver, "drain", 2)];
+        let mut caller = file("a/a.ts", "a", symbols, calls);
+        caller.bindings = vec![renaming("T", "x/x.ts", "Thing")];
+        let graph = graph_of(
+            conventions,
+            &[caller, file("x/x.ts", "x", target, Vec::new())],
+        );
+
+        let sites = graph.call_sites("a/a.ts").expect("the file is held");
+        let answer = sites[0].binding.map(|(callee, _)| callee.qualified_name);
+        assert_eq!(answer, binding, "{case}");
+    }
+}
+
+#[test]
+fn a_type_of_a_union_is_the_one_the_file_an_import_reaches_exports_under_the_name() {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+    let holding = |path: &str, package: &str, name: &str| {
+        let mut class = typed(package, name, SymbolKind::Class, 1);
+        name.clone_into(&mut class.qualified_name);
+        let drain = member(&format!("{package}.{name}"), "drain", SymbolKind::Method, 2);
+        file(path, package, vec![class, drain], Vec::new())
+    };
+    let exports = |local: &str, source: &str| {
+        let written = RawReExport::new(local.to_owned(), source.to_owned(), String::new());
+        let mut re_export = ReExport::from(written);
+        re_export.source_file = Some("x/x.ts".to_owned());
+        vec![re_export]
+    };
+    let empty = || file("b/b.ts", "b", Vec::new(), Vec::new());
+    for (mut barrel, re_exports, held, bound) in [
+        (empty(), exports("Plan", "Thing"), "Thing", "x.Thing.drain"),
+        (
+            holding("b/b.ts", "b", "Plan"),
+            exports("*", "*"),
+            "Plan",
+            "b.Plan.drain",
+        ),
+    ] {
+        barrel.re_exports = re_exports;
+        for (receiver, bindings) in [
+            ("| T", vec![renaming("T", "b/b.ts", "Plan")]),
+            ("| Plan", Vec::new()),
+        ] {
+            let several = format!("{receiver} | Other");
+            let calls = vec![
+                member_call(receiver, "drain", 2),
+                member_call(&several, "drain", 3),
+            ];
+            let mut caller = file("a/a.ts", "a", vec![function("a", "caller", 1)], calls);
+            caller.includes = vec![IncludeRef::new("b/b.ts".to_owned())];
+            caller.bindings = bindings;
+            let files = [
+                caller,
+                barrel.clone(),
+                holding("x/x.ts", "x", held),
+                holding("o/o.ts", "o", "Other"),
+            ];
+            let graph = graph_of(conventions, &files);
+
+            let sites = graph.call_sites("a/a.ts").expect("the file is held");
+            let bindings: Vec<_> = (sites.iter())
+                .map(|site| {
+                    (site.binding).map(|(callee, confidence)| (callee.qualified_name, confidence))
+                })
+                .collect();
+            assert_eq!(
+                bindings,
+                [Ok((bound, 85)), Err(Miss::Ambiguous)],
+                "{receiver}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_union_of_two_default_exports_with_no_name_of_their_own_is_ambiguous_among_both() {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+    let exporting = |path: &str, package: &str, name: &str| {
+        let symbols = vec![
+            typed(package, name, SymbolKind::Class, 1),
+            member(&format!("{package}.{name}"), "drain", SymbolKind::Method, 2),
+        ];
+        file(path, package, symbols, Vec::new())
+    };
+    let calls = vec![
+        member_call("| A | B", "drain", 2),
+        member_call("| A", "drain", 3),
+        member_call("| Named", "drain", 4),
+    ];
+    let mut caller = file("a/a.ts", "a", vec![function("a", "caller", 1)], calls);
+    let default = ImportBinding::DEFAULT_EXPORT;
+    caller.bindings = vec![
+        renaming("A", "x/x.ts", default),
+        renaming("B", "y/y.ts", default),
+        renaming("Named", "w/w.ts", default),
+    ];
+    let files = [
+        caller,
+        exporting("w/w.ts", "w", "Named"),
+        exporting("x/x.ts", "x", default),
+        exporting("y/y.ts", "y", default),
+        exporting("z/z.ts", "z", default),
+    ];
+    let graph = graph_of(conventions, &files);
+
+    let sites = graph.call_sites("a/a.ts").expect("the file is held");
+    let bindings: Vec<_> = (sites.iter())
+        .map(|site| (site.binding).map(|(callee, confidence)| (callee.qualified_name, confidence)))
+        .collect();
+    assert_eq!(
+        bindings,
+        [
+            Err(Miss::Ambiguous),
+            Ok(("x.default.drain", 85)),
+            Ok(("w.Named.drain", 85))
+        ]
+    );
+    for (path, lines) in [("x/x.ts", vec![2]), ("y/y.ts", vec![2]), ("z/z.ts", vec![])] {
+        assert_eq!(
+            ambiguous_lines(&graph, path, "default.drain"),
+            lines,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_two_types_that_inherit_the_member_is_ambiguous_for_the_members_a_lookup_inherits() {
+    let thing = |path: &str, package: &str, name: &str| {
+        let base = format!("{name}Base");
+        let mut derived = typed(package, name, SymbolKind::Class, 4);
+        derived.parents = vec![base.clone()];
+        let symbols = vec![
+            typed(package, &base, SymbolKind::Class, 1),
+            member(&format!("{package}.{base}"), "drain", SymbolKind::Method, 2),
+            derived,
+        ];
+        file(path, package, symbols, Vec::new())
+    };
+    let other = file(
+        "z/z.ts",
+        "z",
+        vec![
+            typed("z", "Other", SymbolKind::Class, 1),
+            member("z.Other", "drain", SymbolKind::Method, 2),
+        ],
+        Vec::new(),
+    );
+    for (members, left, right, beside_the_union) in [
+        (ReceiverMembers::Inherited, "Left", "Right", vec![]),
+        (ReceiverMembers::Inherited, "Thing", "Thing", vec![]),
+        (ReceiverMembers::Declared, "Left", "Right", vec![2]),
+        (ReceiverMembers::Declared, "Thing", "Thing", vec![2]),
+    ] {
+        let mut conventions = Conventions::default();
+        conventions.receivers = Receivers::ReturnPaths;
+        conventions.receiver_members = members;
+        let mut caller = file(
+            "a/a.ts",
+            "a",
+            vec![function("a", "caller", 1)],
+            vec![member_call("| A | B", "drain", 2)],
+        );
+        caller.bindings = vec![
+            renaming("A", "x/x.ts", left),
+            renaming("B", "y/y.ts", right),
+        ];
+        let graph = graph_of(
+            conventions,
+            &[
+                caller,
+                thing("x/x.ts", "x", left),
+                thing("y/y.ts", "y", right),
+                other.clone(),
+            ],
+        );
+
+        let sites = graph.call_sites("a/a.ts").expect("the file is held");
+        assert_eq!(
+            sites[0].binding.err(),
+            Some(Miss::Ambiguous),
+            "{members:?} {left}"
+        );
+        for (path, name, lines) in [
+            ("x/x.ts", format!("{left}Base.drain"), vec![2]),
+            ("y/y.ts", format!("{right}Base.drain"), vec![2]),
+            ("z/z.ts", "Other.drain".to_owned(), beside_the_union),
+        ] {
+            assert_eq!(
+                ambiguous_lines(&graph, path, &name),
+                lines,
+                "{members:?} {path} {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_alias_of_a_type_s_name_in_a_file_no_import_reaches_admits_no_namesake_beside_the_union() {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+    let plain = |path: &str, package: &str, kind| {
+        file(
+            path,
+            package,
+            vec![typed(package, "Plain", kind, 1)],
+            Vec::new(),
+        )
+    };
+    for (target, bound) in [
+        ("b/b.ts", Err(Miss::NotAdmitted)),
+        ("c/c.ts", Ok("a.Local.drain")),
+    ] {
+        let mut caller = file(
+            "a/a.ts",
+            "a",
+            vec![
+                function("a", "caller", 1),
+                member("a.Local", "drain", SymbolKind::Method, 20),
+            ],
+            vec![member_call("| P", "drain", 2)],
+        );
+        caller.bindings = vec![renaming("P", target, "Plain")];
+        let graph = graph_of(
+            conventions,
+            &[
+                caller,
+                plain("b/b.ts", "b", SymbolKind::Class),
+                plain("c/c.ts", "c", SymbolKind::TypeAlias),
+            ],
+        );
+
+        let sites = graph.call_sites("a/a.ts").expect("the file is held");
+        let binding = sites[0].binding.map(|(callee, _)| callee.qualified_name);
+        assert_eq!(binding, bound, "{target}");
+    }
 }
 
 fn field_paths() -> Graph {

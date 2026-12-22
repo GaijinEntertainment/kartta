@@ -110,7 +110,9 @@ pub struct Unbound<'g> {
     /// `os.Getenv()`, or else the type path of the receiver's value, `T` for `t.M()` on a `t T` and `T()` for
     /// `T(s).M()`, a type a body declares spelled `{n}` by the index of its symbol in the file, empty where the walk
     /// knows no type; otherwise the receiver as the convention spells what the call writes. A path of calls or a field
-    /// the language spells for the cascade to follow is read as the owner it reaches. `None` for a call with none.
+    /// the language spells for the cascade to follow is read as the owner it reaches, and a union the cascade picks no
+    /// type of as the names of its types, `Project | Task`, or as empty where the walk cannot name one of them and none
+    /// declares the member. `None` for a call with none.
     pub receiver: Option<&'g str>,
     /// Why it bound none.
     pub miss: Miss,
@@ -125,8 +127,9 @@ impl<'g> Unbound<'g> {
                 .strings
                 .resolve(call.written_callee.unwrap_or(call.callee)),
             receiver: call
-                .receiver
-                .map(|receiver| graph.strings.resolve(receiver)),
+                .shown_receiver()
+                .map(|receiver| graph.strings.resolve(receiver))
+                .map(|spelled| spelled.trim_start_matches(['|', ' '])),
             miss,
         }
     }
@@ -143,9 +146,9 @@ pub struct CallSite<'g> {
     /// The callee as the call writes it, without the separator that starts a call written from the root.
     pub callee: &'g str,
     /// The receiver as the extraction spells it under the language's [`Receivers`](kartta_lang::Receivers)
-    /// convention, a path of calls or of fields as written, a receiver on a class without the separator after the
-    /// class; empty where the extraction spells none, as for Rust's `self.index.inner.go()`. `None` for a bare call:
-    /// a local call, and a bare call the extraction spells with the bodies a library pastes around it.
+    /// convention, a path of calls or of fields or a union as written, a receiver on a class without the separator
+    /// after the class; empty where the extraction spells none, as for Rust's `self.index.inner.go()`. `None` for a
+    /// bare call: a local call, and a bare call the extraction spells with the bodies a library pastes around it.
     pub receiver: Option<&'g str>,
     /// The definition the call binds, a declaration as the definition it links to, with the
     /// [`confidence`](crate::confidence) of the tier that bound it, or why it bound none. The twins a language's

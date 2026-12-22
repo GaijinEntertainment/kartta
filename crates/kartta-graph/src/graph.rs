@@ -12,7 +12,7 @@ use kartta_lang::{
 };
 
 use crate::order::PathOrder;
-use crate::resolve::derives;
+use crate::resolve::{derives, types_of};
 use crate::stored::{
     Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
     StoredCallable, StoredFile, StoredImplSite, StoredLocalCall, StoredReExport,
@@ -1216,6 +1216,10 @@ impl Graph {
                         receiver.and_then(|receiver| receiver.split_once("()|"))
                 {
                     self.strings.intern(name);
+                }
+                let union = receiver.filter(|receiver| return_paths && receiver.starts_with('|'));
+                for name in union.into_iter().flat_map(types_of) {
+                    self.strings.intern(name.trim_start_matches('?'));
                 }
                 if inherited_fields && receiver.is_some_and(|receiver| receiver.starts_with("->")) {
                     self.strings.intern("");

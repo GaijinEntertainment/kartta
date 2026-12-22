@@ -38,6 +38,28 @@ enum ConstantValue<'g> {
     Holds(&'g str, bool),
 }
 
+/// The names a receiver that spells a union under [`Receivers::ReturnPaths`] gives its types.
+pub(crate) fn types_of(union: &str) -> impl Iterator<Item = &str> {
+    union
+        .split('|')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// What the graph found of the type a receiver spells as a path of calls or a union, which it read in place of a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReceiverType {
+    /// Nothing, as of a receiver that spells a name or no type.
+    Unread,
+    /// The graph holds no definition of the type, or of any type of the union.
+    Outside,
+    /// The union names a type the graph holds, and none of those declares a member of the call's name: the union as the
+    /// call spells it, since the receiver is one of its types.
+    Undeclaring(Str),
+    /// Several types of the union each declare a member of the call's name.
+    Several,
+}
+
 #[derive(Debug, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -70,8 +92,7 @@ pub(crate) struct Call {
     pub(crate) initializes_by_default: bool,
     pub(crate) made_by_a_container: bool,
     pub(crate) names_no_type: bool,
-    /// The receiver is the type a path of calls returns, which the graph holds no definition of.
-    pub(crate) returns_a_type_outside_the_graph: bool,
+    pub(crate) receiver_type: ReceiverType,
     /// Whether a closure in the caller's code holds the call, as [`kartta_lang::CallRef::in_closure`] says.
     pub(crate) in_closure: bool,
     /// Whether the call may run on a value no definition around it shows, as
@@ -108,7 +129,7 @@ impl Call {
             initializes_by_default: false,
             made_by_a_container: false,
             names_no_type: false,
-            returns_a_type_outside_the_graph: false,
+            receiver_type: ReceiverType::Unread,
             in_closure: false,
             on_an_unseen_value: false,
             arguments: 0,
@@ -120,6 +141,14 @@ impl Call {
 
     pub(crate) const fn caller_at(&self) -> SymbolAt {
         SymbolAt::new(self.file, self.caller)
+    }
+
+    /// The receiver an answer shows: the whole union where the cascade read it as one of its types in vain.
+    pub(crate) const fn shown_receiver(&self) -> Option<Str> {
+        match self.receiver_type {
+            ReceiverType::Undeclaring(union) => Some(union),
+            _ => self.receiver,
+        }
     }
 
     const fn form(&self) -> (bool, bool, bool, u8, bool, bool) {
@@ -274,7 +303,7 @@ impl<'g> Cascade<'g> {
                     initializes_by_default: call.initializes_by_default(),
                     made_by_a_container: call.is_made_by_a_container(),
                     names_no_type: self.graph.names_no_type(site.file),
-                    returns_a_type_outside_the_graph: false,
+                    receiver_type: ReceiverType::Unread,
                     in_closure: call.is_in_closure(),
                     on_an_unseen_value: call.is_on_an_unseen_value(),
                     arguments: call.arguments(),
@@ -304,7 +333,7 @@ impl<'g> Cascade<'g> {
                     initializes_by_default: false,
                     made_by_a_container: false,
                     names_no_type: false,
-                    returns_a_type_outside_the_graph: false,
+                    receiver_type: ReceiverType::Unread,
                     in_closure: call.is_in_closure(),
                     on_an_unseen_value: false,
                     arguments: 0,
@@ -610,6 +639,7 @@ impl<'g> Cascade<'g> {
         match pick {
             Pick::FreeTarget(call) => self.free_target(call, candidates),
             Pick::PackageLevel => candidates.find(|&at| self.is_package_level(at)),
+            Pick::Type => candidates.find(|&at| self.graph.sym(at).kind.is_type()),
         }
     }
 
@@ -1674,6 +1704,9 @@ impl<'g> Cascade<'g> {
         if let Some(bound) = call.on_an_instance {
             return bound;
         }
+        if call.receiver_type == ReceiverType::Several {
+            return Err(Miss::Ambiguous);
+        }
         if let Some(bound) = self.through_binding(call) {
             return bound;
         }
@@ -1779,6 +1812,9 @@ impl<'g> Cascade<'g> {
                 ..call
             };
         }
+        if let Some(union) = call.receiver.filter(|_| spelled.starts_with('|')) {
+            return self.on_a_union(call, union);
+        }
         let (path, value) = spelled.split_once('|').unwrap_or((spelled, ""));
         let owner = if let Some((owner, field)) = path.split_once("::.") {
             self.field_path_owner(&call, owner, field)
@@ -1791,8 +1827,11 @@ impl<'g> Cascade<'g> {
         Call {
             receiver: owner.map(|(owner, _)| owner).or_else(|| strings.get(value)),
             receiver_file: owner.map_or(call.receiver_file, |(_, file)| file),
-            returns_a_type_outside_the_graph: owner
-                .is_some_and(|(owner, _)| self.holds_no_type(owner)),
+            receiver_type: if owner.is_some_and(|(owner, _)| self.holds_no_type(owner)) {
+                ReceiverType::Outside
+            } else {
+                ReceiverType::Unread
+            },
             ..call
         }
     }
@@ -1849,6 +1888,133 @@ impl<'g> Cascade<'g> {
         };
         (self.graph.sym(class).kind == SymbolKind::Class && confidence >= confidence::UNIQUE)
             .then_some((class, tier))
+    }
+
+    // constraint: a call on a union the caller narrows runs the member of one of its types, so the one type that
+    // declares the name is the receiver, and several leave the call ambiguous; a union none of whose types the graph
+    // holds calls into code outside the graph
+    fn on_a_union(&self, call: Call, union: Str) -> Call {
+        let strings = &self.graph.strings;
+        let mut undeclaring = None;
+        let mut declaring: Option<(Str, SymbolAt)> = None;
+        for (name, member) in self.members_on(call, union) {
+            match member {
+                Some(at) if declaring.is_some_and(|(_, declared)| declared != at) => {
+                    return Call {
+                        receiver_type: ReceiverType::Several,
+                        ..call
+                    };
+                }
+                Some(at) => declaring = Some((name, at)),
+                None => undeclaring = undeclaring.or(Some(name)),
+            }
+        }
+        let local = (declaring.map(|(_, at)| at)).filter(|at| at.file != call.file);
+        let (receiver, receiver_type) = if let Some((name, _)) = declaring {
+            (Some(name), ReceiverType::Unread)
+        } else if types_of(strings.resolve(union)).any(|name| name == "?") {
+            (strings.get(""), ReceiverType::Unread)
+        } else if undeclaring.is_some() {
+            (undeclaring, ReceiverType::Undeclaring(union))
+        } else {
+            (call.receiver, ReceiverType::Outside)
+        };
+        Call {
+            receiver,
+            receiver_type,
+            local,
+            ..call
+        }
+    }
+
+    // constraint: an import names the type of one file, and the owner tier, which reads a name alone, takes a namesake
+    // nearer to the caller, one of its file first, so a type an import names is looked up in the file it reaches
+    /// The types of `union` the graph can hold, as [`held_types`](Self::held_types) names them, each with the member of
+    /// the call's name it declares.
+    fn members_on(
+        &self,
+        call: Call,
+        union: Str,
+    ) -> impl Iterator<Item = (Str, Option<SymbolAt>)> + '_ {
+        self.held_types(call.file, union).map(move |(name, file)| {
+            let on_the_type = Call {
+                receiver: Some(name),
+                ..call
+            };
+            let candidates = self.candidates(&on_the_type);
+            let member = if file == call.file {
+                self.member_of_the_receiver_s_owner(&on_the_type, &candidates)
+            } else {
+                self.member_of_a_type(
+                    &on_the_type,
+                    &self.types_reached(call.file, (name, file)),
+                    &candidates,
+                )
+            };
+            (name, member)
+        })
+    }
+
+    /// The types of `name` that a lookup from `file` reaches first. Where it reaches none, every type of the name for a
+    /// lookup from the `caller`'s file itself, and none for one from the file an import names.
+    fn types_reached(&self, caller: u32, (name, file): (Str, u32)) -> Vec<SymbolAt> {
+        let types: Vec<SymbolAt> = (self.named(name).iter().copied())
+            .filter(|&at| self.graph.sym(at).kind.is_type())
+            .collect();
+        let reached = self.reached_tier(file, &types).into_owned();
+        if reached.is_empty() && file == caller {
+            types
+        } else {
+            reached
+        }
+    }
+
+    /// The names the graph can hold the types `union` spells in `file` under, those outside the graph left out, each
+    /// with the file the lookup of the type starts from.
+    fn held_types(&self, file: u32, union: Str) -> impl Iterator<Item = (Str, u32)> + '_ {
+        types_of(self.graph.strings.resolve(union))
+            .filter_map(move |name| self.type_in_the_graph(file, name))
+    }
+
+    /// The name the graph can hold the type `name` spells in `file` under: what an import reaches where one binds the
+    /// name to a file the graph holds, `default` for a default import of a type with no name of its own, and the name
+    /// itself for another default import and for a type the graph holds. With it the file the import reaches, or `file`
+    /// where none binds the name. A name that a re-export behind an import gives a type stands for that type, with its
+    /// file. `None` for a type outside the graph.
+    fn type_in_the_graph(&self, file: u32, name: &str) -> Option<(Str, u32)> {
+        let name = self.graph.strings.get(name)?;
+        if let Some((target, source)) = self.binding_and_source(file, name) {
+            let target = self.graph.slot_of(target?)?;
+            let handed_on = (self.type_declared_in(target, source).is_none())
+                .then(|| self.type_re_exported_as(source, &[target]))
+                .flatten();
+            return handed_on.or(Some((source, target)));
+        }
+        let defaults = &self.bindings(file).defaults;
+        if let Some(&(_, module)) = defaults.iter().find(|&&(held, _)| held == name) {
+            let unnamed =
+                (self.graph.strings.get(ImportBinding::DEFAULT_EXPORT)).filter(|&default| {
+                    (self.graph.in_file(self.named(default), module).iter())
+                        .any(|&at| self.graph.sym(at).kind.is_type())
+                });
+            return Some((unnamed.unwrap_or(name), module));
+        }
+        if self.holds_no_type(name) {
+            return self.type_re_exported_as(name, &self.includes(file));
+        }
+        Some((name, file))
+    }
+
+    /// The name and the file of the type that a re-export of one of `files` hands on as `name`.
+    fn type_re_exported_as(&self, name: Str, files: &[u32]) -> Option<(Str, u32)> {
+        let mut walk = ReExportWalk {
+            cascade: self,
+            pick: Pick::Type,
+            visited: HashSet::default(),
+        };
+        (files.iter())
+            .find_map(|&file| walk.follow(file, name))
+            .map(|at| (self.graph.sym(at).name, at.file))
     }
 
     // constraint: a call returns the return type of the signature it resolves, and a member of its value is looked up
@@ -2157,6 +2323,9 @@ impl<'g> Cascade<'g> {
         }
         self.bound_by_name(call, &candidates)
             .and_then(|(at, tier)| {
+                if at.file == call.file && self.is_a_namesake_beside_the_union(call, at) {
+                    return Err(Miss::NotAdmitted);
+                }
                 // constraint: HLSL rejects a recursive call (DXC `Sema/SemaHLSLDiagnoseTU.cpp:676-689`), so a member
                 // call its name alone binds to its caller calls a method of an operand whose type the graph does not
                 // hold; a bare call that binds its caller names another overload, which the overload rule answers
@@ -2169,6 +2338,38 @@ impl<'g> Cascade<'g> {
                     Ok((at, self.library_guess_or(call, at, tier)))
                 }
             })
+    }
+
+    /// Whether a type of the union `call` is made on owns `at`, or inherits a member of the owner of `at`.
+    pub(crate) fn is_owned_in(&self, call: Call, at: SymbolAt) -> bool {
+        let Some((owner, union)) = self.owner(at).zip(call.receiver) else {
+            return false;
+        };
+        let names_the_owner = |name| {
+            owner == name
+                || (self.conventions.owner_chain_separator)
+                    .is_some_and(|separator| self.chain_ends_in(owner, name, separator))
+        };
+        self.held_types(call.file, union).any(|(name, file)| {
+            names_the_owner(name)
+                && (self.types_reached(call.file, (name, file)).iter()).any(|ty| ty.file == at.file)
+        }) || (self.members_on(call, union))
+            .filter_map(|(_, member)| member)
+            .any(|member| member.file == at.file && self.owner(member) == Some(owner))
+    }
+
+    // constraint: a type the union names declares every member a call on it reaches, or a type above it does, so
+    // another definition of the caller's file is a namesake; what an alias names is not read, so it turns nothing away
+    /// Whether `at` answers a call on a union by its name alone: no type above one of the union's types owns it.
+    fn is_a_namesake_beside_the_union(&self, call: &Call, at: SymbolAt) -> bool {
+        let ReceiverType::Undeclaring(union) = call.receiver_type else {
+            return false;
+        };
+        !self.held_types(call.file, union).any(|ty| {
+            (self.types_reached(call.file, ty).iter()).any(|&ty| {
+                self.graph.sym(ty).kind == SymbolKind::TypeAlias || self.has_owner_above(ty, at)
+            })
+        })
     }
 
     fn bound_by_name(&self, call: &Call, candidates: &Candidates<'_>) -> Result<Bound, Miss> {
@@ -2427,14 +2628,17 @@ impl<'g> Cascade<'g> {
         call: &Call,
         candidates: &Candidates<'_>,
     ) -> Option<Result<Bound, Miss>> {
-        if let Some(at) = self.member_of_the_receiver_s_owner(call, candidates) {
+        // constraint: no type of the union declares the member, so an owner of the name that holds one is a namesake
+        if !matches!(call.receiver_type, ReceiverType::Undeclaring(_))
+            && let Some(at) = self.member_of_the_receiver_s_owner(call, candidates)
+        {
             return Some(if self.graph.sym(at).kind == SymbolKind::Field {
                 Err(Miss::NotAdmitted)
             } else {
                 Ok((at, confidence::RECEIVER))
             });
         }
-        (call.returns_a_type_outside_the_graph
+        (call.receiver_type == ReceiverType::Outside
             || self.names_a_type_outside_the_graph(call)
             || self.owned_out_of_reach(call, candidates)
             || self.inherits_from_outside_the_graph(call, candidates)
@@ -2804,7 +3008,7 @@ impl<'g> Cascade<'g> {
         }
         let mut walk = ReExportWalk {
             cascade: self,
-            call,
+            pick: Pick::FreeTarget(call),
             visited: HashSet::default(),
         };
         walk.follow(module, name)
@@ -3219,7 +3423,7 @@ impl<'g> Cascade<'g> {
         }
         let mut walk = ReExportWalk {
             cascade: self,
-            call,
+            pick: Pick::FreeTarget(call),
             visited: HashSet::default(),
         };
         self.includes(call.file)
@@ -3782,7 +3986,7 @@ impl<'g> Cascade<'g> {
         let call = Call::bare(site, name);
         let mut walk = ReExportWalk {
             cascade: self,
-            call: &call,
+            pick: Pick::FreeTarget(&call),
             visited: HashSet::default(),
         };
         let mut renamed = includes
@@ -3947,11 +4151,12 @@ type ImportedDir = Option<Str>;
 enum Pick<'c> {
     FreeTarget(&'c Call),
     PackageLevel,
+    Type,
 }
 
 struct ReExportWalk<'c, 'g> {
     cascade: &'c Cascade<'g>,
-    call: &'c Call,
+    pick: Pick<'c>,
     visited: HashSet<(u32, Str), FixedState>,
 }
 
@@ -3981,7 +4186,7 @@ impl ReExportWalk<'_, '_> {
                 continue;
             };
             let defined = cascade.graph.in_file(cascade.named(wanted), source);
-            if let Some(at) = cascade.free_target(self.call, defined.iter().copied()) {
+            if let Some(at) = cascade.pick(self.pick, defined.iter().copied()) {
                 return Some(at);
             }
             if let Some(at) = self.follow(source, wanted) {
