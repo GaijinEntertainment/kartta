@@ -1138,6 +1138,8 @@ impl Graph {
     fn store_calls(&mut self, extraction: &Extraction) -> (Box<[StoredCall]>, TypeTexts) {
         let return_paths = self.conventions.receivers == Receivers::ReturnPaths;
         let inherited_fields = self.conventions.receivers == Receivers::InheritedFields;
+        let returned_instances =
+            matches!(self.conventions.receivers, Receivers::ReturnedInstances(_));
         let typed = matches!(self.conventions.declared_types, DeclaredTypes::Nominal(_));
         let mut written: Vec<_> = (extraction.calls.iter())
             .filter(|call| holds(extraction, call.site_of) && call.site_of.0 < StoredCall::CALLERS)
@@ -1159,6 +1161,12 @@ impl Graph {
                 {
                     self.strings
                         .intern(path.split_once('|').map_or("", |(_, value)| value));
+                }
+                if returned_instances
+                    && let Some((_, name)) =
+                        receiver.and_then(|receiver| receiver.split_once("()|"))
+                {
+                    self.strings.intern(name);
                 }
                 if inherited_fields && receiver.is_some_and(|receiver| receiver.starts_with("->")) {
                     self.strings.intern("");

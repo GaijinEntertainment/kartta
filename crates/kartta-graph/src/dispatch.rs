@@ -231,12 +231,16 @@ fn inherited_below(
 /// no method standing for `method` runs in its place. A class the receiver names is the class of `method` or one below
 /// it, as the parents read for implementors reach it: a receiver that only spells some class's name is a value. An
 /// interface's method holds no body to run, so a call bound to one names nothing: a PHP facade's static call binds the
-/// interface the facade forwards to.
+/// interface the facade forwards to. A call on what a class's own call returned, as [`Call::on_an_instance`] holds it,
+/// names the member too: the value is of that class and of none below it.
 pub(crate) fn names_the_member(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     call: &Call,
     method: SymbolAt,
 ) -> bool {
+    if call.on_an_instance.is_some() {
+        return true;
+    }
     let graph = cascade.graph;
     let conventions = &cascade.conventions;
     let strings = &graph.strings;

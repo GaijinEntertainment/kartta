@@ -51,6 +51,9 @@ pub(crate) struct Call {
     /// The callee as written where its last name takes template arguments, which `callee` leaves out.
     pub(crate) written_callee: Option<Str>,
     pub(crate) receiver: Option<Str>,
+    /// What the call binds where the receiver is an instance of a class the graph holds, under
+    /// [`Receivers::ReturnedInstances`].
+    pub(crate) on_an_instance: Option<Result<Bound, Miss>>,
     /// The receiver as written, under [`DeclaredTypes::Nominal`] where it ends in the type arguments of its type, which
     /// `receiver` leaves out.
     pub(crate) type_arguments: Option<Str>,
@@ -86,6 +89,7 @@ impl Call {
             callee,
             written_callee: None,
             receiver: None,
+            on_an_instance: None,
             type_arguments: None,
             written_from_root: false,
             names_a_runtime_method: false,
@@ -246,6 +250,7 @@ impl<'g> Cascade<'g> {
                     callee: unargued.unwrap_or(call.callee),
                     written_callee: unargued.map(|_| call.callee),
                     receiver,
+                    on_an_instance: None,
                     type_arguments,
                     written_from_root: call.is_written_from_root(),
                     names_a_runtime_method: call.receiver.is_some()
@@ -274,6 +279,7 @@ impl<'g> Cascade<'g> {
                     callee: file.symbols[call.local as usize].name,
                     written_callee: None,
                     receiver: None,
+                    on_an_instance: None,
                     type_arguments: None,
                     written_from_root: false,
                     names_a_runtime_method: false,
@@ -1585,6 +1591,9 @@ impl<'g> Cascade<'g> {
                 .ok_or(Miss::NotAdmitted);
         }
 
+        if let Some(bound) = call.on_an_instance {
+            return bound;
+        }
         if let Some(bound) = self.through_binding(call) {
             return bound;
         }
@@ -1658,6 +1667,9 @@ impl<'g> Cascade<'g> {
     // the graph interned with it
     fn with_returned_receiver(&self, call: Call) -> Call {
         let strings = &self.graph.strings;
+        if let Receivers::ReturnedInstances(maker) = self.conventions.receivers {
+            return self.with_an_instance(call, maker);
+        }
         let reads_fields = self.conventions.receivers == Receivers::InheritedFields;
         let reads_bodies = self.reads_pasted_bodies();
         if self.conventions.receivers != Receivers::ReturnPaths && !reads_fields && !reads_bodies {
@@ -1701,6 +1713,60 @@ impl<'g> Cascade<'g> {
             returns_a_type_outside_the_graph: owner.is_some_and(|owner| self.holds_no_type(owner)),
             ..call
         }
+    }
+
+    fn with_an_instance(&self, call: Call, maker: &str) -> Call {
+        let strings = &self.graph.strings;
+        let Some((made_by, name)) = call
+            .receiver
+            .and_then(|receiver| strings.resolve(receiver).split_once("()|"))
+        else {
+            return call;
+        };
+        let bound = self.class_called(&call, made_by).and_then(|(class, tier)| {
+            let bound = match self.member_of_an_instance(&call, class) {
+                Some(at) => Ok((at, tier)),
+                None if self.may_hold_other_members(&call, class, maker) => return None,
+                None => Err(self.unadmitted(&call)),
+            };
+            Some((self.graph.sym(class).name, bound))
+        });
+        Call {
+            receiver: bound.map_or_else(|| strings.get(name), |(class, _)| Some(class)),
+            on_an_instance: bound.map(|(_, bound)| bound),
+            ..call
+        }
+    }
+
+    // constraint: a class of the name that nearness alone picks may be another than the one the call constructs, so it
+    // tells neither what the instance holds nor what it lacks
+    /// The class that calling `written` where `call` is made constructs, with the confidence of that call.
+    fn class_called(&self, call: &Call, written: &str) -> Option<Bound> {
+        let strings = &self.graph.strings;
+        if let Some(local) = written.strip_prefix('{') {
+            let index: u32 = local.strip_suffix('}')?.parse().ok()?;
+            let symbol = self.graph.file(call.file).symbols.get(index as usize)?;
+            return (symbol.kind == SymbolKind::Class)
+                .then_some((SymbolAt::new(call.file, index), confidence::RECEIVER));
+        }
+        let (receiver, name) = match written.rsplit_once('.') {
+            Some((receiver, name)) => (Some(strings.get(receiver)?), name),
+            None => (None, written),
+        };
+        let construction = Call {
+            receiver,
+            in_closure: call.in_closure,
+            line: call.line,
+            ..Call::bare(call.caller_at(), strings.get(name)?)
+        };
+        let (class, confidence) = self.resolve_call(&construction).ok()??;
+        let tier = if confidence >= confidence::INCLUDE {
+            confidence::RECEIVER
+        } else {
+            confidence
+        };
+        (self.graph.sym(class).kind == SymbolKind::Class && confidence >= confidence::UNIQUE)
+            .then_some((class, tier))
     }
 
     // constraint: a call returns the return type of the signature it resolves, and a member of its value is looked up

@@ -697,6 +697,16 @@ pub enum Receivers {
     /// owner that the [value type](crate::Symbol::value_types) of the chain's last field names, each field found in the
     /// owner the one before it reached.
     FieldChains,
+    /// As [`Receivers::Owners`], where a receiver can also spell what a call returned and the name that holds it,
+    /// `mod.C()|c` for `c` after `c = mod.C()`, in a language that constructs a class by calling it. The graph binds
+    /// the call before the `()` as the file's own calls of it bind, or takes the definition of the caller's file whose
+    /// [`SymbolId`](crate::SymbolId) is `n` for a `{n}` there. Where that is a class, bound by the file or its imports
+    /// or as the one callable of its name, the call binds the member the class holds, else the one the nearest class
+    /// above it does, or nothing. Any other such receiver reads as the name after the `|`. So does one whose member
+    /// neither the class nor one above it holds where the instance may still hold it: one of them holds a member of the
+    /// name given here, which can return an instance of another class, names a parent its file sees as something else
+    /// than a class, or goes by the name of another class that holds the member.
+    ReturnedInstances(&'static str),
 }
 
 impl Receivers {
