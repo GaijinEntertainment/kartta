@@ -7,6 +7,8 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree};
 
+use crate::exports::Exports;
+
 const IMPORT_FORM: u32 = 0;
 
 const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT", "Code generated"])
@@ -78,6 +80,7 @@ struct Emitter<'a> {
     calls_through_values: Vec<usize>,
     built_slots: HashMap<String, Option<&'a [u8]>>,
     file_names: HashSet<&'a [u8]>,
+    exports: Exports<'a>,
     raw: RawExtraction,
 }
 
@@ -91,6 +94,7 @@ impl<'a> Emitter<'a> {
             calls_through_values: Vec::new(),
             built_slots: HashMap::new(),
             file_names: HashSet::new(),
+            exports: Exports::default(),
             raw: RawExtraction::default(),
         }
     }
@@ -125,6 +129,7 @@ impl<'a> Emitter<'a> {
     // recorded
     fn finish(mut self) -> RawExtraction {
         self.name_field_receivers();
+        self.exports.mark(&mut self.raw.symbols);
         if self.calls_through_values.is_empty() {
             return self.raw;
         }
@@ -161,6 +166,7 @@ impl<'a> Emitter<'a> {
         }
         if self.scopes.is_empty() {
             self.file_name(node);
+            self.exports.enter(node, self.source);
         }
 
         match node.kind() {
@@ -179,12 +185,12 @@ impl<'a> Emitter<'a> {
             "class_declaration" | "class_expression" => self.class(node),
             "function_declaration" | "method" => self.declared_function(node),
             "local_declaration" => self.local_declaration(node),
-            "const_declaration" => self.const_declaration(node),
+            "const_declaration" => self.constants(node, Self::const_declaration),
             "function_expression" | "lambda_expression" => self.function_value(node),
             "call_expression" => self.call(node),
             "assignment_expression" | "newslot_expression" => self.field_write(node),
             "import_statement" => self.import(node),
-            "enum_declaration" => self.enum_declaration(node),
+            "enum_declaration" => self.constants(node, Self::enum_declaration),
             _ => {}
         }
         if let Some((parent, field)) = parent {
@@ -218,6 +224,9 @@ impl<'a> Emitter<'a> {
 
     fn push_value_use(&mut self, name: Node<'_>, from_root: bool) {
         let spelled = &self.source[name.byte_range()];
+        if !from_root && self.scopes.is_empty() {
+            self.exports.read(spelled);
+        }
         if !from_root && self.local(spelled).is_some() {
             return;
         }
@@ -234,7 +243,7 @@ impl<'a> Emitter<'a> {
         if let Some(name) = class_name(node, self.source) {
             let mut symbol = self.declared(SymbolKind::Class, node, (None, name));
             symbol.parents = field_text(node, "base", self.source).into_iter().collect();
-            self.raw.push_symbol(symbol);
+            self.push_symbol(symbol);
         }
     }
 
@@ -262,7 +271,7 @@ impl<'a> Emitter<'a> {
         symbol.signature = is_simple_value(value)
             .then(|| signature_from(slot.start_byte(), value, self.source))
             .flatten();
-        self.raw.push_symbol(symbol);
+        self.push_symbol(symbol);
     }
 
     // constraint: a function the file binds returns a value of any class, whatever class its name shares
@@ -347,12 +356,24 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    // constraint: `global` writes a constant or an enum into the table of constants every file shares, from inside a
+    // function too (`CodeGenVisitor::visitConstDecl`, `visitEnumDecl`)
+    fn constants(&mut self, node: Node<'_>, declare: impl FnOnce(&mut Self, Node<'_>)) {
+        let first = self.raw.symbols.len();
+        declare(self, node);
+        if node.child(0).is_some_and(|word| word.kind() == "global") {
+            for symbol in &mut self.raw.symbols[first..] {
+                symbol.exported = true;
+            }
+        }
+    }
+
     fn const_declaration(&mut self, node: Node<'_>) {
         if node.child_by_field_name("body").is_some() {
             self.declared_function(node);
         } else if let Some(name) = field_text(node, "name", self.source) {
             let symbol = self.declared(SymbolKind::Constant, node, (None, name));
-            self.raw.push_symbol(symbol);
+            self.push_symbol(symbol);
         }
     }
 
@@ -398,14 +419,14 @@ impl<'a> Emitter<'a> {
         };
 
         let symbol = self.declared(SymbolKind::Enum, node, (None, name.clone()));
-        self.raw.push_symbol(symbol);
+        self.push_symbol(symbol);
 
         let members = named_child_nodes(node);
         for member in members {
             if let Some(member_name) = field_text(member, "name", self.source) {
                 let owner = Some(name.clone());
                 let symbol = self.declared(SymbolKind::EnumVariant, member, (owner, member_name));
-                self.raw.push_symbol(symbol);
+                self.push_symbol(symbol);
             }
         }
     }
@@ -424,7 +445,7 @@ impl<'a> Emitter<'a> {
 
         let mut symbol = self.declared(kind, node, (owner, name));
         symbol.signature = signature_from(header_start, node, self.source);
-        self.raw.push_symbol(symbol)
+        self.push_symbol(symbol)
     }
 
     fn local(&self, name: &[u8]) -> Option<Local> {
@@ -518,6 +539,9 @@ impl<'a> Emitter<'a> {
             return;
         };
 
+        if self.scopes.is_empty() {
+            self.exports.call(callee, self.source);
+        }
         match callee.kind() {
             "identifier" => self.bare_call(node, text(callee, self.source)),
             "root_table_access" => {
@@ -591,9 +615,16 @@ impl<'a> Emitter<'a> {
             .map_or_else(|| name.clone(), |owner| format!("{owner}.{name}"));
         symbol.name = name;
         symbol.owner = owner;
-        symbol.exported = true;
         symbol.flags = self.flags;
         symbol
+    }
+
+    fn push_symbol(&mut self, symbol: Symbol) -> SymbolId {
+        let id = self.raw.push_symbol(symbol);
+        if self.scopes.is_empty() {
+            self.exports.define(id);
+        }
+        id
     }
 
     fn push_call(&mut self, callee: String, receiver: Option<String>, node: Node<'_>) {
