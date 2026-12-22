@@ -716,6 +716,14 @@ pub enum Receivers {
     /// receiver. A chain can also start from a field of an owner, `T::.f::n()`, found among the fields of the name as
     /// the owner tier finds a method, whose value type gives the owner `n` is called on; a field that holds an `Option`
     /// or a `Result` reaches no type.
+    ///
+    /// A receiver whose declaration spells a union names its types after a `|` each, `| Project | Task`, without the
+    /// types the language defines itself, so `|` alone is a union of those, and `?` stands for one the extraction
+    /// cannot name. The graph binds a member of the one type that declares the name and leaves the call ambiguous
+    /// among several, reading a member a type inherits as [`ReceiverMembers`] says. Where none declares it, a `?`
+    /// leaves the empty receiver. Without one, a union of no type the graph holds binds no member, and any other binds
+    /// by the member's name alone, where one of the caller's own file answers only if a type above one of the union's
+    /// types owns it or one of them is an alias.
     ReturnPaths,
     /// As [`Receivers::Owners`], where a receiver can also spell a property the extraction cannot read from its file,
     /// `->name`. The graph walks up from the caller's class to the nearest type that declares a field of the name,

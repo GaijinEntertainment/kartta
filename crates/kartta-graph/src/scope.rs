@@ -146,7 +146,7 @@ impl Cascade<'_> {
         (at.file, self.graph.sym(at).line)
     }
 
-    fn owner(&self, at: SymbolAt) -> Option<Str> {
+    pub(crate) fn owner(&self, at: SymbolAt) -> Option<Str> {
         self.graph.sym(at).owner
     }
 
@@ -788,6 +788,14 @@ impl Cascade<'_> {
     pub(crate) fn has_ancestor(&self, ty: SymbolAt, owner: Str) -> bool {
         self.type_ancestors(ty)
             .is_some_and(|up| up.owners.contains(&owner))
+    }
+
+    /// Whether a type above `ty` that the graph holds owns `at`.
+    pub(crate) fn has_owner_above(&self, ty: SymbolAt, at: SymbolAt) -> bool {
+        let owner = self.owner(at);
+        self.type_ancestors(ty).is_some_and(|up| {
+            (up.homes.iter()).any(|&(base, home)| owner == Some(base) && home.file == at.file)
+        })
     }
 
     /// Whether a type above `ty` that the graph holds has the qualified name `qualified`.
@@ -2072,6 +2080,24 @@ impl Cascade<'_> {
             && self.base_types(base, ty, |_| true).is_empty()
     }
 
+    /// The member of the name that one of `types`, each named as the receiver of `call`, holds in its file, else,
+    /// under every [`ReceiverMembers`] but `Declared`, the one the nearest type above one of them holds.
+    pub(crate) fn member_of_a_type(
+        &self,
+        call: &Call,
+        types: &[SymbolAt],
+        candidates: &Candidates<'_>,
+    ) -> Option<SymbolAt> {
+        let owned = candidates.with_owner(self.graph, call.receiver?);
+        let held = (owned.iter().copied()).filter(|at| types.iter().any(|ty| ty.file == at.file));
+        self.nearest(call, candidates, held).or_else(|| {
+            if self.conventions.receiver_members == ReceiverMembers::Declared {
+                return None;
+            }
+            (types.iter()).find_map(|&ty| self.member_above(ty, candidates))
+        })
+    }
+
     /// The types of the qualified name of `class`, `class` among them, where [`TypeParts::OneType`] makes them parts
     /// of one type; `class` alone otherwise.
     pub(crate) fn parts(&self, class: SymbolAt) -> impl Iterator<Item = SymbolAt> + '_ {
@@ -2655,7 +2681,7 @@ impl Cascade<'_> {
         (!owner.is_empty()).then_some(owner)
     }
 
-    fn chain_ends_in(&self, owner: Str, receiver: Str, separator: &str) -> bool {
+    pub(crate) fn chain_ends_in(&self, owner: Str, receiver: Str, separator: &str) -> bool {
         let strings = &self.graph.strings;
         strings
             .resolve(owner)
