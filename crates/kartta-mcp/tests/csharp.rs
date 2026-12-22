@@ -2190,3 +2190,74 @@ fn a_property_whose_accessor_has_a_body_and_no_caller_says_no_read_or_write_bind
         "Square's arrow runs code where IShape's get has no body, and Box's get runs for the read"
     );
 }
+
+#[test]
+fn a_read_on_a_value_of_no_written_type_binds_its_file_s_field_as_likely_or_as_a_guess_beside_a_namesake()
+ {
+    let limits = (
+        "Limits.cs",
+        concat!(
+            "namespace Demo;\n\npublic class Square { public int Area; }\n\npublic class Box\n{\n",
+            "    public string Name => \"box\";\n",
+            "    public string Lambda(List<Square> items) => items.Select(i => i.Name).First();\n",
+            "    public string Untyped() => Name;\n",
+            "    public string Typed(Box b) => b.Name;\n}\n",
+        ),
+    );
+    let user = (
+        "User.cs",
+        "namespace Demo;\n\npublic class User { public string Name; }\n",
+    );
+    let calls = [
+        ("find_callees", json!({"name": "Demo.Box.Lambda"})),
+        ("find_callees", json!({"name": "Demo.Box.Untyped"})),
+        ("find_callees", json!({"name": "Demo.Box.Typed"})),
+    ];
+    let alone = answers(&[limits], &calls);
+    let beside = answers(&[limits, user], &calls);
+    let read = |caller: &str, line: &str, unresolved: &str, mark: &str| {
+        format!(
+            concat!(
+                r#"<callees of="Demo.Box.{0}" total="1">"#,
+                "\n",
+                r#"<match lang="csharp" of="{0}" qn="Demo.Box.{0}" loc="Limits.cs:{1}" total="1" unexpanded="1"{2}"#,
+                "\n",
+                r#"<ref name="Name" qn="Demo.Box.Name" loc="Limits.cs:7" role="consumer"{3} hops="1" at="{1}"/>"#,
+                "\n",
+            ),
+            caller, line, unresolved, mark
+        )
+    };
+    let lambda = |mark| {
+        lines(&[
+            &format!(
+                "{}{}",
+                read("Lambda", "8", r#" unresolved="2">"#, mark),
+                concat!(
+                    r#"<unresolved name="First" receiver="" at="8" miss="undefined"/>"#,
+                    "\n",
+                    r#"<unresolved name="Select" receiver="List`1" at="8" miss="undefined"/>"#,
+                )
+            ),
+            "</match>",
+            "</callees>",
+        ])
+    };
+    let certain = |caller, line| format!("{}</match>\n</callees>", read(caller, line, ">", ""));
+    assert_eq!(
+        alone,
+        [
+            lambda(r#" confidence="likely" in_closure="true""#),
+            certain("Untyped", "9"),
+            certain("Typed", "10"),
+        ]
+    );
+    assert_eq!(
+        beside,
+        [
+            lambda(r#" confidence="guess" in_closure="true""#),
+            certain("Untyped", "9"),
+            certain("Typed", "10"),
+        ]
+    );
+}

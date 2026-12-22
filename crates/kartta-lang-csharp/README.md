@@ -68,6 +68,10 @@ An assignment in an object initializer, `new User { Name = n }`, writes the memb
 name a type around it gives a field or a property, `Color` beside `public Color Color`, records no use, since the graph
 would bind the member.
 
+A member read or written on any other value, a lambda's parameter or a call's result among them, binds only the one
+field or property of its name its own file declares. That binding is likely where the repository holds no other of the
+name, and else a guess.
+
 ## Resolution
 
 A using directive of a namespace, `using Fx.Core.Models;`, includes the C# files of the directories that hold the
