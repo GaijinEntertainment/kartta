@@ -13,7 +13,7 @@ or with `options gen2 = false`, a file extracts to nothing.
 Every `def`, `struct`, `class`, field, `enum`, `bitfield`, `variant`, `tuple`, `typedef` and global `let` or `var` is a
 symbol, qualified by the file's `module` clause: `ui.draw`, and `ui.Button.press` for a member of `Button`. The clause
 also names the file's package. Inside a type, a `def` is a method, and a `struct` or `class` names its `: Parent` as its
-parent.
+parent. An `[implements(Name)]` annotation on either is recorded as an assertion that the type implements `Name`.
 
 ## Calls and uses
 

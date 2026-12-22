@@ -2,8 +2,8 @@ use std::num::NonZeroU16;
 
 use kartta_lang::tree::{child_nodes, line, preorder, signature, text};
 use kartta_lang::{
-    Access, Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, RawReExport, Receiver,
-    Symbol, SymbolFlags, SymbolId, SymbolKind, UseRef,
+    Access, Banner, CallRef, FILE_SCOPE, ImplementsAssertion, RawDirective, RawExtraction,
+    RawReExport, Receiver, Symbol, SymbolFlags, SymbolId, SymbolKind, UseRef,
 };
 use tree_sitter::{Node, Tree, TreeCursor};
 
@@ -580,6 +580,9 @@ impl<'a> Emitter<'a> {
         symbol.parents = self.field_text(node, "parent").into_iter().collect();
         symbol.exported = !is_private(node);
         self.raw.push_symbol(symbol);
+        let assertions = implemented_interfaces(node, self.source)
+            .map(|interface| ImplementsAssertion::new(name.clone(), interface));
+        self.raw.assertions.extend(assertions);
         self.types.push(TypeScope {
             end: node.end_byte(),
             name,
@@ -1106,14 +1109,44 @@ fn is_registered(function: Node<'_>, source: &[u8]) -> bool {
 }
 
 fn is_annotated(function: Node<'_>, source: &[u8], is_it: impl Fn(&str) -> bool) -> bool {
-    function
+    annotations(function)
+        .filter_map(|annotation| annotation.child_by_field_name("name"))
+        .any(|name| name.utf8_text(source).is_ok_and(&is_it))
+}
+
+fn annotations(declaration: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    declaration
         .child_by_field_name("annotations")
-        .is_some_and(|list| {
-            child_nodes(list)
-                .filter(|annotation| annotation.kind() == "annotation_declaration")
-                .filter_map(|annotation| annotation.child_by_field_name("name"))
-                .any(|name| name.utf8_text(source).is_ok_and(&is_it))
+        .into_iter()
+        .flat_map(child_nodes)
+        .filter(|annotation| annotation.kind() == "annotation_declaration")
+}
+
+// constraint: `[implements(IShape)]` is the macro of `daslib/interfaces.das:168`, which gives a `struct` or a `class` a
+// proxy that extends `IShape`, so `is` and `as` hold for it; the type itself inherits no member of `IShape`, which a
+// parent would lend it
+fn implemented_interfaces(structure: Node<'_>, source: &[u8]) -> impl Iterator<Item = String> {
+    annotations(structure)
+        .filter(|annotation| {
+            annotation
+                .child_by_field_name("name")
+                .is_some_and(|name| callee_parts(name, source).0 == "implements")
         })
+        .filter_map(|annotation| named_interface(annotation, source))
+}
+
+// constraint: the macro takes one argument, and names two forms of it: a bare name, and a string or a name given to
+// `name` (`daslib/interfaces.das:50, 172, 178`)
+fn named_interface(annotation: Node<'_>, source: &[u8]) -> Option<String> {
+    let mut cursor = annotation.walk();
+    let mut arguments = annotation.children_by_field_name("arguments", &mut cursor);
+    let argument = arguments.next().filter(|_| arguments.next().is_none())?;
+    let name = text(argument.child_by_field_name("name")?, source);
+    let Some(value) = argument.child_by_field_name("value") else {
+        return Some(name);
+    };
+    let names_it = name == "name" && matches!(value.kind(), "constant_string" | "identifier");
+    names_it.then(|| text(value, source).trim_matches('"').to_owned())
 }
 
 fn start_line(node: Node<'_>) -> u32 {

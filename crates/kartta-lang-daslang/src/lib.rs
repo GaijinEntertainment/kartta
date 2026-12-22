@@ -13,10 +13,12 @@
 //! Every `def`, `struct`, `class`, field, `enum`, `bitfield`, `variant`, `tuple`, `typedef` and global `let` or `var`
 //! is a symbol, qualified by the file's `module` clause: `ui.draw`, and `ui.Button.press` for a member of `Button`. The
 //! clause itself is a namespace symbol and the file's package; `module $`, the compiler's builtin module, is neither.
-//! A `def` inside a type is a method of the type. A `struct` or `class` names its `: Parent` as its parent. An `enum`
-//! or a `bitfield` holds one variant per entry, a `variant` one variant per alternative, and a `tuple` one field per
-//! named entry. A global `let` is a constant and a global `var` a variable. A declaration marked `private` is not
-//! exported. A function's signature is its header, without the `=>` of an expression body.
+//! A `def` inside a type is a method of the type. A `struct` or `class` names its `: Parent` as its parent. An
+//! `[implements(Name)]` annotation of `daslib/interfaces`, written so, `name=Name` or `name="Name"`, lends the type no
+//! member of `Name`, so it is recorded as an assertion that the type implements it. An `enum` or a `bitfield` holds one
+//! variant per entry, a `variant` one variant per alternative, and a `tuple` one field per named entry. A global `let`
+//! is a constant and a global `var` a variable. A declaration marked `private` is not exported. A function's signature
+//! is its header, without the `=>` of an expression body.
 //!
 //! A call records its callee and, for a member call `obj.m()` or `obj->m()`, its receiver: the object when it is a bare
 //! name, and the empty receiver otherwise. A module-scoped call `mod::f()` keeps `mod` as its receiver. A construction
