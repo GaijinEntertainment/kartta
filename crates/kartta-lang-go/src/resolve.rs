@@ -33,7 +33,7 @@ impl GoResolver {
             if let Ok(bytes) = repository.read(&path)
                 && let Ok(contents) = String::from_utf8(bytes)
             {
-                read_go_mod(dir(&path), &contents, &mut modules);
+                read_go_mod(repository, dir(&path), &contents, &mut modules);
             }
         }
         modules.sort_by(|a, b| {
@@ -233,7 +233,12 @@ fn is_vendored(path: &str) -> bool {
     path.starts_with("vendor/") || path.contains("/vendor/")
 }
 
-fn read_go_mod(path_dir: &str, contents: &str, modules: &mut Vec<Module>) {
+fn read_go_mod(
+    repository: &dyn Repository,
+    path_dir: &str,
+    contents: &str,
+    modules: &mut Vec<Module>,
+) {
     let module_dir = if path_dir == "." { "" } else { path_dir };
     for line in contents.lines().map(str::trim) {
         if let Some(module) = line.strip_prefix("module ") {
@@ -243,7 +248,7 @@ fn read_go_mod(path_dir: &str, contents: &str, modules: &mut Vec<Module>) {
                 .trim();
             if !module.is_empty() {
                 modules.push(Module {
-                    prefix: import_prefix(module).to_owned(),
+                    prefix: import_prefix(module, module_dir, repository).to_owned(),
                     dir: module_dir.to_owned(),
                     replaced_in: None,
                 });
@@ -260,11 +265,14 @@ fn read_go_mod(path_dir: &str, contents: &str, modules: &mut Vec<Module>) {
     }
 }
 
-// constraint: the go command names the packages of the standard library's module `std` by their paths below its
-// directory, with no prefix (`cmd/go/internal/modload/init.go`, `pathPrefix`); it does so only for a `std` inside
-// GOROOT/src, which a repository root cannot tell, so every `std` takes it
-fn import_prefix(module: &str) -> &str {
-    if module == "std" { "" } else { module }
+// constraint: the go command names the packages of a module `std` by their paths below its directory, with no prefix,
+// inside GOROOT/src alone (`cmd/go/internal/modload/init.go`, `pathPrefix`); a repository does not say where GOROOT is,
+// so `builtin/builtin.go`, the standard library's documentation of the predeclared identifiers, tells its `std` from
+// another module of that name
+fn import_prefix<'m>(module: &'m str, module_dir: &str, repository: &dyn Repository) -> &'m str {
+    let is_standard_library =
+        module == "std" && repository.contains(&join_dir(module_dir, "builtin/builtin.go"));
+    if is_standard_library { "" } else { module }
 }
 
 // constraint: only a replace onto a local directory changes where a package is; one onto another module path leaves

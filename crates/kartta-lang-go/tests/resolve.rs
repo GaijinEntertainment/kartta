@@ -249,6 +249,7 @@ fn a_nested_module_wins_by_the_longest_prefix() {
 fn an_import_of_a_package_of_the_std_module_names_its_directory_without_a_prefix() {
     let files = MemoryRepository::new([
         ("src/go.mod", "module std\n"),
+        ("src/builtin/builtin.go", ""),
         ("src/strings/builder.go", ""),
         ("src/go/parser/interface.go", ""),
         ("src/net/http/server.go", ""),
@@ -273,6 +274,30 @@ fn an_import_of_a_package_of_the_std_module_names_its_directory_without_a_prefix
 
     assert_eq!(dirs("src/net/http/server.go"), expected);
     assert_eq!(dirs("src/cmd/cover/cover.go"), expected);
+}
+
+#[test]
+fn an_ordinary_module_named_std_beside_a_go_source_tree_keeps_its_name_as_the_prefix() {
+    let files = MemoryRepository::new([
+        ("src/go.mod", "module std\n"),
+        ("src/builtin/builtin.go", ""),
+        ("src/strings/builder.go", ""),
+        ("app/go.mod", "module std\n"),
+        ("app/strings/strings.go", ""),
+        ("app/api/api.go", ""),
+    ]);
+    let source = b"package main\n\nimport (\n\t\"strings\"\n\t\"std/api\"\n)\n";
+
+    let dirs: Vec<Option<String>> = resolve(&files, source, "app/main.go")
+        .bindings
+        .into_iter()
+        .map(|binding| binding.target_dir)
+        .collect();
+
+    assert_eq!(
+        dirs,
+        [Some("src/strings".to_owned()), Some("app/api".to_owned())]
+    );
 }
 
 #[test]
