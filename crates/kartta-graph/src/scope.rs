@@ -1212,7 +1212,9 @@ impl Cascade<'_> {
         // constraint: a C++ member call on a value of no class the walk sees, inside a member of its own name, most
         // often forwards to the namesake on another object, which no scope tier offers before the caller; where the
         // caller alone answers the name, the call most often recurses over a value of the caller's class
-        if self.guesses_no_member_near(call) && self.forwards_past_the_caller(call, one) {
+        if (self.guesses_no_member_near(call) && self.forwards_past_the_caller(call, one))
+            || self.own_member_behind_a_field(call, one)
+        {
             self.passed_over_the_caller.set(true);
             return Scoped::Nothing;
         }
@@ -2062,7 +2064,12 @@ impl Cascade<'_> {
         let receiver = self.named_receiver(call)?;
         let listed = (self.conventions.own_type_receivers)
             .is_none_or(|own| own.contains(&self.graph.strings.resolve(receiver)));
-        if !listed && self.conventions.unlisted_receivers == UnlistedReceivers::NoOwnMember {
+        if !listed
+            && matches!(
+                self.conventions.unlisted_receivers,
+                UnlistedReceivers::NoOwnMember | UnlistedReceivers::NoOwnMemberOnFields
+            )
+        {
             return None;
         }
         let caller_owner = self
@@ -2094,18 +2101,33 @@ impl Cascade<'_> {
             return false;
         }
         let owner = self.owner(at);
-        let Some((root, field)) = self
-            .named_receiver(call)
-            .and_then(|receiver| self.graph.strings.resolve(receiver).split_once('.'))
-        else {
+        let Some(field) = self.field_of_an_own_receiver(call) else {
             return false;
         };
         owner.is_some()
             && owner == self.owner(call.caller_at())
-            && (self.conventions.own_type_receivers).is_some_and(|own| own.contains(&root))
             && field
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    }
+
+    /// Whether `call` reaches `at`, a member of the caller's own owner, through a field, at any depth, of a receiver
+    /// the language lists for that owner, where [`UnlistedReceivers::NoOwnMemberOnFields`] holds.
+    pub(crate) fn own_member_behind_a_field(&self, call: &Call, at: SymbolAt) -> bool {
+        self.conventions.unlisted_receivers == UnlistedReceivers::NoOwnMemberOnFields
+            && self.field_of_an_own_receiver(call).is_some()
+            && self
+                .qualified_owner(at)
+                .is_some_and(|owner| self.qualified_owner(call.caller_at()) == Some(owner))
+    }
+
+    /// What a receiver writes after one the language lists for the caller's own type, `a.b` in `self.a.b`.
+    fn field_of_an_own_receiver(&self, call: &Call) -> Option<&str> {
+        let receiver = self.named_receiver(call)?;
+        let (root, field) = self.graph.strings.resolve(receiver).split_once('.')?;
+        (self.conventions.own_type_receivers)
+            .is_some_and(|own| own.contains(&root))
+            .then_some(field)
     }
 
     /// Whether `call`, a message send, reaches `at` on a receiver that does not spell its owner: a member of a class

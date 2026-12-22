@@ -483,6 +483,13 @@ pub enum UnlistedReceivers {
     /// Nothing: the call goes on to the tiers after the caller's own owner.
     #[default]
     NoOwnMember,
+    /// Nothing, as under [`UnlistedReceivers::NoOwnMember`], and at no other tier either where the receiver is a field
+    /// of a listed one, `self.io` or `self.io.raw`, which holds another object: the scope tiers pass over the member,
+    /// and what a tier past it finds is a guess. A language sets it with [`Receivers::Owners`],
+    /// [`UntypedOwners::Types`] and no [`Conventions::scope_separator`] alone, since with a separator a field of no
+    /// known type loses its spelling before the scope tiers read it. Its walk joins the fields after a listed name with
+    /// `.` and writes nothing else there: a call or a subscript, `self.next()`, would read as a field.
+    NoOwnMemberOnFields,
     /// Its member, as on a listed receiver, and as a guess on one field of a listed receiver, `this.slot`, which holds
     /// any class: the list then says only which receivers name the caller's class.
     OwnMemberFieldsAsGuess,

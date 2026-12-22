@@ -141,7 +141,9 @@ pub const PARENT_DIR: u8 = 30;
 /// Under [`kartta_lang::CallsOnValues::NoNearestGuess`], a member call on the empty receiver whose caller's own file or
 /// includes offer the caller itself, or a declaration of it, passes over it there where a callable of another name
 /// answers the call, and binds here whatever a tier past it finds: `get_impl()->tick()` in `Wrapper::tick` binds
-/// `Impl::tick` as a guess.
+/// `Impl::tick` as a guess. Under [`kartta_lang::UnlistedReceivers::NoOwnMemberOnFields`], a call on a field of a
+/// listed receiver passes over a member of the caller's owner the same way: `self.io.save()` in `Editor` binds no
+/// `Editor.save`, and `Binding.save` of an included file as a guess.
 ///
 /// A call that reaches a method in place of the one it binds, through a parent of the method's class, reaches it here
 /// at most where the class reaches that parent only through a base no scope around its writer declares, which only the
