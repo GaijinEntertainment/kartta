@@ -107,10 +107,10 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
-    Implements, InheritedMembers, Language, MemberCalls, NamespaceTypes, OwnMembers,
-    ParentSpelling, RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod,
-    Twins, TypeArguments, ValueUses,
+    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DefaultImports, DocComments,
+    ExtensionCallers, FreeFunctions, Implements, InheritedMembers, Language, MemberCalls,
+    NamespaceTypes, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers, Receivers,
+    Repository, Resolver, SameMethod, Twins, TypeArguments, ValueUses,
 };
 
 pub use crate::kotlin::Kotlin;
@@ -121,6 +121,24 @@ mod kotlin;
 mod overrides;
 mod resolve;
 mod walk;
+
+// constraint: `DefaultImportsProvider.kt`:11-20 of Kotlin 2.4.21 lists the first eight for every platform, and the
+// platforms' own providers add the package of each platform
+/// The packages with functions that the Kotlin compiler imports into every Kotlin file, on any platform.
+const IMPORTED_BY_DEFAULT: &[&str] = &[
+    "kotlin",
+    "kotlin.annotation",
+    "kotlin.collections",
+    "kotlin.ranges",
+    "kotlin.sequences",
+    "kotlin.text",
+    "kotlin.io",
+    "kotlin.comparisons",
+    "kotlin.js",
+    "kotlin.jvm",
+    "kotlin.native",
+    "kotlin.wasm",
+];
 
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
@@ -147,6 +165,7 @@ const CONVENTIONS: Conventions = {
     // other package's without an import, javac `Resolve.java`:2438 (`findType`) and Kotlin specification
     // `packages.md`:22-24
     conventions.namespace_types = NamespaceTypes::Package;
+    conventions.free_functions = FreeFunctions::Imported(DefaultImports(imported_by_default));
     // constraint: javac picks the most specific applicable method by its parameters' types, `Resolve.java`:1678
     // (`mostSpecific`), and Kotlin the most specific candidate, Kotlin specification `overload-resolution.md`:389
     conventions.twins = Twins::Overloads;
@@ -172,6 +191,17 @@ const CONVENTIONS: Conventions = {
 /// cannot.
 fn calls_extensions(path: &str) -> bool {
     Kotlin.claims(path)
+}
+
+// constraint: every compilation unit imports the types of `java.lang` and no method, JLS 7.3
+/// The packages whose functions the file at `path` holds with no import written: a Kotlin file's are the default
+/// imports', a Java file's none.
+fn imported_by_default(path: &str) -> &'static [&'static str] {
+    if Kotlin.claims(path) {
+        IMPORTED_BY_DEFAULT
+    } else {
+        &[]
+    }
 }
 
 /// The Java language.

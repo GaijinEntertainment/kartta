@@ -1,9 +1,10 @@
 use kartta_lang::path::{base, child, dir, has_component, has_extension, shared_segments, sole};
 use kartta_lang::{
-    Extraction, ImportBinding, ImportRef, IncludeRef, RawExtraction, Repository, Resolver,
-    SymbolFlags,
+    Extraction, ImportBinding, ImportRef, IncludeRef, Language, RawExtraction, Repository,
+    Resolver, SymbolFlags,
 };
 
+use crate::Kotlin;
 use crate::walk::{PACKAGE_IMPORT, PACKAGE_MEMBER_IMPORT, STATIC_IMPORT, TYPE_IMPORT};
 
 /// The extensions of the family's source files, of which a type's file takes the first the repository holds.
@@ -38,7 +39,18 @@ impl Resolver for Packages {
             root,
             repository,
         };
+        let is_kotlin = Kotlin.claims(path);
         for directive in directives {
+            // constraint: a Kotlin source set often leaves its package's first segments out of its directories, so an
+            // import's package is not told by a file it includes; a renaming import brings in the new name alone,
+            // Kotlin specification `packages.md`:40
+            if is_kotlin && directive.names.is_empty() {
+                extraction.bindings.push(ImportBinding::new(
+                    Some(".".to_owned()),
+                    None,
+                    directive.spec.clone(),
+                ));
+            }
             let files = match directive.form {
                 PACKAGE_IMPORT => lookup.package_files(&directive.spec),
                 PACKAGE_MEMBER_IMPORT => (directive.spec.rsplit_once('.'))
@@ -50,13 +62,18 @@ impl Resolver for Packages {
                     .collect(),
                 _ => lookup.type_file(&directive.spec).into_iter().collect(),
             };
-            if directive.form == TYPE_IMPORT {
+            let new_name = directive.names.into_iter().next();
+            // constraint: the new name a function takes from an import comes before the package's own function of that
+            // name, `ImportingScopes.kt`:107-108 of Kotlin 2.4.21. It names no file, even one the import
+            // tells: a call of a name bound to a file that declares no such name goes on to the package's function
+            if directive.form == TYPE_IMPORT || new_name.is_some() {
+                let target = (directive.form == TYPE_IMPORT)
+                    .then(|| files.first().cloned())
+                    .flatten();
                 let name = directive.spec.rsplit('.').next().unwrap_or_default();
-                extraction.bindings.push(ImportBinding::new(
-                    directive.names.first().cloned(),
-                    files.first().cloned(),
-                    name.to_owned(),
-                ));
+                extraction
+                    .bindings
+                    .push(ImportBinding::new(new_name, target, name.to_owned()));
             }
             if files.is_empty() {
                 extraction

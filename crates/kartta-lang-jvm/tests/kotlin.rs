@@ -856,9 +856,11 @@ import fx.model.User
 import fx.model.Outer.Inner
 import fx.model.Account as Profile
 import fx.util.Strings.join
+import fx.util.Strings.split as cut
 import fx.util.twice
 import fx.service.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async as spawn
 class App
 ";
 
@@ -891,16 +893,20 @@ fn an_import_includes_the_kotlin_or_java_file_that_declares_what_it_names() {
             "core/src/main/java/fx/model/Account.java",
             "core/src/main/kotlin/fx/util/Strings.kt",
             "core/src/main/kotlin/fx/util/Strings.kt",
+            "core/src/main/kotlin/fx/util/Strings.kt",
             "core/src/main/kotlin/fx/util/Numbers.kt",
             "core/src/main/kotlin/fx/service/Service.kt",
             "core/src/main/kotlin/fx/service/Legacy.java",
         ]
     );
-    assert_eq!(imports(&extraction), ["kotlinx.coroutines.launch"]);
+    assert_eq!(
+        imports(&extraction),
+        ["kotlinx.coroutines.launch", "kotlinx.coroutines.async"]
+    );
 }
 
 #[test]
-fn a_renaming_import_binds_the_type_under_its_new_name() {
+fn an_import_names_what_it_brings_into_scope_and_a_renaming_one_only_its_new_name() {
     let extraction = resolve(
         &Kotlin::new(),
         IMPORTS,
@@ -923,7 +929,9 @@ fn a_renaming_import_binds_the_type_under_its_new_name() {
         bindings,
         [
             (Some("."), Some("core/src/main/kotlin/fx/app"), ""),
+            (Some("."), None, "fx.model.User"),
             (None, Some("core/src/main/kotlin/fx/model/User.kt"), "User"),
+            (Some("."), None, "fx.model.Outer.Inner"),
             (
                 None,
                 Some("core/src/main/kotlin/fx/model/Outer.kt"),
@@ -934,6 +942,12 @@ fn a_renaming_import_binds_the_type_under_its_new_name() {
                 Some("core/src/main/java/fx/model/Account.java"),
                 "Account"
             ),
+            (Some("."), None, "fx.util.Strings.join"),
+            (Some("cut"), None, "split"),
+            (Some("."), None, "fx.util.twice"),
+            (Some("."), None, "fx.service"),
+            (Some("."), None, "kotlinx.coroutines.launch"),
+            (Some("spawn"), None, "async"),
         ]
     );
 }
