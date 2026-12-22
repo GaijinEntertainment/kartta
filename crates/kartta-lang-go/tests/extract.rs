@@ -2040,7 +2040,7 @@ fn a_member_call_on_a_chain_records_the_type_path_of_its_operand() {
 #[test]
 fn a_member_call_on_a_value_the_walk_cannot_type_keeps_an_empty_receiver() {
     let raw = extract(
-        b"package p\nfunc f(fn func() S, one, two T) {\n\tfn().First()\n\tsum := one + two\n\tsum.Close()\n}\n",
+        b"package p\nfunc f(fn func() S, one, two T) {\n\tfn().First()\n\tsame := one == two\n\tsame.Close()\n}\n",
     );
 
     assert_eq!(receivers(&raw), [("First", Some("")), ("Close", Some(""))]);
@@ -2137,6 +2137,91 @@ func (r Recv) F(g G, q pkg.G) {
             ("J", Some("G~()#1")),
             ("K", Some("{1}")),
         ]
+    );
+}
+
+#[test]
+fn an_operator_yields_the_type_of_the_operand_that_has_one() {
+    let raw = extract(
+        br"package p
+
+const Unit = 10
+
+func f(one, two T, s S) {
+	need := one &^ two
+	need.A()
+	(one + two).B()
+	(-one).C()
+	(^s.mask).D()
+	(!one).E()
+	(2 * one).F()
+	(1 << one).G()
+	(one << two).H()
+	(1 + 2*one).I()
+	(one * 2 * two).J()
+	const local = 3
+	(local * one).K()
+	(pkg.Now() - s.start).L()
+	(Unit * one).N()
+	var held = one | two
+	held.O()
+	(+one).P()
+	((1 + 2) * one).Q()
+	(-1 * one).R()
+	(pkg.Unit * one).S()
+	(pkg.Unit + 1).U()
+	(one == two && one).V()
+}
+",
+    );
+
+    let bound: Vec<_> = receivers(&raw)
+        .into_iter()
+        .filter(|(callee, _)| callee.len() == 1)
+        .collect();
+    assert_eq!(
+        bound,
+        [
+            ("A", Some("T")),
+            ("B", Some("T")),
+            ("C", Some("T")),
+            ("D", Some("S.mask")),
+            ("E", Some("T")),
+            ("F", Some("T")),
+            ("G", Some("")),
+            ("H", Some("T")),
+            ("I", Some("T")),
+            ("J", Some("T")),
+            ("K", Some("T")),
+            ("L", Some("pkg.Now()")),
+            ("N", Some("T")),
+            ("O", Some("T")),
+            ("P", Some("T")),
+            ("Q", Some("T")),
+            ("R", Some("T")),
+            ("S", Some("T")),
+            ("U", Some("pkg.Unit")),
+            ("V", Some("T")),
+        ],
+        "a name of a package can be an untyped constant, so it yields to an operand of a type"
+    );
+}
+
+#[test]
+fn an_operand_with_no_path_of_a_kept_length_yields_to_the_next_one() {
+    let field = "f".repeat(160);
+    let nested = format!("{}one{}", "&(".repeat(4000), " + one)".repeat(4000));
+    let raw = extract(
+        format!(
+            "package p\n\nfunc f(one T, s S) {{\n\t(s.{field} + one).A()\n\t({nested}).B()\n}}\n"
+        )
+        .as_bytes(),
+    );
+
+    assert_eq!(
+        receivers(&raw),
+        [("A", Some("T")), ("B", Some("T"))],
+        "operands nested past what a path can hold yield to the one beside them"
     );
 }
 
