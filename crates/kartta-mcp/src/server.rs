@@ -525,6 +525,59 @@ fn outside_graph<'g>(
     (outside, excluded)
 }
 
+/// The `find_implementations` answer for a name that selects a method and no type of the graphs `searched`: the methods
+/// that override or implement it, those in files under `types_under`, at most [`IMPLEMENTORS`] of them, and the types
+/// below its own type that the answer cannot list, as the implementations of that type name them; `None` where the name
+/// selects no method either.
+fn overrides(
+    searched: &[(&str, &Graph)],
+    ask: &CallersAsk<'_>,
+    types_under: Option<&str>,
+) -> Option<String> {
+    let limit = types_under.map_or(IMPLEMENTORS, |_| usize::MAX);
+    let (found, [read_as]) = ask_reading(
+        searched.iter().copied(),
+        [ask.selector],
+        |kind| kind == SymbolKind::Method,
+        |(family, graph), [named]| Some((family, graph, graph.overrides(named, u32::MAX, limit)?)),
+    );
+    if found.is_empty() {
+        return None;
+    }
+    let owners: Vec<_> = (found.iter())
+        .filter_map(|(family, graph, overrides)| {
+            let owner = overrides.owner?;
+            let pinned = Selector::new(owner.qualified_name, Some(owner.file))
+                .with_line(Some(owner.line))
+                .with_candidate_limit(0);
+            Some((*family, graph.implementations(pinned, u32::MAX, 0)?))
+        })
+        .collect();
+    let mut found: Vec<_> = (found.into_iter())
+        .map(|(family, _, overrides)| (family, overrides))
+        .collect();
+    let mut room = IMPLEMENTORS;
+    let mut excluded = 0;
+    for (_, overrides) in &mut found {
+        excluded += kept_under(
+            &mut overrides.found,
+            |method| method.symbol.file,
+            types_under,
+            room,
+        );
+        room -= overrides.found.len();
+    }
+    let ask = CallersAsk {
+        read_as: read_as.as_deref(),
+        ..*ask
+    };
+    let listed = TypesUnder {
+        under: types_under,
+        excluded,
+    };
+    Some(render::overrides(&ask, listed, &found, &owners))
+}
+
 /// Keeps the types of `found` in files under `under`, every one for `None`, then the first `room` of those; how many
 /// `under` left out.
 fn kept_under<T>(
@@ -1151,16 +1204,16 @@ impl Server {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the types that implement or extend a named interface, base class or trait, transitively, \
-                       nearest first, depth= marking one reached through others, at most 500 listed, fewer where their \
-                       records pass 40,000 bytes; types_under lists those under a path. Use it when a contract changes \
-                       and you need everything bound to it, or to find the real targets of a dynamic dispatch. A Go \
-                       type that implements an interface by its methods alone is listed by=\"method_set\". The answer \
-                       says what it cannot list: a type that holds a Go method through an embedded field, implements a \
-                       TypeScript interface or a Python Protocol without naming it, or takes a Rust trait from a \
-                       blanket impl or is outside the graph, naming the impl. A name no indexed type has, as a \
-                       library's io.Reader, lists under outside_graph=true the types whose written parents end with \
-                       it, one hop. A name several types end with lists them instead."
+        description = "List the types that implement or extend a named interface, base class or trait, or the \
+                       overrides of a method, transitively, nearest first, depth= marking one reached through others, \
+                       at most 500 listed, fewer past 40,000 bytes; types_under lists those under a path. Use it when \
+                       a contract changes, or to find a dynamic dispatch's real targets. A Go type that implements an \
+                       interface by its methods alone is listed by=\"method_set\". The answer says what it cannot \
+                       list: a type that holds a Go method through an embedded field, implements a TypeScript \
+                       interface or a Python Protocol without naming it, or takes a Rust trait from a blanket impl or \
+                       is outside the graph, naming the impl. A name no indexed type or method has, as a library's \
+                       io.Reader, lists under outside_graph=true the types whose written parents end with it, one \
+                       hop. A name several types end with lists them instead."
     )]
     async fn find_implementations(
         &self,
@@ -1216,6 +1269,9 @@ impl Server {
                     &found,
                     &Unmatched::Suggested(Vec::new()),
                 ));
+            }
+            if let Some(answer) = overrides(&searched, &ask, types_under) {
+                return Ok(answer);
             }
             let instead =
                 kartta::unmatched(searched.iter().copied(), named, is_parent, SUGGESTIONS);
