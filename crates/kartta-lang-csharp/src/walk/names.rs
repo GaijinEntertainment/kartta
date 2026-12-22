@@ -1,10 +1,8 @@
 use std::collections::HashMap;
-use std::fmt::Write;
 
 use kartta_lang::{Access, RawExtraction, Receiver, SymbolId, SymbolKind};
 
 use super::last_name;
-use crate::overrides::{tokens, top_level};
 
 /// What the expression a call or a member access is written on spells of its type, before the walk has seen the
 /// whole file.
@@ -28,25 +26,41 @@ pub(crate) enum Spelled {
 /// flag is set, the symbols of the types around its site, innermost first, and what it is written on.
 pub(crate) type Pending = (usize, bool, Vec<SymbolId>, Spelled);
 
+/// What a using alias stands for.
+struct Alias {
+    /// The type or the namespace the directive names, as written.
+    target: String,
+    /// The class a value of that type is of, qualified as written and followed by its last name's type arguments.
+    class: String,
+}
+
 /// The names a C# file gives types and their members, which its calls and uses are read through once the walk has
 /// seen the whole file.
 #[derive(Default)]
 pub(crate) struct Names {
-    /// The type or namespace each alias of a using directive names, by the alias.
-    aliases: HashMap<String, String>,
+    /// What each alias of a using directive stands for, by the alias.
+    aliases: HashMap<String, Alias>,
     /// The type each field and property is declared as, as written, by its own name, by the qualified name of its
     /// type.
     fields: HashMap<String, HashMap<String, String>>,
 }
 
 impl Names {
-    pub(crate) fn alias(&mut self, alias: &str, target: &str) {
-        self.aliases.insert(alias.to_owned(), target.to_owned());
+    /// Takes the using alias `alias` for the type or namespace `target`, as written, a value of which is of the class
+    /// `class`, `None` where it is of none a receiver names.
+    pub(crate) fn alias(&mut self, alias: &str, target: &str, class: Option<String>) {
+        self.aliases.insert(
+            alias.to_owned(),
+            Alias {
+                target: target.to_owned(),
+                class: class.unwrap_or_else(|| target.to_owned()),
+            },
+        );
     }
 
     /// The type or namespace the using alias `alias` stands for, as written.
     pub(crate) fn aliased(&self, alias: &str) -> Option<&str> {
-        self.aliases.get(alias).map(String::as_str)
+        self.aliases.get(alias).map(|alias| alias.target.as_str())
     }
 
     pub(crate) fn declare_field(&mut self, owner: &str, name: &str, written: &str) {
@@ -67,31 +81,35 @@ impl Names {
     pub(crate) fn type_named(&self, written: &str) -> String {
         let (first, rest) = written.split_once('.').unwrap_or((written, ""));
         match (self.aliases.get(first), rest) {
-            (Some(target), "") => target.clone(),
-            (Some(target), rest) => format!("{target}.{rest}"),
+            (Some(Alias { target, .. }), "") => target.clone(),
+            (Some(Alias { target, .. }), rest) => format!("{target}.{rest}"),
             (None, _) => written.to_owned(),
         }
     }
 
-    /// The class a receiver names for the type `written`: its last name, the owner name of its members, followed by the
-    /// type arguments `written` ends in; where `written` is an alias, the type the alias stands for, with the count of
-    /// its type arguments after a backtick as ADR 3.240 names a generic type, its arguments each read as [`tokens`]
-    /// reads a type.
+    /// The class a receiver names for the type `written`, or for the type it stands for where it is an alias: its last
+    /// name, the owner name of its members, followed by the type arguments it ends in.
     fn receiver(&self, written: &str) -> String {
-        let (written, arguments) = written.split_at(written.find('<').unwrap_or(written.len()));
-        let Some(target) = self.aliases.get(written) else {
-            return last_name(written).to_owned() + arguments;
+        let class = (self.aliases.get(without_arguments(written)))
+            .map_or(written, |alias| alias.class.as_str());
+        let (class, arguments) = class.split_at(without_arguments(class).len());
+        last_name(class).to_owned() + arguments
+    }
+
+    /// The type `written`, its qualifier kept, with an alias its first name spells read as the type it stands for,
+    /// without the type arguments they end in.
+    fn path(&self, written: &str) -> String {
+        let written = without_arguments(written);
+        let (first, rest) = written.split_once('.').unwrap_or((written, ""));
+        let Some(alias) = self.aliases.get(first) else {
+            return written.to_owned();
         };
-        let (class, arguments) = target.split_at(target.find('<').unwrap_or(target.len()));
-        let mut receiver = last_name(class).to_owned();
-        if let Some(inner) = arguments
-            .strip_prefix('<')
-            .and_then(|rest| rest.strip_suffix('>'))
-        {
-            let _ = write!(receiver, "`{}", top_level(inner).count());
+        let class = without_arguments(&alias.class);
+        if rest.is_empty() {
+            class.to_owned()
+        } else {
+            format!("{class}.{rest}")
         }
-        receiver.extend(tokens(arguments));
-        receiver
     }
 }
 
@@ -102,13 +120,24 @@ struct Declared<'w> {
 }
 
 impl Declared<'_> {
+    // constraint: a qualified type name names the type its qualifier holds, C# standard `basic-concepts.md`:1031-1035, and
+    // the graph looks the receiver of a use up as a type name, so a use keeps the qualifier a call's receiver drops
+    /// The class a value of the type `written` is of, as the receiver of a use or of a call spells it.
+    fn class(&self, is_use: bool, written: &str) -> String {
+        if is_use {
+            self.names.path(written)
+        } else {
+            self.names.receiver(written)
+        }
+    }
+
     /// The class of the field or the property `name` as the innermost of `owners` that declares one declares it.
-    fn field_class(&self, owners: &[SymbolId], name: &str) -> Option<String> {
+    fn field_class(&self, is_use: bool, owners: &[SymbolId], name: &str) -> Option<String> {
         owners.iter().find_map(|&SymbolId(owner)| {
             let owner = &self.raw.symbols[owner as usize].qualified_name;
             self.names
                 .declared_field(owner, name)
-                .map(|written| self.names.receiver(written))
+                .map(|written| self.class(is_use, written))
         })
     }
 
@@ -117,17 +146,17 @@ impl Declared<'_> {
     /// The receiver of the call or the use that `spelled` spells, with `owners` the types around its site.
     fn receiver(&self, is_use: bool, owners: &[SymbolId], spelled: Spelled) -> Option<String> {
         match spelled {
-            Spelled::Type(written) => Some(self.names.receiver(&written)),
+            Spelled::Type(written) => Some(self.class(is_use, &written)),
             Spelled::Named(name) => self
-                .field_class(owners, &name)
-                .or_else(|| Some(self.names.receiver(&name))),
+                .field_class(is_use, owners, &name)
+                .or_else(|| Some(self.class(is_use, &name))),
             Spelled::Field(name) => self
-                .field_class(owners, &name)
+                .field_class(is_use, owners, &name)
                 .or_else(|| (!is_use).then(|| format!("->{name}"))),
             // constraint: `base.f` is the member `f` of the base class, C# standard `expressions.md` 12.8.15, which the
             // graph reaches through the members the site's type inherits unless that type declares one that hides it
             Spelled::BaseField(name) => {
-                let hidden = self.field_class(&owners[..owners.len().min(1)], &name);
+                let hidden = self.field_class(is_use, &owners[..owners.len().min(1)], &name);
                 (hidden.is_none() && !is_use).then(|| format!("->{name}"))
             }
             Spelled::This | Spelled::Base | Spelled::Value => None,
@@ -158,14 +187,15 @@ pub(crate) fn finish(
             continue;
         };
         if let Some(written) = names.declared_field(owner, name) {
-            symbol.value_types = vec![without_arguments(names.receiver(written))];
+            let mut class = names.receiver(written);
+            class.truncate(without_arguments(&class).len());
+            symbol.value_types = vec![class];
         }
     }
     for (at, is_use, owners, spelled) in pending {
         let receiver = Declared { raw: &raw, names }.receiver(is_use, &owners, spelled);
         if is_use {
-            raw.uses[at].receiver =
-                Receiver::Path(receiver.map(without_arguments).unwrap_or_default());
+            raw.uses[at].receiver = Receiver::Path(receiver.unwrap_or_default());
         } else {
             raw.calls[at].receiver = Some(receiver.unwrap_or_default());
         }
@@ -199,10 +229,9 @@ pub(crate) fn finish(
     raw
 }
 
-/// The class `receiver` names, without the type arguments it ends in.
-fn without_arguments(mut receiver: String) -> String {
-    receiver.truncate(receiver.find('<').unwrap_or(receiver.len()));
-    receiver
+/// The class `written` names, without the type arguments it ends in.
+fn without_arguments(written: &str) -> &str {
+    written.split_once('<').map_or(written, |(class, _)| class)
 }
 
 /// Whether a type around the symbol `qualified` declares a field or a property `name`.

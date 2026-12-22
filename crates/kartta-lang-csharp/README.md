@@ -59,6 +59,7 @@ A call of a local, of a field or a property of a type around the call, which hol
 records no call, and neither does `nameof`.
 
 A type names a class by its last name, `User` for `Fx.Models.User`. A using alias names it by the type it stands for.
+Only the receiver of a use keeps the namespaces and the types that qualify it, which tell the class from its namesakes.
 
 A field or a property is a use when it is read or written by its simple name, through `this` or `base`, or on a value
 whose type the file names. A type is a use when it is named in a declaration, a base list, a type argument, a cast,

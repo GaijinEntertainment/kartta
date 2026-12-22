@@ -814,6 +814,52 @@ fn a_file_in_a_test_project_is_test_code() {
     assert!(!flagged("src/Fx.Api/Contest.cs"));
 }
 
+#[test]
+fn a_use_names_its_receiver_s_type_as_qualified_as_written_or_as_a_using_alias_spells_it_and_a_call_by_its_last_name()
+ {
+    let raw = extract(concat!(
+        "using Store = global::Fx.Data.UserStore;\nusing Models = Fx.Models;\nusing Boxes = Fx.Box<int>;\n",
+        "using Slot = Fx.Box<int>.Slot<string>;\n",
+        "class C\n{\n    private Fx.Data.Log _log;\n",
+        "    void Run(Store s, Models.User u, Fx.Box<int> b, Boxes c, User v, Slot t, Boxes.Lid l)\n    {\n",
+        "        var x = s.A; x = u.B; x = b.D; x = c.E; x = v.F; x = _log.G; x = Fx.Data.Log.H; x = t.I; x = l.J;\n",
+        "        s.Go(); u.Go(); v.Go(); t.Go(); l.Go();\n    }\n}\n",
+    ));
+    let uses: Vec<(&str, &Receiver)> = (raw.uses.iter())
+        .filter(|site| site.access == Access::Read && site.receiver != Receiver::Bare)
+        .map(|site| (site.name.as_str(), &site.receiver))
+        .collect();
+    let calls: Vec<Option<&str>> = (raw.calls.iter())
+        .map(|call| call.receiver.as_deref())
+        .collect();
+
+    let path = |path: &str| Receiver::Path(path.to_owned());
+    assert_eq!(
+        uses,
+        [
+            ("A", &path("Fx.Data.UserStore")),
+            ("B", &path("Fx.Models.User")),
+            ("D", &path("Fx.Box`1")),
+            ("E", &path("Fx.Box`1")),
+            ("F", &path("User")),
+            ("G", &path("Fx.Data.Log")),
+            ("H", &path("Fx.Data.Log")),
+            ("I", &path("Fx.Box`1.Slot`1")),
+            ("J", &path("Fx.Box`1.Lid")),
+        ]
+    );
+    assert_eq!(
+        calls,
+        [
+            Some("UserStore"),
+            Some("User"),
+            Some("User"),
+            Some("Slot`1<String>"),
+            Some("Lid")
+        ]
+    );
+}
+
 const CALLS: &str = r#"using Fx.Models;
 using Store = Fx.Data.UserStore;
 
