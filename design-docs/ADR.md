@@ -345,6 +345,7 @@ lost, and what would reopen it.
 - [3.262 Count a TypeScript call's arguments and bind the definition its count leaves](/design-docs/adr/3.262-typescript-call-arguments.md)
 - [3.269 Type a Go range over a function by what the function yields](/design-docs/adr/3.269-go-range-functions.md)
 - [3.270 Record a daslang `[implements]` annotation as an assertion, not as a parent](/design-docs/adr/3.270-daslang-interface-annotations.md)
+- [3.271 Bind a TypeScript call on a union to the one type of it that declares the method](/design-docs/adr/3.271-jsts-union-receivers.md)
 - [3.272 Export the Quirrel definitions a file hands to other files](/design-docs/adr/3.272-quirrel-exports.md)
 - [3.276 Blank a macro alone on its line above the C++ block it opens](/design-docs/adr/3.276-cpp-macro-opened-blocks.md)
 - [3.277 Read a Python method's decorator as the accessor of a property it makes](/design-docs/adr/3.277-python-property-accessors.md)
