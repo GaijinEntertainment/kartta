@@ -128,7 +128,7 @@ impl Emitter<'_> {
 
         self.raw
             .calls
-            .push(CallRef::new(site_of, callee, None, start_line(node)));
+            .push(CallRef::new(site_of, callee, None, start_line(name)));
     }
 
     // constraint: a function the shell runs later is named as a word, the handler of `trap cleanup EXIT` and the
