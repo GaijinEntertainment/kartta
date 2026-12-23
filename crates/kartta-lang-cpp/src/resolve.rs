@@ -1,10 +1,10 @@
-use kartta_lang::path::{base, dir, has_component, join, shared_segments, sole};
+use kartta_lang::path::{base, dir, has_component, has_extension, join, shared_segments, sole};
 use kartta_lang::{
     Callable, CallableRole, Extraction, ImportRef, IncludeRef, LibraryUse, RawExtraction,
     Repository, Resolver, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
 
-use crate::{EXTENSIONS, LIBRARY_USE, QUOTED_INCLUDE};
+use crate::{C_SOURCE_EXTENSIONS, EXTENSIONS, LIBRARY_USE, QUOTED_INCLUDE};
 
 const HEADER_EXTENSIONS: [&str; 6] = ["", ".h", ".hpp", ".c", ".cpp", ".cc"];
 
@@ -222,9 +222,8 @@ impl Includes<'_> {
             .with_test(is_test)
             .with_generated(name_marks_generated(base(path)));
         extraction.flag_symbols(path_flags);
-        if is_c_source(path) {
+        if has_extension(path, &C_SOURCE_EXTENSIONS) {
             export_c_constants(&mut extraction);
-            extraction.calls_name_no_type = true;
         }
 
         for directive in directives {
@@ -269,12 +268,6 @@ impl Includes<'_> {
 
 fn is_posix_header(spec: &str) -> bool {
     POSIX_HEADERS.binary_search(&spec).is_ok()
-}
-
-fn is_c_source(path: &str) -> bool {
-    base(path)
-        .rsplit_once('.')
-        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("c"))
 }
 
 /// Exports each file-scope constant C links outside its file, keyed as the definition a header's `extern` declares.

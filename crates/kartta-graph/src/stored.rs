@@ -288,7 +288,6 @@ impl StoredCall {
     const SENDS_A_MESSAGE: u32 = 1 << 25;
     const INITIALIZES_BY_DEFAULT: u32 = 1 << 24;
     const BY_A_CONTAINER: u32 = 1 << 23;
-    const NAMES_NO_TYPE: u32 = 1 << 22;
     const IN_CLOSURE: u32 = 1 << 21;
     const ON_AN_UNSEEN_VALUE: u32 = 1 << 20;
     const MARKS: u32 = Self::FROM_ROOT
@@ -300,7 +299,6 @@ impl StoredCall {
         | Self::SENDS_A_MESSAGE
         | Self::INITIALIZES_BY_DEFAULT
         | Self::BY_A_CONTAINER
-        | Self::NAMES_NO_TYPE
         | Self::IN_CLOSURE
         | Self::ON_AN_UNSEEN_VALUE;
     pub(crate) const CALLERS: u32 = Self::ON_AN_UNSEEN_VALUE;
@@ -395,13 +393,6 @@ impl StoredCall {
         }
     }
 
-    pub(crate) const fn naming_no_type(self) -> Self {
-        Self {
-            caller: self.caller | Self::NAMES_NO_TYPE,
-            ..self
-        }
-    }
-
     pub(crate) const fn in_a_closure(self) -> Self {
         Self {
             caller: self.caller | Self::IN_CLOSURE,
@@ -450,10 +441,6 @@ impl StoredCall {
 
     pub(crate) const fn is_made_by_a_container(self) -> bool {
         self.caller & Self::BY_A_CONTAINER != 0
-    }
-
-    pub(crate) const fn names_no_type(self) -> bool {
-        self.caller & Self::NAMES_NO_TYPE != 0
     }
 
     pub(crate) const fn is_on_a_class(self) -> bool {
@@ -715,7 +702,6 @@ mod tests {
             .sending_a_message()
             .initializing_by_default()
             .by_a_container()
-            .naming_no_type()
             .in_a_closure()
             .on_an_unseen_value();
 
@@ -727,7 +713,6 @@ mod tests {
         assert!(marked.sends_a_message() && !call.sends_a_message());
         assert!(marked.initializes_by_default() && !call.initializes_by_default());
         assert!(marked.is_made_by_a_container() && !call.is_made_by_a_container());
-        assert!(marked.names_no_type() && !call.names_no_type());
         assert!(marked.is_in_closure() && !call.is_in_closure());
         assert!(marked.is_on_an_unseen_value() && !call.is_on_an_unseen_value());
         assert!(!call.is_written_from_root() && !call.is_qualified() && !call.is_on_a_class());

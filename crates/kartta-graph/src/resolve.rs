@@ -273,7 +273,7 @@ impl<'g> Cascade<'g> {
                     sends_a_message: call.sends_a_message(),
                     initializes_by_default: call.initializes_by_default(),
                     made_by_a_container: call.is_made_by_a_container(),
-                    names_no_type: call.names_no_type(),
+                    names_no_type: self.graph.names_no_type(site.file),
                     returns_a_type_outside_the_graph: false,
                     in_closure: call.is_in_closure(),
                     on_an_unseen_value: call.is_on_an_unseen_value(),
