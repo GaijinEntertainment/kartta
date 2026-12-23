@@ -21,7 +21,7 @@ use crate::resolution::Miss;
 use crate::scope::{Ancestors, OwnerMember, Reach, Scoped, Shape, is_value};
 use crate::stored::{Entry, Site, StoredSymbol, SymbolAt, UseReceiver};
 use crate::strings::Str;
-use crate::twins::{Twin, heads_a_specialization, kept, written_scope};
+use crate::twins::{Twin, heads_a_specialization, kept, names_one_scope, written_scope};
 use crate::typed::{Typed, Value};
 
 pub(crate) const THROUGH_INCLUDES_MAX_DEFINITIONS: usize = 32;
@@ -1772,7 +1772,7 @@ impl<'g> Cascade<'g> {
             return bound;
         }
 
-        self.resolve_by_name(call)
+        self.bare_specialization(call, self.resolve_by_name(call)?)
     }
 
     // constraint: a receiver that spells a chain of calls, `T::m()::n()?`, or one from a field, `T::.f::n()`, names the
@@ -3719,6 +3719,37 @@ impl<'g> Cascade<'g> {
         } else {
             Miss::Ambiguous
         })
+    }
+
+    // constraint: a bare name written with template arguments names the template, inside the template's own body too,
+    // C++ draft `source/templates.tex:5258` [temp.local], so the arguments pick there as elsewhere
+    /// `bound`, what `call` binds by its name alone, or, where that is a class or its constructor and the callee writes
+    /// template arguments and no scope, the class those arguments pick as [`Self::written_specialization`] picks it,
+    /// through its first constructor where `bound` is one.
+    fn bare_specialization(&self, call: &Call, (at, confidence): Bound) -> Result<Bound, Miss> {
+        let argued = (call.written_callee)
+            .is_some_and(|written| names_one_scope(self.graph.strings.resolve(written)));
+        if !argued {
+            return Ok((at, confidence));
+        }
+        if !self.is_constructor(self.graph.sym(at)) {
+            return self.written_specialization(call, (at, confidence));
+        }
+        let Some(class) = self.class_of(at) else {
+            return Ok((at, confidence));
+        };
+        let (picked, confidence) = self.written_specialization(call, (class, confidence))?;
+        if picked == class {
+            return Ok((at, confidence));
+        }
+        let constructor = (self.named(call.callee).iter().copied())
+            .filter(|&other| {
+                self.is_constructor(self.graph.sym(other))
+                    && self.is_candidate(call, other)
+                    && self.class_of(other) == Some(picked)
+            })
+            .min_by_key(|&other| self.graph.order_of(other));
+        Ok((constructor.unwrap_or(picked), confidence))
     }
 
     // constraint: a member nested in a class can keep the class's whole qualified name, `ns::Widget::Kind`, which a

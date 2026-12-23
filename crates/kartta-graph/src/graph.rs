@@ -676,8 +676,17 @@ impl Graph {
     }
 
     pub(crate) fn listing_key(&self, name: Str) -> Option<Str> {
-        let unargued = self.unargued_name(self.strings.resolve(name));
-        qualified_tail(unargued).map_or(Some(name), |last| self.strings.get(last))
+        let written = self.strings.resolve(name);
+        match self.listed_name(written) {
+            key if key.len() < written.len() => self.strings.get(key),
+            _ => Some(name),
+        }
+    }
+
+    /// The last name `written` spells, without the template arguments it takes.
+    fn listed_name<'a>(&self, written: &'a str) -> &'a str {
+        let unargued = self.unargued_name(written);
+        qualified_tail(unargued).unwrap_or(unargued)
     }
 
     /// How many files record a use of `name`.
@@ -1240,7 +1249,7 @@ impl Graph {
                 if rooted.is_some() {
                     stored = stored.written_from_root();
                 }
-                if callee.contains(QUALIFIER_SEPARATORS) {
+                if callee.contains(QUALIFIER_SEPARATORS) || name.len() < callee.len() {
                     stored = stored.qualified();
                 }
                 if class.is_some() {
@@ -1479,13 +1488,10 @@ impl Graph {
     }
 
     fn intern_listing_key(&mut self, written: Str) -> Str {
-        let Some(last) = qualified_tail(self.unargued_name(self.strings.resolve(written))) else {
-            return written;
-        };
-        if let Some(key) = self.strings.get(last) {
+        if let Some(key) = self.listing_key(written) {
             return key;
         }
-        let last = last.to_owned();
+        let last = self.listed_name(self.strings.resolve(written)).to_owned();
         self.strings.intern(&last)
     }
 
