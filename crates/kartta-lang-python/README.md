@@ -58,6 +58,24 @@ the one imported module that declares it.
 A class body's read or update of a name that body binds is a member of the class. The name reaches no method, nested
 class, lambda or comprehension past its first iterable.
 
+## Properties
+
+A read of a property calls the method behind it. `self.size` calls the getter, the method that `property`,
+`cached_property` or `abstractproperty` decorates. `self.size = 1` calls the setter, which `@size.setter` decorates, or
+`@Box.size.setter` in a subclass. `self.size += 1` calls both.
+
+The accessors of a property share one name, so the signature of each opens with its decorator:
+`@size.setter def size(self, value):`.
+
+These call no accessor:
+
+- `Box.size`, which takes the property itself from the class.
+- An attribute of a value whose class nothing tells, such as `box.size` where `box` is a parameter.
+- A property assigned in the class body, `size = property(get_size)`, or made by any other decorator.
+
+A `del self.size` is recorded as a write, so it reads as a call of the setter where the property has one. A deleter has
+no caller.
+
 ## Resolution
 
 An import that names a module of the repository includes its file, `a/b.py` or `a/b/__init__.py`. An absolute module is
@@ -78,9 +96,8 @@ A `test_*`, `*_test` or `conftest` file, or a file below a `test` or `tests` dir
 docstring, is generated code.
 
 A free `def main` at module level is an entry point. So is a method whose name opens and ends with `__`, the spelling
-Python keeps for the special methods it calls, `__init__` or `__eq__`. So is a method that `property` or
-`cached_property` decorates, or that an accessor of the property of its name does, `@size.setter` over `def size`. No
-call spells their names. The `__` spelling is a heuristic, so a class's own `__custom__` is one too.
+Python keeps for the special methods it calls, `__init__` or `__eq__`. So is a property's accessor. No call spells their
+names. The `__` spelling is a heuristic, so a class's own `__custom__` is one too.
 
 ## Fingerprint
 

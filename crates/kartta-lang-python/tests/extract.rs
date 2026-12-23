@@ -434,6 +434,32 @@ fn a_function_carries_its_declaration_as_its_signature() {
 }
 
 #[test]
+fn the_signature_of_a_property_s_accessor_alone_opens_with_its_decorator() {
+    let raw = extract(
+        b"class Lid(Box):\n    @log\n    @functools.cached_property\n    def area(self):\n        pass\n\n    \
+          @Box.size.setter\n    def size(self, value):\n        pass\n\n    \
+          @size.getter\n    def size(self):\n        pass\n\n    @other.setter\n    \
+          def store(self, value):\n        pass\n\n    @staticmethod\n    def make():\n        pass\n\n\
+          @property\ndef free(self):\n    pass\n",
+    );
+    let signatures: Vec<&str> = (raw.symbols[1..].iter())
+        .filter_map(|symbol| symbol.signature.as_deref())
+        .collect();
+
+    assert_eq!(
+        signatures,
+        [
+            "@functools.cached_property def area(self):",
+            "@Box.size.setter def size(self, value):",
+            "@size.getter def size(self):",
+            "def store(self, value):",
+            "def make():",
+            "def free(self):",
+        ]
+    );
+}
+
+#[test]
 fn a_del_writes_the_values_it_drops_and_reads_the_objects_they_are_taken_on() {
     let raw = extract(
         b"class Box:\n    def clear(self):\n        del self.size\n        del (self.area), self.lid.hinge\n        \
@@ -1368,6 +1394,14 @@ class Box:
     def area(self):
         pass
 
+    @abc.abstractproperty
+    def label(self):
+        pass
+
+    @Shape.edges.setter
+    def edges(self, value):
+        pass
+
     @staticmethod
     def make():
         pass
@@ -1383,7 +1417,14 @@ def __custom__():
 ",
     );
 
-    for name in ["Box.__init__", "Box.__eq__", "Box.size", "Box.area"] {
+    for name in [
+        "Box.__init__",
+        "Box.__eq__",
+        "Box.size",
+        "Box.area",
+        "Box.label",
+        "Box.edges",
+    ] {
         assert!(qualified(&raw, name).flags.is_entry(), "{name}");
     }
     let accessors: Vec<bool> = raw
