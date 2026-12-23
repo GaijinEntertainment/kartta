@@ -683,6 +683,46 @@ fn properties_and_types_a_body_names_are_uses_and_its_locals_are_not() {
 }
 
 #[test]
+fn an_accessor_s_parameter_and_backing_field_are_locals_of_the_property_s_type() {
+    let raw = extract(concat!(
+        "package fx\n\nclass Box(val plain: Int) {\n",
+        "    var user: User = User()\n",
+        "        get() = field\n",
+        "        set(value) {\n",
+        "            field.leave()\n",
+        "            value.enter()\n",
+        "            field = value\n",
+        "            plain\n",
+        "        }\n",
+        "    val User.field: Int\n",
+        "        get() = field\n",
+        "    val name\n",
+        "        get() = field\n",
+        "    var count = 0\n",
+        "        set(to) { field = to }\n",
+        "}\n",
+    ));
+    let reads: Vec<(&str, u32)> = (raw.uses.iter())
+        .filter(|site| site.access != Access::Type)
+        .map(|site| (site.name.as_str(), site.line))
+        .collect();
+    let calls: Vec<(&str, Option<&str>)> = (raw.calls.iter())
+        .filter(|call| call.line > 4)
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+
+    assert_eq!(
+        reads,
+        [("plain", 10), ("field", 13), ("field", 15)],
+        "an extension property has no backing field, and neither has one whose getter alone gives its type"
+    );
+    assert_eq!(
+        calls,
+        [("leave", Some(".fx.User")), ("enter", Some(".fx.User"))]
+    );
+}
+
+#[test]
 fn a_file_that_names_something_suspend_keeps_every_declaration_and_call_after_it() {
     let raw = extract(concat!(
         "package p\n\nclass A {\n",

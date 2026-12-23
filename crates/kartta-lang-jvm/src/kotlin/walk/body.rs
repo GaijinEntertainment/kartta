@@ -2,7 +2,7 @@ use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
-use super::{Walk, declared, identifier, starts_upper, type_written};
+use super::{Walk, declared, declared_name, extended_type, identifier, starts_upper, type_written};
 use crate::walk::deferred::{Spelled, names_a_constant};
 
 impl Walk<'_> {
@@ -24,6 +24,7 @@ impl Walk<'_> {
             "infix_expression" => self.infix_call(node),
             "constructor_delegation_call" => self.delegation_call(node),
             "parameter" => self.parameter(node),
+            "getter" | "setter" => self.accessor_locals(node),
             "lambda_literal" => self.lambda(node),
             "for_statement" | "catch_block" => self.header_locals(node),
             "navigation_expression" => self.navigation(node),
@@ -384,6 +385,31 @@ impl Walk<'_> {
         };
         let ty = named_child_nodes(node).find_map(|part| declared(part, self.source));
         self.bind_local(node, identifier(name, self.source), ty);
+    }
+
+    // constraint: a setter's parameter is of the property's type, and `field` names the property's backing field in the
+    // body of its accessors, Kotlin specification declarations.md:1400 and 1421-1426; the compiler declares `field`
+    // there for a property that extends no type and whose type is written or an initializer's,
+    // BodyResolveContext.kt:1068-1073 of Kotlin 2.4.21
+    /// Binds the names the property around `accessor` gives the accessor's body: its backing field, where it may have
+    /// one, and a setter's parameter.
+    fn accessor_locals(&mut self, accessor: Node<'_>) {
+        let Some(property) = accessor.parent() else {
+            return;
+        };
+        let Some(declaration) = declared_name(property) else {
+            return;
+        };
+        let typed = child_nodes(declaration).any(|part| part.kind() == ":")
+            || child_nodes(property).any(|part| part.kind() == "=");
+        if typed && extended_type(property, declaration).is_none() {
+            let ty = self.declared_type(property, declaration);
+            self.bind_local(accessor, "field".to_owned(), ty);
+        }
+        if let Some(name) = named_child_nodes(accessor).find(|part| part.kind() == "identifier") {
+            let ty = self.declared_type(property, declaration);
+            self.bind_local(accessor, identifier(name, self.source), ty);
+        }
     }
 
     // constraint: a lambda with no parameter list of its own takes its one parameter as `it`, Kotlin specification
