@@ -90,6 +90,26 @@ fn a_function_a_structure_and_a_global_are_symbols_on_their_lines() {
 }
 
 #[test]
+fn a_call_drops_the_template_arguments_of_its_own_name_and_a_builtin_stays_out() {
+    let raw = hlsl(
+        "template <typename T> T twice(T x) { return x + x; }\n\
+         float shade() { return twice<float>(1.0) + dot<float>(1.0, 2.0) + vector<float, 4>(0, 0, 0, 0).x; }\n\
+         float rooted() { return ::twice<float>(1.0); }\n\
+         float scoped() { return ns::twice<vector<float, 2> >(1.0) + Box<float>::area<int>(1.0); }\n",
+    );
+
+    assert_eq!(
+        calls(&raw),
+        [
+            (Some("shade"), "twice"),
+            (Some("rooted"), "::twice"),
+            (Some("scoped"), "ns::twice"),
+            (Some("scoped"), "Box<float>::area"),
+        ]
+    );
+}
+
+#[test]
 fn a_constant_buffer_is_a_namespace_whose_members_stay_globals() {
     let raw = hlsl(
         "cbuffer PerFrame : register(b0)\n{\n  float4 tint;\n  float time;\n};\n\

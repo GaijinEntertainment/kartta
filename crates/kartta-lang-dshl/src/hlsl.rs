@@ -15,8 +15,14 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
     for directive in &mut raw.directives {
         directive.form = HLSL_INCLUDE;
     }
-    raw.calls.retain(|call| match call.receiver.as_deref() {
-        None => !names_a_builtin(&call.callee),
+    raw.calls.retain_mut(|call| match call.receiver.as_deref() {
+        None => {
+            // constraint: the family joins scopes with no separator, so its graph looks a callee up as it is recorded,
+            // and one recorded with its template arguments names no definition
+            call.callee
+                .truncate(without_own_arguments(&call.callee).len());
+            !names_a_builtin(&call.callee)
+        }
         Some("") => OBJECT_METHODS.binary_search(&call.callee.as_str()).is_err(),
         Some(receiver) => !names_an_object_type(receiver),
     });
@@ -47,6 +53,20 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
         raw.push_symbol(symbol);
     }
     raw
+}
+
+/// `callee` without the template arguments its last name takes, `ns::f` of `ns::f<int>`, or `callee` itself where that
+/// name takes none, as in `Box<int>::f`.
+fn without_own_arguments(callee: &str) -> &str {
+    if !callee.ends_with('>') {
+        return callee;
+    }
+    let mut depth = 0_i32;
+    let open = callee.rmatch_indices(['<', '>']).find(|(_, bracket)| {
+        depth += if *bracket == ">" { 1 } else { -1 };
+        depth == 0
+    });
+    open.map_or(callee, |(at, _)| &callee[..at])
 }
 
 // constraint: HLSL's scalar, vector and matrix types (DXC `AST/ASTContextHLSL.cpp:60-66`, `:1600`, `:1626`) and its

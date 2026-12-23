@@ -28,7 +28,7 @@ use self::declarator::{
 };
 use self::name::{
     call_target, class_symbol, enum_name, head_scope, include_spec, is_simple_identifier, own_name,
-    sanitize_name, specializes, template_parameters, type_base_name,
+    sanitize_name, specializes, template_arguments, template_parameters, type_base_name,
 };
 use self::sites::{Locals, body_start};
 use crate::repair::is_macro_name;
@@ -584,14 +584,18 @@ impl<'s, 't> Replayer<'s, 't> {
             let class = self.constructed_class(node);
             (class, class.and_then(|class| self.constructed(node, class)))
         };
-        let (Some(written), Some((callee, receiver))) = (written, target) else {
+        let (Some(written), Some((mut callee, receiver))) = (written, target) else {
             return;
+        };
+        let name = match written.kind() {
+            "template_function" | "template_type" => {
+                callee.split_once('<').map_or(&*callee, |(name, _)| name)
+            }
+            _ => &callee,
         };
         // constraint: a bare call of a name a body declares calls through the local or the parameter, a function
         // pointer or a callable, and binds no definition of the name
-        if receiver.is_none()
-            && (self.is_template_parameter(&callee) || self.locals.declares(&callee))
-        {
+        if receiver.is_none() && (self.is_template_parameter(name) || self.locals.declares(name)) {
             return;
         }
         let receiver = receiver.map(|receiver| match receiver.as_str() {
@@ -602,12 +606,16 @@ impl<'s, 't> Replayer<'s, 't> {
 
         let argument_types = (receiver.is_none() && node.kind() == "call_expression")
             .then(|| {
-                let bare = is_simple_identifier(&callee);
-                (bare || names_the_library(&callee))
+                let bare = is_simple_identifier(name);
+                (bare || names_the_library(name))
                     .then(|| self.argument_types(node, bare))
                     .flatten()
             })
             .flatten();
+        let named = name.len();
+        if self.passes_only_template_parameters(written) {
+            callee.truncate(named);
+        }
         let mut call = CallRef::new(
             self.caller(),
             callee,
@@ -739,6 +747,21 @@ impl<'s, 't> Replayer<'s, 't> {
         self.templates
             .iter()
             .any(|scope| scope.parameters.iter().any(|parameter| parameter == callee))
+    }
+
+    // constraint: what a template's own parameter names is known where the template is instantiated, so `Box<T>` inside
+    // a template over `T` names no one of the specializations of `Box`
+    /// Whether `written`, a bare name, takes template arguments, each a parameter of a template around it.
+    fn passes_only_template_parameters(&self, written: Node<'_>) -> bool {
+        template_arguments(written).is_some_and(|arguments| {
+            let mut cursor = arguments.walk();
+            let mut passed = arguments.named_children(&mut cursor).peekable();
+            passed.peek().is_some()
+                && passed.all(|argument| {
+                    let argument = text(argument, self.source);
+                    self.is_template_parameter(argument.trim_end_matches("...").trim_end())
+                })
+        })
     }
 
     fn caller(&self) -> SymbolId {
@@ -1894,7 +1917,12 @@ void handler() {
 
         assert_eq!(
             callees(&raw),
-            ["::dgs_get_settings", "::ns::helper", "ns::other", "::tmpl"]
+            [
+                "::dgs_get_settings",
+                "::ns::helper",
+                "ns::other",
+                "::tmpl<int>"
+            ]
         );
         assert_eq!(symbol(&raw, "W").parents, ["::Base"]);
     }
@@ -3019,10 +3047,13 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
     }
 
     #[test]
-    fn a_scoped_template_base_of_the_caller_s_name_records_its_constructor_with_no_arguments() {
-        let raw = extract(b"struct B : a::B<int> { B(int x) : a::B<int>(x) {} };");
+    fn a_scoped_template_base_of_the_caller_s_name_records_its_constructor_with_its_arguments() {
+        let raw = extract(
+            b"struct B : a::B<int> { B(int x) : a::B<int>(x) {} };\n\
+              template <class T> struct C : a::C<T> { C(int x) : a::C<T>(x) {} };",
+        );
 
-        assert_eq!(callees(&raw), ["a::B::B"]);
+        assert_eq!(callees(&raw), ["a::B<int>::B", "a::C::C"]);
     }
 
     #[test]
@@ -3033,17 +3064,17 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
     }
 
     #[test]
-    fn a_base_written_with_a_scope_and_arguments_records_its_bare_name() {
+    fn a_base_written_with_a_scope_and_arguments_records_its_bare_name_and_its_arguments() {
         let raw = extract(b"struct D : ns::B<int> { D(int x) : ns::B<int>(x) {} };");
 
-        assert_eq!(callees(&raw), ["B"]);
+        assert_eq!(callees(&raw), ["B<int>"]);
     }
 
     #[test]
-    fn a_base_written_with_arguments_records_its_bare_name_outside_its_class() {
+    fn a_base_written_with_arguments_records_them_outside_its_class() {
         let raw = extract(b"D::D(int x) : B<int>(x) {}");
 
-        assert_eq!(callees(&raw), ["B"]);
+        assert_eq!(callees(&raw), ["B<int>"]);
     }
 
     #[test]
@@ -3084,7 +3115,7 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
     fn a_template_parameter_initialized_as_a_base_records_no_call() {
         let raw = extract(b"template <class T> struct D : T { D(int x) : T(x), T::U<int>(x) {} };");
 
-        assert_eq!(callees(&raw), ["U"]);
+        assert_eq!(callees(&raw), ["U<int>"]);
     }
 
     #[test]
@@ -3122,8 +3153,8 @@ struct TORRENT_EXPORT torrent_removed_alert TORRENT_FINAL : torrent_alert
                 ("ns::tag<1>", None, f),
                 ("::Made", None, f),
                 ("::Made", None, f),
-                ("Box", None, f),
-                ("Box", None, f),
+                ("Box<int>", None, f),
+                ("Box<int>", None, f),
                 ("std::hash<Foo>", None, f),
             ]
         );
@@ -4794,7 +4825,7 @@ void F() {
                 "Box<int>::create<char>",
                 "T::apply<int>",
                 "ns::plain",
-                "::get",
+                "::get<T>",
             ]
         );
     }
@@ -4821,7 +4852,50 @@ void F() {
 ",
         );
 
-        assert_eq!(callees(&raw), ["doThing"]);
+        assert_eq!(callees(&raw), ["doThing<int>"]);
+    }
+
+    #[test]
+    fn an_operator_called_by_name_with_template_arguments_records_no_call() {
+        let raw = extract(b"Log &Log::operator<<(char v) { return operator<< <char>(v); }");
+
+        assert!(raw.calls.is_empty(), "{:?}", raw.calls);
+    }
+
+    #[test]
+    fn a_bare_template_call_reads_its_name_and_arguments_as_a_plain_call_does() {
+        let raw = extract(
+            b"namespace app {\ntemplate <template <class> class T> void f(Pick pick) {\n\
+              pick<int>(1); T<int>(1); scale<int>(1, 2.0f);\n}\n}\n",
+        );
+
+        let typed: Vec<(&str, bool)> = (raw.calls.iter())
+            .map(|call| (call.callee.as_str(), call.argument_types.is_some()))
+            .collect();
+        assert_eq!(typed, [("scale<int>", true)]);
+    }
+
+    #[test]
+    fn a_bare_call_leaves_out_arguments_that_are_all_parameters_of_the_template_around_it() {
+        let raw = extract(
+            b"template <class T, int... I> struct D : Box<T> {\n\
+              D() : Box<T>() { Box<T>(); get<I>()...; seq<I...>(); Box<T, false>();\n\
+              Box<T *>(); Box<>(); ns::Box<T>(); }\n};\n",
+        );
+
+        assert_eq!(
+            callees(&raw),
+            [
+                "Box",
+                "Box",
+                "get",
+                "seq",
+                "Box<T, false>",
+                "Box<T *>",
+                "Box<>",
+                "ns::Box<T>",
+            ]
+        );
     }
 
     #[test]

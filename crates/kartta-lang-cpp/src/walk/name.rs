@@ -153,16 +153,17 @@ pub(super) fn call_target(call: Node<'_>, source: &[u8]) -> Option<(String, Opti
             (function_base_name(field, source), receiver)
         }
         "qualified_identifier" if function.child_by_field_name("scope").is_some() => {
-            (scoped_callee(function, source)?, None)
+            (argued_callee(function, source)?, None)
         }
         "qualified_identifier" => {
             let name = function.child_by_field_name("name")?;
-            (format!("::{}", scoped_callee(name, source)?), None)
+            (format!("::{}", argued_callee(name, source)?), None)
         }
-        "template_function" | "template_type" => (
-            unless_cast(text(function.child_by_field_name("name")?, source))?,
-            None,
-        ),
+        "template_function" | "template_type" => {
+            unless_cast(text(function.child_by_field_name("name")?, source))
+                .filter(|name| !name.is_empty())?;
+            (argued_callee(function, source)?, None)
+        }
         _ => return None,
     };
 
@@ -182,9 +183,9 @@ pub(super) fn own_name(written: Node<'_>) -> Node<'_> {
     name
 }
 
-/// A callee written from a scope or the root, with its scopes as written and, where it has a scope, the template
-/// arguments its own name takes, past a `template` keyword: `ns::f<int>`, and `T::f<int>` of `T::template f<int>`.
-fn scoped_callee(function: Node<'_>, source: &[u8]) -> Option<String> {
+/// A callee with its scopes as written and the template arguments its own name takes, past a `template` keyword:
+/// `f<int>`, `ns::f<int>`, and `T::f<int>` of `T::template f<int>`.
+fn argued_callee(function: Node<'_>, source: &[u8]) -> Option<String> {
     let mut terminal = function;
     while terminal.kind() == "qualified_identifier" {
         terminal = terminal.child_by_field_name("name")?;
@@ -199,16 +200,14 @@ fn scoped_callee(function: Node<'_>, source: &[u8]) -> Option<String> {
     } else {
         callee.push_str(&name);
     }
-    if terminal != function
-        && let Some(arguments) = template_arguments(terminal)
-    {
+    if let Some(arguments) = template_arguments(terminal) {
         callee.push_str(&String::from_utf8_lossy(&source[arguments.byte_range()]));
     }
     Some(callee)
 }
 
 /// The template argument list a callee's name takes, `<int>` of `f<int>` and of `template f<int>`.
-fn template_arguments(name: Node<'_>) -> Option<Node<'_>> {
+pub(super) fn template_arguments(name: Node<'_>) -> Option<Node<'_>> {
     let mut name = name;
     while name.kind() == "dependent_name" {
         name = name.named_child(0)?;
