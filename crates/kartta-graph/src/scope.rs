@@ -6,8 +6,8 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
     BareReceivers, CallableRole, CallsOnValues, InheritedMembers, MemberCalls, NamedMemberCalls,
-    ParentSpelling, ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers,
-    UntypedOwners, ValueUses, path,
+    NestedFunctions, ParentSpelling, ReceiverMembers, Receivers, SymbolKind, TypeParts,
+    UnlistedReceivers, UntypedOwners, ValueUses, path,
 };
 
 use crate::candidates::Candidates;
@@ -334,6 +334,24 @@ impl Cascade<'_> {
     /// its class, else the one class of its owner's name nearest its file; `None` where several tie.
     pub(crate) fn class_of(&self, at: SymbolAt) -> Option<SymbolAt> {
         derived(&self.classes, at, || self.find_class_of(at))
+    }
+
+    // constraint: a name a function block binds is in scope in the blocks contained in it, so a Python function nested
+    // in a method reads the method's `self` (`Doc/reference/executionmodel.rst:105-109` of cpython)
+    /// The class whose value the caller's own receiver names in the code of `at`: its own class, else, under
+    /// [`NestedFunctions::InTheMethod`], that of the innermost method whose body holds it.
+    fn class_in_scope(&self, at: SymbolAt) -> Option<SymbolAt> {
+        self.class_of(at).or_else(|| {
+            if self.conventions.nested_functions != NestedFunctions::InTheMethod {
+                return None;
+            }
+            let (file, line) = self.position(at);
+            (0..at.index)
+                .rev()
+                .map(|index| SymbolAt { file, index })
+                .filter(|&outer| self.body(outer).contains(file, line))
+                .find_map(|outer| self.class_of(outer))
+        })
     }
 
     fn find_class_of(&self, at: SymbolAt) -> Option<SymbolAt> {
@@ -2266,12 +2284,12 @@ impl Cascade<'_> {
         })
     }
 
-    /// The class a receiver names: the caller's own for a receiver the language writes for a value of that type, else
-    /// the class of the receiver's name nearest the call.
+    /// The class a receiver names: the one [`Cascade::class_in_scope`] reads for a receiver the language writes for a
+    /// value of the caller's own type, else the class of the receiver's name nearest the call.
     pub(crate) fn receiver_class(&self, call: &Call, receiver: Str) -> Option<SymbolAt> {
         let written = self.graph.strings.resolve(receiver);
         if (self.conventions.own_type_receivers).is_some_and(|own| own.contains(&written)) {
-            return self.class_of(call.caller_at());
+            return self.class_in_scope(call.caller_at());
         }
         self.class_in_the_caller_s_scope(call, receiver, derives)
             .or_else(|| {

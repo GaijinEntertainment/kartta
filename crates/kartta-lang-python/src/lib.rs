@@ -148,9 +148,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, Implements, Language, ModuleMembers, NamedMemberCalls, OwnMembers,
-    RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod, UnlistedReceivers,
-    ValueUses,
+    Conventions, DocComments, Implements, Language, ModuleMembers, NamedMemberCalls,
+    NestedFunctions, OwnMembers, RawExtraction, ReceiverMembers, Receivers, Repository, Resolver,
+    SameMethod, UnlistedReceivers, ValueUses,
 };
 
 use crate::resolve::Modules;
@@ -187,6 +187,7 @@ const CONVENTIONS: Conventions = {
     conventions.runtime_methods = runtime::METHODS;
     conventions.value_uses = ValueUses::Imported;
     conventions.own_type_receivers = Some(OWN_TYPE_RECEIVERS);
+    conventions.nested_functions = NestedFunctions::InTheMethod;
     conventions.unlisted_receivers = UnlistedReceivers::NoOwnMemberOnFields;
     conventions.receivers = Receivers::ReturnedInstances("__new__");
     conventions.receiver_members = ReceiverMembers::InheritedUpToAnyField;

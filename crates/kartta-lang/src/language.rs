@@ -347,6 +347,8 @@ pub struct Conventions {
     /// `other`, since a call on that name binds through the owner it names. `None` keeps the caller's own owner for
     /// every name.
     pub own_type_receivers: Option<&'static [&'static str]>,
+    /// Whose value the caller's own receiver names in a function nested in a method.
+    pub nested_functions: NestedFunctions,
     /// What a member call on a name outside [`Conventions::own_type_receivers`] binds of the caller's own owner.
     pub unlisted_receivers: UnlistedReceivers,
     /// The receivers a member call writes for the caller's base class, as Quirrel's `base`, daslang's `super` and PHP's
@@ -454,6 +456,7 @@ impl Conventions {
         receivers: Receivers::Owners,
         bare_receivers: BareReceivers::Any,
         own_type_receivers: None,
+        nested_functions: NestedFunctions::Apart,
         unlisted_receivers: UnlistedReceivers::NoOwnMember,
         base_receivers: &[],
         constructor: None,
@@ -684,6 +687,18 @@ pub enum ModuleMembers {
     /// an import, answers any name, as one with a Python `__getattr__` does, so there a name it does not hold binds
     /// wherever it is defined.
     Reached(&'static str),
+}
+
+/// Whose value one of [`Conventions::own_type_receivers`] names in a function nested in a method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum NestedFunctions {
+    /// No value the language shows: the function reaches no instance of the class around the method.
+    #[default]
+    Apart,
+    /// The method's own, as Python's nested function reads the method's `self` from the scope around it. One that takes
+    /// a parameter of the name reads as the method's too, since the method hands such a function its own `self`.
+    InTheMethod,
 }
 
 /// How far through its includes a file's calls bind the names they define.

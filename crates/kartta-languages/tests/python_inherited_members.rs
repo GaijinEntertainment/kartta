@@ -735,3 +735,91 @@ class Concrete(Mixin):
         [("app.Stranger.size".to_owned(), 80)]
     );
 }
+
+const WAIT: &str = "\
+class Wait:
+    def wait(self):
+        pass
+";
+
+const SIBLING: &str = "\
+import wait
+
+class Sibling(wait.Wait):
+    def wait(self):
+        pass
+";
+
+const FORK: &str = "\
+import wait
+
+class Fork(wait.Wait):
+    def direct(self):
+        self.wait()
+
+    def around(self):
+        def before():
+            pass
+
+        def of_a_fork():
+            def deeper():
+                self.wait()
+            self.wait()
+
+        def handed_it(self):
+            self.wait()
+        handed_it(self)
+
+class Below(Fork):
+    def wait(self):
+        pass
+";
+
+const LOCAL: &str = "\
+import wait
+
+class Stranger:
+    def around(self):
+        class Local(wait.Wait):
+            def run(self):
+                def of_a_local():
+                    self.wait()
+
+def outside(self):
+    def of_any_value():
+        self.wait()
+";
+
+/// The names of the callees of `caller` in a tree of the four sources above.
+fn waits(caller: &str) -> Vec<String> {
+    let files = [
+        ("fork.py", FORK),
+        ("local.py", LOCAL),
+        ("sibling.py", SIBLING),
+        ("wait.py", WAIT),
+    ];
+    let callees = callees_in(&files, caller);
+    callees.into_iter().map(|(name, _)| name).collect()
+}
+
+#[test]
+fn a_call_on_self_in_a_function_nested_in_a_method_reaches_no_sibling_s_override() {
+    let of_a_fork = ["wait.Wait.wait", "fork.Below.wait"];
+    assert_eq!(waits("fork.Fork.direct"), of_a_fork);
+    assert_eq!(waits("fork.of_a_fork"), of_a_fork);
+    assert_eq!(waits("fork.deeper"), of_a_fork);
+    assert_eq!(waits("fork.handed_it"), of_a_fork);
+}
+
+#[test]
+fn a_call_on_self_in_a_nested_function_reads_the_innermost_method_s() {
+    assert_eq!(waits("local.of_a_local"), ["wait.Wait.wait"]);
+}
+
+#[test]
+fn a_call_on_self_in_a_function_nested_in_no_method_reaches_every_override() {
+    assert_eq!(
+        waits("local.of_any_value"),
+        ["wait.Wait.wait", "fork.Below.wait", "sibling.Sibling.wait"]
+    );
+}
