@@ -128,6 +128,45 @@ fn a_call_on_a_call_s_result_binds_no_method_of_another_type_in_its_file() {
 }
 
 #[test]
+fn a_call_on_a_value_of_no_known_type_binds_a_definition_of_its_file_as_likely_at_most() {
+    let menu = "export const menu = {\n\
+                \x20 unfold(): number {\n    return 1;\n  },\n\
+                \x20 toggle(): number {\n    return this.unfold();\n  },\n\
+                };\n";
+    let (_tree, engine) = build(&[
+        ("src/menu.ts", menu),
+        (
+            "src/box.ts",
+            "import $ from 'jquery';\n\n\
+         export class Box {\n\
+         \x20 contents(): number {\n    return 1;\n  }\n\n\
+         \x20 count(el: string): number {\n    return $(el).contents();\n  }\n\n\
+         \x20 size(): number {\n    return this.contents();\n  }\n\
+         }\n\n\
+         export function pick(el: string): number {\n  return $(el).contents();\n}\n\n\
+         export function sized(box: Box): number {\n  return box.contents();\n}\n",
+        ),
+    ]);
+
+    for (caller, bound) in [
+        ("pick", confidence::UNIQUE),
+        ("count", confidence::FIRST_PARTY),
+        ("size", confidence::RECEIVER),
+        ("sized", confidence::RECEIVER),
+    ] {
+        assert_eq!(
+            reached(&engine, "src/box.ts", caller),
+            [("src/box.ts", "contents", bound)],
+            "{caller}"
+        );
+    }
+    assert_eq!(
+        reached(&engine, "src/menu.ts", "toggle"),
+        [("src/menu.ts", "unfold", confidence::UNIQUE)]
+    );
+}
+
+#[test]
 fn a_call_on_the_result_of_a_function_a_body_declares_reads_no_namesake_s_return_type() {
     let (_tree, engine) = build(&[
         ("src/shape.ts", SHAPE),

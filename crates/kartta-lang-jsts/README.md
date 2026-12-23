@@ -61,6 +61,10 @@ because a value's name names no type. These values are the exceptions and name t
 
 A `!` after the name asserts nothing of the type, so `p!` names what `p` names.
 
+A call on a value that names no type can mean the definition of its name in the file, or one the repository does not
+hold: `$(el).contents()` beside a `contents` method. So it binds the file's definition as likely, or
+as a guess where that definition is the function the call is made from or a member of its class.
+
 As a receiver a `var` counts for the block that declares it only. So a call on it after that block keeps the name,
 though a use of it is a use of a module-level value as below.
 

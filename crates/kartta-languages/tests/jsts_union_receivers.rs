@@ -185,6 +185,7 @@ fn a_call_on_a_value_annotated_with_no_type_the_graph_holds_binds_nothing() {
 #[test]
 fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may_be_that_type_s() {
     let issue = Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE));
+    let guessed = Ok(("Issue.getUri".to_owned(), confidence::UNIQUE));
     for (declared, annotation, bound) in [
         (
             "",
@@ -199,15 +200,15 @@ fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may
         ),
         ("class Plain extends Issue {}\n", "Plain", issue.clone()),
         ("interface Plain extends Issue {}\n", "Plain", issue.clone()),
-        ("type Plain = Issue;\n", "Plain", issue.clone()),
-        ("", "Readonly<Issue>", issue.clone()),
-        ("", "Partial<Issue>", issue.clone()),
+        ("type Plain = Issue;\n", "Plain", issue),
+        ("", "Readonly<Issue>", guessed.clone()),
+        ("", "Partial<Issue>", guessed.clone()),
         (
             "function made() {\n  return new Issue();\n}\n",
             "ReturnType<typeof made>",
-            issue.clone(),
+            guessed.clone(),
         ),
-        ("", "any", issue),
+        ("", "any", guessed.clone()),
     ] {
         let source = format!(
             "{declared}export function f(p: {annotation}): string {{\n  return p.getUri(true);\n}}\n"
@@ -217,10 +218,7 @@ fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may
 
     let bounded =
         "export function f<T extends Issue>(p: T): string {\n  return p.getUri(true);\n}\n";
-    assert_eq!(
-        reached_from(bounded),
-        [Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE))]
-    );
+    assert_eq!(reached_from(bounded), [guessed]);
 }
 
 #[test]
@@ -502,6 +500,6 @@ fn a_union_with_a_type_the_walk_cannot_name_keeps_the_tiers_of_a_value_of_no_kno
 
     assert_eq!(
         reached_from(source),
-        [Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE))]
+        [Ok(("Issue.getUri".to_owned(), confidence::UNIQUE))]
     );
 }
