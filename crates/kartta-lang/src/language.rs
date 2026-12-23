@@ -932,6 +932,11 @@ pub enum CallsOnValues {
     /// where a callable of another qualified name answers the call, as a member forwarding to its namesake on another
     /// object writes it, and what binds past them binds as a guess.
     NoNearestGuess,
+    /// As [`CallsOnValues::NearestGuessed`], and the definition of the name in the caller's own file binds as likely
+    /// rather than as certain, since a value whose type the extraction cannot name often holds another one. The
+    /// function the call is made from and a member of its owner bind as a guess: a call on the instance itself names
+    /// that owner, so `this.list.layout()` in `layout` most often passes on to its namesake on another object.
+    GuessedInFile,
 }
 
 /// Which calls of a language bind apart from the definitions other calls of their name bind.
