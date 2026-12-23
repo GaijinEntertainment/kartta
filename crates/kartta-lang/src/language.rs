@@ -312,7 +312,9 @@ pub struct Conventions {
     /// The words a member's signature writes for a property's accessors, the getter's first, then each setter's: right
     /// before its name, TypeScript's and JavaScript's `get` in `get size()` and `set` in `set size(value)`, or bare in
     /// the list of accessors after its name, where one with no body writes its `;` right after the word, C#'s `get`
-    /// and `set` in `Size { get {…} set; }`, and an arrow right after the name is the getter's body, `Size => …`.
+    /// and `set` in `Size { get {…} set; }`, and an arrow right after the name is the getter's body, `Size => …`. Words
+    /// that end in `(` open instead the accessors a member's signature writes after its type, Kotlin's `get(` and
+    /// `set(` in `size: Int get() = … private set(value) {…}`, where one with no body writes no `…`.
     /// A member read of such a property runs its getter and a member write runs its setter, so the use is a call of
     /// the accessor it runs. `None` where a language writes no such accessors.
     pub accessor_words: Option<(&'static str, &'static [&'static str])>,

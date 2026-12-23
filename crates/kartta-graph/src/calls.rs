@@ -540,8 +540,8 @@ enum Accessor {
     Setter,
 }
 
-/// The accessors of a property a member is: a TypeScript accessor is one, a C# property each of its own that has a
-/// body.
+/// The accessors of a property a member is: a TypeScript accessor is one, a C# or Kotlin property each of its own that
+/// has a body.
 #[derive(Debug, Clone, Copy, Default)]
 struct Accessors {
     getter: bool,
@@ -594,6 +594,25 @@ fn accessors_in(head: &str, name: &str, (getter, setters): (&str, &[&str])) -> A
                 found.setter |= setters.contains(&word);
             }
             return found;
+        }
+    }
+    found
+}
+
+/// Which accessors `head` writes with a body after its declaration's type, by the openings `(getter, setters)` of their
+/// heads: `get(` and `set(` find both in `size: Int get() = … private set(value) {…}`. Each body is cut to a `…`, and
+/// an accessor with none writes no `…`.
+fn accessors_opened(head: &str, (getter, setters): (&str, &[&str])) -> Accessors {
+    let mut found = Accessors::default();
+    let with_bodies = (head.split_inclusive('…'))
+        .filter_map(|part| (part.strip_suffix("{…")).or_else(|| part.strip_suffix("= …")));
+    let sets = |word: &str| setters.iter().any(|&setter| word.starts_with(setter));
+    for accessor in with_bodies {
+        let opening =
+            (accessor.split_whitespace().rev()).find(|word| word.starts_with(getter) || sets(word));
+        if let Some(word) = opening {
+            found.getter |= word.starts_with(getter);
+            found.setter |= sets(word);
         }
     }
     found
@@ -2202,8 +2221,8 @@ impl<'g> Calls<'g> {
             })
     }
 
-    /// Which accessors the symbol at `at` is, by the words its signature writes right before its name or before the
-    /// bodies of the accessors it lists after its name, as [`kartta_lang::Conventions::accessor_words`] names them, or
+    /// Which accessors the symbol at `at` is, by the words its signature writes right before its name or for the
+    /// accessors with a body after its name, as [`kartta_lang::Conventions::accessor_words`] names them, or
     /// by the decorator it opens with, as [`kartta_lang::Conventions::accessor_decorators`] does; none for any other
     /// symbol.
     fn accessor(&self, at: SymbolAt) -> Accessors {
@@ -2212,8 +2231,13 @@ impl<'g> Calls<'g> {
         let Some(head) = symbol.signature else {
             return Accessors::default();
         };
-        let by_words = (conventions.accessor_words)
-            .map(|words| accessors_in(strings.resolve(head), strings.resolve(symbol.name), words));
+        let by_words = (conventions.accessor_words).map(|words| {
+            if words.0.ends_with('(') {
+                accessors_opened(strings.resolve(head), words)
+            } else {
+                accessors_in(strings.resolve(head), strings.resolve(symbol.name), words)
+            }
+        });
         let by_decorator = (conventions.accessor_decorators)
             .map(|decorators| accessor_decorated(strings.resolve(head), decorators));
         (by_words.filter(|found| found.any()))
