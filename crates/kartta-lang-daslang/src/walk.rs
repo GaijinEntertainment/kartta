@@ -794,7 +794,7 @@ impl<'a> Emitter<'a> {
             return;
         }
         if let Some(type_name) = node.child_by_field_name("make_type").and_then(nominal_type) {
-            self.push_call(callee_parts(type_name, self.source), node, 0);
+            self.push_call(callee_parts(type_name, self.source), type_name, 0);
         }
     }
 
@@ -805,17 +805,17 @@ impl<'a> Emitter<'a> {
             .child_by_field_name("type_expression")
             .and_then(nominal_type);
         if let Some(type_name) = type_name {
-            self.push_call(callee_parts(type_name, self.source), node, 0);
+            self.push_call(callee_parts(type_name, self.source), type_name, 0);
         }
     }
 
     fn member_call(&mut self, node: Node<'_>) {
-        if let Some(method) = self.field_text(node, "name") {
+        if let Some(name) = node.child_by_field_name("name") {
             let receiver = node
                 .child_by_field_name("value")
                 .map(|object| member_receiver(object, self.source));
             let passed = self.passed(node).saturating_add(1);
-            self.push_member_call((method, receiver), node, passed);
+            self.push_member_call((text(name, self.source), receiver), name, passed);
         }
     }
 
@@ -865,10 +865,9 @@ impl<'a> Emitter<'a> {
         else {
             return;
         };
-        let Some(callee) = head
+        let Some(name) = head
             .child_by_field_name("name")
             .filter(|name| is_member_name(*name))
-            .map(|name| text(name, self.source))
         else {
             return;
         };
@@ -876,7 +875,7 @@ impl<'a> Emitter<'a> {
         let receiver = head
             .child_by_field_name("value")
             .map(|object| member_receiver(object, self.source));
-        self.push_member_call((callee, receiver), node, 2);
+        self.push_member_call((text(name, self.source), receiver), name, 2);
     }
 
     // constraint: a block bound to a name runs when the value is called later, so its body's calls are no call of
