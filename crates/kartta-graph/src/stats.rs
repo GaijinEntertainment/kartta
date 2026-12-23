@@ -22,7 +22,7 @@ pub struct Stats {
     pub uses: usize,
     /// The uses that read the value their name binds.
     pub reads: usize,
-    /// The uses that assign the value without reading it.
+    /// The uses that assign or delete the value without reading it.
     pub writes: usize,
     /// The uses that read and assign the value.
     pub updates: usize,

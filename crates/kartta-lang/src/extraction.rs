@@ -441,13 +441,14 @@ pub enum Receiver {
 
 /// How a use touches what its name binds.
 ///
-/// Exhaustive on purpose: a use reads, assigns, does both or does neither, so the set is closed, and a `match` on it
+/// Exhaustive on purpose: a use reads, writes, does both or does neither, so the set is closed, and a `match` on it
 /// in another crate stays checked by the compiler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Access {
     /// Reads it: takes its value, or a member through it, as `EventType.Created` reads the type `EventType`.
     Read,
-    /// Assigns it without reading it: the left side of `=`, a key of a literal that builds its owner.
+    /// Assigns or deletes it without reading it: the left side of `=`, a key of a literal that builds its owner, a
+    /// target of Python's `del`.
     Write,
     /// Reads and assigns it, as `+=` and `++` do.
     Update,
@@ -474,7 +475,7 @@ impl Access {
         matches!(self, Self::Read | Self::Update)
     }
 
-    /// Whether the use assigns the value: a write or an update.
+    /// Whether the use assigns or deletes the value: a write or an update.
     #[must_use]
     pub const fn writes(self) -> bool {
         matches!(self, Self::Write | Self::Update)

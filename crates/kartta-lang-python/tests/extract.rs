@@ -434,6 +434,30 @@ fn a_function_carries_its_declaration_as_its_signature() {
 }
 
 #[test]
+fn a_del_writes_the_values_it_drops_and_reads_the_objects_they_are_taken_on() {
+    let raw = extract(
+        b"class Box:\n    def clear(self):\n        del self.size\n        del (self.area), self.lid.hinge\n        \
+          del self.items[self.last]\n\nCACHE = {}\n\ndef drop():\n    global CACHE\n    del CACHE\n",
+    );
+    let uses: Vec<(&str, Access, u32)> = (raw.uses.iter())
+        .map(|site| (site.name.as_str(), site.access, site.line))
+        .collect();
+
+    assert_eq!(
+        uses,
+        [
+            ("size", Access::Write, 3),
+            ("area", Access::Write, 4),
+            ("hinge", Access::Write, 4),
+            ("lid", Access::Read, 4),
+            ("items", Access::Read, 5),
+            ("last", Access::Read, 5),
+            ("CACHE", Access::Write, 11),
+        ]
+    );
+}
+
+#[test]
 fn a_method_is_owned_by_its_class_and_an_underscore_hides_it() {
     let raw = extract(SAMPLE);
     let service = named(&raw, "Service");

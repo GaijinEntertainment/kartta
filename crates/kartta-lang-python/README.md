@@ -39,7 +39,8 @@ repository. They list `self`, `cls` and `other` as the receivers of a value of t
 on another name, `sock.close()` inside a class with a `close`, binds no member of the caller's own class.
 
 Each read, write and update of an attribute or a module-level value is a data site. That holds inside a definition, a
-class body included, and outside every definition, at file scope. Where the module binds a name is no site of it.
+class body included, and outside every definition, at file scope. Where the module binds a name is no site of it. A
+`del` counts as a write.
 
 What an attribute binds depends on what it is read on:
 
