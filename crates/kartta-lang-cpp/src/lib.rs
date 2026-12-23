@@ -89,10 +89,11 @@
 //!
 //! # Calls
 //!
-//! A bare call `f()` names `f`; a member call names the field, its template arguments dropped, with the class its
-//! operand holds as its receiver: the bare name of the caller's own class on `this`, and on a local or a parameter
-//! declared as a value of a class or a reference to it for `.`, or a pointer to it for `->`, that class as its
-//! declaration spells it: with the scopes and the template arguments it writes, `b::Widget`, `::b::Widget` or
+//! A bare call `f()` names `f`, and one with template arguments keeps them as written, `f<int>`, unless each is a
+//! parameter of a template around the call. A member call names the field, its template arguments dropped, with the
+//! class its operand holds as its receiver: the bare name of the caller's own class on `this`, and on a local or a
+//! parameter declared as a value of a class or a reference to it for `.`, or a pointer to it for `->`, that class as
+//! its declaration spells it: with the scopes and the template arguments it writes, `b::Widget`, `::b::Widget` or
 //! `ns::Box<int>`, the arguments as written, and by its bare name where the spelling holds a space outside them.
 //! In a member, a name the body does not declare, `lock` or `this->lock`, names a field of the member's class or of a
 //! base, or a namespace's value, which the walk cannot tell apart, so the call records it after the operator that takes
@@ -102,14 +103,16 @@
 //! it, `Out.value` or `.lock.inner`, for the graph to follow through each field's declared class. `this` outside a
 //! member keeps `this`, and any other operand records the empty receiver, because the operand of `.` or `->` is a
 //! value whose name names no type. A call through a named
-//! scope keeps the scope as written, `ns::f`, and one through the root keeps the `::`, `::f`.
+//! scope keeps the scope and the callee's own template arguments as written, `ns::f<int>`, and one through the root
+//! keeps the `::` and those arguments, `::f<int>`.
 //! `new ns::Widget<T>()` is a call of `Widget`, and so is an object declaration that initializes its object with
 //! parentheses or braces, `ns::Widget<T> w(1)` or `ns::Widget<T> w{}`, whose receiver is the class as a member call on
 //! `w` spells it, so it binds the class's constructor. A cast, a call spelled by a type keyword, and a call or a `new`
 //! of a parameter of an enclosing template, `Compare()` in a template over `Compare`, are not recorded.
 //! A call outside every function is a call from file scope, before the file's first symbol too. A name in a
-//! constructor's initializer list is a call of its bare name where it spells a scope or a template's arguments, or
-//! where the class around the constructor derives from a class of that name, unless it names the caller's own class.
+//! constructor's initializer list is a call of its bare name, with the template arguments a bare call keeps, where it
+//! spells a scope or arguments, or where the class around the constructor derives from a class of that name, unless
+//! it names the caller's own class.
 //!
 //! # Uses
 //!

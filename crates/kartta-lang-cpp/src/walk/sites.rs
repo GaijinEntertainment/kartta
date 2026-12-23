@@ -7,6 +7,7 @@ use tree_sitter::Node;
 
 use super::data::data_declarator;
 use super::declarator::qualified_terminal;
+use super::name::template_arguments;
 use super::{Replayer, is_misread_type, line};
 
 /// The names the bodies around the walk declare, each visible from its declaration to the end of the block that
@@ -656,7 +657,7 @@ impl<'s, 't> Replayer<'s, 't> {
         };
         if written.kind() == "field_identifier" {
             let name = text(written, self.source);
-            if self.class_derives_from(&name) {
+            if self.class_derives_from(&name) && !self.initializes_no_other_class(&name) {
                 self.push_base_call(name.clone(), written);
             }
             self.push_site(written, (name, Receiver::Own, Access::Write));
@@ -664,9 +665,17 @@ impl<'s, 't> Replayer<'s, 't> {
             let name = text(base, self.source);
             let names_a_namesake = written.kind() == "qualified_identifier"
                 && self.callers_owner() == Some(name.as_str());
+            let arguments = (base.parent())
+                .filter(|&class| !self.passes_only_template_parameters(class))
+                .and_then(template_arguments);
             let callee = if names_a_namesake {
-                let class = &self.source[written.start_byte()..base.end_byte()];
+                let end = arguments.unwrap_or(base).end_byte();
+                let class = &self.source[written.start_byte()..end];
                 format!("{}::{name}", String::from_utf8_lossy(class))
+            } else if self.initializes_no_other_class(&name) {
+                return;
+            } else if let Some(arguments) = arguments {
+                name + &text(arguments, self.source)
             } else {
                 name
             };
@@ -687,10 +696,11 @@ impl<'s, 't> Replayer<'s, 't> {
 
     // constraint: an initializer of the caller's own name delegates, or names another specialization of the caller's
     // template as its base, and a bare call of that name binds the caller
+    fn initializes_no_other_class(&self, name: &str) -> bool {
+        self.is_template_parameter(name) || self.callers_owner() == Some(name)
+    }
+
     fn push_base_call(&mut self, callee: String, at: Node<'_>) {
-        if self.is_template_parameter(&callee) || self.callers_owner() == Some(callee.as_str()) {
-            return;
-        }
         self.raw.calls.push(CallRef::new(
             self.caller(),
             callee,
