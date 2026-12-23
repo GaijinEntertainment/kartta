@@ -1788,7 +1788,7 @@ impl Cascade<'_> {
 
     /// The members of `owned`, classes of the bare name `class` or members of such, that the call's file reaches
     /// nearest, where `written` names a class through a scope and none of theirs, those of the class it names.
-    fn tier_spelled<'o>(
+    pub(crate) fn tier_spelled<'o>(
         &self,
         call: &Call,
         (class, written): (Str, &str),
