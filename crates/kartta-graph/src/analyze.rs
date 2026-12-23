@@ -7,6 +7,7 @@ use kartta_lang::{SymbolFlags, SymbolKind};
 
 use crate::calls::{Calls, Edge, EdgesOf, FileScope, Limits, Reached, WalkState};
 use crate::graph::{Definition, Graph, is_data_kind, narrow};
+use crate::parts::Parts;
 use crate::stored::SymbolAt;
 
 /// How far [`Graph::analyze_segment`] walks from each symbol, and how many direct calls it lists.
@@ -344,8 +345,12 @@ impl<'g> Analysis<'g> {
         let call_limit = query.call_limit;
         let root = self.calls.canonical(at);
         let floor = self.limits.min_confidence;
-        let callers =
-            DirectCalls::dependents(self.graph, &self.calls.callers_of(root), floor, call_limit);
+        let callers = DirectCalls::dependents(
+            self.graph,
+            &self.calls.callers_of(root, Parts::ALL),
+            floor,
+            call_limit,
+        );
         let symbol = self.graph.sym(root);
         let users_unresolved = (is_data_kind(symbol.kind))
             .then(|| self.graph.files_using(symbol.name))
@@ -354,12 +359,12 @@ impl<'g> Analysis<'g> {
         let (users, dependents_of): (DirectCalls<'g>, EdgesOf<'g>) = if users_unresolved > 0 {
             (DirectCalls::none(), Calls::callers_of)
         } else {
-            let edges = self.calls.user_edges(root);
+            let edges = self.calls.user_edges(root, Parts::ALL);
             let users = DirectCalls::dependents(self.graph, &edges, floor, call_limit);
             (users, Calls::dependents_of)
         };
         let unresolved_before = self.calls.unresolved();
-        let outgoing = self.calls.callees_of(root);
+        let outgoing = self.calls.callees_of(root, Parts::ALL);
         let unresolved = self.calls.unresolved() - unresolved_before;
         let blast = self.blast(at, includers, dependents_of);
         let value_reads = self.calls.value_reads(root, floor);

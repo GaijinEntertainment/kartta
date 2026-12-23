@@ -57,6 +57,10 @@ any type. A use bound to a property reaches in the same way each property that o
 same type, and gives the accessor the use runs a body. A use keeps no type arguments, so one on a `Context<Order>`
 reaches an implementation of `Context<Invoice>` too. A use on `base` reaches none of them.
 
+A property is one symbol that holds the code of its accessors. A walk goes on from a reader to what the get accessor
+calls, from a writer to what the set or init accessor calls, and from `+=` or `++` to both. What the property's
+initializer calls runs with the constructor, so a walk reaches it from the property and from no use.
+
 A call of a local, of a field or a property of a type around the call, which holds a delegate, or of a local function
 records no call, and neither does `nameof`.
 

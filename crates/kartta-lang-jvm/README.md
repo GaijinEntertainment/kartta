@@ -78,7 +78,10 @@ read or written and a type named are uses, as a Java field and type are.
 
 A read of a Kotlin property whose getter has a body calls that getter, and a write calls a setter with a body. Both are
 calls of the property, whose signature ends in its accessors, `var index: Int get() = … private set`. A use that runs an
-accessor with no body, or a delegate, stays a use. Java code's `box.getIndex()` names no symbol, so it binds nothing.
+accessor with no body, or a delegate, stays a use. Java code's `box.getIndex()` names no symbol, so it binds nothing. A
+walk goes on from a reader to what the getter calls, from a writer to what the setter calls, and from `+=` or `++` to
+both, though one symbol holds the two. What the property's initializer calls runs once, when the property is created, so
+a walk reaches it from no use.
 
 A Kotlin extension function or property, `fun String.shout()`, names the type it extends as its parent, and after a type
 parameter its bound, which a bare call alone reads. A Kotlin call on a value that no member of the value's type answers,

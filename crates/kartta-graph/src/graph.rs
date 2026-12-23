@@ -1329,6 +1329,7 @@ impl Graph {
                     site.access,
                     (site.line, site.in_closure),
                 )
+                .held_by(site.accessor)
             })
             .collect()
     }
@@ -1736,7 +1737,7 @@ fn with_written_marks(mut stored: StoredCall, call: &kartta_lang::CallRef) -> St
             stored = mark(stored);
         }
     }
-    stored
+    stored.held_by(call.accessor)
 }
 
 fn local_calls(extraction: &Extraction) -> Box<[StoredLocalCall]> {
