@@ -2879,11 +2879,13 @@ impl<'g> Cascade<'g> {
     }
 
     /// The confidence of a guess where `call` names a library method on a value and its receiver does not spell
-    /// the owner of `at`, in the caller's own file only where `at` is a member of the caller's own owner and the call
-    /// names a library method or the caller itself, and `tier` otherwise.
+    /// the owner of `at`, and `tier` otherwise. In the caller's own file it guesses only a member of the caller's own
+    /// owner, where the call names a library method or the caller itself, and any member where the call names a runtime
+    /// method on an expression.
     fn library_guess_or(&self, call: &Call, at: SymbolAt, tier: u8) -> u8 {
         let guessed = if tier == confidence::SAME_FILE {
             self.reaches_its_own_owner_through_a_value(call, at)
+                || self.calls_a_runtime_method_on_an_expression(call)
         } else {
             self.names_a_library_method_on_a_value(call, at)
         };
@@ -2892,6 +2894,17 @@ impl<'g> Cascade<'g> {
         } else {
             tier
         }
+    }
+
+    // constraint: an expression whose type neither the file nor a path of calls shows gives a runtime type's value most
+    // often where the call names a method of one, `push` on `self.slots.lock().unwrap()`: 138 of 174 sampled calls that
+    // bound a member of the caller's file so ran another method, as did all 8 that name what a runtime type gives only
+    // as a function of its own, `new` or `from`
+    fn calls_a_runtime_method_on_an_expression(&self, call: &Call) -> bool {
+        call.calls_a_method
+            && call.names_a_runtime_method
+            && self.conventions.member_calls == MemberCalls::ModulePaths
+            && call.receiver == self.empty_receiver
     }
 
     // constraint: where a call on `self` names the caller's owner, a method call that binds a member of that owner
