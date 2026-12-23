@@ -413,7 +413,7 @@ impl Emitter<'_> {
         if receiver_node.is_none() && passes_nothing(node) {
             self.plain_call(node);
         }
-        let mut call = CallRef::new(site_of, callee, receiver, line(node.start_position().row));
+        let mut call = CallRef::new(site_of, callee, receiver, line(method.start_position().row));
         // constraint: a call in a target of a write sends the setter alone (`attrset`, parse.y:13717), and an operator
         // write sends the reader first and then the setter (`compile_op_asgn2`, compile.c:9575)
         if matches!(role(node), Role::Binding) {
