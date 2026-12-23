@@ -1059,6 +1059,39 @@ fn an_attribute_names_its_class_through_a_using_alias_and_with_its_suffix() {
 }
 
 #[test]
+fn a_generic_call_written_right_after_a_cast_is_a_call_and_no_read_of_its_name() {
+    let raw = extract(
+        r"namespace Fx;
+
+public class A
+{
+    public object Run(string json)
+    {
+        var first = ((object[])C.Make<Pair<object[], bool>>(json).Value)[0];
+        var plain = ((object)C.Make<Pair>(json).Value);
+        return (Pair)Make<Pair>(json);
+    }
+}
+",
+    );
+    let calls: Vec<(&str, Option<&str>, u32)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref(), call.line))
+        .collect();
+
+    assert_eq!(
+        calls,
+        [
+            ("Make", Some("C"), 7),
+            ("Make", Some("C"), 8),
+            ("Make", None, 9),
+        ]
+    );
+    assert!(!raw.uses.iter().any(|site| site.name == "Make"));
+}
+
+#[test]
 fn a_base_class_written_with_arguments_after_a_primary_constructor_calls_its_constructor() {
     let raw = extract(
         "namespace Fx;\n\npublic class Shop(int size, string name) : Store(size), IShop\n{\n}\n",
