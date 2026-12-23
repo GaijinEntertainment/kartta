@@ -1293,3 +1293,20 @@ fn every_comment_form_above_a_function_documents_it() {
     assert_eq!(doc_line("parse"), 2);
     assert_eq!(doc_line("render"), 6);
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        "function multi() {
+  make()
+    .stage()
+    .done()
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(lines, [("done", 4), ("stage", 3), ("make", 2)]);
+}
