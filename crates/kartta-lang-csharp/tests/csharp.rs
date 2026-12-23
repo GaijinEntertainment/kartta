@@ -6,7 +6,8 @@
 )]
 
 use kartta_lang::{
-    Access, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol, SymbolKind,
+    Access, Accessor, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol,
+    SymbolId, SymbolKind,
 };
 use kartta_lang_csharp::CSharp;
 
@@ -142,6 +143,68 @@ fn a_use_inside_a_lambda_is_marked_and_one_in_a_method_body_is_not() {
             ("Handler", 17, true),
             ("Handler", 18, true),
             ("Handler", 19, false),
+        ]
+    );
+}
+
+#[test]
+fn a_call_and_a_use_in_an_accessor_s_body_keep_which_accessor_holds_them() {
+    let raw = extract(
+        r"class Service
+{
+    int count;
+
+    public int Block
+    {
+        get { return Load(count); }
+        private set { count = value; Save(() => Load(count)); }
+    }
+    public int Line { get => Load(count); init => Save(count); } = Load(count);
+    public int Arrow => Load(count);
+    public event Action Changed { add { Save(count); } remove { Save(count); } }
+    public int Next() => Load(count);
+}
+",
+    );
+    let held = |site: SymbolId, accessor| (raw.symbols[site.0 as usize].name.as_str(), accessor);
+    let calls: Vec<_> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), held(call.site_of, call.accessor)))
+        .collect();
+    let uses: Vec<_> = (raw.uses.iter())
+        .filter(|site| site.name == "count")
+        .map(|site| held(site.site_of, site.accessor))
+        .collect();
+    let (getter, setter) = (Some(Accessor::Getter), Some(Accessor::Setter));
+
+    assert_eq!(
+        calls,
+        [
+            ("Load", ("Block", getter)),
+            ("Save", ("Block", setter)),
+            ("Load", ("Block", setter)),
+            ("Load", ("Line", getter)),
+            ("Save", ("Line", setter)),
+            ("Load", ("Line", None)),
+            ("Load", ("Arrow", getter)),
+            ("Save", ("Changed", None)),
+            ("Save", ("Changed", None)),
+            ("Load", ("Next", None)),
+        ],
+        "a lambda's call is the accessor's around it, and an initializer and an event's accessors hold none"
+    );
+    assert_eq!(
+        uses,
+        [
+            ("Block", getter),
+            ("Block", setter),
+            ("Block", setter),
+            ("Line", getter),
+            ("Line", setter),
+            ("Line", None),
+            ("Arrow", getter),
+            ("Changed", None),
+            ("Changed", None),
+            ("Next", None),
         ]
     );
 }
