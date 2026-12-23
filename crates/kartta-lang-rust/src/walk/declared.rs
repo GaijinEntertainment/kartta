@@ -1,14 +1,12 @@
-use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use kartta_lang::SymbolKind;
 use kartta_lang::tree::named_child_nodes;
 use tree_sitter::Node;
 
-use super::blocks::block_use;
 use super::calls::{own_field, value_receiver};
+use super::places::FileTypes;
 use super::syntax::type_base;
-use super::{Emitter, GLOB_FORM, SymbolId};
+use super::{Emitter, SymbolId};
 
 // constraint: a method call on a parameter whose type its function declares names that type; `written` is the type's
 // path in the source, `value` the parameter's name, which the receiver falls back to where the file cannot tell the
@@ -39,14 +37,6 @@ pub(super) enum LocalType {
     Field(Range<usize>),
     Returned(usize),
 }
-
-// constraint: the crates of the toolchain, whose types no crate of a tree declares, so a namesake the graph holds is
-// another type
-const SYSROOT: [&str; 5] = ["std", "core", "alloc", "test", "proc_macro"];
-
-// constraint: the types the standard prelude names, which no glob brings into a file, so a namesake the tree holds,
-// `allocator_api2::vec::Vec`, is another type
-const PRELUDE: [&str; 5] = ["Box", "Option", "Result", "String", "Vec"];
 
 // constraint: the most calls a receiver's path spells, which covers a builder's chain and bounds what it stores
 const MAX_RETURNS: usize = 8;
@@ -379,91 +369,39 @@ impl Emitter<'_> {
         Some((owner, false, Some(declared)))
     }
 
-    // constraint: a declared type names its receiver only where the file shows it may be a type of the tree: a `use`
-    // brings the name, or the first segment of its path, from outside the toolchain's crates, a path starts at the
-    // file's crate or module or a module it declares, the file declares a type of the name no `use` brings, or, for a
-    // name neither a `use` nor the prelude brings, a glob the file keeps may, one of its top level from outside the
-    // toolchain's crates, for a parameter or a field and never for a `let`; the standard library's types, which crates
-    // of a tree shadow by name, `File` or `Vec`, keep the value's receiver; a `use` in a block around where the type is
-    // written decides first, so one inside a function body reaches that body's `let`s and no signature, then one an
-    // inline module holds reaches the signatures of that module, and one outside every block the others
+    // constraint: each receiver recorded on a declared type waits for the whole file, whose `use`s and declarations
+    // tell where the type lies, and a function whose return type the file does not show to be one of the tree gives no
+    // owner
     pub(super) fn keep_declared_receivers(&mut self) {
-        if self.declared_receivers.is_empty() {
+        let declared_receivers = std::mem::take(&mut self.declared_receivers);
+        if declared_receivers.is_empty() {
             return;
         }
-        let directives = &self.raw.directives;
-        let mut imported: HashMap<(Option<&str>, &str), &str> = HashMap::new();
-        for import in self.imports.iter().filter(|import| !import.in_body) {
-            let directive = &directives[import.directive];
-            if let Some(name) = directive.names.first() {
-                imported
-                    .entry((import.module.as_deref(), name))
-                    .or_insert_with(|| head(&directive.spec));
-            }
-        }
-        let glob = directives
-            .iter()
-            .any(|directive| directive.form == GLOB_FORM);
-        let mut types = HashSet::new();
-        let mut modules = HashSet::new();
-        for symbol in &self.raw.symbols {
-            match symbol.kind {
-                SymbolKind::Struct
-                | SymbolKind::Enum
-                | SymbolKind::Interface
-                | SymbolKind::TypeAlias => {
-                    types.insert(symbol.name.as_str());
-                }
-                SymbolKind::Namespace => {
-                    modules.insert(symbol.name.as_str());
-                }
-                _ => {}
-            }
-        }
-        let outside_sysroot = |head: &str| !SYSROOT.contains(&head);
-        let (source, block_items) = (self.source, &self.block_items);
+        let mut calls = std::mem::take(&mut self.raw.calls);
+        let mut typed_paths = Vec::new();
         let mut unshown_returns = Vec::new();
-        for (kept, declared) in self.declared_receivers.drain(..) {
-            let module = declared.module.as_deref();
-            let (at, module_end) = (declared.written.start, declared.module_end);
-            let imported = |name: &str| {
-                block_use(block_items, name, at, module_end)
-                    .map(|directive| head(&directives[directive].spec))
-                    .or_else(|| imported.get(&(module, name)).copied())
-                    .or_else(|| imported.get(&(None, name)).copied())
-            };
-            let written = String::from_utf8_lossy(&source[declared.written]);
-            let written = written.trim_start_matches("::");
-            let shown = match written.split_once("::") {
-                Some((first, _)) => {
-                    let first = first.trim();
-                    matches!(first, "crate" | "self" | "super")
-                        || modules.contains(first)
-                        || outside_sysroot(imported(first).unwrap_or(first))
-                }
-                None => imported(written).map_or_else(
-                    || {
-                        types.contains(written)
-                            || (glob && !declared.local && !PRELUDE.contains(&written))
-                    },
-                    outside_sysroot,
-                ),
-            };
-            if shown && (glob || written.contains("::") || block_items.contains_key(written)) {
-                self.typed_paths.push((written.to_owned(), at, module_end));
+        let types = FileTypes::of(self);
+        for (kept, declared) in declared_receivers {
+            let written = types.path(&declared);
+            let shown = types.shows(&declared, &written);
+            if shown && types.keeps_the_path(&written) {
+                let at = declared.written.start;
+                typed_paths.push((written.into_owned(), at, declared.module_end));
             }
             match kept {
                 _ if shown => {}
                 Kept::Call(call) => {
-                    self.raw.calls[call].receiver = Some(
+                    calls[call].receiver = Some(
                         declared
                             .value
-                            .map_or_else(String::new, |value| value_receiver(&source[value])),
+                            .map_or_else(String::new, |value| value_receiver(&self.source[value])),
                     );
                 }
                 Kept::Returned(symbol) => unshown_returns.push(symbol),
             }
         }
+        self.raw.calls = calls;
+        self.typed_paths = typed_paths;
         for symbol in unshown_returns {
             self.raw.symbols[symbol].value_types.clear();
         }
@@ -648,10 +586,6 @@ fn names_a_type(path: Node<'_>, source: &[u8]) -> bool {
         .unwrap_or(path)
         .byte_range()];
     last.first().is_some_and(u8::is_ascii_uppercase) && !matches!(last, b"Box" | b"Rc" | b"Arc")
-}
-
-fn head(path: &str) -> &str {
-    path.split("::").next().unwrap_or(path).trim()
 }
 
 fn field_type<'t>(field: Node<'t>, source: &[u8]) -> Option<(Node<'t>, Node<'t>)> {
