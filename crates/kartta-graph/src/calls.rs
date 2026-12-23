@@ -20,7 +20,7 @@ use crate::graph::{
 use crate::implementations::Types;
 use crate::resolution::{Miss, Unbound};
 use crate::resolve::{Call, Cascade, Derived, UseMiss, derived};
-use crate::stored::{Entry, Site, StoredUse, SymbolAt, UseAt};
+use crate::stored::{Entry, Site, StoredUse, SymbolAt, UseAt, UseReceiver};
 use crate::strings::Str;
 
 /// How far a walk over calls goes, and which calls it takes.
@@ -189,7 +189,8 @@ pub struct Walk<'g> {
     /// for a walk over callees.
     pub value_reads: usize,
     /// Whether the root is an accessor of a property, by the words its signature writes as
-    /// [`kartta_lang::Conventions::accessor_words`] names them: each member read or write of the property that runs it
+    /// [`kartta_lang::Conventions::accessor_words`] names them or the decorator it opens with as
+    /// [`kartta_lang::Conventions::accessor_decorators`] does: each member read or write of the property that runs it
     /// is a call of it. Read for a walk over callers, and false for a walk over callees.
     pub accessor: bool,
 }
@@ -530,7 +531,8 @@ pub(crate) struct LeftOut {
     pub(crate) self_call: Option<Edge>,
 }
 
-/// The accessor of a property a member is, as [`kartta_lang::Conventions::accessor_words`] names it.
+/// The accessor of a property a member is, as [`kartta_lang::Conventions::accessor_words`] or
+/// [`kartta_lang::Conventions::accessor_decorators`] names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Accessor {
     Getter,
@@ -543,6 +545,8 @@ enum Accessor {
 struct Accessors {
     getter: bool,
     setter: bool,
+    /// Whether a decorator makes them, so a use on the class runs none.
+    decorated: bool,
 }
 
 impl Accessors {
@@ -588,6 +592,19 @@ fn accessors_in(head: &str, name: &str, (getter, setters): (&str, &[&str])) -> A
         }
     }
     found
+}
+
+/// Which accessor the decorator `head` opens with makes the method it heads, by the last name of the decorator's chain:
+/// one of `getters`, `property` in `@property def size(self)`, or the `setter`; none for a head that opens with no
+/// decorator.
+fn accessor_decorated(head: &str, (getters, setter): (&[&str], &str)) -> Accessors {
+    let written = (head.strip_prefix('@'))
+        .and_then(|decorated| decorated.split_whitespace().next()?.rsplit('.').next());
+    Accessors {
+        getter: written.is_some_and(|last| getters.contains(&last)),
+        setter: written == Some(setter),
+        decorated: true,
+    }
 }
 
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
@@ -713,12 +730,12 @@ impl Graph {
     /// it, the one field of the name in the use's own file, and where the language says so, in the files it includes or
     /// reaches. A member of `this` or `self` binds the member of the class around the use or of a base the graph finds,
     /// and where a bare name in a member reads the class first, the field of the own class or of the one base that
-    /// lookup finds. A use that binds a property's accessor, as [`kartta_lang::Conventions::accessor_words`] names
-    /// them, is a site of each accessor of the property its access runs, the getter for a read, the setter for a write
-    /// and both for an update, and of the member it binds where its access runs none. Every site of the name is
-    /// resolved before the query's limit applies, so the limit bounds the answer, not the work, and `total` counts them
-    /// all. The answer also lists the files whose top level names the symbol and sees it, which the confidence floor
-    /// bounds as it bounds a site.
+    /// lookup finds. A use that binds a property's accessor, as [`kartta_lang::Conventions::accessor_words`] or
+    /// [`kartta_lang::Conventions::accessor_decorators`] names them, is a site of each accessor of the property its
+    /// access runs, the getter for a read, the setter for a write and both for an update, and of the member it binds
+    /// where its access runs none. Every site of the name is resolved before the query's limit applies, so the limit
+    /// bounds the answer, not the work, and `total` counts them all. The answer also lists the files whose top level
+    /// names the symbol and sees it, which the confidence floor bounds as it bounds a site.
     #[must_use]
     pub fn references<'s>(
         &self,
@@ -978,6 +995,8 @@ pub(crate) struct Calls<'g> {
     called_names: HashSet<Str, FixedState>,
     uncertain: HashMap<Str, Uncertain, FixedState>,
     uses: HashMap<SymbolAt, Vec<(Edge, Access)>, FixedState>,
+    /// The uses that run each accessor, as [`Calls::runs`] picks it, once `resolve_uses` read the accessor's name.
+    accessor_runs: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     used_names: HashSet<Str, FixedState>,
     ambiguous: HashMap<Str, usize, FixedState>,
     ambiguous_members: HashSet<Str, FixedState>,
@@ -1298,6 +1317,7 @@ impl<'g> Calls<'g> {
             called_names: HashSet::default(),
             uncertain: HashMap::default(),
             uses: HashMap::default(),
+            accessor_runs: HashMap::default(),
             used_names: HashSet::default(),
             ambiguous: HashMap::default(),
             ambiguous_members: HashSet::default(),
@@ -1847,7 +1867,7 @@ impl<'g> Calls<'g> {
     }
 
     /// The recorded uses of a function or a method that read it as a value outside a call, at `floor` or above, one a
-    /// line for each way a line reads it; 0 for an accessor, which a read runs, and for a symbol of any other kind.
+    /// line for each way a line reads it; 0 for an accessor and for a symbol of any other kind.
     pub(crate) fn value_reads(&mut self, target: SymbolAt, floor: u8) -> usize {
         let symbol = self.graph.sym(target);
         if !is_function_value(symbol.kind) || self.accessor(target).any() {
@@ -2045,18 +2065,15 @@ impl<'g> Calls<'g> {
             return Vec::new();
         }
         self.resolve_uses(name);
-        let mut calls = Vec::new();
-        for &at in named {
-            for &(edge, access) in listed(&self.uses, &at) {
-                calls.extend(self.runs(at, access).map(|accessor| (accessor, edge)));
-            }
-        }
-        calls
+        (named.iter())
+            .flat_map(|&at| (listed(&self.accessor_runs, &at).iter()).map(move |&edge| (at, edge)))
+            .collect()
     }
 
     /// The accessors the member uses `body` makes run, each with the edge of its use.
     fn accessors_run_by(&self, body: SymbolAt) -> Vec<(SymbolAt, Edge)> {
-        if self.graph.conventions.accessor_words.is_none() {
+        let conventions = &self.graph.conventions;
+        if conventions.accessor_words.is_none() && conventions.accessor_decorators.is_none() {
             return Vec::new();
         }
         let mut runs = Vec::new();
@@ -2076,30 +2093,24 @@ impl<'g> Calls<'g> {
                 .chain([bound.0])
             {
                 let edge = |accessor| (accessor, Edge::of_use(accessor, bound.1, *stored));
-                runs.extend(
-                    self.runs(self.cascade.canonical(used), stored.access())
-                        .map(edge),
-                );
+                runs.extend(self.runs(self.cascade.canonical(used), *stored).map(edge));
             }
         }
         runs
     }
 
-    /// What a use of the member at `used` by its `access` uses: each accessor it runs, as [`Calls::runs`] picks them,
-    /// or the member itself where it runs none.
-    fn used_as(&self, used: SymbolAt, access: Access) -> impl Iterator<Item = SymbolAt> + '_ {
-        let mut runs = self.runs(used, access).peekable();
-        let runs_none = runs.peek().is_none();
-        runs.chain(runs_none.then_some(used))
-    }
-
     // constraint: ECMAScript runs a property's getter for a read and its setter for a write, a read then a write for
     // `++` and `op=`, and no function where the accessor is absent (ecma262 spec.html:13342, :13412-13413, :20379,
-    // :21193)
-    /// The accessors a use of the member at `used` runs by its `access`: the getter of the member's property for a
-    /// read, its setter for a write, both for an update, and none for a member that is no accessor.
-    fn runs(&self, used: SymbolAt, access: Access) -> impl Iterator<Item = SymbolAt> + '_ {
-        let is_accessor = self.accessor(used).any();
+    // :21193), as Python does on an instance, while on the class it takes the property itself
+    // (`property_descr_get` and `property_descr_set`, Objects/descrobject.c:1685 and :1721 of cpython)
+    /// The accessors the use `stored` of the member at `used` runs: the getter of the member's property for a read,
+    /// its setter for a write, both for an update, and none for a member that is no accessor or for one a decorator
+    /// makes and the use takes on its class.
+    fn runs(&self, used: SymbolAt, stored: StoredUse) -> impl Iterator<Item = SymbolAt> + '_ {
+        let access = stored.access();
+        let accessor = self.accessor(used);
+        let on_the_class = matches!(stored.receiver(), UseReceiver::Path(Some(_)));
+        let is_accessor = accessor.any() && !(accessor.decorated && on_the_class);
         [
             (access.reads(), Accessor::Getter),
             (access.writes(), Accessor::Setter),
@@ -2124,16 +2135,22 @@ impl<'g> Calls<'g> {
     }
 
     /// Which accessors the symbol at `at` is, by the words its signature writes right before its name or before the
-    /// bodies of the accessors it lists after its name, as [`kartta_lang::Conventions::accessor_words`] names them;
-    /// none for any other symbol.
+    /// bodies of the accessors it lists after its name, as [`kartta_lang::Conventions::accessor_words`] names them, or
+    /// by the decorator it opens with, as [`kartta_lang::Conventions::accessor_decorators`] does; none for any other
+    /// symbol.
     fn accessor(&self, at: SymbolAt) -> Accessors {
         let symbol = self.graph.sym(at);
-        let (Some(words), Some(head)) = (self.graph.conventions.accessor_words, symbol.signature)
-        else {
+        let (conventions, strings) = (&self.graph.conventions, &self.graph.strings);
+        let Some(head) = symbol.signature else {
             return Accessors::default();
         };
-        let strings = &self.graph.strings;
-        accessors_in(strings.resolve(head), strings.resolve(symbol.name), words)
+        let by_words = (conventions.accessor_words)
+            .map(|words| accessors_in(strings.resolve(head), strings.resolve(symbol.name), words));
+        let by_decorator = (conventions.accessor_decorators)
+            .map(|decorators| accessor_decorated(strings.resolve(head), decorators));
+        (by_words.filter(|found| found.any()))
+            .or(by_decorator)
+            .unwrap_or_default()
     }
 
     fn call_sites(&self, body: SymbolAt) -> impl Iterator<Item = Site> + 'g {
@@ -2315,6 +2332,7 @@ impl<'g> Calls<'g> {
             return;
         }
         let mut best: HashMap<UseSite, (u8, bool), FixedState> = HashMap::default();
+        let mut runs: Vec<(SymbolAt, Edge)> = Vec::new();
         let mut ambiguous = 0;
         let mut listed = Vec::new();
         let mut among_members = false;
@@ -2341,15 +2359,21 @@ impl<'g> Calls<'g> {
                 }
             };
             let twins = self.cascade.use_twins(site.file, (used, confidence));
-            let calls = &*self;
-            let used = (twins.into_iter().chain([used]))
-                .flat_map(|used| calls.used_as(calls.cascade.canonical(used), stored.access()));
             let in_closure = stored.is_in_closure();
-            for used in used {
+            let mut keep = |used| {
                 let held = best
                     .entry((used, at, stored.line(), stored.access()))
                     .or_insert((confidence, in_closure));
                 *held = (held.0.max(confidence), held.1 && in_closure);
+            };
+            let edge = Edge::of_use(at, confidence, stored);
+            for used in twins.into_iter().chain([used]) {
+                let used = self.cascade.canonical(used);
+                let held = runs.len();
+                runs.extend(self.runs(used, stored).map(|accessor| (accessor, edge)));
+                let runs_none = (runs.len() == held).then_some(used);
+                let accessors = runs[held..].iter().map(|&(accessor, _)| accessor);
+                accessors.chain(runs_none).for_each(&mut keep);
             }
         }
         if ambiguous > 0 {
@@ -2372,6 +2396,9 @@ impl<'g> Calls<'g> {
                 ..Edge::new(far, confidence, line)
             };
             self.uses.entry(used).or_default().push((edge, access));
+        }
+        for (accessor, edge) in runs {
+            self.accessor_runs.entry(accessor).or_default().push(edge);
         }
     }
 

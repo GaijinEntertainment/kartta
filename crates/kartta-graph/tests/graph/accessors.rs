@@ -1,5 +1,6 @@
-//! Member uses of a property whose members are accessors, by `Conventions::accessor_words`: a read runs the getter, a
-//! write the setter, and an update both.
+//! Member uses of a property whose members are accessors, by `Conventions::accessor_words` or
+//! `Conventions::accessor_decorators`: a read runs the getter, a write the setter, and an update both, but a use on the
+//! class runs no accessor a decorator makes.
 
 use kartta_graph::{Graph, Limits, Selector, SiteQuery};
 use kartta_lang::{Access, Conventions, Receiver, Symbol, SymbolId, SymbolKind, UseRef};
@@ -79,6 +80,19 @@ fn callers(graph: &Graph, line: u32) -> (Vec<String>, usize) {
     (names, walk.value_reads)
 }
 
+fn sites(graph: &Graph, line: u32) -> Vec<(&str, u32, Option<Access>)> {
+    let selector = Selector::new("Box.index", None).with_line(Some(line));
+    let references = graph
+        .references(selector, SiteQuery::new(10))
+        .expect("the name is defined");
+    (references.sites.iter())
+        .map(|site| {
+            let used = (!site.call).then_some(site.access);
+            (site.site_of.qualified_name, site.line, used)
+        })
+        .collect()
+}
+
 #[test]
 fn a_use_of_an_accessor_calls_the_getter_a_read_runs_and_the_setter_a_write_runs() {
     let graph = accessors(Some(("get", &["set"])));
@@ -106,24 +120,21 @@ fn a_use_of_an_accessor_calls_the_getter_a_read_runs_and_the_setter_a_write_runs
 #[test]
 fn the_references_of_an_accessor_list_each_use_that_runs_it_once_and_no_call_a_use_makes() {
     let graph = accessors(Some(("get", &["set"])));
-    let sites = |line| {
-        let selector = Selector::new("Box.index", None).with_line(Some(line));
-        let references = graph
-            .references(selector, SiteQuery::new(10))
-            .expect("the name is defined");
-        (references.sites.iter())
-            .map(|site| (site.site_of.qualified_name, site.line, site.call))
-            .collect::<Vec<_>>()
-    };
 
     assert_eq!(
-        sites(2),
-        [("Box.line", 7, false), ("Box.bump", 11, false)],
+        sites(&graph, 2),
+        [
+            ("Box.line", 7, Some(Access::Read)),
+            ("Box.bump", 11, Some(Access::Update))
+        ],
         "the getter runs for the read and the update"
     );
     assert_eq!(
-        sites(4),
-        [("Box.move", 9, false), ("Box.bump", 11, false)],
+        sites(&graph, 4),
+        [
+            ("Box.move", 9, Some(Access::Write)),
+            ("Box.bump", 11, Some(Access::Update))
+        ],
         "the setter runs for the write and the update"
     );
 }
@@ -246,11 +257,122 @@ fn a_property_is_each_accessor_its_list_writes_with_a_body() {
 }
 
 #[test]
-fn a_language_that_names_no_accessor_words_calls_nothing_through_a_use() {
+fn a_language_that_names_no_accessors_calls_nothing_through_a_use() {
     let graph = accessors(None);
 
     assert_eq!(callees(&graph, "Box.line"), []);
     assert_eq!(callers(&graph, 2), (Vec::new(), 2));
+}
+
+fn decorated(words: Option<(&'static str, &'static [&'static str])>) -> Graph {
+    let on_the_class = |from, name, access, line| {
+        let mut site = using(from, name, access, line);
+        site.receiver = Receiver::Path("Box".to_owned());
+        site
+    };
+    let mut extraction = file(
+        "box.py",
+        vec![
+            Symbol::new("Box", SymbolKind::Class, 1, 22),
+            method("index", "@functools.cached def index(self):", 2),
+            method("index", "@Base.index.setter def index(self, value):", 4),
+            method("index", "@index.deleter def index(self):", 6),
+            method("size", "def size(self):", 8),
+            method("line", "def line(self):", 10),
+            method("move", "def move(self, to):", 12),
+            method("bump", "def bump(self):", 14),
+            method("taken", "def taken(cls):", 16),
+            method("step", "def step(self):", 18),
+            method("lid", "static get lid()", 20),
+        ],
+    );
+    extraction.uses = vec![
+        using(5, "index", Access::Read, 11),
+        using(5, "size", Access::Read, 11),
+        using(6, "index", Access::Write, 13),
+        using(7, "index", Access::Update, 15),
+        on_the_class(8, "index", Access::Read, 17),
+        on_the_class(8, "index", Access::Write, 17),
+        on_the_class(8, "lid", Access::Read, 17),
+        using(9, "index", Access::Write, 19),
+        using(9, "index", Access::Read, 19),
+    ];
+    let mut conventions = Conventions::default();
+    conventions.accessor_decorators = Some((&["property", "cached"], "setter"));
+    conventions.accessor_words = words;
+    graph_of(conventions, &[extraction])
+}
+
+#[test]
+fn a_decorator_makes_an_accessor_a_use_on_an_instance_runs_and_one_on_the_class_does_not() {
+    let graph = decorated(None);
+    let (getter, setter) = (("Box.index".to_owned(), 2), ("Box.index".to_owned(), 4));
+
+    assert_eq!(
+        callees(&graph, "Box.line"),
+        std::slice::from_ref(&getter),
+        "a method no decorator makes an accessor stays a value"
+    );
+    assert_eq!(callees(&graph, "Box.move"), std::slice::from_ref(&setter));
+    assert_eq!(
+        callees(&graph, "Box.bump"),
+        [getter.clone(), setter.clone()]
+    );
+    assert_eq!(callees(&graph, "Box.step"), [getter, setter]);
+    assert_eq!(callees(&graph, "Box.taken"), []);
+    let names = |names: [&str; 3]| names.map(str::to_owned).to_vec();
+    assert_eq!(
+        callers(&graph, 2),
+        (names(["Box.line", "Box.bump", "Box.step"]), 0)
+    );
+    assert_eq!(
+        callers(&graph, 4),
+        (names(["Box.move", "Box.bump", "Box.step"]), 0)
+    );
+    assert_eq!(callers(&graph, 6), (Vec::new(), 0));
+    let getter = Selector::new("Box.index", None).with_line(Some(2));
+    let walk = graph.callers(getter, Limits::new(1));
+    assert!(walk.expect("the name is defined").accessor);
+}
+
+#[test]
+fn a_language_may_write_accessor_words_and_accessor_decorators() {
+    let graph = decorated(Some(("get", &["set"])));
+
+    assert_eq!(
+        callees(&graph, "Box.step"),
+        [("Box.index".to_owned(), 2), ("Box.index".to_owned(), 4)]
+    );
+    assert_eq!(
+        callees(&graph, "Box.taken"),
+        [("Box.lid".to_owned(), 20)],
+        "a use on the class runs the accessor a word names"
+    );
+}
+
+#[test]
+fn the_references_of_a_decorated_accessor_list_each_use_that_runs_it() {
+    let graph = decorated(None);
+
+    assert_eq!(
+        sites(&graph, 2),
+        [
+            ("Box.line", 11, Some(Access::Read)),
+            ("Box.bump", 15, Some(Access::Update)),
+            ("Box.taken", 17, Some(Access::Read)),
+            ("Box.taken", 17, Some(Access::Write)),
+            ("Box.step", 19, Some(Access::Read))
+        ],
+        "a use on the class runs nothing, so it stays a use of the definition its name binds"
+    );
+    assert_eq!(
+        sites(&graph, 4),
+        [
+            ("Box.move", 13, Some(Access::Write)),
+            ("Box.bump", 15, Some(Access::Update)),
+            ("Box.step", 19, Some(Access::Write))
+        ]
+    );
 }
 
 #[test]
