@@ -78,8 +78,9 @@
 //! `: Base(name)`, calls a constructor of the base class; and an infix call, `owner to user`, calls its function on
 //! its left side. A call that passes one type argument, `check<User>(owner)`, is a call though the grammar reads it as
 //! two comparisons. A call of a local function, and a read of a local, a parameter or a lambda's `it`, record nothing;
-//! a property read or written and a type named are uses, as a Java field and type are. An extension function or
-//! property, `fun String.shout()`, names the type it extends as its parent, and after a type parameter its bound,
+//! a property read or written and a type named are uses, as a Java field and type are, and a use that runs an accessor
+//! with a body is a call of the property, whose signature ends in its accessors. An extension function or property,
+//! `fun String.shout()`, names the type it extends as its parent, and after a type parameter its bound,
 //! which a bare call alone reads. A call on a value that no member of the value's type answers, `s.shout()`, binds the
 //! top-level extension function of its name that the file sees nearest, its own, its package's or an imported file's,
 //! whose type is the value's or one above it, and one of any type, as a guess, on a value whose type the walk cannot
@@ -185,6 +186,10 @@ const CONVENTIONS: Conventions = {
             arguments::rule_out(declared, writer, arguments)
         }));
     conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
+    // constraint: a read of a Kotlin property calls its getter and a write its setter (Kotlin specification
+    // `declarations.md`:1438); an accessor with no body is the default one (:1411), which runs no code of the
+    // repository, and a Java signature opens none, as Java has no properties
+    conventions.accessor_words = Some(("get(", &["set("]));
     conventions.includers = Some(
         "the files whose import names a type this file declares, or a static member of one, and those whose \
          import of a package, or of a function or a property at its top level, names the package of this file's \

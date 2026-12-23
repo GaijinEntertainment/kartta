@@ -451,6 +451,35 @@ fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
 }
 
 #[test]
+fn a_property_s_signature_ends_in_its_accessors_each_body_cut() {
+    let raw = extract(concat!(
+        "package p\n\nclass Box {\n",
+        "    var index: Int = 0\n",
+        "        @Synchronized get() = compute()\n",
+        "        private set(value) { // stored\n            store(value)\n        }\n",
+        "    var count: Int = 0\n        private set\n",
+        "    val late by lazy { compute() }\n}\n\n",
+        "val Box.half: Int get () : Int { return index / 2 }\n",
+    ));
+    let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();
+
+    assert_eq!(
+        signature("p.Box.index"),
+        Some("var index: Int @Synchronized get() = … private set(value) {…}")
+    );
+    assert_eq!(
+        signature("p.Box.count"),
+        Some("var count: Int private set"),
+        "an accessor with no body writes no cut"
+    );
+    assert_eq!(signature("p.Box.late"), Some("val late"));
+    assert_eq!(
+        signature("p.half"),
+        Some("val Box.half: Int get() : Int {…}")
+    );
+}
+
+#[test]
 fn a_type_names_the_types_it_extends_from_the_root() {
     let raw = extract(SAMPLE);
 
