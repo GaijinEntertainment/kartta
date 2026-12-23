@@ -736,12 +736,14 @@ impl<'a> Emitter<'a> {
 
     fn call(&mut self, node: Node<'_>, site_of: SymbolId) {
         self.calls_end = self.calls_end.max(node.end_byte());
-        let line = line(node.start_position().row);
+        let function = node.child_by_field_name("function").unwrap_or(node);
+        let name = function
+            .child_by_field_name("attribute")
+            .unwrap_or(function);
+        let line = line(name.start_position().row);
         let at = node.start_byte();
         let source = self.source;
-        if let Some(function) = node
-            .child_by_field_name("function")
-            .filter(|function| function.kind() == IDENTIFIER)
+        if function.kind() == IDENTIFIER
             && let Some(frame) = self.frames.iter().rposition(|frame| frame.holds(at))
         {
             let in_closure = self.in_closure();
@@ -761,9 +763,8 @@ impl<'a> Emitter<'a> {
             self.mark_builtin(callee.as_bytes());
         }
 
-        if let Some(object) = (node.child_by_field_name("function"))
-            .and_then(|function| function.child_by_field_name("object"))
-            .filter(|object| object.kind() == IDENTIFIER)
+        if let Some(object) =
+            (function.child_by_field_name("object")).filter(|object| object.kind() == IDENTIFIER)
             && let Some(frame) = self.frames.iter().rposition(|frame| frame.holds(at))
         {
             self.frames[frame].named_calls.push(NamedCall {
