@@ -316,6 +316,13 @@ pub struct Conventions {
     /// A member read of such a property runs its getter and a member write runs its setter, so the use is a call of
     /// the accessor it runs. `None` where a language writes no such accessors.
     pub accessor_words: Option<(&'static str, &'static [&'static str])>,
+    /// The decorators that make a method an accessor of the property of its name, the getter's, then the setter's, each
+    /// by the last name of its chain: Python's `property` in `@property def size(self)` and `setter` in
+    /// `@size.setter def size(self, value)`, each written before the head in the method's signature. A member read or
+    /// write runs the accessor as [`Conventions::accessor_words`] says. The one exception is a use whose receiver is a
+    /// [`Receiver::Path`](crate::Receiver::Path) that is not empty: the path names the class, which holds the property
+    /// itself, so the use runs no accessor. `None` where a language writes no such decorators.
+    pub accessor_decorators: Option<(&'static [&'static str], &'static str)>,
     /// Which members of the files a file includes a member call of one of the
     /// [`Conventions::runtime_methods`] binds, and under [`IncludedRuntimeMembers::SpelledOwnOrExported`] any method
     /// call on a value.
@@ -433,6 +440,7 @@ impl Conventions {
         library_namespace: None,
         setter_suffix: None,
         accessor_words: None,
+        accessor_decorators: None,
         included_runtime_members: IncludedRuntimeMembers::Any,
         untyped_owners: UntypedOwners::Types,
         calls_on_values: CallsOnValues::NearestGuessed,
