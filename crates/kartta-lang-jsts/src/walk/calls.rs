@@ -49,8 +49,8 @@ impl Emitter<'_> {
             return;
         };
 
-        let target = match name.kind() {
-            "identifier" | "jsx_identifier" => (text(name, self.source), None),
+        let (target, name) = match name.kind() {
+            "identifier" | "jsx_identifier" => ((text(name, self.source), None), name),
             "member_expression" | "nested_identifier" => {
                 let parts: Vec<Node<'_>> = named_child_nodes(name).collect();
                 let Some(last) = parts.last() else {
@@ -67,7 +67,7 @@ impl Emitter<'_> {
                     }
                     _ => String::new(),
                 };
-                (text(*last, self.source), Some(receiver))
+                ((text(*last, self.source), Some(receiver)), *last)
             }
             _ => return,
         };
@@ -79,7 +79,8 @@ impl Emitter<'_> {
             .is_some_and(u8::is_ascii_uppercase)
         {
             let (callee, receiver) = target;
-            self.push_call((callee, self.value_receiver(receiver)), node, site_of);
+            let receiver = self.value_receiver(receiver);
+            self.push_call((callee, receiver), (node, name), site_of);
         }
     }
 
@@ -88,8 +89,8 @@ impl Emitter<'_> {
             return;
         };
 
-        let target = match constructor.kind() {
-            "identifier" => (text(constructor, self.source), None),
+        let (target, name) = match constructor.kind() {
+            "identifier" => ((text(constructor, self.source), None), constructor),
             "member_expression" => {
                 let receiver = (constructor.child_by_field_name("object"))
                     .filter(|object| object.kind() == "identifier")
@@ -97,15 +98,16 @@ impl Emitter<'_> {
                 let Some(property) = constructor.child_by_field_name("property") else {
                     return;
                 };
-                (text(property, self.source), self.value_receiver(receiver))
+                let receiver = self.value_receiver(receiver);
+                ((text(property, self.source), receiver), property)
             }
             _ => return,
         };
-        self.push_call(target, node, site_of);
+        self.push_call(target, (node, name), site_of);
     }
 
     pub(super) fn call(&mut self, node: Node<'_>, site_of: SymbolId) {
-        let (callee, written) = call_target(node, self.source);
+        let (callee, written, name) = call_target(node, self.source);
         let owner = self.this_owner(node);
         let on_this = owner.is_some();
         let receiver = owner.or(written);
@@ -137,7 +139,7 @@ impl Emitter<'_> {
         } else {
             self.value_receiver(receiver.clone())
         };
-        self.push_call((callee.clone(), recorded), node, site_of);
+        self.push_call((callee.clone(), recorded), (node, name), site_of);
         self.test_registration(node, &callee, receiver.as_deref());
     }
 
@@ -177,7 +179,7 @@ impl Emitter<'_> {
             if call.kind() != "call_expression" || outer_calls.len() == PATH_CALLS {
                 return None;
             }
-            let (callee, written) = call_target(call, self.source);
+            let (callee, written, _) = call_target(call, self.source);
             if callee.is_empty() {
                 return None;
             }
@@ -267,7 +269,7 @@ impl Emitter<'_> {
     fn push_call(
         &mut self,
         (callee, receiver): (String, Option<String>),
-        node: Node<'_>,
+        (node, name): (Node<'_>, Node<'_>),
         site_of: SymbolId,
     ) {
         if callee.is_empty() {
@@ -284,7 +286,7 @@ impl Emitter<'_> {
         if receiver.is_none() && !self.function_spans.is_empty() {
             match self.bindings.get(callee.as_bytes()) {
                 Some(&Binding::Local(local, _)) if site_of != FILE_SCOPE => {
-                    let mut local_call = LocalCall::new(site_of, local, start_line(node));
+                    let mut local_call = LocalCall::new(site_of, local, start_line(name));
                     local_call.in_closure = self.in_closure(node);
                     self.raw.local_calls.push(local_call);
                     return;
@@ -300,7 +302,7 @@ impl Emitter<'_> {
                 Some(_) => {}
             }
         }
-        let mut call = CallRef::new(site_of, callee, receiver, start_line(node));
+        let mut call = CallRef::new(site_of, callee, receiver, start_line(name));
         call.in_closure = self.in_closure(node);
         call.binds_apart = binds_apart;
         call.calls_a_value = calls_a_value;

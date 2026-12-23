@@ -2120,3 +2120,41 @@ fn the_child_helpers_list_what_indexing_lists_at_every_width() {
         });
     }
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let extraction = extracted(
+        "a.ts",
+        "function multi() {
+  make()
+    .stage()
+    ?.done();
+  new pkg
+    .Widget();
+  new
+    Gadget();
+  const local = function () {};
+  new
+    local();
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (extraction.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("done", 4),
+            ("stage", 3),
+            ("make", 2),
+            ("Widget", 6),
+            ("Gadget", 8)
+        ]
+    );
+    let local_lines: Vec<u32> = (extraction.local_calls.iter())
+        .map(|call| call.line)
+        .collect();
+    assert_eq!(local_lines, [11]);
+}
