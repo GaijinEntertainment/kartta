@@ -71,11 +71,16 @@ impl Emitter<'_> {
             written: receiver_path(function, self.source),
             form: call_form(function, self.source),
         };
-        self.record_call(node, site_of, called);
+        self.record_call((node, called_name(function)), site_of, called);
     }
 
-    // constraint: `node` places the call, its line and the byte its scope is judged at
-    pub(super) fn record_call(&mut self, node: Node<'_>, site_of: SymbolId, called: Called) {
+    // constraint: `node` places the byte the call's scope is judged at, and `name` its line
+    pub(super) fn record_call(
+        &mut self,
+        (node, name): (Node<'_>, Node<'_>),
+        site_of: SymbolId,
+        called: Called,
+    ) {
         let Called {
             target,
             written,
@@ -88,7 +93,7 @@ impl Emitter<'_> {
             site_of,
             target.callee,
             target.receiver,
-            line(node.start_position().row),
+            line(name.start_position().row),
         );
         call.calls_a_method = target.calls_a_method;
         call.in_closure = self.in_closure(node);
@@ -283,6 +288,17 @@ impl Emitter<'_> {
         self.raw.calls.push(call);
         true
     }
+}
+
+/// The node that spells the name `function`, a call's callee, ends in, before its turbofish.
+fn called_name(function: Node<'_>) -> Node<'_> {
+    let mut function = function;
+    while let Some(inner) = function.child_by_field_name("function") {
+        function = inner;
+    }
+    (function.child_by_field_name("field"))
+        .or_else(|| function.child_by_field_name("name"))
+        .unwrap_or(function)
 }
 
 // constraint: a lowercase operand is a value, whose name alone would read as the module a path call names, so it
