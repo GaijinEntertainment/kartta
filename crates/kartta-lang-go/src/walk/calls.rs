@@ -39,7 +39,8 @@ impl Emitter<'_> {
             }
             return;
         }
-        self.push_call(target, node, site_of);
+        let name = invoked.child_by_field_name("field").unwrap_or(invoked);
+        self.push_call(target, (node, name), site_of);
     }
 
     // constraint: the receiver is the type path of the operand's value, and the empty receiver of a member call on a
@@ -227,14 +228,14 @@ impl Emitter<'_> {
     fn push_call(
         &mut self,
         (callee, receiver): (String, Option<String>),
-        node: Node<'_>,
+        (node, name): (Node<'_>, Node<'_>),
         site_of: SymbolId,
     ) {
         if callee.is_empty() || self.symbol_count == 0 {
             return;
         }
 
-        let mut call = CallRef::new(site_of, callee, receiver, line(node.start_position().row));
+        let mut call = CallRef::new(site_of, callee, receiver, line(name.start_position().row));
         call.in_closure = self.in_closure(node);
         self.raw.calls.push(call);
     }

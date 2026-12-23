@@ -3971,3 +3971,24 @@ fn eight_times_the_comments_in_one_field_cost_about_eight_times_a_positional_lit
 
     assert!(long < short * 24, "{short:?} became {long:?}");
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        b"package a
+
+func multi() {
+	open().
+		stage().
+		done()
+	pkg.
+		Pick[int]()
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(lines, [("done", 6), ("stage", 5), ("open", 4), ("Pick", 8)]);
+}
