@@ -550,9 +550,12 @@ impl<'a> Emitter<'a> {
                 }
             }
             "field_access_expression" => {
-                if let Some(name) = field_text(callee, "field", self.source) {
+                if let Some(field) = callee.child_by_field_name("field")
+                    && !field.is_missing()
+                {
                     let receiver = field_text(callee, "receiver", self.source);
-                    self.push_call(name, receiver.map(plain_access_on_this), node);
+                    let name = text(field, self.source);
+                    self.push_call(name, receiver.map(plain_access_on_this), field);
                 }
             }
             _ => {}
