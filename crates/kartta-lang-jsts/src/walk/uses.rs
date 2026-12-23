@@ -45,7 +45,9 @@ impl Emitter<'_> {
         let binding = self.binding(&self.source[identifier.byte_range()]);
         if !matches!(
             binding,
-            Some(Binding::Module(_) | Binding::Definition | Binding::Script(_))
+            Some(
+                Binding::Module(_) | Binding::Definition | Binding::Namespace | Binding::Script(_),
+            )
         ) || is_callee(identifier)
             || declares(identifier)
         {
@@ -117,9 +119,8 @@ impl Emitter<'_> {
                 Some(Held::Type(typed) | Held::Constructed(typed)) => self.spelled(*typed),
                 Some(Held::Receiver(_) | Held::Literal(_)) | None => String::new(),
             },
-            Some(Binding::Type | Binding::Definition | Binding::Script(_)) | None => {
-                String::from_utf8_lossy(name).into_owned()
-            }
+            Some(Binding::Type | Binding::Definition | Binding::Namespace | Binding::Script(_))
+            | None => String::from_utf8_lossy(name).into_owned(),
         }
     }
 
@@ -138,11 +139,11 @@ impl Emitter<'_> {
                 Some(Held::Literal(literal)) => Some(*literal),
                 _ => None,
             },
-            Binding::Type | Binding::Definition | Binding::Script(_) => None,
+            Binding::Type | Binding::Definition | Binding::Namespace | Binding::Script(_) => None,
         }
     }
 
-    fn binding(&self, name: &[u8]) -> Option<&Binding> {
+    pub(super) fn binding(&self, name: &[u8]) -> Option<&Binding> {
         self.bindings
             .get(name)
             .or_else(|| self.module_bindings.get(name))

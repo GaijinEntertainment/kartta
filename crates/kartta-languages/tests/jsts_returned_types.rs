@@ -149,3 +149,34 @@ fn a_call_on_a_call_s_result_binds_the_method_of_the_type_the_call_returns() {
         ]
     );
 }
+
+#[test]
+fn a_call_on_a_bare_call_s_result_reads_the_type_of_the_export_and_not_of_a_function_a_body_declares()
+ {
+    let (_tree, engine) = build(&[
+        ("src/shape.ts", SHAPE),
+        (
+            "src/circle.ts",
+            "export class Circle {\n  area(): number {\n    return 1;\n  }\n}\n\n\
+             export function maker() {\n  return { made };\n  \
+             function made(): Circle {\n    return new Circle();\n  }\n}\n",
+        ),
+        (
+            "src/barrel.ts",
+            "export * from './circle';\nexport * from './shape';\n",
+        ),
+        (
+            "src/measure.ts",
+            "import { made } from './barrel';\n\n\
+             export function measure(): number {\n  return made().area();\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        reached(&engine, "src/measure.ts", "measure"),
+        [
+            ("src/shape.ts", "area", confidence::RECEIVER),
+            ("src/shape.ts", "made", confidence::RE_EXPORT),
+        ]
+    );
+}
