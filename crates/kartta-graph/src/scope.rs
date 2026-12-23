@@ -2673,7 +2673,7 @@ impl Cascade<'_> {
     }
 
     /// The owner `at` is a member of, as its qualified name spells it: `A\App` for `A\App::m`.
-    fn qualified_owner(&self, at: SymbolAt) -> Option<&str> {
+    pub(crate) fn qualified_owner(&self, at: SymbolAt) -> Option<&str> {
         let owner = self
             .graph
             .qualifier(at)?

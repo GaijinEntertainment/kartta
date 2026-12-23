@@ -58,6 +58,9 @@ pub(crate) enum ReceiverType {
     Undeclaring(Str),
     /// Several types of the union each declare a member of the call's name.
     Several,
+    /// The caller's file, or the type a path of calls starts at, shows the value to be of a type outside the graph, so
+    /// that of the graph's members it has a trait's alone.
+    ValueFromOutside,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1841,24 +1844,49 @@ impl<'g> Cascade<'g> {
             return self.on_a_union(call, union);
         }
         let (path, value) = spelled.split_once('|').unwrap_or((spelled, ""));
-        let owner = if let Some((owner, field)) = path.split_once("::.") {
-            self.field_path_owner(&call, owner, field)
+        let (owner, start) = if let Some((owner, field)) = path.split_once("::.") {
+            (self.field_path_owner(&call, owner, field), "")
         } else if let Some((head, rest)) = path.split_once("()") {
             let called = head.rsplit_once("::").unwrap_or(("", head));
-            self.returned_owner(&call, (called, call.file), rest)
+            let owner = self.returned_owner(&call, (called, call.file), rest);
+            (owner, called.0)
         } else {
-            return call;
+            return if self.marks_a_value_from_outside(spelled) {
+                Call {
+                    receiver_type: ReceiverType::ValueFromOutside,
+                    ..call
+                }
+            } else {
+                call
+            };
+        };
+        let receiver_type = match owner {
+            Some((owner, _)) if self.holds_no_type(owner) => ReceiverType::Outside,
+            None if path == spelled && self.starts_outside_the_graph(call.file, start) => {
+                ReceiverType::ValueFromOutside
+            }
+            _ => ReceiverType::Unread,
         };
         Call {
             receiver: owner.map(|(owner, _)| owner).or_else(|| strings.get(value)),
             receiver_file: owner.map_or(call.receiver_file, |(_, file)| file),
-            receiver_type: if owner.is_some_and(|(owner, _)| self.holds_no_type(owner)) {
-                ReceiverType::Outside
-            } else {
-                ReceiverType::Unread
-            },
+            receiver_type,
             ..call
         }
+    }
+
+    // constraint: a receiver that starts with `..` is a value whose type its file shows to lie outside the tree
+    fn marks_a_value_from_outside(&self, spelled: &str) -> bool {
+        self.conventions.member_calls == MemberCalls::ModulePaths && spelled.starts_with("..")
+    }
+
+    // constraint: a chain of calls from a type whose last name no type in the file's reach bears runs methods the graph
+    // does not hold, each of which gives a value from outside too, unless the type takes the tree's types as arguments
+    // and may hand one back, which the `|` at the chain's end marks; `start` is empty where no type starts the chain
+    fn starts_outside_the_graph(&self, file: u32, start: &str) -> bool {
+        self.conventions.member_calls == MemberCalls::ModulePaths
+            && !start.is_empty()
+            && self.types_the_package_reaches(file, start).next().is_none()
     }
 
     fn with_an_instance(&self, call: Call, maker: &str) -> Call {
@@ -1983,9 +2011,7 @@ impl<'g> Cascade<'g> {
     /// The types of `name` that a lookup from `file` reaches first. Where it reaches none, every type of the name for a
     /// lookup from the `caller`'s file itself, and none for one from the file an import names.
     fn types_reached(&self, caller: u32, (name, file): (Str, u32)) -> Vec<SymbolAt> {
-        let types: Vec<SymbolAt> = (self.named(name).iter().copied())
-            .filter(|&at| self.graph.sym(at).kind.is_type())
-            .collect();
+        let types: Vec<SymbolAt> = self.named_types(name).collect();
         let reached = self.reached_tier(file, &types).into_owned();
         if reached.is_empty() && file == caller {
             types
@@ -2046,14 +2072,58 @@ impl<'g> Cascade<'g> {
     // in that type alone, so a path that returns a type the graph holds no definition of calls into code outside the
     // graph; a type the graph holds keeps every tier, since an alias of a class reaches its members only by their name
     fn holds_no_type(&self, owner: Str) -> bool {
-        let strings = &self.graph.strings;
-        let written = strings.resolve(owner);
+        self.types_written(self.graph.strings.resolve(owner))
+            .next()
+            .is_none()
+    }
+
+    fn types_written(&self, written: &str) -> impl Iterator<Item = SymbolAt> {
         let last = (self.conventions.owner_chain_separator)
             .and_then(|separator| written.rsplit(separator).next())
             .unwrap_or(written);
-        strings.get(last).is_none_or(|last| {
-            !(self.named(last).iter()).any(|&at| self.graph.sym(at).kind.is_type())
-        })
+        (self.graph.strings.get(last).into_iter()).flat_map(|last| self.named_types(last))
+    }
+
+    fn named_types(&self, name: Str) -> impl Iterator<Item = SymbolAt> {
+        (self.named(name).iter().copied()).filter(|&at| self.graph.sym(at).kind.is_type())
+    }
+
+    fn types_the_package_reaches(
+        &self,
+        file: u32,
+        written: &str,
+    ) -> impl Iterator<Item = SymbolAt> {
+        let gate = self.gate(file);
+        self.types_written(written)
+            .filter(move |&at| gate.is_none_or(|gate| gate.admits_at(self.graph, at)))
+    }
+
+    // constraint: a value of a type outside the graph has, of the graph's methods, only those of a trait of the tree,
+    // whose member or whose `impl` for the type, or for a type parameter, the call binds. A type the member's file
+    // declares under the owner's path is the owner, and an `impl` beside the call names by the receiver's name the type
+    // the receiver does; past both, the owner is one of the types of its name in reach, since a file's `use` of a type
+    // outside the graph leaves no trace that would tell that type from a namesake
+    fn extends_a_type_outside(&self, call: &Call, at: SymbolAt) -> bool {
+        let strings = &self.graph.strings;
+        let Some(owner) = self.graph.sym(at).owner.map(|owner| strings.resolve(owner)) else {
+            return true;
+        };
+        let mut only_traits = true;
+        for ty in self.types_the_package_reaches(at.file, owner) {
+            let declared = self.graph.sym(ty);
+            let is_trait = declared.kind == SymbolKind::Interface;
+            if ty.file == at.file
+                && Some(strings.resolve(declared.qualified_name)) == self.qualified_owner(at)
+            {
+                return is_trait;
+            }
+            only_traits &= is_trait;
+        }
+        only_traits
+            || (at.file == call.file
+                && (call.receiver)
+                    .and_then(|receiver| strings.resolve(receiver).strip_prefix(".."))
+                    == Some(owner))
     }
 
     // constraint: a path `T::.f` starts at the field `f` of `T`, found as the owner tier finds a method among the
@@ -2358,9 +2428,11 @@ impl<'g> Cascade<'g> {
                 // constraint: HLSL rejects a recursive call (DXC `Sema/SemaHLSLDiagnoseTU.cpp:676-689`), so a member
                 // call its name alone binds to its caller calls a method of an operand whose type the graph does not
                 // hold; a bare call that binds its caller names another overload, which the overload rule answers
-                if self.conventions.recursion == Recursion::Rejected
+                if (self.conventions.recursion == Recursion::Rejected
                     && call.receiver.is_some()
-                    && at == call.caller_at()
+                    && at == call.caller_at())
+                    || (self.rules_out_a_member_bound_by_name(call, tier)
+                        && !self.extends_a_type_outside(call, at))
                 {
                     Err(Miss::NotAdmitted)
                 } else {
@@ -2767,6 +2839,27 @@ impl<'g> Cascade<'g> {
             && !self.receiver_spells_owner(call, at)
     }
 
+    /// Whether the receiver of `call` rules out a member that `tier` bound by its name: a value from outside the graph
+    /// at every tier, and at the caller's own file a name that, of the graph's types, only aliases of other files bear.
+    // constraint: a file names the types it declares by their own names, and a type it declares is not what an alias it
+    // takes from another file stands for: none of 65 sampled calls on such an alias ran a member of the caller's file
+    fn rules_out_a_member_bound_by_name(&self, call: &Call, tier: u8) -> bool {
+        call.receiver_type == ReceiverType::ValueFromOutside
+            || (tier == confidence::SAME_FILE
+                && call.calls_a_method
+                && self.conventions.member_calls == MemberCalls::ModulePaths
+                && call.receiver.is_some_and(|receiver| {
+                    self.names_an_alias(receiver, |alias| alias.file != call.file)
+                }))
+    }
+
+    /// Whether the graph holds a type alias of the name `receiver` and no other type of it, and every one `is_meant`.
+    fn names_an_alias(&self, receiver: Str, is_meant: impl Fn(SymbolAt) -> bool) -> bool {
+        let mut types = self.named_types(receiver).peekable();
+        types.peek().is_some()
+            && types.all(|at| self.graph.sym(at).kind == SymbolKind::TypeAlias && is_meant(at))
+    }
+
     /// Whether `call` is an attribute write, by [`Conventions::setter_suffix`], on a receiver that names no type: an
     /// expression's empty receiver or a name in lower case.
     fn writes_on_a_value(&self, call: &Call) -> bool {
@@ -2804,7 +2897,7 @@ impl<'g> Cascade<'g> {
     // constraint: where a call on `self` names the caller's owner, a method call that binds a member of that owner
     // through a value the graph cannot type, or a type alias the graph does not follow to its type, reaches it through
     // a field, a local or an element, which most often holds another type: a library type's method of the name, as
-    // `self.child.wait()` in `Client::wait`, or a wrapped value's method of the caller's own name
+    // `child.wait()` in `Client::wait`, or a wrapped value's method of the caller's own name
     fn reaches_its_own_owner_through_a_value(&self, call: &Call, at: SymbolAt) -> bool {
         let (caller, target) = (self.graph.sym(call.caller_at()), self.graph.sym(at));
         let (true, Some(receiver), MemberCalls::ModulePaths) = (
@@ -2819,11 +2912,9 @@ impl<'g> Cascade<'g> {
         }
         let strings = &self.graph.strings;
         let written = strings.resolve(receiver);
-        let named = self.named(receiver);
         let untyped = written.is_empty()
             || written.starts_with('.')
-            || (!named.is_empty()
-                && (named.iter()).all(|&ty| self.graph.sym(ty).kind == SymbolKind::TypeAlias));
+            || self.names_an_alias(receiver, |_| true);
         let library = (self.conventions.library_methods)
             .binary_search(&strings.resolve(call.callee))
             .is_ok();

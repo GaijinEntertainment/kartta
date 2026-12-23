@@ -726,9 +726,10 @@ pub enum Receivers {
     /// types owns it or one of them is an alias.
     ///
     /// A receiver that starts with `..` spells a value whose type the calling file shows to lie outside the tree,
-    /// `..Vec` with the type's name, or `..` alone where the file spells none. A path that starts at a type the graph
-    /// holds no definition of, `Request::builder()::method()`, spells such a value too, unless it ends in a `|` with no
-    /// value after it, `Slab::get()|`, which says that one of its calls may hand back a type of the tree.
+    /// `..Vec` with the type's name, or `..` alone where the file spells none. A path that starts at a type,
+    /// `Request::builder()::method()`, spells such a value too where the graph holds no type of the start's last name
+    /// that the file's package reaches, unless it ends in a `|` with no value after it, `Slab::get()|`, which says that
+    /// one of its calls may hand back a type of the tree.
     ReturnPaths,
     /// As [`Receivers::Owners`], where a receiver can also spell a property the extraction cannot read from its file,
     /// `->name`. The graph walks up from the caller's class to the nearest type that declares a field of the name,
@@ -856,9 +857,13 @@ pub enum MemberCalls {
     /// receiver written capitalised as `Poll::Ready(x)` is or as the owner a call on `self` records, take a member
     /// alone. A call through a capitalised receiver of which the graph holds neither a type nor a value of its last
     /// segment's name, `Vec::new()` or `tempfile::NamedTempFile::new()`, calls code outside the graph: once no member
-    /// of that owner binds it, it binds nothing. A member read through a type and not called, `Config::load` passed as
-    /// a value, that the file does not declare binds the member of the type the file imports, or where the file does
-    /// not show the type, the one member the graph holds under that owner.
+    /// of that owner binds it, it binds nothing. A call on a value from outside the graph, as
+    /// [`Receivers::ReturnPaths`] spells one, takes a member of an interface, or one an implementation gives a type
+    /// whose name no type in reach bears or, in the caller's file, the receiver spells, and no other. A call on the
+    /// type a path of calls returns, where the graph does not hold it, takes a member of that type alone. A member read
+    /// through a type and not called, `Config::load` passed as a value, that the file does not declare binds the member
+    /// of the type the file imports, or where the file does not show the type, the one member the graph holds under
+    /// that owner.
     ModulePaths,
 }
 
