@@ -7,11 +7,13 @@ use tree_sitter::Node;
 use super::Emitter;
 use super::blocks::{CallForm, PathSegment};
 use super::calls::{Called, MacroName, Target, value_receiver};
+use super::values::Reader;
 
 // constraint: the names a closure written in the arguments binds hide a bare call of the name, as a parameter does, to
 // the end of the token tree the closure is written in, since the tokens do not tell where its body ends; what is found
 // is recorded once the arguments are read, and nothing of a template; `quiet` marks a tree whose words read no value,
-// one of an item the arguments declare, of a turbofish or of a cast's type
+// one of an item the arguments declare, of a turbofish or of a cast's type; `macro_trees` is how many trees nest around
+// the arguments of the macro being read, a nested one's own
 struct Reading<'a, 't> {
     bound: Vec<&'a [u8]>,
     found: Vec<(Node<'t>, Found)>,
@@ -19,6 +21,7 @@ struct Reading<'a, 't> {
     template: bool,
     quiet: bool,
     nested_trees: usize,
+    macro_trees: usize,
 }
 
 // constraint: each token tree read inside another costs a stack frame of each reader, and the file picks how deep they
@@ -146,6 +149,7 @@ impl<'a> Emitter<'a> {
             template: false,
             quiet: false,
             nested_trees: 0,
+            macro_trees: 0,
         };
         let name = invocation
             .child_by_field_name("macro")
@@ -173,7 +177,7 @@ impl<'a> Emitter<'a> {
             match found {
                 Found::Call(called) => self.record_call((name, name), site_of, *called),
                 Found::Macro(macro_name) => self.record_macro_call(name, site_of, macro_name),
-                Found::Read(None) => self.bare_read(name),
+                Found::Read(None) => self.bare_read(name, Reader::Macro),
                 Found::Read(Some(path)) => self.path_read(path, name),
             }
             if held {
@@ -357,9 +361,8 @@ impl<'a> Emitter<'a> {
     // callee, a macro, a path's segment, a field's label or a named argument; not after `.`, as a field; and not before
     // a `{` tree, as the struct its fields build, `Point { x }`, unless the word ends the condition of an `if`, a
     // `while` or a `match` or the value a `for` iterates, `if READY { .. }`. A path's last segment is a read through
-    // the path. A bare word is one only when capitalised, as a constant, a static or a unit struct is, since a macro
-    // takes a lowercase word by name as often as a value, `cov_mark::check!(a_test)`, and a name a pattern binds is
-    // none
+    // the path. A lowercase bare word is none directly in the arguments of a macro called in a function, since such a
+    // macro more often takes it by name, `cov_mark::check!(a_test)`, and a name a pattern binds is none
     fn push_read<'t>(&self, tokens: &[Node<'t>], at: usize, reading: &mut Reading<'a, 't>) {
         let (token, before) = (tokens[at], &tokens[..at]);
         let names_no_value = tokens.get(at + 1).is_some_and(|next| match next.kind() {
@@ -385,10 +388,10 @@ impl<'a> Emitter<'a> {
             }
             _ => {
                 let spelled = &self.source[token.byte_range()];
-                if !spelled.first().is_some_and(u8::is_ascii_uppercase)
-                    || self.is_bound(spelled)
-                    || reading.bound.contains(&spelled)
-                {
+                let by_name = reading.nested_trees == reading.macro_trees
+                    && !self.functions.is_empty()
+                    && !spelled.first().is_some_and(u8::is_ascii_uppercase);
+                if by_name || self.is_bound(spelled) || reading.bound.contains(&spelled) {
                     return;
                 }
                 Found::Read(None)
@@ -402,11 +405,13 @@ impl<'a> Emitter<'a> {
     fn nested_arguments<'t>(&self, name: &[u8], tree: Node<'t>, reading: &mut Reading<'a, 't>) {
         let found = reading.found.len();
         let around = std::mem::replace(&mut reading.template, false);
+        let macro_trees = std::mem::replace(&mut reading.macro_trees, reading.nested_trees);
         self.read_arguments(name, tree, reading);
         if reading.template {
             reading.found.truncate(found);
         }
         reading.template = around;
+        reading.macro_trees = macro_trees;
     }
 
     // constraint: a tree after `#` or `#!` is an attribute, `#[derive(Debug)]`, and holds no call or read of the site;
