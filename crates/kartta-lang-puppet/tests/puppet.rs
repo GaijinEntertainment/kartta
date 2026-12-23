@@ -603,3 +603,25 @@ fn hash_and_block_comments_above_a_class_or_a_define_document_it() {
     assert_eq!(doc_line("nginx"), 1);
     assert_eq!(doc_line("nginx::site"), 6);
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        b"class multi {
+  m::make()
+    .stage()
+    .m::done()
+  $x
+    .m::each |$y| { $y }
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [("m::done", 4), ("stage", 3), ("m::make", 2), ("m::each", 6)]
+    );
+}

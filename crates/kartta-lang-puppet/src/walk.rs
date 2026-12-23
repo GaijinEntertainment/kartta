@@ -127,7 +127,7 @@ impl Emitter<'_> {
 
     fn function_call(&mut self, node: Node<'_>) {
         if let Some(field) = child_of_kind(node, &["field_expression"]) {
-            self.member_call(field, node);
+            self.member_call(field);
             return;
         }
 
@@ -189,11 +189,11 @@ impl Emitter<'_> {
 
     fn iterator_statement(&mut self, node: Node<'_>) {
         if let Some(field) = child_of_kind(node, &["field_expression"]) {
-            self.member_call(field, node);
+            self.member_call(field);
         }
     }
 
-    fn member_call(&mut self, field: Node<'_>, call: Node<'_>) {
+    fn member_call(&mut self, field: Node<'_>) {
         let Some(trailing) = child_nodes(field).rfind(|child| NAMES.contains(&child.kind())) else {
             return;
         };
@@ -201,7 +201,7 @@ impl Emitter<'_> {
             .named_child(0)
             .filter(|object| object.id() != trailing.id())
             .map(|object| text(object, self.source));
-        self.push_call(text(trailing, self.source), receiver, call);
+        self.push_call(text(trailing, self.source), receiver, trailing);
     }
 
     fn push_call(&mut self, callee: String, receiver: Option<String>, node: Node<'_>) {
