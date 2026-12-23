@@ -237,7 +237,8 @@ pub struct CallRef {
     /// language's [`Receivers`](crate::Receivers) convention says. Empty for a member call on an expression the
     /// language cannot name, which is still not a bare call; `None` for a bare call.
     pub receiver: Option<String>,
-    /// The one-based line of the call.
+    /// The one-based line that writes the callee's name, so each call of a chain across several lines has its own,
+    /// or the line the call starts on where it writes no name of its callee, as Kotlin's `this(1)`.
     pub line: u32,
     /// Whether the call binds apart from the definitions other calls of its name bind, under
     /// [`CallsApart::Marked`](crate::CallsApart::Marked): only a macro, which in a language with no macro leaves a site
@@ -339,7 +340,7 @@ pub struct LocalCall {
     pub site_of: SymbolId,
     /// The called local, a symbol in the extraction's `local_symbols`.
     pub local: SymbolId,
-    /// The one-based line of the call.
+    /// The one-based line of the call, as [`CallRef::line`] says.
     pub line: u32,
     /// Whether the call is written inside a closure that the code of `site_of` holds, as
     /// [`CallRef::in_closure`] says.
