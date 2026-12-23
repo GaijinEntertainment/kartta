@@ -268,10 +268,23 @@ fn a_path_through_crate_or_super_to_a_name_the_file_declares_binds_its_module_ke
 }
 
 #[test]
-fn a_path_that_ends_at_a_capitalised_item_is_kept_only_for_a_bare_call_of_its_name() {
+fn a_path_that_ends_at_a_type_is_kept_for_a_use_a_path_call_and_a_declared_type() {
     let got = bound(
         "use other::m::Wrapper;\nuse other::m::Kind;\nuse crate::m::Pair as P;\nuse super::Unit;\n\n\
          fn run() {\n    Wrapper(1);\n    Kind::new();\n    P(1, 2);\n    other::m::Handle::new();\n}\n",
+    );
+    let declared = bound(
+        "struct Holder {\n    held: other::m::Kind,\n}\n\n\
+         fn run(pair: &super::Pair, unit: other::Unit) {\n    pair.f();\n    unit.f();\n    Unit();\n}\n",
+    );
+    let inside_the_file = bound(
+        "mod m {\n    fn run(pair: &super::Pair, size: &other::size_t) {\n        \
+         pair.f();\n        size.f();\n    }\n}\n",
+    );
+    let beside_a_glob = bound(
+        "use other::*;\nuse other::m::Kind;\n\n\
+         fn run(pair: &super::Pair, own: &Pair, unit: &super::Unit) {\n    pair.f();\n    own.f();\n    unit.f();\n    \
+         other::m::Handle::new();\n}\n",
     );
 
     let called_bare_outside_its_block = bound(
@@ -282,7 +295,26 @@ fn a_path_that_ends_at_a_capitalised_item_is_kept_only_for_a_bare_call_of_its_na
         got,
         [
             path("Wrapper", "other::m::Wrapper", 1),
+            path("Kind", "other::m::Kind", 2),
             path("P", "crate::m::Pair", 3),
+            path("Unit", "super::Unit", 4),
+            path("Handle", "other::m::Handle", 10),
+        ]
+    );
+    assert_eq!(
+        declared,
+        [
+            path("Kind", "other::m::Kind", 1),
+            path("Pair", "super::Pair", 1)
+        ]
+    );
+    assert_eq!(inside_the_file, []);
+    assert_eq!(
+        beside_a_glob,
+        [
+            path("Kind", "other::m::Kind", 2),
+            path("Handle", "other::m::Handle", 8),
+            path("Unit", "super::Unit", 1)
         ]
     );
     assert_eq!(called_bare_outside_its_block, []);
@@ -444,7 +476,9 @@ fn a_path_into_a_workspace_crate_binds_the_module_file_its_segments_name() {
         [
             binding("crates/lang/src/tree.rs", "text"),
             binding("crates/lang/src/path/mod.rs", "paths"),
+            binding("crates/lang/src/lib.rs", "Language"),
             binding("crates/walk/walk.rs", "walk"),
+            binding("crates/lang/src/tree.rs", "Node"),
         ]
     );
 }
@@ -491,6 +525,7 @@ fn a_path_through_crate_self_or_super_binds_the_module_file_from_the_caller_s_mo
         [
             binding("src/a/c.rs", "c"),
             binding("src/a.rs", "helper"),
+            binding("src/a.rs", "Kind"),
             binding("src/lib.rs", "root"),
             binding("src/a/b/d.rs", "d"),
         ]

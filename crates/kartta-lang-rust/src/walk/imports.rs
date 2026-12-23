@@ -198,6 +198,31 @@ impl Emitter<'_> {
         holds
     }
 
+    // constraint: a declared type's path binds its last name as a path call's receiver does, so a `use` of a namesake
+    // beside it leaves the name no path; the path is a fact of the file, which several declarations may state
+    fn hold_typed_paths(&mut self) -> Vec<WrittenPath> {
+        let mut held = Vec::new();
+        for (written, at, module) in std::mem::take(&mut self.typed_paths) {
+            if !written.contains("::") {
+                self.typed_names.push((written, at, module));
+                continue;
+            }
+            let inside_the_file = module.is_some() && matches!(head(&written), "self" | "super");
+            if inside_the_file || !names_a_type(last(&written)) {
+                continue;
+            }
+            held.push(WrittenPath {
+                refused: false,
+                call: None,
+                directive: self.raw.directives.len(),
+                at,
+                module,
+            });
+            (self.raw.directives).push(RawDirective::new(USE_FORM, written, 1));
+        }
+        held
+    }
+
     // constraint: the resolver walks a path through `self::` or `super::` from the file's own module, so inside an
     // inline module such a path keeps none, and a `use` of one binds its name to the empty path, which keeps none
     fn starts_inside_the_file(&self, path: &str) -> bool {
@@ -213,11 +238,12 @@ impl Emitter<'_> {
             self.start_at_declared_modules();
         }
         self.assert_undeclared_impls();
-        if self.imports.is_empty() && self.written_paths.is_empty() {
+        let typed = self.hold_typed_paths();
+        if self.imports.is_empty() && self.written_paths.is_empty() && typed.is_empty() {
             return;
         }
         self.reach_own_names_through_their_module();
-        let (mut kept, refused) = self.kept_paths();
+        let (mut kept, refused) = self.kept_paths(&typed);
         for at in refused {
             self.written_paths[at].refused = true;
         }
@@ -408,9 +434,11 @@ impl Emitter<'_> {
     // outside every inline module, started at the file's own module where it is a module file the file declares, and a
     // macro invocation's path, which records no receiver, binds the macro's name the same way; a `use`
     // inside a function body or an inline module is in scope in its block alone, so where a name only such `use`s bind
-    // is out of their scope, a path from it reads as written, and a bare call of it leaves the name no path, as two
-    // paths do
-    fn kept_paths(&self) -> (HashMap<usize, Option<String>>, Vec<usize>) {
+    // is out of their scope, a path from it reads as written, and a bare call of it, a call through it as a type and a
+    // declared type of its name leave the name no path, as two paths do; a declared type's path binds its name so too,
+    // but for a name the file calls bare, which names no type; a type's name that paths alone bind and the file
+    // also writes bare binds none beside a glob, which may bring that name
+    fn kept_paths(&self, typed: &[WrittenPath]) -> (HashMap<usize, Option<String>>, Vec<usize>) {
         let directives = &self.raw.directives;
         let declared = self.declared_names();
         let (imported, at_file_level) = self.imported_names();
@@ -457,21 +485,52 @@ impl Emitter<'_> {
                 bind(&mut bound, receiver, path, site.directive);
             }
         }
+        let bare_calls = OnceCell::new();
+        let called_bare = |name: &str| {
+            let bare_calls = bare_calls.get_or_init(|| {
+                (self.raw.calls.iter())
+                    .filter(|call| call.receiver.is_none())
+                    .map(|call| call.callee.as_str())
+                    .collect::<HashSet<_>>()
+            });
+            bare_calls.contains(name)
+        };
+        for site in typed {
+            let name = last(&directives[site.directive].spec);
+            if !called_bare(name)
+                && let Some(path) = reached(site)
+            {
+                bind(&mut bound, name, path, site.directive);
+            }
+        }
+        let from_a_glob = self.type_names_a_glob_may_bring();
+        bound.retain(|name, _| {
+            !from_a_glob.contains(name) || imported.contains_key(name) || called_bare(name)
+        });
         let reads = (0..)
             .zip(&self.written_paths)
             .filter(|(_, site)| site.call.is_none());
         let refused = bind_read_paths(&mut bound, reads, directives, reached);
-        for (call, at, module) in self.bare_block_calls() {
-            let callee = self.raw.calls[call].callee.as_str();
-            if out_of_scope(callee, at, module) {
-                bound.insert(callee, None);
+        for (name, at, module) in self.scoped_names() {
+            if out_of_scope(name, at, module) {
+                bound.insert(name, None);
             }
         }
         (self.kept_bindings(bound, &declared, pulls_in), refused)
     }
 
-    // constraint: a bound name keeps its first directive where its path starts in the tree, a capitalised path only
-    // where the file calls the name bare, and a name the file declares keeps none but a module's
+    fn type_names_a_glob_may_bring(&self) -> HashSet<&str> {
+        if self.globs.is_empty() {
+            return HashSet::new();
+        }
+        (self.scoped_names())
+            .map(|(name, ..)| name)
+            .filter(|name| names_a_type(name))
+            .collect()
+    }
+
+    // constraint: a bound name keeps its first directive where its path starts in the tree, and a name the file
+    // declares keeps none but a module's
     fn kept_bindings<'d>(
         &'d self,
         bound: HashMap<&'d str, Bound<Cow<'d, str>>>,
@@ -479,26 +538,13 @@ impl Emitter<'_> {
         pulls_in: impl Fn(&str) -> bool,
     ) -> HashMap<usize, Option<String>> {
         let directives = &self.raw.directives;
-        let bare_calls = OnceCell::new();
-        let called_bare = |name: &str| {
-            bare_calls
-                .get_or_init(|| {
-                    (self.raw.calls.iter())
-                        .filter(|call| call.receiver.is_none())
-                        .map(|call| call.callee.as_str())
-                        .collect::<HashSet<_>>()
-                })
-                .contains(name)
-        };
         (bound.into_iter())
             .filter_map(|(name, held)| {
                 let (path, at) = held?;
-                let keeps = names_a_module(head(&path))
-                    && (!names_a_type(last(&path)) || name != last(&path) || called_bare(name));
                 let own = declared.get(name).is_some_and(|&only_modules| {
                     !only_modules || (directives[at].names.is_empty() && !pulls_in(name))
                 });
-                (!own && keeps).then(|| {
+                (!own && names_a_module(head(&path))).then(|| {
                     let changed = (path != directives[at].spec.as_str()).then(|| path.into_owned());
                     (at, changed)
                 })
@@ -678,10 +724,9 @@ fn last(path: &str) -> &str {
     path.rsplit_once("::").map_or(path, |(_, last)| last)
 }
 
-// constraint: a path that ends at a capitalised item, a type or a function named so, binds only a bare call of its
-// name, as a tuple struct's constructor is, since a call through it names a member of the type rather than an item of
-// the module that holds it; so it is kept only where the file calls the name bare
-fn names_a_type(item: &str) -> bool {
+// constraint: a path that ends at a capitalised item names a type, whose member a call through it names, never an
+// item of the module that holds it, a constant, or a function named so, as a tuple struct's constructor is
+pub(super) fn names_a_type(item: &str) -> bool {
     item.starts_with(|first: char| first.is_ascii_uppercase())
 }
 

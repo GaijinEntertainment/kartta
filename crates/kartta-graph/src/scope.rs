@@ -1849,13 +1849,27 @@ impl Cascade<'_> {
                 candidates.with_owner(self.graph, owner).iter().copied(),
             );
         }
-        let members = candidates.with_owner(self.graph, receiver);
-        if let Some(at) = self
-            .member_of_the_named_class(call, receiver, (candidates, &members))
+        let members = self.of_the_receiver_s_type(call, receiver, candidates);
+        self.member_of_the_named_class(call, receiver, (candidates, &members))
             .or_else(|| self.nearest(call, candidates, members.iter().copied()))
-        {
-            return Some(at);
-        }
+            .or_else(|| self.member_at_a_chain_s_end(call, receiver, candidates))
+            .or_else(|| {
+                // constraint: the type a call returns or a field holds is read through a binding that may be a
+                // namesake's itself, so where its type shows no member, every namesake's stays a candidate
+                let spells_a_type = self.conventions.member_calls == MemberCalls::ModulePaths;
+                (spells_a_type && call.receiver_file != call.file).then(|| {
+                    let owned = candidates.with_owner(self.graph, receiver);
+                    self.nearest(call, candidates, owned.iter().copied())
+                })?
+            })
+    }
+
+    fn member_at_a_chain_s_end(
+        &self,
+        call: &Call,
+        receiver: Str,
+        candidates: &Candidates<'_>,
+    ) -> Option<SymbolAt> {
         let separator = self.conventions.owner_chain_separator?;
         let mut ending = candidates.targets.iter().copied().filter(|&at| {
             self.owner(at)
@@ -1894,6 +1908,44 @@ impl Cascade<'_> {
     fn is_named_for(&self, slot: u32, name: Str) -> bool {
         let base = path::base(self.graph.strings.resolve(self.graph.file(slot).path));
         base.rsplit_once('.').map_or(base, |(stem, _)| stem) == self.graph.strings.resolve(name)
+    }
+
+    // constraint: a Rust path names a type through the module it is written in, so a receiver whose name an import
+    // brings reaches the members of that type alone, never a namesake's: those whose own file reads the type's name, or
+    // the rename the receiver spells, as the same type, its globs read too, else those whose file does not show which
+    // type it means; an alias, whose target owns its members, and a type the caller's own file declares, whose name a
+    // path to another may end in too, keep the nearest namesake's; an `impl ast::Config` owns its members under the
+    // path it spells, which the end of an owner's chain finds after these
+    fn of_the_receiver_s_type<'o>(
+        &self,
+        call: &Call,
+        receiver: Str,
+        candidates: &'o Candidates<'_>,
+    ) -> Cow<'o, [SymbolAt]> {
+        let imported = (self.conventions.member_calls == MemberCalls::ModulePaths)
+            .then(|| self.imported_type(call.receiver_file, receiver))
+            .flatten()
+            .filter(|&ty| ty.file != call.file && self.graph.sym(ty).kind != SymbolKind::TypeAlias);
+        let Some(ty) = imported else {
+            return candidates.with_owner(self.graph, receiver);
+        };
+        let name = self.graph.sym(ty).name;
+        if name != receiver {
+            let renamed = candidates.with_owner(self.graph, receiver);
+            let of_the_type = kept(&renamed, |at| {
+                self.implemented_type(at.file, receiver) == Some(ty)
+            });
+            if !of_the_type.is_empty() {
+                return Cow::Owned(of_the_type.into_owned());
+            }
+        }
+        let owned = candidates.with_owner(self.graph, name);
+        let named = |at: &SymbolAt| self.implemented_type(at.file, name);
+        let mut held = kept(&owned, |at| named(at) == Some(ty));
+        if held.is_empty() {
+            held = kept(&owned, |at| named(at).is_none());
+        }
+        Cow::Owned(held.into_owned())
     }
 
     /// The type of exactly the qualified name a receiver spells from the root, under [`ParentSpelling::FromRoot`]; the

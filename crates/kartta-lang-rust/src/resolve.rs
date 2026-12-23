@@ -562,8 +562,8 @@ impl Resolver for Crates {
 // constraint: the owner tier finds a type by its own name, so a receiver or a return type spelled by a `use … as`
 // that the tree holds, `ClapError` after `use crate::error::Error as ClapError;`, reads as the type the `use` names; a
 // rename into code the tree does not hold leaves no binding, and its type stays outside the graph; a file whose `impl`s
-// spell the rename own their members under it, and one that declares a type of the `use`'s name would read the rename
-// as its own type, so either keeps the spelling
+// spell the rename own their members under it, and one that declares a type of the `use`'s name, or binds that name to
+// another path, would read the rename as that type, so each keeps the spelling
 fn read_renamed_types(extraction: &mut Extraction) {
     let mut renamed: HashMap<&str, &str> = (extraction.bindings.iter())
         .filter(|binding| {
@@ -577,7 +577,8 @@ fn read_renamed_types(extraction: &mut Extraction) {
         !extraction.symbols.iter().any(|symbol| {
             symbol.owner.as_deref() == Some(alias)
                 || (symbol.kind.is_type() && symbol.name == source)
-        })
+        }) && !(extraction.bindings.iter())
+            .any(|binding| binding.alias.is_none() && binding.last_segment == source)
     });
     if renamed.is_empty() {
         return;

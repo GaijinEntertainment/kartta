@@ -732,7 +732,7 @@ fn a_rust_call_through_a_type_a_use_renames_binds_the_member_of_the_type_the_use
 }
 
 #[test]
-fn a_rust_rename_stays_as_spelled_where_its_file_declares_the_type_s_name_or_impls_the_rename() {
+fn a_rust_rename_reaches_its_type_where_its_file_declares_the_type_s_name_or_impls_the_rename() {
     let tree = tree_of(&[
         ("Cargo.toml", "[package]\nname = \"fx\"\n"),
         ("src/lib.rs", "mod error;\nmod extended;\nmod wrapper;\n"),
@@ -760,8 +760,13 @@ fn a_rust_rename_stays_as_spelled_where_its_file_declares_the_type_s_name_or_imp
     let wrapper = graph
         .callees(own, Limits::new(1))
         .expect("the name is defined");
-    assert!(wrapper.reached.is_empty() && wrapper.self_call.is_none());
-    assert_eq!(wrapper.unresolved, 1);
+    assert_eq!(
+        (wrapper.reached.iter())
+            .map(|reached| (reached.symbol.qualified_name, reached.symbol.file))
+            .collect::<Vec<_>>(),
+        [("Error::report", "src/error.rs")]
+    );
+    assert!(wrapper.self_call.is_none());
     assert_eq!(
         callees(&engine, "src/extended.rs", "through_the_rename"),
         (vec![("extra", SymbolKind::Method, "src/extended.rs")], 0)

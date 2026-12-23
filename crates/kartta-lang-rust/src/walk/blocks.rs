@@ -6,6 +6,7 @@ use kartta_lang::{LocalCall, SymbolId, SymbolKind};
 use tree_sitter::Node;
 
 use super::Emitter;
+use super::imports::names_a_type;
 
 // constraint: an item a function body declares is in scope in its whole block, and a `macro_rules!` only after its
 // definition; an item is keyed by the inline module around it, because a
@@ -95,10 +96,23 @@ impl Emitter<'_> {
         block_use(&self.block_items, name, at, module).is_some()
     }
 
-    pub(super) fn bare_block_calls(&self) -> impl Iterator<Item = (usize, usize, Option<usize>)> {
-        (self.block_calls.iter())
-            .filter(|call| matches!(call.form, CallForm::Plain | CallForm::Macro))
-            .map(|call| (call.index, call.at, call.module))
+    // constraint: the names a block's `use` can bring only inside the block: a bare call's, the type a call is made
+    // through, `Config` in `Config::load()`, and a declared type's, each with the byte it starts at and the inline
+    // module around it
+    pub(super) fn scoped_names(&self) -> impl Iterator<Item = (&str, usize, Option<usize>)> {
+        let typed =
+            (self.typed_names.iter()).map(|(name, at, module)| (name.as_str(), *at, *module));
+        let called = (self.block_calls.iter()).filter_map(|call| {
+            let name = match &call.form {
+                CallForm::Plain | CallForm::Macro => &self.raw.calls[call.index].callee,
+                CallForm::Path(segments) => match segments.as_slice() {
+                    [PathSegment::Name(name)] if names_a_type(name) => name,
+                    _ => return None,
+                },
+            };
+            Some((name.as_str(), call.at, call.module))
+        });
+        called.chain(typed)
     }
 
     pub(super) fn record_block_call(&mut self, node: Node<'_>, form: CallForm) {

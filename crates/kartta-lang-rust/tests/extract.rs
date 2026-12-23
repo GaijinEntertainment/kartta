@@ -757,11 +757,16 @@ fn a_union_is_a_struct_with_fields() {
 }
 
 #[test]
-fn extern_crate_and_pub_use_extract_nothing() {
+fn extern_crate_extracts_nothing_and_pub_use_the_path_a_use_keeps() {
     let raw = extract(b"extern crate serde;\n\npub use crate::foo::Bar;\n\npub fn anchor() {}\n");
 
     assert_eq!(qualified_names(&raw), ["anchor"]);
-    assert_eq!(raw.directives.len(), 0);
+    assert_eq!(
+        (raw.directives.iter())
+            .map(|directive| directive.spec.as_str())
+            .collect::<Vec<_>>(),
+        ["crate::foo::Bar"]
+    );
     assert_eq!(raw.re_exports.len(), 0);
 }
 

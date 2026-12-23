@@ -91,12 +91,15 @@
 //! path call keeps such a module's name; a module a `#[path]` places, or an inline one, keeps nothing. A glob outside
 //! every function body and inline module,
 //! `use super::*;`, keeps the path of the module it ends at once, under those rules, and one inside a block, or of a
-//! capitalised item, keeps nothing. A path that ends at a capitalised item, a type, is kept only where the file calls
-//! its name bare, as `Wrapper(1)` calls a tuple struct's constructor, since a call through a type names its member. A
-//! `use` inside a function body or an inline module is in scope in its block alone, not in a module nested in it:
-//! outside the blocks of the `use`s that alone bind a name, a path call reads the name as the crate it spells, and a
-//! bare call of the name leaves it no path. The paths are among the file's directives in source order. `extern crate`
-//! adds no import.
+//! capitalised item, keeps nothing. The path a declared type is written through, `&crate::config::Config`, keeps a
+//! capitalised type's name as a path call's receiver keeps it, unless the file calls that name bare. A type's name that
+//! such paths alone bind, with no `use`, keeps nothing in a file that holds a glob and also writes the name bare, as a
+//! declared type or as the type a call goes through, since the glob may bring another type of the name. A `use` inside
+//! a function body or an inline module is in scope in its block alone, not in a module nested in it: outside the blocks
+//! of the `use`s that alone bind a name, a path call reads the name as the crate it spells, and a bare call of the
+//! name, a call through it as a type, `Config::load()`, and a declared type of the name leave it no path. The paths are
+//! among the file's directives in source order, a declared type's after them at line 1, as a fact of the whole file.
+//! `extern crate` adds no import.
 //!
 //! A name read where no call takes it is a use of it: an argument, `items.map(helper)`, an element, an operand, a
 //! range's bound, a condition, an indexed value or an index, a returned, a broken-out, a block's or a closure's last

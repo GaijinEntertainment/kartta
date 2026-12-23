@@ -1,6 +1,6 @@
 //! What a Rust function read as a value through a `use` reaches: a name a `use` or a glob imports from another module
 //! file binds that module's function, as a bare call of the name does, so the function leaves the dead list, while a
-//! namesake no `use` names stays on it.
+//! namesake no `use` names stays on it. A constant and a tuple struct's constructor bind the same way.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -59,6 +59,22 @@ const WALK: &str = "pub(crate) fn raw_walk(source: &[u8]) -> usize {
 }
 ";
 
+const LIMITS: &str = "pub const LIMIT: usize = 4;
+
+pub struct Wired(pub usize);
+";
+
+const CAPPED: &str = "use crate::limits::{LIMIT, Wired};
+
+pub fn capped(size: usize) -> bool {
+    size > LIMIT
+}
+
+pub fn wired(size: Option<usize>) -> Option<Wired> {
+    size.map(Wired)
+}
+";
+
 const OTHER: &str = "fn flat(signature: &str) -> String {
     signature.to_owned()
 }
@@ -73,12 +89,14 @@ fn build() -> (TempDir, Engine) {
         ),
         (
             "src/lib.rs",
-            "pub mod extract;\npub mod order;\npub mod render;\npub mod sorting;\n",
+            "pub mod capped;\npub mod extract;\npub mod limits;\npub mod order;\npub mod render;\npub mod sorting;\n",
         ),
         ("src/render.rs", RENDER),
         ("src/render/calls.rs", CALLS),
         ("src/order.rs", ORDER),
         ("src/sorting.rs", SORTING),
+        ("src/limits.rs", LIMITS),
+        ("src/capped.rs", CAPPED),
         ("src/extract.rs", EXTRACT),
         ("src/extract/walk.rs", WALK),
         ("src/render/other.rs", OTHER),
@@ -136,6 +154,20 @@ fn a_function_a_use_imports_and_a_body_reads_as_a_value_is_a_use_of_it() {
 }
 
 #[test]
+fn a_constant_or_a_constructor_a_use_imports_and_a_body_reads_as_a_value_is_a_use_of_it() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        sites(&engine, "LIMIT", "src/limits.rs"),
+        [("capped".to_owned(), 4, false)]
+    );
+    assert_eq!(
+        sites(&engine, "Wired", "src/limits.rs"),
+        [("wired".to_owned(), 8, false)]
+    );
+}
+
+#[test]
 fn a_function_a_glob_imports_and_a_body_reads_as_a_value_is_a_use_of_it() {
     let (_tree, engine) = build();
 
@@ -169,6 +201,8 @@ fn only_a_namesake_no_use_imports_reads_as_unused() {
     assert_eq!(
         dead(&engine),
         [
+            ("src/capped.rs".to_owned(), "capped".to_owned()),
+            ("src/capped.rs".to_owned(), "wired".to_owned()),
             ("src/extract.rs".to_owned(), "extract".to_owned()),
             ("src/render/calls.rs".to_owned(), "sig".to_owned()),
             ("src/render/other.rs".to_owned(), "flat".to_owned()),
