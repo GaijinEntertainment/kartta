@@ -53,7 +53,9 @@ called through its class, `Strings.Twice(s)`, binds too, and takes its `this` pa
 
 A call bound to a method reaches each method of a class below that overrides or implements it. That is a method whose
 parameters take the same types. A name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, takes
-any type.
+any type. A use bound to a property reaches in the same way each property that overrides it, or implements it with the
+same type, and gives the accessor the use runs a body. A use keeps no type arguments, so one on a `Context<Order>`
+reaches an implementation of `Context<Invoice>` too. A use on `base` reaches none of them.
 
 A call of a local, of a field or a property of a type around the call, which holds a delegate, or of a local function
 records no call, and neither does `nameof`.

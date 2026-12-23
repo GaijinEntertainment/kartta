@@ -1,42 +1,79 @@
-//! Whether a method overrides or implements a parent's method of its name, read from the two declarations' signatures.
+//! Whether a method or a property overrides or implements a parent's member of its name, read from the two
+//! declarations' signatures.
 
 // constraint: only a method declared `override` overrides a class's method, and one of the same signature without it
-// hides the inherited method, C# standard `classes.md`:3092; `override` is a keyword, `lexical-structure.md`:612
-/// Whether the method `method` spells is declared `override` and has the signature of the class's method `parent`
-/// spells, as [`implements`] reads the two.
-pub(crate) fn overrides(method: &str, parent: &str) -> bool {
-    is_declared(method, "override") && implements(method, parent)
+// hides the inherited method, C# standard `classes.md`:3092; `override` is a keyword, `lexical-structure.md`:612; a
+// property overrides one of its name, `classes.md`:4553, and may narrow its type, :4557, which Roslyn's
+// `CSharpOverrideComparer` does not compare, `MemberSignatureComparer.cs`:178-181
+/// Whether the member `member` spells is declared `override` and stands for the class's member `parent` spells: a
+/// property for a property, whatever their types, and a method for one of its signature, as [`implements`] reads the
+/// two.
+pub(crate) fn overrides(member: &str, parent: &str) -> bool {
+    is_declared(member, "override") && stands_for(member, parent, |_, _| true)
 }
 
-/// Whether the declaration `signature` spells carries the modifier `modifier`, a word of its head before its
-/// parameter list and after its attributes.
+/// Whether the declaration `signature` spells carries the modifier `modifier`, a word of its head after its
+/// attributes and before its parameter list or, for a property, before its accessors.
 fn is_declared(signature: &str, modifier: &str) -> bool {
     let head = without_attributes(signature);
-    opener(head).is_some_and(|open| {
-        head[..open]
-            .split(|c: char| !is_name_char(c) && c != '@')
-            .any(|word| word == modifier)
-    })
+    property_head(head)
+        .or_else(|| opener(head).map(|open| &head[..open]))
+        .is_some_and(|declared| {
+            declared
+                .split(|c: char| !is_name_char(c) && c != '@')
+                .any(|word| word == modifier)
+        })
+}
+
+// constraint: an event implements only an event of its name and type, and a property a property, C# standard
+// `interfaces.md`:1153-1154; `event` is a keyword, `lexical-structure.md`:607
+/// The type of the property `signature` spells, or `None` where it spells a method, a field or an event.
+fn property_type(signature: &str) -> Option<&str> {
+    let head = property_head(without_attributes(signature))
+        .filter(|_| !is_declared(signature, "event"))?;
+    let words = split_top_level(head, char::is_whitespace).filter(|word| !word.is_empty());
+    let (ty, _name) = words.fold((None, None), |(_, last), word| (last, Some(word)));
+    ty
+}
+
+/// The modifiers, the type and the name of the property `head` declares: the text before its accessors' `{` or its
+/// `=>`, where no parameter list and no field's `=` comes first.
+fn property_head(head: &str) -> Option<&str> {
+    let end = head.find('{').into_iter().chain(head.find("=>")).min()?;
+    let declared = &head[..end];
+    let is_a_property = opener(head).is_none_or(|open| open > end) && !declared.contains('=');
+    is_a_property.then_some(declared)
 }
 
 // constraint: a method overrides, or implements, a parent's method of its name only with the same signature: the
 // number of type parameters and the type and passing mode of each parameter, not the return type, the parameter
 // names, the `params`, `scoped` or `this` modifiers or a default value, C# standard `basic-concepts.md` 7.6 and
 // `classes.md` 15.6.5
-/// Whether the method `method` spells has the signature of the parent's method `parent` spells: the same count of
+/// Whether the method `member` spells has the signature of the parent's method `parent` spells: the same count of
 /// type parameters and parameters, each of one passing mode and of one type, a type read without its spaces, its
 /// namespace qualifiers and its nullable `?` and a predefined type's keyword read as its `System` type, `int` as
 /// `Int32`, and a name of the parent's that reads as a type parameter, `T`, or `T` and a word, `TItem`, standing for
-/// any type, and both or neither declared `static`. A signature this cannot read implements nothing.
-pub(crate) fn implements(method: &str, parent: &str) -> bool {
+/// any type, and both or neither declared `static`. A property implements a property of its type, read as a parameter's
+/// is. The interface that an explicit implementation names, `ISlot` in `object ISlot.Value`, is not compared, so it
+/// also implements a namesake interface's member. A signature this cannot read implements nothing.
+pub(crate) fn implements(member: &str, parent: &str) -> bool {
+    stands_for(member, parent, same_type)
+}
+
+/// Whether `member` stands for `parent` as [`implements`] reads two methods, two properties taken by whether
+/// `takes_type` takes their types.
+fn stands_for(member: &str, parent: &str, takes_type: impl Fn(&str, &str) -> bool) -> bool {
     // constraint: a member implements an interface's member only where both or neither are static, Roslyn
     // `src/Compilers/CSharp/Portable/Symbols/TypeSymbol.cs`:2268, since a static abstract interface member takes a
     // static implementation; `static` is a keyword, C# standard `lexical-structure.md`:614
-    if is_declared(method, "static") != is_declared(parent, "static") {
+    if is_declared(member, "static") != is_declared(parent, "static") {
         return false;
     }
+    if let Some((own, parent)) = property_type(member).zip(property_type(parent)) {
+        return takes_type(own, parent);
+    }
     let (Some((own_arity, own)), Some((parent_arity, parents))) =
-        (signature(method), signature(parent))
+        (signature(member), signature(parent))
     else {
         return false;
     };
@@ -274,14 +311,19 @@ fn closer(text: &str) -> Option<usize> {
 
 /// The parts of `list` its top-level commas part.
 pub(crate) fn top_level(list: &str) -> impl Iterator<Item = &str> {
+    split_top_level(list, |c| c == ',')
+}
+
+/// The parts of `text` that each character outside brackets that `separates` parts.
+fn split_top_level(text: &str, separates: impl Fn(char) -> bool) -> impl Iterator<Item = &str> {
     let mut depth = 0_usize;
-    list.split(move |c: char| {
+    text.split(move |c: char| {
         match c {
             '(' | '[' | '{' | '<' => depth += 1,
             ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
             _ => {}
         }
-        c == ',' && depth == 0
+        depth == 0 && separates(c)
     })
 }
 
@@ -487,6 +529,70 @@ mod tests {
                 "{keyword} is System.{system}"
             );
         }
+    }
+
+    #[test]
+    fn only_a_property_declared_override_overrides_a_class_s_property() {
+        let parent = "public virtual object Value { get {…} set {…} }";
+
+        assert!(overrides("public override object Value => …", parent));
+        assert!(overrides(
+            "[Note(\"x\")] protected sealed override string Value { get {…} }",
+            parent
+        ));
+        for hiding in [
+            "public object Value => …",
+            "public new virtual object Value { get {…} }",
+            "[Note(\"override\")] public object Value { get {…} }",
+            "public object @override { get {…} }",
+        ] {
+            assert!(!overrides(hiding, parent), "{hiding} hides Value");
+        }
+        assert!(!overrides(
+            "public override object Value()",
+            "public object Value { get; }"
+        ));
+    }
+
+    #[test]
+    fn a_property_implements_an_interface_s_property_of_its_type() {
+        let parent = "Dictionary<string, int>? Sizes { get; }";
+
+        for own in [
+            "public Dictionary<String, Int32> Sizes => …",
+            "public Dictionary<string, int> Sizes { get; } = new();",
+            "Dictionary<string, int> IBox<int, string>.Sizes { get {…} }",
+            "public virtual System.Collections.Generic.Dictionary<string,int> Sizes\n{\n    get;\n}",
+        ] {
+            assert!(implements(own, parent), "{own}");
+        }
+        for own in [
+            "public Dictionary<string, long> Sizes => …",
+            "public static Dictionary<string, int> Sizes => …",
+            "public Dictionary<string, int> Sizes = …",
+            "public Dictionary<string, int> Sizes() => …",
+        ] {
+            assert!(!implements(own, parent), "{own}");
+        }
+        assert!(implements(
+            "public (int X, int Y)[] Points { get {…} }",
+            "(int X, int Y)[] Points { get; }"
+        ));
+        assert!(implements(
+            "public static int Count => …",
+            "static abstract int Count { get; }"
+        ));
+        assert!(implements(
+            "public string Value => …",
+            "T Value { get; set; }"
+        ));
+        assert!(
+            !implements("public Box Test = new Box { Size = 1 };", "T Test { get; }"),
+            "a field implements no property"
+        );
+        let event = "public event Action Changed { add {…} remove {…} }";
+        let property = "public Action Changed { get {…} }";
+        assert!(!implements(event, property) && !implements(property, event));
     }
 
     #[test]
