@@ -134,12 +134,14 @@ so `use m::helper;` beside `mod m;` keeps `self::m::helper`. Inside an inline mo
 A glob outside every function body and inline module, `use super::*;`, keeps the path of the module it ends at once,
 under those rules. One inside a block, or of a capitalised item, keeps nothing.
 
-A path that ends at a capitalised item, a type, is kept only where the file calls its name bare, as `Wrapper(1)` calls a
-tuple struct's constructor, since a call through a type names its member.
+The path a declared type is written through, `&crate::config::Config`, keeps a capitalised type's name with its path
+too, unless the file calls that name bare. A type's name that such paths alone bind, with no `use`, keeps nothing
+in a file that holds a glob and also writes the name bare, as a declared type or as the type a call goes through, since
+the glob may bring another type of the name.
 
 A `use` inside a function body or an inline module is in scope in its block alone, not in a module nested in it. Outside
 the blocks of the `use`s that alone bind a name, a path call reads the name as the crate it spells, and a bare call of
-the name leaves it no path.
+the name, a call through it as a type, `Config::load()`, and a declared type of the name leave it no path.
 
 A name read where no call takes it, `items.map(helper)`, `Handler { on_event: helper }` or the base `SETTINGS` of
 `SETTINGS.enabled`, is a use of it. So are `Self::make` and `Service::make` of the member `make`. The field of a field

@@ -449,6 +449,9 @@ impl Emitter<'_> {
                     outside_sysroot,
                 ),
             };
+            if shown && (glob || written.contains("::") || block_items.contains_key(written)) {
+                self.typed_paths.push((written.to_owned(), at, module_end));
+            }
             match kept {
                 _ if shown => {}
                 Kept::Call(call) => {

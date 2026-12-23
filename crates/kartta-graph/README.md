@@ -23,7 +23,9 @@ caller's own file, its imports, its package, its includes and the re-export chai
 own owner, the one callable of the name and the callables nearest the caller.
 [ADR 3.7](../../design-docs/adr/3.7-call-resolution.md),
 [ADR 3.171](../../design-docs/adr/3.171-receiver-call-binding.md) and
-[ADR 3.172](../../design-docs/adr/3.172-bare-call-binding.md) state the tiers.
+[ADR 3.172](../../design-docs/adr/3.172-bare-call-binding.md) state the tiers. Where an import names a module's file, as
+Rust's does, and a file imports the type a receiver names, that type's members bind before a namesake's; a type that
+only a glob of the file brings is read by its name alone.
 
 Where a file's extraction lists the packages its package is built with, the tiers that bind by name take a definition of
 another package only from one of them and outside its test code. A call through an owner whose members of the name all

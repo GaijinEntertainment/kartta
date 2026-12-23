@@ -54,6 +54,9 @@ pub(crate) struct Call {
     /// What the call binds where the receiver is an instance of a class the graph holds, under
     /// [`Receivers::ReturnedInstances`].
     pub(crate) on_an_instance: Option<Result<Bound, Miss>>,
+    /// The file whose imports the receiver's name is read through: the call's own, or, for the type a path of calls or
+    /// a field gives, the one that declares the method or the field.
+    pub(crate) receiver_file: u32,
     /// The receiver as written, under [`DeclaredTypes::Nominal`] where it ends in the type arguments of its type, which
     /// `receiver` leaves out.
     pub(crate) type_arguments: Option<Str>,
@@ -93,6 +96,7 @@ impl Call {
             written_callee: None,
             receiver: None,
             on_an_instance: None,
+            receiver_file: site.file,
             type_arguments: None,
             written_from_root: false,
             names_a_runtime_method: false,
@@ -205,6 +209,7 @@ pub(crate) struct Cascade<'g> {
     made_names: Derived<Str, bool>,
     past_a_conditional: Derived<(SymbolAt, bool), Option<SymbolAt>>,
     pub(crate) classes: Derived<SymbolAt, Option<SymbolAt>>,
+    types_named: Derived<(u32, Str), Option<SymbolAt>>,
 }
 
 impl<'g> Cascade<'g> {
@@ -238,6 +243,7 @@ impl<'g> Cascade<'g> {
             made_names: RefCell::default(),
             past_a_conditional: RefCell::default(),
             classes: RefCell::default(),
+            types_named: RefCell::default(),
         }
     }
 
@@ -255,6 +261,7 @@ impl<'g> Cascade<'g> {
                     written_callee: unargued.map(|_| call.callee),
                     receiver,
                     on_an_instance: None,
+                    receiver_file: site.file,
                     type_arguments,
                     written_from_root: call.is_written_from_root(),
                     names_a_runtime_method: call.receiver.is_some()
@@ -285,6 +292,7 @@ impl<'g> Cascade<'g> {
                     written_callee: None,
                     receiver: None,
                     on_an_instance: None,
+                    receiver_file: site.file,
                     type_arguments: None,
                     written_from_root: false,
                     names_a_runtime_method: false,
@@ -924,16 +932,81 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: an import under a name of its own that names a file names an item that file holds, as a Rust `use …
-    // as` or an ECMAScript import specifier does (`spec.html:29797-29803`), never the module, so no member written on
-    // the name is one the file holds at its top level
+    // as` or an ECMAScript import specifier does (`spec.html:29797-29803`), never the module, and so does a Rust one
+    // of a capitalised name, a type, so no member written on the name is one the file holds at its top level
     fn module_binding(&self, file: u32, name: Str) -> Option<(ImportedDir, Str)> {
         self.binding_and_source(file, name)
             .filter(|&(target, source)| {
-                source == name
-                    || target
-                        .and_then(|target| self.graph.slot_of(target))
-                        .is_none()
+                !self.imports_a_type(name)
+                    && (source == name
+                        || target
+                            .and_then(|target| self.graph.slot_of(target))
+                            .is_none())
             })
+    }
+
+    fn imports_a_type(&self, name: Str) -> bool {
+        self.conventions.member_calls == MemberCalls::ModulePaths
+            && (self.graph.strings.resolve(name))
+                .starts_with(|first: char| first.is_ascii_uppercase())
+    }
+
+    // constraint: the type a file means by a name written there: one its top level declares, else the one its `use`
+    // names, followed through the re-exports of the module the path reaches; a name only a glob of the file brings
+    // stays unread, as the file may write another through a path
+    pub(crate) fn imported_type(&self, file: u32, name: Str) -> Option<SymbolAt> {
+        derived(&self.types_named, (file, name), || {
+            self.type_declared_in(file, name).or_else(|| {
+                let (target, source) = self.binding_and_source(file, name)?;
+                self.type_in_module((self.graph.slot_of(target?)?, source), &mut Vec::new())
+            })
+        })
+    }
+
+    // constraint: the type an `impl` written in a file is of, by the name it spells: the one the file means by it, else
+    // the one the file's globs bring, as `use super::*` does beside a module's struct
+    pub(crate) fn implemented_type(&self, file: u32, name: Str) -> Option<SymbolAt> {
+        (self.imported_type(file, name))
+            .or_else(|| self.type_in_module((file, name), &mut Vec::new()))
+    }
+
+    fn type_declared_in(&self, module: u32, name: Str) -> Option<SymbolAt> {
+        (self.graph.in_file(self.named(name), module).iter().copied())
+            .find(|&at| self.graph.sym(at).kind.is_type() && self.declared_at_top_level(at))
+    }
+
+    // constraint: an item or a named import of a module shadows a glob's (rust-reference
+    // `src/items/use-declarations.md:285`), so a name one binds to nothing the tree holds is answered by no glob, and a
+    // name two globs bring is one only where both bring the same item (`src/names/name-resolution.md:195`), which the
+    // second finds visited
+    fn type_in_module(
+        &self,
+        (module, name): (u32, Str),
+        visited: &mut Vec<(u32, Str)>,
+    ) -> Option<SymbolAt> {
+        if visited.contains(&(module, name)) {
+            return None;
+        }
+        visited.push((module, name));
+        if let Some(declared) = self.type_declared_in(module, name) {
+            return Some(declared);
+        }
+        if let Some((target, source)) = self.binding_and_source(module, name) {
+            let target = target.and_then(|target| self.graph.slot_of(target))?;
+            return self.type_in_module((target, source), visited);
+        }
+        let mut unique = None;
+        for &target in &self.bindings(module).dot_dirs {
+            let Some(at) = (self.graph.slot_of(target))
+                .and_then(|target| self.type_in_module((target, name), visited))
+            else {
+                continue;
+            };
+            if unique.replace(at).is_some() {
+                return None;
+            }
+        }
+        unique
     }
 
     pub(crate) fn dot_imported_dirs(&self, file: u32) -> Vec<Str> {
@@ -1711,13 +1784,15 @@ impl<'g> Cascade<'g> {
             self.field_path_owner(&call, owner, field)
         } else if let Some((head, rest)) = path.split_once("()") {
             let called = head.rsplit_once("::").unwrap_or(("", head));
-            self.returned_owner(&call, called, rest)
+            self.returned_owner(&call, (called, call.file), rest)
         } else {
             return call;
         };
         Call {
-            receiver: owner.or_else(|| strings.get(value)),
-            returns_a_type_outside_the_graph: owner.is_some_and(|owner| self.holds_no_type(owner)),
+            receiver: owner.map(|(owner, _)| owner).or_else(|| strings.get(value)),
+            receiver_file: owner.map_or(call.receiver_file, |(_, file)| file),
+            returns_a_type_outside_the_graph: owner
+                .is_some_and(|(owner, _)| self.holds_no_type(owner)),
             ..call
         }
     }
@@ -1793,7 +1868,7 @@ impl<'g> Cascade<'g> {
     // constraint: a path `T::.f` starts at the field `f` of `T`, found as the owner tier finds a method among the
     // fields of the name the caller's package reaches, whose value type gives the owner the calls after it start from;
     // a field that holds an `Option` or a `Result` reaches no type, since no step of the path unwraps it
-    fn field_path_owner(&self, call: &Call, owner: &str, steps: &str) -> Option<Str> {
+    fn field_path_owner(&self, call: &Call, owner: &str, steps: &str) -> Option<(Str, u32)> {
         let strings = &self.graph.strings;
         let (field, rest) = steps.split_once("::").unwrap_or((steps, ""));
         let callee = strings.get(field)?;
@@ -1819,10 +1894,10 @@ impl<'g> Cascade<'g> {
             return None;
         }
         if rest.is_empty() {
-            return Some(declared);
+            return Some((declared, at.file));
         }
         let (head, rest) = rest.split_once("()")?;
-        self.returned_owner(call, (strings.resolve(declared), head), rest)
+        self.returned_owner(call, ((strings.resolve(declared), head), at.file), rest)
     }
 
     // constraint: each method of the path is found as the owner tier finds a call's, a path's first call written on no
@@ -1832,9 +1907,9 @@ impl<'g> Cascade<'g> {
     fn returned_owner(
         &self,
         call: &Call,
-        (mut owner, mut method): (&str, &str),
+        ((mut owner, mut method), mut file): ((&str, &str), u32),
         mut rest: &str,
-    ) -> Option<Str> {
+    ) -> Option<(Str, u32)> {
         let strings = &self.graph.strings;
         loop {
             let unwrapped = rest.strip_prefix('?');
@@ -1852,6 +1927,7 @@ impl<'g> Cascade<'g> {
                 let step = Call {
                     callee,
                     receiver: Some(strings.get(owner)?),
+                    receiver_file: file,
                     arguments: 0,
                     ..*call
                 };
@@ -1871,8 +1947,9 @@ impl<'g> Cascade<'g> {
                 _ => return None,
             };
             owner = returned;
+            file = at.file;
             if rest.is_empty() {
-                return strings.get(owner);
+                return Some((strings.get(owner)?, file));
             }
             (method, rest) = rest.strip_prefix("::")?.split_once("()")?;
         }
@@ -3000,8 +3077,9 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a dot import of a module's file, a Rust glob, binds what that file shows the call as a named import
-    // of it does, below the caller's own file, which shadows a glob; two such imports that answer leave the call to
-    // the tiers below
+    // of it does, below the caller's own file, which shadows a glob; two such imports that answer with one item bring
+    // that item (rust-reference `src/names/name-resolution.md:195`), and two that differ leave the call to the tiers
+    // below
     fn glob_imported(&self, call: &Call) -> Option<Bound> {
         let mut unique = None;
         for &target in &self.bindings(call.file).dot_dirs {
@@ -3010,7 +3088,7 @@ impl<'g> Cascade<'g> {
             else {
                 continue;
             };
-            if unique.is_some() {
+            if unique.is_some_and(|(held, _)| held != bound.0) {
                 return None;
             }
             unique = Some(bound);

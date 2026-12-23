@@ -132,6 +132,11 @@ struct Emitter<'a> {
     imports: Vec<imports::Import>,
     globs: Vec<usize>,
     written_paths: Vec<imports::WrittenPath>,
+    // constraint: the path a declared type is written through, or its bare name where an item of a block or its `use`
+    // has the name or the file holds a glob, the byte it starts at and the inline module around it; the bare names are
+    // set apart at the end
+    typed_paths: Vec<(String, usize, Option<usize>)>,
+    typed_names: Vec<(String, usize, Option<usize>)>,
     pending_parents: Vec<PendingParent>,
     pending_blankets: Vec<(String, u32, Option<String>)>,
     pending_outside: Vec<(String, u32, Option<SymbolId>)>,
@@ -171,6 +176,8 @@ impl<'a> Emitter<'a> {
             imports: Vec::new(),
             globs: Vec::new(),
             written_paths: Vec::new(),
+            typed_paths: Vec::new(),
+            typed_names: Vec::new(),
             pending_parents: Vec::new(),
             pending_blankets: Vec::new(),
             pending_outside: Vec::new(),
