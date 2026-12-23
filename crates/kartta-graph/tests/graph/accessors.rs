@@ -257,6 +257,49 @@ fn a_property_is_each_accessor_its_list_writes_with_a_body() {
 }
 
 #[test]
+fn a_property_is_each_accessor_its_signature_opens_after_its_type_with_a_body() {
+    let property = |name: &str, signature: &str, line| {
+        let mut symbol = field(name, line);
+        symbol.signature = Some(signature.to_owned());
+        symbol
+    };
+    let mut extraction = file(
+        "Box.kt",
+        vec![
+            Symbol::new("Box", SymbolKind::Class, 1, 20),
+            property("both", "var both: Int get(): Int = … set(to: Int) {…}", 2),
+            property("read", "var read: Int get() {…} private set", 4),
+            property("written", "var written: Int get @Mark set(value) = …", 6),
+            property("stored", "val stored: Int = get(\"…\")", 8),
+            method("line", "line()", 10),
+            method("move", "move(to)", 12),
+        ],
+    );
+    extraction.uses = (["both", "read", "written", "stored"].iter())
+        .flat_map(|name| {
+            [
+                using(5, name, Access::Read, 11),
+                using(6, name, Access::Write, 13),
+            ]
+        })
+        .collect();
+    let mut conventions = Conventions::default();
+    conventions.accessor_words = Some(("get(", &["set("]));
+    let graph = graph_of(conventions, &[extraction]);
+
+    assert_eq!(
+        callees(&graph, "Box.line"),
+        [("Box.both".to_owned(), 2), ("Box.read".to_owned(), 4)],
+        "written's getter has no body, and stored calls a function get"
+    );
+    assert_eq!(
+        callees(&graph, "Box.move"),
+        [("Box.both".to_owned(), 2), ("Box.written".to_owned(), 6)],
+        "read's private set has no body"
+    );
+}
+
+#[test]
 fn a_language_that_names_no_accessors_calls_nothing_through_a_use() {
     let graph = accessors(None);
 
