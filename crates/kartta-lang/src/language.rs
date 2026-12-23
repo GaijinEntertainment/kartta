@@ -988,11 +988,11 @@ pub enum Implements {
     /// overrides, as a C++ member overrides only a virtual one of its parameters.
     Overrides(SameMethod),
     /// Those its parents name, and of their methods of its name a method stands for a class's that `class` says it
-    /// overrides and an interface's that `interface` says it implements, as a C# method overrides a class's method only
-    /// where it is declared `override` and implements an interface's by its signature and its `static` modifier. A
-    /// property, a field whose accessors [`Conventions::accessor_words`] names, stands for a parent's property as a
-    /// method does for a method, and a use that binds the parent's runs the accessor its access picks of each that
-    /// does.
+    /// overrides and, where it is [exported](crate::Symbol::exported), an interface's that `interface` says it
+    /// implements, as a C# method overrides a class's method only where it is declared `override` and implements an
+    /// interface's only where it is public, by its signature and its `static` modifier. A property, a field whose
+    /// accessors [`Conventions::accessor_words`] names, stands for a parent's property as a method does for a method,
+    /// and a use that binds the parent's runs the accessor its access picks of each that does.
     ClassOrInterface {
         /// Whether the method overrides a method of a class.
         class: SameMethod,
