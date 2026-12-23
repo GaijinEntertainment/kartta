@@ -1893,3 +1893,24 @@ fn a_signature_leaves_out_its_comments() {
         Some("def pair(a,\n\n  b)")
     );
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        b"def multi
+  make(1)
+    .stage
+    &.done(2)
+    .size = 3
+end
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [("size=", 5), ("done", 4), ("stage", 3), ("make", 2)]
+    );
+}
