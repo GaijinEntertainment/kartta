@@ -747,8 +747,8 @@ impl<'g> Cascade<'g> {
     }
 
     /// The one of `declared`, definitions of files `scope`'s file includes, each of the class `written` names whose
-    /// qualified name `class_of` gives, that no nearer namespace hides and that the import nearest to `scope` brings in,
-    /// `None` where there is none, or [`UseMiss::Ambiguous`] where several are as near.
+    /// qualified name `class_of` gives, that no nearer namespace hides and that the import nearest to `scope` brings
+    /// in, `None` where there is none, or [`UseMiss::Ambiguous`] where several are as near.
     fn nearest_import(
         &self,
         (scope, written): (SymbolAt, Str),
@@ -783,8 +783,8 @@ impl<'g> Cascade<'g> {
     }
 
     /// The length of the innermost namespace around `scope` whose declaration holds a using directive that imports the
-    /// type of the qualified name `class` in the file `included`, by its directory or by the type around it, and 0 where
-    /// only the compilation unit's do.
+    /// type of the qualified name `class` in the file `included`, by its directory or by the type around it, and 0
+    /// where only the compilation unit's do.
     fn directive_depth(&self, scope: SymbolAt, (class, included): (Option<&str>, u32)) -> usize {
         let separator = self.conventions.owner_chain_separator.unwrap_or(".");
         let around = (self.graph.enclosing_scope(scope, separator)).unwrap_or_default();

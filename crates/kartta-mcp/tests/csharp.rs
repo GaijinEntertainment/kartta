@@ -2136,8 +2136,8 @@ fn a_read_through_a_base_two_files_of_the_namespace_declare_binds_the_one_in_its
     );
 }
 
-/// The members `Count` that `App/Far.cs`, whose source is `far`, reads, each of a class `Base` declared in a file of its
-/// own in a directory and a namespace that `declaring` names, with the lines that read it.
+/// The members `Count` that `App/Far.cs`, whose source is `far`, reads, each of a class `Base` declared in a file of
+/// its own in a directory and a namespace that `declaring` names, with the lines that read it.
 fn bases_read_in_far(declaring: &[(&str, &str)], far: &str) -> Vec<(String, String)> {
     let bases: Vec<(String, String)> = declaring
         .iter()
