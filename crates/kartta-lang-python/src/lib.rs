@@ -94,9 +94,18 @@
 //! escaped quote closes. A `.pyi` stub takes the module name and the role
 //! of the `.py` source it describes. A free `def main` at module level is an entry point, as is a method whose name
 //! opens and ends with `__`, the spelling Python keeps for the special methods it calls, `__init__` or `__eq__`, and a
-//! method that `property` or `cached_property` decorates or that an accessor of the property of its name does,
-//! `@size.setter` over `def size`: no call spells their names. The spelling is a heuristic, so a class's own
-//! `__custom__` is one too.
+//! property's accessor: no call spells their names. The `__` spelling is a heuristic, so a class's own `__custom__` is
+//! one too.
+//!
+//! # Properties
+//!
+//! A method that `property`, `cached_property` or `abstractproperty` decorates is the getter of a property, and one
+//! that `@size.getter`, `@size.setter` or `@size.deleter` does over `def size`, or `@Box.size.setter` in a subclass, is
+//! another accessor of the property `size`. The signature of an accessor opens with that decorator,
+//! `@size.setter def size(self, value):`, and no other signature opens with one. The conventions name the decorators,
+//! so a read of the attribute through a method's first parameter calls the getter, a write calls the setter and an
+//! update both, while a use on the class, `Box.size`, takes the property itself and calls none. A `del` is recorded as
+//! a write, so it calls the setter, if any, and a deleter has no caller.
 //!
 //! # Fingerprint
 //!
@@ -123,12 +132,13 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, Language, NamedMemberCalls, OwnMembers, RawExtraction,
-    ReceiverMembers, Receivers, Repository, Resolver, UnlistedReceivers, ValueUses,
+    Conventions, DocComments, Implements, Language, NamedMemberCalls, OwnMembers, RawExtraction,
+    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, UnlistedReceivers, ValueUses,
 };
 
 use crate::resolve::Modules;
 
+mod accessors;
 mod banner;
 mod resolve;
 mod runtime;
@@ -161,6 +171,8 @@ const CONVENTIONS: Conventions = {
     conventions.receivers = Receivers::ReturnedInstances("__new__");
     conventions.receiver_members = ReceiverMembers::InheritedUpToAnyField;
     conventions.constructor = Some("__init__");
+    conventions.accessor_decorators = Some((accessors::GETTERS, accessors::SETTER));
+    conventions.implements = Implements::Overrides(SameMethod(accessors::overrides));
     conventions.named_member_calls = NamedMemberCalls::OnClasses;
     conventions.includers = Some(
         "the files whose import or from ... import names this file's module, a from-import also naming each submodule \

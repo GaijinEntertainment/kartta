@@ -14,6 +14,7 @@ use kartta_lang::{
 use tree_sitter::{Node, Tree};
 
 use crate::OWN_TYPE_RECEIVERS;
+use crate::accessors::makes_an_accessor;
 use crate::banner::is_generated_source;
 use crate::runtime::BUILTINS;
 
@@ -531,9 +532,10 @@ impl<'a> Emitter<'a> {
     fn function(&mut self, node: Node<'_>) -> Option<SymbolId> {
         let name = text(node.child_by_field_name("name")?, self.source);
         let owner = enclosing_classes(node, self.source);
+        let accessor = (owner.as_ref()).and_then(|_| accessor_decorator(node, &name, self.source));
         let entry = match owner {
             None => name == "main" && is_module_level(node),
-            Some(_) => is_special(&name) || is_property(node, &name, self.source),
+            Some(_) => is_special(&name) || accessor.is_some(),
         };
 
         let kind = if owner.is_some() {
@@ -547,7 +549,10 @@ impl<'a> Emitter<'a> {
         }
         let mut symbol = symbol(name, qualified_name, kind, decorated_lines(node));
         symbol.owner = owner;
-        symbol.signature = signature(node, self.source);
+        symbol.signature = signature(node, self.source).map(|head| match accessor {
+            Some(decorator) => format!("@{decorator} {head}"),
+            None => head,
+        });
         symbol.flags = symbol.flags.with_entry(entry);
         Some(self.push_symbol(symbol))
     }
@@ -990,14 +995,11 @@ fn is_special(name: &str) -> bool {
     name.len() > 4 && name.starts_with("__") && name.ends_with("__")
 }
 
-// constraint: an accessor is written `@size.setter` over a `def size`, naming the property it extends
-fn is_property(function: Node<'_>, name: &str, source: &[u8]) -> bool {
-    decorators(function).any(|written| {
-        let written = text(written, source);
-        let (object, last) = written.rsplit_once('.').unwrap_or(("", &written));
-        matches!(last, "property" | "cached_property")
-            || (matches!(last, "getter" | "setter" | "deleter") && object == name)
-    })
+/// The decorator that makes `function`, a method of `name`, a property's accessor, as written after its `@`.
+fn accessor_decorator(function: Node<'_>, name: &str, source: &[u8]) -> Option<String> {
+    decorators(function)
+        .map(|decorator| text(decorator, source))
+        .find(|written| makes_an_accessor(written, name))
 }
 
 fn is_static(function: Node<'_>, source: &[u8]) -> bool {
