@@ -1,10 +1,13 @@
+use std::ops::Range;
+
 use kartta_lang::path::has_extension;
-use kartta_lang::tree::{parse, preorder};
+use kartta_lang::tree::parse;
 use kartta_lang::{Conventions, DocComments, Language, RawExtraction, Repository, Resolver};
 use tree_sitter::Tree;
 
 use crate::resolve::Packages;
 
+mod repair;
 mod skipped;
 mod walk;
 
@@ -50,23 +53,14 @@ impl Language for Kotlin {
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
         let grammar = grammar();
-        let Some(mut tree) = parse(&grammar, source) else {
-            return RawExtraction::default();
-        };
-        let mut renamed: Option<Vec<u8>> = None;
-        let mut skipped = skipped::Skipped::default();
-        loop {
-            if let Some(at) = unread_suspend(&tree) {
-                renamed.get_or_insert_with(|| source.to_vec())[at] = b'_';
-            } else if !skipped.grow(&tree, renamed.as_deref().unwrap_or(source)) {
-                break;
-            }
-            let Some(again) = skipped.parse(&grammar, renamed.as_deref().unwrap_or(source)) else {
-                break;
+        parse(&grammar, source).map_or_else(RawExtraction::default, |tree| {
+            let (tree, types) = if tree.root_node().has_error() {
+                repaired(&grammar, source, tree)
+            } else {
+                (tree, Vec::new())
             };
-            tree = again;
-        }
-        walk::raw_walk(&tree, source)
+            walk::raw_walk(&tree, source, types)
+        })
     }
 
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
@@ -78,26 +72,26 @@ fn grammar() -> tree_sitter::Language {
     tree_sitter_kotlin_ng::LANGUAGE.into()
 }
 
-// constraint: Kotlin reads the soft keyword `suspend` as a name too (specification KotlinParser.g4:922, compiler
-// KtTokens.java:366), where tree-sitter-kotlin-ng 1.1.0 reads it only as a modifier and parses nothing past such a name
-/// The start of the last `suspend` keyword the parse `tree` left in an error, which the walk reads as a name.
-fn unread_suspend(tree: &Tree) -> Option<usize> {
-    let root = tree.root_node();
-    if !root.has_error() {
-        return None;
+/// The tree of `source` with the shapes the grammar misreads repaired, where its parse `tree` holds an error, and where
+/// `source` names a type the tree leaves out.
+fn repaired(
+    grammar: &tree_sitter::Language,
+    source: &[u8],
+    mut tree: Tree,
+) -> (Tree, Vec<Range<usize>>) {
+    let copy = repair::for_parse(source);
+    let text = copy.as_ref().map_or(source, |copy| &copy.text);
+    if copy.is_some()
+        && let Some(again) = parse(grammar, text)
+    {
+        tree = again;
     }
-    let mut last = None;
-    preorder(root, |node| {
-        if node.kind() == "suspend"
-            && node.parent().is_some_and(|parent| {
-                parent.is_error()
-                    || (parent.kind() == "type_modifiers"
-                        && parent.parent().is_some_and(|outer| outer.is_error()))
-            })
-        {
-            last = Some(node.start_byte());
-        }
-        node.has_error() || node.kind() == "type_modifiers"
-    });
-    last
+    let mut skipped = skipped::Skipped::default();
+    while skipped.grow(&tree, text) {
+        let Some(again) = skipped.parse(grammar, text) else {
+            break;
+        };
+        tree = again;
+    }
+    (tree, copy.map_or_else(Vec::new, |copy| copy.types))
 }

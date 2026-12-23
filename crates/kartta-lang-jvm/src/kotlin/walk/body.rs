@@ -310,39 +310,60 @@ impl Walk<'_> {
         self.push_use(site, access_of(node), None);
     }
 
+    /// Records each type the tree leaves out before the byte `end`, inside a symbol's declaration, as a use of it,
+    /// marked as one the tree holds there. A type alias records none, as it records no type the tree holds.
+    pub(super) fn left_out_types(&mut self, end: usize) {
+        while let Some(name) = self.left_out.pop_if(|name| name.start < end) {
+            let at = name.start;
+            let (from, mut row) = self.left_out_from;
+            let before = self.source.get(from..at).unwrap_or_default();
+            row += before.split(|byte| *byte == b'\n').skip(1).count();
+            self.left_out_from = (at, row);
+            if self.sites.is_empty() {
+                continue;
+            }
+            let written = String::from_utf8_lossy(self.source.get(name).unwrap_or_default());
+            let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
+            if let Some(site) = self.type_use(&written.replace('`', ""), row) {
+                self.push_use(site, Access::Type, None);
+            }
+            self.mark_place(at, calls, uses);
+        }
+    }
+
     fn type_named(&mut self, node: Node<'_>, access: Access) {
         let written = match node.kind() {
             "user_type" => type_written(node, self.source),
             _ => Some(text(node, self.source)),
         };
-        let Some(written) = written else {
-            return;
-        };
+        if let Some(written) = written
+            && let Some(site) = self.type_use(&written, node.start_position().row)
+        {
+            self.push_use(site, access, None);
+        }
+    }
+
+    /// The use of the type `written` on `row`; `None` where its simple name may reach another type.
+    fn type_use(&self, written: &str, row: usize) -> Option<UseRef> {
         let name = written
             .rsplit('.')
             .next()
-            .unwrap_or(&written)
+            .unwrap_or(written)
             .trim()
             .to_owned();
         if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            return;
+            return None;
         }
         // constraint: a type written from its package names exactly that type, which its simple name reaches only
         // where the file's package holds it or a single-type import names it
         if let Some((qualifier, _)) = written.rsplit_once('.')
             && !starts_upper(qualifier)
             && self.raw.package.as_deref() != Some(qualifier)
-            && self.names.imported(&name) != Some(written.as_str())
+            && self.names.imported(&name) != Some(written)
         {
-            return;
+            return None;
         }
-        let site = UseRef::new(
-            self.site(),
-            name,
-            Receiver::Bare,
-            line(node.start_position().row),
-        );
-        self.push_use(site, access, None);
+        Some(UseRef::new(self.site(), name, Receiver::Bare, line(row)))
     }
 
     /// Binds the local a property declared in a body of code declares, with the type it is declared as or the class

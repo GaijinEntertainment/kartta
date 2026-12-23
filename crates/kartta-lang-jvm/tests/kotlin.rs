@@ -970,23 +970,15 @@ fn a_string_that_opens_with_more_than_one_dollar_keeps_the_rest_of_the_file() {
     let raw = extract(concat!(
         "package p\n\n",
         "val x = 1\n",
-        "val s = $$\"cost $${x} and $plain\"\n",
+        "val s = $$\"cost $${x} and $plain $${g({ \"${y}\" }, \"}\")} ${plain} $${g($$\"$${x}\")}\"\n",
         "val r = $$$\"\"\"\n",
         "    $$$x $${x} ${g()}\n",
         "\"\"\"\n",
         "fun after(): Int = g()\n",
         "fun g(): Int = 1\n",
     ));
-    let calls: Vec<(&str, u32)> = raw
-        .calls
-        .iter()
-        .map(|call| (call.callee.as_str(), call.line))
-        .collect();
-    let uses: Vec<(&str, u32)> = raw
-        .uses
-        .iter()
-        .map(|site| (site.name.as_str(), site.line))
-        .collect();
+    let calls = held_calls(&raw);
+    let uses = held_uses(&raw);
 
     assert_eq!(
         names_and_lines(&raw),
@@ -998,8 +990,538 @@ fn a_string_that_opens_with_more_than_one_dollar_keeps_the_rest_of_the_file() {
             ("p.g", 9)
         ]
     );
-    assert_eq!(calls, [("g", 8)]);
-    assert_eq!(uses, [("x", 4), ("x", 6), ("Int", 8), ("Int", 9)]);
+    assert_eq!(calls, [("s", "g", 4), ("s", "g", 4), ("after", "g", 8)]);
+    assert_eq!(
+        uses,
+        [
+            ("s", "x", Access::Read, 4),
+            ("s", "y", Access::Read, 4),
+            ("s", "x", Access::Read, 4),
+            ("r", "x", Access::Read, 6),
+            ("after", "Int", Access::Type, 8),
+            ("g", "Int", Access::Type, 9)
+        ]
+    );
+}
+
+/// The calls of a file: the symbol that holds each, the called name and the line.
+fn held_calls(raw: &RawExtraction) -> Vec<(&str, &str, u32)> {
+    (raw.calls.iter())
+        .map(|call| {
+            let holder = &raw.symbols[call.site_of.0 as usize];
+            (holder.name.as_str(), call.callee.as_str(), call.line)
+        })
+        .collect()
+}
+
+/// The uses of a file: the symbol that holds each, the name, its access and the line.
+fn held_uses(raw: &RawExtraction) -> Vec<(&str, &str, Access, u32)> {
+    (raw.uses.iter())
+        .map(|site| {
+            let holder = &raw.symbols[site.site_of.0 as usize];
+            (
+                holder.name.as_str(),
+                site.name.as_str(),
+                site.access,
+                site.line,
+            )
+        })
+        .collect()
+}
+
+/// A shape the grammar misreads, from line 3 of a file on, and the definitions it holds.
+type Misread = (&'static str, &'static [(&'static str, u32)]);
+
+const MISREAD: [Misread; 15] = [
+    (
+        "fun f() {\n    val [a, b] = g()\n    g(a)\n    val [c, d] = g()\n    g(c)\n}\n",
+        &[("f", 3)],
+    ),
+    (
+        concat!(
+            "/* a /* nested */ \"\"\" */\nfun f() {\n    for ([k, v] in g()) {}\n",
+            "    g(\"\\\"\") { n, [k, v] -> k }\n    g { f: (Int) -> Int, [k, v] -> k }\n",
+            "    g { m: Map<Int, (Int) -> Int>, (val k, val v) -> k }\n    g { n: Int, (val k, val v) -> k }\n",
+            "    g { [k, v], n: Int -> k }\n}\nval s = \"\"\"text\"\"\"\n",
+        ),
+        &[("f", 4), ("s", 12)],
+    ),
+    (
+        concat!(
+            "fun f() {\n    (val a = first, val b) = g()\n    g(b)\n",
+            "    (\n        val c = first,\n        val d\n    ) = g()\n}\n",
+        ),
+        &[("f", 3)],
+    ),
+    (
+        "fun f(x: Any) = \"${when (x) { is Int if x > 1 -> 1; else -> 2 }}\"\n",
+        &[("f", 3)],
+    ),
+    (
+        "context(_: Raise<String>)\nprivate fun f() {}\ncontext(open: Raise<Int>) val x: Int get() = 1\n",
+        &[("f", 3), ("x", 5)],
+    ),
+    (
+        concat!(
+            "fun f(block: context(Raise<String>) () -> Unit) {}\n",
+            "val x: context(Int) (Int) -> Unit = {}\nval y: context(Int) List<Int>.() -> Unit = {}\n",
+            "val z: () -> context(Int) () -> Unit = {}\n",
+        ),
+        &[("f", 3), ("x", 4), ("y", 5), ("z", 6)],
+    ),
+    (
+        concat!(
+            "fun f(x: Any) = when (x) {\n    is Int if x > 1 -> 1\n    !is String if x == y -> 2\n    else -> 3\n}\n",
+            "fun g(x: Any) = when (x) { is Int, is Long if x > 1 -> 1; else -> 3 }\n",
+        ),
+        &[("f", 3), ("g", 8)],
+    ),
+    (
+        "private var open = false\nfun f() {\n    open = true\n    if (!open) return\n}\n",
+        &[("open", 3), ("f", 4)],
+    ),
+    (
+        concat!(
+            "fun f() {\n    val x = 1\n    get(\"/a\") { x }\n    val y = map get x\n    set(x, y)\n",
+            "    val z = 1\n    set(z, x) { y }\n    val w = 1\n    set(\"w\") { y }\n}\n",
+            "infix fun Int.get(x: Int) = 1\n",
+        ),
+        &[("f", 3), ("get", 13)],
+    ),
+    (
+        "fun f() {\n    val in1 = g()\n    in1.close()\n    set_x()\n}\n",
+        &[("f", 3)],
+    ),
+    (
+        concat!(
+            "class A {\n    var x: Int = 0\n        @p.Ann(\n            1,\n        )\n",
+            "        // note\n        set\n    var y = 1\n",
+            "    val z: Int\n        @Ann(\n            1,\n        )\n        get(): Int = 1\n}\n",
+        ),
+        &[("A", 3), ("A.x", 4), ("A.y", 10), ("A.z", 11)],
+    ),
+    ("class B(@all:Ann val x: Int)\n", &[("B", 3), ("B.x", 3)]),
+    (
+        "actual class B<T>\nactual constructor(actual val x: T) {}\n",
+        &[("B", 3), ("B.x", 4)],
+    ),
+    (
+        "fun <\n    T,\n> f(x: Map<\n    T,\n    List<Int>,\n    >) {}\n",
+        &[("f", 3)],
+    ),
+    (
+        "val x = \"\"\"k=\"\\\"v\\\"\"\"\"\"\nval y = \"\"\"\"v\"\"\"\"\"\n",
+        &[("x", 3), ("y", 4)],
+    ),
+];
+
+#[test]
+fn a_shape_the_grammar_misreads_keeps_every_definition_of_its_file_at_its_line() {
+    for (shape, definitions) in MISREAD {
+        let source = format!("package p\n\n{shape}fun last() {{}}\n");
+        let raw = extract(&source);
+        let last = u32::try_from(shape.lines().count()).unwrap() + 3;
+        let expected: Vec<(String, u32)> = definitions
+            .iter()
+            .chain(&[("last", last)])
+            .map(|(name, line)| (format!("p.{name}"), *line))
+            .collect();
+        let found: Vec<(String, u32)> = names_and_lines(&raw)
+            .into_iter()
+            .map(|(name, line)| (name.to_owned(), line))
+            .collect();
+
+        assert_eq!(found, expected, "{shape}");
+    }
+}
+
+#[test]
+fn a_destructuring_its_repair_would_move_a_line_for_is_left() {
+    let raw = extract(
+        "package p\n\nfun before() {}\nfun f() {\n    (val\n        a, val b) = g()\n}\nfun last() {}\n",
+    );
+
+    assert_eq!(names_and_lines(&raw), [("p.before", 3)]);
+}
+
+#[test]
+fn a_repaired_file_keeps_its_own_names_signatures_and_calls() {
+    let raw = extract(concat!(
+        "package p\n\nclass A {\n",
+        "    /** Doc. */\n",
+        "    context(_: Raise<String>)\n",
+        "    fun open(final: Int): Int = final\n\n",
+        "    fun f() {\n",
+        "        val x = 1\n",
+        "        get(\"/a\") { open(x) }\n",
+        "        val y = map get x\n",
+        "        this.open(y)\n",
+        "        set_y()\n",
+        "    }\n\n",
+        "    fun g() {\n",
+        "        val x = 1\n",
+        "        by = 1\n",
+        "    }\n\n",
+        "    fun h() {\n",
+        "        val z = 1\n",
+        "        where = open(z)\n",
+        "    }\n\n",
+        "    fun i(block: context(Raise<String>) () -> Unit) {}\n\n",
+        "    var j: Int = 0\n",
+        "        @Ann(\n            1,\n        )\n        set\n",
+        "}\nvar open = 0\nfun k() {\n    open = 1\n    if (open > 0) g()\n}\n",
+    ));
+    let calls = held_calls(&raw);
+
+    assert_eq!(
+        names_and_lines(&raw),
+        [
+            ("p.A", 3),
+            ("p.A.open", 5),
+            ("p.A.f", 8),
+            ("p.A.g", 16),
+            ("p.A.h", 21),
+            ("p.A.i", 26),
+            ("p.A.j", 28),
+            ("p.open", 34),
+            ("p.k", 35)
+        ]
+    );
+    assert_eq!(
+        symbol(&raw.symbols, "p.A.open").signature.as_deref(),
+        Some("context(_: Raise<String>)\n    fun open(final: Int): Int")
+    );
+    assert_eq!(
+        calls,
+        [
+            ("f", "get", 10),
+            ("f", "open", 10),
+            ("f", "get", 11),
+            ("f", "open", 12),
+            ("f", "set_y", 13),
+            ("h", "open", 23),
+            ("k", "g", 37)
+        ]
+    );
+    let uses = held_uses(&raw);
+    assert_eq!(
+        uses,
+        [
+            ("open", "Raise", Access::Type, 5),
+            ("open", "String", Access::Type, 5),
+            ("open", "Int", Access::Type, 6),
+            ("open", "Int", Access::Type, 6),
+            ("f", "map", Access::Read, 11),
+            ("g", "by", Access::Write, 18),
+            ("h", "where", Access::Write, 23),
+            ("i", "Raise", Access::Type, 26),
+            ("i", "String", Access::Type, 26),
+            ("i", "Unit", Access::Type, 26),
+            ("j", "Int", Access::Type, 28),
+            ("j", "Ann", Access::Type, 29),
+            ("k", "open", Access::Write, 36),
+            ("k", "open", Access::Read, 37)
+        ]
+    );
+}
+
+#[test]
+fn a_repaired_guard_and_destructuring_keep_their_calls_and_uses() {
+    let raw = extract(concat!(
+        "package p\n\nfun f(x: Any) = when (x) {\n    is Foo if ready(x, LIMIT) -> run(x)\n    else -> stop()\n}\n",
+        "fun g() {\n    val [a, b] = pair()\n    each { [k, v] -> k.put(v, a, b, rest) }\n",
+        "    for ([m, n] in rows(SIZE)) m.take(n)\n    (val c, val d = left) = other(HERE)\n    c.run(d)\n}\n",
+        "class H {\n    var h: Int = 0\n        @Kept(LIMIT) private set\n}\n",
+    ));
+    let calls = held_calls(&raw);
+    let uses = held_uses(&raw);
+
+    assert_eq!(
+        calls,
+        [
+            ("f", "ready", 4),
+            ("f", "run", 4),
+            ("f", "stop", 5),
+            ("g", "pair", 8),
+            ("g", "each", 9),
+            ("g", "put", 9),
+            ("g", "rows", 10),
+            ("g", "take", 10),
+            ("g", "other", 11),
+            ("g", "run", 12)
+        ]
+    );
+    assert_eq!(
+        uses,
+        [
+            ("f", "Any", Access::Type, 3),
+            ("f", "Foo", Access::Type, 4),
+            ("f", "LIMIT", Access::Read, 4),
+            ("g", "rest", Access::Read, 9),
+            ("g", "SIZE", Access::Read, 10),
+            ("g", "HERE", Access::Read, 11),
+            ("h", "Int", Access::Type, 15),
+            ("h", "Kept", Access::Type, 16),
+            ("h", "LIMIT", Access::Read, 16)
+        ]
+    );
+}
+
+#[test]
+fn a_call_of_a_function_named_context_in_a_repaired_file_stays_a_call() {
+    let raw = extract(concat!(
+        "package p\n\nfun f(x: Any) {\n    context(x)\n    open(x)\n    context(x)\n    context(x)\n    run()\n",
+        "    in1.close()\n    when {\n        x -> context(x)\n        (x == 1) -> run()\n    }\n",
+        "    context(x)\n    val y = 1\n    context(Any::class)\n    val z = 1\n    context(run())\n    val w = 1\n",
+        "    context(π)\n    val v = 1\n}\n",
+        "context(x: Any) context(y: Any)\n@Ann(1)\npublic @Two open fun g() {}\n",
+        "context(p.Older, Old<Int>)\nfun h() {}\n",
+    ));
+    let calls = held_calls(&raw);
+
+    assert_eq!(
+        names_and_lines(&raw),
+        [("p.f", 3), ("p.g", 23), ("p.h", 26)]
+    );
+    assert_eq!(
+        calls,
+        [
+            ("f", "context", 4),
+            ("f", "open", 5),
+            ("f", "context", 6),
+            ("f", "context", 7),
+            ("f", "run", 8),
+            ("f", "close", 9),
+            ("f", "context", 11),
+            ("f", "run", 12),
+            ("f", "context", 14),
+            ("f", "context", 16),
+            ("f", "context", 18),
+            ("f", "run", 18),
+            ("f", "context", 20)
+        ]
+    );
+    assert!(held_uses(&raw).contains(&("f", "π", Access::Read, 20)));
+}
+
+#[test]
+fn an_annotated_call_of_a_function_named_get_is_no_accessor_in_a_file_in_error() {
+    let raw = extract(concat!(
+        "annotation class Mark\nfun get() = 0\nfun probe() {\n    @Mark get()\n    @Mark get() == 1\n",
+        "    @Mark get()::toString\n    val y = 1\n}\nfun broken() = \n",
+    ));
+
+    assert_eq!(
+        names_and_lines(&raw),
+        [("Mark", 1), ("get", 2), ("probe", 3), ("broken", 9)]
+    );
+    assert_eq!(
+        held_calls(&raw),
+        [
+            ("probe", "get", 4),
+            ("probe", "get", 5),
+            ("probe", "get", 6)
+        ]
+    );
+    assert_eq!(
+        held_uses(&raw),
+        [
+            ("probe", "Mark", Access::Type, 4),
+            ("probe", "Mark", Access::Type, 5),
+            ("probe", "Mark", Access::Type, 6),
+            ("probe", "toString", Access::Read, 6)
+        ]
+    );
+}
+
+#[test]
+fn a_type_a_repair_leaves_out_is_a_use_of_the_declaration_that_names_it() {
+    let raw = extract(concat!(
+        "package p\n\nimport a.b.Far\ntypealias H = context(Skipped) () -> Unit\nclass A {\n",
+        "    context(r: Raise<in E, a.b.Far>, _: other.Near, f: suspend (Int) -> Copy)\n",
+        "    fun f() {}\n\n",
+        "    fun g(block: context(Scope,\n        r: Outer.`Inner`) () -> Unit) {}\n\n",
+        "    var j: Int = 0\n        @field:[One Two(SKIPPED)]\n        @Kept private set\n",
+        "    var k: Int = 0\n        @field:Three(\n",
+        "            SKIPPED, n = Four::class, m = Five(SKIPPED)) private set\n",
+        "    val m: () -> context(Six) () -> Unit = {}\n    var n: Int = 0\n        @A set\n",
+        "    var o: Int = 0\n        @B(\n            1) set\n    var q: Int = 10 @D set\n",
+        "    init {\n        val l: context(Last) () -> Unit = {}\n    }\n",
+        "}\nclass C(@all:Every val p: Int)\n",
+    ));
+    let left_out: Vec<(&str, &str, u32)> = raw
+        .uses
+        .iter()
+        .map(|site| {
+            assert_eq!(site.access, Access::Type);
+            let holder = &raw.symbols[site.site_of.0 as usize];
+            (holder.name.as_str(), site.name.as_str(), site.line)
+        })
+        .collect();
+
+    assert_eq!(
+        left_out,
+        [
+            ("f", "Raise", 6),
+            ("f", "E", 6),
+            ("f", "Far", 6),
+            ("f", "Int", 6),
+            ("f", "Copy", 6),
+            ("g", "Scope", 9),
+            ("g", "Inner", 10),
+            ("g", "Unit", 10),
+            ("j", "Int", 12),
+            ("j", "One", 13),
+            ("j", "Two", 13),
+            ("j", "Kept", 14),
+            ("k", "Int", 15),
+            ("k", "Three", 16),
+            ("k", "Four", 17),
+            ("m", "Six", 18),
+            ("m", "Unit", 18),
+            ("n", "Int", 19),
+            ("n", "A", 20),
+            ("o", "Int", 21),
+            ("o", "B", 22),
+            ("q", "Int", 24),
+            ("q", "D", 24),
+            ("A", "Last", 26),
+            ("A", "Unit", 26),
+            ("C", "Every", 29),
+            ("C", "Int", 29)
+        ]
+    );
+    let signatures: Vec<Option<&str>> = ["j", "k", "n", "o", "q"]
+        .iter()
+        .map(|name| {
+            symbol(&raw.symbols, &format!("p.A.{name}"))
+                .signature
+                .as_deref()
+        })
+        .collect();
+    assert_eq!(
+        signatures,
+        [
+            Some("var j: Int @Kept private set"),
+            Some(
+                "var k: Int @field:Three( SKIPPED, n = Four::class, m = Five(SKIPPED)) private set"
+            ),
+            Some("var n: Int @A set"),
+            Some("var o: Int set"),
+            Some("var q: Int set")
+        ]
+    );
+}
+
+#[test]
+fn a_left_out_type_keeps_the_accessor_and_the_closure_that_hold_it_as_a_type_beside_it_does() {
+    let raw = extract(concat!(
+        "package p\n\nclass A {\n    var x: context(Zero) () -> Zero = make()\n",
+        "        get() {\n            val a: context(One) () -> One = make()\n",
+        "            run { val b: context(Two) () -> Two = make() }\n            return a\n        }\n",
+        "        set(value) { val c: context(Three) () -> Three = value }\n",
+        "    fun f() {\n        val d: context(Four) () -> Four = make()\n",
+        "        run { val e: context(Five) () -> Five = make() }\n",
+        "        val g: context(Six) () -> Six = make()\n    }\n}\n",
+    ));
+    let marks: Vec<_> = (raw.uses.iter().zip(held_uses(&raw)))
+        .filter(|(site, _)| site.access == Access::Type)
+        .map(|(site, (holder, name, _, line))| (holder, name, line, site.accessor, site.in_closure))
+        .collect();
+    let (getter, setter) = (Some(Accessor::Getter), Some(Accessor::Setter));
+    let expected = [
+        ("x", "Zero", 4, None, false),
+        ("x", "One", 6, getter, false),
+        ("x", "Two", 7, getter, true),
+        ("x", "Three", 10, setter, false),
+        ("f", "Four", 12, None, false),
+        ("f", "Five", 13, None, true),
+        ("f", "Six", 14, None, false),
+    ];
+
+    assert_eq!(
+        marks,
+        expected.map(|marks| [marks; 2]).concat(),
+        "the copy leaves out the first of each two, and the grammar reads the second"
+    );
+}
+
+#[test]
+fn a_left_out_type_named_like_a_modifier_or_inside_a_nested_list_is_one_use() {
+    let raw = extract(concat!(
+        "package p\n\ncontext(a: context(Raise<String>) () -> Unit, b: suspend, c: List<out @Kept out>)\nfun f() {}\n",
+        "class A {\n    var x: Int = 0\n        @suspend(1) set\n}\n",
+    ));
+
+    assert_eq!(
+        held_uses(&raw),
+        [
+            ("f", "Raise", Access::Type, 3),
+            ("f", "String", Access::Type, 3),
+            ("f", "Unit", Access::Type, 3),
+            ("f", "suspend", Access::Type, 3),
+            ("f", "List", Access::Type, 3),
+            ("f", "Kept", Access::Type, 3),
+            ("f", "out", Access::Type, 3),
+            ("x", "Int", Access::Type, 6),
+            ("x", "suspend", Access::Type, 7)
+        ]
+    );
+}
+
+#[test]
+fn a_repair_changes_nothing_the_grammar_reads_well_elsewhere_in_the_file() {
+    let healthy = concat!(
+        "package p\n\nimport a.b.C\n\nclass Read<T>(private val xs: Array<Array<Int>>) {\n",
+        "    var p: Int = 0\n        get() = field\n        private set\n",
+        "    var q: Int = 0\n        set(value) { field = value }\n",
+        "    var m: Map<Int, Int> = p\n        set(value: Map<Int, Int>) { field = value }\n",
+        "    var n: Int = 0\n        set(@Ann value: Int) { field = value }\n",
+        "    val r: List<Int> get() = list\n",
+        "    suspend fun run(f: suspend (Int) -> Unit, g: suspend (Int).() -> Unit, vararg data: Int) {}\n",
+        "    @Ann open fun get(): Int = xs[0][1]\n",
+        "    fun value(data: Data, inner: Int) = context(data) + run(xs[inner], data.value)\n",
+        "    @get:Ann val s = 1\n",
+        "    val made = context(xs)()\n    val paired = context(xs) to (made)\n",
+        "    fun run() {\n        context(xs)\n        run()\n    }\n",
+        "    @Ann(1, [2, 3]) fun noted() {}\n",
+        "    fun kind(x: Any) = when (x) {\n",
+        "        is Int -> if (x > 1) run() else kind(x)\n",
+        "        else -> \"\"\"a \"$x\" ${kind(\"b\")}\"\"\"\n",
+        "    }\n",
+        "    fun tested(x: Any) {\n        if (x is Int) if (p > 1) run()\n",
+        "        val b = x is Int; if (b) run()\n    }\n",
+        "    fun cases() = when { xs[1] -> 3; else -> 4 }\n",
+        "    fun compared() = when { (p == q) -> 1; else -> 4 }\n",
+        "    fun pairs() { val (a, b) = pair(); each { (k, v), n -> k(v) }; f({ n -> (n) }, '\"') }\n",
+        "    private class Holder<in V> internal constructor(val v: Int) where V : Any\n",
+        "}\n",
+    );
+    let read = extract(healthy);
+    let repaired = extract(&format!("{healthy}fun last() {{ val [a, b] = pair() }}\n"));
+
+    assert_eq!(
+        names_and_lines(&repaired)[read.symbols.len()..],
+        [("p.last", 40)]
+    );
+    assert_eq!(
+        held_calls(&repaired)[read.calls.len()..],
+        [("last", "pair", 40)]
+    );
+    assert_eq!(repaired.uses.len(), read.uses.len());
+    assert_eq!(repaired.symbols[..read.symbols.len()], read.symbols[..]);
+    assert_eq!(repaired.calls[..read.calls.len()], read.calls[..]);
+    assert_eq!(repaired.uses[..read.uses.len()], read.uses[..]);
+    assert_eq!(repaired.package, read.package);
+    assert_eq!(repaired.directives, read.directives);
+    assert_eq!(read.directives.len(), 1);
+}
+
+#[test]
+fn strings_nested_deep_in_each_other_do_not_exhaust_the_stack() {
+    let raw = extract(&"\"${".repeat(50_000));
+
+    assert_eq!(names_and_lines(&raw), []);
 }
 
 #[test]
