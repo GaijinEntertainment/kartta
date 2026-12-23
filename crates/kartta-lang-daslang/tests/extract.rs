@@ -1254,3 +1254,36 @@ fn the_comments_above_a_function_and_its_annotation_document_it() {
     assert_eq!(doc_line("parse"), 3);
     assert_eq!(doc_line("render"), 10);
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        "options gen2
+def multi(x : Foo) {
+  var a = (x
+    .stage()
+    .done());
+  build(x
+    .handler() {
+      pass;
+    });
+  var made = new
+    Widget();
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("done", 5),
+            ("stage", 4),
+            ("build", 6),
+            ("handler", 7),
+            ("Widget", 11)
+        ]
+    );
+}
