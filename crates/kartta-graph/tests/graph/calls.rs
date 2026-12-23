@@ -2025,6 +2025,69 @@ fn a_scoped_callee_s_template_arguments_pick_a_specialization_and_leave_a_functi
 }
 
 #[test]
+fn a_bare_callee_s_template_arguments_pick_a_specialization_and_leave_a_function_its_name() {
+    let mut user = including(
+        "use.cpp",
+        &["box.h"],
+        vec![
+            call(0, "Box<int>", 2),
+            call(1, "Box<char>", 3),
+            call(2, "make<int>", 4),
+            call(3, "Only<int>", 5),
+            call(5, "Box<char>", 7),
+            call(5, "Box<bool>", 8),
+        ],
+    );
+    user.symbols = vec![
+        function("primary", 2),
+        function("character", 3),
+        function("cast", 4),
+        function("only", 5),
+        derived_in("ns", "Derived", (6, 9), &["Box"]),
+        member("Derived", "Derived", SymbolKind::Method, 7),
+    ];
+    let headed = |name, (line, end), head: &str| {
+        let mut symbol = class_in("ns", name, line, end);
+        symbol.signature = Some(head.to_owned());
+        symbol
+    };
+    let constructor = |line| member("Box", "Box", SymbolKind::Method, line);
+    let files = [
+        file(
+            "box.h",
+            vec![
+                class_in("ns", "Box", 1, 3),
+                constructor(2),
+                headed("Box", (4, 8), "template <> struct Box<char>"),
+                constructor(5),
+                constructor(7),
+                headed("Box", (9, 10), "template <> struct Box<bool>"),
+                function("make", 11),
+                headed("Only", (12, 13), "template <> struct Only<Tag>"),
+            ],
+            Vec::new(),
+        ),
+        user,
+    ];
+
+    let graph = graph_of(cpp(), &files);
+
+    assert_eq!(callees(&graph, "primary"), ["box.h:1@70"]);
+    assert_eq!(callees(&graph, "character"), ["box.h:4@70"]);
+    assert_eq!(callers(&graph, "make"), ["use.cpp:4@70"]);
+    let walk = (graph.callees("only", Limits::new(1).with_unbound(1))).expect("only is defined");
+    let missed: Vec<(&str, Miss)> = (walk.unbound.iter())
+        .map(|call| (call.callee, call.miss))
+        .collect();
+    assert_eq!(missed, [("Only<int>", Miss::Undefined)]);
+    assert_eq!(
+        callees(&graph, "Derived::Derived"),
+        ["box.h:5@70", "box.h:9@70"],
+        "a base's initializer runs the first constructor of the class picked, or binds the class that declares none"
+    );
+}
+
+#[test]
 fn a_scoped_construction_whose_arguments_pick_no_one_class_binds_the_copy_its_file_includes() {
     let mut user = including(
         "use.cpp",
