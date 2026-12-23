@@ -2846,3 +2846,26 @@ fn a_name_a_matches_pattern_binds_hides_a_call_in_its_guard() {
 
     assert_eq!(callees, ["matches"]);
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        b"fn multi() {
+    make()
+        .stage()
+        .done::<u8>();
+    <Widget as Part<
+        u8,
+    >>::build();
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [("done", 4), ("stage", 3), ("make", 2), ("build", 7)]
+    );
+}

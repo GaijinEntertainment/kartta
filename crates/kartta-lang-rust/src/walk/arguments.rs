@@ -171,7 +171,7 @@ impl<'a> Emitter<'a> {
             let held = !open.is_empty();
             let (recorded, read) = (self.raw.calls.len(), self.value_reads.len());
             match found {
-                Found::Call(called) => self.record_call(name, site_of, *called),
+                Found::Call(called) => self.record_call((name, name), site_of, *called),
                 Found::Macro(macro_name) => self.record_macro_call(name, site_of, macro_name),
                 Found::Read(None) => self.bare_read(name),
                 Found::Read(Some(path)) => self.path_read(path, name),
