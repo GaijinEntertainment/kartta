@@ -4,9 +4,10 @@ use kartta_graph::{Candidate, Graph, Limits, Miss, Selector, SiteQuery, Walk};
 use kartta_lang::{
     BareReceivers, CallRef, Callable, CallableRole, CallsOnValues, Conventions, DefaultImports,
     Extraction, FILE_SCOPE, FreeFunctions, ImportBinding, IncludeReach, IncludeRef,
-    IncludedRuntimeMembers, InheritedMembers, LocalCall, MemberCalls, NamespaceCalls, OwnMembers,
-    RawReExport, ReExport, Receiver, ReceiverMembers, Receivers, ScalarOverloads, Symbol,
-    SymbolFlags, SymbolId, SymbolKind, UnlistedReceivers, UntypedOwners, UseRef,
+    IncludedRuntimeMembers, InheritedMembers, LocalCall, MemberCalls, ModuleMembers,
+    NamespaceCalls, OwnMembers, RawReExport, ReExport, Receiver, ReceiverMembers, Receivers,
+    ScalarOverloads, Symbol, SymbolFlags, SymbolId, SymbolKind, UnlistedReceivers, UntypedOwners,
+    UseRef,
 };
 
 use crate::{call, function, graph, graph_of};
@@ -4845,6 +4846,279 @@ fn a_call_on_a_value_no_class_settles_reads_as_one_on_its_name() {
             "{receiver}: the class may stand in for the one of its name that holds the member"
         );
     }
+}
+
+/// What a call of the receiver and the method `written` binds, `lib` being bound to the file `lib/mod.py` as `shape`
+/// leaves it, where that file includes a file of parts, and the caller's own file and a far one hold namesakes.
+fn on_a_module(
+    module_members: ModuleMembers,
+    written: (&str, &str),
+    shape: impl Fn(&mut Extraction),
+) -> Result<String, Miss> {
+    let mut conventions = Conventions::default();
+    conventions.module_members = module_members;
+    conventions.receivers = Receivers::ReturnedInstances("make");
+    conventions.values_are_call_targets = false;
+    let held = |owner: &str, name: &str, line| member(owner, name, SymbolKind::Method, line);
+    let value = |name: &str, line| Symbol::new(name, SymbolKind::Variable, line, line);
+    let module = vec![function("shared", 1), value("apart", 2)];
+    let mut module = crate::including(file("lib/mod.py", module, Vec::new()), &["lib/parts.py"]);
+    shape(&mut module);
+    let mut caller = crate::including(
+        file(
+            "a/x.py",
+            vec![
+                function("run", 1),
+                held("Near", "shared", 3),
+                held("Near", "handed_on", 4),
+            ],
+            vec![member_call(0, written.0, written.1, 2)],
+        ),
+        &["lib/mod.py"],
+    );
+    caller.bindings = vec![ImportBinding::new(
+        None,
+        Some("lib/mod.py".to_owned()),
+        "lib".to_owned(),
+    )];
+    let mut files = [
+        caller,
+        module,
+        crate::including(
+            file(
+                "lib/parts.py",
+                vec![function("shared", 1), function("handed_on", 2)],
+                Vec::new(),
+            ),
+            &["lib/deep.py"],
+        ),
+        file(
+            "lib/deep.py",
+            vec![
+                held("Deep", "held", 1),
+                function("from_deep", 2),
+                value("held", 3),
+                held("Deep", "apart", 4),
+                held("Deep", "inner", 5),
+                value("inner", 6),
+            ],
+            Vec::new(),
+        ),
+        file("lib/twin.py", vec![function("handed_on", 1)], Vec::new()),
+        file(
+            "far/far.py",
+            vec![
+                derived_in("", "Far", (1, 2), &[]),
+                held("Far", "stranger", 2),
+                function("handed_on", 3),
+            ],
+            Vec::new(),
+        ),
+    ];
+    files[3].local_symbols = vec![SymbolId(5)];
+    let graph = graph_of(conventions, &files);
+    let sites = graph.call_sites("a/x.py").expect("the file is held");
+    let (bound, confidence) = sites[0].binding?;
+    Ok(format!("{}:{}@{confidence}", bound.file, bound.line))
+}
+
+const fn as_it_is(_: &mut Extraction) {}
+
+fn with_a_fallback(module: &mut Extraction) {
+    module.symbols.push(function("fallback", 3));
+}
+
+fn with_a_twin(module: &mut Extraction) {
+    (module.includes).push(IncludeRef::new("lib/twin.py".to_owned()));
+}
+
+fn with_an_assigned_fallback(module: &mut Extraction) {
+    (module.symbols).push(Symbol::new("fallback", SymbolKind::Variable, 3, 3));
+}
+
+fn with_an_imported_fallback(module: &mut Extraction) {
+    module.bindings = vec![ImportBinding::new(None, None, "fallback".to_owned())];
+}
+
+#[test]
+fn a_call_on_a_module_binds_what_the_module_holds_where_the_language_says_so() {
+    let reached = ModuleMembers::Reached("fallback");
+    for (method, callee, reason) in [
+        ("shared", "lib/mod.py:1@95", "the module's own definition"),
+        (
+            "handed_on",
+            "lib/parts.py:2@60",
+            "the one definition among the files the module includes",
+        ),
+        (
+            "from_deep",
+            "lib/deep.py:2@60",
+            "the one definition of the name, in a file the module reaches",
+        ),
+        (
+            "held",
+            "lib/deep.py:1@60",
+            "a member beside a value of its name",
+        ),
+    ] {
+        assert_eq!(
+            on_a_module(reached, ("lib", method), as_it_is),
+            Ok(callee.to_owned()),
+            "{reason}"
+        );
+    }
+    for (receiver, method, reason) in [
+        ("lib", "stranger", "the module holds nothing of the name"),
+        (
+            "lib.Far()|far",
+            "stranger",
+            "the module holds no class of the name to construct",
+        ),
+        (
+            "lib",
+            "apart",
+            "the value of the name is in another file than the member",
+        ),
+        (
+            "lib",
+            "inner",
+            "the value of the name is a local of a function",
+        ),
+    ] {
+        assert_eq!(
+            on_a_module(reached, (receiver, method), as_it_is),
+            Err(Miss::NotExported),
+            "{reason}"
+        );
+    }
+    assert_eq!(
+        on_a_module(reached, ("lib", "nowhere"), as_it_is),
+        Err(Miss::Undefined),
+        "no definition has the name"
+    );
+}
+
+#[test]
+fn a_call_on_a_module_binds_by_what_the_module_s_file_holds_of_the_name() {
+    type Shape = fn(&mut Extraction);
+    let with_a_value = |module: &mut Extraction| {
+        (module.symbols).push(Symbol::new("handed_on", SymbolKind::Variable, 3, 3));
+    };
+    let with_a_local_fallback = |module: &mut Extraction| {
+        with_a_fallback(module);
+        module.local_symbols = vec![SymbolId(2)];
+    };
+    let with_a_twin_and_a_fallback = |module: &mut Extraction| {
+        with_a_twin(module);
+        with_a_fallback(module);
+    };
+    let with_a_fallback_and_an_import = |module: &mut Extraction| {
+        with_a_fallback(module);
+        module.bindings = vec![ImportBinding::new(None, None, "stranger".to_owned())];
+    };
+    let with_a_nested_class = |module: &mut Extraction| {
+        let around = derived_in("", "Around", (3, 4), &[]);
+        (module.symbols).extend([around, derived_in("Around", "Nested", (4, 4), &[])]);
+    };
+    let unheld = Err(Miss::NotExported);
+    let cases: [(&str, Shape, _, &str); 6] = [
+        (
+            "handed_on",
+            with_a_value,
+            Ok("lib/parts.py:2@60".to_owned()),
+            "the module's value of the name is the definition it includes, `run = _parts.run`",
+        ),
+        (
+            "stranger",
+            with_a_local_fallback,
+            unheld.clone(),
+            "the fallback is a local of a function",
+        ),
+        (
+            "handed_on",
+            with_a_twin,
+            unheld.clone(),
+            "two files the module includes define the name",
+        ),
+        (
+            "handed_on",
+            with_a_twin_and_a_fallback,
+            unheld.clone(),
+            "the fallback is not asked for a name two files the module includes define",
+        ),
+        (
+            "stranger",
+            with_a_fallback_and_an_import,
+            unheld.clone(),
+            "the fallback is not asked for a name an import gives the module",
+        ),
+        (
+            "Nested",
+            with_a_nested_class,
+            unheld,
+            "the class is a member of another",
+        ),
+    ];
+    for (method, shape, bound, reason) in cases {
+        assert_eq!(
+            on_a_module(ModuleMembers::Reached("fallback"), ("lib", method), shape),
+            bound,
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_module_binds_by_its_name_where_the_module_answers_any_or_the_language_lets_it() {
+    let by_name = Ok("far/far.py:2@60".to_owned());
+
+    for receiver in ["lib", "lib.Far()|far"] {
+        let call = (receiver, "stranger");
+        let reached = ModuleMembers::Reached("fallback");
+
+        assert_eq!(
+            on_a_module(reached, call, with_a_fallback),
+            by_name,
+            "{receiver}"
+        );
+        assert_eq!(
+            on_a_module(reached, call, with_an_assigned_fallback),
+            by_name,
+            "{receiver}"
+        );
+        assert_eq!(
+            on_a_module(reached, call, with_an_imported_fallback),
+            by_name,
+            "{receiver}"
+        );
+        assert_eq!(
+            on_a_module(ModuleMembers::Anywhere, call, as_it_is),
+            by_name,
+            "{receiver}"
+        );
+    }
+    assert_eq!(
+        on_a_module(
+            ModuleMembers::Reached("fallback"),
+            ("lib", "handed_on"),
+            with_a_fallback
+        ),
+        Ok("lib/parts.py:2@60".to_owned()),
+        "a name the module holds comes before one its fallback may answer"
+    );
+    assert_eq!(
+        on_a_module(
+            ModuleMembers::Reached("fallback"),
+            ("lib", "apart"),
+            with_a_fallback
+        ),
+        Err(Miss::NotExported),
+        "the fallback is not asked for a name the module gives a value"
+    );
+    assert_eq!(
+        on_a_module(ModuleMembers::Anywhere, ("lib", "shared"), as_it_is),
+        Ok("a/x.py:3@80".to_owned())
+    );
 }
 
 #[test]

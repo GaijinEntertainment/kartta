@@ -365,6 +365,8 @@ pub struct Conventions {
     pub constructor: Option<&'static str>,
     /// What a member call on a class the graph holds reaches of the types above that class.
     pub receiver_members: ReceiverMembers,
+    /// What a member call on a name an import binds to a module's file binds past what that file exports.
+    pub module_members: ModuleMembers,
     /// Where the language records a use of a type.
     pub type_uses: TypeUses,
     /// Where the language records a read or a write of a field, a variable or a constant.
@@ -456,6 +458,7 @@ impl Conventions {
         base_receivers: &[],
         constructor: None,
         receiver_members: ReceiverMembers::Declared,
+        module_members: ModuleMembers::Anywhere,
         type_uses: TypeUses::Partial,
         data_uses: DataUses::Partial,
         unrecorded_data: &[],
@@ -661,6 +664,26 @@ pub enum ReceiverMembers {
     /// field runs what the field holds, and standing in for Python's C3 order. A field with
     /// [`value_types`](crate::Symbol::value_types) only declares the name, so the walk goes past it.
     InheritedUpToAnyField,
+}
+
+/// What a member call on a name an [`ImportBinding`](crate::ImportBinding) gives a module's file binds past what that
+/// file exports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ModuleMembers {
+    /// What the call's name binds, wherever it is defined.
+    #[default]
+    Anywhere,
+    /// What the module holds, as a Python module's namespace holds what its code binds and no more: a definition at the
+    /// top level of the module's file, or of a file it reaches through its includes, and a member such a file declares
+    /// beside a value of the name at its top level, as `choice = _inst.choice` does. The module's own
+    /// definition comes first. A definition past the files the module includes itself counts only where the name alone
+    /// binds it, since a module reaches many files that hand it no name.
+    ///
+    /// A module whose file gives the name stated here a value at its top level, by a definition, an assignment or
+    /// an import, answers any name, as one with a Python `__getattr__` does, so there a name it does not hold binds
+    /// wherever it is defined.
+    Reached(&'static str),
 }
 
 /// How far through its includes a file's calls bind the names they define.

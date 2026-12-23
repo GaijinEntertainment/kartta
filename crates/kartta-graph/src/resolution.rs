@@ -12,7 +12,8 @@ pub enum Miss {
     /// directory, names an import of a module outside the repository, so the call reaches code the graph does not hold.
     ExternalImport,
     /// The receiver names an import of a directory the graph holds, whose code outside its tests exports no callable of
-    /// the name.
+    /// the name, or, under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), of a module that holds
+    /// none, or whose included files hold several, where the name alone would bind a definition.
     NotExported,
     /// No definition the graph holds has the name as the call writes it, or the one a qualified name in the language's
     /// library namespace binds is in a file the caller's file does not reach: a builtin, or code outside the graph.
