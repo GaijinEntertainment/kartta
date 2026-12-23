@@ -15,8 +15,8 @@ use crate::walk::names::{Names, Pending};
 mod body;
 mod names;
 
-/// `using a.b;`, its specifier the namespace's name and its one name the namespace whose declaration holds it, where one
-/// does.
+/// `using a.b;`, its specifier the namespace's name and its one name the namespace whose declaration holds it, where
+/// one does.
 pub(crate) const NAMESPACE_USING: u32 = 0;
 /// `using static a.b.C;`, its specifier the type's name as written and its names, where the declaration of a namespace
 /// holds it, that namespace and the type's qualified name.

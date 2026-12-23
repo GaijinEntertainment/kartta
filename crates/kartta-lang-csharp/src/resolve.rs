@@ -55,8 +55,8 @@ impl Resolver for Namespaces {
                 ),
                 _ => {
                     // constraint: a static using directive imports the types nested in its type and no other of the
-                    // file's, C# standard `namespaces.md` 14.6.4, so its binding names that type; one of the compilation
-                    // unit stores none, which the graph reads as standing there
+                    // file's, C# standard `namespaces.md` 14.6.4, so its binding names that type; one of the
+                    // compilation unit stores none, which the graph reads as standing there
                     let held = directive.names.first_chunk();
                     (extraction.bindings).extend(held.map(|[holder, ty]| import("_", ty, holder)));
                     lookup.type_file(&directive.spec).into_iter().collect()

@@ -120,8 +120,8 @@ struct Declared<'w> {
 }
 
 impl Declared<'_> {
-    // constraint: a qualified type name names the type its qualifier holds, C# standard `basic-concepts.md`:1031-1035, and
-    // the graph looks the receiver of a use up as a type name, so a use keeps the qualifier a call's receiver drops
+    // constraint: a qualified type name names the type its qualifier holds, C# standard `basic-concepts.md`:1031-1035,
+    // and the graph looks the receiver of a use up as a type name, so a use keeps the qualifier a call drops
     /// The class a value of the type `written` is of, as the receiver of a use or of a call spells it.
     fn class(&self, is_use: bool, written: &str) -> String {
         if is_use {
