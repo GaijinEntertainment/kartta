@@ -1192,8 +1192,8 @@ impl<'s> Emitter<'s> {
             return;
         }
         let class = format!("\\{}", self.class_name(created));
-        self.call(last_name(&class).to_owned(), Some(class.clone()), node);
-        self.call(CONSTRUCTOR.to_owned(), Some(class), node);
+        self.call(last_name(&class).to_owned(), Some(class.clone()), created);
+        self.call(CONSTRUCTOR.to_owned(), Some(class), created);
     }
 
     // constraint: `new self` and `new parent` create a class of the class around them and `new static` one of the class
@@ -1247,11 +1247,12 @@ impl<'s> Emitter<'s> {
             return;
         }
 
+        let named = node.child_by_field_name("name").unwrap_or(node);
         self.raw.calls.push(CallRef::new(
             self.scopes.last().map_or(FILE_SCOPE, |scope| scope.id),
             callee,
             receiver,
-            line(node.start_position().row),
+            line(named.start_position().row),
         ));
     }
 }

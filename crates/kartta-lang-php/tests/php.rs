@@ -1777,3 +1777,35 @@ class Feed {
         [SymbolKind::Field, SymbolKind::Constant]
     );
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        b"<?php
+function multi() {
+  make()
+    ->stage()
+    ?->done();
+  Foo
+    ::create();
+  new
+    Widget();
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("done", 5),
+            ("stage", 4),
+            ("make", 3),
+            ("create", 7),
+            ("Widget", 9),
+            ("__construct", 9)
+        ]
+    );
+}
