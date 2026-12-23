@@ -9,7 +9,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Limits, Selector, confidence};
+use kartta::{BuildOptions, Engine, Limits, Miss, Selector, confidence};
 use tempfile::TempDir;
 
 const SHAPE: &str = "export class Shape {\n\
@@ -87,6 +87,30 @@ fn a_call_through_a_returned_type_the_graph_holds_keeps_the_tiers_of_its_name() 
             ]
         );
     }
+}
+
+#[test]
+fn a_call_on_the_result_of_a_function_an_alias_of_its_argument_types_binds_no_namesake() {
+    let forward = "export function defined<T>(value: T): NonNullable<T> {\n\
+                   \x20 if (value != null) return value;\n  throw new Error();\n}\n\n\
+                   export class Panel {\n  child = { repaint(): void {} };\n\n\
+                   \x20 repaint(): void {\n    defined(this.child).repaint();\n  }\n}\n";
+    let (_tree, engine) = build(&[("src/forward.ts", forward)]);
+
+    let (_, graph) = engine
+        .graph_of("src/forward.ts")
+        .expect("a language claims the file");
+    let sites = graph
+        .call_sites("src/forward.ts")
+        .expect("the file is held");
+    let bound: Vec<_> = (sites.iter())
+        .filter(|site| site.callee == "repaint")
+        .map(|site| {
+            site.binding
+                .map(|(method, confidence)| (method.qualified_name, confidence))
+        })
+        .collect();
+    assert_eq!(bound, [Err(Miss::NotAdmitted)]);
 }
 
 #[test]

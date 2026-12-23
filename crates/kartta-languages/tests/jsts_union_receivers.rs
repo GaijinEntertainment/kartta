@@ -1,13 +1,13 @@
-//! What a TypeScript member call on a value a union annotates reaches: the method of the one type of the union that
-//! declares it, none where several do or where the graph holds no type of the union, and a namesake of the caller's
-//! file only where a type of the union inherits it, is an alias or is one the walk cannot name.
+//! What a TypeScript member call on a value a type or a union annotates reaches: the method of the one annotated type
+//! that declares it, none where several do or where the graph holds no annotated type, and a namesake of the caller's
+//! file only where an annotated type inherits it, is an alias or is one the walk cannot name.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
               test crate are neither; a failed build is the assertion"
 )]
 
-use std::fs;
+use std::{assert_matches, fs};
 
 use kartta::{BuildOptions, Engine, Limits, Miss, Selector, confidence};
 use tempfile::TempDir;
@@ -155,17 +155,124 @@ fn a_local_a_union_annotates_binds_as_a_parameter_does() {
 }
 
 #[test]
-fn a_call_on_a_union_of_no_type_the_graph_holds_binds_nothing() {
-    for (parameter, miss) in [
-        ("p: string | null", Miss::NotAdmitted),
-        ("p: Remote | null", Miss::ExternalImport),
-        ("p: HTMLElement | undefined", Miss::NotAdmitted),
-        ("p: Remote | HTMLElement | string", Miss::NotAdmitted),
+fn a_call_on_a_value_annotated_with_no_type_the_graph_holds_binds_nothing() {
+    for (annotation, miss) in [
+        ("string", Miss::NotAdmitted),
+        ("string[]", Miss::NotAdmitted),
+        ("Project[]", Miss::NotAdmitted),
+        ("() => Project", Miss::NotAdmitted),
+        ("Buffer", Miss::NotAdmitted),
+        ("Map<string, Project>", Miss::NotAdmitted),
+        ("Remote", Miss::ExternalImport),
+        ("string | null", Miss::NotAdmitted),
+        ("Remote | null", Miss::ExternalImport),
+        ("HTMLElement | undefined", Miss::NotAdmitted),
+        ("Remote | HTMLElement | string", Miss::NotAdmitted),
     ] {
+        for source in [
+            format!(
+                "export function f(p: {annotation}): string {{\n  return p.getUri(true);\n}}\n"
+            ),
+            format!(
+                "export function f(): string {{\n  const p: {annotation} = read();\n  return p.getUri(true);\n}}\n"
+            ),
+        ] {
+            assert_eq!(reached_from(&source), [Err(miss)], "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may_be_that_type_s() {
+    let issue = Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE));
+    for (declared, annotation, bound) in [
+        (
+            "",
+            "Issue",
+            Ok(("Issue.getUri".to_owned(), confidence::RECEIVER)),
+        ),
+        ("class Plain {}\n", "Plain", Err(Miss::NotAdmitted)),
+        (
+            "class Plain extends Remote {}\n",
+            "Plain",
+            Err(Miss::NotAdmitted),
+        ),
+        ("class Plain extends Issue {}\n", "Plain", issue.clone()),
+        ("interface Plain extends Issue {}\n", "Plain", issue.clone()),
+        ("type Plain = Issue;\n", "Plain", issue.clone()),
+        ("", "Readonly<Issue>", issue.clone()),
+        ("", "Partial<Issue>", issue.clone()),
+        (
+            "function made() {\n  return new Issue();\n}\n",
+            "ReturnType<typeof made>",
+            issue.clone(),
+        ),
+        ("", "any", issue),
+    ] {
+        let source = format!(
+            "{declared}export function f(p: {annotation}): string {{\n  return p.getUri(true);\n}}\n"
+        );
+        assert_eq!(reached_from(&source), [bound], "{declared} {annotation}");
+    }
+
+    let bounded =
+        "export function f<T extends Issue>(p: T): string {\n  return p.getUri(true);\n}\n";
+    assert_eq!(
+        reached_from(bounded),
+        [Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE))]
+    );
+}
+
+#[test]
+fn a_local_an_alias_annotates_keeps_the_file_s_own_method_where_a_call_initializes_it() {
+    for (declared, body) in [
+        (
+            "function frozen(): Readonly<Issue>",
+            "const p: Readonly<Issue> = frozen();",
+        ),
+        (
+            "async function frozen(): Promise<Readonly<Issue>>",
+            "const p: Readonly<Issue> = await frozen();",
+        ),
+        (
+            "function frozen(): Readonly<Issue>",
+            "const p: (Readonly<Issue>) = frozen();",
+        ),
+        (
+            "function frozen(): Issue",
+            "const p: Readonly<Issue> = frozen();",
+        ),
+    ] {
+        let source = format!(
+            "{declared} {{\n  return new Issue();\n}}\n\n\
+             export async function f(): Promise<string> {{\n  {body}\n  return p.getUri(true);\n}}\n"
+        );
+        let bound = reached_from(&source);
+        assert_matches!(&bound[..], [Ok((method, _))] if method == "Issue.getUri", "{source}");
+    }
+}
+
+#[test]
+fn a_call_on_a_value_of_a_type_the_repository_declares_for_every_file_reaches_it() {
+    let ambient = "declare global {\n  interface Window {\n    getUri(short: boolean): string;\n  }\n}\n\n\
+                   export {};\n";
+    let script = "interface Gadget {\n  getUri(short: boolean): string;\n}\n\n\
+                  declare class Widget {\n  getUri(short: boolean): string;\n}\n";
+    for written in ["Window", "Gadget", "Widget"] {
+        let caller = format!(
+            "{ISSUE}export function f(p: {written}): string {{\n  return p.getUri(true);\n}}\n"
+        );
+        let (_tree, engine) = build(&[
+            ("project.ts", PROJECT),
+            ("window.ts", ambient),
+            ("gadget.d.ts", script),
+            ("caller.ts", &caller),
+        ]);
+
         assert_eq!(
-            reached_through(parameter, "p.getUri(true)"),
-            [Err(miss)],
-            "{parameter}"
+            reached(&engine, "f"),
+            [Ok((format!("{written}.getUri"), confidence::RECEIVER))],
+            "{written}"
         );
     }
 }
@@ -204,12 +311,13 @@ fn a_union_s_type_that_declares_no_such_method_reaches_the_file_s_own_only_where
 }
 
 #[test]
-fn a_call_on_a_union_of_a_type_an_import_renames_reaches_the_type_it_imports() {
+fn a_call_on_a_value_of_a_type_an_import_renames_reaches_the_type_it_imports() {
     let caller = format!(
         "import type {{ Project as P }} from './project.js';\nimport type {{ Task }} from './task.js';\n\n\
          {ISSUE}\
          export function f(p: P | null): string {{\n  return p.getUri(true);\n}}\n\
-         export function g(p: P | Task): string {{\n  return p.getUri(true);\n}}\n"
+         export function g(p: P | Task): string {{\n  return p.getUri(true);\n}}\n\
+         export function h(p: P): string {{\n  return p.getUri(true);\n}}\n"
     );
     let (_tree, engine) = build(&[
         ("project.ts", PROJECT),
@@ -218,6 +326,7 @@ fn a_call_on_a_union_of_a_type_an_import_renames_reaches_the_type_it_imports() {
     ]);
 
     assert_eq!(reached(&engine, "f"), project());
+    assert_eq!(reached(&engine, "h"), project());
     assert_eq!(ambiguous(&engine, "task.ts", "Task.getUri"), [14]);
     let (_, graph) = engine
         .graph_of("caller.ts")
@@ -277,7 +386,7 @@ fn a_call_on_a_union_of_two_types_of_one_name_is_ambiguous_among_both() {
 }
 
 #[test]
-fn a_call_on_a_union_of_a_type_a_re_export_renames_reads_the_type_it_exports() {
+fn a_call_on_a_value_of_a_type_a_re_export_renames_reads_the_type_it_exports() {
     let renamed = "import type { Plan as P } from './barrel.js';\n";
     for (barrel, import, written) in [
         (
@@ -295,7 +404,8 @@ fn a_call_on_a_union_of_a_type_a_re_export_renames_reads_the_type_it_exports() {
         let caller = format!(
             "{import}import type {{ Task }} from './task.js';\n\n{ISSUE}\
              export function f(p: {written} | null): string {{\n  return p.getUri(true);\n}}\n\
-             export function g(p: {written} | Task): string {{\n  return p.getUri(true);\n}}\n"
+             export function g(p: {written} | Task): string {{\n  return p.getUri(true);\n}}\n\
+             export function h(p: {written}): string {{\n  return p.getUri(true);\n}}\n"
         );
         let (_tree, engine) = build(&[
             ("project.ts", PROJECT),
@@ -309,6 +419,7 @@ fn a_call_on_a_union_of_a_type_a_re_export_renames_reads_the_type_it_exports() {
         ]);
 
         assert_eq!(reached(&engine, "f"), project(), "{barrel} {import}");
+        assert_eq!(reached(&engine, "h"), project(), "{barrel} {import}");
         assert_eq!(
             reached(&engine, "g"),
             [Err(Miss::Ambiguous)],
@@ -346,26 +457,42 @@ fn a_call_on_a_union_of_two_types_that_inherit_the_method_lists_for_both_parents
 }
 
 #[test]
-fn a_union_of_a_type_a_default_or_a_namespace_import_names_keeps_the_tiers_of_the_imported_file() {
+fn a_type_a_default_or_a_namespace_import_names_keeps_the_tiers_past_the_file_and_no_namesake_in_it()
+ {
     let plane = "export default class Plane {\n  getUri(short: boolean): string {\n    return '';\n  }\n}\n";
     for (import, written) in [
         ("import Board from './plane.js';", "Board"),
         ("import * as planes from './plane.js';", "planes.Plane"),
     ] {
-        let caller = format!(
-            "{import}\n\nexport function f(p: {written} | null): string {{\n  return p.getUri(true);\n}}\n"
-        );
-        let (_tree, engine) = build(&[
-            ("project.ts", PROJECT),
-            ("plane.ts", plane),
-            ("caller.ts", &caller),
-        ]);
+        for annotation in [written.to_owned(), format!("{written} | null")] {
+            let caller = format!(
+                "{import}\n\nexport function f(p: {annotation}): string {{\n  return p.getUri(true);\n}}\n"
+            );
+            let (_tree, engine) = build(&[
+                ("project.ts", PROJECT),
+                ("plane.ts", plane),
+                ("caller.ts", &caller),
+            ]);
 
-        assert_eq!(
-            reached(&engine, "f"),
-            [Ok(("Plane.getUri".to_owned(), confidence::INCLUDE))],
-            "{written}"
-        );
+            assert_eq!(
+                reached(&engine, "f"),
+                [Ok(("Plane.getUri".to_owned(), confidence::INCLUDE))],
+                "{annotation}"
+            );
+
+            let beside_a_namesake = caller.replacen("\n\n", &format!("\n\n{ISSUE}"), 1);
+            let (_tree, engine) = build(&[
+                ("project.ts", PROJECT),
+                ("plane.ts", plane),
+                ("caller.ts", &beside_a_namesake),
+            ]);
+
+            assert_eq!(
+                reached(&engine, "f"),
+                [Err(Miss::NotAdmitted)],
+                "{beside_a_namesake}"
+            );
+        }
     }
 }
 

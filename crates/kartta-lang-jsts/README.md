@@ -42,17 +42,22 @@ type, so a call on it names none.
 A call on a value the file declares before it, a parameter or a variable, names none inside the scope that declares it,
 because a value's name names no type. These values are the exceptions and name their type:
 
-- A parameter written as one name whose annotation spells its one type, a type parameter aside. With no annotation, its
-  function's context, an annotation the file writes, spells the type.
-- A variable written as one name whose annotation or `new` spells it.
-- A parameter or a variable written as one name whose annotation spells a union. It names the types of the union.
+- A parameter or a variable written as one name with an annotation. It names the types of the annotation, one or those
+  of a union. A parameter with no annotation takes one from its function's context, an annotation the file writes.
   `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor type are left out.
-  A call binds a member of the one type that declares it and is ambiguous where several do. Where none does and a type
-  of the union has no name to give, as a type parameter, an object type, `any`, `unknown` and `object` have none, the
-  call binds as one on a value that names no type. A `new` or an object literal that initializes the variable goes
-  ahead of the union. The union goes ahead of a call, unless only types with no name to give are left of it.
+  A call binds a member of the one type that declares it and is ambiguous where several do. Where none does, a method
+  of the file answers only if it belongs to a type above. A call on types the repository does not hold, `p: Buffer` or
+  `p: string`, binds nothing.
+- A type of the annotation can have no name to give: a type parameter, an object type, `any`, `unknown`, `object`, and
+  an alias of the standard library that makes its type from its arguments, as `Readonly` and `ReturnType` do. An alias
+  is told by its spelling, so a generic type of the same name that the repository declares counts as one. Where no other
+  type declares the member, the call binds as one on a value that names no type.
+- A variable written as one name whose `new` spells its type. A `new` or an object literal goes ahead of an annotation
+  that spells no single name. Any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless only
+  types with no name to give are left of it.
 - A variable written as one name that a call initializes. It names the type the call's return annotation spells, where
-  the call's definition has one.
+  the call's definition has one. An alias such as `Readonly` names itself there. Where the repository holds no type of
+  that name, a call on the variable binds nothing; a type the repository holds keeps every tier.
 
 A `!` after the name asserts nothing of the type, so `p!` names what `p` names.
 

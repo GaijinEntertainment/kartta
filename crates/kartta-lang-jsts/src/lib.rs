@@ -50,16 +50,18 @@
 //!   it, inside the scope that declares it — a parameter, a `let`, `const` or `var`, a destructured name, a catch
 //!   binding, a loop variable, a function declared inside a function body, the name of a function expression inside
 //!   it — records the empty receiver, because a value's name names no type, unless it is a parameter written as one
-//!   name whose annotation or, with no annotation, whose function's context spells its one type, which it records, or
+//!   name whose annotation or, with no annotation, whose function's context spells its type, which it records, or
 //!   a variable written as one name whose annotation or `new` spells it, which it records, or that a call initializes,
 //!   which records the call as a path the graph follows through return types
 //!   ([`Receivers::ReturnPaths`]); an import binding, a class, a namespace and a class declared in a nearer scope keep
-//!   their name. An annotation that spells a union records the types it names, spelled as that convention spells a
-//!   union: `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor type are
-//!   left out, and a type with no name to give, as a type parameter, an object type, `any`, `unknown` and `object`
-//!   have none, is `?`. A union left with `?` alone records what a value without an annotation does. A `new` or an
-//!   object literal that initializes the variable goes ahead of the union, and the union goes ahead of a call. A `!`
-//!   after the name changes none of this.
+//!   their name. An annotation records the types it names, the one or those of a union, spelled as that convention
+//!   spells a union: `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor
+//!   type are left out, so `string` records `|`, and a type with no name to give is `?`: a type parameter, an object
+//!   type, `any`, `unknown`, `object`, and an alias of the standard library that makes its type from its arguments, as
+//!   `Readonly<Shape>` does, told by its spelling alone. One left with `?` alone records what a value without an
+//!   annotation does. A `new` or an object literal that initializes the variable goes ahead of an annotation that
+//!   spells no single name, and any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless
+//!   only `?` is left of it. A `!` after the name changes none of this.
 //! - A variable, a constant or a function a function body declares by one name, unless a class is its value, is local
 //!   to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or a call
 //!   of a namesake the module declares never binds it. A function an object literal holds as a property or a method is

@@ -156,7 +156,9 @@ impl Emitter<'_> {
                 | Binding::Module(held)
                 | Binding::Parameter(held),
             ) => match held {
-                Some(Held::Type(typed)) => self.spelled(*typed),
+                Some(Held::Type((start, end))) => {
+                    format!("| {}", String::from_utf8_lossy(&self.source[*start..*end]))
+                }
                 Some(Held::Constructed(class)) => format!("{}()", self.spelled(*class)),
                 Some(Held::Receiver(receiver)) => self.receivers[*receiver].clone(),
                 Some(Held::Literal(_)) | None => String::new(),
