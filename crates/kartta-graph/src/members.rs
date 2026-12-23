@@ -719,7 +719,7 @@ impl<'g> Cascade<'g> {
     // the language's `NamespaceTypes` reads by qualified name, else from the one file of the directories it
     // dot-imports; where a script pastes its includes in, the one file its includes reach in turn that declares it
     // stands in for the last two
-    fn type_seen_from(
+    pub(crate) fn type_seen_from(
         &self,
         scope: SymbolAt,
         written: Str,

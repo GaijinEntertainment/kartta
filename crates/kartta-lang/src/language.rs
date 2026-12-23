@@ -925,7 +925,10 @@ pub enum Implements {
     Overrides(SameMethod),
     /// Those its parents name, and of their methods of its name a method stands for a class's that `class` says it
     /// overrides and an interface's that `interface` says it implements, as a C# method overrides a class's method only
-    /// where it is declared `override` and implements an interface's by its signature and its `static` modifier.
+    /// where it is declared `override` and implements an interface's by its signature and its `static` modifier. A
+    /// property, a field whose accessors [`Conventions::accessor_words`] names, stands for a parent's property as a
+    /// method does for a method, and a use that binds the parent's runs the accessor its access picks of each that
+    /// does.
     ClassOrInterface {
         /// Whether the method overrides a method of a class.
         class: SameMethod,
@@ -1097,7 +1100,8 @@ impl Hash for ExtensionCallers {
 ///
 /// For [`Implements::MethodSets`] it says whether the two have one type, their parameters and results alike, for
 /// [`Implements::Overrides`] whether the method overrides the parent's, and for [`Implements::ClassOrInterface`]
-/// whether it overrides a class's or implements an interface's, as the field that holds it names.
+/// whether it overrides a class's or implements an interface's, as the field that holds it names, two properties or two
+/// fields given to it as two methods are.
 #[derive(Debug, Clone, Copy)]
 pub struct SameMethod(pub fn(&str, &str) -> bool);
 

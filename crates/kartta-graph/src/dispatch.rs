@@ -2,7 +2,8 @@ use std::cell::LazyCell;
 use std::rc::Rc;
 
 use kartta_lang::{
-    DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind, TypeArguments, ValueUses,
+    Conventions, DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind,
+    TypeArguments, ValueUses,
 };
 
 use crate::confidence;
@@ -10,7 +11,7 @@ use crate::graph::Graph;
 use crate::implementations::Types;
 use crate::resolve::{Call, Cascade};
 use crate::scope::fields_spelled;
-use crate::stored::{StoredSymbol, SymbolAt};
+use crate::stored::{StoredSymbol, SymbolAt, UseReceiver};
 use crate::strings::Str;
 
 /// The type a call's receiver names where the call runs on a value of it, as [`declared_class`] reads it: it rules
@@ -22,10 +23,10 @@ pub(crate) struct Declared {
     pub(crate) arguments: Option<Str>,
 }
 
-/// The methods a call may bind and still run one method.
+/// The methods a call may bind and still run one method, or the properties a use may bind and still run one property.
 #[derive(Default)]
 pub(crate) struct Dispatching {
-    /// The methods of its name, each once and in path order, that its owner implements or overrides.
+    /// The members of its name and kind, each once and in path order, that its owner implements or overrides.
     pub(crate) parents: Vec<SymbolAt>,
     /// The types above its owner's class, then that class, where the language reads them.
     lineage: Option<Vec<SymbolAt>>,
@@ -125,6 +126,44 @@ pub(crate) fn declared_class(
         class,
         arguments: call.type_arguments,
     })
+}
+
+// constraint: `base.P` runs the accessor the base class has, whatever the value's class overrides, C# standard
+// `expressions.md`:3040
+/// How a use at `site` of a property written on `receiver` picks the property that runs, as [`names_the_member`] and
+/// [`declared_class`] read a call: whether the use names the one that runs, as `base.Size` does, and the type the
+/// receiver names, whose type arguments a use does not keep.
+pub(crate) fn property_receiver(
+    cascade: &Cascade<'_>,
+    site: SymbolAt,
+    receiver: UseReceiver,
+) -> (bool, Option<Declared>) {
+    let UseReceiver::Path(Some(path)) = receiver else {
+        return (false, None);
+    };
+    let spelled = cascade.graph.strings.resolve(path);
+    if cascade.conventions.base_receivers.contains(&spelled) {
+        return (true, None);
+    }
+    let declared = (cascade.type_seen_from(site, path, |_| true)).map(|class| Declared {
+        class,
+        arguments: None,
+    });
+    (false, declared)
+}
+
+// constraint: a use of a C# property runs the accessor of the most derived implementation for the value's class, as a
+// call of a method runs that method, C# standard `classes.md`:4563 and `interfaces.md`:1153, and a field has none
+/// Whether `symbol` is a property that another may stand for where a use binds it: a field under
+/// [`Implements::ClassOrInterface`], whose rules turn away a plain field by its signature.
+pub(crate) fn is_a_property(conventions: &Conventions, symbol: &StoredSymbol) -> bool {
+    symbol.kind == SymbolKind::Field
+        && matches!(conventions.implements, Implements::ClassOrInterface { .. })
+}
+
+/// Whether another member may run in the place of `symbol`: a method, or a property as [`is_a_property`] reads one.
+fn may_be_stood_for(conventions: &Conventions, symbol: &StoredSymbol) -> bool {
+    symbol.kind == SymbolKind::Method || is_a_property(conventions, symbol)
 }
 
 /// Whether a type of `lineage` names `declared`'s class among its parents with other type arguments than the
@@ -306,7 +345,8 @@ pub(crate) fn dispatched_confidence(
 /// overrides, under [`Implements::ClassOrInterface`] those of a class it overrides and those of an interface it
 /// implements, or under [`Implements::MethodSets`], those an interface near the owner's package declares whose every
 /// method the owner's package gives the owner. Only the methods among `candidates` are looked at, so the methods of the
-/// name a caller leaves out cost nothing. A constructor has none.
+/// name a caller leaves out cost nothing. A constructor has none. A property has the properties it stands for in the
+/// same way, where [`is_a_property`] reads it as one.
 pub(crate) fn parent_methods<'g>(
     types: &Types<'g>,
     cascade: &Cascade<'g>,
@@ -315,14 +355,17 @@ pub(crate) fn parent_methods<'g>(
 ) -> Dispatching {
     let graph = cascade.graph;
     let symbol = graph.sym(method);
-    let Some(owner) = symbol.owner.filter(|_| symbol.kind == SymbolKind::Method) else {
+    let Some(owner) = symbol
+        .owner
+        .filter(|_| may_be_stood_for(&cascade.conventions, symbol))
+    else {
         return Dispatching::default();
     };
     if cascade.is_a_constructor(symbol) {
         return Dispatching::default();
     }
-    let candidates = (candidates.into_iter())
-        .filter(|&at| at != method && graph.sym(at).kind == SymbolKind::Method);
+    let candidates =
+        (candidates.into_iter()).filter(|&at| at != method && graph.sym(at).kind == symbol.kind);
     let mut dispatching = match cascade.conventions.implements {
         Implements::MethodSets(same) => {
             let interfaces = MethodSets {
@@ -419,8 +462,8 @@ fn overrides(
 
 /// The methods of `parent`'s name that a call bound to `parent` may run in its place: those whose parents, as
 /// [`parent_methods`] reads them, hold it, each once, in the order the graph holds them, with how a call may run it.
-/// None for a symbol that is no method, and none for a method no other method's parents can hold: under
-/// [`Implements::MethodSets`] one no interface declares, under [`Implements::Traits`] one no trait or interface
+/// None for a symbol that is neither a method nor a property, and none for a method no other method's parents can hold:
+/// under [`Implements::MethodSets`] one no interface declares, under [`Implements::Traits`] one no trait or interface
 /// declares, and under any other reading one outside a class.
 pub(crate) fn implementations<'g>(
     types: &Types<'g>,
@@ -430,9 +473,9 @@ pub(crate) fn implementations<'g>(
     implementations_of_each(types, cascade, &[parent])
 }
 
-/// [`implementations`] of each of `parents`, the methods of one name, each as [`Cascade::canonical`] reads it: the
-/// methods whose parents hold one of them, each once, in the order the graph holds them, with the ones of `parents`
-/// it may run in place of in [`Dispatching::parents`].
+/// [`implementations`] of each of `parents`, the methods or the properties of one name, each as
+/// [`Cascade::canonical`] reads it: the members whose parents hold one of them, each once, in the order the graph
+/// holds them, with the ones of `parents` it may run in place of in [`Dispatching::parents`].
 pub(crate) fn implementations_of_each<'g>(
     types: &Types<'g>,
     cascade: &Cascade<'g>,
@@ -443,7 +486,7 @@ pub(crate) fn implementations_of_each<'g>(
         return Vec::new();
     };
     let symbol = graph.sym(parent);
-    if symbol.kind != SymbolKind::Method {
+    if !may_be_stood_for(&cascade.conventions, symbol) {
         return Vec::new();
     }
     let may_be_a_parent = |at: SymbolAt| match cascade.conventions.implements {

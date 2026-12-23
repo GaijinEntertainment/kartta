@@ -329,7 +329,7 @@ impl<'g> Analysis<'g> {
         let passes = |edge: &&Edge| edge.confidence >= floor;
         let data_callers = is_data_kind(graph.sym(at).kind).then(|| {
             self.calls
-                .caller_edges(canonical)
+                .callers_of(canonical)
                 .iter()
                 .filter(passes)
                 .count()

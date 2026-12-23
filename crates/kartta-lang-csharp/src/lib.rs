@@ -152,7 +152,8 @@ const CONVENTIONS: Conventions = {
     conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(arguments::rule_out));
     // constraint: a method overrides a class's method only where it is declared `override`, C# standard
     // `classes.md`:3092, and implements an interface's by its signature and its `static` modifier,
-    // `interfaces.md`:1121-1124 and Roslyn's `TypeSymbol.cs`:2268
+    // `interfaces.md`:1121-1124 and Roslyn's `TypeSymbol.cs`:2268, and so does a property, `classes.md`:4553 and
+    // `interfaces.md`:1153
     conventions.implements = Implements::ClassOrInterface {
         class: SameMethod(overrides::overrides),
         interface: SameMethod(overrides::implements),

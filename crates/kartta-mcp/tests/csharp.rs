@@ -1763,8 +1763,16 @@ fn a_call_on_a_local_set_to_this_or_on_a_name_a_type_test_narrows_reaches_only_t
         [
             lines(&[
                 r#"<callees of="P.Reader.Raise" total="1">"#,
-                r#"<match lang="csharp" of="Raise" qn="P.Reader.Raise" loc="P/Reader.cs:5" total="1" unexpanded="1">"#,
+                r#"<match lang="csharp" of="Raise" qn="P.Reader.Raise" loc="P/Reader.cs:5" total="3" unexpanded="3">"#,
                 r#"<ref name="Has" qn="P.Reader.Has" loc="P/Reader.cs:4" role="consumer" hops="1" at="5"/>"#,
+                concat!(
+                    r#"<ref name="Line" qn="P.Reader.Line" loc="P/Reader.cs:6" role="consumer" "#,
+                    r#"through="P.IInfo.Line" hops="1" at="5"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Line" qn="P.Token.Line" loc="P/Token.cs:2" role="consumer" "#,
+                    r#"through="P.IInfo.Line" hops="1" at="5"/>"#,
+                ),
                 "</match>",
                 "</callees>",
             ]),
@@ -1787,7 +1795,8 @@ fn a_call_on_a_local_set_to_this_or_on_a_name_a_type_test_narrows_reaches_only_t
                 "</match>",
                 "</references>",
             ]),
-        ]
+        ],
+        "a read of the local's property keeps the type the local declares, so it reaches each implementation of it"
     );
 }
 
@@ -2397,7 +2406,7 @@ fn a_property_whose_accessor_has_a_body_and_no_caller_says_no_read_or_write_bind
             "Limits.cs",
             concat!(
                 "namespace Demo;\n\npublic interface IShape { int Area { get; } }\n\n",
-                "public class Square : IShape\n{\n    public int Area => Compute();\n",
+                "public class Square\n{\n    public int Area => Compute();\n",
                 "    int Compute() { return 4; }\n}\n\n",
                 "public class Box\n{\n    int[] items;\n    public int Index { get { return items.Length; } }\n}\n\n",
                 "public class User\n{\n    int Read(IShape s, Box b) { return s.Area + b.Index; }\n}\n",
