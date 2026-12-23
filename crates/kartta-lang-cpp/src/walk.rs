@@ -27,8 +27,8 @@ use self::declarator::{
     split_return_type, unterminated,
 };
 use self::name::{
-    call_target, class_symbol, head_scope, include_spec, is_simple_identifier, sanitize_name,
-    specializes, template_parameters, type_base_name,
+    call_target, class_symbol, head_scope, include_spec, is_simple_identifier, own_name,
+    sanitize_name, specializes, template_parameters, type_base_name,
 };
 use self::sites::{Locals, body_start};
 use crate::repair::is_macro_name;
@@ -571,15 +571,18 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     fn record_call(&mut self, node: Node<'_>) {
-        let target = if matches!(
+        let (written, target) = if matches!(
             node.kind(),
             "call_expression" | "compound_literal_expression"
         ) {
-            call_target(node, self.source)
+            let written =
+                (node.child_by_field_name("function")).or_else(|| node.child_by_field_name("type"));
+            (written, call_target(node, self.source))
         } else {
-            self.constructed(node)
+            let class = self.constructed_class(node);
+            (class, class.and_then(|class| self.constructed(node, class)))
         };
-        let Some((callee, receiver)) = target else {
+        let (Some(written), Some((callee, receiver))) = (written, target) else {
             return;
         };
         // constraint: a bare call of a name a body declares calls through the local or the parameter, a function
@@ -607,7 +610,7 @@ impl<'s, 't> Replayer<'s, 't> {
             self.caller(),
             callee,
             receiver,
-            line(node.start_position().row),
+            line(own_name(written).start_position().row),
         );
         call.argument_types = argument_types;
         call.calls_a_method = call.receiver.is_some() && node.kind() == "call_expression";
@@ -672,15 +675,23 @@ impl<'s, 't> Replayer<'s, 't> {
         }
     }
 
-    /// The class a `new` or an object declaration constructs, by its bare name, with no receiver for a `new`, so it
-    /// binds the class, and for a declaration the class as a member call on the object spells it, so it binds the
-    /// class's constructor, else the class.
-    fn constructed(&self, node: Node<'_>) -> Option<(String, Option<String>)> {
-        let (class, receiver) = if node.kind() == "new_expression" {
-            (node.child_by_field_name("type")?, None)
+    /// The class a `new` or an object declaration constructs, as written.
+    fn constructed_class<'n>(&self, node: Node<'n>) -> Option<Node<'n>> {
+        if node.kind() == "new_expression" {
+            node.child_by_field_name("type")
         } else {
-            let class = declared_class(node, self.source, !self.functions.is_empty())?;
-            (class, self.owner_spelled(class).map(str::to_owned))
+            declared_class(node, self.source, !self.functions.is_empty())
+        }
+    }
+
+    /// The construction of `class` by `node`, by the class's bare name, with no receiver for a `new`, so it binds the
+    /// class, and for a declaration the class as a member call on the object spells it, so it binds the class's
+    /// constructor, else the class.
+    fn constructed(&self, node: Node<'_>, class: Node<'_>) -> Option<(String, Option<String>)> {
+        let receiver = if node.kind() == "new_expression" {
+            None
+        } else {
+            self.owner_spelled(class).map(str::to_owned)
         };
         Some((type_base_name(class, self.source), receiver))
             .filter(|(callee, _)| is_simple_identifier(callee))
@@ -1642,6 +1653,47 @@ void handler() {
             .find(|call| call.callee == "compute" && call.receiver.is_none())
             .expect("compute call");
         assert_eq!(bare_compute.site_of, render);
+    }
+
+    #[test]
+    fn a_call_in_a_chain_takes_the_line_of_its_name() {
+        let raw = extract(
+            b"void multi(B *b)
+{
+  make()
+    .stage()
+    .template keep<int>()
+    .done();
+  b
+    ->stage();
+  Holder<
+    int>::build();
+  new (at)
+    Widget();
+  Gadget
+    first,
+    second(1);
+}
+",
+        );
+
+        let lines: Vec<(&str, u32)> = (raw.calls.iter())
+            .map(|call| (call.callee.as_str(), call.line))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("done", 6),
+                ("keep", 5),
+                ("stage", 4),
+                ("make", 3),
+                ("stage", 8),
+                ("Holder<\n    int>::build", 10),
+                ("Widget", 12),
+                ("Gadget", 13),
+                ("Gadget", 13),
+            ]
+        );
     }
 
     #[test]
