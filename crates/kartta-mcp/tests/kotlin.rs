@@ -1127,3 +1127,55 @@ fn a_bare_call_binds_an_extension_only_of_a_type_a_receiver_in_scope_may_be() {
         ]
     );
 }
+
+#[test]
+fn a_property_with_an_accessor_and_no_caller_says_no_read_or_write_binds_it() {
+    let answers = answers(
+        &[(
+            "Box.kt",
+            concat!(
+                "package fx\n\nval total: Int\n    get() = 1\n\nval stored: Int = 1\n\n",
+                "class Box {\n    val index: Int\n        get() = 1\n}\n",
+            ),
+        )],
+        &[
+            ("find_callers", json!({"name": "fx.total"})),
+            ("find_callers", json!({"name": "fx.Box.index"})),
+            ("find_callers", json!({"name": "fx.stored"})),
+        ],
+    );
+    let accessor = concat!(
+        "no callers - no read or write binds it: entry point, dead code, or dynamic dispatch; ",
+        "find_references lists its recorded uses</match>",
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callers of="fx.total" total="1">"#,
+                &format!(
+                    r#"<match lang="jvm" of="total" qn="fx.total" loc="Box.kt:3-4" total="0">{accessor}"#
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="fx.Box.index" total="1">"#,
+                &format!(
+                    r#"<match lang="jvm" of="index" qn="fx.Box.index" loc="Box.kt:9-10" total="0">{accessor}"#
+                ),
+                "</callers>",
+            ]),
+            lines(&[
+                r#"<callers of="fx.stored" total="1">"#,
+                concat!(
+                    r#"<match lang="jvm" of="stored" qn="fx.stored" loc="Box.kt:6" total="0">"#,
+                    "no callers - the graph holds no call that names this variable; ",
+                    "find_references lists its recorded uses</match>",
+                ),
+                "</callers>",
+            ]),
+        ],
+        "stored has no accessor to run"
+    );
+}
