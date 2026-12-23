@@ -113,7 +113,8 @@ pub struct Unbound<'g> {
     /// knows no type; otherwise the receiver as the convention spells what the call writes. A path of calls or a field
     /// the language spells for the cascade to follow is read as the owner it reaches, and a union the cascade picks no
     /// type of as the names of its types, `Project | Task`, or as empty where the walk cannot name one of them and none
-    /// declares the member. `None` for a call with none.
+    /// declares the member, or, where its only name comes from an import of code outside the graph, as the name that
+    /// import binds, `Remote` for `Remote.Held`. `None` for a call with none.
     pub receiver: Option<&'g str>,
     /// Why it bound none.
     pub miss: Miss,
