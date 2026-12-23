@@ -1787,7 +1787,7 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     certain. A name no definition carries answers up to 5 close alternatives (did you mean): those named one \
     edit from it, which one_edit= counts, or else the best search hits. \
     at= is the line of a call or a use, in the calling or using symbol's file. through= names the \
-    interface, trait or base-class method a call binds through, so another implementation may run, or the Go \
+    interface, trait or base-class member a call binds through, so another implementation may run, or the Go \
     field of function type it calls, which holds the function. in_closure= marks a site in a closure. \
     passed_over= counts the other symbols a name selects, the first 5 listed as <candidate/> records: pass \
     one's file as path_prefix and its line as line, or find_call_path's from_ and to_ forms, to pick it. Each \

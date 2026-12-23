@@ -284,6 +284,65 @@ fn a_method_lists_the_methods_that_override_it_with_how_far_below_their_types_li
 }
 
 #[test]
+fn a_csharp_property_lists_the_uses_that_reach_it_through_the_property_it_implements() {
+    let tree = tree(&[
+        (
+            "Square.cs",
+            "namespace Demo;\n\npublic class Square : IShape\n{\n    \
+             public int Area => Compute();\n    int Compute() { return Area; }\n}\n",
+        ),
+        (
+            "Box.cs",
+            "namespace Demo;\n\npublic interface IShape { int Area { get; } }\n\npublic class Box\n{\n    \
+             public int Through(IShape shape) => shape.Area;\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let named = usages(&mut client, tree.path(), &json!({"of": "Demo.Square.Area"}));
+    let edited = usages(&mut client, tree.path(), &json!({"of": "Square.cs:5"}));
+    let file = usages(&mut client, tree.path(), &json!({"file": "Square.cs"}));
+
+    assert_eq!(
+        named,
+        "== Demo.Square.Area (csharp field) Square.cs:5: 1 call, 1 read in 2 files\n\
+         Box.cs\n\
+         \x20 7: public int Through(IShape shape) => shape.Area;  [call through Demo.IShape.Area in Demo.Box.Through]\n\
+         Square.cs\n\
+         \x20 6: int Compute() { return Area; }  [read in Demo.Square.Compute]"
+    );
+    assert!(
+        edited.contains("shape.Area;  [call through Demo.IShape.Area in Demo.Box.Through]\n"),
+        "{edited}"
+    );
+    assert!(file.contains("call through Demo.IShape.Area"), "{file}");
+}
+
+#[test]
+fn a_csharp_property_lists_more_uses_through_a_parent_than_a_walk_over_callers_reaches() {
+    let users: Vec<String> = (0..510)
+        .map(|at| format!("    public int Read{at}(IShape shape) => shape.Area;\n"))
+        .collect();
+    let users = users.concat();
+    let tree = tree(&[(
+        "Shapes.cs",
+        &format!(
+            "namespace Demo;\n\npublic interface IShape {{ int Area {{ get; }} }}\n\n\
+             public class Square : IShape\n{{\n    public int Area => 1;\n}}\n\npublic class Box\n{{\n{users}}}\n"
+        ),
+    )]);
+    let mut client = compact(tree.path());
+
+    let named = usages(&mut client, tree.path(), &json!({"of": "Demo.Square.Area"}));
+
+    assert!(
+        named.starts_with("== Demo.Square.Area (csharp field) Shapes.cs:7: 510 calls in 1 file\n"),
+        "{}",
+        named.lines().next().unwrap_or_default()
+    );
+}
+
+#[test]
 fn a_trait_method_lists_the_methods_of_its_impls_as_implementations() {
     let tree = tree(&[(
         "src/lib.rs",
