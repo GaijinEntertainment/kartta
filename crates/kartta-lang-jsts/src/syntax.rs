@@ -217,14 +217,15 @@ fn parent_name(entry: Node<'_>, source: &[u8]) -> Option<String> {
     }
 }
 
-pub(crate) fn call_target(call: Node<'_>, source: &[u8]) -> (String, Option<String>) {
+/// The name a call spells and its receiver, with the node that writes the name; the name is empty where it calls none.
+pub(crate) fn call_target<'t>(call: Node<'t>, source: &[u8]) -> (String, Option<String>, Node<'t>) {
     let Some(function) = call.child_by_field_name("function") else {
-        return (String::new(), None);
+        return (String::new(), None, call);
     };
 
     match function.kind() {
-        "identifier" => (text(function, source), None),
-        "import" => ("import".to_owned(), None),
+        "identifier" => (text(function, source), None, function),
+        "import" => ("import".to_owned(), None, function),
         "member_expression" => {
             let receiver = (function.child_by_field_name("object")).map(|object| {
                 if object.kind() == "identifier" {
@@ -234,10 +235,10 @@ pub(crate) fn call_target(call: Node<'_>, source: &[u8]) -> (String, Option<Stri
                 }
             });
             (function.child_by_field_name("property")).map_or_else(
-                || (String::new(), None),
-                |property| (text(property, source), receiver),
+                || (String::new(), None, function),
+                |property| (text(property, source), receiver, property),
             )
         }
-        _ => (String::new(), None),
+        _ => (String::new(), None, function),
     }
 }
