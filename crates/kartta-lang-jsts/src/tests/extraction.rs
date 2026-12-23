@@ -783,11 +783,11 @@ fn calls_are_attributed_to_their_caller() {
         .find(|call| call.callee == "area")
         .expect("area call");
     assert_eq!(compute_caller.qualified_name, "Circle.area");
-    assert_eq!(area_call.receiver.as_deref(), Some("Circle"));
+    assert_eq!(area_call.receiver.as_deref(), Some("| Circle"));
 }
 
 #[test]
-fn a_receiver_the_caller_declares_names_no_type() {
+fn a_receiver_the_caller_declares_names_a_type_only_where_its_annotation_does() {
     let extraction = extracted(
         "src/f.ts",
         "import * as ns from './ns';\nconst store = make();\nclass Widget {\n  static create() {}\n  \
@@ -803,8 +803,8 @@ fn a_receiver_the_caller_declares_names_no_type() {
         [
             ("make", None),
             ("step", Some("Widget")),
-            ("create", Some("")),
-            ("go", Some("Svc")),
+            ("create", Some("|")),
+            ("go", Some("| Svc")),
             ("go", Some("")),
             ("go", Some("")),
             ("go", Some("")),
@@ -851,21 +851,21 @@ fn a_parameter_its_context_types_names_the_type_the_context_spells() {
     assert_eq!(
         calls(&extraction),
         [
-            ("build", Some("Kartta")),
-            ("one", Some("Kartta")),
+            ("build", Some("| Kartta")),
+            ("one", Some("| Kartta")),
             ("either", Some("| Kartta")),
-            ("open", Some("Store")),
-            ("close", Some("Pool")),
-            ("wrapped", Some("Kartta")),
-            ("run", Some("Task")),
-            ("start", Some("Job")),
+            ("open", Some("| Store")),
+            ("close", Some("| Pool")),
+            ("wrapped", Some("| Kartta")),
+            ("run", Some("| Task")),
+            ("start", Some("| Job")),
             ("go", Some("")),
-            ("go", Some("Rest")),
-            ("typed", Some("Other")),
+            ("go", Some("| Rest")),
+            ("typed", Some("| Other")),
             ("run", Some("")),
-            ("left", Some("Other")),
-            ("right", Some("Second")),
-            ("down", Some("Deep")),
+            ("left", Some("| Other")),
+            ("right", Some("| Second")),
+            ("down", Some("| Deep")),
             ("around", Some("")),
         ]
     );
@@ -888,17 +888,17 @@ fn a_parameter_names_the_one_type_its_annotation_spells() {
         calls(&extraction),
         [
             ("make", None),
-            ("required", Some("Svc")),
-            ("optional", Some("Svc")),
-            ("defaulted", Some("Svc")),
-            ("qualified", Some("ns.Svc")),
-            ("generic", Some("Box")),
-            ("Pool", Some("Svc")),
+            ("required", Some("| Svc")),
+            ("optional", Some("| Svc")),
+            ("defaulted", Some("| Svc")),
+            ("qualified", Some("| ns.Svc")),
+            ("generic", Some("| Box")),
+            ("Pool", Some("| Svc")),
             ("forEach", Some("")),
-            ("nested", Some("Svc")),
+            ("nested", Some("| Svc")),
             ("shadowed", Some("")),
-            ("go", Some("")),
-            ("go", Some("")),
+            ("go", Some("|")),
+            ("go", Some("|")),
             ("go", Some("")),
             ("go", Some("")),
             ("go", Some("")),
@@ -939,6 +939,82 @@ fn a_member_call_calls_a_value_unless_its_receiver_is_a_module_namespace() {
             ("Button", true),
             ("h", true),
         ]
+    );
+}
+
+#[test]
+fn a_value_whose_one_annotated_type_the_language_defines_names_no_type_of_the_tree() {
+    let extraction = extracted(
+        "src/f.ts",
+        "export function f<T>(\n  a: string, b: Svc[], c: readonly Svc[], d: [Svc], e: () => Svc, g: 'on',\n  \
+         h: (string), i: any, j: unknown, k: object, l: { go(): void }, m: T, n: A & B, o: typeof made,\n  \
+         p: Svc['held'],\n) {\n  \
+         a.a(); b.b(); c.c(); d.d(); e.e(); g.g(); h.h();\n  \
+         i.i(); j.j(); k.k(); l.l(); m.m(); n.n(); o.o(); p.p();\n  \
+         const local: string = read();\n  local.q();\n  const loose: any = read();\n  loose.r();\n  \
+         a.next().s();\n}\n",
+    );
+
+    let receiver_of = |callee: &str| {
+        (extraction.calls.iter())
+            .find(|call| call.callee == callee)
+            .and_then(|call| call.receiver.as_deref())
+    };
+    for callee in ["a", "b", "c", "d", "e", "g", "h", "q"] {
+        assert_eq!(receiver_of(callee), Some("|"), "{callee}");
+    }
+    for callee in ["i", "j", "k", "l", "m", "n", "o", "p", "s"] {
+        assert_eq!(receiver_of(callee), Some(""), "{callee}");
+    }
+    assert_eq!(receiver_of("r"), Some("read()"));
+}
+
+#[test]
+fn an_alias_of_the_standard_library_that_makes_its_type_from_its_arguments_names_no_type() {
+    let aliases = [
+        "Awaited",
+        "Exclude",
+        "Extract",
+        "InstanceType",
+        "NoInfer",
+        "NonNullable",
+        "Omit",
+        "OmitThisParameter",
+        "Partial",
+        "Pick",
+        "Readonly",
+        "Required",
+        "ReturnType",
+        "ThisParameterType",
+    ];
+    let functions = aliases.map(|alias| {
+        format!(
+            "export function f{alias}(p: {alias}<Svc>, q: {alias}<Svc> | null, r: {alias}) {{\n  \
+             p.p(); q.q(); r.r();\n}}\n"
+        )
+    });
+    let source = format!(
+        "{}export function f(p: Map<string, Svc>) {{\n  p.p();\n  \
+         const local: Readonly<Svc> = open();\n  local.l();\n}}\n",
+        functions.concat()
+    );
+
+    let extraction = extracted("src/f.ts", &source);
+    let received: Vec<Option<&str>> = (extraction.calls.iter())
+        .filter(|call| call.callee != "open")
+        .map(|call| call.receiver.as_deref())
+        .collect();
+    let mut expected = Vec::new();
+    for alias in aliases {
+        expected.extend([String::new(), String::new(), format!("| {alias}")]);
+    }
+    expected.extend(["| Map".to_owned(), String::new()]);
+    assert_eq!(
+        received,
+        expected
+            .iter()
+            .map(|name| Some(name.as_str()))
+            .collect::<Vec<_>>()
     );
 }
 
@@ -998,11 +1074,11 @@ fn a_call_on_a_name_asserted_not_null_records_the_receiver_of_the_name() {
     assert_eq!(
         calls(&extraction),
         [
-            ("a", Some("Svc")),
-            ("b", Some("Svc")),
+            ("a", Some("| Svc")),
+            ("b", Some("| Svc")),
             ("c", Some("Svc")),
             ("d", Some("Svc::next()")),
-            ("next", Some("Svc")),
+            ("next", Some("| Svc")),
             ("e", Some("")),
         ]
     );
@@ -1063,6 +1139,8 @@ fn a_definition_records_the_one_type_its_return_annotation_spells() {
          export function counted(): number {}\n\
          export function either(): Promise<Kartta | null> {}\n\
          export function open(): void {}\n\
+         export function frozen(): Readonly<Kartta> {}\n\
+         export async function part(): Promise<Partial<Kartta>> {}\n\
          export const reopened = (): Kartta => make();\n\
          export function untyped() {}\n\
          export class Box<V> {\n  made(): Kartta {}\n  kept(): V {}\n  field = (): Kartta => make();\n}\n",
@@ -1071,6 +1149,8 @@ fn a_definition_records_the_one_type_its_return_annotation_spells() {
     let value_types = |name| symbol(&extraction, name).value_types.as_slice();
     assert_eq!(value_types("opened"), ["Kartta"]);
     assert_eq!(value_types("connected"), ["?ns.Kartta"]);
+    assert_eq!(value_types("frozen"), ["Readonly"]);
+    assert_eq!(value_types("part"), ["?Partial"]);
     assert_eq!(value_types("reopened"), ["Kartta"]);
     assert_eq!(value_types("made"), ["Kartta"]);
     assert_eq!(value_types("field"), ["Kartta"]);
@@ -1116,7 +1196,7 @@ fn a_local_a_call_or_a_new_initializes_records_the_path_of_calls() {
     assert_eq!(receiver_of("e"), Some("Suite::made()"));
     assert_eq!(receiver_of("f"), Some("Kartta::child()"));
     assert_eq!(receiver_of("g"), Some("Kartta()"));
-    assert_eq!(receiver_of("h"), Some("Kartta"));
+    assert_eq!(receiver_of("h"), Some("| Kartta"));
     assert_eq!(receiver_of("i"), Some(""));
     assert_eq!(receiver_of("j"), Some(""));
     assert_eq!(receiver_of("k"), Some("opened()::child()"));

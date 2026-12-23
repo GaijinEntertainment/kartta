@@ -85,10 +85,11 @@ fn a_member_use_names_the_type_a_parameter_s_context_spells() {
 }
 
 #[test]
-fn a_member_use_on_a_value_a_union_annotates_names_no_type() {
+fn a_member_use_on_a_value_a_union_or_an_alias_annotates_names_no_type() {
     let extraction = extracted(
         "src/f.ts",
-        "function f(pool: Pool | null) {\n  return pool!.size + pool.size;\n}\n",
+        "function f(pool: Pool | null) {\n  return pool!.size + pool.size;\n}\n\
+         function g(pool: Readonly<Pool>) {\n  return pool.size;\n}\n",
     );
 
     assert_eq!(
@@ -96,6 +97,7 @@ fn a_member_use_on_a_value_a_union_annotates_names_no_type() {
         [
             ("f", "size", path(""), Access::Read, 2),
             ("f", "size", path(""), Access::Read, 2),
+            ("g", "size", path(""), Access::Read, 5),
         ]
     );
 }

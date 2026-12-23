@@ -180,8 +180,8 @@ enum Held {
     Type(Span),
     /// The span of the name its `new` constructs.
     Constructed(Span),
-    /// The index in [`Emitter::receivers`] of the path of calls the call that initializes it spells, or of the union
-    /// that annotates it.
+    /// The index in [`Emitter::receivers`] of the path of calls the call that initializes it spells, or of the types
+    /// an annotation of no one named type spells.
     Receiver(usize),
     /// The first byte of the object literal that initializes it.
     Literal(usize),
@@ -695,13 +695,18 @@ impl<'s> Emitter<'s> {
     fn held_by(&mut self, declarator: Node<'_>) -> Option<Held> {
         let annotation = declarator.child_by_field_name("type");
         annotation
-            .and_then(|annotation| self.named_type(annotation))
+            .and_then(|annotation| self.held_type(annotation))
             .map(Held::Type)
             .or_else(|| constructed_type(declarator).map(Held::Constructed))
             .or_else(|| {
                 let value = declarator.child_by_field_name("value");
                 if let Some(literal) = value.filter(|value| value.kind() == "object") {
                     return Some(Held::Literal(literal.start_byte()));
+                }
+                // constraint: the call that initializes a value annotated with an alias of its arguments' members often
+                // returns such an alias too, whose name would take every method of the arguments from the value
+                if annotation.is_some_and(|annotation| self.writes_an_alias(annotation)) {
+                    return None;
                 }
                 let receiver = annotation
                     .and_then(|annotation| self.spelled_union(annotation))

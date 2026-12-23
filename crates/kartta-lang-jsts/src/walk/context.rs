@@ -7,6 +7,26 @@ use crate::syntax::{named_child_nodes, type_name};
 /// How many type names a context's lookup follows to the declaration they name, so that a cycle of aliases ends.
 const NAMES_FOLLOWED: usize = 8;
 
+// constraint: `Readonly<Shape>` has the members of `Shape` and `ReturnType<typeof open>` those of what `open` returns
+// (TypeScript `src/lib/es5.d.ts`:306-311, 1552-1662), so the name of such an alias tells no type; each requires a type
+// argument, so a name written without one is another type's
+const ALIASES_OF_THEIR_ARGUMENTS: [&[u8]; 14] = [
+    b"Awaited",
+    b"Exclude",
+    b"Extract",
+    b"InstanceType",
+    b"NoInfer",
+    b"NonNullable",
+    b"Omit",
+    b"OmitThisParameter",
+    b"Partial",
+    b"Pick",
+    b"Readonly",
+    b"Required",
+    b"ReturnType",
+    b"ThisParameterType",
+];
+
 impl Emitter<'_> {
     // constraint: a function written as a declaration's value, or as a property of an object literal whose type is
     // written beside it, takes its parameters' types from the function type that annotation spells, as the compiler
@@ -20,28 +40,40 @@ impl Emitter<'_> {
     }
 
     /// What the annotation of a parameter or a variable says the value holds: its one type, under
-    /// [`Emitter::named_type`], or the types of its union.
+    /// [`Emitter::held_type`], or the types of its union.
     pub(super) fn annotated(&mut self, declared: Node<'_>) -> Option<Held> {
         let annotation = declared.child_by_field_name("type")?;
-        if let Some(typed) = self.named_type(annotation) {
+        if let Some(typed) = self.held_type(annotation) {
             return Some(Held::Type(typed));
         }
         let union = self.spelled_union(annotation)?;
         Some(self.held_through(union))
     }
 
-    /// The receiver a union an annotation spells is, as [`kartta_lang::Receivers::ReturnPaths`] writes one: `| A | B`
-    /// for `A | B | null`, `|` for `string | null`. `None` for another annotation, and for a union of no named type
-    /// one of whose types the walk cannot name.
-    pub(super) fn spelled_union(&self, annotation: Node<'_>) -> Option<String> {
-        let mut written = written_type(annotation)?;
-        while written.kind() == "parenthesized_type" {
-            written = written.named_child(0)?;
-        }
-        if written.kind() != "union_type" {
+    /// The span of the one type a value of the annotation holds: the one [`Emitter::named_type`] gives, unless it is
+    /// an alias of the standard library that makes its type from the arguments written after it.
+    pub(super) fn held_type(&self, annotation: Node<'_>) -> Option<Span> {
+        if self.writes_an_alias(annotation) {
             return None;
         }
-        let mut waiting = vec![written];
+        self.named_type(annotation)
+    }
+
+    /// Whether an annotation is one of [`ALIASES_OF_THEIR_ARGUMENTS`] alone, by its spelling.
+    pub(super) fn writes_an_alias(&self, annotation: Node<'_>) -> bool {
+        type_in_parentheses(annotation)
+            .filter(|written| written.kind() == "generic_type")
+            .and_then(|written| written.child_by_field_name("name"))
+            .is_some_and(|name| {
+                ALIASES_OF_THEIR_ARGUMENTS.contains(&&self.source[name.byte_range()])
+            })
+    }
+
+    /// The receiver the types an annotation spells are, as [`kartta_lang::Receivers::ReturnPaths`] writes a union:
+    /// `| A | B` for `A | B | null`, `|` for `string | null` and for `string`. `None` where it spells no named type
+    /// and one the walk cannot name.
+    pub(super) fn spelled_union(&self, annotation: Node<'_>) -> Option<String> {
+        let mut waiting = vec![type_in_parentheses(annotation)?];
         let mut names: Vec<&[u8]> = Vec::new();
         while let Some(member) = waiting.pop() {
             match member.kind() {
@@ -50,7 +82,7 @@ impl Emitter<'_> {
                 }
                 _ if holds_no_member_of_the_tree(member, self.source) => {}
                 _ => names.push(
-                    self.named_type(member)
+                    self.held_type(member)
                         .map_or(&b"?"[..], |(start, end)| &self.source[start..end]),
                 ),
             }
@@ -70,7 +102,7 @@ impl Emitter<'_> {
     }
 
     /// The span of the one type an annotation spells, unless that type is a type parameter of a declaration around it.
-    pub(super) fn named_type(&self, annotation: Node<'_>) -> Option<Span> {
+    fn named_type(&self, annotation: Node<'_>) -> Option<Span> {
         let span = annotated_type(annotation)?;
         let written = &self.source[span.0..span.1];
         let generic = std::iter::successors(Some(annotation), Node::parent)
@@ -82,6 +114,9 @@ impl Emitter<'_> {
     }
 
     /// The value type a function's return annotation spells: its one type, or `?` and the one type a `Promise` holds.
+    /// An alias of [`ALIASES_OF_THEIR_ARGUMENTS`] keeps its name here. Where the graph holds no type of that name, a
+    /// call on the result binds nothing past the owner tier, and a type the graph holds keeps every tier. With no type
+    /// the call would bind by the member's name alone, which is most often another object's.
     pub(super) fn returned_type(&self, function: Node<'_>) -> Vec<String> {
         let Some(annotation) = function.child_by_field_name("return_type") else {
             return Vec::new();
@@ -239,6 +274,15 @@ fn holds_no_member_of_the_tree(written: Node<'_>, source: &[u8]) -> bool {
         | "comment" => true,
         _ => false,
     }
+}
+
+/// The type an annotation writes, out of the parentheses around it.
+fn type_in_parentheses(annotation: Node<'_>) -> Option<Node<'_>> {
+    let mut written = written_type(annotation)?;
+    while written.kind() == "parenthesized_type" {
+        written = written.named_child(0)?;
+    }
+    Some(written)
 }
 
 fn written_type(annotation: Node<'_>) -> Option<Node<'_>> {

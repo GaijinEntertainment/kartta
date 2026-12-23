@@ -757,11 +757,12 @@ pub enum Receivers {
     ///
     /// A receiver whose declaration spells a union names its types after a `|` each, `| Project | Task`, without the
     /// types the language defines itself, so `|` alone is a union of those, and `?` stands for one the extraction
-    /// cannot name. The graph binds a member of the one type that declares the name and leaves the call ambiguous
-    /// among several, reading a member a type inherits as [`ReceiverMembers`] says. Where none declares it, a `?`
-    /// leaves the empty receiver. Without one, a union of no type the graph holds binds no member, and any other binds
-    /// by the member's name alone, where one of the caller's own file answers only if a type above one of the union's
-    /// types owns it or one of them is an alias.
+    /// cannot name. A language that cannot tell whether the graph holds the one type a declaration spells writes it as
+    /// a union of one, `| Project`, where `Project` alone is an owner. The graph binds a member of the one type that
+    /// declares the name and leaves the call ambiguous among several, reading a member a type inherits as
+    /// [`ReceiverMembers`] says. Where none declares it, a `?` leaves the empty receiver. Without one, a union of no
+    /// type the graph holds binds no member, and any other binds by the member's name alone, where one of the caller's
+    /// own file answers only if a type above one of the union's types owns it or one of them is an alias.
     ///
     /// A receiver that starts with `..` spells a value whose type the calling file shows to lie outside the tree,
     /// `..Vec` with the type's name, or `..` alone where the file spells none. A path that starts at a type,
