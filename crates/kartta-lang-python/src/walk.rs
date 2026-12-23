@@ -25,6 +25,11 @@ pub(crate) const FUTURE_FORM: u32 = 1;
 /// A plain import of one module: its one name is the alias the module is bound under, and it has none where the import
 /// binds the module's first segment.
 pub(crate) const MODULE_FORM: u32 = 2;
+/// The names that an import of the file binds and that the file binds to something else too, the last directive.
+pub(crate) const REBOUND_FORM: u32 = 3;
+/// Code that can give the module of the file a name nothing in the file spells: its `spec` is the module's name where
+/// the code looks that module up in `sys.modules`, and empty where the module is the file's own.
+pub(crate) const OPEN_FORM: u32 = 4;
 
 const IDENTIFIER: &str = "identifier";
 const MODULE: &str = "module";
@@ -42,6 +47,8 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         module_names: HashMap::new(),
         module_targets: HashSet::new(),
         module_uses: Vec::new(),
+        imported: HashMap::new(),
+        rebound: HashSet::new(),
         builtin_calls: Vec::new(),
         type_names_end: 0,
         calls_end: 0,
@@ -58,6 +65,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     emitter.close_frames(usize::MAX);
     emitter.record_module_uses();
     emitter.drop_builtin_calls();
+    emitter.record_rebound_imports();
 
     emitter.raw
 }
@@ -146,6 +154,9 @@ impl OwnReceiver<'_> {
     }
 }
 
+/// The module a from-import names, or none for a plain import, and the name the import writes.
+type Origin<'a> = (Option<&'a [u8]>, &'a [u8]);
+
 struct Attribute {
     class: Range<usize>,
     owner: String,
@@ -166,6 +177,11 @@ struct Emitter<'a> {
     /// Where each name the module binds is written as bound, a site that is no use of it.
     module_targets: HashSet<usize>,
     module_uses: Vec<NameUse<'a>>,
+    /// Each name an import binds, with the module and the name it writes first.
+    imported: HashMap<&'a [u8], Origin<'a>>,
+    /// The names bound apart from one import: by imports of several things, by the module to an import and to something
+    /// else, or, where a member call is made on the name, by a scope to something else.
+    rebound: HashSet<&'a [u8]>,
     /// Where among the calls each bare call of a builtin's name that no scope around it binds sits, in ascending
     /// order: it is a call only where the module binds the name.
     builtin_calls: Vec<usize>,
@@ -225,7 +241,11 @@ impl<'a> Emitter<'a> {
             "global_statement" => self.bind(node, Binding::Module),
             "nonlocal_statement" => self.bind(node, Binding::Enclosing),
             "type" => self.type_names_end = self.type_names_end.max(node.end_byte()),
-            "call" => self.call(node, caller),
+            "call" => {
+                self.call(node, caller);
+                self.open_through_globals(node);
+            }
+            "subscript" => self.open_through_registry(node),
             "attribute" => self.attribute_use(node, caller),
             IDENTIFIER => self.name_use(node, caller),
             "assignment" => {
@@ -327,6 +347,17 @@ impl<'a> Emitter<'a> {
         for call in named_calls {
             self.settle_named_call(call, &bindings, binds_locals);
         }
+        // constraint: a scope that declares a name `global` and binds it binds the module's name
+        for &(name, _) in
+            (bindings.iter()).filter(|(_, binding)| matches!(binding, Binding::Module))
+        {
+            let binds = |&(bound, binding): &(&[u8], Binding<'_>)| {
+                bound == name && !matches!(binding, Binding::Module | Binding::Imported)
+            };
+            if bindings.iter().any(binds) {
+                self.rebound.insert(name);
+            }
+        }
     }
 
     // constraint: a scope binds a name to one class's instance only where every binding of the name there is a call of
@@ -338,7 +369,14 @@ impl<'a> Emitter<'a> {
         binds_locals: bool,
     ) {
         if call.returned_by.is_none() {
-            call.returned_by = match only_binding(bindings, call.receiver) {
+            let bound = only_binding(bindings, call.receiver);
+            if !matches!(
+                bound,
+                Bound::Nowhere | Bound::Once(Binding::Imported | Binding::Module)
+            ) {
+                self.rebound.insert(call.receiver);
+            }
+            call.returned_by = match bound {
                 Bound::Once(Binding::Returned(callee)) => Some(callee),
                 Bound::Nowhere => None,
                 Bound::Once(_) | Bound::Apart => return,
@@ -425,8 +463,13 @@ impl<'a> Emitter<'a> {
 
     // constraint: only a value's target is read as a name; a definition's name and an import's are not
     fn bind_in_module(&mut self, name: Node<'_>, binding: Binding<'a>) {
-        self.module_names
-            .insert(&self.source[name.byte_range()], binding);
+        let name_bound = &self.source[name.byte_range()];
+        let is_import = |binding| matches!(binding, Binding::Imported);
+        if (self.module_names.insert(name_bound, binding))
+            .is_some_and(|earlier| is_import(earlier) != is_import(binding))
+        {
+            self.rebound.insert(name_bound);
+        }
         if matches!(binding, Binding::Value) {
             self.module_targets.insert(name.start_byte());
         }
@@ -457,15 +500,27 @@ impl<'a> Emitter<'a> {
     }
 
     fn bind_imported(&mut self, node: Node<'_>) {
+        let source = self.source;
+        let module =
+            (node.child_by_field_name("module_name")).map(|from| &source[from.byte_range()]);
         let mut cursor = node.walk();
         for imported in node.children_by_field_name("name", &mut cursor) {
-            let bound = match imported.kind() {
-                "aliased_import" => imported.child_by_field_name("alias"),
-                "dotted_name" => imported.named_child(0),
-                _ => None,
+            let (bound, written) = match imported.kind() {
+                "aliased_import" => (
+                    imported.child_by_field_name("alias"),
+                    imported.child_by_field_name("name"),
+                ),
+                "dotted_name" => (imported.named_child(0), imported.named_child(0)),
+                _ => (None, None),
             };
-            if let Some(bound) = bound {
-                self.bind(bound, Binding::Imported);
+            let (Some(bound), Some(written)) = (bound, written) else {
+                continue;
+            };
+            self.bind(bound, Binding::Imported);
+            let name = &source[bound.byte_range()];
+            let origin = (module, &source[written.byte_range()]);
+            if *self.imported.entry(name).or_insert(origin) != origin {
+                self.rebound.insert(name);
             }
         }
     }
@@ -904,6 +959,79 @@ impl<'a> Emitter<'a> {
             text(module, self.source),
             line(node.start_position().row),
         );
+        directive.names = names;
+        self.raw.directives.push(directive);
+    }
+
+    fn open_module(&mut self, node: Node<'_>, module: String) {
+        let line = line(node.start_position().row);
+        self.raw
+            .directives
+            .push(RawDirective::new(OPEN_FORM, module, line));
+    }
+
+    // constraint: `globals()` is the module's own namespace (`Doc/builtins/functions.rst` of cpython, globals), so
+    // `globals()[name] = value` and `globals().update(names)` bind names the file does not spell
+    fn open_through_globals(&mut self, call: Node<'_>) {
+        let source = self.source;
+        let is = |node: Option<Node<'_>>, text: &[u8]| {
+            node.is_some_and(|node| &source[node.byte_range()] == text)
+        };
+        if !is(call.child_by_field_name("function"), b"globals") {
+            return;
+        }
+        let Some(parent) = call.parent() else {
+            return;
+        };
+        let writes = match parent.kind() {
+            "subscript" => (parent.parent())
+                .is_some_and(|around| around.child_by_field_name("left") == Some(parent)),
+            "attribute" => {
+                let method = parent.child_by_field_name("attribute");
+                is(method, b"update") || is(method, b"setdefault")
+            }
+            _ => false,
+        };
+        if writes {
+            self.open_module(call, String::new());
+        }
+    }
+
+    // constraint: `sys.modules` maps each module's name to the module (`Doc/library/sys.rst` of cpython, modules), so
+    // code that takes its own entry can replace the module or set a name on it
+    fn open_through_registry(&mut self, subscript: Node<'_>) {
+        let (Some(registry), Some(key)) = (
+            subscript.child_by_field_name("value"),
+            subscript.child_by_field_name("subscript"),
+        ) else {
+            return;
+        };
+        let is_registry = registry
+            .child_by_field_name("attribute")
+            .is_some_and(|name| &self.source[name.byte_range()] == b"modules");
+        if !is_registry {
+            return;
+        }
+        let key_text = &self.source[key.byte_range()];
+        if key_text == b"__name__" {
+            self.open_module(subscript, String::new());
+        } else if key.kind() == "string"
+            && let Some(name) = named_child_nodes(key).find(|part| part.kind() == "string_content")
+        {
+            self.open_module(subscript, text(name, self.source));
+        }
+    }
+
+    fn record_rebound_imports(&mut self) {
+        let mut names: Vec<String> = (self.rebound.iter())
+            .filter(|&name| self.imported.contains_key(name))
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        names.sort_unstable();
+        let mut directive = RawDirective::new(REBOUND_FORM, String::new(), 1);
         directive.names = names;
         self.raw.directives.push(directive);
     }

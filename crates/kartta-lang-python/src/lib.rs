@@ -67,8 +67,24 @@
 //! `from sphinx.util.docfields import Field`, so a call through such a name or of it binds no definition of the
 //! repository. It binds none where the repository holds the module's own file, `a/b.py` or `a/b.pyi`, or that of a
 //! name the import writes as a submodule, at any depth, as one a `sys.path` entry reaches; a package that only its
-//! `__init__.py` holds counts there only where the probe reaches it. `import a.b` binds no `a` that the repository
-//! holds.
+//! `__init__.py` holds counts there only where the probe reaches it.
+//!
+//! An import that names a module of the repository binds the name it writes to the file the probe finds for that
+//! module: `a` to that of `a` for `import a.b`, `c` to that of `a.b` for `import a.b as c`, and `b` to it for
+//! `from a import b`. A namespace package has no file, so its name is bound to none. A call on a bound name binds what
+//! the module holds: a definition at the top level of its file, else one of a file its imports reach, or a member such
+//! a file declares beside a value of the name, `choice = _inst.choice`. A name the module gets from neither binds no
+//! definition, since a module answers a name from its namespace alone (the language reference, "Modules"). Two things
+//! leave such a call to that name alone. One is a module that can answer a name its file does not show: it holds a
+//! `__getattr__`, imports one anywhere in its code, writes into `globals()`, or takes its own entry of `sys.modules`.
+//! The other is a name the file binds to something else too, a second module or `None` in the other arm of a `try`, or
+//! a local of a function that calls through it, except where one of the imports is of outside code and so keeps the
+//! name. A name another file sets on the module is not seen.
+//!
+//! An absolute import of a module that a second directory holds as `a/b.py` binds its name to neither, since
+//! `sys.path`, which no file shows, picks the directory. A module inside a package answers to the package's name first,
+//! so it leaves one outside every package its name. A package of the module's name, `a/b/__init__.py`, is not looked
+//! for in a second directory.
 //!
 //! A member call on `self`, `cls` or `other`, or on a class the module defines or imports, binds the member the nearest
 //! class above that class holds, where the class holds none itself. A parent is read by the last name its base writes,
@@ -132,8 +148,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, Implements, Language, NamedMemberCalls, OwnMembers, RawExtraction,
-    ReceiverMembers, Receivers, Repository, Resolver, SameMethod, UnlistedReceivers, ValueUses,
+    Conventions, DocComments, Implements, Language, ModuleMembers, NamedMemberCalls, OwnMembers,
+    RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod, UnlistedReceivers,
+    ValueUses,
 };
 
 use crate::resolve::Modules;
@@ -160,6 +177,9 @@ impl Python {
 /// The names a value of the caller's own class goes by.
 pub(crate) const OWN_TYPE_RECEIVERS: &[&str] = &["cls", "other", "self"];
 
+/// The function a module answers a name it does not bind through.
+pub(crate) const MODULE_FALLBACK: &str = "__getattr__";
+
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
     conventions.own_members = OwnMembers::Unreached;
@@ -170,6 +190,7 @@ const CONVENTIONS: Conventions = {
     conventions.unlisted_receivers = UnlistedReceivers::NoOwnMemberOnFields;
     conventions.receivers = Receivers::ReturnedInstances("__new__");
     conventions.receiver_members = ReceiverMembers::InheritedUpToAnyField;
+    conventions.module_members = ModuleMembers::Reached(MODULE_FALLBACK);
     conventions.constructor = Some("__init__");
     conventions.accessor_decorators = Some((accessors::GETTERS, accessors::SETTER));
     conventions.implements = Implements::Overrides(SameMethod(accessors::overrides));

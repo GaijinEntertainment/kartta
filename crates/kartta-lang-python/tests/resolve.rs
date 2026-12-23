@@ -11,8 +11,9 @@ fn resolve(files: &MemoryRepository, source: &[u8], path: &str) -> Extraction {
     resolver.resolve(python.extract(source), path, files)
 }
 
-fn includes(files: &'static [&'static str], source: &[u8], path: &str) -> Vec<String> {
-    resolve(&MemoryRepository::of_paths(files), source, path)
+fn includes(files: &[&str], source: &[u8], path: &str) -> Vec<String> {
+    let files = MemoryRepository::of_paths(files.iter().copied());
+    resolve(&files, source, path)
         .includes
         .into_iter()
         .map(|include| include.target)
@@ -158,7 +159,7 @@ fn an_absolute_import_of_a_module_the_repository_does_not_hold_binds_its_names_o
         "pkg/service.py",
     );
     let bindings: Vec<(Option<&str>, &str)> = (extraction.bindings.iter())
-        .inspect(|binding| assert_eq!(binding.target_dir, None))
+        .filter(|binding| binding.target_dir.is_none())
         .map(|binding| (binding.alias.as_deref(), binding.last_segment.as_str()))
         .collect();
 
@@ -172,6 +173,203 @@ fn an_absolute_import_of_a_module_the_repository_does_not_hold_binds_its_names_o
             (Some("T"), "util"),
         ]
     );
+    let inside: Vec<&str> = (extraction.bindings.iter())
+        .filter_map(|binding| binding.target_dir.as_deref())
+        .collect();
+    assert_eq!(inside, ["app/__init__.py"]);
+}
+
+/// Each name the file `pkg/service.py` holding `source` binds, with the file it binds the name to.
+fn bound_modules(source: &[u8]) -> Vec<(String, Option<String>)> {
+    bound_modules_among(
+        &[
+            "pkg/__init__.py",
+            "pkg/near.py",
+            "app/__init__.py",
+            "app/config.py",
+            "loose/tool.py",
+        ],
+        source,
+    )
+}
+
+/// As [`bound_modules`], in a repository of `files` and the file itself.
+fn bound_modules_among(files: &[&str], source: &[u8]) -> Vec<(String, Option<String>)> {
+    let files = MemoryRepository::of_paths(files.iter().copied().chain(["pkg/service.py"]));
+    let extraction = resolve(&files, source, "pkg/service.py");
+    (extraction.bindings.into_iter())
+        .map(|binding| {
+            assert_eq!(binding.alias, None);
+            (binding.last_segment, binding.target_dir)
+        })
+        .collect()
+}
+
+fn to_file(name: &str, file: &str) -> (String, Option<String>) {
+    (name.to_owned(), Some(file.to_owned()))
+}
+
+#[test]
+fn an_import_binds_the_name_it_writes_to_the_file_of_the_module() {
+    assert_eq!(
+        bound_modules(
+            b"import app.config\nimport app.config as settings\nfrom app import config, missing\n\
+              from app import config as c\nfrom . import near\nfrom loose import tool\n\
+              from app.config import read\nimport loose.tool\n",
+        ),
+        [
+            to_file("app", "app/__init__.py"),
+            to_file("settings", "app/config.py"),
+            to_file("config", "app/config.py"),
+            to_file("c", "app/config.py"),
+            to_file("near", "pkg/near.py"),
+            to_file("tool", "loose/tool.py"),
+        ]
+    );
+}
+
+#[test]
+fn a_module_another_directory_holds_as_well_binds_no_name() {
+    for (files, source) in [
+        (["pkg/tool.py", "other/tool.py"].as_slice(), "import tool\n"),
+        (&["pkg/tool.py", "other/tool.py"], "import tool as t\n"),
+        (&["tool.py", "other/tool.py"], "import tool\n"),
+        (
+            &["pkg/app/tool.py", "other/app/tool.py"],
+            "from app import tool\n",
+        ),
+        (
+            &["pkg/app/tool.py", "other/app/tool.py"],
+            "import app.tool as t\n",
+        ),
+        (&["pkg/tool.pyi", "other/tool.pyi"], "import tool\n"),
+        (&["pkg/tool.pyi", "other/tool.py"], "import tool\n"),
+        (
+            &[
+                "pkg/app/__init__.py",
+                "pkg/app/tool.py",
+                "other/app/tool.py",
+            ],
+            "from app import tool\n",
+        ),
+        (
+            &[
+                "pkg/__init__.py",
+                "pkg/tool.py",
+                "other/__init__.py",
+                "other/tool.py",
+            ],
+            "import tool\n",
+        ),
+        (
+            &["pkg/__init__.py", "pkg/tool/__init__.py", "other/tool.py"],
+            "import tool\n",
+        ),
+    ] {
+        let bound = bound_modules_among(files, source.as_bytes());
+
+        assert_eq!(bound, [], "{source} among {files:?}");
+        let included = includes(files, source.as_bytes(), "pkg/service.py");
+        assert!(!included.is_empty(), "{source} among {files:?}");
+    }
+}
+
+#[test]
+fn a_file_the_import_does_not_name_leaves_the_module_its_name() {
+    for (files, source, bound) in [
+        (
+            ["tool.py", "other/__init__.py", "other/tool.py"].as_slice(),
+            "import tool\n",
+            to_file("tool", "tool.py"),
+        ),
+        (
+            &["pkg/tool/__init__.py", "other/tool/__init__.py"],
+            "import tool\n",
+            to_file("tool", "pkg/tool/__init__.py"),
+        ),
+        (
+            &["pkg/tool.py", "stubs/tool.pyi"],
+            "import tool\n",
+            to_file("tool", "pkg/tool.py"),
+        ),
+        (
+            &["pkg/tool.pyi", "pkg/tools.pyi"],
+            "import tool\n",
+            to_file("tool", "pkg/tool.pyi"),
+        ),
+        (
+            &["app/tool.py", "other/tool.py"],
+            "from app import tool\n",
+            to_file("tool", "app/tool.py"),
+        ),
+        (
+            &["app/tool.py", "myapp/tool.py"],
+            "from app import tool\n",
+            to_file("tool", "app/tool.py"),
+        ),
+        (
+            &["pkg/tool.py", "other/tool.py"],
+            "from . import tool\n",
+            to_file("tool", "pkg/tool.py"),
+        ),
+    ] {
+        let modules = bound_modules_among(files, source.as_bytes());
+
+        assert_eq!(modules, [bound], "{source} among {files:?}");
+    }
+}
+
+#[test]
+fn a_name_that_may_hold_something_else_than_the_module_is_bound_to_none() {
+    for source in [
+        "try:\n    from . import near\nexcept ImportError:\n    near = None\n",
+        "try:\n    from app import config as near\nexcept ImportError:\n    from . import near\n",
+        "from . import near\n\ndef near():\n    pass\n",
+        "from . import near\n\ndef run(near):\n    near.start()\n",
+        "from . import near\n\ndef reset():\n    global near\n    near = None\n",
+    ] {
+        assert_eq!(bound_modules(source.as_bytes()), [], "{source}");
+    }
+    for source in [
+        "if fast:\n    from . import near\nelse:\n    from . import near\n",
+        "from . import near\n\ndef run(near):\n    start(near)\n",
+        "near = None\n\ndef load():\n    global near\n    from . import near\n",
+        "from . import near\n\ndef run():\n    from . import near\n    near.start()\n",
+    ] {
+        assert_eq!(
+            bound_modules(source.as_bytes()),
+            [to_file("near", "pkg/near.py")],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_module_that_replaces_itself_or_fills_its_namespace_binds_its_fallback_outside() {
+    let fallback = [("__getattr__".to_owned(), None)];
+    for source in [
+        "globals()[name] = make(name)\n",
+        "globals().update(make())\n",
+        "globals().setdefault('run', None)\n",
+        "sys.modules[__name__] = make()\n",
+        "setattr(sys.modules[__name__], name, make())\n",
+        "sys.modules['service'] = make()\n",
+        "sys.modules['pkg.service'] = make()\nglobals()[name] = make(name)\n",
+        "from .near import __getattr__\n",
+        "from .near import lookup as __getattr__\n",
+    ] {
+        assert_eq!(bound_modules(source.as_bytes()), fallback, "{source}");
+    }
+    for source in [
+        "value = globals()[name]\n",
+        "globals().get(name)\n",
+        "sys.modules['pkg.near'] = make()\n",
+        "sys.modules['vice'] = make()\n",
+        "sys.path[__name__]\n",
+        "from .near import __getattr__ as lookup\n",
+    ] {
+        assert_eq!(bound_modules(source.as_bytes()), [], "{source}");
+    }
 }
 
 #[test]
