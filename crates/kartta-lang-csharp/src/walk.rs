@@ -6,7 +6,8 @@ use kartta_lang::tree::{
     Closures, child_nodes, line, named_child_nodes, preorder, text, uncommented,
 };
 use kartta_lang::{
-    Banner, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
+    Accessor, Banner, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId,
+    SymbolKind,
 };
 use tree_sitter::{Node, Tree};
 
@@ -47,6 +48,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtrac
         parents: Vec::new(),
         raw: RawExtraction::default(),
         initializer: 0..0,
+        accessors: Vec::new(),
     };
     preorder(tree.root_node(), |node| walk.visit(node));
     names::finish(walk.raw, &walk.names, walk.parents, walk.pending)
@@ -110,6 +112,8 @@ struct Walk<'s> {
     raw: RawExtraction,
     /// The bytes of the member initializer the walk is in, or last was in.
     initializer: Range<usize>,
+    /// The bytes of each accessor's body of the property the walk is in, or last was in.
+    accessors: Vec<(Range<usize>, Accessor)>,
 }
 
 impl Walk<'_> {
@@ -189,7 +193,7 @@ impl Walk<'_> {
     }
 
     /// Visits `node` inside a symbol's declaration, and marks each call and each use it records that a closure inside
-    /// that declaration holds.
+    /// that declaration holds, or a body of an accessor of the property it declares.
     fn body_in_closures(&mut self, node: Node<'_>) -> bool {
         let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
         let goes_on = self.body(node);
@@ -203,6 +207,14 @@ impl Walk<'_> {
                 site.in_closure = true;
             }
         }
+        if recorded && let Some(accessor) = self.accessor_at(node.start_byte()) {
+            for call in &mut self.raw.calls[calls..] {
+                call.accessor = Some(accessor);
+            }
+            for site in &mut self.raw.uses[uses..] {
+                site.accessor = Some(accessor);
+            }
+        }
         if matches!(
             node.kind(),
             "lambda_expression" | "anonymous_method_expression" | "local_function_statement"
@@ -210,6 +222,13 @@ impl Walk<'_> {
             self.closures.open(node);
         }
         goes_on
+    }
+
+    /// The accessor whose body holds the byte `at`, of the property the walk is in, or last was in.
+    fn accessor_at(&self, at: usize) -> Option<Accessor> {
+        (self.accessors.iter())
+            .find(|(body, _)| body.contains(&at))
+            .map(|&(_, accessor)| accessor)
     }
 
     /// The symbol whose declaration holds the node the walk visits.
@@ -508,6 +527,8 @@ impl Walk<'_> {
         {
             self.initializer = value.byte_range();
         }
+        self.accessors.clear();
+        self.accessors.extend(accessor_bodies(node));
     }
 
     // constraint: an initializer of a field, a property or an event reads a primary constructor's parameter ahead of a
@@ -697,6 +718,25 @@ impl Walk<'_> {
         symbol.flags = self.flags;
         symbol
     }
+}
+
+/// The bytes of each body `property` gives an accessor of its own, its expression body among them, which is its get
+/// accessor's.
+fn accessor_bodies(property: Node<'_>) -> impl Iterator<Item = (Range<usize>, Accessor)> {
+    let expression = (property.child_by_field_name("value"))
+        .filter(|value| value.kind() == "arrow_expression_clause")
+        .map(|body| (body.byte_range(), Accessor::Getter));
+    (property.child_by_field_name("accessors").into_iter())
+        .flat_map(named_child_nodes)
+        .filter_map(|part| {
+            let accessor = match part.child_by_field_name("name")?.kind() {
+                "get" => Accessor::Getter,
+                "set" | "init" => Accessor::Setter,
+                _ => return None,
+            };
+            Some((part.child_by_field_name("body")?.byte_range(), accessor))
+        })
+        .chain(expression)
 }
 
 // constraint: interface and enumeration members are public unless an interface member says otherwise, a class or
