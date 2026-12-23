@@ -1641,3 +1641,25 @@ fn a_signature_leaves_out_its_comments() {
         Some("def walk(a,\n         b):")
     );
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        b"def multi():
+    (make()
+        .stage()
+        .done())
+    (Base
+        .register(Local))
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [("done", 4), ("stage", 3), ("register", 6), ("make", 2)]
+    );
+    assert_eq!(raw.registrations[0].line, 6);
+}
