@@ -224,6 +224,7 @@ lost, and what would reopen it.
 - [3.279 Reach a C# property's override or implementation from a use of the property it stands for](/design-docs/adr/3.279-csharp-property-dispatch.md)
 - [3.281 Walk from a property's use through the accessor it runs](/design-docs/adr/3.281-property-walks.md)
 - [3.282 Pick a declared C++ object's specialization by its type's template arguments](/design-docs/adr/3.282-cpp-declared-specializations.md)
+- [3.285 Bind a Python call on a module to what the module holds](/design-docs/adr/3.285-python-module-calls.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 
 ## crates/kartta-lang
