@@ -396,7 +396,9 @@ pub struct Conventions {
     pub type_constructions: TypeConstructions,
     /// The extensions, in any letter case, of the sources none of whose calls names a type, C's `c`: C looks a called
     /// name up apart from a struct's, a union's or an enumeration's tag and has no constructor, so such a call binds no
-    /// type and no constructor, where C++'s `T(1)` may construct the type it names. Empty where a language has no such
+    /// type and no constructor, where C++'s `T(1)` may construct the type it names. So does no call of a file that such
+    /// a source includes, directly or through other files, and no source includes that
+    /// [reads as C++](crate::scalar::names_cpp_source) by its own extension. Empty where a language has no such
     /// sources.
     pub type_free_sources: &'static [&'static str],
 }

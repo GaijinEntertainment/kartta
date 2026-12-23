@@ -1,7 +1,8 @@
 //! What a C++ object declared with an initializer in parentheses or braces calls: its class's constructor, else the
 //! class, where a `new` of the class calls the class. An object declared with no initializer calls them too, and
 //! narrows no call through a parent. A braced construction, `T{...}`, calls what `T(...)` calls. A construction of an
-//! enumeration or of an alias of no class calls nothing, and a call in a C source binds no type.
+//! enumeration or of an alias of no class calls nothing, and a call in a C source, or in a header that C sources and
+//! no C++ source include, binds no type.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -10,7 +11,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Limits};
+use kartta::{BuildOptions, Engine, Limits, Selector};
 use tempfile::TempDir;
 
 const CONSTRUCTIONS: &str = "namespace lib
@@ -255,6 +256,14 @@ const C_FILES: [(&str, &str); 4] = [
     ("src/use.cpp", CPP_OF_C_SYNTAX),
 ];
 
+const POINT: &str = "struct point { int x; };
+static inline struct point origin(void) { struct point at = {0}; return point(at); }
+";
+
+const INCLUDES_POINT: &str = "#include \"point.h\"\n";
+
+const INCLUDES_WRAPPER: &str = "#include \"wrapper.h\"\n";
+
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
     for (path, source) in files {
@@ -265,8 +274,9 @@ fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
         fs::write(path, source).expect("the file is written");
     }
     let languages = kartta_languages::select(&["cpp"]).expect("every name is known");
-    let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
-        .expect("the tree builds");
+    let mut options = BuildOptions::default();
+    options.stamps = true;
+    let outcome = Engine::build(tree.path(), &options, languages, None).expect("the tree builds");
     assert!(outcome.errors.is_empty());
     (tree, outcome.engine)
 }
@@ -508,4 +518,75 @@ fn a_call_in_a_c_source_binds_no_type_among_as_many_namesakes_as_the_graph_index
         .map(|reached| reached.symbol.qualified_name)
         .collect();
     assert_eq!(callers, ["use_cpp"]);
+}
+
+/// The definitions `origin` of the header at `path` calls.
+fn callees_of_origin(engine: &Engine, path: &str) -> Vec<String> {
+    let (_, graph) = engine.graph_of(path).expect("a language claims the file");
+    let walk = graph
+        .callees(Selector::new("origin", Some(path)), Limits::new(1))
+        .expect("the name is defined");
+    (walk.reached.iter())
+        .map(|reached| reached.symbol.qualified_name.to_owned())
+        .collect()
+}
+
+#[test]
+fn a_call_in_a_header_that_c_sources_and_no_cpp_source_reach_binds_no_type() {
+    let trees: [&[(&str, &str)]; 3] = [
+        &[("use.c", INCLUDES_POINT)],
+        &[("use.c", INCLUDES_WRAPPER), ("wrapper.h", INCLUDES_POINT)],
+        &[("use.c", INCLUDES_POINT), ("apart.h", INCLUDES_POINT)],
+    ];
+
+    for tree in trees {
+        let files = [&[("point.h", POINT)], tree].concat();
+        let (_tree, engine) = build(&files);
+
+        assert!(callees_of_origin(&engine, "point.h").is_empty(), "{tree:?}");
+    }
+}
+
+#[test]
+fn a_call_in_a_header_a_cpp_source_or_no_source_reaches_binds_the_type_it_names() {
+    let trees: [&[(&str, &str)]; 5] = [
+        &[],
+        &[("wrapper.h", INCLUDES_POINT)],
+        &[("use.c", INCLUDES_POINT), ("use.cpp", INCLUDES_POINT)],
+        &[
+            ("use.c", INCLUDES_POINT),
+            ("use.cc", INCLUDES_WRAPPER),
+            ("wrapper.h", INCLUDES_POINT),
+        ],
+        &[
+            ("use.c", "#include \"wrap.hpp\"\n"),
+            ("wrap.hpp", INCLUDES_POINT),
+        ],
+    ];
+
+    for tree in trees {
+        let files = [&[("point.h", POINT)], tree].concat();
+        let (_tree, engine) = build(&files);
+
+        assert_eq!(callees_of_origin(&engine, "point.h"), ["point"], "{tree:?}");
+    }
+}
+
+#[test]
+fn a_header_s_calls_follow_the_sources_that_include_it_across_refreshes() {
+    let (tree, mut engine) = build(&[("point.h", POINT), ("use.c", INCLUDES_POINT)]);
+    let mut bound = vec![callees_of_origin(&engine, "point.h")];
+
+    for source in [Some(INCLUDES_POINT), Some(""), Some(INCLUDES_POINT), None] {
+        let path = tree.path().join("use.cpp");
+        match source {
+            Some(source) => fs::write(path, source).expect("the file is written"),
+            None => fs::remove_file(path).expect("the file is removed"),
+        }
+        let refresh = (engine.refresh_paths(["use.cpp"], None)).expect("the tree refreshes");
+        assert_eq!(refresh.errors().count(), 0);
+        bound.push(callees_of_origin(&engine, "point.h"));
+    }
+
+    assert_eq!(bound, [&[][..], &["point"], &[], &["point"], &[]]);
 }

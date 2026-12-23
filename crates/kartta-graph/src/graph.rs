@@ -50,6 +50,7 @@ pub struct Graph {
     included_by: HashMap<Str, Vec<u32>, FixedState>,
     test_included_by: HashMap<Str, Vec<u32>, FixedState>,
     test_modules: OnceLock<HashSet<u32, FixedState>>,
+    type_free_headers: OnceLock<HashSet<u32, FixedState>>,
     parented: HashMap<Str, Vec<u32>, FixedState>,
     named_at_file_scope: HashMap<Str, Vec<u32>, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as most files of a language that has any hold none and most
@@ -299,6 +300,7 @@ impl Graph {
             included_by,
             test_included_by,
             test_modules,
+            type_free_headers,
             parented,
             named_at_file_scope,
             build_constraints,
@@ -337,6 +339,7 @@ impl Graph {
             + lists(included_by)
             + lists(test_included_by)
             + test_modules.get().map_or(0, HashSet::allocation_size)
+            + (type_free_headers.get()).map_or(0, HashSet::allocation_size)
             + lists(parented)
             + lists(named_at_file_scope)
             + build_constraints.allocation_size()
@@ -366,6 +369,7 @@ impl Graph {
     /// renumbers a few hundred of them, and every file once in a run of at least four thousand inserts at one place.
     pub fn insert(&mut self, extraction: &Extraction) {
         self.test_modules.take();
+        self.type_free_headers.take();
         let path = self.strings.intern(&extraction.file);
         let slot = if let Some(&held) = self.by_path.get(&path) {
             self.forget(held);
@@ -448,6 +452,7 @@ impl Graph {
             return false;
         };
         self.test_modules.take();
+        self.type_free_headers.take();
         self.forget(slot);
         self.task_terms.unbuild(slot, self.files.len());
         self.order.remove(slot);
@@ -861,12 +866,48 @@ impl Graph {
         modules
     }
 
+    // constraint: an include pastes a header's text into the file that includes it (C++ draft
+    // `source/preprocessor.tex`:711, [cpp.include]), so a header compiles as the language of each source that reaches
+    // it, and one that no source reaches, as a library's interface its tree does not use, shows none
     /// Whether no call of the file at `slot` names a type: the file is a source of
-    /// [`Conventions::type_free_sources`](kartta_lang::Conventions).
+    /// [`Conventions::type_free_sources`](kartta_lang::Conventions), or a file that such sources reach through
+    /// includes and no C++ source does.
     pub(crate) fn names_no_type(&self, slot: u32) -> bool {
         let sources = self.conventions.type_free_sources;
-        !sources.is_empty()
-            && path::has_extension(self.strings.resolve(self.file(slot).path), sources)
+        if sources.is_empty() {
+            return false;
+        }
+        let path = self.strings.resolve(self.file(slot).path);
+        path::has_extension(path, sources)
+            || self
+                .type_free_headers
+                .get_or_init(|| {
+                    let mut headers = self.pasted_from(|path| path::has_extension(path, sources));
+                    if !headers.is_empty() {
+                        let cpp = self.pasted_from(scalar::names_cpp_source);
+                        headers.retain(|slot| !cpp.contains(slot));
+                    }
+                    headers
+                })
+                .contains(&slot)
+    }
+
+    /// The files whose path `is_source` admits, and every file they reach through includes.
+    fn pasted_from(&self, is_source: impl Fn(&str) -> bool) -> HashSet<u32, FixedState> {
+        let mut pasted: HashSet<u32, FixedState> = (self.by_path.iter())
+            .filter(|&(&path, _)| is_source(self.strings.resolve(path)))
+            .map(|(_, &slot)| slot)
+            .collect();
+        let mut pending: Vec<u32> = pasted.iter().copied().collect();
+        while let Some(slot) = pending.pop() {
+            let includes = self.file(slot).includes.iter();
+            pending.extend(
+                includes
+                    .filter_map(|&target| self.slot_of(target))
+                    .filter(|&included| pasted.insert(included)),
+            );
+        }
+        pasted
     }
 
     fn definition(&self, slot: u32, symbol: &StoredSymbol) -> Definition<'_> {
