@@ -221,6 +221,7 @@ lost, and what would reopen it.
 - [3.273 Bind a Python call on a constructed local to the member its class holds or inherits](/design-docs/adr/3.273-python-constructed-receivers.md)
 - [3.274 Bind a bare Kotlin call to an extension only of a type a receiver in scope may be](/design-docs/adr/3.274-bare-extension-calls.md)
 - [3.275 Read a Rust type's name as the type its file imports](/design-docs/adr/3.275-rust-imported-types.md)
+- [3.279 Reach a C# property's override or implementation from a use of the property it stands for](/design-docs/adr/3.279-csharp-property-dispatch.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 
 ## crates/kartta-lang
