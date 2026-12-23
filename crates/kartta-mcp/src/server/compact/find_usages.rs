@@ -17,8 +17,10 @@
 //!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
 //!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
 //!   a field and the deeper levels; for a type others name as a parent, its implementations, and for a method, the
-//!   methods that override or implement it, at most [`IMPLEMENTORS`] of each.
-//!   A name's queries of one graph share what they resolve, so that graph resolves the name once for them all.
+//!   methods that override or implement it, at most [`IMPLEMENTORS`] of each. For a C# property, a callers walk one
+//!   level deep, with no cap, as its references have none, adds the users that reach it only through the property of
+//!   a parent it stands for. A name's queries of one graph share what they resolve, so that graph resolves the name
+//!   once for them all.
 //!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
 //!   includers, the references of each type it defines for its uses as a type and of each function or method read as
 //!   a value for those reads, and the implementations of each type others name as a parent; uses inside the file are
@@ -31,10 +33,10 @@
 //!   file-level users counted after them, or `file-level code of <n> files; no bound use inside a definition` where it
 //!   has those alone, or `no bound use` where it has neither, then a
 //!   block per file, those of test code last and marked, a line per use: its line number, that line as the file holds
-//!   it now, trimmed and cut at 160 bytes, and the kind of use, the definition it sits in, the method a call binds
-//!   through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. Past the
-//!   first level of callers, those in test code are counted on the level's line and not listed. A `~` mark names the
-//!   tier that bound a use the explicit set marks `likely`, as `~import` for one bound through what the caller's
+//!   it now, trimmed and cut at 160 bytes, and the kind of use, the definition it sits in, the method or property a
+//!   call binds through, a call in a closure ([ADR 3.261](/design-docs/adr/3.261-closure-calls.md)) and test code. Past
+//!   the first level of callers, those in test code are counted on the level's line and not listed. A `~` mark names
+//!   the tier that bound a use the explicit set marks `likely`, as `~import` for one bound through what the caller's
 //!   file imports or includes, `?` marks one it marks `guess`, and a legend ends an answer that holds a mark, saying
 //!   too that an unmarked use is bound exactly. The files whose top level uses the symbol, or calls a caller, follow
 //!   their level's blocks under a line that counts them, a block each with the first line that names it, marked as
@@ -400,7 +402,7 @@ pub(super) struct Row<'g> {
 /// How a row uses its subject.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Used<'g> {
-    /// Calls it, or reaches it through the method or the field it names.
+    /// Calls it, or reaches it through the method, the property or the field it names.
     Call(Option<Definition<'g>>),
     /// Touches it outside a call.
     Access(Access),
@@ -654,16 +656,7 @@ impl<'g> Ask<'g, '_> {
         let mut walked = Walked::default();
         if let Some(walk) = &walk {
             walked = Walked::of(walk, self.depth);
-            rows.extend(walk.reached.iter().map(|reached| Row {
-                file: reached.symbol.file,
-                line: reached.line,
-                depth: reached.depth,
-                used: Used::Call(reached.through),
-                holder: reached.symbol,
-                target: None,
-                confidence: reached.confidence,
-                in_closure: reached.in_closure,
-            }));
+            rows.extend(walk.reached.iter().map(caller));
             rows.extend(walk.self_call.iter().map(|own| Row {
                 file: symbol.file,
                 line: own.line,
@@ -691,6 +684,9 @@ impl<'g> Ask<'g, '_> {
             confidence: site.confidence,
             in_closure: site.in_closure,
         }));
+        if walk.is_none() {
+            rows.extend(users_through_a_parent(graph, queries, &symbol));
+        }
         let (implementors, implementors_left_out) = implementors(graph, &symbol);
         rows.extend(implementors);
         let (overrides, overrides_unlisted) = overrides(graph, &symbol);
@@ -1054,6 +1050,36 @@ fn left_out_below<'g>(
     left_out
 }
 
+/// The definitions that reach `symbol`, a property whose accessors its signature writes, as C#'s, only through the
+/// property of a base class or an interface that it stands for: its own sites hold no use of theirs.
+fn users_through_a_parent<'g>(
+    graph: &'g Graph,
+    queries: &mut Queries<'g>,
+    symbol: &Definition<'g>,
+) -> impl Iterator<Item = Row<'g>> {
+    (symbol.kind == SymbolKind::Field && graph.conventions().accessor_words.is_some())
+        .then(|| queries.callers(pinned(symbol), Limits::new(1)))
+        .flatten()
+        .into_iter()
+        .flat_map(|walk| walk.reached)
+        .filter(|reached| reached.through.is_some())
+        .map(|reached| caller(&reached))
+}
+
+/// A caller a walk reached, as a row of its call.
+const fn caller<'g>(reached: &kartta::Reached<'g>) -> Row<'g> {
+    Row {
+        file: reached.symbol.file,
+        line: reached.line,
+        depth: reached.depth,
+        used: Used::Call(reached.through),
+        holder: reached.symbol,
+        target: None,
+        confidence: reached.confidence,
+        in_closure: reached.in_closure,
+    }
+}
+
 /// The uses of `definition` outside a call that touch it as `access` keeps them, a type's uses as one or a function's
 /// reads as a value, as rows of a use of it: the segment analysis lists its callers and a value's users alone.
 fn uses_as<'g>(
@@ -1094,7 +1120,7 @@ fn direct<'s, 'g>(
         file: caller.symbol.file,
         line: caller.line,
         depth: 1,
-        used: if values {
+        used: if values && caller.through.is_none() {
             Used::Use
         } else {
             Used::Call(caller.through)
