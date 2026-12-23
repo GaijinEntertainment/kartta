@@ -3679,7 +3679,7 @@ impl<'g> Cascade<'g> {
             let mut members: Vec<SymbolAt> = found.collect();
             members.sort_by_key(|&at| self.graph.order_of(at));
             let (member, overloaded) =
-                self.member_of_the_specialization(caller, &rooted(argued), &members)?;
+                self.member_of_the_specialization(call, &rooted(argued), &members)?;
             return Ok((
                 member,
                 if overloaded {

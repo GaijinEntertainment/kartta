@@ -180,7 +180,7 @@ impl<'g> Cascade<'g> {
             return Some(Twin::Member(first));
         }
         let class = unargued(written);
-        let named = self.named_by(site, class, &classes);
+        let named = self.named_by(self.scope_around(site), class, &classes);
         let separator = self.conventions.scope_separator.unwrap_or("::");
         let elsewhere = named.is_empty() && class.contains(separator);
         let held = if named.is_empty() { classes } else { named };
@@ -272,12 +272,11 @@ impl<'g> Cascade<'g> {
 
     fn named_by(
         &self,
-        site: SymbolAt,
+        scope: &str,
         written: &str,
         classes: &[(SymbolAt, SymbolAt)],
     ) -> Vec<(SymbolAt, SymbolAt)> {
         let separator = self.conventions.scope_separator.unwrap_or("::");
-        let scope = self.scope_around(site);
         let depths: Vec<Option<usize>> = classes
             .iter()
             .map(|&(_, class)| holder_depth(self.qualified_name(class), written, scope, separator))
@@ -498,7 +497,7 @@ impl<'g> Cascade<'g> {
         }
         let tier: Vec<(SymbolAt, SymbolAt)> = tier.iter().map(|&class| (class, class)).collect();
         let class = unargued(written);
-        let named = self.named_by(call.caller_at(), class, &tier);
+        let named = self.named_by(self.scope_around(call.caller_at()), class, &tier);
         let held = match named.is_empty() {
             true if class.contains(separator) => return None,
             true => tier,
@@ -511,25 +510,36 @@ impl<'g> Cascade<'g> {
     // [basic.lookup.qual.general], and a scope written with template arguments names the specialization they pick, else
     // the primary template, `source/templates.tex:3944` [temp.spec.partial.match]; where the arguments pick no class
     // the graph holds, as a pattern, an alias or a dependent argument leaves them, the class the call reaches is
-    // unknown
-    /// Of `members`, the one of the class that the scope `written` names, picked by its template arguments as a
-    /// receiver's pick it, and whether that class holds another of `members`, an overload the call may mean instead.
-    /// Where they pick none: [`Miss::Undefined`] where the scope names a class of another scope than the members', or
-    /// where each class it may mean is an explicit specialization of other arguments, else [`Miss::Ambiguous`].
+    // unknown; the name of the scope is looked up from the scope around the call outwards, an alias template as a
+    // class is, `source/basic.tex:2005` [basic.lookup.unqual], so an alias nearer than every class of its name names
+    // the class
+    /// Of `members`, the one of the class that the scope `written` names, itself or through a type alias, picked by
+    /// its template arguments as a receiver's pick it, and whether that class holds another of `members`, an overload
+    /// the call may mean instead. Where they pick none: [`Miss::Undefined`] where the scope names another class than
+    /// the members', or where each class it may mean is an explicit specialization of other arguments, else
+    /// [`Miss::Ambiguous`].
     pub(crate) fn member_of_the_specialization(
         &self,
-        site: SymbolAt,
+        call: &Call,
         written: &str,
         members: &[SymbolAt],
     ) -> Result<(SymbolAt, bool), Miss> {
+        let site = call.caller_at();
         let classes: Vec<(SymbolAt, SymbolAt)> = members
             .iter()
             .filter_map(|&at| Some((at, self.class_holding(at)?)))
             .collect();
         let class = unargued(written);
-        let named = self.named_by(site, class, &classes);
+        let aliased = (without_arguments(written) == class)
+            .then(|| self.aliased_in_scope(call, class))
+            .flatten();
+        let (class, scope) = match &aliased {
+            Some((spelled, scope)) => (spelled.as_str(), *scope),
+            None => (class, self.scope_around(site)),
+        };
+        let named = self.named_by(scope, class, &classes);
         let separator = self.conventions.scope_separator.unwrap_or("::");
-        if named.is_empty() && class.contains(separator) {
+        if named.is_empty() && (aliased.is_some() || class.contains(separator)) {
             return Err(Miss::Undefined);
         }
         let held = in_site_file(site, if named.is_empty() { classes } else { named });
