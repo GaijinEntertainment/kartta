@@ -15,6 +15,7 @@
 
 use std::borrow::Cow;
 
+use crate::candidates::Candidates;
 use crate::resolution::Miss;
 use crate::resolve::{Call, Cascade, derives};
 use crate::stored::{StoredSymbol, SymbolAt};
@@ -470,6 +471,40 @@ impl<'g> Cascade<'g> {
             Twin::Member(class) => Some(class),
             Twin::Namesake(_) | Twin::Unnamed(_) => None,
         }
+    }
+
+    // constraint: an object declaration runs a constructor of the type it spells (C++ draft
+    // `source/declarations.tex:5147`, [dcl.init.general]), and template arguments name the specialization they are
+    // equal to before the primary template (clang `lib/Sema/SemaTemplate.cpp:3740`, `Sema::CheckTemplateIdType`)
+    /// The class that `call`, which an object declaration records on a receiver that spells the object's type,
+    /// constructs: of the several classes of its name nearest its file, the first that the receiver's scopes and
+    /// template arguments pick as they pick a member's class. `None` where they pick none, and for a call of a method,
+    /// whose `candidates` hold no class.
+    pub(crate) fn class_declared(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'_>,
+    ) -> Option<SymbolAt> {
+        let separator = self.conventions.scope_separator?;
+        let receiver = self.named_receiver(call)?;
+        let written = self.graph.strings.resolve(receiver);
+        if !written.contains('<') {
+            return None;
+        }
+        let classes = kept(&candidates.targets, |&at| derives(self.graph.sym(at).kind));
+        let tier = self.tier_spelled(call, (call.callee, written), &classes);
+        if tier.len() < 2 {
+            return None;
+        }
+        let tier: Vec<(SymbolAt, SymbolAt)> = tier.iter().map(|&class| (class, class)).collect();
+        let class = unargued(written);
+        let named = self.named_by(call.caller_at(), class, &tier);
+        let held = match named.is_empty() {
+            true if class.contains(separator) => return None,
+            true => tier,
+            false => named,
+        };
+        (self.specialization((written, Spelled::Receiver), &held)).map(Twin::member)
     }
 
     // constraint: a qualified name is looked up in the class its scope names, C++ draft `source/basic.tex:2461`

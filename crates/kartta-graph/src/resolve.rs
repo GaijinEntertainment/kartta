@@ -2336,6 +2336,9 @@ impl<'g> Cascade<'g> {
             OwnerMember::Ambiguous => return Err(Miss::Ambiguous),
             OwnerMember::Outside => return Err(Miss::Undefined),
             OwnerMember::Elsewhere => {
+                if let Some(class) = self.class_declared(call, &candidates) {
+                    return Ok((class, confidence::RECEIVER));
+                }
                 on_a_value = Call {
                     receiver: self.empty_receiver.or(call.receiver),
                     ..*call
