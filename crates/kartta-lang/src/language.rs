@@ -724,6 +724,11 @@ pub enum Receivers {
     /// leaves the empty receiver. Without one, a union of no type the graph holds binds no member, and any other binds
     /// by the member's name alone, where one of the caller's own file answers only if a type above one of the union's
     /// types owns it or one of them is an alias.
+    ///
+    /// A receiver that starts with `..` spells a value whose type the calling file shows to lie outside the tree,
+    /// `..Vec` with the type's name, or `..` alone where the file spells none. A path that starts at a type the graph
+    /// holds no definition of, `Request::builder()::method()`, spells such a value too, unless it ends in a `|` with no
+    /// value after it, `Slab::get()|`, which says that one of its calls may hand back a type of the tree.
     ReturnPaths,
     /// As [`Receivers::Owners`], where a receiver can also spell a property the extraction cannot read from its file,
     /// `->name`. The graph walks up from the caller's class to the nearest type that declares a field of the name,

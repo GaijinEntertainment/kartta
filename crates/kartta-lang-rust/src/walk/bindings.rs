@@ -4,7 +4,7 @@ use kartta_lang::tree::named_child_nodes;
 use tree_sitter::Node;
 
 use super::Emitter;
-use super::declared::LocalType;
+use super::declared::{LocalType, payload_type};
 
 // constraint: a region hides the names bound in it: a function and a closure their parameters, a match arm its
 // pattern, a `for` its pattern in its body, an `if let` or a `while let` its pattern in the operands after it and the
@@ -158,8 +158,9 @@ impl<'a> Emitter<'a> {
         let source = self.source;
         let mut names = Vec::new();
         for pattern in patterns {
+            let held = payload_type(pattern, source);
             pattern_bindings(pattern, &mut |name| {
-                names.push((&source[name.byte_range()], None));
+                names.push((&source[name.byte_range()], held.clone()));
             });
         }
         names

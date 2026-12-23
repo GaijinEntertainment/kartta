@@ -4,15 +4,17 @@ use kartta_lang::tree::named_child_nodes;
 use tree_sitter::Node;
 
 use super::calls::{own_field, value_receiver};
-use super::places::FileTypes;
+use super::places::{FileTypes, OUTSIDE, Place};
 use super::syntax::type_base;
 use super::{Emitter, SymbolId};
 
 // constraint: a method call on a parameter whose type its function declares names that type; `written` is the type's
 // path in the source, `value` the parameter's name, which the receiver falls back to where the file cannot tell the
 // type is one the tree may hold, and which a chain has none of, and `module` the chain of the inline module around the
-// call, whose `use`s it sees, `module_end` that module's end, which keys the `use`s of its blocks, and `local` whether
-// a `let` or a call names the type
+// call, whose `use`s it sees, `module_end` that module's end, which keys the `use`s of its blocks, `local` whether
+// a `let` or a call names the type, `hands_back` whether a method of the type may return a type of the tree, one its
+// arguments name or, for a local, one the compiler infers, and `payload` whether the value is what a variant of the
+// type holds, never the type itself
 #[derive(Clone)]
 pub(super) struct DeclaredReceiver {
     pub(super) written: Range<usize>,
@@ -20,6 +22,8 @@ pub(super) struct DeclaredReceiver {
     pub(super) module: Option<String>,
     pub(super) module_end: Option<usize>,
     pub(super) local: bool,
+    pub(super) hands_back: bool,
+    pub(super) payload: bool,
 }
 
 // constraint: what a `DeclaredReceiver` decides once the walk ends: a call's receiver, or a function's returned type
@@ -30,13 +34,20 @@ pub(super) enum Kept {
 
 // constraint: what a binding holds: the path of its type in the source, written in its function or, for a field a
 // struct pattern binds, in the struct's declaration; or, for a `let` of a method call or a field of a struct the file
-// does not give, the place in `returned_locals` of the path the graph reads
+// does not give, the place in `returned_locals` of the path the graph reads; or the path of the enum whose variant
+// holds it; or a type no item declares, a pointer or a primitive
 #[derive(Clone)]
 pub(super) enum LocalType {
     Written(Range<usize>),
     Field(Range<usize>),
     Returned(usize),
+    Payload(Range<usize>),
+    Outside,
 }
+
+// constraint: the enums of the toolchain whose variants hold a type of the toolchain, never one of their own type
+// parameters as `Option` does, so a value a variant's pattern binds has no method of a type of the tree
+const PAYLOADS: [&str; 4] = ["Component", "Entry", "IpAddr", "SocketAddr"];
 
 // constraint: the most calls a receiver's path spells, which covers a builder's chain and bounds what it stores
 const MAX_RETURNS: usize = 8;
@@ -61,11 +72,11 @@ impl Emitter<'_> {
             };
             let source = self.source;
             if let Some(name) = plain_name(pattern)
-                && let Some(named) = named_type(declared, function, source)
+                && let Some(held) = declared_as(declared, function, source)
                 && let Some(region) = self.regions.last_mut()
                 && let Some(declared) = region.names.get_mut(&source[name.byte_range()])
             {
-                declared.get_or_insert(LocalType::Written(named.byte_range()));
+                declared.get_or_insert(held);
             }
         }
     }
@@ -90,8 +101,7 @@ impl Emitter<'_> {
         plain_name(local.child_by_field_name("pattern")?)?;
         let source = self.source;
         if let Some(declared) = local.child_by_field_name("type") {
-            let named = named_type(declared, enclosing_function(local)?, source)?;
-            return Some(LocalType::Written(named.byte_range()));
+            return declared_as(declared, enclosing_function(local)?, source);
         }
         let (held, unwrapped) = peeled(local.child_by_field_name("value")?, false, source);
         if let Some(path) = constructed_path(held, source) {
@@ -144,7 +154,11 @@ impl Emitter<'_> {
             };
             if let Some(structure) = structure {
                 *typed = declared_field(structure, name, source)
-                    .map(|declared| LocalType::Field(declared.byte_range()));
+                    .and_then(|declared| declared_as(declared, structure, source))
+                    .map(|held| match held {
+                        LocalType::Written(written) => LocalType::Field(written),
+                        held => held,
+                    });
             } else if let Some((owner, own, declared)) = &elsewhere {
                 let field = String::from_utf8_lossy(&source[name.byte_range()]);
                 self.returned_locals
@@ -189,7 +203,7 @@ impl Emitter<'_> {
                     let structure = declaring_struct(chain, &written)?;
                     (written, structure)
                 }
-                LocalType::Returned(_) => return None,
+                LocalType::Returned(_) | LocalType::Payload(_) | LocalType::Outside => return None,
             };
             let declared = around.descendant_for_byte_range(written.start, written.end)?;
             let named = held_type(declared, around, source)?;
@@ -214,7 +228,8 @@ impl Emitter<'_> {
         }
         let source = self.source;
         let function = call.child_by_field_name("function")?;
-        let function = if function.kind() == "generic_function" {
+        let names_a_type = function.kind() == "generic_function";
+        let function = if names_a_type {
             function.child_by_field_name("function")?
         } else {
             function
@@ -232,12 +247,16 @@ impl Emitter<'_> {
                 None => self.chain_at(operand, calls + 1)?,
             },
         };
+        if owner.starts_with(OUTSIDE) {
+            return None;
+        }
         let owner = owner.split('|').next().unwrap_or(&owner);
         let method = String::from_utf8_lossy(&source[method.byte_range()]);
         let mark = if unwrapped { "?" } else { "" };
         let path = format!("{owner}::{method}(){mark}");
         let declared = declared.map(|declared| DeclaredReceiver {
             value: None,
+            hands_back: declared.hands_back || names_a_type,
             ..declared
         });
         Some((path, own, declared))
@@ -282,6 +301,27 @@ impl Emitter<'_> {
         }
     }
 
+    // constraint: an alias names the type it stands for (Rust Reference at 3989fe91, src/items/type-aliases.md:12,
+    // `items.type.intro`), so a value of an alias of a pointer or of a type of the toolchain is one from outside the
+    // tree; a type an `impl` or a trait declares is another item
+    pub(super) fn alias(&mut self, item: Node<'_>) {
+        if !self.types.is_empty() {
+            return;
+        }
+        let Some((name, aliased)) = item
+            .child_by_field_name("name")
+            .zip(item.child_by_field_name("type"))
+        else {
+            return;
+        };
+        let aliased = match declared_as(aliased, item, self.source) {
+            Some(LocalType::Written(written)) => Some(self.declared_at(written, false, None)),
+            Some(_) => None,
+            None => return,
+        };
+        self.aliases.push((name.byte_range(), aliased));
+    }
+
     fn value_type(
         &self,
         declared: Node<'_>,
@@ -310,6 +350,15 @@ impl Emitter<'_> {
             LocalType::Written(written) | LocalType::Field(written) => {
                 self.receiver_of(written, local, Some(value))
             }
+            LocalType::Payload(written) => {
+                let (owner, own, declared) = self.receiver_of(written, local, Some(value))?;
+                let declared = declared.map(|declared| DeclaredReceiver {
+                    payload: true,
+                    ..declared
+                });
+                Some((owner, own, declared))
+            }
+            LocalType::Outside => Some((OUTSIDE.to_owned(), false, None)),
             LocalType::Returned(at) => {
                 let (path, own, declared) = &self.returned_locals[at];
                 let spelled = value_receiver(&self.source[value.byte_range()]);
@@ -339,8 +388,10 @@ impl Emitter<'_> {
             let path = format!("{owner}::.{name}|{}", value_receiver(spelled));
             return Some((path, true, None));
         };
-        let written = declared_field(structure, field, source)?;
-        self.receiver_of(written.byte_range(), false, Some(field))
+        match declared_as(declared_field(structure, field, source)?, structure, source)? {
+            LocalType::Written(written) => self.receiver_of(written, false, Some(field)),
+            _ => Some((OUTSIDE.to_owned(), false, None)),
+        }
     }
 
     fn receiver_of(
@@ -359,14 +410,24 @@ impl Emitter<'_> {
             .unwrap_or(&spelled)
             .trim()
             .to_owned();
-        let declared = DeclaredReceiver {
+        Some((owner, false, Some(self.declared_at(written, local, value))))
+    }
+
+    fn declared_at(
+        &self,
+        written: Range<usize>,
+        local: bool,
+        value: Option<Node<'_>>,
+    ) -> DeclaredReceiver {
+        DeclaredReceiver {
+            hands_back: (local && value.is_some()) || takes_a_type(&self.source[written.end..]),
             written,
             value: value.map(|value| value.byte_range()),
             module: self.modules.last().map(|module| module.chain.clone()),
             module_end: self.modules.last().map(|module| module.end),
             local,
-        };
-        Some((owner, false, Some(declared)))
+            payload: false,
+        }
     }
 
     // constraint: each receiver recorded on a declared type waits for the whole file, whose `use`s and declarations
@@ -383,21 +444,17 @@ impl Emitter<'_> {
         let types = FileTypes::of(self);
         for (kept, declared) in declared_receivers {
             let written = types.path(&declared);
-            let shown = types.shows(&declared, &written);
-            if shown && types.keeps_the_path(&written) {
+            let place = types.place(&declared, &written);
+            if place == Place::Shown && !declared.payload && types.keeps_the_path(&written) {
                 let at = declared.written.start;
-                typed_paths.push((written.into_owned(), at, declared.module_end));
+                typed_paths.push((written.to_string(), at, declared.module_end));
             }
             match kept {
-                _ if shown => {}
                 Kept::Call(call) => {
-                    calls[call].receiver = Some(
-                        declared
-                            .value
-                            .map_or_else(String::new, |value| value_receiver(&self.source[value])),
-                    );
+                    types.settle_receiver(&mut calls[call], &declared, (&written, place));
                 }
-                Kept::Returned(symbol) => unshown_returns.push(symbol),
+                Kept::Returned(symbol) if place != Place::Shown => unshown_returns.push(symbol),
+                Kept::Returned(_) => {}
             }
         }
         self.raw.calls = calls;
@@ -408,12 +465,38 @@ impl Emitter<'_> {
     }
 }
 
+// constraint: a name `E::V(name)` binds holds what the variant does, told where the file shows `E` to be one of
+// `PAYLOADS`; a variant a `use` brings bare names no enum
+pub(super) fn payload_type(pattern: Node<'_>, source: &[u8]) -> Option<LocalType> {
+    if pattern.kind() != "tuple_struct_pattern" {
+        return None;
+    }
+    let named = pattern
+        .child_by_field_name("type")?
+        .child_by_field_name("path")?;
+    let last = named.child_by_field_name("name").unwrap_or(named);
+    let spelled = std::str::from_utf8(&source[last.byte_range()]).ok()?;
+    (PAYLOADS.contains(&spelled)).then(|| LocalType::Payload(named.byte_range()))
+}
+
 fn plain_name(pattern: Node<'_>) -> Option<Node<'_>> {
     match pattern.kind() {
         "identifier" => Some(pattern),
         "mut_pattern" => named_child_nodes(pattern).find(|inner| inner.kind() == "identifier"),
         _ => None,
     }
+}
+
+// constraint: whether the type whose name ends where `after` starts is written with a type argument, past lifetimes
+fn takes_a_type(after: &[u8]) -> bool {
+    let after = after.trim_ascii_start();
+    let after = after.strip_prefix(b"::").unwrap_or(after);
+    after.strip_prefix(b"<").is_some_and(|arguments| {
+        (arguments.split(|&byte| byte == b'>').next().into_iter())
+            .flat_map(|arguments| arguments.split(|&byte| byte == b','))
+            .map(<[u8]>::trim_ascii_start)
+            .any(|argument| !argument.is_empty() && !argument.starts_with(b"'"))
+    })
 }
 
 fn binding_name(pattern: Node<'_>) -> Option<Node<'_>> {
@@ -543,8 +626,9 @@ fn constructed_name<'t>(path: Node<'t>, function: Node<'_>, source: &[u8]) -> Op
     names_a_type(named, source).then_some(named)
 }
 
-// constraint: the type a declared `Option<T>` or `Result<T, E>` holds, through a path or an alias of the name; `named`
-// is the node `named_type` gives for the declaration, the base of its generic type
+// constraint: the type a declared `Option<T>` or `Result<T, E>` holds, through a path or an alias of the name, and none
+// where `T` is another of the two, which a chain may unwrap in turn; `named` is the node `named_type` gives for the
+// declaration, the base of its generic type
 fn held_type<'t>(named: Node<'t>, around: Node<'_>, source: &[u8]) -> Option<Node<'t>> {
     if !is_a_wrapper(named, source) {
         return None;
@@ -553,7 +637,7 @@ fn held_type<'t>(named: Node<'t>, around: Node<'_>, source: &[u8]) -> Option<Nod
         .parent()
         .filter(|parent| parent.kind() == "generic_type")?;
     let held = named_child_nodes(generic.child_by_field_name("type_arguments")?).next()?;
-    named_type(unpinned(held, source), around, source)
+    named_type(unpinned(held, source), around, source).filter(|held| !is_a_wrapper(*held, source))
 }
 
 // constraint: a method call on a `Pin<P>` reaches what `P` points to
@@ -590,7 +674,8 @@ fn names_a_type(path: Node<'_>, source: &[u8]) -> bool {
 
 fn field_type<'t>(field: Node<'t>, source: &[u8]) -> Option<(Node<'t>, Node<'t>)> {
     let structure = own_struct(field, source)?;
-    Some((declared_field(structure, field, source)?, structure))
+    let declared = declared_field(structure, field, source)?;
+    Some((named_type(declared, structure, source)?, structure))
 }
 
 fn own_struct<'t>(node: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
@@ -632,11 +717,32 @@ fn declared_field<'t>(structure: Node<'t>, field: Node<'_>, source: &[u8]) -> Op
     .find(|declared| {
         (declared.child_by_field_name("name")).is_some_and(|name| spelled(name) == spelled(field))
     })?;
-    named_type(declared.child_by_field_name("type")?, structure, source)
+    declared.child_by_field_name("type")
+}
+
+// constraint: what a parameter, a field or a `let` of the declared type holds; a pointer, a slice, a primitive and a
+// function pointer take their methods from the core library alone (Rust Reference at 3989fe91,
+// items/implementations.md, `items.impl.inherent.coherence`), so a method call on one reaches no member of a type of
+// the tree
+fn declared_as(declared: Node<'_>, around: Node<'_>, source: &[u8]) -> Option<LocalType> {
+    let pointee = pointee(declared, source)?;
+    if matches!(
+        pointee.kind(),
+        "pointer_type" | "array_type" | "primitive_type" | "function_type"
+    ) {
+        return Some(LocalType::Outside);
+    }
+    ungeneric_type(pointee, around, source).map(|named| LocalType::Written(named.byte_range()))
 }
 
 // constraint: the node whose text is the path of the type a parameter names, a type or a trait
 fn named_type<'t>(declared: Node<'t>, function: Node<'_>, source: &[u8]) -> Option<Node<'t>> {
+    ungeneric_type(pointee(declared, source)?, function, source)
+}
+
+// constraint: the type a method call on the declared one reaches through references, `Box`, `Rc` and `Arc`, without
+// its arguments
+fn pointee<'t>(declared: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
     let mut declared = declared;
     loop {
         declared = match declared.kind() {
@@ -649,7 +755,7 @@ fn named_type<'t>(declared: Node<'t>, function: Node<'_>, source: &[u8]) -> Opti
                     base
                 }
             }
-            _ => return ungeneric_type(declared, function, source),
+            _ => return Some(declared),
         };
     }
 }
