@@ -367,11 +367,14 @@ impl<'s> Emitter<'s> {
             "dot_index_expression" | "method_index_expression"
         )
         .then(|| owner.unwrap_or_default());
+        let named = (name.child_by_field_name("method"))
+            .or_else(|| name.child_by_field_name("field"))
+            .unwrap_or(name);
         self.raw.calls.push(CallRef::new(
             self.scopes.last().map_or(FILE_SCOPE, |scope| scope.id),
             callee,
             receiver,
-            line(node.start_position().row),
+            line(named.start_position().row),
         ));
     }
 }
