@@ -950,3 +950,22 @@ fn a_type_test_narrows_the_receiver_it_names_on_the_right_of_its_and() {
         Some(&Receiver::Path("Source".to_owned()))
     );
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        "class Chain {
+  void multi() {
+    make()
+      .stage()
+      .new Inner();
+  }
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(lines, [("Inner", 5), ("stage", 4), ("make", 3)]);
+}

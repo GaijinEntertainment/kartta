@@ -1146,3 +1146,25 @@ fn a_receiver_keeps_the_type_arguments_its_declaration_names_by_their_java_names
         ]
     );
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        "fun multi() {
+  make()
+    .stage()
+    ?.done { 1 }
+  val made = pkg
+    .Widget(1)
+}
+",
+    );
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        lines,
+        [("done", 4), ("stage", 3), ("make", 2), ("Widget", 6)]
+    );
+}
