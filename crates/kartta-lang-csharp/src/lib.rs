@@ -63,7 +63,9 @@
 //! its `this` parameter's value as an argument, and a method of its name beside it that extends no type and takes the
 //! call binds ahead of it. A call bound to a method reaches each method of a class below
 //! that overrides or implements it, one whose parameters take the same types, a name that reads as a type parameter of
-//! the base, `T` or `T` and a word, `TKey`, taking any type. A call written on a value of a generic type declared
+//! the base, `T` or `T` and a word, `TKey`, taking any type. Of an interface's methods, a method implements one only
+//! where it is `public` or an explicit implementation, the latter one of the interface it names alone, which no bare
+//! name binds. A call written on a value of a generic type declared
 //! with its type arguments, `IBox<Item>`, reaches no method of a class whose base types give that type another
 //! argument: at a type parameter declared `out`, a type of the repository that is not the receiver's argument or below
 //! it, at one declared `in`, one that the receiver's argument is not and is not below, and at any other, another type;
@@ -105,10 +107,10 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExtensionCallers,
-    Implements, InheritedMembers, Language, LibraryTypes, MemberCalls, NamespaceTypes, OwnMembers,
-    RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins,
-    TypeArguments, TypeParts, UntypedMembers,
+    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExplicitMember,
+    ExtensionCallers, Implements, ImplementsMember, InheritedMembers, Language, LibraryTypes,
+    MemberCalls, NamespaceTypes, OwnMembers, RawExtraction, ReceiverMembers, Receivers, Repository,
+    Resolver, SameMethod, Twins, TypeArguments, TypeParts, UntypedMembers,
 };
 
 use crate::resolve::Namespaces;
@@ -152,11 +154,14 @@ const CONVENTIONS: Conventions = {
     conventions.declared_types = DeclaredTypes::Nominal(TypeArguments(arguments::rule_out));
     // constraint: a method overrides a class's method only where it is declared `override`, C# standard
     // `classes.md`:3092, and implements an interface's where it is public, by its signature and its `static`
-    // modifier, `interfaces.md`:1121-1124 and Roslyn's `TypeSymbol.cs`:2268, and so does a property,
-    // `classes.md`:4553 and `interfaces.md`:1153
+    // modifier, `interfaces.md`:1121-1124 and Roslyn's `TypeSymbol.cs`:2268, an explicit implementation the member of
+    // the interface it names alone, `interfaces.md`:1123, and so does a property, `classes.md`:4553 and
+    // `interfaces.md`:1153
     conventions.implements = Implements::ClassOrInterface {
         class: SameMethod(overrides::overrides),
-        interface: SameMethod(overrides::implements),
+        alike: SameMethod(overrides::are_written_alike),
+        interface: ImplementsMember(overrides::implements),
+        explicit: ExplicitMember(overrides::is_explicit),
     };
     // constraint: overload resolution keeps the applicable candidates and picks the best by the conversions of the
     // arguments' types, C# standard `expressions.md` 12.6.4
