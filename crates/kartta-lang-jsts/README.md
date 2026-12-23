@@ -65,7 +65,8 @@ module declares never binds it.
 
 A function an object literal holds as a property or a method is local to the code around it too. Outside its body such a
 function is reached only by a call through a receiver or by a bare call of a parameter or of a name a pattern binds,
-each of which calls a value.
+each of which calls a value. A call on the name an `import * as` binds names an export of the module, so it reaches such
+a function only where no free definition answers, and only one of the caller's file or of what it imports.
 
 Inside a definition, each read, write and update of a member or a module-level value is a data site. What a member binds
 depends on what it is taken on:
