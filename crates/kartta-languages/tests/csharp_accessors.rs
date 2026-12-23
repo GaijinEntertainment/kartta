@@ -91,9 +91,36 @@ const BOX: &str = concat!(
     "}\n",
 );
 
+const PARTS: &str = "\
+namespace Demo;
+
+public interface IMark
+{
+    int Mark { get; }
+}
+
+public class Level : IMark
+{
+    public virtual int Mark => 1;
+}
+
+public partial class Low : IMark
+{
+    public override int Mark => 2;
+
+    public int Above() => base.Mark;
+}
+
+public partial class Low : Level { }
+";
+
 fn build() -> (TempDir, Engine) {
+    build_from(BOX)
+}
+
+fn build_from(source: &str) -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
-    fs::write(tree.path().join("Box.cs"), BOX).expect("the file is written");
+    fs::write(tree.path().join("Box.cs"), source).expect("the file is written");
     let languages = kartta_languages::select(["csharp"]).expect("the language is known");
     let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
         .expect("the tree builds");
@@ -202,5 +229,17 @@ fn an_object_initializer_calls_the_init_accessor_it_runs() {
         callees(graph, "Demo.Box.Make").contains(&"Demo.Box.Start".to_owned()),
         "Start = 2 in new Box {{ Start = 2 }} runs Start's init accessor: {:?}",
         callees(graph, "Demo.Box.Make")
+    );
+}
+
+#[test]
+fn a_read_on_base_calls_the_property_of_the_class_another_part_extends() {
+    let (_tree, engine) = build_from(PARTS);
+    let (_, graph) = engine.graph_of("Box.cs").expect("C# claims the file");
+
+    assert_eq!(
+        callees(graph, "Demo.Low.Above"),
+        ["Demo.Level.Mark"],
+        "the first part names an interface alone, whose property base does not read"
     );
 }

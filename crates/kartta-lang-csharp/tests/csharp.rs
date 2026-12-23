@@ -1322,6 +1322,29 @@ fn each_member_a_conditional_access_chain_binds_first_reads_the_value_of_its_con
 }
 
 #[test]
+fn a_member_read_on_base_keeps_the_base_receiver_and_not_the_class_it_names() {
+    let raw = extract(concat!(
+        "class Low : Level\n",
+        "{\n",
+        "    public int Above(Level level) => base.Mark + level.Mark + this.Mark;\n",
+        "}\n",
+    ));
+    let receivers: Vec<&Receiver> = (raw.uses.iter())
+        .filter(|site| site.name == "Mark")
+        .map(|site| &site.receiver)
+        .collect();
+
+    assert_eq!(
+        receivers,
+        [
+            &Receiver::Path("base".to_owned()),
+            &Receiver::Path("Level".to_owned()),
+            &Receiver::Own
+        ]
+    );
+}
+
+#[test]
 fn an_extension_method_names_the_type_of_its_this_parameter_as_its_parent_as_a_receiver_names_it() {
     let raw = extract(concat!(
         "namespace Fx;\n",

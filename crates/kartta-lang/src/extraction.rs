@@ -435,7 +435,9 @@ pub enum Receiver {
     /// member of it. The name binds a member of the enclosing member's owner.
     Own,
     /// A value of the type the path spells, as the language's [`Receivers`](crate::Receivers) convention says, or
-    /// empty where the language cannot name that type. The name binds a member: a field, or a method taken as a value.
+    /// empty where the language cannot name that type, or one of the language's
+    /// [`base_receivers`](crate::Conventions::base_receivers), as C#'s `base`, for the enclosing class's base. The name
+    /// binds a member: a field, a property, or a method taken as a value.
     Path(String),
 }
 
