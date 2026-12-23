@@ -7,10 +7,11 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
-    BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
-    FreeFunctions, ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers,
-    LocalFunctions, MemberCalls, ModuleMembers, NamespaceCalls, Overloads, OwnMembers, Receivers,
-    Recursion, SymbolFlags, SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
+    BareReceivers, BuiltApart, CallableRole, CallsApart, CallsOnValues, Conventions, DeclaredTypes,
+    FILE_SCOPE, FreeFunctions, ImportBinding, IncludeReach, IncludedRuntimeMembers,
+    InheritedMembers, LocalFunctions, MemberCalls, ModuleMembers, NamespaceCalls, Overloads,
+    OwnMembers, Receivers, Recursion, SymbolFlags, SymbolKind, Twins, TypeConstructions,
+    UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -2452,10 +2453,30 @@ impl<'g> Cascade<'g> {
                         && !self.extends_a_type_outside(call, at))
                 {
                     Err(Miss::NotAdmitted)
+                } else if tier == confidence::SAME_FILE && self.guesses_in_the_file(call) {
+                    Ok((at, self.guess_in_the_file(call, at)))
                 } else {
                     Ok((at, self.library_guess_or(call, at, tier)))
                 }
             })
+    }
+
+    /// Whether `call` is on a value of no known type in a language where the caller's own file does not settle it.
+    fn guesses_in_the_file(&self, call: &Call) -> bool {
+        self.conventions.calls_on_values == CallsOnValues::GuessedInFile
+            && call.receiver.is_some()
+            && call.receiver == self.empty_receiver
+    }
+
+    /// The confidence at which the definition of its own file at `at` answers `call`, made on a value of no known type.
+    fn guess_in_the_file(&self, call: &Call, at: SymbolAt) -> u8 {
+        let caller = call.caller_at();
+        let owner = self.owner(at);
+        if at == caller || owner.is_some() && owner == self.owner(caller) {
+            confidence::FIRST_PARTY
+        } else {
+            confidence::UNIQUE
+        }
     }
 
     /// Whether a type of the union `call` is made on owns `at`, or inherits a member of the owner of `at`.

@@ -1,6 +1,6 @@
 //! Call resolution through the public queries: each tier of the cascade, and what each query answers and leaves out.
 
-use kartta_graph::{Candidate, Graph, Limits, Miss, Selector, SiteQuery, Walk};
+use kartta_graph::{Candidate, Graph, Limits, Miss, Selector, SiteQuery, Walk, confidence};
 use kartta_lang::{
     BareReceivers, CallRef, Callable, CallableRole, CallsOnValues, Conventions, DefaultImports,
     Extraction, FILE_SCOPE, FreeFunctions, ImportBinding, IncludeReach, IncludeRef,
@@ -4137,6 +4137,79 @@ fn a_member_call_on_a_value_binds_no_nearby_member_where_the_language_guesses_no
 
     assert_eq!(callees(&nearby, "run"), Vec::<String>::new());
     assert_eq!(callees(&the_one, "run"), ["b/y.cpp:1@60"]);
+}
+
+#[test]
+fn a_member_call_on_a_value_binds_its_own_file_as_likely_where_the_language_guesses_there() {
+    let bound = |guesses: CallsOnValues, calls: Vec<CallRef>| {
+        let mut conventions = Conventions::default();
+        conventions.calls_on_values = guesses;
+        let caller = file(
+            "a/x.ts",
+            vec![
+                function("run", 1),
+                member("Path", "join", SymbolKind::Method, 20),
+                member("Path", "clean", SymbolKind::Method, 30),
+                member("Url", "join", SymbolKind::Method, 40),
+                function("trim", 50),
+            ],
+            calls,
+        );
+        let near = file(
+            "a/y.ts",
+            vec![member("Near", "fold", SymbolKind::Method, 60)],
+            Vec::new(),
+        );
+        let far = file(
+            "b/z.ts",
+            vec![member("Far", "fold", SymbolKind::Method, 70)],
+            Vec::new(),
+        );
+        let graph = graph_of(conventions, &[caller, near, far]);
+        let mut bound: Vec<_> = (graph.call_sites("a/x.ts").expect("the file is held").iter())
+            .map(|site| {
+                let (at, confidence) = site.binding.as_ref().expect("the tree defines the name");
+                (site.line, at.line, *confidence)
+            })
+            .collect();
+        bound.sort_unstable();
+        bound
+    };
+
+    assert_eq!(
+        bound(
+            CallsOnValues::GuessedInFile,
+            vec![
+                member_call(0, "", "clean", 2),
+                member_call(0, "", "trim", 3),
+                member_call(0, "", "run", 4),
+                member_call(0, "", "fold", 5),
+                member_call(0, "Path", "clean", 6),
+                call(0, "trim", 7),
+                member_call(1, "", "clean", 21),
+                member_call(2, "", "clean", 31),
+                member_call(3, "", "clean", 41),
+            ]
+        ),
+        [
+            (2, 30, confidence::UNIQUE),
+            (3, 50, confidence::UNIQUE),
+            (4, 1, confidence::FIRST_PARTY),
+            (5, 60, confidence::SAME_DIR),
+            (6, 30, confidence::RECEIVER),
+            (7, 50, confidence::SAME_FILE),
+            (21, 30, confidence::FIRST_PARTY),
+            (31, 30, confidence::FIRST_PARTY),
+            (41, 30, confidence::UNIQUE),
+        ]
+    );
+    assert_eq!(
+        bound(
+            CallsOnValues::NearestGuessed,
+            vec![member_call(1, "", "clean", 21)]
+        ),
+        [(21, 30, confidence::SAME_FILE)]
+    );
 }
 
 #[test]

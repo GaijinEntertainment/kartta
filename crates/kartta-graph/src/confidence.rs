@@ -52,6 +52,10 @@ pub const RECEIVER: u8 = 85;
 /// interface, or one an implementation gives a type the graph does not hold, and one on a value whose type the caller's
 /// file shows to lie outside the graph binds no other member at any tier. A name that another type of the graph bears
 /// beside such an alias keeps this tier.
+///
+/// Under [`kartta_lang::CallsOnValues::GuessedInFile`], a member call on the empty receiver binds a definition of the
+/// caller's own file at [`UNIQUE`] at most, and the caller itself or a member of its owner at [`FIRST_PARTY`]:
+/// `$(el).contents()` binds the file's `Box.contents` as likely.
 pub const SAME_FILE: u8 = 80;
 /// A definition in the caller's package directory binds, where a language's packages are directories.
 ///
@@ -168,8 +172,9 @@ pub const FIRST_PARTY: u8 = 15;
 ///
 /// It is certain from [`SAME_FILE`], where the call binds by structure; likely from [`SAME_DIR`], where it binds by
 /// the module layout, to a definition a macro writes, to the first of the overloads its argument count leaves, or by
-/// its name alone to its one callable in the tree or in the caller's directory or to its one field in the tree; and a
-/// guess below, where it binds by its name alone otherwise.
+/// its name alone to its one callable in the tree or in the caller's directory, to its one field in the tree or, on a
+/// value of no known type, to a definition of the caller's own file; and a guess below, where it binds by its name
+/// alone otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Certainty {
     /// Bound at [`SAME_FILE`] or above.
