@@ -376,15 +376,7 @@ impl Walk<'_> {
         let line = line(name.start_position().row);
         let (receiver, spelled) = match object.kind() {
             "this" => (Receiver::Own, None),
-            "base" => (
-                Receiver::Path(String::new()),
-                Some(
-                    self.types
-                        .last()
-                        .and_then(|open| open.base.clone())
-                        .map_or(Spelled::Value, Spelled::Type),
-                ),
-            ),
+            "base" => (Receiver::Path("base".to_owned()), None),
             _ => (Receiver::Path(String::new()), Some(self.spelled(object))),
         };
         self.push_use(

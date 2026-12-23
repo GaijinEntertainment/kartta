@@ -109,6 +109,9 @@ impl<'g> Cascade<'g> {
     ) -> Option<Result<Bound, UseMiss>> {
         let strings = &self.graph.strings;
         let spelled = strings.resolve(path);
+        if self.conventions.base_receivers.contains(&spelled) {
+            return Some(self.base_member(site, name));
+        }
         if let Some(element) = spelled.strip_suffix("[]")
             && fields_spelled(spelled).is_none()
         {
@@ -130,6 +133,31 @@ impl<'g> Cascade<'g> {
             return Some(self.owner_member(site, owned, name));
         }
         self.included_owner_member(site, owned, name)
+    }
+
+    // constraint: a member read on the base receiver is one of the class the enclosing class extends, C# standard
+    // `expressions.md`:3036, which a language writes as its first base, in any one of the parts of a type declared in
+    // several, while the first base of another part may be an interface
+    /// The member of the class that the class around `site` extends, or of a base above it.
+    fn base_member(&self, site: SymbolAt, name: Str) -> Result<Bound, UseMiss> {
+        let class = self.class_of(site).ok_or(UseMiss::Elsewhere)?;
+        let mut missed = UseMiss::Elsewhere;
+        for part in self.parts(class) {
+            let Some(base) = self.graph.file(part.file).parents_of(part.index).first() else {
+                continue;
+            };
+            match self.owner_member(part, (base.written, false), name) {
+                Ok((at, _)) if self.is_on_an_interface(at) => {}
+                Ok(bound) => return Ok(bound),
+                Err(miss) => missed = miss,
+            }
+        }
+        Err(missed)
+    }
+
+    fn is_on_an_interface(&self, at: SymbolAt) -> bool {
+        self.class_of(at)
+            .is_some_and(|class| self.graph.sym(class).kind == SymbolKind::Interface)
     }
 
     // constraint: a receiver path names the owner of the member, as a call's receiver names one, declared in the

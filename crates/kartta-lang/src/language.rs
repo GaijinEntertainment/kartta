@@ -350,7 +350,9 @@ pub struct Conventions {
     /// The receivers a member call writes for the caller's base class, as Quirrel's `base`, daslang's `super` and PHP's
     /// `parent`. A member call on one binds the member of the name that the first base the caller's class declares
     /// holds, else the one the nearest class above that base holds, and nothing where the graph holds neither, so never
-    /// a member of the caller's own class. Empty where a language writes none.
+    /// a member of the caller's own class. A member read or written on one, as C#'s `base.Size`, which a use records
+    /// as its [`Receiver::Path`](crate::Receiver::Path), binds and names its member in the same way. Empty where a
+    /// language writes none.
     pub base_receivers: &'static [&'static str],
     /// The method a construction runs where a class declares it under one name, as PHP's `__construct` and Python's
     /// `__init__`; a call bound to another class's runs that class's own, never an override of it. A call of it on a
