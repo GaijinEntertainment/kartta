@@ -42,7 +42,13 @@ pub const RECEIVER: u8 = 85;
 ///
 /// Under [`kartta_lang::MemberCalls::ModulePaths`], a method call on a value the graph cannot type, or on a type
 /// alias, binds a member of the caller's own owner here only as a guess, at [`FIRST_PARTY`], where the language's
-/// standard library declares the name or the member is the caller itself: `self.child.wait()` in `Client::wait`.
+/// standard library declares the name or the member is the caller itself: `child.wait()` in `Client::wait`, after
+/// `let child = spawn();`.
+///
+/// Under `ModulePaths` too, a method call on a type alias that other files alone declare binds here only a member of an
+/// interface, or one an implementation gives a type the graph does not hold, and one on a value whose type the caller's
+/// file shows to lie outside the graph binds no other member at any tier. A name that another type of the graph bears
+/// beside such an alias keeps this tier.
 pub const SAME_FILE: u8 = 80;
 /// A definition in the caller's package directory binds, where a language's packages are directories.
 ///

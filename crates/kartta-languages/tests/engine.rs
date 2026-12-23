@@ -1782,12 +1782,13 @@ fn a_rust_call_of_a_standard_library_method_on_an_untyped_value_binds_its_caller
         ),
         (
             "src/client.rs",
-            "pub struct Client {\n    child: std::process::Child,\n}\n\n\
-             impl Client {\n    pub fn wait(&mut self) {\n        self.child.wait();\n    }\n}\n",
+            "pub struct Client;\n\n\
+             impl Client {\n    pub fn wait(&mut self) {\n        let child = spawn();\n        child.wait();\n    \
+             }\n}\n",
         ),
         (
             "src/raw.rs",
-            "pub type Raw = *mut u8;\n\n\
+            "pub type Raw = ffi::Pointer;\n\n\
              pub struct Unit {\n    x: Raw,\n}\n\n\
              impl Unit {\n    pub fn is_null(&self) -> bool {\n        self.x.is_null()\n    }\n}\n",
         ),
@@ -1800,14 +1801,14 @@ fn a_rust_call_of_a_standard_library_method_on_an_untyped_value_binds_its_caller
         "an expression's value"
     );
     assert_eq!(
-        bound_in_its_file(&engine, "src/client.rs", "Client::wait", 6),
-        [(6, confidence::FIRST_PARTY)],
-        "a field of a standard library type"
+        bound_in_its_file(&engine, "src/client.rs", "Client::wait", 4),
+        [(4, confidence::FIRST_PARTY)],
+        "a local whose initializer names no type"
     );
     assert_eq!(
         bound_in_its_file(&engine, "src/raw.rs", "Unit::is_null", 8),
         [(8, confidence::FIRST_PARTY)],
-        "a field of an alias to a pointer"
+        "a field of an alias of another crate's type"
     );
 }
 

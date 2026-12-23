@@ -5101,6 +5101,137 @@ fn a_method_call_on_a_value_binds_a_member_of_its_caller_s_owner_in_its_file_onl
 }
 
 #[test]
+fn a_method_call_on_a_value_of_a_type_from_outside_the_graph_binds_only_a_member_of_a_trait() {
+    let bound = |member_calls, receiver: &str, owner: Symbol, path: &str| {
+        let mut conventions = Conventions::default();
+        conventions.member_calls = member_calls;
+        conventions.receivers = Receivers::ReturnPaths;
+        conventions.owner_chain_separator = Some("::");
+        let mut call = member_call(0, receiver, "build", 2);
+        call.calls_a_method = true;
+        let build = member(&owner.name, "build", SymbolKind::Method, 30);
+        let mut files = vec![file("a/b/x.rs", vec![function("run", 1)], vec![call])];
+        if path == "a/b/x.rs" {
+            files[0].symbols.extend([owner, build]);
+        } else {
+            files.push(file(path, vec![owner, build], Vec::new()));
+        }
+        callees(&graph_of(conventions, &files), "run")
+    };
+    let on_a_type = |receiver, path| {
+        let index = Symbol::new("Index", SymbolKind::Struct, 20, 21);
+        bound(MemberCalls::ModulePaths, receiver, index, path)
+    };
+    let on_a_trait = |receiver, path| {
+        let built = Symbol::new("Built", SymbolKind::Interface, 20, 21);
+        bound(MemberCalls::ModulePaths, receiver, built, path)
+    };
+    let nothing = Vec::<String>::new();
+
+    for path in ["a/b/x.rs", "a/b/y.rs", "c/z.rs"] {
+        for receiver in [
+            "..",
+            "..Pool",
+            "Pool::new()",
+            "Pool::new()::threads()?::name()",
+        ] {
+            assert_eq!(on_a_type(receiver, path), nothing, "{receiver} {path}");
+        }
+        assert_ne!(on_a_trait("..Pool", path), nothing, "{path}");
+        assert_ne!(on_a_trait("Pool::new()", path), nothing, "{path}");
+        assert_ne!(on_a_type("Pool::new()|", path), nothing, "{path}");
+        assert_ne!(on_a_type("Pool::new()|.pool", path), nothing, "{path}");
+        assert_ne!(on_a_type("Pool::.field::name()", path), nothing, "{path}");
+    }
+    for receiver in ["..Pool", "Pool::new()"] {
+        let index = Symbol::new("Index", SymbolKind::Struct, 20, 21);
+        assert_eq!(
+            bound(MemberCalls::default(), receiver, index, "a/b/x.rs"),
+            ["a/b/x.rs:30@80"],
+            "{receiver} in a language whose member calls the marks do not reach"
+        );
+    }
+}
+
+#[test]
+fn a_chain_from_a_type_no_package_in_reach_declares_binds_only_a_member_its_package_gives_that_type()
+ {
+    let bound = |dependencies: &str, owner: &str| {
+        let in_package = |mut extraction: Extraction, package: &str, dependencies: &str| {
+            extraction.package = Some(package.to_owned());
+            extraction.dependencies = Some(std::sync::Arc::from(dependencies));
+            extraction
+        };
+        let mut conventions = Conventions::default();
+        conventions.member_calls = MemberCalls::ModulePaths;
+        conventions.receivers = Receivers::ReturnPaths;
+        conventions.owner_chain_separator = Some("::");
+        let mut call = member_call(0, "Pool::new()", "build", 2);
+        call.calls_a_method = true;
+        let own = vec![
+            function("run", 1),
+            Symbol::new("Index", SymbolKind::Struct, 20, 21),
+            member(owner, "build", SymbolKind::Method, 30),
+        ];
+        let pool = vec![Symbol::new("Pool", SymbolKind::Struct, 1, 2)];
+        let files = [
+            in_package(file("app/src/run.rs", own, vec![call]), "app", dependencies),
+            in_package(file("lib/src/pool.rs", pool, Vec::new()), "lib", ""),
+        ];
+        callees(&graph_of(conventions, &files), "run")
+    };
+
+    assert_eq!(bound("other", "Index"), Vec::<String>::new());
+    assert_eq!(bound("other", "Pool"), ["app/src/run.rs:30@80"]);
+    assert_eq!(bound("lib", "Index"), ["app/src/run.rs:30@80"]);
+}
+
+#[test]
+fn a_method_call_on_an_alias_of_another_file_binds_no_member_of_a_type_of_its_own_file() {
+    let bound = |member_calls, aliased_in: &str, called: bool| {
+        let mut conventions = Conventions::default();
+        conventions.member_calls = member_calls;
+        let mut call = member_call(0, "Raw", "index", 2);
+        call.calls_a_method = called;
+        let mut files = vec![
+            file("src/unit.rs", vec![function("run", 1)], vec![call]),
+            file("src/raw.rs", Vec::new(), Vec::new()),
+        ];
+        files[0].symbols.extend([
+            Symbol::new("Unit", SymbolKind::Struct, 20, 21),
+            member("Unit", "index", SymbolKind::Method, 30),
+        ]);
+        for file in &mut files {
+            if file.file == aliased_in {
+                file.symbols
+                    .push(Symbol::new("Raw", SymbolKind::TypeAlias, 40, 40));
+            }
+        }
+        callees(&graph_of(conventions, &files), "run")
+    };
+
+    assert_eq!(
+        bound(MemberCalls::ModulePaths, "src/raw.rs", true),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        bound(MemberCalls::default(), "src/raw.rs", true),
+        ["src/unit.rs:30@80"],
+        "a language whose member calls the rule does not reach"
+    );
+    assert_eq!(
+        bound(MemberCalls::ModulePaths, "src/unit.rs", true),
+        ["src/unit.rs:30@80"],
+        "an alias of the caller's file"
+    );
+    assert_eq!(
+        bound(MemberCalls::ModulePaths, "src/raw.rs", false),
+        ["src/unit.rs:30@80"],
+        "a call that reads no value"
+    );
+}
+
+#[test]
 fn a_member_call_binds_past_a_namesake_of_a_table_it_does_not_reach() {
     let get = |owner: &str, line: u32| member(owner, "get", SymbolKind::Method, line);
     let calling = |untyped_owners, receiver: &str, included: Vec<Symbol>| {
