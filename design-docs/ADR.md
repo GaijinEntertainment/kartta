@@ -334,7 +334,7 @@ lost, and what would reopen it.
 - [3.247 Bind a C# extension method through the bases and methods of the .NET type its value is of](/design-docs/adr/3.247-csharp-library-types.md)
 - [3.248 Read a C# or Java call's receiver as the type `this` or a type test gives its value](/design-docs/adr/3.248-narrowed-receivers.md)
 - [3.252 Record a C++ braced construction as a call of its type](/design-docs/adr/3.252-cpp-braced-constructions.md)
-- [3.253 Bind no type from a call of a C source](/design-docs/adr/3.253-c-source-calls.md)
+- [3.253 Bind no type from a call compiled as C](/design-docs/adr/3.253-c-source-calls.md)
 - [3.254 Read a TypeScript or JavaScript wrapper call by what the wrapper returns](/design-docs/adr/3.254-jsts-function-wrappers.md)
 - [3.255 Read a C++ alias of a type the implementation declares as an alias of no class](/design-docs/adr/3.255-cpp-implementation-types.md)
 - [3.256 Type a Rust local a struct pattern binds, or a field of `self`, by the field's declared type](/design-docs/adr/3.256-rust-destructuring.md)
