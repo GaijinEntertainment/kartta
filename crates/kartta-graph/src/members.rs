@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::HashSet;
-use kartta_lang::{IncludeReach, NamespaceTypes, Receivers, SymbolKind};
+use kartta_lang::{IncludeReach, MemberCalls, NamespaceTypes, Receivers, SymbolKind};
 
 use crate::candidates::{Candidates, INDEXED_FROM};
 use crate::confidence;
@@ -142,6 +142,11 @@ impl<'g> Cascade<'g> {
     ) -> Result<Bound, UseMiss> {
         if let Some(at) = self.member_in(site.file, (owner, on_a_class), name) {
             return Ok((at, confidence::RECEIVER));
+        }
+        if self.conventions.member_calls == MemberCalls::ModulePaths {
+            return (self.member_of_the_type_read(site, (owner, name)))
+                .map(|at| (at, confidence::RECEIVER))
+                .ok_or(UseMiss::Elsewhere);
         }
         let includes = self.includes(site.file);
         let separator = self.conventions.owner_chain_separator.unwrap_or(".");

@@ -839,7 +839,9 @@ pub enum MemberCalls {
     /// receiver written capitalised as `Poll::Ready(x)` is or as the owner a call on `self` records, take a member
     /// alone. A call through a capitalised receiver of which the graph holds neither a type nor a value of its last
     /// segment's name, `Vec::new()` or `tempfile::NamedTempFile::new()`, calls code outside the graph: once no member
-    /// of that owner binds it, it binds nothing.
+    /// of that owner binds it, it binds nothing. A member read through a type and not called, `Config::load` passed as
+    /// a value, that the file does not declare binds the member of the type the file imports, or where the file does
+    /// not show the type, the one member the graph holds under that owner.
     ModulePaths,
 }
 

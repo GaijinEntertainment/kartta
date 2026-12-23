@@ -156,7 +156,10 @@ A name a pattern binds hides it from the end of what the binding reads on:
 - A `let`'s pattern hides it to the end of its block.
 
 A bare read is kept only where its inline module declares an item of its name, since it binds only an item the file
-declares outside every owner and body. A read through a type is kept only where the file declares that member.
+declares outside every owner and body. A read through a type, `Config::load`, is kept where the file declares the member
+or, outside every inline module, the type, or where a `use`, a path or a glob brings the type's name. A camel-case name
+read through a type, `Shape::Round`, is taken for a variant, a method so spelled too, and is kept only where the file
+declares it.
 
 ## Resolution
 

@@ -2542,6 +2542,93 @@ fn other(items: &mut [u8]) {
 }
 
 #[test]
+fn a_member_read_through_a_type_the_file_declares_or_imports_is_kept_whatever_file_holds_the_member()
+ {
+    let source = "use crate::config::{Config, Mode};
+struct Held; impl Held { fn Probe() {} }
+fn run(items: &[u8]) {
+    items.map(Config::load);
+    items.map(Config::<u8>::load);
+    items.map(Held::make);
+    items.map(crate::other::Table::build);
+    items.map(other::Unit::of);
+    keep(Config::LIMIT); items.map(Held::Probe);
+    keep(Mode::Fast);
+    keep(crate::other::Shape::Round);
+    items.map(String::from);
+}
+impl Config {
+    fn all(items: &[u8]) { items.map(Self::load) }
+}
+mod inner {
+    struct Deep;
+    fn run(items: &[u8]) { items.map(Deep::make) }
+}
+";
+    let raw = extract(source.as_bytes());
+    let beside_a_glob = extract(format!("use other::*;\n{source}").as_bytes());
+
+    let run = id_of(&raw, "run");
+    let through = |name: &str| Receiver::Path(name.to_owned());
+    let kept = [
+        ("load", &through("Config"), run, 4),
+        ("load", &through("Config"), run, 5),
+        ("make", &through("Held"), run, 6),
+        ("build", &through("Table"), run, 7),
+        ("of", &through("Unit"), run, 8),
+        ("LIMIT", &through("Config"), run, 9),
+        ("Probe", &through("Held"), run, 9),
+        ("load", &through("Config"), id_of(&raw, "Config::all"), 15),
+    ];
+    assert_eq!(uses(&raw), kept);
+    let mut under_the_glob: Vec<(&str, &Receiver, SymbolId, u32)> = uses(&beside_a_glob)
+        .into_iter()
+        .map(|(name, receiver, holder, line)| (name, receiver, holder, line - 1))
+        .collect();
+    let from_the_glob = under_the_glob.remove(kept.len() - 1);
+    assert_eq!(from_the_glob, ("from", &through("String"), run, 12));
+    assert_eq!(under_the_glob, kept);
+}
+
+#[test]
+fn a_member_read_through_a_glob_s_type_is_dropped_where_a_path_binds_the_type_s_name() {
+    let raw = extract(
+        b"use shapes::*;
+fn run(items: &[u8]) {
+    items.map(Config::load);
+    items.map(other::Config::load);
+}
+",
+    );
+
+    let run = id_of(&raw, "run");
+    assert_eq!(
+        uses(&raw),
+        [("load", &Receiver::Path("Config".to_owned()), run, 4)]
+    );
+}
+
+#[test]
+fn a_member_read_through_a_type_a_block_imports_is_kept_in_that_block_alone() {
+    let raw = extract(
+        b"fn sort(items: &[u8]) {
+    use crate::order::Order;
+    items.map(Order::new);
+}
+fn other(items: &[u8]) {
+    items.map(Order::new);
+}
+",
+    );
+
+    let sort = id_of(&raw, "sort");
+    assert_eq!(
+        uses(&raw),
+        [("new", &Receiver::Path("Order".to_owned()), sort, 3)]
+    );
+}
+
+#[test]
 fn an_item_taken_as_a_value_is_a_use_of_it() {
     let raw = extract(
         b"fn helper(x: u8) -> u8 { x }
@@ -2737,12 +2824,15 @@ fn bump() { unsafe { COUNT += 1; } }
         id_of(&raw, "more"),
     );
     let (tools_run, bump) = (id_of(&raw, "tools::run"), id_of(&raw, "bump"));
+    let service = Receiver::Path("Service".to_owned());
     assert_eq!(
         uses(&raw),
         [
             ("helper", &Receiver::Bare, run, 12),
             ("ENABLED", &Receiver::Bare, run, 16),
+            ("make", &service, run, 18),
             ("helper", &Receiver::Bare, after, 22),
+            ("make", &service, id_of(&raw, "Service::build"), 25),
             ("helper", &Receiver::Bare, id_of(&raw, "branch"), 28),
             ("TABLE", &Receiver::Bare, more, 35),
             ("ENABLED", &Receiver::Bare, more, 36),
