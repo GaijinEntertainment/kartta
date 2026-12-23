@@ -338,13 +338,17 @@ impl<'s> Copy<'s> {
             return;
         };
         let mut selector = String::new();
+        let mut named_at = None;
         let mut arguments = Vec::new();
         for at in 0..node.child_count() {
             let Some(child) = node.child(at) else {
                 continue;
             };
             match (node.field_name_for_child(at), child.kind()) {
-                (Some("method"), _) => selector.push_str(&text(child, self.source)),
+                (Some("method"), _) => {
+                    selector.push_str(&text(child, self.source));
+                    named_at = named_at.or_else(|| Some(child.start_byte()));
+                }
                 (_, ":") => selector.push(':'),
                 (Some("receiver"), _) | (_, "comment") => {}
                 _ if child.is_named() => arguments.push(child),
@@ -355,6 +359,7 @@ impl<'s> Copy<'s> {
         self.replace_range(node.start_byte(), receiver.start_byte(), "");
         let operator = self.receiver(receiver);
         let name = self.sent(&selector, &encoded);
+        self.skip_to(named_at.unwrap_or(self.at));
         self.emit(operator);
         self.emit(&name);
         self.emit("(");
@@ -1525,6 +1530,31 @@ int objcTwice(int x) { return x * 2; }
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_send_in_a_chain_takes_the_line_of_its_selector() {
+        let raw = extract(
+            b"void multi(void)
+{
+  [[make()
+      stage]
+      load:first()
+      into:second()];
+}
+",
+        );
+
+        assert_eq!(
+            calls(&raw),
+            [
+                ("multi -> load:into:".to_owned(), Some(""), 5),
+                ("multi -> stage".to_owned(), Some(""), 4),
+                ("multi -> make".to_owned(), None, 3),
+                ("multi -> first".to_owned(), None, 5),
+                ("multi -> second".to_owned(), None, 6),
+            ]
+        );
     }
 
     #[test]

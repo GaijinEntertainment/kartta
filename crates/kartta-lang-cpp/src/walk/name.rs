@@ -153,6 +153,19 @@ pub(super) fn call_target(call: Node<'_>, source: &[u8]) -> Option<(String, Opti
     Some(target).filter(|(callee, _)| !callee.is_empty())
 }
 
+/// The node that spells the own name of `written`, a callee or a class, past a member call's operand and a name's
+/// scopes, else `written`.
+pub(super) fn own_name(written: Node<'_>) -> Node<'_> {
+    let mut name = written;
+    while let Some(inner) = name
+        .child_by_field_name("field")
+        .or_else(|| name.child_by_field_name("name"))
+    {
+        name = inner;
+    }
+    name
+}
+
 /// A callee written from a scope or the root, with its scopes as written and, where it has a scope, the template
 /// arguments its own name takes, past a `template` keyword: `ns::f<int>`, and `T::f<int>` of `T::template f<int>`.
 fn scoped_callee(function: Node<'_>, source: &[u8]) -> Option<String> {
