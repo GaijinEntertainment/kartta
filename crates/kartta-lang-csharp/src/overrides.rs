@@ -53,11 +53,15 @@ fn property_head(head: &str) -> Option<&str> {
 /// type parameters and parameters, each of one passing mode and of one type, a type read without its spaces, its
 /// namespace qualifiers and its nullable `?` and a predefined type's keyword read as its `System` type, `int` as
 /// `Int32`, and a name of the parent's that reads as a type parameter, `T`, or `T` and a word, `TItem`, standing for
-/// any type, and both or neither declared `static`. A property implements a property of its type, read as a parameter's
-/// is. The interface that an explicit implementation names, `ISlot` in `object ISlot.Value`, is not compared, so it
-/// also implements a namesake interface's member. A signature this cannot read implements nothing.
+/// any type, both or neither declared `static` and `member` not declared `protected`. A property implements a property
+/// of its type, read as a parameter's is. The interface that an explicit implementation names, `ISlot` in
+/// `object ISlot.Value`, is not compared, so it also implements a namesake interface's member. A signature this cannot
+/// read implements nothing.
 pub(crate) fn implements(member: &str, parent: &str) -> bool {
-    stands_for(member, parent, same_type)
+    // constraint: interface mapping takes no member that is not public, C# standard `interfaces.md`:1124 and 1160 and
+    // Roslyn `src/Compilers/CSharp/Portable/Symbols/TypeSymbol.cs`:2268; of the members the walk marks as exported,
+    // `protected` alone tells one that is not
+    !is_declared(member, "protected") && stands_for(member, parent, same_type)
 }
 
 /// Whether `member` stands for `parent` as [`implements`] reads two methods, two properties taken by whether
@@ -397,6 +401,20 @@ mod tests {
     }
 
     #[test]
+    fn a_protected_member_implements_nothing() {
+        for own in ["protected", "protected internal", "protected virtual"] {
+            assert!(
+                !implements(&format!("{own} void Go(int at)"), "void Go(int at)"),
+                "{own}"
+            );
+            assert!(
+                !implements(&format!("{own} int Size => …"), "int Size { get; }"),
+                "{own}"
+            );
+        }
+    }
+
+    #[test]
     fn a_static_method_implements_only_a_static_interface_method() {
         assert!(!implements(
             "public static void Go(int at)",
@@ -465,11 +483,11 @@ mod tests {
         let parent =
             "protected virtual void Merge(Result<TItemType> source, TItemType[] items, T one)";
 
-        assert!(implements(
+        assert!(overrides(
             "protected override void Merge(Result<Book> source, Book[] items, List<int> one)",
             parent
         ));
-        assert!(!implements(
+        assert!(!overrides(
             "protected override void Merge(Outcome<Book> source, Book[] items, List<int> one)",
             parent
         ));

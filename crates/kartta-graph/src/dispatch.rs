@@ -438,7 +438,8 @@ pub(crate) fn parent_methods<'g>(
 /// Whether `method` overrides `parent`, a method of its name, or implements it where `in_an_interface` says the
 /// method takes the place of `parent` in an interface's mapping: under [`Implements::Overrides`] where the language's
 /// [`SameMethod`] says so from their signatures, under [`Implements::ClassOrInterface`] where the one of the two
-/// it reads says so, and under any other reading where it takes as many arguments.
+/// it reads says so, an interface's only where `method` is exported, and under any other reading where it takes as many
+/// arguments.
 fn overrides(
     cascade: &Cascade<'_>,
     method: &StoredSymbol,
@@ -446,6 +447,9 @@ fn overrides(
 ) -> bool {
     let SameMethod(overrides) = match cascade.conventions.implements {
         Implements::Overrides(same) => same,
+        Implements::ClassOrInterface { .. } if in_an_interface && !method.exported() => {
+            return false;
+        }
         Implements::ClassOrInterface { interface, .. } if in_an_interface => interface,
         Implements::ClassOrInterface { class, .. } => class,
         _ => return method.most_arguments == parent.most_arguments,
