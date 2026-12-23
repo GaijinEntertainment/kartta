@@ -66,14 +66,14 @@ impl Walk<'_> {
     }
 
     fn creation(&mut self, node: Node<'_>) {
-        let Some(name) = node
+        let Some((ty, name)) = node
             .child_by_field_name("type")
-            .and_then(|ty| self.type_written(ty))
+            .and_then(|ty| Some((ty, self.type_written(ty)?)))
         else {
             return;
         };
         let simple = name.rsplit('.').next().unwrap_or(&name).to_owned();
-        let mut call = CallRef::new(self.site(), simple, None, line(node.start_position().row));
+        let mut call = CallRef::new(self.site(), simple, None, line(ty.start_position().row));
         call.arguments = argument_count(node);
         // constraint: a qualified name of the class a creation instantiates names it from its package, JLS 6.5.5.2 and
         // 15.9.1, so the class from the root is its receiver, and no type of the file's that shares its simple name

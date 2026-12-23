@@ -40,7 +40,6 @@ impl Walk<'_> {
     // constraint: a call of a name in upper case is a class's constructor, and Kotlin writes no `new`, Kotlin
     // specification expressions.md
     fn call(&mut self, callee: Node<'_>, arguments: u8) {
-        let at = line(callee.start_position().row);
         match callee.kind() {
             "identifier" => {
                 let name = identifier(callee, self.source);
@@ -51,7 +50,8 @@ impl Walk<'_> {
                     Some("") => return,
                     owner => owner.map(|owner| Spelled::Type(owner.to_owned())),
                 };
-                let mut call = CallRef::new(self.site(), name, None, at);
+                let mut call =
+                    CallRef::new(self.site(), name, None, line(callee.start_position().row));
                 call.calls_a_method = !starts_upper(&call.callee);
                 call.arguments = arguments;
                 self.push_call(call, spelled);
@@ -62,7 +62,8 @@ impl Walk<'_> {
                     return;
                 };
                 let name = identifier(member, self.source);
-                let mut call = CallRef::new(self.site(), name, None, at);
+                let mut call =
+                    CallRef::new(self.site(), name, None, line(member.start_position().row));
                 call.arguments = arguments;
                 // constraint: a qualified name of the class a call constructs names it from its package, as a
                 // receiver does, so the class from the root is its receiver
