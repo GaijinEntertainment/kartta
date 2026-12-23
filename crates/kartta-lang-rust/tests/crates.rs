@@ -321,15 +321,15 @@ fn a_path_that_ends_at_a_type_is_kept_for_a_use_a_path_call_and_a_declared_type(
 }
 
 #[test]
-fn a_value_read_through_a_path_keeps_the_path_of_its_last_segment_and_none_of_a_capitalised_one() {
+fn a_value_read_through_a_path_keeps_the_path_of_its_last_segment_and_none_for_a_variant() {
     let got = bound(
         "mod walk;
 
 fn run() {
     apply(walk::raw_walk);
     apply(crate::sort::by_name);
-    Kind(1);
-             let a = other::Kind::A;
+    apply(other::Config::load);
+    let shape = other::Shape::Round;
 }
 ",
     );
@@ -338,9 +338,21 @@ fn run() {
         got,
         [
             path("walk", "self::walk", 4),
-            path("sort", "crate::sort", 5)
+            path("sort", "crate::sort", 5),
+            path("Config", "other::Config", 6),
         ]
     );
+}
+
+#[test]
+fn a_value_read_through_a_path_that_ends_at_a_type_keeps_no_path_where_the_name_may_be_another_type()
+ {
+    let called_bare = bound("fn run() {\n    Config(1);\n    apply(other::Config::load);\n}\n");
+    let beside_a_glob =
+        bound("use m::*;\n\nfn run() {\n    Config::new();\n    apply(other::Config::load);\n}\n");
+
+    assert_eq!(called_bare, []);
+    assert_eq!(beside_a_glob, []);
 }
 
 #[test]

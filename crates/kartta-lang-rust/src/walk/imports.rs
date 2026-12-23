@@ -159,16 +159,15 @@ impl Emitter<'_> {
         self.push_written_path(Some(index), written, (at, line));
     }
 
-    // constraint: a value read through a path that may end at a module, not at a capitalised item, holds a place as
-    // a path call's receiver does, whose binding the read's last segment takes; a path from the root is left out, as
-    // a macro's arguments leave it out
+    // constraint: a value read through a path that ends at a module or a type holds a place as a path call's receiver
+    // does, whose binding the path's last segment takes; a path from the root is left out, as a macro's
+    // arguments leave it out
     pub(super) fn record_read_path(
         &mut self,
         written: &str,
         (at, line): (usize, u32),
     ) -> Option<usize> {
-        let held = !written.starts_with("::")
-            && !names_a_type(last(written))
+        let held = names_a_module(head(written))
             && self.push_written_path(None, written.to_owned(), (at, line));
         held.then(|| self.written_paths.len() - 1)
     }
@@ -239,6 +238,7 @@ impl Emitter<'_> {
         }
         self.assert_undeclared_impls();
         let typed = self.hold_typed_paths();
+        self.scope_reads();
         if self.imports.is_empty() && self.written_paths.is_empty() && typed.is_empty() {
             return;
         }
@@ -247,7 +247,6 @@ impl Emitter<'_> {
         for at in refused {
             self.written_paths[at].refused = true;
         }
-        self.scope_bare_reads();
         let mut index = 0;
         self.raw.directives.retain_mut(|directive| {
             let at = index;
@@ -283,7 +282,7 @@ impl Emitter<'_> {
         if pairs.is_empty() && blankets.is_empty() && outside.is_empty() {
             return;
         }
-        let (imported, _) = self.imported_names();
+        let imported = self.imported_names();
         let module_files = self.module_files();
         let declared: HashSet<&str> = (self.raw.symbols.iter())
             .filter(|symbol| symbol.kind.is_type())
@@ -441,7 +440,7 @@ impl Emitter<'_> {
     fn kept_paths(&self, typed: &[WrittenPath]) -> (HashMap<usize, Option<String>>, Vec<usize>) {
         let directives = &self.raw.directives;
         let declared = self.declared_names();
-        let (imported, at_file_level) = self.imported_names();
+        let (imported, at_file_level) = (self.imported_names(), self.file_level_names());
         let out_of_scope = |name: &str, at: usize, module: Option<usize>| {
             imported.contains_key(name)
                 && !at_file_level.contains(name)
@@ -510,7 +509,8 @@ impl Emitter<'_> {
         let reads = (0..)
             .zip(&self.written_paths)
             .filter(|(_, site)| site.call.is_none());
-        let refused = bind_read_paths(&mut bound, reads, directives, reached);
+        let may_name_another = |name: &str| from_a_glob.contains(name) || called_bare(name);
+        let refused = bind_read_paths(&mut bound, reads, directives, (reached, may_name_another));
         for (name, at, module) in self.scoped_names() {
             if out_of_scope(name, at, module) {
                 bound.insert(name, None);
@@ -553,11 +553,9 @@ impl Emitter<'_> {
     }
 
     // constraint: a file's bindings hold one path per name, so a `use` inside a function body or an inline module binds
-    // its names for the whole file too, and two paths of a name anywhere leave it none; the names a `use` outside every
-    // body binds, in scope everywhere, are set apart
-    pub(super) fn imported_names(&self) -> (HashMap<&str, Bound<&str>>, HashSet<&str>) {
+    // its names for the whole file too, and two paths of a name anywhere leave it none
+    fn imported_names(&self) -> HashMap<&str, Bound<&str>> {
         let mut imported = HashMap::new();
-        let mut at_file_level = HashSet::new();
         for import in &self.imports {
             let directive = &self.raw.directives[import.directive];
             let name = directive.names[0].as_str();
@@ -567,11 +565,16 @@ impl Emitter<'_> {
                 directive.spec.as_str(),
                 import.directive,
             );
-            if !import.in_block {
-                at_file_level.insert(name);
-            }
         }
-        (imported, at_file_level)
+        imported
+    }
+
+    // constraint: a name a `use` outside every body binds is in scope everywhere
+    pub(super) fn file_level_names(&self) -> HashSet<&str> {
+        (self.imports.iter())
+            .filter(|import| !import.in_block)
+            .map(|import| self.raw.directives[import.directive].names[0].as_str())
+            .collect()
     }
 
     // constraint: since the 2018 edition a path's first segment names an item of the module the path is written in
@@ -664,13 +667,16 @@ impl Emitter<'_> {
 type Bound<P> = Option<(P, usize)>;
 
 // constraint: a value read's path binds its last segment only where no `use` and no path call holds that name on
-// another path, so a read takes no binding a call relies on; each read whose path binds nothing is refused, by its
-// place among the written paths
+// another path, so a read takes no binding a call relies on, and binds a type's name only where a declared type's path
+// would; each read whose path binds nothing is refused, by its place among the written paths
 fn bind_read_paths<'d>(
     bound: &mut HashMap<&'d str, Bound<Cow<'d, str>>>,
     reads: impl Iterator<Item = (usize, &'d WrittenPath)>,
     directives: &'d [RawDirective],
-    reached: impl Fn(&WrittenPath) -> Option<Cow<'d, str>>,
+    (reached, may_name_another): (
+        impl Fn(&WrittenPath) -> Option<Cow<'d, str>>,
+        impl Fn(&str) -> bool,
+    ),
 ) -> Vec<usize> {
     let mut refused = Vec::new();
     for (at, site) in reads {
@@ -679,7 +685,9 @@ fn bind_read_paths<'d>(
             (Some(path), Some(Some((held, _)))) if *held == path => {
                 bind(bound, receiver, path, site.directive);
             }
-            (Some(path), None) => bind(bound, receiver, path, site.directive),
+            (Some(path), None) if !names_a_type(receiver) || !may_name_another(receiver) => {
+                bind(bound, receiver, path, site.directive);
+            }
             _ => refused.push(at),
         }
     }
@@ -720,7 +728,7 @@ fn head(path: &str) -> &str {
     path.split_once("::").map_or(path, |(first, _)| first)
 }
 
-fn last(path: &str) -> &str {
+pub(super) fn last(path: &str) -> &str {
     path.rsplit_once("::").map_or(path, |(_, last)| last)
 }
 

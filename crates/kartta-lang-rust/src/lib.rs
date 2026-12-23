@@ -113,10 +113,13 @@
 //! an item its own file declares outside every owner and body, else what a `use` or a glob of the file brings, as a
 //! bare call of the name does, so the walk keeps one only where its own inline module declares the item, a `use` the
 //! file keeps binds the name where the read is in the `use`'s scope or the file keeps a glob. A read through a path
-//! that ends at a module, `walk::raw_walk` or `crate::m::f`, reads through the path's last segment, kept with the path
-//! as a path call's receiver is, and binds what that module's file shows a call through it; it is kept only where the
-//! file keeps the path. A read through `Self` or a type is kept only where the file declares a member of the name
-//! under that type.
+//! that ends at a module or a type, `walk::raw_walk` or `crate::config::Config::load`, reads through the path's last
+//! segment, kept with the path as a path call's receiver is, and is kept only where the file keeps the path; a read
+//! gives a type's name no path where the file calls the name bare or a glob may bring it. A read through `Self` or a
+//! type's bare name, `Config::load`, is kept where the file declares a member of the name under that type, declares the
+//! type outside every inline module, whose `impl` another file may hold, or has a `use` of the type in scope, or where
+//! the file keeps a glob and binds the type's name to no path. A camel-case name read through a type, `Shape::Round`,
+//! is taken for a variant, a method so spelled too, and is kept only where the file declares it.
 //!
 //! # Resolution
 //!

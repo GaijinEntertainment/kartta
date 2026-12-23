@@ -1926,9 +1926,19 @@ impl Cascade<'_> {
             .then(|| self.imported_type(call.receiver_file, receiver))
             .flatten()
             .filter(|&ty| ty.file != call.file && self.graph.sym(ty).kind != SymbolKind::TypeAlias);
-        let Some(ty) = imported else {
-            return candidates.with_owner(self.graph, receiver);
-        };
+        imported.map_or_else(
+            || candidates.with_owner(self.graph, receiver),
+            |ty| self.members_of_the_type(ty, receiver, candidates),
+        )
+    }
+
+    /// The members of `candidates` that the type `ty` owns, where a file spells it `receiver`.
+    fn members_of_the_type<'o>(
+        &self,
+        ty: SymbolAt,
+        receiver: Str,
+        candidates: &'o Candidates<'_>,
+    ) -> Cow<'o, [SymbolAt]> {
         let name = self.graph.sym(ty).name;
         if name != receiver {
             let renamed = candidates.with_owner(self.graph, receiver);
@@ -1946,6 +1956,35 @@ impl Cascade<'_> {
             held = kept(&owned, |at| named(at).is_none());
         }
         Cow::Owned(held.into_owned())
+    }
+
+    // constraint: rustc finds the member a path through a type names by one lookup, whether a call takes the path or
+    // not (`compiler/rustc_hir_typeck/src/method/mod.rs:498`), so a read binds the member a path call would; but where
+    // the file does not show which type the name means, as through a re-export a macro writes, a call takes the nearest
+    // namesake's member and a read only the one member of the tree under that owner, since a `use` of another crate's
+    // type leads there too
+    /// The member `name` of the type that a read at `site` spells `written`.
+    pub(crate) fn member_of_the_type_read(
+        &self,
+        site: SymbolAt,
+        (written, name): (Str, Str),
+    ) -> Option<SymbolAt> {
+        let call = Call {
+            receiver: Some(written),
+            ..Call::bare(site, name)
+        };
+        let candidates = self.candidates(&call);
+        let Some(ty) = (self.implemented_type(site.file, written))
+            .filter(|&ty| self.graph.sym(ty).kind != SymbolKind::TypeAlias)
+        else {
+            return match *candidates.with_owner(self.graph, written) {
+                [member] => Some(member),
+                _ => None,
+            };
+        };
+        let members = self.members_of_the_type(ty, written, &candidates);
+        self.nearest(&call, &candidates, members.iter().copied())
+            .or_else(|| self.member_at_a_chain_s_end(&call, written, &candidates))
     }
 
     /// The type of exactly the qualified name a receiver spells from the root, under [`ParentSpelling::FromRoot`]; the
