@@ -1194,7 +1194,7 @@ fn a_method_call_on_a_field_of_self_records_the_type_the_struct_beside_the_impl_
         [
             ("refresh", Some("Index")),
             ("cover", Some("Backend")),
-            ("wait", Some(".child")),
+            ("wait", Some("..Child")),
             ("run", Some("Engine")),
             ("clone", Some(".generic")),
             ("go", Some(".missing")),
@@ -1307,10 +1307,9 @@ fn a_method_call_on_a_parameter_records_the_type_the_parameter_is_declared_as() 
 fn a_method_call_on_a_parameter_keeps_the_value_s_receiver_where_the_file_cannot_tell_its_type_is_the_tree_s()
  {
     let raw = extract(
-        b"use std::fs::File;\nuse std::io;\nuse other::*;\nstruct Ranking;\n\
-          fn f<T: Clone>(file: File, error: io::Error, names: Vec<u8>, generic: T, assoc: T::Item, glob: Globbed) {\n\
-          \x20   file.sync_data();\n    error.kind();\n    names.len();\n    generic.clone();\n    assoc.next();\n\
-          \x20   glob.run();\n}\n\
+        b"use other::*;\nstruct Ranking;\n\
+          fn f<T: Clone>(generic: T, assoc: T::Item, glob: Globbed) {\n\
+          \x20   generic.clone();\n    assoc.next();\n    glob.run();\n}\n\
           fn g(ranking: Ranking, (left, right): (Ranking, Ranking), many: impl Ranked + Send) {\n\
           \x20   let ranking = make();\n    ranking.offer();\n    left.offer();\n    many.rank();\n\
           \x20   [1].iter().for_each(|ranking| ranking.offer());\n\
@@ -1320,9 +1319,6 @@ fn a_method_call_on_a_parameter_keeps_the_value_s_receiver_where_the_file_cannot
     assert_eq!(
         calls_with_receivers(&raw),
         [
-            ("sync_data", Some(".file")),
-            ("kind", Some(".error")),
-            ("len", Some(".names")),
             ("clone", Some(".generic")),
             ("next", Some(".assoc")),
             ("run", Some("Globbed")),
@@ -1350,6 +1346,194 @@ fn a_method_call_on_a_parameter_keeps_the_value_s_receiver_where_the_file_cannot
 }
 
 #[test]
+fn a_method_call_on_a_value_the_file_shows_to_lie_outside_the_tree_marks_its_receiver() {
+    let raw = extract(
+        b"use std::fs::File;\nuse std::io;\nuse std::collections::BTreeMap;\n\
+          struct Own { raw: *mut u8, map: BTreeMap<u8, u8>, bytes: [u8; 4] }\n\
+          impl Own {\n\
+          \x20   fn fields(&self) {\n        self.raw.a();\n        self.map.b();\n        self.bytes.c();\n    }\n\
+          }\n\
+          fn parameters(file: File, error: &io::Error, names: Vec<u8>, raw: *const Own, count: &mut usize, \
+          run: fn(u8)) {\n\
+          \x20   file.d();\n    error.e();\n    names.f();\n    raw.g();\n    count.h();\n    run.i();\n}\n\
+          fn results(file: File, own: Own) {\n\
+          \x20   file.metadata().j();\n    let text = String::new();\n    text.k();\n\
+          \x20   let bytes: [u8; 2] = make();\n    bytes.l();\n    let Own { raw, map, bytes } = own;\n\
+          \x20   raw.m();\n    map.n();\n}\n",
+    );
+
+    assert_eq!(
+        one_letter_calls(&raw),
+        [
+            ("a", Some("..")),
+            ("b", Some("..BTreeMap")),
+            ("c", Some("..")),
+            ("d", Some("..File")),
+            ("e", Some("..Error")),
+            ("f", Some("..Vec")),
+            ("g", Some("..")),
+            ("h", Some("..")),
+            ("i", Some("..")),
+            ("j", Some("..")),
+            ("k", Some("..String")),
+            ("l", Some("..")),
+            ("m", Some("..")),
+            ("n", Some("..BTreeMap")),
+        ]
+    );
+}
+
+#[test]
+fn a_method_call_on_a_value_that_may_reach_a_type_of_the_tree_keeps_the_value_s_receiver() {
+    let raw = extract(
+        b"use std::borrow::Cow;\nuse std::cell::RefCell;\nuse std::sync::{Mutex, MutexGuard};\nstruct Sink;\n\
+          struct Own { cell: RefCell<Sink>, slices: Mutex<Vec<u8>> }\n\
+          impl Own {\n\
+          \x20   fn fields(&self) {\n        self.cell.borrow().a();\n        self.cell.b();\n    }\n\
+          }\n\
+          fn parameters(guard: MutexGuard<'_, Sink>, held: Cow<Sink>, sinks: Vec<Sink>, spans: Spans<'_, u8>) {\n\
+          \x20   guard.c();\n    held.d();\n    sinks.first().e();\n    let first = sinks.first();\n\
+          \x20   first.f();\n    let opaque: (dyn Seen + Send) = make();\n    opaque.g();\n}\n",
+    );
+
+    assert_eq!(
+        one_letter_calls(&raw),
+        [
+            ("a", Some("")),
+            ("b", Some("..RefCell")),
+            ("c", Some(".guard")),
+            ("d", Some(".held")),
+            ("e", Some("")),
+            ("f", Some(".first")),
+            ("g", Some(".opaque")),
+        ]
+    );
+
+    let aliased = extract(
+        b"use std::collections::HashMap;\nuse std::sync::{MutexGuard, RwLockReadGuard as Shared};\n\
+          use parent::*;\nstruct Sink;\ntype Table = HashMap<u8, Sink>;\n\
+          type Guard<'a> = MutexGuard<'a, Sink>;\ntype Reader<'a> = Shared<'a, Sink>;\n\
+          #[cfg(unix)]\ntype Raw = *mut u8;\n#[cfg(windows)]\ntype Raw = Sink;\n\
+          impl Iterator for Sink {\n    type Item = u8;\n}\n\
+          fn parameters(guard: Guard, table: Table, raw: Raw, item: Item) {\n\
+          \x20   guard.a();\n    table.remove(&1).b();\n    raw.c();\n    item.d();\n\
+          \x20   let sinks = HashMap::new();\n    sinks.remove(&1).e();\n}\n\
+          fn renamed(shared: Shared<'_, Sink>, reader: Reader) {\n    shared.f();\n    reader.g();\n}\n",
+    );
+
+    assert_eq!(
+        one_letter_calls(&aliased),
+        [
+            ("a", Some("Guard")),
+            ("b", Some("Table::remove()")),
+            ("c", Some("Raw")),
+            ("d", Some("Item")),
+            ("e", Some("")),
+            ("f", Some(".shared")),
+            ("g", Some("Reader")),
+        ]
+    );
+}
+
+#[test]
+fn a_method_call_on_an_alias_of_an_outside_type_marks_all_but_the_alias_s_own_methods() {
+    let raw = extract(
+        b"type Raw = *mut u8;\ntrait Held {\n    fn b(&self);\n}\nimpl Held for Raw {\n    fn b(&self) {}\n}\n\
+          fn outside(raw: Raw) {\n    raw.a();\n    raw.b();\n}\n\
+          mod inner {\n    type Ptr = *const u8;\n    impl super::Kept for Ptr {\n        fn d(&self) {}\n    }\n\
+          \x20   fn outside(ptr: Ptr) {\n        ptr.c();\n        ptr.d();\n    }\n}\n\
+          mod other {\n    use crate::model::Raw;\n    fn brought(raw: Raw) {\n        raw.e();\n    }\n}\n",
+    );
+
+    assert_eq!(
+        one_letter_calls(&raw),
+        [
+            ("a", Some("..Raw")),
+            ("b", Some("Raw")),
+            ("c", Some("..Ptr")),
+            ("d", Some("Ptr")),
+            ("e", Some("Raw")),
+        ]
+    );
+}
+
+#[test]
+fn a_path_of_calls_from_a_type_with_a_type_argument_ends_in_a_bar_where_no_value_follows() {
+    let raw = extract(
+        b"use slab::{Rows, Slab};\nuse crate::Item;\n\
+          fn chains(slab: &Slab<Item>, rows: &Rows<'_>, both: &Rows<'_, Item>, item: &Item) {\n\
+          \x20   slab.get(0).a();\n    rows.get(0).b();\n    both.get(0).c();\n    item.get(0).d();\n\
+          \x20   item.get::<Item>().e();\n    let row = slab.get(0);\n    row.f();\n}\n",
+    );
+
+    assert_eq!(
+        one_letter_calls(&raw),
+        [
+            ("a", Some("Slab::get()|")),
+            ("b", Some("Rows::get()")),
+            ("c", Some("Rows::get()|")),
+            ("d", Some("Item::get()")),
+            ("e", Some("Item::get()|")),
+            ("f", Some("Slab::get()|.row")),
+        ]
+    );
+}
+
+#[test]
+fn a_method_call_on_what_a_pattern_takes_from_a_toolchain_enum_marks_its_receiver() {
+    let raw = extract(
+        b"use std::collections::hash_map::Entry;\nuse std::collections::btree_map;\n\
+          fn held(entry: Entry<u8, u8>, other: btree_map::Entry<u8, u8>, maybe: Option<Sink>) {\n\
+          \x20   match entry {\n        Entry::Vacant(vacant) => vacant.a(),\n\
+          \x20       Entry::Occupied(mut occupied) => {\n            occupied.b();\n\
+          \x20           occupied.get().e();\n        }\n    }\n\
+          \x20   if let btree_map::Entry::Occupied(occupied) = other { occupied.c(); }\n\
+          \x20   if let Option::Some(sink) = maybe { sink.d(); }\n}\n",
+    );
+
+    assert_eq!(
+        one_letter_calls(&raw),
+        [
+            ("a", Some("..")),
+            ("b", Some("..")),
+            ("e", Some("")),
+            ("c", Some("..")),
+            ("d", Some(".sink")),
+        ]
+    );
+
+    let others = extract(
+        b"use std::net::{IpAddr, SocketAddr};\nuse std::path::Component;\n\
+          fn held(ip: IpAddr, socket: SocketAddr, part: Component) {\n\
+          \x20   if let IpAddr::V4(ip) = ip { ip.a(); }\n\
+          \x20   if let SocketAddr::V6(socket) = socket { socket.b(); }\n\
+          \x20   if let Component::Normal(part) = part { part.c(); }\n}\n",
+    );
+
+    assert_eq!(
+        one_letter_calls(&others),
+        [("a", Some("..")), ("b", Some("..")), ("c", Some(".."))]
+    );
+
+    let own = extract(
+        b"enum Entry { Vacant(Slot) }\n\
+          fn held(entry: Entry) {\n    match entry { Entry::Vacant(vacant) => vacant.a() }\n}\n",
+    );
+
+    assert_eq!(one_letter_calls(&own), [("a", Some(".vacant"))]);
+
+    let of_the_tree = extract(
+        b"fn held(entry: u8) {\n    match entry { crate::m::Entry::Vacant(vacant) => vacant.a() }\n}\n",
+    );
+
+    assert_eq!(one_letter_calls(&of_the_tree), [("a", Some(".vacant"))]);
+    assert!(
+        of_the_tree.directives.is_empty(),
+        "a pattern keeps no path of its enum"
+    );
+}
+
+#[test]
 fn the_use_of_a_parameter_s_module_decides_its_type_before_a_namesake_or_a_function_body_s_use() {
     let raw = extract(
         b"use std::fs::File;\nuse parent::*;\nstruct Ranking;\nmod inner {\n    pub struct File;\n\
@@ -1362,9 +1546,9 @@ fn the_use_of_a_parameter_s_module_decides_its_type_before_a_namesake_or_a_funct
     assert_eq!(
         calls_with_receivers(&raw),
         [
-            ("offer", Some(".ranking")),
-            ("sync_data", Some(".file")),
-            ("sync_data", Some(".rooted")),
+            ("offer", Some("..Ranking")),
+            ("sync_data", Some("..File")),
+            ("sync_data", Some("..File")),
             ("run", Some("Local")),
             ("offer", Some("Ranking")),
         ]
@@ -1652,11 +1836,11 @@ fn a_method_call_on_a_chain_keeps_the_empty_receiver_where_the_chain_names_no_ty
             ("a", Some("")),
             ("b", Some("")),
             ("c", Some("")),
-            ("d", Some("")),
+            ("d", Some("..File")),
             ("e", Some("")),
             ("f", Some("")),
             ("g", Some("")),
-            ("h", Some("")),
+            ("h", Some("..File")),
             ("i", Some("")),
             ("j", Some("")),
             ("k", Some("")),
@@ -1697,15 +1881,15 @@ fn a_method_call_on_a_method_s_result_spells_the_path_of_calls_from_an_owner() {
             .collect::<Vec<_>>(),
         [
             ("a", Some("Sink::first()")),
-            ("b", Some("Sink::first()?::second()")),
+            ("b", Some("Sink::first()?::second()|")),
             ("c", Some("Own::first()")),
             ("d", Some("Sink::first()?")),
             ("e", Some("Sink::first()")),
-            ("f", Some("")),
+            ("f", Some("..")),
             ("g", Some("Sink::first()?|.local")),
             ("h", Some("Sink::first()?::second()")),
             ("i", Some("")),
-            ("j", Some(".foreign")),
+            ("j", Some("..")),
             (
                 "k",
                 Some("Sink::a0()::a1()::a2()::a3()::a4()::a5()::a6()::a7()")
@@ -1821,9 +2005,9 @@ fn the_use_of_a_local_s_function_body_decides_its_type_and_reaches_no_signature(
             .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
             .collect::<Vec<_>>(),
         [
-            ("a", Some(".file")),
+            ("a", Some("..File")),
             ("b", Some("Tap")),
-            ("c", Some(".sink")),
+            ("c", Some("..Sink")),
             ("d", Some("File")),
             ("e", Some("File")),
             ("f", Some(".local")),
@@ -1866,7 +2050,7 @@ fn a_method_call_on_a_local_keeps_the_value_s_receiver_where_its_let_names_no_ty
             ("d", Some(".parameter")),
             ("e", Some(".left")),
             ("f", Some("Sink::inner()|.chained")),
-            ("g", Some(".outside")),
+            ("g", Some("..File")),
             ("k", Some(".shared")),
             ("h", Some(".sink")),
             ("i", Some(".late")),
@@ -1874,6 +2058,12 @@ fn a_method_call_on_a_local_keeps_the_value_s_receiver_where_its_let_names_no_ty
             ("l", Some(".caught")),
         ]
     );
+}
+
+fn one_letter_calls(raw: &RawExtraction) -> Vec<(&str, Option<&str>)> {
+    let mut calls = calls_with_receivers(raw);
+    calls.retain(|(callee, _)| callee.len() == 1);
+    calls
 }
 
 fn calls_with_receivers(raw: &RawExtraction) -> Vec<(&str, Option<&str>)> {

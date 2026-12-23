@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use kartta_lang::tree::{Closures, line, named_child_nodes, signature, text};
 use kartta_lang::{
@@ -151,6 +152,9 @@ struct Emitter<'a> {
     // constraint: each call recorded on a declared type, by its index, until the walk ends and the file's declarations
     // and `use`s tell whether the type may be one of the tree
     declared_receivers: Vec<(declared::Kept, declared::DeclaredReceiver)>,
+    // constraint: the name of each type alias of the file with the type it stands for, none for one no item declares, a
+    // pointer or a primitive, until the walk ends as above
+    aliases: Vec<(Range<usize>, Option<declared::DeclaredReceiver>)>,
     returned_locals: Vec<(String, bool, Option<declared::DeclaredReceiver>)>,
     // constraint: the end of each `if` or `while` open around the walk, with the end of the branch it runs on a match
     branches: Vec<(usize, usize)>,
@@ -190,6 +194,7 @@ impl<'a> Emitter<'a> {
             regions: Vec::new(),
             pending_bindings: Vec::new(),
             declared_receivers: Vec::new(),
+            aliases: Vec::new(),
             returned_locals: Vec::new(),
             branches: Vec::new(),
             read_scopes: vec![String::new()],
@@ -229,6 +234,7 @@ impl Emitter<'_> {
             "mod_item" => self.module(node),
             "type_item" | "associated_type" => {
                 self.item(node, SymbolKind::TypeAlias);
+                self.alias(node);
             }
             "macro_definition" => {
                 if node
