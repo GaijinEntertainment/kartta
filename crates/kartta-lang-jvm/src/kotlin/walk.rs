@@ -5,7 +5,8 @@ use kartta_lang::tree::{
     Closures, child_nodes, line, named_child_nodes, preorder, text, uncommented,
 };
 use kartta_lang::{
-    CallRef, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
+    Accessor, CallRef, FILE_SCOPE, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId,
+    SymbolKind,
 };
 use tree_sitter::{Node, Tree};
 
@@ -32,6 +33,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         pending: Vec::new(),
         parents: Vec::new(),
         unseen_until: 0,
+        accessors: Vec::new(),
         raw: RawExtraction::default(),
     };
     preorder(tree.root_node(), |node| walk.visit(node));
@@ -72,6 +74,8 @@ struct Walk<'s> {
     parents: Vec<(SymbolId, Vec<String>)>,
     /// The byte up to which a bare call may run on a value that no definition around it shows.
     unseen_until: usize,
+    /// The bytes of each accessor's body of the property the walk is in, or last was in.
+    accessors: Vec<(Range<usize>, Accessor)>,
     raw: RawExtraction,
 }
 
@@ -135,7 +139,7 @@ impl Walk<'_> {
     }
 
     /// Visits `node` inside a symbol's declaration, and marks each call and each use it records that a closure inside
-    /// that declaration holds.
+    /// that declaration holds, or a body of an accessor of the property it declares.
     fn body_in_closures(&mut self, node: Node<'_>, kind: &str) -> bool {
         let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
         let goes_on = self.body(node);
@@ -149,6 +153,14 @@ impl Walk<'_> {
                 site.in_closure = true;
             }
         }
+        if recorded && let Some(accessor) = self.accessor_at(node.start_byte()) {
+            for call in &mut self.raw.calls[calls..] {
+                call.accessor = Some(accessor);
+            }
+            for site in &mut self.raw.uses[uses..] {
+                site.accessor = Some(accessor);
+            }
+        }
         if node.start_byte() < self.unseen_until {
             for call in &mut self.raw.calls[calls..] {
                 call.on_an_unseen_value = true;
@@ -158,6 +170,13 @@ impl Walk<'_> {
             self.closures.open(node);
         }
         goes_on
+    }
+
+    /// The accessor whose body holds the byte `at`, of the property the walk is in, or last was in.
+    fn accessor_at(&self, at: usize) -> Option<Accessor> {
+        (self.accessors.iter())
+            .find(|(body, _)| body.contains(&at))
+            .map(|&(_, accessor)| accessor)
     }
 
     // constraint: the implicit receivers of a bare call are those of the declarations around it, a function literal's,
@@ -524,6 +543,8 @@ impl Walk<'_> {
         let id = self.raw.push_symbol(symbol);
         self.extends(id, node, declaration);
         self.open_site(node, id);
+        self.accessors.clear();
+        self.accessors.extend(accessor_bodies(node));
     }
 
     /// Writes after the head `signature` of the property `node` its accessors, each body cut to `{…}` or `= …`:
@@ -605,6 +626,19 @@ impl Walk<'_> {
         symbol.flags = self.flags;
         symbol
     }
+}
+
+/// The bytes of each body `property` gives an accessor of its own.
+fn accessor_bodies(property: Node<'_>) -> impl Iterator<Item = (Range<usize>, Accessor)> {
+    named_child_nodes(property).filter_map(|part| {
+        let accessor = match part.kind() {
+            "getter" => Accessor::Getter,
+            "setter" => Accessor::Setter,
+            _ => return None,
+        };
+        let body = named_child_nodes(part).find(|inner| inner.kind() == "function_body")?;
+        Some((body.byte_range(), accessor))
+    })
 }
 
 // constraint: Kotlin brings into a class's scope the companion objects of its superclasses and never an interface's,

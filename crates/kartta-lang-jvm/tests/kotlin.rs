@@ -7,7 +7,8 @@
 )]
 
 use kartta_lang::{
-    Access, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol, SymbolKind,
+    Access, Accessor, Extraction, Language, MemoryRepository, RawExtraction, Receiver, Symbol,
+    SymbolId, SymbolKind,
 };
 use kartta_lang_jvm::{Java, Kotlin};
 
@@ -153,6 +154,69 @@ fn a_use_inside_a_lambda_is_marked_and_one_in_a_function_body_is_not() {
             ("deferred", 9, true),
             ("field", 12, true),
             ("once", 13, true)
+        ]
+    );
+}
+
+#[test]
+fn a_call_and_a_use_in_an_accessor_s_body_keep_which_accessor_holds_them() {
+    let raw = extract(
+        r"class Service {
+    var count = 0
+
+    var block: Int = load(count)
+        get() { return load(count) }
+        private set(value) { count = value; save { load(count) } }
+    var line: Int get() { return load(count) } set(value) { save(count) }
+    val short: Int
+        get() = load(count)
+    val lazily by lazy { load(count) }
+    fun next(): Int = load(count)
+}
+
+val top: Int
+    get() = load(0)
+",
+    );
+    let held = |site: SymbolId, accessor| (raw.symbols[site.0 as usize].name.as_str(), accessor);
+    let calls: Vec<_> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), held(call.site_of, call.accessor)))
+        .collect();
+    let uses: Vec<_> = (raw.uses.iter())
+        .filter(|site| site.name == "count")
+        .map(|site| held(site.site_of, site.accessor))
+        .collect();
+    let (getter, setter) = (Some(Accessor::Getter), Some(Accessor::Setter));
+
+    assert_eq!(
+        calls,
+        [
+            ("load", ("block", None)),
+            ("load", ("block", getter)),
+            ("save", ("block", setter)),
+            ("load", ("block", setter)),
+            ("load", ("line", getter)),
+            ("save", ("line", setter)),
+            ("load", ("short", getter)),
+            ("lazy", ("lazily", None)),
+            ("load", ("lazily", None)),
+            ("load", ("next", None)),
+            ("load", ("top", getter)),
+        ],
+        "a lambda's call is the accessor's around it, and an initializer and a delegate hold none"
+    );
+    assert_eq!(
+        uses,
+        [
+            ("block", None),
+            ("block", getter),
+            ("block", setter),
+            ("block", setter),
+            ("line", getter),
+            ("line", setter),
+            ("short", getter),
+            ("lazily", None),
+            ("next", None),
         ]
     );
 }
