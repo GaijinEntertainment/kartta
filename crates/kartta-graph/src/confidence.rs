@@ -14,7 +14,8 @@
 /// export to any call, a definition it does not export to a call from the file or a file it includes, directly or
 /// through others, and a test definition only to test code that shares an include root with the file. A dot import
 /// binds where one dot import answers the name. A receiver that names the module an included file declares binds that
-/// file's definition of the name.
+/// file's definition of the name. Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a receiver an
+/// import binds to a module's file binds the definition of the name at the top level of that file.
 pub const IMPORT: u8 = 95;
 /// A callee or a namespace's value written qualified binds the symbol of that qualified name.
 pub const QUALIFIED: u8 = 90;
@@ -123,6 +124,10 @@ pub const RE_EXPORT: u8 = 65;
 ///
 /// Under [`Conventions::module_seen_everywhere`](kartta_lang::Conventions::module_seen_everywhere), a call with no
 /// receiver binds here and at the steps below only a definition its file reaches or that module holds.
+///
+/// Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a call on a module binds here the one
+/// top-level definition of the name among the files the module's file includes, where the name binds nothing else the
+/// module holds.
 pub const UNIQUE: u8 = 60;
 /// A definition a macro invocation writes binds at a tier this high at most, and none below [`SAME_DIR`].
 ///

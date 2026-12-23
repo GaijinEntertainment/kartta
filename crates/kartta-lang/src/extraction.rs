@@ -586,11 +586,13 @@ impl ImportRef {
 #[non_exhaustive]
 pub struct ImportBinding {
     /// The name as the import writes it — an alias, `.` for an import into the file's own scope, `_` for one that binds
-    /// nothing — or `None` when the import binds the module's own name.
+    /// nothing — or `None` when the import binds the module's own name. An alias on a module that is one file names an
+    /// item of it, so the module bound under another name takes `None` here and that name as its `last_segment`.
     pub alias: Option<String>,
     /// The imported module's root-relative directory, or its file where a module is one file, as a Rust module is, or
     /// `None` when it lies outside the repository. A call through a file binds what that file exports at its top
-    /// level, and so does a call of the bound name itself. Under the alias `_`, where the language's
+    /// level, or, where the language's [`ModuleMembers`](crate::ModuleMembers) are `Reached`, what the module holds,
+    /// and a call of the bound name itself what the file exports. Under the alias `_`, where the language's
     /// [`NamespaceTypes`](crate::NamespaceTypes) are `Enclosing`, the qualified name of the type whose nested types the
     /// import brings into the file's scope.
     pub target_dir: Option<String>,

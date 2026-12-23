@@ -9,8 +9,8 @@ use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, Conventions, DeclaredTypes, FILE_SCOPE,
     FreeFunctions, ImportBinding, IncludeReach, IncludedRuntimeMembers, InheritedMembers,
-    LocalFunctions, MemberCalls, NamespaceCalls, Overloads, OwnMembers, Receivers, Recursion,
-    SymbolFlags, SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
+    LocalFunctions, MemberCalls, ModuleMembers, NamespaceCalls, Overloads, OwnMembers, Receivers,
+    Recursion, SymbolFlags, SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -1897,9 +1897,11 @@ impl<'g> Cascade<'g> {
         else {
             return call;
         };
-        let bound = self.class_called(&call, made_by).and_then(|(class, tier)| {
+        let called = self.class_called(&call, made_by);
+        let bound = called.and_then(|((class, tier), is_reached)| {
             let bound = match self.member_of_an_instance(&call, class) {
-                Some(at) => Ok((at, tier)),
+                Some(at) if is_reached => Ok((at, tier)),
+                Some(_) => Err(Miss::NotExported),
                 None if self.may_hold_other_members(&call, class, maker) => return None,
                 None => Err(self.unadmitted(&call)),
             };
@@ -1914,14 +1916,17 @@ impl<'g> Cascade<'g> {
 
     // constraint: a class of the name that nearness alone picks may be another than the one the call constructs, so it
     // tells neither what the instance holds nor what it lacks
-    /// The class that calling `written` where `call` is made constructs, with the confidence of that call.
-    fn class_called(&self, call: &Call, written: &str) -> Option<Bound> {
+    /// The class that calling `written` where `call` is made constructs, with the confidence of that call, and whether
+    /// the call reaches it: one on a module that does not hold the class its name binds makes an object of another.
+    fn class_called(&self, call: &Call, written: &str) -> Option<(Bound, bool)> {
         let strings = &self.graph.strings;
         if let Some(local) = written.strip_prefix('{') {
             let index: u32 = local.strip_suffix('}')?.parse().ok()?;
             let symbol = self.graph.file(call.file).symbols.get(index as usize)?;
-            return (symbol.kind == SymbolKind::Class)
-                .then_some((SymbolAt::new(call.file, index), confidence::RECEIVER));
+            return (symbol.kind == SymbolKind::Class).then_some((
+                (SymbolAt::new(call.file, index), confidence::RECEIVER),
+                true,
+            ));
         }
         let (receiver, name) = match written.rsplit_once('.') {
             Some((receiver, name)) => (Some(strings.get(receiver)?), name),
@@ -1933,14 +1938,18 @@ impl<'g> Cascade<'g> {
             line: call.line,
             ..Call::bare(call.caller_at(), strings.get(name)?)
         };
-        let (class, confidence) = self.resolve_call(&construction).ok()??;
+        let ((class, confidence), is_reached) = match self.resolve_call(&construction) {
+            Ok(bound) => (bound?, true),
+            Err(Miss::NotExported) => (self.resolve_by_name(&construction).ok()?, false),
+            Err(_) => return None,
+        };
         let tier = if confidence >= confidence::INCLUDE {
             confidence::RECEIVER
         } else {
             confidence
         };
         (self.graph.sym(class).kind == SymbolKind::Class && confidence >= confidence::UNIQUE)
-            .then_some((class, tier))
+            .then_some(((class, tier), is_reached))
     }
 
     // constraint: a call on a union the caller narrows runs the member of one of its types, so the one type that
@@ -3080,7 +3089,8 @@ impl<'g> Cascade<'g> {
             }));
         };
         if let Some(module) = self.graph.slot_of(target) {
-            return self.module_export(call, module).map(Ok);
+            return (self.module_export(call, module).map(Ok))
+                .or_else(|| self.attribute_of_a_module(call, module));
         }
         Some(
             self.imported(
@@ -3090,6 +3100,72 @@ impl<'g> Cascade<'g> {
             )
             .ok_or(Miss::NotExported),
         )
+    }
+
+    /// What `call`, on a name an import binds to the module's file `module`, binds under [`ModuleMembers::Reached`].
+    fn attribute_of_a_module(&self, call: &Call, module: u32) -> Option<Result<Bound, Miss>> {
+        let ModuleMembers::Reached(fallback) = self.conventions.module_members else {
+            return None;
+        };
+        if let Some(at) = self.top_level_target(call, module) {
+            return Some(Ok((at, confidence::IMPORT)));
+        }
+        let by_name = self.resolve_by_name(call);
+        if by_name.is_ok_and(|(at, _)| self.is_an_attribute_of(module, at)) {
+            return Some(by_name);
+        }
+        let includes = self.includes(module);
+        let mut handed_on = (includes.iter()).filter_map(|&file| self.top_level_target(call, file));
+        Some(match (handed_on.next(), handed_on.next()) {
+            (Some(at), None) => Ok((at, confidence::UNIQUE)),
+            (None, _) if self.answers_by_fallback(module, call.callee, fallback) => by_name,
+            _ => by_name.and(Err(Miss::NotExported)),
+        })
+    }
+
+    /// The definition of the callee's name at the top level of `file`, other than a value, that `call` binds.
+    fn top_level_target(&self, call: &Call, file: u32) -> Option<SymbolAt> {
+        let defined = self.graph.in_file(self.named(call.callee), file);
+        self.call_targets(call, defined.iter().copied())
+            .find(|&at| self.is_in_no_body(at) && !is_value(self.graph.sym(at).kind))
+    }
+
+    // constraint: a class nested in another records no owner, so its qualified name alone shows the one around it
+    fn is_in_no_body(&self, at: SymbolAt) -> bool {
+        let around = (self.graph.qualifier(at)).and_then(|scope| {
+            self.graph
+                .strings
+                .get(scope.trim_end_matches(QUALIFIER_SEPARATORS))
+        });
+        self.graph.sym(at).owner.is_none()
+            && self.holder(at).is_none()
+            && !around.is_some_and(|around| self.qualified_as(around).any(|it| it.file == at.file))
+    }
+
+    // constraint: `m.x` is `m.__dict__["x"]` (cpython `Doc/reference/datamodel.rst:926-927`), and only what runs in the
+    // module or is imported into it puts a name there, so a definition of a file the module reaches through no import
+    // is none of its attributes, and neither is a method, unless a value of its file may hold it,
+    // `choice = _inst.choice`; the graph keeps no list of the names an include brings in, so a definition the module
+    // reaches counts as one
+    fn is_an_attribute_of(&self, module: u32, at: SymbolAt) -> bool {
+        self.reaches(module, at.file)
+            && (self.is_in_no_body(at) || self.holds_a_value(at.file, self.graph.sym(at).name))
+    }
+
+    /// Whether `file` gives `name` a value at its top level.
+    fn holds_a_value(&self, file: u32, name: Str) -> bool {
+        let named = self.graph.in_file(self.named(name), file);
+        (named.iter()).any(|&at| self.is_in_no_body(at) && is_value(self.graph.sym(at).kind))
+    }
+
+    fn answers_by_fallback(&self, module: u32, name: Str, fallback: &str) -> bool {
+        let is_open = |fallback: Str| {
+            (self.graph.in_file(self.named(fallback), module).iter())
+                .any(|&at| self.is_in_no_body(at))
+                || self.binding(module, fallback).is_some()
+        };
+        let is_held = self.holds_a_value(module, name) || self.binding(module, name).is_some();
+        !is_held && self.graph.strings.get(fallback).is_some_and(is_open)
     }
 
     fn through_declared_module(&self, call: &Call, qualifier: Str) -> Option<Result<Bound, Miss>> {
