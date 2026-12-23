@@ -285,6 +285,10 @@ pub struct CallRef {
     /// call binds an extension function of any type. False for every other call, and for every call of a language that
     /// marks none.
     pub on_an_unseen_value: bool,
+    /// The accessor whose body holds the call, where [`site_of`](Self::site_of) is a property that is one symbol with
+    /// its accessors; `None` for a call outside their bodies, as one in the property's initializer, and for every call
+    /// of a language that marks none, one whose accessors are symbols of their own among them.
+    pub accessor: Option<Accessor>,
     /// How many arguments the call passes at least, the object of a member call among them, where the language counts
     /// them, or `0`. A call binds no definition that takes fewer ([`Symbol::most_arguments`](crate::Symbol)), and a
     /// count past `0` binds none that requires more ([`Symbol::fewest_arguments`](crate::Symbol)), so such a count
@@ -305,8 +309,8 @@ impl CallRef {
     /// [`calls_a_method`](Self::calls_a_method), [`calls_a_value`](Self::calls_a_value),
     /// [`sends_a_message`](Self::sends_a_message), [`initializes_by_default`](Self::initializes_by_default),
     /// [`made_by_a_container`](Self::made_by_a_container), [`in_closure`](Self::in_closure) and
-    /// [`on_an_unseen_value`](Self::on_an_unseen_value) false and [`arguments`](Self::arguments) 0. Set the fields
-    /// that apply.
+    /// [`on_an_unseen_value`](Self::on_an_unseen_value) false, in no [`accessor`](Self::accessor), and with
+    /// [`arguments`](Self::arguments) 0. Set the fields that apply.
     #[inline]
     #[must_use]
     pub const fn new(
@@ -328,6 +332,7 @@ impl CallRef {
             made_by_a_container: false,
             in_closure: false,
             on_an_unseen_value: false,
+            accessor: None,
             arguments: 0,
             argument_types: None,
         }
@@ -388,10 +393,12 @@ pub struct UseRef {
     /// [`CallRef::in_closure`] says of a call: the use is made when the closure is called, and not when `site_of`
     /// runs. False for every use of a language that marks none.
     pub in_closure: bool,
+    /// The accessor whose body holds the use, as [`CallRef::accessor`] says of a call.
+    pub accessor: Option<Accessor>,
 }
 
 impl UseRef {
-    /// A read of `name`, written on `receiver`, from `site_of` on `line`, outside every closure. Set
+    /// A read of `name`, written on `receiver`, from `site_of` on `line`, outside every closure and every accessor. Set
     /// [`access`](Self::access) for any other use.
     #[inline]
     #[must_use]
@@ -403,8 +410,18 @@ impl UseRef {
             access: Access::Read,
             line,
             in_closure: false,
+            accessor: None,
         }
     }
+}
+
+/// An accessor of a property: the code a read of the property runs, or the code a write runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Accessor {
+    /// The getter, which a read runs.
+    Getter,
+    /// The setter, which a write runs: C#'s `set` or `init`, Kotlin's `set`.
+    Setter,
 }
 
 /// What a use's name is written on, which decides where the graph looks the name up: a guess would be worse than no

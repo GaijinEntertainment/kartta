@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use crate::extraction::{
-    Access, BlanketImpl, CallRef, Callable, CallableRole, FoldedDeclaration, ImplementsAssertion,
-    LocalCall, OutsideTypeImpl, RawDirective, RawExtraction, RawReExport, Receiver, Registration,
-    UseRef,
+    Access, Accessor, BlanketImpl, CallRef, Callable, CallableRole, FoldedDeclaration,
+    ImplementsAssertion, LocalCall, OutsideTypeImpl, RawDirective, RawExtraction, RawReExport,
+    Receiver, Registration, UseRef,
 };
 use crate::symbol::{Symbol, SymbolFlags, SymbolId, SymbolKind};
 
@@ -84,7 +84,7 @@ impl RawExtraction {
                 .map(|symbol| symbol.parameter_types.as_deref()),
         );
         writer.typed(self.calls.iter().map(|call| call.argument_types.as_deref()));
-        writer.closures(&self.calls, &self.local_calls, &self.uses);
+        writer.marks(&self.calls, &self.local_calls, &self.uses);
     }
 
     /// The extraction [`RawExtraction::encode`] wrote into `bytes`, or `None` when `bytes` is not exactly one such
@@ -140,33 +140,51 @@ impl RawExtraction {
         for (at, types) in reader.typed()? {
             raw.calls.get_mut(at).ok_or(Malformed)?.argument_types = Some(types);
         }
-        if reader.at < reader.bytes.len() {
-            for at in reader.seq(Reader::len)? {
-                raw.calls.get_mut(at).ok_or(Malformed)?.in_closure = true;
-            }
-            for at in reader.seq(Reader::len)? {
-                raw.local_calls.get_mut(at).ok_or(Malformed)?.in_closure = true;
-            }
-        }
-        if reader.at < reader.bytes.len() {
-            let uses = reader.seq(Reader::len)?;
-            if uses.is_empty() && reader.at == reader.bytes.len() {
-                return Err(Malformed);
-            }
-            for at in uses {
-                raw.uses.get_mut(at).ok_or(Malformed)?.in_closure = true;
-            }
-        }
-        if reader.at < reader.bytes.len() {
-            let unseen = reader.seq(Reader::len)?;
-            if unseen.is_empty() {
-                return Err(Malformed);
-            }
-            for at in unseen {
-                raw.calls.get_mut(at).ok_or(Malformed)?.on_an_unseen_value = true;
-            }
-        }
+        raw.read_marks(reader)?;
         Ok(raw)
+    }
+
+    /// Reads the marks `Writer::marks` wrote after every other record.
+    fn read_marks(&mut self, reader: &mut Reader<'_>) -> Read<()> {
+        if reader.at < reader.bytes.len() {
+            for at in reader.seq(Reader::len)? {
+                self.calls.get_mut(at).ok_or(Malformed)?.in_closure = true;
+            }
+            for at in reader.seq(Reader::len)? {
+                self.local_calls.get_mut(at).ok_or(Malformed)?.in_closure = true;
+            }
+        }
+        for at in reader.trailing(|reader| reader.seq(Reader::len))? {
+            self.uses.get_mut(at).ok_or(Malformed)?.in_closure = true;
+        }
+        for at in reader.trailing(|reader| reader.seq(Reader::len))? {
+            self.calls.get_mut(at).ok_or(Malformed)?.on_an_unseen_value = true;
+        }
+        for accessor in [Accessor::Getter, Accessor::Setter] {
+            for at in reader.trailing(Reader::spaced)? {
+                held_by(
+                    &mut self.calls.get_mut(at).ok_or(Malformed)?.accessor,
+                    accessor,
+                )?;
+            }
+        }
+        for accessor in [Accessor::Getter, Accessor::Setter] {
+            for at in reader.trailing(Reader::spaced)? {
+                held_by(
+                    &mut self.uses.get_mut(at).ok_or(Malformed)?.accessor,
+                    accessor,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Sets the accessor of a record, which one list alone may name.
+const fn held_by(record: &mut Option<Accessor>, accessor: Accessor) -> Read<()> {
+    match record.replace(accessor) {
+        None => Ok(()),
+        Some(_) => Err(Malformed),
     }
 }
 
@@ -176,6 +194,18 @@ struct Writer<'a>(&'a mut Vec<u8>);
 fn marked(marks: impl Iterator<Item = bool>) -> Vec<usize> {
     (marks.enumerate())
         .filter_map(|(at, marked)| marked.then_some(at))
+        .collect()
+}
+
+// constraint: an accessor's records follow each other, so each is written as its distance from the one before, which
+// takes one byte where its position takes two or three
+/// How many records lie between each marked record and the one before it, in order, as `Reader::spaced` reads them
+/// back.
+fn spaced(marks: impl Iterator<Item = bool>) -> Vec<usize> {
+    let mut next = 0;
+    (marks.enumerate())
+        .filter(|&(_, marked)| marked)
+        .map(|(at, _)| at - std::mem::replace(&mut next, at + 1))
         .collect()
 }
 
@@ -252,15 +282,21 @@ impl Writer<'_> {
     }
 
     // constraint: the marks ride after every other record, as the positions of the calls a closure holds, then of the
-    // local calls, then of the uses a closure holds, then of the calls on an unseen value; an extraction with none
-    // writes nothing, and one that lacks the last of these marks writes no list for them, so each is written as before
-    // the marks it lacks existed
-    fn closures(&mut self, calls: &[CallRef], local_calls: &[LocalCall], uses: &[UseRef]) {
+    // local calls, then of the uses a closure holds, then of the calls on an unseen value, then as distances the calls
+    // a getter holds, those a setter holds, and the uses each of them holds; an extraction with none writes nothing,
+    // and one that lacks the last of these marks writes no list for them, so each is written as before the marks it
+    // lacks existed
+    fn marks(&mut self, calls: &[CallRef], local_calls: &[LocalCall], uses: &[UseRef]) {
+        let (getter, setter) = (Some(Accessor::Getter), Some(Accessor::Setter));
         let lists = [
             marked(calls.iter().map(|call| call.in_closure)),
             marked(local_calls.iter().map(|call| call.in_closure)),
             marked(uses.iter().map(|site| site.in_closure)),
             marked(calls.iter().map(|call| call.on_an_unseen_value)),
+            spaced(calls.iter().map(|call| call.accessor == getter)),
+            spaced(calls.iter().map(|call| call.accessor == setter)),
+            spaced(uses.iter().map(|site| site.accessor == getter)),
+            spaced(uses.iter().map(|site| site.accessor == setter)),
         ];
         let Some(last) = lists.iter().rposition(|positions| !positions.is_empty()) else {
             return;
@@ -419,6 +455,28 @@ impl<'a> Reader<'a> {
         usize::try_from(self.uint()?).map_err(|_| Malformed)
     }
 
+    /// The list `read` reads, none where the bytes end before it; an empty one is written only before another.
+    fn trailing<T>(&mut self, read: impl FnOnce(&mut Self) -> Read<Vec<T>>) -> Read<Vec<T>> {
+        if self.at == self.bytes.len() {
+            return Ok(Vec::new());
+        }
+        let list = read(self)?;
+        if list.is_empty() && self.at == self.bytes.len() {
+            return Err(Malformed);
+        }
+        Ok(list)
+    }
+
+    /// The positions of the marked records, each written as its distance from the one before.
+    fn spaced(&mut self) -> Read<Vec<usize>> {
+        let mut next = 0_usize;
+        self.seq(|reader| {
+            let at = next.checked_add(reader.len()?).ok_or(Malformed)?;
+            next = at.checked_add(1).ok_or(Malformed)?;
+            Ok(at)
+        })
+    }
+
     fn id(&mut self) -> Read<SymbolId> {
         Ok(SymbolId(self.uint()?.wrapping_sub(1)))
     }
@@ -536,6 +594,7 @@ impl<'a> Reader<'a> {
             made_by_a_container: marks & MADE_BY_A_CONTAINER != 0,
             in_closure: false,
             on_an_unseen_value: false,
+            accessor: None,
             arguments,
             argument_types: None,
         })
@@ -577,6 +636,7 @@ impl<'a> Reader<'a> {
             access,
             line: self.uint()?,
             in_closure: false,
+            accessor: None,
         })
     }
 
@@ -695,6 +755,7 @@ mod tests {
                 made_by_a_container: container,
                 in_closure: false,
                 on_an_unseen_value: false,
+                accessor: None,
                 arguments,
                 argument_types: None,
             };
@@ -740,6 +801,7 @@ mod tests {
             CallRef {
                 in_closure: true,
                 on_an_unseen_value: true,
+                accessor: Some(Accessor::Setter),
                 ..call(
                     (SymbolId(0), "parse", None),
                     10,
@@ -757,6 +819,7 @@ mod tests {
             access,
             line: 7,
             in_closure: false,
+            accessor: None,
         };
         vec![
             site(
@@ -811,6 +874,7 @@ mod tests {
                 made_by_a_container: false,
                 in_closure: false,
                 on_an_unseen_value: false,
+                accessor: None,
                 arguments: 0,
                 argument_types: None,
             };
@@ -884,6 +948,48 @@ mod tests {
     }
 
     #[test]
+    fn the_calls_and_the_uses_an_accessor_holds_ride_last_each_past_the_one_before() {
+        let call = |line| CallRef::new(SymbolId(0), "parse".to_owned(), None, line);
+        let read = |line| UseRef::new(SymbolId(0), "n".to_owned(), Receiver::Bare, line);
+        let unmarked = RawExtraction {
+            symbols: vec![Symbol::new("P", SymbolKind::Field, 1, 9)],
+            calls: (2..7).map(call).collect(),
+            uses: (2..5).map(read).collect(),
+            ..RawExtraction::default()
+        };
+        let mut in_calls = unmarked.clone();
+        in_calls.calls[1].accessor = Some(Accessor::Getter);
+        in_calls.calls[2].accessor = Some(Accessor::Setter);
+        in_calls.calls[4].accessor = Some(Accessor::Setter);
+        let mut in_uses = unmarked.clone();
+        in_uses.uses[1].accessor = Some(Accessor::Setter);
+        in_uses.uses[2].accessor = Some(Accessor::Getter);
+        let with_lists = |lists: &[u8]| [&encoded(&unmarked), lists].concat();
+
+        for (marked, lists) in [
+            (in_calls, &[0, 0, 0, 0, 1, 1, 2, 2, 1][..]),
+            (in_uses, &[0, 0, 0, 0, 0, 0, 1, 2, 1, 1]),
+        ] {
+            let bytes = encoded(&marked);
+
+            assert_eq!(bytes, with_lists(lists));
+            assert_eq!(RawExtraction::decode(&bytes), Some(marked));
+        }
+        for lists in [
+            &[0, 0, 0, 0, 0][..],
+            &[0, 0, 0, 0, 0, 0],
+            &[0, 0, 0, 0, 1, 5],
+            &[0, 0, 0, 0, 0, 1, 5],
+            &[0, 0, 0, 0, 0, 0, 1, 3],
+            &[0, 0, 0, 0, 0, 0, 0, 1, 3],
+            &[0, 0, 0, 0, 1, 0, 1, 0],
+            &[0, 0, 0, 0, 0, 0, 1, 0, 1, 0],
+        ] {
+            assert_eq!(RawExtraction::decode(&with_lists(lists)), None, "{lists:?}");
+        }
+    }
+
+    #[test]
     fn bytes_that_are_not_exactly_one_encoding_decode_to_nothing() {
         let bytes = encoded(&every_channel());
         let truncated = &bytes[..bytes.len() - 1];
@@ -902,6 +1008,7 @@ mod tests {
                 access: Access::Read,
                 line: 1,
                 in_closure: false,
+                accessor: None,
             }],
             ..RawExtraction::default()
         });
