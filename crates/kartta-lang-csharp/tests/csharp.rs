@@ -1618,3 +1618,37 @@ fn a_type_test_and_a_local_set_to_this_narrow_the_receiver_they_give_a_value() {
         ]
     );
 }
+
+#[test]
+fn a_call_in_a_chain_takes_the_line_of_its_name() {
+    let raw = extract(
+        "class Chain(int x) : Base
+  (x)
+{
+  void Multi()
+  {
+    Make()
+      .Stage()
+      ?.Done();
+    new
+      Widget();
+  }
+}
+",
+    );
+
+    let mut lines: Vec<(u32, &str)> = (raw.calls.iter())
+        .map(|call| (call.line, call.callee.as_str()))
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            (1, "Base"),
+            (6, "Make"),
+            (7, "Stage"),
+            (8, "Done"),
+            (10, "Widget")
+        ]
+    );
+}
