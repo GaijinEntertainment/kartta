@@ -15,18 +15,18 @@
 //! by the module alone, is no member of a class around that function, and is local to the function's body. A decorated
 //! definition starts at its first decorator. A name that starts with `_` is not exported.
 //!
-//! Inside a definition, a class body included, and outside every definition, at file scope, each read, write (`=`)
-//! and update (`+=`) of an attribute or a module-level value is a data site; where the module binds a name is no site
-//! of it. An attribute on a method's first parameter is a member of the class around the method. One on a name that
-//! neither a function around it nor the class body it is read in binds, or that a `global` declaration gives the
-//! module, takes that name as its owner path where the module binds it to a class, a `def` or an import, or binds it
-//! not at all, and binds only a member of an owner of that name. On anything else, a value the module binds, a name
-//! those scopes bind or an expression that is no name, the path is empty, a member of a value of no known type, which
-//! binds the one field of the name the file declares. A name that no function around it binds, or that a `global`
-//! declaration gives the module, uses the module's name wherever the module binds it, by an import, an assignment, a
-//! `def` or a `class`, since a body runs once the module has bound its names. A class body's read or update of a name
-//! that body binds is a member of the class; the name reaches no method, nested class, lambda or comprehension past
-//! its first iterable.
+//! Inside a definition, a class body included, and outside every definition, at file scope, each read, write (`=`) and
+//! update (`+=`) of an attribute or a module-level value is a data site; where the module binds a name is no site of
+//! it. A `del` is a write, as it reads no value. An attribute on a method's first parameter is a member of the class
+//! around the method. One on a name that neither a function around it nor the class body it is read in binds, or that a
+//! `global` declaration gives the module, takes that name as its owner path where the module binds it to a class, a
+//! `def` or an import, or binds it not at all, and binds only a member of an owner of that name. On anything else, a
+//! value the module binds, a name those scopes bind or an expression that is no name, the path is empty, a member of a
+//! value of no known type, which binds the one field of the name the file declares. A name that no function around it
+//! binds, or that a `global` declaration gives the module, uses the module's name wherever the module binds it, by an
+//! import, an assignment, a `def` or a `class`, since a body runs once the module has bound its names. A class body's
+//! read or update of a name that body binds is a member of the class; the name reaches no method, nested class, lambda
+//! or comprehension past its first iterable.
 //!
 //! A call records its callee and, for a member call, its receiver: `self.greet()` records `greet` on `self`, a call on
 //! an attribute of `self`, `cls` or `other`, `self.io.raw.save()`, records `self.io.raw`, and a member call on

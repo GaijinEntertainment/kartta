@@ -357,7 +357,7 @@ Left empty, a refresh walks the whole tree again.
 How a site touches a symbol. A call reads it.
 
 - `read`: Reads the symbol.
-- `write`: Assigns the symbol without reading it.
+- `write`: Assigns or deletes the symbol without reading it.
 - `update`: Reads and assigns the symbol.
 - `type`: Names the symbol as a type, which reads no value.
 
@@ -593,7 +593,7 @@ The fields of [`Stats`](#stats), and:
 - `local_calls` (integer, always): The calls of a definition local to the caller's body.
 - `uses` (integer, always): The uses of a name outside a call inside a definition: the four counts below together.
 - `reads` (integer, always): The uses that read the value their name binds.
-- `writes` (integer, always): The uses that assign the value without reading it.
+- `writes` (integer, always): The uses that assign or delete the value without reading it.
 - `updates` (integer, always): The uses that read and assign the value.
 - `types` (integer, always): The uses that name it as a type.
 - `includes` (integer, always): The files the held files include, once for each file and each file it includes.
@@ -1011,7 +1011,7 @@ A call or a use of the symbol's name that bound no definition, since several may
 
 - `calls` (integer, always): The calls.
 - `reads` (integer, always): The other uses that read the symbol.
-- `writes` (integer, always): The uses that assign it without reading it.
+- `writes` (integer, always): The uses that assign or delete it without reading it.
 - `updates` (integer, always): The uses that read and assign it.
 - `types` (integer, always): The uses that name it as a type.
 

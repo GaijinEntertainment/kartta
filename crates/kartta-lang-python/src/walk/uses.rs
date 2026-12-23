@@ -208,11 +208,16 @@ fn access_of(site: Node<'_>) -> Access {
     while let Some(parent) = at.parent() {
         let left = parent.child_by_field_name("left") == Some(at);
         return match parent.kind() {
-            "pattern_list" | "tuple_pattern" | "list_pattern" | "parenthesized_expression" => {
+            "pattern_list"
+            | "tuple_pattern"
+            | "list_pattern"
+            | "parenthesized_expression"
+            | "expression_list" => {
                 at = parent;
                 continue;
             }
             "assignment" if left => Access::Write,
+            "delete_statement" => Access::Write,
             "augmented_assignment" if left => Access::Update,
             _ => Access::Read,
         };

@@ -235,9 +235,9 @@ pub struct FileScope<'g> {
 pub struct SiteQuery {
     /// The least [`confidence`](crate::confidence) a site needs, 0 to 100; 0 takes every site.
     pub min_confidence: u8,
-    /// The uses kept: those that read the symbol or name it as a type for [`Access::Read`], that assign it for
-    /// [`Access::Write`], the updates alone for [`Access::Update`], and the uses as a type alone for [`Access::Type`];
-    /// an update reads and assigns, and no call is kept. `None` keeps every site.
+    /// The uses kept: those that read the symbol or name it as a type for [`Access::Read`], that assign or
+    /// delete it for [`Access::Write`], the updates alone for [`Access::Update`], and the uses as a type alone for
+    /// [`Access::Type`]; an update reads and assigns, and no call is kept. `None` keeps every site.
     pub access: Option<Access>,
     /// How many sites the answer lists at most.
     pub limit: usize,
@@ -333,7 +333,7 @@ pub struct SiteCounts {
     pub calls: usize,
     /// The other uses that read the symbol.
     pub reads: usize,
-    /// The uses that assign it without reading it.
+    /// The uses that assign or delete it without reading it.
     pub writes: usize,
     /// The uses that read and assign it.
     pub updates: usize,
