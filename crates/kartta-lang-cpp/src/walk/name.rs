@@ -73,6 +73,22 @@ pub(super) fn class_symbol(node: Node<'_>, source: &[u8]) -> Option<Symbol> {
     Some(symbol)
 }
 
+// constraint: tree-sitter-cpp requires a name before an enumeration's base, so it reads the base of an unnamed one,
+// `enum : uint32 {`, as the name after a `:` it holds in an error, and before a base a keyword spells, `enum : int {`,
+// it adds a missing name
+/// The name an enumeration's head writes, which comes before its base (C++ draft `source/declarations.tex`:8019,
+/// [dcl.enum]), and none for an unnamed enumeration.
+pub(super) fn enum_name(enumeration: Node<'_>) -> Option<Node<'_>> {
+    let name = enumeration.child_by_field_name("name")?;
+    let opens_a_base = |child: Node<'_>| {
+        child.is_error() && child.child(0).is_some_and(|first| first.kind() == ":")
+    };
+    let is_the_base = child_nodes(enumeration)
+        .take_while(|child| *child != name)
+        .any(opens_a_base);
+    (!name.is_missing() && !is_the_base).then_some(name)
+}
+
 fn base_parent_name(base: Node<'_>, source: &[u8]) -> Option<String> {
     let mut named = base;
     let mut scoped = String::new();
