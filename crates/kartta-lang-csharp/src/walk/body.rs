@@ -124,15 +124,15 @@ impl Walk<'_> {
     // constraint: an object creation runs a constructor of the class it names, C# standard `expressions.md`
     // 12.8.17.2, which the graph binds through a call of the class's name
     fn creation(&mut self, node: Node<'_>) {
-        let Some(name) = node
+        let Some((ty, name)) = node
             .child_by_field_name("type")
-            .and_then(|ty| self.type_written(ty))
+            .and_then(|ty| Some((ty, self.type_written(ty)?)))
         else {
             return;
         };
         let simple = self.names.type_named(&name);
         let simple = super::last_name(&simple).to_owned();
-        let mut call = CallRef::new(self.site(), simple, None, line(node.start_position().row));
+        let mut call = CallRef::new(self.site(), simple, None, line(ty.start_position().row));
         call.arguments = argument_count(node.child_by_field_name("arguments"));
         self.raw.calls.push(call);
     }
@@ -170,11 +170,11 @@ impl Walk<'_> {
         let mut previous = None;
         for part in named_child_nodes(node) {
             if part.kind() == "argument_list"
-                && let Some(base) = previous.and_then(|ty| self.type_written(ty))
+                && let Some((ty, base)) = previous.and_then(|ty| Some((ty, self.type_written(ty)?)))
             {
                 let callee = super::last_name(&self.names.type_named(&base)).to_owned();
                 let mut call =
-                    CallRef::new(self.site(), callee, None, line(part.start_position().row));
+                    CallRef::new(self.site(), callee, None, line(ty.start_position().row));
                 call.arguments = argument_count(Some(part));
                 self.raw.calls.push(call);
             }
