@@ -155,7 +155,7 @@ impl<'g> Cascade<'g> {
         Err(missed)
     }
 
-    fn is_on_an_interface(&self, at: SymbolAt) -> bool {
+    pub(crate) fn is_on_an_interface(&self, at: SymbolAt) -> bool {
         self.class_of(at)
             .is_some_and(|class| self.graph.sym(class).kind == SymbolKind::Interface)
     }
@@ -474,11 +474,9 @@ impl<'g> Cascade<'g> {
         if fields.is_empty() {
             return None;
         }
-        if let Some(found) = self.reached_owner(
-            site,
-            &named.fields.with_owner(self.graph, own),
-            self.spelling(own),
-        ) {
+        let held = named.fields.with_owner(self.graph, own);
+        let reached = kept(&held, |&at| !self.is_explicit(at));
+        if let Some(found) = self.reached_owner(site, &reached, self.spelling(own)) {
             return Some(found);
         }
         let call = Call::bare(site, name);

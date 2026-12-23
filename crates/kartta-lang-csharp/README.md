@@ -53,10 +53,11 @@ called through its class, `Strings.Twice(s)`, binds too, and takes its `this` pa
 
 A call bound to a method reaches each method of a class below that overrides or implements it. That is a method whose
 parameters take the same types. A name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, takes
-any type. A method implements an interface's only where it is `public` or an explicit implementation. A use bound to a
-property reaches in the same way each property that overrides it, or implements it with the same type, and gives the
-accessor the use runs a body. A use keeps no type arguments, so one on a `Context<Order>` reaches an implementation of
-`Context<Invoice>` too. A use on `base` reaches none of them.
+any type. A method implements an interface's only where it is `public` or an explicit implementation, the latter of the
+interface it names alone. A bare name binds no explicit implementation, as C# reaches one only through its interface. A
+use bound to a property reaches in the same way each property that overrides it, or implements it with the same type,
+and gives the accessor the use runs a body. A use keeps no type arguments, so one on a `Context<Order>` reaches an
+implementation of `Context<Invoice>` too. A use on `base` reaches none of them.
 
 A property is one symbol that holds the code of its accessors. A walk goes on from a reader to what the get accessor
 calls, from a writer to what the set or init accessor calls, and from `+=` or `++` to both. What the property's

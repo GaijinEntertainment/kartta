@@ -12,17 +12,37 @@ pub(crate) fn overrides(member: &str, parent: &str) -> bool {
     is_declared(member, "override") && stands_for(member, parent, |_, _| true)
 }
 
+/// Whether `member` and `other`, two members of one name, have as many type parameters and write the passing modes and
+/// the types of their parameters alike. [`overrides`] and [`implements`] read two signatures as one where these differ
+/// by a type parameter, a namespace or a `?`, and so may be two.
+pub(crate) fn are_written_alike(member: &str, other: &str) -> bool {
+    match (signature(member), signature(other)) {
+        (Some((own_arity, own)), Some((arity, list))) => {
+            own_arity == arity && listed(own).map(parameter).eq(listed(list).map(parameter))
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Whether the declaration `signature` spells carries the modifier `modifier`, a word of its head after its
 /// attributes and before its parameter list or, for a property, before its accessors.
 fn is_declared(signature: &str, modifier: &str) -> bool {
+    declared_head(signature).is_some_and(|declared| word_at(declared, modifier).is_some())
+}
+
+/// The byte offset of the first `word` of `text` that is a word of its own, not a part of one nor `@word`.
+fn word_at(text: &str, word: &str) -> Option<usize> {
+    let is_part = |c: char| is_name_char(c) || c == '@';
+    (text.match_indices(word).map(|(at, _)| at))
+        .find(|&at| !text[..at].ends_with(is_part) && !text[at + word.len()..].starts_with(is_part))
+}
+
+/// The text of the declaration `signature` spells after its attributes and before its parameter list or, for a
+/// property, before its accessors.
+fn declared_head(signature: &str) -> Option<&str> {
     let head = without_attributes(signature);
-    property_head(head)
-        .or_else(|| opener(head).map(|open| &head[..open]))
-        .is_some_and(|declared| {
-            declared
-                .split(|c: char| !is_name_char(c) && c != '@')
-                .any(|word| word == modifier)
-        })
+    property_head(head).or_else(|| opener(head).map(|open| &head[..open]))
 }
 
 // constraint: an event implements only an event of its name and type, and a property a property, C# standard
@@ -54,14 +74,52 @@ fn property_head(head: &str) -> Option<&str> {
 /// namespace qualifiers and its nullable `?` and a predefined type's keyword read as its `System` type, `int` as
 /// `Int32`, and a name of the parent's that reads as a type parameter, `T`, or `T` and a word, `TItem`, standing for
 /// any type, both or neither declared `static` and `member` not declared `protected`. A property implements a property
-/// of its type, read as a parameter's is. The interface that an explicit implementation names, `ISlot` in
-/// `object ISlot.Value`, is not compared, so it also implements a namesake interface's member. A signature this cannot
-/// read implements nothing.
-pub(crate) fn implements(member: &str, parent: &str) -> bool {
+/// of its type, read as a parameter's is. An explicit implementation, `object ISlot.Value`, implements a member of an
+/// interface of the name it writes alone, `interface` being the name of `parent`'s. A signature this cannot read
+/// implements nothing.
+pub(crate) fn implements(member: &str, parent: &str, interface: &str) -> bool {
     // constraint: interface mapping takes no member that is not public, C# standard `interfaces.md`:1124 and 1160 and
     // Roslyn `src/Compilers/CSharp/Portable/Symbols/TypeSymbol.cs`:2268; of the members the walk marks as exported,
     // `protected` alone tells one that is not
-    !is_declared(member, "protected") && stands_for(member, parent, same_type)
+    !is_declared(member, "protected")
+        && explicit_interface(member).is_none_or(|written| names(written, interface))
+        && stands_for(member, parent, same_type)
+}
+
+// constraint: an explicit interface member implementation names the interface that declares the member it implements,
+// not one that inherits it, C# standard `interfaces.md`:814 and 937, and implements that member alone, :1123, as
+// Roslyn's `FindExplicitlyImplementedMember` looks the member up in that interface,
+// `src/Compilers/CSharp/Portable/Symbols/Source/ExplicitInterfaceHelpers.cs`:260
+/// The text that ends in the interface the explicit implementation `signature` spells names before its member's name,
+/// `object Fx.ISlot<int>` for `object Fx.ISlot<int>.Value` and `T IAdd<T>` for `T IAdd<T>.operator +`, or `None` for
+/// any other member.
+fn explicit_interface(signature: &str) -> Option<&str> {
+    let declared = declared_head(signature)?;
+    let before_name = word_at(declared, "operator").map_or_else(
+        || {
+            let (named, _) = without_type_arguments(declared);
+            named.trim_end_matches(|c| is_name_char(c) || c == '@')
+        },
+        |operator| &declared[..operator],
+    );
+    before_name.trim_end().strip_suffix('.')
+}
+
+/// Whether `signature` spells an explicit implementation, which names the interface that declares its member.
+pub(crate) fn is_explicit(signature: &str) -> bool {
+    explicit_interface(signature).is_some()
+}
+
+/// Whether the text `written` ends in a type of the name `interface`, as the walk names a type: its last name, and
+/// after a backtick the count of its type arguments where it writes some.
+fn names(written: &str, interface: &str) -> bool {
+    let (written, arguments) = without_type_arguments(written);
+    let last = written
+        .rsplit(|c: char| !is_name_char(c) && c != '@')
+        .next();
+    let (name, arity) = interface.split_once('`').unwrap_or((interface, "0"));
+    last.map(|last| last.trim_start_matches('@')) == Some(name.trim_start_matches('@'))
+        && arity.parse() == Ok(arguments)
 }
 
 /// Whether `member` stands for `parent` as [`implements`] reads two methods, two properties taken by whether
@@ -218,15 +276,22 @@ fn signature(signature: &str) -> Option<(usize, &str)> {
     let head = without_attributes(signature);
     let open = opener(head)?;
     let close = open + closer(&head[open..])?;
-    let type_parameters = head[..open]
-        .trim_end()
-        .strip_suffix('>')
+    let (_, type_parameters) = without_type_arguments(&head[..open]);
+    Some((type_parameters, &head[open + 1..close]))
+}
+
+/// `text` without the type parameters or arguments, `<K, V>`, that end it, and their count.
+fn without_type_arguments(text: &str) -> (&str, usize) {
+    let text = text.trim_end();
+    (text.strip_suffix('>'))
         .and_then(|before| {
             let start = opener_of_angles(before)?;
-            Some(top_level(&before[start + 1..]).count())
+            Some((
+                before[..start].trim_end(),
+                top_level(&before[start + 1..]).count(),
+            ))
         })
-        .unwrap_or(0);
-    Some((type_parameters, &head[open + 1..close]))
+        .unwrap_or((text, 0))
 }
 
 /// The text after the attribute sections that open `text`.
@@ -366,7 +431,12 @@ fn top_level_before(text: &str, separator: char) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{implements, overrides};
+    use super::{are_written_alike, is_explicit, overrides};
+
+    /// Whether `member` implements `parent`, a member of the interface `IRunner`.
+    fn implements(member: &str, parent: &str) -> bool {
+        super::implements(member, parent, "IRunner")
+    }
 
     #[test]
     fn only_a_method_declared_override_overrides_a_class_s_method_of_its_signature() {
@@ -397,6 +467,98 @@ mod tests {
             "public new static void Run(int at)",
         ] {
             assert!(!overrides(hiding, parent), "{hiding} hides Run");
+        }
+    }
+
+    #[test]
+    fn two_members_are_written_alike_where_their_type_parameters_and_parameters_are() {
+        let member = "public virtual void Go(ref Fx.Key key, List<int> of)";
+        for alike in [
+            "public new virtual void Go(ref Fx.Key other, List<int> all = null)",
+            "void IRunner.Go(ref Fx.Key key, List<int> of)",
+        ] {
+            assert!(are_written_alike(alike, member), "{alike}");
+        }
+        for other in [
+            "public virtual void Go(ref Key key, List<int> of)",
+            "public virtual void Go(ref Fx.Key? key, List<int> of)",
+            "public virtual void Go(ref T key, List<int> of)",
+            "public virtual void Go(Fx.Key key, List<int> of)",
+            "public virtual void Go<T>(ref Fx.Key key, List<int> of)",
+        ] {
+            assert!(!are_written_alike(other, member), "{other}");
+        }
+        assert!(are_written_alike(
+            "public new virtual long Size => …",
+            "public virtual int Size { get; }"
+        ));
+    }
+
+    #[test]
+    fn an_explicit_implementation_writes_its_interface_before_its_name() {
+        for explicit in [
+            "void IRunner.Go(int at)",
+            "Fx.Size Fx.IBox<Fx.Key>.Size => …",
+            "static T IAdd<T>.operator +(T a, T b)",
+        ] {
+            assert!(is_explicit(explicit), "{explicit}");
+        }
+        for other in [
+            "public Fx.Size Go(Fx.Key at)",
+            "Fx.Size Size => IRunner.Size",
+        ] {
+            assert!(!is_explicit(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_implementation_implements_a_member_of_the_interface_it_names_alone() {
+        let go = "void Go(int at)";
+        for (own, interface) in [
+            ("void ILeft.Go(int at)", "ILeft"),
+            ("async void global::Fx.App.ILeft.Go(int at)", "ILeft"),
+            ("void @ILeft . Go (int at)", "ILeft"),
+            ("void Outer<int>.ILeft.Go(int at)", "ILeft"),
+            ("void ILeft<Fx.Key, List<Fx.Item>>.Go(int at)", "ILeft`2"),
+        ] {
+            assert!(super::implements(own, go, interface), "{own}");
+            for other in ["IRight", "ILeft`1", "Left", "Go"] {
+                assert!(!super::implements(own, go, other), "{own} of {other}");
+            }
+        }
+        assert!(super::implements(
+            "Fx.Result<T> ILeft<T>.Load<U>(U key) where U : Fx.IKey",
+            "Fx.Result<T> Load<U>(U key)",
+            "ILeft`1"
+        ));
+        assert!(super::implements(
+            "(int, Fx.B) ILeft.this[int at] { get {…} }",
+            "(int, Fx.B) this[int at] { get; }",
+            "ILeft"
+        ));
+        let size = "Fx.Size Size { get; }";
+        let own = "Fx.Size Fx.ILeft.Size => …";
+        assert!(super::implements(own, size, "ILeft"));
+        assert!(!super::implements(own, size, "IRight"));
+        for (own, parent) in [
+            (
+                "static T ILeft<T>.operator +(T a, T b)",
+                "static abstract T operator +(T a, T b)",
+            ),
+            (
+                "static explicit ILeft<T>.operator Fx.Key(T a)",
+                "static abstract explicit operator Fx.Key(T a)",
+            ),
+        ] {
+            assert!(super::implements(own, parent, "ILeft`1"), "{own}");
+            assert!(!super::implements(own, parent, "IRight`1"), "{own}");
+        }
+        for implicit in [
+            "public Fx.Result<Fx.Item> Go(int at)",
+            "public Fx.Item[] Go(int at)",
+            "public void Go(int at)",
+        ] {
+            assert!(super::implements(implicit, go, "IRight"), "{implicit}");
         }
     }
 
@@ -460,7 +622,7 @@ mod tests {
             "Task<T> Load<U>(Stream stream, object[] values = null)",
         ));
         assert!(implements(
-            "void Fx.IReader.Read(ref int at)",
+            "void Fx.IRunner.Read(ref int at)",
             "void Read(ref int position)"
         ));
         assert!(!implements(
@@ -579,7 +741,7 @@ mod tests {
         for own in [
             "public Dictionary<String, Int32> Sizes => …",
             "public Dictionary<string, int> Sizes { get; } = new();",
-            "Dictionary<string, int> IBox<int, string>.Sizes { get {…} }",
+            "Dictionary<string, int> IRunner.Sizes { get {…} }",
             "public virtual System.Collections.Generic.Dictionary<string,int> Sizes\n{\n    get;\n}",
         ] {
             assert!(implements(own, parent), "{own}");

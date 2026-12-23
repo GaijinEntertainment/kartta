@@ -2,8 +2,8 @@ use std::cell::LazyCell;
 use std::rc::Rc;
 
 use kartta_lang::{
-    Conventions, DeclaredTypes, Implements, NamedMemberCalls, SameMethod, SymbolKind,
-    TypeArguments, ValueUses,
+    Conventions, DeclaredTypes, Implements, ImplementsMember, NamedMemberCalls, SameMethod,
+    SymbolKind, TypeArguments, ValueUses,
 };
 
 use crate::confidence;
@@ -445,23 +445,34 @@ fn overrides(
     method: &StoredSymbol,
     (parent, in_an_interface): (&StoredSymbol, bool),
 ) -> bool {
-    let SameMethod(overrides) = match cascade.conventions.implements {
-        Implements::Overrides(same) => same,
-        Implements::ClassOrInterface { .. } if in_an_interface && !method.exported() => {
-            return false;
+    let signatures = || signatures(cascade.graph, method, parent);
+    match cascade.conventions.implements {
+        Implements::ClassOrInterface {
+            interface: ImplementsMember(implements),
+            ..
+        } if in_an_interface => {
+            method.exported()
+                && (signatures().zip(parent.owner)).is_some_and(|((own, parent), interface)| {
+                    implements(own, parent, cascade.graph.strings.resolve(interface))
+                })
         }
-        Implements::ClassOrInterface { interface, .. } if in_an_interface => interface,
-        Implements::ClassOrInterface { class, .. } => class,
-        _ => return method.most_arguments == parent.most_arguments,
-    };
-    let signature = |symbol: &StoredSymbol| {
-        symbol
-            .signature
-            .map(|text| cascade.graph.strings.resolve(text))
-    };
-    signature(method)
-        .zip(signature(parent))
-        .is_some_and(|(own, parent)| overrides(own, parent))
+        Implements::Overrides(SameMethod(overrides))
+        | Implements::ClassOrInterface {
+            class: SameMethod(overrides),
+            ..
+        } => signatures().is_some_and(|(own, parent)| overrides(own, parent)),
+        _ => method.most_arguments == parent.most_arguments,
+    }
+}
+
+/// The signatures of `method` and `other`, where the language records both.
+pub(crate) fn signatures<'g>(
+    graph: &'g Graph,
+    method: &StoredSymbol,
+    other: &StoredSymbol,
+) -> Option<(&'g str, &'g str)> {
+    let text = |signature: Option<Str>| signature.map(|text| graph.strings.resolve(text));
+    text(method.signature).zip(text(other.signature))
 }
 
 /// The methods of `parent`'s name that a call bound to `parent` may run in its place: those whose parents, as

@@ -990,14 +990,20 @@ pub enum Implements {
     /// Those its parents name, and of their methods of its name a method stands for a class's that `class` says it
     /// overrides and, where it is [exported](crate::Symbol::exported), an interface's that `interface` says it
     /// implements, as a C# method overrides a class's method only where it is declared `override` and implements an
-    /// interface's only where it is public, by its signature and its `static` modifier. A property, a field whose
-    /// accessors [`Conventions::accessor_words`] names, stands for a parent's property as a method does for a method,
-    /// and a use that binds the parent's runs the accessor its access picks of each that does.
+    /// interface's only where it is public or names that interface, by its signature and its `static` modifier. A
+    /// property, a field whose accessors [`Conventions::accessor_words`] names, stands for a parent's property as a
+    /// method does for a method, and a use that binds the parent's runs the accessor its access picks of each that
+    /// does.
     ClassOrInterface {
         /// Whether the method overrides a method of a class.
         class: SameMethod,
+        /// Whether two methods of one name write their parameters alike, which tells that they have one signature where
+        /// `class` and `interface` may read two as one.
+        alike: SameMethod,
         /// Whether the method implements a method of an interface.
-        interface: SameMethod,
+        interface: ImplementsMember,
+        /// Whether the method names the interface whose method it implements, so its bare name does not reach it.
+        explicit: ExplicitMember,
     },
     /// The traits and interfaces its parents name, as a Rust impl names a trait: a type of another kind that a parent
     /// reaches is a namesake of the trait.
@@ -1164,8 +1170,8 @@ impl Hash for ExtensionCallers {
 ///
 /// For [`Implements::MethodSets`] it says whether the two have one type, their parameters and results alike, for
 /// [`Implements::Overrides`] whether the method overrides the parent's, and for [`Implements::ClassOrInterface`]
-/// whether it overrides a class's or implements an interface's, as the field that holds it names, two properties or two
-/// fields given to it as two methods are.
+/// whether it overrides a class's or is written alike with another, two properties or two fields given to it as two
+/// methods are.
 #[derive(Debug, Clone, Copy)]
 pub struct SameMethod(pub fn(&str, &str) -> bool);
 
@@ -1178,6 +1184,46 @@ impl PartialEq for SameMethod {
 impl Eq for SameMethod {}
 
 impl Hash for SameMethod {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+/// Says for [`Implements::ClassOrInterface`] whether a method implements an interface's method of its name.
+///
+/// It reads the [signatures](crate::Symbol::signature) of the two and the [name](crate::Symbol::name) of the interface,
+/// two properties or two fields given to it as two methods are.
+#[derive(Debug, Clone, Copy)]
+pub struct ImplementsMember(pub fn(&str, &str, &str) -> bool);
+
+impl PartialEq for ImplementsMember {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for ImplementsMember {}
+
+impl Hash for ImplementsMember {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+/// Says for [`Implements::ClassOrInterface`] from a method's [signature](crate::Symbol::signature) whether the method
+/// names the interface whose method it implements, a property or a field given to it as a method is.
+#[derive(Debug, Clone, Copy)]
+pub struct ExplicitMember(pub fn(&str) -> bool);
+
+impl PartialEq for ExplicitMember {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl Eq for ExplicitMember {}
+
+impl Hash for ExplicitMember {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.hash(state);
     }

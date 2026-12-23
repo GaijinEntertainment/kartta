@@ -1231,8 +1231,12 @@ impl<'g> Cascade<'g> {
                 && self.is_candidate(call, other)
                 && Self::arguments_taken(call.receiver.is_some(), self.graph.sym(other)).0
                     <= call.arguments
+                && (call.receiver.is_some() || !self.is_explicit(other))
         });
         let tied = confidence.min(confidence::INCLUDE);
+        if let Some(taking_over) = self.overload_handed_on(call, symbol, taking.clone()) {
+            return (taking_over, tied);
+        }
         if self.passes_the_extended(call, at)
             && let Some(plain) =
                 (taking.clone()).find(|&other| !self.passes_the_extended(call, other))
@@ -1250,6 +1254,25 @@ impl<'g> Cascade<'g> {
         } else {
             (first, tied)
         }
+    }
+
+    // constraint: an explicit implementation most often hands its own parameters on to a method of its name, and a
+    // method of other parameter types does not take them
+    /// The overload of `others` that `call` hands on to instead of `bound`: the one that writes its parameters as the
+    /// explicit implementation that makes the call by its own bare name does, where `bound` does not.
+    fn overload_handed_on(
+        &self,
+        call: &Call,
+        bound: &StoredSymbol,
+        mut others: impl Iterator<Item = SymbolAt>,
+    ) -> Option<SymbolAt> {
+        let caller = self.graph.sym(call.caller_at());
+        let hands_on = call.receiver.is_none()
+            && caller.name == call.callee
+            && self.is_explicit(call.caller_at());
+        (hands_on && !self.are_written_alike(caller, bound))
+            .then(|| others.find(|&at| self.are_written_alike(caller, self.graph.sym(at))))
+            .flatten()
     }
 
     /// The definitions beside `bound` that `call` reaches too, as the language's [`Twins`] say, and the tier it reaches

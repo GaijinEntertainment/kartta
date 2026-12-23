@@ -5,17 +5,18 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
-    BareReceivers, CallableRole, CallsOnValues, InheritedMembers, MemberCalls, NamedMemberCalls,
-    NestedFunctions, ParentSpelling, ReceiverMembers, Receivers, SymbolKind, TypeParts,
-    UnlistedReceivers, UntypedOwners, ValueUses, path,
+    BareReceivers, CallableRole, CallsOnValues, Implements, InheritedMembers, MemberCalls,
+    NamedMemberCalls, NestedFunctions, ParentSpelling, ReceiverMembers, Receivers, SymbolKind,
+    TypeParts, UnlistedReceivers, UntypedOwners, ValueUses, path,
 };
 
 use crate::candidates::Candidates;
 use crate::confidence;
+use crate::dispatch::signatures;
 use crate::graph::{QUALIFIER_SEPARATORS, agree, distinct, last_segment, tails};
 use crate::resolution::Miss;
 use crate::resolve::{Bound, Call, Cascade, derived, derives};
-use crate::stored::{Parent, SymbolAt, VALUE_TYPE_SEPARATOR};
+use crate::stored::{Parent, StoredSymbol, SymbolAt, VALUE_TYPE_SEPARATOR};
 use crate::strings::Str;
 use crate::twins::{Twin, kept, names_one_scope, unargued};
 
@@ -73,6 +74,7 @@ pub(crate) struct Reach {
     out_of_line_home: Option<Home>,
     ancestors: Option<Rc<Ancestors>>,
     may_own_name: bool,
+    passes_interfaces: bool,
     nearest_base: Option<Str>,
 }
 
@@ -221,6 +223,7 @@ impl Cascade<'_> {
             out_of_line_home: None,
             ancestors: None,
             may_own_name: false,
+            passes_interfaces: false,
             nearest_base: None,
         };
         if !self.bare_call_reaches_members() {
@@ -256,11 +259,31 @@ impl Cascade<'_> {
         if !own_data_member && !certainly_own {
             reach.may_own_name = has_own_name;
             reach.ancestors = self.ancestors_of(own, caller_type);
+            reach.passes_interfaces = self.passes_interfaces(&reach, caller_type, named);
             reach.nearest_base = caller_type
                 .and(reach.ancestors.as_deref())
                 .and_then(|up| self.nearest_base(named, own, up));
         }
         Some(reach)
+    }
+
+    // constraint: a simple name in a class is looked up in the class and its base classes, and in no interface, C#
+    // standard `expressions.md`:434; the graph reads that only where one of them implements the name's member
+    // explicitly, as elsewhere an interface's member may stand for one of a class outside the graph
+    /// Whether a bare name written in the class `ty` finds no member of an interface above it, as one of `named`, a
+    /// member of that class or of a type above it, is an explicit implementation.
+    fn passes_interfaces(&self, reach: &Reach, ty: Option<SymbolAt>, named: &[SymbolAt]) -> bool {
+        let is_at_or_above = |owner: Str| {
+            owner == reach.own
+                || (reach.ancestors.as_deref()).is_some_and(|up| up.owners.contains(&owner))
+        };
+        matches!(
+            self.conventions.implements,
+            Implements::ClassOrInterface { .. }
+        ) && ty.is_none_or(|ty| self.graph.sym(ty).kind != SymbolKind::Interface)
+            && named
+                .iter()
+                .any(|&at| self.owner(at).is_some_and(is_at_or_above) && self.is_explicit(at))
     }
 
     fn nearest_base(&self, named: &[SymbolAt], own: Str, up: &Ancestors) -> Option<Str> {
@@ -374,9 +397,30 @@ impl Cascade<'_> {
 
     pub(crate) fn is_own_member(&self, reach: &Reach, at: SymbolAt) -> bool {
         self.owner(at) == Some(reach.own)
+            && !self.is_explicit(at)
             && (self.conventions.owner_chain_separator.is_none()
                 || self.member_separator(at) == self.member_separator(reach.caller))
             && !self.in_another_body(reach, at)
+    }
+
+    // constraint: a simple name finds no explicit interface member implementation, which an access through its
+    // interface alone reaches, C# standard `interfaces.md`:870
+    /// Whether the member `at` names the interface whose member it implements, so that its bare name does not reach it.
+    pub(crate) fn is_explicit(&self, at: SymbolAt) -> bool {
+        let Implements::ClassOrInterface { explicit, .. } = self.conventions.implements else {
+            return false;
+        };
+        (self.graph.sym(at).signature)
+            .is_some_and(|signature| (explicit.0)(self.graph.strings.resolve(signature)))
+    }
+
+    /// Whether `method` and `other` write their parameters' types alike, as [`Implements::ClassOrInterface`] says.
+    pub(crate) fn are_written_alike(&self, method: &StoredSymbol, other: &StoredSymbol) -> bool {
+        let Implements::ClassOrInterface { alike, .. } = self.conventions.implements else {
+            return false;
+        };
+        signatures(self.graph, method, other)
+            .is_some_and(|(method, other)| (alike.0)(method, other))
     }
 
     fn in_another_body(&self, reach: &Reach, at: SymbolAt) -> bool {
@@ -457,6 +501,7 @@ impl Cascade<'_> {
         };
         let declarations = self.declarations(at);
         up.owners.contains(&owner)
+            && !self.is_explicit(at)
             && (self.conventions.owner_chain_separator.is_some()
                 || (up
                     .qualified_per_base
@@ -506,6 +551,8 @@ impl Cascade<'_> {
                 .qualified(owner)
                 .is_none_or(|ty| self.graph.sym(ty).kind != SymbolKind::Class))
             && self.is_handed_on(at)
+            && !self.is_explicit(at)
+            && !(reach.passes_interfaces && self.is_on_an_interface(at))
     }
 
     // constraint: a Kotlin class's scope holds the companion objects of its superclasses and never an interface's,
