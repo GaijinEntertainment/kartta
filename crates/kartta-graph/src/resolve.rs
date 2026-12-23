@@ -482,7 +482,7 @@ impl<'g> Cascade<'g> {
         matches!(
             self.conventions.local_functions,
             LocalFunctions::CarriedByValues
-        ) && (call.receiver.is_some() || call.calls_a_value)
+        ) && call.calls_a_value
     }
 
     // constraint: a value a macro invocation writes is a list's entry, rust-analyzer's `sym::Some` among them, so a
@@ -1772,7 +1772,32 @@ impl<'g> Cascade<'g> {
             return bound;
         }
 
-        self.bare_specialization(call, self.resolve_by_name(call)?)
+        self.bare_specialization(call, self.resolve_by_export_or_name(call)?)
+    }
+
+    // constraint: a module namespace's members are the names its module exports, so a free definition answers ahead of
+    // a function a body declares; that function answers where none does, and only from the caller's file or a file its
+    // imports reach, since a module can export a value that holds it under a pattern no symbol stands for,
+    // `export const { get } = made()`
+    fn resolve_by_export_or_name(&self, call: &Call) -> Result<Bound, Miss> {
+        let bound = self.resolve_by_name(call);
+        let on_a_module_namespace = matches!(
+            self.conventions.local_functions,
+            LocalFunctions::CarriedByValues
+        ) && call.receiver.is_some()
+            && !call.calls_a_value;
+        if !on_a_module_namespace || bound.is_ok_and(|(at, _)| self.graph.sym(at).owner.is_none()) {
+            return bound;
+        }
+        let carried = self.resolve_by_name(&Call {
+            calls_a_value: true,
+            ..*call
+        });
+        if carried.is_ok_and(|(_, tier)| tier < confidence::RE_EXPORT) {
+            bound
+        } else {
+            carried
+        }
     }
 
     // constraint: a receiver that spells a chain of calls, `T::m()::n()?`, or one from a field, `T::.f::n()`, names the

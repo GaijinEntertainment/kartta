@@ -1218,9 +1218,10 @@ pub enum LocalFunctions {
     #[default]
     InTheirBody,
     /// Through the values that carry it out of that body too, as a TypeScript object literal's method or a closure a
-    /// body returns: a call through a receiver reaches it, and so does a bare call
-    /// [`CallRef::calls_a_value`](crate::CallRef::calls_a_value) marks. Where values are call targets, any other bare
-    /// call outside its body counts it among the callables of its name, though it binds it by no guess.
+    /// body returns: a call [`CallRef::calls_a_value`](crate::CallRef::calls_a_value) marks reaches it, and so does
+    /// a member call without the mark, one on a module namespace, where no free definition answers and the caller's
+    /// file or what it imports declares it. Where values are call targets, any other bare call outside its body counts
+    /// it among the callables of its name, though it binds it by no guess.
     CarriedByValues,
 }
 

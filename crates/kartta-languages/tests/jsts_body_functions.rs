@@ -109,6 +109,77 @@ export function click() {
 }
 ";
 
+const NODES: &str = "export function createNodes() {
+  return { createFile };
+  function createFile(name) {
+    return { name };
+  }
+}
+
+export const { visitFile } = (function () {
+  return {
+    visitFile(file) {
+      return file;
+    },
+  };
+})();
+";
+
+const HOST: &str = "const host = globalThis.process
+  ? { cwd() { return globalThis.process.cwd(); } }
+  : { cwd() { return '/'; } };
+
+export const cwd = host.cwd;
+";
+
+const MACHINE: &str = "export class Machine {
+  cwd() {
+    return '/';
+  }
+}
+";
+
+const PARSER: &str = "export function createFile(name) {
+  return createNodes().createFile(name);
+}
+";
+
+const BARREL: &str = "export * from './nodes.js';
+export * from './parser.js';
+";
+
+const SERVICE: &str = "import { createFile } from './barrel.js';
+
+export function open() {
+  return createFile('a');
+}
+";
+
+const SPACE: &str = "import * as lib from './barrel.js';
+import * as host from './host.js';
+import { Machine } from './machine.js';
+
+export function load() {
+  return lib.createFile('a');
+}
+
+export function walk() {
+  return lib.visitFile('a');
+}
+
+export function count() {
+  return lib.inc();
+}
+
+export function place() {
+  return host.cwd() || new Machine();
+}
+
+export function make(lib) {
+  return lib.createFile('a');
+}
+";
+
 fn build() -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
     for (name, source) in [
@@ -123,6 +194,13 @@ fn build() -> (TempDir, Engine) {
         ("remote.js", REMOTE),
         ("wrapper.js", WRAPPER),
         ("field.js", FIELD),
+        ("nodes.js", NODES),
+        ("parser.js", PARSER),
+        ("barrel.js", BARREL),
+        ("service.js", SERVICE),
+        ("space.js", SPACE),
+        ("host.js", HOST),
+        ("machine.js", MACHINE),
     ] {
         fs::write(tree.path().join(name), source).expect("the file is written");
     }
@@ -209,6 +287,41 @@ fn a_call_of_a_destructured_name_binds_the_function_another_file_s_body_returns(
         callees(&engine, "page.js", "click"),
         [("useCounter", "hooks.js", 1), ("inc", "hooks.js", 3)]
     );
+}
+
+#[test]
+fn a_call_a_re_export_answers_binds_the_export_and_no_function_another_module_s_body_declares() {
+    let (_tree, engine) = build();
+
+    let exported = [("createFile", "parser.js", 1)];
+    assert_eq!(callees(&engine, "service.js", "open"), exported);
+    assert_eq!(callees(&engine, "space.js", "load"), exported);
+    assert_eq!(
+        callees(&engine, "space.js", "make"),
+        [("createFile", "nodes.js", 3)],
+        "a parameter that hides the namespace is a value, which can hold the function"
+    );
+}
+
+#[test]
+fn a_call_on_a_module_namespace_binds_the_body_s_function_its_module_exports_by_a_pattern() {
+    let (_tree, engine) = build();
+
+    assert_eq!(
+        callees(&engine, "space.js", "walk"),
+        [("visitFile", "nodes.js", 10)]
+    );
+    assert!(
+        !callees(&engine, "space.js", "place").contains(&("cwd", "machine.js", 2)),
+        "the method of a class another import reaches is no export of the module"
+    );
+}
+
+#[test]
+fn a_call_on_a_module_namespace_binds_no_function_a_body_declares_in_a_file_no_import_reaches() {
+    let (_tree, engine) = build();
+
+    assert_eq!(callees(&engine, "space.js", "count"), []);
 }
 
 #[test]

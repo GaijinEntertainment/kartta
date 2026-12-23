@@ -254,8 +254,9 @@ pub struct CallRef {
     /// the call is written, to a value its scope holds, as a parameter, a name a pattern binds or a named function
     /// expression's own name, and a member call whose receiver is no module namespace, which names what its module
     /// exports. Under [`LocalFunctions::CarriedByValues`](crate::LocalFunctions::CarriedByValues), such a call may
-    /// reach a function a body declares. False for every other call, and for every call of a language of another
-    /// [`LocalFunctions`](crate::LocalFunctions).
+    /// reach a function a body declares, and a member call without the mark reaches one only of the caller's file or of
+    /// what it imports, where no free definition answers it. False for every other call, and for every call of a
+    /// language of another [`LocalFunctions`](crate::LocalFunctions).
     pub calls_a_value: bool,
     /// Whether the call is a message send, whose method the receiver's class alone answers for when it runs, as
     /// Objective-C's `[widget draw]` and `[self draw]`, or a call that a property's dot syntax on `self` or on a name

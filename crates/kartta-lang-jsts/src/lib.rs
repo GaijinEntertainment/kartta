@@ -64,7 +64,9 @@
 //!   to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or a call
 //!   of a namesake the module declares never binds it. A function an object literal holds as a property or a method is
 //!   local to the code around it too. Outside its body such a function is reached only by a call through a receiver or
-//!   by a bare call of a parameter or of a name a pattern binds, each of which calls a value.
+//!   by a bare call of a parameter or of a name a pattern binds, each of which calls a value. A call on the name an
+//!   `import * as` binds names an export of the module, so it reaches such a function only where no free definition
+//!   answers, and only one of the caller's file or of what it imports.
 //! - Data sites inside a definition, each a read, a write (`=`, a key of an object literal whose type is written
 //!   beside it) or an update (`+=`, `++`): a member taken without a call, on `this` as a member of the class around
 //!   the method, on a value whose declaration spells one type, `p: Props` or `new Pool()`, as a member of that type,
