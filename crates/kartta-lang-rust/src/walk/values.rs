@@ -1,6 +1,6 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
-use std::ops::Range;
+use std::collections::{HashMap, HashSet};
+use std::ops::{Range, RangeInclusive};
 
 use kartta_lang::tree::{line, text};
 use kartta_lang::{FILE_SCOPE, RawDirective, Receiver, Symbol, SymbolId, SymbolKind, UseRef};
@@ -26,7 +26,15 @@ pub(super) struct ValueRead {
     through_a_name: bool,
     module: Option<usize>,
     out_of_use_scope: bool,
+    reader: Reader,
     pub(super) in_closure: bool,
+}
+
+/// What a name is read from: an expression, or the tokens of a macro's arguments.
+#[derive(PartialEq, Eq)]
+pub(super) enum Reader {
+    Expression,
+    Macro,
 }
 
 impl Emitter<'_> {
@@ -34,14 +42,17 @@ impl Emitter<'_> {
         if parent.is_some_and(|(parent, field)| reads_value(parent, field))
             && !self.is_bound(&self.source[node.byte_range()])
         {
-            self.bare_read(node);
+            self.bare_read(node, Reader::Expression);
         }
     }
 
-    pub(super) fn bare_read(&mut self, node: Node<'_>) {
+    pub(super) fn bare_read(&mut self, node: Node<'_>, reader: Reader) {
         let chain = self.modules.last().map(|module| module.chain.as_str());
         let scope = intern(&mut self.read_scopes, chain.unwrap_or_default());
         self.defer_read(node, (Receiver::Bare, None, false), scope);
+        if let Some(read) = self.value_reads.last_mut() {
+            read.reader = reader;
+        }
     }
 
     pub(super) fn scoped_read(&mut self, node: Node<'_>, parent: Option<(&str, Option<&str>)>) {
@@ -94,6 +105,7 @@ impl Emitter<'_> {
             through_a_name,
             module: self.modules.last().map(|module| module.end),
             out_of_use_scope: false,
+            reader: Reader::Expression,
             in_closure,
         });
     }
@@ -145,13 +157,14 @@ impl Emitter<'_> {
     }
 }
 
-/// What a file's reads can bind: its own free items and types, by module, and the members it writes, by owner, and the
-/// names its kept `use`s and paths bind.
+/// What a file's reads can bind: its own free items and types, by module, the lines of its free functions, the members
+/// it writes, by owner, and the names its kept `use`s and paths bind.
 struct Nameable<'a> {
     free: HashSet<(&'a str, &'a str)>,
+    functions: HashMap<(&'a str, &'a str), RangeInclusive<u32>>,
     types: HashSet<&'a str>,
     members: HashSet<(&'a str, &'a str)>,
-    directives: &'a [RawDirective],
+    imported: HashSet<&'a str>,
     written: &'a [WrittenPath],
     globbed: bool,
 }
@@ -165,31 +178,53 @@ impl<'a> Nameable<'a> {
     ) -> Self {
         let local: HashSet<u32> = local_symbols.iter().map(|id| id.0).collect();
         let (mut free, mut types) = (HashSet::new(), HashSet::new());
+        let mut functions = HashMap::new();
         for (at, symbol) in (0..).zip(symbols) {
             if symbol.owner.is_some() || symbol.kind == SymbolKind::Macro || local.contains(&at) {
                 continue;
             }
             let name = symbol.qualified_name.as_str();
-            free.insert(name.rsplit_once("::").unwrap_or(("", name)));
+            let in_module = name.rsplit_once("::").unwrap_or(("", name));
+            free.insert(in_module);
             if symbol.kind.is_type() {
                 types.insert(name);
             }
+            if symbol.kind == SymbolKind::Function {
+                functions.insert(in_module, symbol.line..=symbol.end_line);
+            }
         }
         let member = |symbol: &'a Symbol| Some((symbol.owner.as_deref()?, symbol.name.as_str()));
+        let uses = directives.iter().filter(|kept| kept.form == USE_FORM);
         Self {
             free,
+            functions,
             types,
             members: symbols.iter().filter_map(member).collect(),
-            directives,
+            imported: uses
+                .filter_map(|kept| Some(kept.names.first()?.as_str()))
+                .collect(),
             written,
             globbed,
         }
     }
 
     fn binds(&self, name: &str) -> bool {
-        self.directives.iter().any(|directive| {
-            directive.form == USE_FORM && directive.names.first().is_some_and(|held| held == name)
-        })
+        self.imported.contains(name)
+    }
+
+    // constraint: a macro takes a lowercase word for a name as often as for a value, so one in its arguments is read
+    // only where it names a function of the file, or what a `use` in scope brings, and no glob's; a function whose
+    // lines hold a word outside every function is one the invocation declares by it, `make!(run)`
+    fn binds_bare(&self, read: &ValueRead, scope: &str, name: &str) -> bool {
+        let imported = || !read.out_of_use_scope && self.binds(name);
+        if read.reader == Reader::Macro && !name.starts_with(char::is_uppercase) {
+            let lines = self.functions.get(&(scope, name));
+            let declares = |lines: &RangeInclusive<u32>| {
+                read.site_of == FILE_SCOPE && lines.contains(&read.line)
+            };
+            return lines.is_some_and(|lines| !declares(lines)) || imported();
+        }
+        self.free.contains(&(scope, name)) || self.globbed || imported()
     }
 
     // constraint: a bare read binds an item its own file declares outside every owner and body, or one a `use` or a
@@ -200,10 +235,9 @@ impl<'a> Nameable<'a> {
         let scope = scopes[read.scope].as_str();
         let through = |owner: &str| Receiver::Path(owner.to_owned());
         let receiver = match read.receiver {
-            Receiver::Bare => (self.free.contains(&(scope, name.as_ref()))
-                || self.globbed
-                || (!read.out_of_use_scope && self.binds(&name)))
-            .then_some(Receiver::Bare),
+            Receiver::Bare => self
+                .binds_bare(&read, scope, &name)
+                .then_some(Receiver::Bare),
             Receiver::Own if self.members.contains(&(scope, name.as_ref())) => Some(Receiver::Own),
             Receiver::Own => self
                 .may_hold(scope, &name, read.out_of_use_scope)

@@ -1,5 +1,6 @@
 //! What a name a Rust macro's arguments read reaches: a constant read only inside `assert_eq!` lists that read among
-//! its references, as a read outside the macro does.
+//! its references, as a read outside the macro does, and a function a macro takes by its lowercase name leaves the dead
+//! list.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -9,6 +10,7 @@
 use std::fs;
 
 use kartta::{BuildOptions, Engine, SiteQuery};
+use kartta_lang::SymbolKind;
 use tempfile::TempDir;
 
 const SOURCE: &str = "const LIMIT: u8 = 3;
@@ -16,6 +18,12 @@ const SOURCE: &str = "const LIMIT: u8 = 3;
 fn check(x: u8) {
     assert_eq!(x, LIMIT);
 }
+
+fn rank() {}
+
+fn spare() {}
+
+criterion_group!(benches, rank);
 ";
 
 fn build() -> (TempDir, Engine) {
@@ -42,4 +50,18 @@ fn a_constant_read_only_in_a_macro_s_arguments_lists_that_read_among_its_referen
         .collect();
 
     assert_eq!(sites, [("check", 4, false)]);
+}
+
+#[test]
+fn a_function_named_only_in_a_macro_s_arguments_is_not_dead() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine.graph_of("lib.rs").expect("Rust claims the file");
+    let answer = graph.dead_code(&[SymbolKind::Function], None, usize::MAX);
+    let dead: Vec<&str> = answer
+        .found
+        .iter()
+        .map(|dead| dead.definition.qualified_name)
+        .collect();
+
+    assert_eq!(dead, ["check", "spare"]);
 }

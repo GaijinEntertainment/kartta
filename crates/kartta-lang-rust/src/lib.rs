@@ -121,6 +121,11 @@
 //! the file keeps a glob and binds the type's name to no path. A camel-case name read through a type, `Shape::Round`,
 //! is taken for a variant, a method so spelled too, and is kept only where the file declares it.
 //!
+//! A macro's arguments read a name as an expression of the same tokens does. A lowercase bare name there,
+//! `criterion_group!(benches, rank)`, is kept only where it is a function its inline module declares or a `use` in
+//! scope binds it. It is not kept as a word of the arguments themselves of a macro called in a function,
+//! `cov_mark::check!(a_test)`, since such a macro more often takes it by name.
+//!
 //! # Resolution
 //!
 //! A bodiless `mod NAME;` includes the file it pulls in: its `#[path]` override, or `NAME.rs` or `NAME/mod.rs` beside

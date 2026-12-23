@@ -2928,6 +2928,68 @@ fn tokens() { cov_mark::check!(make_value); }
 }
 
 #[test]
+fn a_function_a_macro_s_arguments_name_in_lowercase_is_used_where_the_file_declares_or_imports_it()
+{
+    let raw = extract(
+        b"use crate::tools::sort;
+criterion_group!(benches, bench, sort);
+handlers! { (line, Line) => expand, Copy => copy }
+fn bench() {}
+fn expand() { call!((expand as fn())()); }
+fn copy() {}
+mod copy {}
+fn check(items: Items) {
+    let local = 1;
+    assert!(items.map(bench), vec![keep(sort), keep(local)]);
+    call!((bench as fn())());
+}
+mod inner {
+    group!(bench);
+    group!(own);
+    fn own() {}
+}
+",
+    );
+    let (check, expand) = (id_of(&raw, "check"), id_of(&raw, "expand"));
+
+    assert_eq!(
+        uses(&raw),
+        [
+            ("bench", &Receiver::Bare, FILE_SCOPE, 2),
+            ("sort", &Receiver::Bare, FILE_SCOPE, 2),
+            ("expand", &Receiver::Bare, FILE_SCOPE, 3),
+            ("copy", &Receiver::Bare, FILE_SCOPE, 3),
+            ("expand", &Receiver::Bare, expand, 5),
+            ("bench", &Receiver::Bare, check, 10),
+            ("sort", &Receiver::Bare, check, 10),
+            ("bench", &Receiver::Bare, check, 11),
+            ("own", &Receiver::Bare, FILE_SCOPE, 15),
+        ]
+    );
+}
+
+#[test]
+fn a_lowercase_word_a_macro_s_arguments_take_by_name_is_no_use() {
+    let raw = extract(
+        b"use crate::tools::*;
+macro_rules! make { ($name:ident) => { fn $name() {} }; }
+make!(made);
+group!(tools, unknown);
+fn a_test() {}
+fn check(token: Token) {
+    cov_mark::check!(a_test);
+    outer!(cov_mark::check!(a_test), a_test);
+    assert!(token.at(tools), token.map(unknown));
+}
+mod tools {}
+",
+    );
+
+    assert!(raw.symbols.iter().any(|symbol| symbol.name == "made"));
+    assert!(raw.uses.is_empty(), "{:?}", raw.uses);
+}
+
+#[test]
 fn a_name_a_matches_pattern_binds_hides_a_call_in_its_guard() {
     let raw = extract(
         b"fn check(value: Option<fn() -> bool>) { matches!(value, Some(ready) if ready()); }\n",

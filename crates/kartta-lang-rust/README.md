@@ -155,11 +155,14 @@ A name a pattern binds hides it from the end of what the binding reads on:
 - An `if let`'s pattern hides it in the operands after it and its consequence.
 - A `let`'s pattern hides it to the end of its block.
 
-A bare read is kept only where its inline module declares an item of its name, since it binds only an item the file
-declares outside every owner and body. A read through a type, `Config::load`, is kept where the file declares the member
-or, outside every inline module, the type, or where a `use`, a path or a glob brings the type's name. A camel-case name
-read through a type, `Shape::Round`, is taken for a variant, a method so spelled too, and is kept only where the file
-declares it.
+A bare read is kept where its inline module declares an item of its name or where a `use` or a glob may bring it. A
+lowercase bare name in a macro's arguments, `criterion_group!(benches, rank)`, is kept only where it is a function the
+inline module declares or a `use` binds it, and not as a word of the arguments themselves of a macro called in a
+function, `cov_mark::check!(a_test)`, which more often takes it by name.
+
+A read through a type, `Config::load`, is kept where the file declares the member or, outside every inline module, the
+type, or where a `use`, a path or a glob brings the type's name. A camel-case name read through a type,
+`Shape::Round`, is taken for a variant, a method so spelled too, and is kept only where the file declares it.
 
 ## Resolution
 
