@@ -1955,6 +1955,52 @@ fn a_union_binds_the_member_of_its_one_type_that_declares_it_and_no_other_of_the
 }
 
 #[test]
+fn a_union_whose_one_name_an_import_of_code_outside_the_graph_binds_misses_by_that_import() {
+    let mut conventions = Conventions::default();
+    conventions.receivers = Receivers::ReturnPaths;
+    conventions.owner_chain_separator = Some(".");
+    let calls = [
+        ("| Remote", 2),
+        ("| Missing", 3),
+        ("| Remote | Missing", 4),
+        ("| Remote.Held", 5),
+        ("| Remote | ?", 6),
+    ]
+    .map(|(receiver, line)| member_call(receiver, "drain", line));
+    let mut caller = file(
+        "a/a.ts",
+        "a",
+        vec![
+            function("a", "caller", 1),
+            member("a.Local", "drain", SymbolKind::Method, 20),
+        ],
+        calls.into(),
+    );
+    caller.bindings = vec![ImportBinding::new(
+        Some("Remote".to_owned()),
+        None,
+        "Remote".to_owned(),
+    )];
+    let graph = graph_of(conventions, &[caller]);
+
+    let resolution = graph.resolution(usize::MAX);
+    let missed: Vec<_> = (resolution.unbound.iter())
+        .map(|unbound| (unbound.line, unbound.receiver, unbound.miss))
+        .collect();
+    assert_eq!(
+        missed,
+        [
+            (2, Some("Remote"), Miss::ExternalImport),
+            (3, Some("Missing"), Miss::NotAdmitted),
+            (4, Some("Remote | Missing"), Miss::NotAdmitted),
+            (5, Some("Remote"), Miss::ExternalImport),
+        ]
+    );
+    assert_eq!(resolution.misses.external_import, 2);
+    assert_eq!(resolution.sites, 5);
+}
+
+#[test]
 fn a_call_on_several_types_of_a_union_is_ambiguous_for_the_members_of_those_alone() {
     for (separator, nested, held) in [(None, vec![], vec![3]), (Some("."), vec![8], vec![3, 8])] {
         let graph = unions(separator);

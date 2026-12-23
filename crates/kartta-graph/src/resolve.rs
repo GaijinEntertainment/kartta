@@ -1979,7 +1979,15 @@ impl<'g> Cascade<'g> {
         } else if undeclaring.is_some() {
             (undeclaring, ReceiverType::Undeclaring(union))
         } else {
-            (call.receiver, ReceiverType::Outside)
+            let mut names = types_of(strings.resolve(union));
+            // constraint: the one name an import of code outside the graph binds is why the call binds nothing, and a
+            // qualified name, `ns.Remote`, is bound by its first segment
+            let separator = self.conventions.owner_chain_separator;
+            let imported = (names.next().filter(|_| names.next().is_none()))
+                .and_then(|name| separator.map_or(Some(name), |at| name.split(at).next()))
+                .and_then(|name| strings.get(name))
+                .filter(|&name| self.binding(call.file, name) == Some(None));
+            (imported.or(call.receiver), ReceiverType::Outside)
         };
         Call {
             receiver,

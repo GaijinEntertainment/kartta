@@ -156,15 +156,15 @@ fn a_local_a_union_annotates_binds_as_a_parameter_does() {
 
 #[test]
 fn a_call_on_a_union_of_no_type_the_graph_holds_binds_nothing() {
-    for parameter in [
-        "p: string | null",
-        "p: Remote | null",
-        "p: HTMLElement | undefined",
-        "p: Remote | HTMLElement | string",
+    for (parameter, miss) in [
+        ("p: string | null", Miss::NotAdmitted),
+        ("p: Remote | null", Miss::ExternalImport),
+        ("p: HTMLElement | undefined", Miss::NotAdmitted),
+        ("p: Remote | HTMLElement | string", Miss::NotAdmitted),
     ] {
         assert_eq!(
             reached_through(parameter, "p.getUri(true)"),
-            [Err(Miss::NotAdmitted)],
+            [Err(miss)],
             "{parameter}"
         );
     }
