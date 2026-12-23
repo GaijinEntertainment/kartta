@@ -518,9 +518,44 @@ impl Walk<'_> {
         symbol.owner = owner.map(|(_, owner)| owner);
         symbol.exported = exported(node);
         symbol.signature = signature_through(node, declaration, self.source);
+        if let Some(signature) = &mut symbol.signature {
+            self.write_accessors(node, signature);
+        }
         let id = self.raw.push_symbol(symbol);
         self.extends(id, node, declaration);
         self.open_site(node, id);
+    }
+
+    /// Writes after the head `signature` of the property `node` its accessors, each body cut to `{…}` or `= …`:
+    /// ` get() = … private set`.
+    fn write_accessors(&self, node: Node<'_>, signature: &mut String) {
+        for accessor in
+            named_child_nodes(node).filter(|part| matches!(part.kind(), "getter" | "setter"))
+        {
+            let mut parts = child_nodes(accessor);
+            let Some(word) = parts.find(|part| matches!(part.kind(), "get" | "set")) else {
+                continue;
+            };
+            let body = parts.find(|part| part.kind() == "function_body");
+            let end = body.map_or_else(|| accessor.end_byte(), |body| body.start_byte());
+            let modifiers = uncommented(
+                accessor,
+                accessor.start_byte()..word.start_byte(),
+                self.source,
+            );
+            let parameters = uncommented(accessor, word.end_byte()..end, self.source);
+            let cut = match body.and_then(|body| body.child(0)).map(|body| body.kind()) {
+                Some("block") => " {…}",
+                Some(_) => " = …",
+                None => "",
+            };
+            for part in modifiers.split_whitespace().chain([word.kind()]) {
+                signature.push(' ');
+                signature.push_str(part);
+            }
+            signature.push_str(parameters.trim());
+            signature.push_str(cut);
+        }
     }
 
     fn enum_entry(&mut self, node: Node<'_>) {
