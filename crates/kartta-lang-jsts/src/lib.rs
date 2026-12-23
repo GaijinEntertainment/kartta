@@ -61,7 +61,8 @@
 //!   `Readonly<Shape>` does, told by its spelling alone. One left with `?` alone records what a value without an
 //!   annotation does. A `new` or an object literal that initializes the variable goes ahead of an annotation that
 //!   spells no single name, and any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless
-//!   only `?` is left of it. A `!` after the name changes none of this.
+//!   only `?` is left of it. A `!` after the name changes none of this. A definition of the file answers a call on the
+//!   empty receiver as likely at most ([`CallsOnValues::GuessedInFile`]).
 //! - A variable, a constant or a function a function body declares by one name, unless a class is its value, is local
 //!   to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or a call
 //!   of a namesake the module declares never binds it. A function an object literal holds as a property or a method is
@@ -170,9 +171,9 @@ mod tsconfig;
 mod walk;
 
 use kartta_lang::{
-    CallsApart, Conventions, DocComments, IncludedRuntimeMembers, Language, LocalFunctions,
-    MemberCalls, Overloads, OwnMembers, RawExtraction, Receivers, Repository, Resolver, TypeUses,
-    UntypedMembers, ValueUses,
+    CallsApart, CallsOnValues, Conventions, DocComments, IncludedRuntimeMembers, Language,
+    LocalFunctions, MemberCalls, Overloads, OwnMembers, RawExtraction, Receivers, Repository,
+    Resolver, TypeUses, UntypedMembers, ValueUses,
 };
 
 use crate::flavor::Flavor;
@@ -190,6 +191,7 @@ const CONVENTIONS: Conventions = {
     conventions.member_calls = MemberCalls::NearbyFreeFunctionsUnlessTyped;
     conventions.receivers = Receivers::ReturnPaths;
     conventions.calls_apart = CallsApart::Marked;
+    conventions.calls_on_values = CallsOnValues::GuessedInFile;
     conventions.runtime_methods = runtime::METHODS;
     conventions.included_runtime_members = IncludedRuntimeMembers::SpelledOrOwn;
     conventions.value_uses = ValueUses::Imported;
