@@ -1244,6 +1244,25 @@ mod tests {
     }
 
     #[test]
+    fn a_typedef_of_a_block_or_a_function_pointer_is_an_alias() {
+        let raw = extract(
+            b"typedef void (^Done)(NSError *error);\ntypedef NSString *(^Name)(int);\n\
+              typedef void (*Hook)(int);\n@interface Task : NSObject\n- (void)run:(Done)done;\n@end\n",
+        );
+
+        assert_eq!(
+            outline(&raw),
+            [
+                ("Done".to_owned(), 1, SymbolKind::TypeAlias),
+                ("Name".to_owned(), 2, SymbolKind::TypeAlias),
+                ("Hook".to_owned(), 3, SymbolKind::TypeAlias),
+                ("Task".to_owned(), 4, SymbolKind::Class),
+                ("Task::run:".to_owned(), 5, SymbolKind::Method),
+            ]
+        );
+    }
+
+    #[test]
     fn a_method_keeps_its_head_as_the_file_writes_it_and_folds_the_declaration_its_class_makes() {
         let raw = extract(WIDGET);
 

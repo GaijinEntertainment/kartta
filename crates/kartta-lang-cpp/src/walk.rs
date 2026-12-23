@@ -203,7 +203,9 @@ impl<'s, 't> Replayer<'s, 't> {
                 let mut cursor = node.walk();
                 let names = node
                     .children_by_field_name("declarator", &mut cursor)
-                    .filter_map(|declarator| Some((alias_declarator_name(declarator)?, declarator)))
+                    .filter_map(|declarator| {
+                        Some((alias_declarator_name(declarator, self.source)?, declarator))
+                    })
                     .filter(|&(name, plain)| !defines_class_tag(aliased, name, plain, self.source));
                 for (name, declarator) in names {
                     let value_type = self.alias_value_type(aliased, name == declarator);
@@ -3782,6 +3784,7 @@ class K {
                 "Arr",
                 "Multi1",
                 "Multi2",
+                "Cb",
                 "Alias",
                 "VecT",
                 "K",
@@ -3794,6 +3797,100 @@ class K {
         let in_class_alias = symbol(&raw, "value_type");
         assert_eq!(in_class_alias.kind, SymbolKind::TypeAlias);
         assert_eq!(in_class_alias.owner.as_deref(), Some("K"));
+    }
+
+    #[test]
+    fn a_typedef_names_an_alias_through_each_declarator_that_wraps_its_name() {
+        let raw = extract(
+            br"
+typedef void (*Pointer)(int);
+typedef int Function(int);
+typedef void (Grouped)(int);
+typedef void *Returning(int);
+typedef int Constant(int) const;
+typedef int Volatile(int) volatile;
+typedef int Silent(int) noexcept;
+typedef int (Box::*Member)(int) const;
+typedef int (*Table[4])(int);
+typedef int (*Row)[4];
+typedef int (*(*Nested)(int))(char);
+typedef Box &Reference;
+typedef void (&Bound)(int);
+typedef void (*const Fixed)(int);
+typedef int (*Quiet)(int) noexcept;
+typedef void (__stdcall *Convention)(int);
+typedef void (CALLBACK *Named)(int);
+typedef void (APIENTRYP Joined)(int);
+typedef void WINAPI Leading(int);
+typedef void U_CALLCONV Spaced (int);
+typedef int Attributed(int) __attribute__((nonnull));
+typedef void (^Block)(int);
+typedef void (*First)(int), (*Second)(void);
+template <class T> struct List {
+    typedef void (T::*Visit)();
+};
+",
+        );
+
+        let aliases: Vec<_> = (raw.symbols.iter())
+            .filter(|symbol| symbol.kind == SymbolKind::TypeAlias)
+            .map(|symbol| {
+                (
+                    symbol.qualified_name.as_str(),
+                    symbol.value_types.as_slice(),
+                )
+            })
+            .collect();
+        let none = [String::new()];
+        let expected = [
+            "Pointer",
+            "Function",
+            "Grouped",
+            "Returning",
+            "Constant",
+            "Volatile",
+            "Silent",
+            "Member",
+            "Table",
+            "Row",
+            "Nested",
+            "Reference",
+            "Bound",
+            "Fixed",
+            "Quiet",
+            "Convention",
+            "Named",
+            "Joined",
+            "Leading",
+            "Spaced",
+            "Attributed",
+            "Block",
+            "First",
+            "Second",
+            "List::Visit",
+        ]
+        .map(|name| (name, none.as_slice()));
+        assert_eq!(aliases, expected);
+    }
+
+    #[test]
+    fn a_typedef_whose_name_a_macro_call_hides_records_no_alias() {
+        for source in [
+            "typedef int16_t ALIGN_STRUCT(1) Name;",
+            "typedef int16_t ALIGN_STRUCT(1) UnalignedName;",
+            "typedef int ALIGN(SIXTEEN) Name;",
+            "typedef Box __attribute__((aligned)) Name;",
+            "typedef Hook __attribute__((preserve_none)) UnpreservedHook;",
+            "typedef struct { int a; } STATE(char);",
+            "typedef DECLARE(void, Name)(int);",
+            "typedef TYPE_OF(value) Name;",
+            "typedef EXPORT Box (*Name)(int);",
+            "typedef Box &__restrict Name;",
+        ] {
+            let raw = extract(source.as_bytes());
+
+            assert_eq!(qualified_names(&raw), <[&str; 0]>::default(), "{source}");
+        }
     }
 
     #[test]

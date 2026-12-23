@@ -195,6 +195,8 @@ using Word = std::uint16_t;
 typedef __m128 Lane;
 typedef Word Worded;
 using Text = std::string;
+typedef void (*Hook)(int);
+typedef void Visitor(int);
 
 void mode_declared() { Mode m; }
 void mode_parenthesized() { Mode m(On); }
@@ -224,6 +226,9 @@ void word_converted() { auto w = Word(1); }
 void lane_declared() { Lane l; }
 void worded_braced() { auto w = Worded{}; }
 void text_declared() { Text t; }
+void hook_declared() { Hook h; }
+void hook_converted() { auto h = Hook(at); }
+void visitor_declared() { Visitor v; }
 ";
 
 const C_TYPES: &str = "struct thing { int x; };
@@ -397,6 +402,9 @@ fn a_construction_of_an_enumeration_or_an_alias_of_no_class_calls_nothing() {
         "word_converted",
         "lane_declared",
         "worded_braced",
+        "hook_declared",
+        "hook_converted",
+        "visitor_declared",
     ] {
         let callees = graph
             .callees(caller, Limits::new(1))

@@ -2,6 +2,7 @@ use kartta_lang::tree::{signature, text, uncommented};
 use tree_sitter::Node;
 
 use super::child_nodes;
+use super::declarator::declarator_name;
 use super::name::type_base_name;
 
 const DATA_SIGNATURE_MAX: usize = 160;
@@ -62,16 +63,91 @@ fn has_child_spelled(node: Node<'_>, kind: &str, spelling: &str, source: &[u8]) 
         .any(|child| child.kind() == kind && &source[child.byte_range()] == spelling.as_bytes())
 }
 
-pub(super) fn alias_declarator_name(mut node: Node<'_>) -> Option<Node<'_>> {
+/// The name a typedef's `declarator` declares, past the pointers, references, arrays, parameters and parentheses around
+/// it, and none where a macro's call stands in its place.
+pub(super) fn alias_declarator_name<'t>(declarator: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    let mut node = declarator;
     loop {
-        match node.kind() {
-            "type_identifier" => return Some(node),
-            "pointer_declarator" | "array_declarator" => {
-                node = node.child_by_field_name("declarator")?;
+        node = match node.kind() {
+            "type_identifier" | "identifier" => return Some(node),
+            "pointer_declarator" => node.child_by_field_name("declarator")?,
+            "reference_declarator" => node
+                .named_child(0)
+                .filter(|_| !stands_before_the_name(declarator, source))?,
+            "array_declarator" | "function_declarator" => {
+                let inner = node.child_by_field_name("declarator")?;
+                if inner.kind() == "parenthesized_declarator" {
+                    grouped_declarator(inner)?
+                } else if node.kind() == "array_declarator" {
+                    inner
+                } else {
+                    return function_type_name(node, source)
+                        .filter(|_| !stands_before_the_name(declarator, source));
+                }
             }
             _ => return None,
-        }
+        };
     }
+}
+
+// constraint: a macro's call that spells a typedef's name, `struct { int a; } STATE(t)`, reads as a function's
+// declarator after a type's body, which no function type returns (C++ draft `source/declarations.tex`:4106, [dcl.fct])
+/// The name `function`, a declarator of a function type, writes before its parameters, `Name` of `typedef int
+/// Name(int);`.
+fn function_type_name<'t>(function: Node<'t>, source: &[u8]) -> Option<Node<'t>> {
+    let defines_its_type = function
+        .parent()
+        .and_then(|typedef| typedef.child_by_field_name("type"))
+        .is_some_and(|written| written.child_by_field_name("body").is_some());
+    if defines_its_type {
+        return None;
+    }
+    declarator_name(function, source)
+        .filter(|name| matches!(name.kind(), "type_identifier" | "identifier"))
+}
+
+/// Whether `declarator` ends at a word the typedef writes before its name, which the grammar then leaves in an error or
+/// past a semicolon it supplies, as `__restrict` of `T &__restrict Name` or `ALIGN(4)` of `ALIGN(4) Name`.
+fn stands_before_the_name(declarator: Node<'_>, source: &[u8]) -> bool {
+    let is_a_name = |word: Node<'_>| {
+        word.kind() == "identifier"
+            && !matches!(
+                &source[word.byte_range()],
+                b"const" | b"volatile" | b"noexcept"
+            )
+    };
+    let ends_unwritten = declarator
+        .parent()
+        .is_some_and(|typedef| typedef.end_byte() == declarator.end_byte());
+    ends_unwritten
+        || declarator
+            .next_sibling()
+            .is_some_and(|after| after.is_error() && child_nodes(after).any(is_a_name))
+}
+
+// constraint: tree-sitter-cpp holds the class of a pointer to member, `(Box::*Name)`, a block's `^` and a macro for a
+// calling convention, `(CALLBACK *Name)`, in an error before the declarator they stand in, and reads a macro that
+// spells the convention and the `*`, `(APIENTRYP Name)`, as the name and the name as an error after it; two arguments
+// in the parentheses are a macro's, `DECLARE(void, Name)(int)`
+/// The declarator a pair of parentheses groups, past a calling convention or a class before it.
+fn grouped_declarator(group: Node<'_>) -> Option<Node<'_>> {
+    let is_error_with = |child: Node<'_>, kind| {
+        child.is_error() && child_nodes(child).any(|word| word.kind() == kind)
+    };
+    if child_nodes(group).any(|child| is_error_with(child, ",")) {
+        return None;
+    }
+    let declarator = child_nodes(group)
+        .rfind(|child| child.kind() == "type_identifier" || child.kind().ends_with("declarator"))?;
+    if declarator.kind() != "type_identifier" {
+        return Some(declarator);
+    }
+    let displaced = child_nodes(group)
+        .skip_while(|child| *child != declarator)
+        .nth(1)
+        .filter(|after| is_error_with(*after, "identifier"))
+        .and_then(|error| child_nodes(error).next_back());
+    Some(displaced.unwrap_or(declarator))
 }
 
 /// Whether the type a typedef writes defines the class or enum tag `name` spells, as C's `typedef struct S { } S;` or
@@ -149,7 +225,7 @@ pub(super) fn field_owner(node: Node<'_>, source: &[u8]) -> Option<String> {
                 let mut cursor = holder.walk();
                 let alias = holder
                     .children_by_field_name("declarator", &mut cursor)
-                    .find_map(alias_declarator_name)?;
+                    .find_map(|declarator| alias_declarator_name(declarator, source))?;
                 return Some(text(alias, source));
             }
             _ => return None,
