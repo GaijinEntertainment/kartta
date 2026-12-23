@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
-use kartta_lang::{Access, DataUses, SymbolKind};
+use kartta_lang::{Access, Accessor, DataUses, SymbolKind};
 
 use crate::confidence;
 use crate::dispatch::{self, Declared, Dispatching};
@@ -18,6 +18,7 @@ use crate::graph::{
     is_referent, keep_first, listed, narrow,
 };
 use crate::implementations::Types;
+use crate::parts::Parts;
 use crate::resolution::{Miss, Unbound};
 use crate::resolve::{Call, Cascade, Derived, ReceiverType, UseMiss, derived};
 use crate::stored::{Entry, Site, StoredUse, SymbolAt, UseAt, UseReceiver};
@@ -482,6 +483,9 @@ pub(crate) struct Edge {
     pub(crate) names_the_member: bool,
     pub(crate) declared: Option<Declared>,
     pub(crate) in_closure: bool,
+    /// The parts of `far`'s code a walk that takes the edge goes on through: over callees those the call runs, over
+    /// callers those that make it.
+    pub(crate) parts: Parts,
 }
 
 impl Edge {
@@ -494,6 +498,7 @@ impl Edge {
             names_the_member: false,
             declared: None,
             in_closure: false,
+            parts: Parts::REST,
         }
     }
 
@@ -507,6 +512,7 @@ impl Edge {
     const fn of_use(far: SymbolAt, confidence: u8, stored: StoredUse) -> Self {
         Self {
             in_closure: stored.is_in_closure(),
+            parts: Parts::of(stored.accessor()),
             ..Self::new(far, confidence, stored.line())
         }
     }
@@ -533,16 +539,9 @@ pub(crate) struct LeftOut {
     pub(crate) self_call: Option<Edge>,
 }
 
-/// The accessor of a property a member is, as [`kartta_lang::Conventions::accessor_words`] or
-/// [`kartta_lang::Conventions::accessor_decorators`] names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Accessor {
-    Getter,
-    Setter,
-}
-
-/// The accessors of a property a member is: a TypeScript accessor is one, a C# or Kotlin property each of its own that
-/// has a body.
+/// The accessors of a property a member is, as [`kartta_lang::Conventions::accessor_words`] or
+/// [`kartta_lang::Conventions::accessor_decorators`] names them: a TypeScript accessor is one, a C# or Kotlin property
+/// each of its own that has a body.
 #[derive(Debug, Clone, Copy, Default)]
 struct Accessors {
     getter: bool,
@@ -556,8 +555,27 @@ impl Accessors {
         self.getter || self.setter
     }
 
-    const fn run_by(self, access: Access) -> bool {
-        access.reads() && self.getter || access.writes() && self.setter
+    /// The parts of the property's code a use of `access` runs.
+    const fn run_by(self, access: Access) -> Parts {
+        let getter = if access.reads() && self.getter {
+            Parts::of(Some(Accessor::Getter))
+        } else {
+            Parts::NONE
+        };
+        if access.writes() && self.setter {
+            getter.with(Parts::of(Some(Accessor::Setter)))
+        } else {
+            getter
+        }
+    }
+
+    /// These accessors without those `parts` does not hold.
+    const fn within(self, parts: Parts) -> Self {
+        Self {
+            getter: self.getter && parts.meets(Parts::of(Some(Accessor::Getter))),
+            setter: self.setter && parts.meets(Parts::of(Some(Accessor::Setter))),
+            ..self
+        }
     }
 
     const fn has(self, accessor: Accessor) -> bool {
@@ -642,6 +660,7 @@ fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key
             ..held
         });
     let in_closure = held.in_closure && edge.in_closure;
+    let parts = held.parts.with(edge.parts);
     let rank = |edge: &Edge| (edge.confidence, !edge.in_closure, Reverse(edge.line));
     if rank(&edge) > rank(held) {
         *held = edge;
@@ -649,6 +668,7 @@ fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key
     held.names_the_member = names_the_member;
     held.declared = declared;
     held.in_closure = in_closure;
+    held.parts = parts;
 }
 
 impl Graph {
@@ -665,6 +685,9 @@ impl Graph {
     /// A selector's path prefix keeps only the symbols in the files under it, and its line only those that start on
     /// it, before any of these rules: the prefix reaches one of several copies that share a qualified name, and the
     /// line one of several symbols of the name in one file.
+    ///
+    /// A caller that is a property holding its accessors is reached in the accessor that makes the call, and the walk
+    /// goes on to the uses that run that accessor; the property's initializer runs for none of them.
     ///
     /// Calls are resolved when this asks, from the call sites the graph keeps: the cost grows with the call sites of
     /// each name the walk reaches. The walk also lists the files whose top level names a symbol it expands and sees it,
@@ -716,8 +739,10 @@ impl Graph {
     /// whose receiver names a class below the method's goes on only to the methods of that class and the classes below.
     /// Where [`Implements::ClassOrInterface`](kartta_lang::Implements::ClassOrInterface) reads a property as standing
     /// for a parent's, a use that binds the parent's goes on in the same way to each whose accessor its access runs.
-    /// Where the symbol cap would stop the walk, it keeps room for the symbols the root reaches within `limits` through
-    /// the callees calls bind alone, and the methods reached through a parent take what room they leave.
+    /// From a property that is one symbol with its accessors, the walk goes on to what the accessor its use runs calls;
+    /// from one `name` selects, to all its declaration calls. Where the symbol cap would stop the walk, it keeps room
+    /// for the symbols the root reaches within `limits` through the callees calls bind alone, and the methods reached
+    /// through a parent take what room they leave.
     #[must_use]
     pub fn callees<'s>(&self, name: impl Into<Selector<'s>>, limits: Limits) -> Option<Walk<'_>> {
         let selector = name.into();
@@ -860,8 +885,10 @@ impl Graph {
     }
 
     /// The shortest chain of calls from the symbol `from` selects to the one `to` selects, within `limits`, or `None`
-    /// when either selects none; each name selects as [`Graph::callers`] describes. A chain the graph does not hold is
-    /// no proof that the code holds none: calls are resolved by name and miss dynamic dispatch.
+    /// when either selects none; each name selects as [`Graph::callers`] describes. Its hops are those a walk over
+    /// callers takes, so past a property that holds its accessors it goes on through the accessor the use runs. A chain
+    /// the graph does not hold is no proof that the code holds none: calls are resolved by name and miss dynamic
+    /// dispatch.
     #[must_use]
     pub fn call_path<'s>(
         &self,
@@ -990,7 +1017,8 @@ impl<'g> Queries<'g> {
 
 type Rank<'g> = fn(&mut Calls<'g>, SymbolAt) -> usize;
 
-pub(crate) type EdgesOf<'g> = for<'c> fn(&'c mut Calls<'g>, SymbolAt) -> Cow<'c, [Edge]>;
+/// The edges a walk takes from a symbol whose code it reached in some parts.
+pub(crate) type EdgesOf<'g> = for<'c> fn(&'c mut Calls<'g>, SymbolAt, Parts) -> Cow<'c, [Edge]>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wanted {
@@ -1022,8 +1050,9 @@ pub(crate) struct Calls<'g> {
     called_names: HashSet<Str, FixedState>,
     uncertain: HashMap<Str, Uncertain, FixedState>,
     uses: HashMap<SymbolAt, Vec<(Edge, Access)>, FixedState>,
-    /// The uses that run each accessor, as [`Calls::runs`] picks it, once `resolve_uses` read the accessor's name.
-    accessor_runs: HashMap<SymbolAt, Vec<Edge>, FixedState>,
+    /// The uses that run each accessor, as [`Calls::runs`] picks it, once `resolve_uses` read the accessor's name, each
+    /// with the part of the accessor's property it runs.
+    accessor_runs: HashMap<SymbolAt, Vec<(Edge, Parts)>, FixedState>,
     used_names: HashSet<Str, FixedState>,
     ambiguous: HashMap<Str, usize, FixedState>,
     ambiguous_members: HashSet<Str, FixedState>,
@@ -1540,34 +1569,40 @@ impl<'g> Calls<'g> {
 
     /// The callers of `target`: those whose calls bind it, then in path order with them those whose calls bind a
     /// method a parent of its owner declares and reach it only through that method, and those whose calls bind a field
-    /// that code of their package assigns it to and reach it only through that field.
-    pub(crate) fn callers_of(&mut self, target: SymbolAt) -> Cow<'_, [Edge]> {
-        let indirect = self.indirect_callers(target);
-        self.with_dispatched(target, indirect)
+    /// that code of their package assigns it to and reach it only through that field. Of a property, only those that
+    /// run an accessor `parts` holds.
+    pub(crate) fn callers_of(&mut self, target: SymbolAt, parts: Parts) -> Cow<'_, [Edge]> {
+        let indirect = self.indirect_callers(target, parts);
+        self.with_dispatched((target, parts), indirect)
     }
 
-    fn indirect_callers(&mut self, target: SymbolAt) -> Vec<Edge> {
-        let mut indirect = self.dispatched_callers(target);
+    fn indirect_callers(&mut self, target: SymbolAt, parts: Parts) -> Vec<Edge> {
+        let mut indirect = self.dispatched_callers(target, parts);
         let through_fields = self.callers_through_fields(target, &indirect);
         indirect.extend(through_fields);
         indirect
     }
 
-    /// What a change to `target` reaches first: its callers, and for a field, a variable or a constant, its users.
-    pub(crate) fn dependents_of(&mut self, target: SymbolAt) -> Cow<'_, [Edge]> {
+    /// What a change to `parts` of `target`'s code reaches first: its callers, and for a field, a variable or a
+    /// constant, its users.
+    pub(crate) fn dependents_of(&mut self, target: SymbolAt, parts: Parts) -> Cow<'_, [Edge]> {
         if is_data_kind(self.graph.sym(target).kind) {
-            Cow::Owned(self.user_edges(target))
+            Cow::Owned(self.user_edges(target, parts))
         } else {
-            self.callers_of(target)
+            self.callers_of(target, parts)
         }
     }
 
-    fn with_dispatched(&self, target: SymbolAt, dispatched: Vec<Edge>) -> Cow<'_, [Edge]> {
-        let direct = self.resolved_callers(target);
+    fn with_dispatched(
+        &self,
+        (target, parts): (SymbolAt, Parts),
+        dispatched: Vec<Edge>,
+    ) -> Cow<'_, [Edge]> {
+        let direct = self.callers_running(target, parts);
         if dispatched.is_empty() {
-            return Cow::Borrowed(direct);
+            return direct;
         }
-        let mut edges = direct.to_vec();
+        let mut edges = direct.into_owned();
         edges.extend(dispatched);
         self.sort(&mut edges);
         Cow::Owned(edges)
@@ -1578,13 +1613,14 @@ impl<'g> Calls<'g> {
     // own, and one from the method itself is no caller of it
     /// The callers that reach `target` only through a method a parent of its owner declares, each once, at its most
     /// confident call of the most confident such method, a caller whose call binds `target` itself not among them. A
-    /// property is reached through a parent's by a use whose access runs an accessor it gives a body.
-    fn dispatched_callers(&mut self, target: SymbolAt) -> Vec<Edge> {
+    /// property is reached through a parent's by a use whose access runs an accessor it gives a body, and that `parts`
+    /// holds.
+    fn dispatched_callers(&mut self, target: SymbolAt, parts: Parts) -> Vec<Edge> {
         let symbol = self.graph.sym(target);
         let name = symbol.name;
         self.resolve_callers(name);
-        let accessors =
-            dispatch::is_a_property(&self.graph.conventions, symbol).then(|| self.accessor(target));
+        let accessors = dispatch::is_a_property(&self.graph.conventions, symbol)
+            .then(|| self.accessor(target).within(parts));
         if let Some(accessors) = accessors {
             if !accessors.any() {
                 return Vec::new();
@@ -1598,7 +1634,7 @@ impl<'g> Calls<'g> {
         if dispatching.parents.is_empty() {
             return Vec::new();
         }
-        let direct: HashSet<SymbolAt, FixedState> = (self.resolved_callers(target).iter())
+        let direct: HashSet<SymbolAt, FixedState> = (self.callers_running(target, parts).iter())
             .map(|edge| edge.far)
             .collect();
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
@@ -1648,7 +1684,7 @@ impl<'g> Calls<'g> {
         };
         let uses = accessors.map(|accessors| {
             (listed(&self.uses, &parent).iter())
-                .filter(move |(_, access)| accessors.run_by(*access))
+                .filter(move |(_, access)| !accessors.run_by(*access).is_empty())
                 .map(|(edge, _)| edge)
         });
         callers.iter().chain(uses.into_iter().flatten())
@@ -1874,18 +1910,32 @@ impl<'g> Calls<'g> {
 
     /// The users of a field, a variable or a constant: the symbols that call it, or whose code reads or writes it, and
     /// those that reach a property only through one it stands for, each once, at its most confident site, in path
-    /// order; none for a symbol of any other kind. A symbol whose own use binds the property is listed at that use,
-    /// however sure, and never through another property, as a caller of a method is.
-    pub(crate) fn user_edges(&mut self, target: SymbolAt) -> Vec<Edge> {
+    /// order; none for a symbol of any other kind. Where `parts` holds a property's accessors alone, the users are
+    /// those that run them, as every user meets what its initializer sets. A symbol whose own use binds the property is
+    /// listed at that use, however sure, and never through another property, as a caller of a method is.
+    pub(crate) fn user_edges(&mut self, target: SymbolAt, parts: Parts) -> Vec<Edge> {
         let name = self.graph.sym(target).name;
         if !is_data_kind(self.graph.sym(target).kind) {
             return Vec::new();
         }
-        let mut dispatched = self.dispatched_callers(target);
+        let parts = if parts.meets(Parts::REST) {
+            Parts::ALL
+        } else {
+            parts
+        };
+        let mut dispatched = self.dispatched_callers(target, parts);
         self.resolve_uses(name);
-        let uses = listed(&self.uses, &target).iter().map(|&(edge, _)| edge);
+        let accessors = self.accessor(target);
+        let uses = (listed(&self.uses, &target).iter())
+            .filter(|(_, access)| parts == Parts::ALL || accessors.run_by(*access).meets(parts))
+            .map(|&(edge, _)| edge);
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
-        for edge in self.resolved_callers(target).iter().copied().chain(uses) {
+        for edge in self
+            .callers_running(target, parts)
+            .iter()
+            .copied()
+            .chain(uses)
+        {
             if edge.far != target {
                 keep_stronger(&mut strongest, edge.far, edge);
             }
@@ -2018,6 +2068,7 @@ impl<'g> Calls<'g> {
                 declared: (!names_the_member)
                     .then(|| dispatch::declared_class(reads, &call, callable))
                     .flatten(),
+                parts: self.part_of(site),
                 ..Edge::of_call(call.caller_at(), confidence, &call)
             };
             let (twins, tier) = self.cascade.twins(&call, (callee, confidence));
@@ -2090,15 +2141,62 @@ impl<'g> Calls<'g> {
         (accessed.or_else(|| self.callers.get(&target))).map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn callees_of(&mut self, body: SymbolAt) -> Vec<Edge> {
-        let uses = self.accessor_uses(body);
-        self.bound_callees(body, &uses)
+    /// The callers resolved of `target` whose calls run any of `parts` of its code.
+    fn callers_running(&self, target: SymbolAt, parts: Parts) -> Cow<'_, [Edge]> {
+        if parts == Parts::ALL || !self.holds_its_accessors(target) {
+            return Cow::Borrowed(self.resolved_callers(target));
+        }
+        let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
+        for &(edge, _) in
+            (listed(&self.accessor_runs, &target).iter()).filter(|(_, runs)| runs.meets(parts))
+        {
+            keep_stronger(&mut strongest, edge.far, edge);
+        }
+        let mut edges: Vec<Edge> = strongest.into_values().collect();
+        self.sort(&mut edges);
+        Cow::Owned(edges)
     }
 
-    /// The callees `body`'s calls and its `uses`, as [`Calls::accessor_uses`] lists them, bind.
-    fn bound_callees(&mut self, body: SymbolAt, uses: &[(Edge, StoredUse)]) -> Vec<Edge> {
+    /// Whether the symbol at `at` is a property and each of its accessors too, so its own calls and uses say which of
+    /// them holds each: an accessor that is a symbol of its own is a method.
+    fn holds_its_accessors(&self, at: SymbolAt) -> bool {
+        is_data_kind(self.graph.sym(at).kind) && self.accessor(at).any()
+    }
+
+    /// The part of the code of the symbol at `at` a use runs that runs its `accessor`.
+    fn run_as(&self, at: SymbolAt, accessor: Accessor) -> Parts {
+        if is_data_kind(self.graph.sym(at).kind) {
+            Parts::of(Some(accessor))
+        } else {
+            Parts::REST
+        }
+    }
+
+    /// The part of its caller's code that holds the call at `site`.
+    fn part_of(&self, site: Site) -> Parts {
+        Parts::of(match site.entry() {
+            Entry::Call(index) => self.graph.file(site.file).calls[index as usize].accessor(),
+            Entry::LocalCall(_) => None,
+        })
+    }
+
+    pub(crate) fn callees_of(&mut self, body: SymbolAt, parts: Parts) -> Vec<Edge> {
+        let uses = self.accessor_uses(body, parts);
+        self.bound_callees((body, parts), &uses)
+    }
+
+    /// The callees the calls `parts` of `body`'s code holds and its `uses`, as [`Calls::accessor_uses`] lists them,
+    /// bind.
+    fn bound_callees(
+        &mut self,
+        (body, parts): (SymbolAt, Parts),
+        uses: &[(Edge, StoredUse)],
+    ) -> Vec<Edge> {
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
         for site in self.call_sites(body) {
+            if !self.part_of(site).meets(parts) {
+                continue;
+            }
             let call = self.cascade.call(site);
             let (callee, confidence) = match self.cascade.resolve_call(&call) {
                 Ok(Some(bound)) => bound,
@@ -2134,8 +2232,9 @@ impl<'g> Calls<'g> {
             keep_stronger(&mut strongest, callable, edge(callable));
         }
         for &(edge, stored) in uses {
-            for far in self.runs(edge.far, stored) {
-                keep_stronger(&mut strongest, far, Edge { far, ..edge });
+            for (far, accessor) in self.runs(edge.far, stored) {
+                let parts = self.run_as(far, accessor);
+                keep_stronger(&mut strongest, far, Edge { far, parts, ..edge });
             }
         }
         let mut edges: Vec<Edge> = strongest.into_values().collect();
@@ -2152,12 +2251,15 @@ impl<'g> Calls<'g> {
         }
         self.resolve_uses(name);
         (named.iter())
-            .flat_map(|&at| (listed(&self.accessor_runs, &at).iter()).map(move |&edge| (at, edge)))
+            .flat_map(|&at| {
+                (listed(&self.accessor_runs, &at).iter()).map(move |&(edge, _)| (at, edge))
+            })
             .collect()
     }
 
-    /// The uses `body` makes of the names an accessor has, each as an edge to the member it binds, with the use.
-    fn accessor_uses(&self, body: SymbolAt) -> Vec<(Edge, StoredUse)> {
+    /// The uses `parts` of `body`'s code makes of the names an accessor has, each as an edge to the member it binds,
+    /// with the use.
+    fn accessor_uses(&self, body: SymbolAt, parts: Parts) -> Vec<(Edge, StoredUse)> {
         let conventions = &self.graph.conventions;
         if conventions.accessor_words.is_none() && conventions.accessor_decorators.is_none() {
             return Vec::new();
@@ -2165,6 +2267,7 @@ impl<'g> Calls<'g> {
         let mut made = Vec::new();
         for (index, stored) in self.graph.file(body.file).uses.iter().enumerate() {
             if stored.site_of() != body.index
+                || !Parts::of(stored.accessor()).meets(parts)
                 || !(self.graph.named(stored.name).iter()).any(|&at| self.accessor(at).any())
             {
                 continue;
@@ -2210,10 +2313,14 @@ impl<'g> Calls<'g> {
     // `++` and `op=`, and no function where the accessor is absent (ecma262 spec.html:13342, :13412-13413, :20379,
     // :21193), as Python does on an instance, while on the class it takes the property itself
     // (`property_descr_get` and `property_descr_set`, Objects/descrobject.c:1685 and :1721 of cpython)
-    /// The accessors the use `stored` of the member at `used` runs: the getter of the member's property for a read,
-    /// its setter for a write, both for an update, and none for a member that is no accessor or for one a decorator
-    /// makes and the use takes on its class.
-    fn runs(&self, used: SymbolAt, stored: StoredUse) -> impl Iterator<Item = SymbolAt> + '_ {
+    /// The accessors the use `stored` of the member at `used` runs, each with the symbol it is: the getter of the
+    /// member's property for a read, its setter for a write, both for an update, and none for a member that is no
+    /// accessor or for one a decorator makes and the use takes on its class.
+    fn runs(
+        &self,
+        used: SymbolAt,
+        stored: StoredUse,
+    ) -> impl Iterator<Item = (SymbolAt, Accessor)> + '_ {
         let access = stored.access();
         let accessor = self.accessor(used);
         let on_the_class = matches!(stored.receiver(), UseReceiver::Path(Some(_)));
@@ -2224,7 +2331,7 @@ impl<'g> Calls<'g> {
         ]
         .into_iter()
         .filter(move |&(runs, _)| runs && is_accessor)
-        .filter_map(move |(_, wanted)| self.accessor_of(used, wanted))
+        .filter_map(move |(_, wanted)| Some((self.accessor_of(used, wanted)?, wanted)))
     }
 
     // constraint: a class's `get` and `set` of one name make one property (ecma262 spec.html:24581-24609), which
@@ -2363,7 +2470,8 @@ impl<'g> Calls<'g> {
     /// reaches through a parent. It drops the calls it could not follow, which the walk after it counts.
     fn bound_reach(&mut self, root: SymbolAt, limits: Limits) -> HashSet<SymbolAt, FixedState> {
         let mut bound = HashSet::default();
-        let bound_callees: EdgesOf<'g> = |calls, body| Cow::Owned(calls.callees_of(body));
+        let bound_callees: EdgesOf<'g> =
+            |calls, body, parts| Cow::Owned(calls.callees_of(body, parts));
         self.reach(WalkState::new(root, limits), bound_callees, |edge, _| {
             bound.insert(edge.far);
         });
@@ -2372,9 +2480,9 @@ impl<'g> Calls<'g> {
         bound
     }
 
-    fn walked_callees(&mut self, body: SymbolAt) -> Cow<'_, [Edge]> {
-        let uses = self.accessor_uses(body);
-        let mut edges = self.bound_callees(body, &uses);
+    fn walked_callees(&mut self, body: SymbolAt, parts: Parts) -> Cow<'_, [Edge]> {
+        let uses = self.accessor_uses(body, parts);
+        let mut edges = self.bound_callees((body, parts), &uses);
         let dispatched = self.dispatched_callees(body, &edges, &uses);
         edges.extend(dispatched);
         Cow::Owned(edges)
@@ -2406,16 +2514,20 @@ impl<'g> Calls<'g> {
         let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
         for (edge, access) in bound {
             let parent = edge.far;
-            let runs = (self.implementations[&parent].iter()).filter(|(method, dispatching)| {
-                *method != body
-                    && access.is_none_or(|access| self.accessor(*method).run_by(access))
-                    && dispatching.may_run(
-                        (&self.types, &self.cascade),
-                        (body, parent, edge.declared),
-                        &constructed,
-                    )
-            });
-            for &(method, _) in runs {
+            let runs =
+                (self.implementations[&parent].iter()).filter_map(|(method, dispatching)| {
+                    let parts =
+                        access.map_or(edge.parts, |access| self.accessor(*method).run_by(access));
+                    let runs = *method != body
+                        && !parts.is_empty()
+                        && dispatching.may_run(
+                            (&self.types, &self.cascade),
+                            (body, parent, edge.declared),
+                            &constructed,
+                        );
+                    runs.then_some((*method, parts))
+                });
+            for (method, parts) in runs {
                 let confidence = dispatch::dispatched_confidence(
                     (&self.types, &self.cascade),
                     (method, parent),
@@ -2428,6 +2540,7 @@ impl<'g> Calls<'g> {
                         far: method,
                         through: Some(parent),
                         confidence,
+                        parts,
                         ..*edge
                     },
                 );
@@ -2458,7 +2571,7 @@ impl<'g> Calls<'g> {
             return;
         }
         let mut best: HashMap<UseSite, Edge, FixedState> = HashMap::default();
-        let mut runs: Vec<(SymbolAt, Edge)> = Vec::new();
+        let mut runs: Vec<(SymbolAt, (Edge, Parts))> = Vec::new();
         let mut ambiguous = 0;
         let mut listed = Vec::new();
         let mut among_members = false;
@@ -2497,7 +2610,10 @@ impl<'g> Calls<'g> {
                 let used = self.cascade.canonical(used);
                 let edge = read.map_or(edge, |read| self.on_a_property(edge, used, read));
                 let held = runs.len();
-                runs.extend(self.runs(used, stored).map(|accessor| (accessor, edge)));
+                runs.extend(
+                    (self.runs(used, stored))
+                        .map(|(at, accessor)| (at, (edge, Parts::of(Some(accessor))))),
+                );
                 let runs_none = (runs.len() == held).then_some(used);
                 let accessors = runs[held..].iter().map(|&(accessor, _)| accessor);
                 (accessors.chain(runs_none))
@@ -2521,8 +2637,8 @@ impl<'g> Calls<'g> {
         for ((used, _, _, access), edge) in best {
             self.uses.entry(used).or_default().push((edge, access));
         }
-        for (accessor, edge) in runs {
-            self.accessor_runs.entry(accessor).or_default().push(edge);
+        for (accessor, run) in runs {
+            self.accessor_runs.entry(accessor).or_default().push(run);
         }
     }
 
@@ -2572,24 +2688,24 @@ impl<'g> Calls<'g> {
         edges_of: EdgesOf<'g>,
         mut visit: impl FnMut(Edge, u32),
     ) -> LeftOut {
-        while let Some(current) = state.queue.pop_front() {
-            let depth = state.visited[&current];
+        while let Some((current, parts, depth)) = state.queue.pop_front() {
             if depth >= state.limits.depth {
-                state.left_out.unexpanded += 1;
+                state.leave(current);
                 continue;
             }
             let canonical = self.cascade.canonical(current);
-            if let Some(expanded) = &mut self.expanded {
+            if let Some(expanded) = &mut self.expanded
+                && state.expands_first(current)
+            {
                 expanded.push((canonical, depth));
             }
-            let edges = edges_of(self, canonical);
+            let edges = edges_of(self, canonical, parts);
             state.take(&edges, depth + 1, &mut visit);
             if state.left_out.truncated {
                 state.left_out.whole_depth = state.left_out.whole_depth.min(depth);
             }
             if state.left_out.truncated && state.kept.is_empty() {
-                state.left_out.unexpanded += state.queue.len();
-                break;
+                state.leave_queued();
             }
         }
         state.left_out
@@ -2599,16 +2715,19 @@ impl<'g> Calls<'g> {
         let mut search = PathSearch {
             start,
             limits,
-            toward: HashMap::default(),
-            queue: VecDeque::new(),
+            steps: vec![Step {
+                at: target,
+                parts: Parts::ALL,
+                depth: 0,
+                toward: None,
+            }],
+            taken: HashMap::default(),
             turned_away: 0,
             at_depth_bound: 0,
             below_confidence: 0,
         };
-        search.toward.insert(target, (0, None));
-        if limits.depth > 0 {
-            search.queue.push_back(target);
-        }
+        search.taken.insert(target, (Parts::ALL, 0));
+        let mut next = 0;
         let mut end = if start == target {
             PathEnd::Found
         } else {
@@ -2616,16 +2735,19 @@ impl<'g> Calls<'g> {
         };
 
         while end == PathEnd::Exhausted
-            && let Some(current) = search.queue.pop_front()
+            && let Some(&Step {
+                at, parts, depth, ..
+            }) = search.steps.get(next)
+            && depth < limits.depth
         {
-            let depth = search.toward[&current].0;
-            let indirect = self.indirect_callers(current);
-            let edges = self.with_dispatched(current, indirect);
-            end = search.take(&self.cascade, (current, depth + 1), &edges);
+            let indirect = self.indirect_callers(at, parts);
+            let edges = self.with_dispatched((at, parts), indirect);
+            end = search.take(&self.cascade, (next, depth + 1), &edges);
+            next += 1;
         }
         let reach = (end == PathEnd::Exhausted && limits.unbound > 0)
             .then(|| self.reach_from(start, limits));
-        let callers = (end == PathEnd::Exhausted).then(|| search.toward.len() - 1);
+        let callers = (end == PathEnd::Exhausted).then(|| search.taken.len() - 1);
 
         CallPath {
             from: self.graph.definition_at(start),
@@ -2668,15 +2790,36 @@ pub(crate) struct WalkState {
     root: SymbolAt,
     limits: Limits,
     left_out: LeftOut,
-    visited: HashMap<SymbolAt, u32, FixedState>,
-    queue: VecDeque<SymbolAt>,
+    visited: HashMap<SymbolAt, Visit, FixedState>,
+    /// The parts of each symbol's code whose calls the walk still has to take, and how many calls away it reached them.
+    queue: VecDeque<(SymbolAt, Parts, u32)>,
     kept: HashSet<SymbolAt, FixedState>,
+}
+
+/// What a walk holds of a symbol it reached: a property can be reached through one accessor and, further out, through
+/// the other.
+#[derive(Debug, Clone, Copy)]
+struct Visit {
+    /// The parts of its code the walk took or queued.
+    parts: Parts,
+    expanded: bool,
+    left: bool,
+}
+
+impl Visit {
+    const fn of(parts: Parts) -> Self {
+        Self {
+            parts,
+            expanded: false,
+            left: false,
+        }
+    }
 }
 
 impl WalkState {
     pub(crate) fn new(root: SymbolAt, limits: Limits) -> Self {
         let mut visited = HashMap::default();
-        visited.insert(root, 0);
+        visited.insert(root, Visit::of(Parts::ALL));
         Self {
             root,
             limits,
@@ -2685,7 +2828,7 @@ impl WalkState {
                 ..LeftOut::default()
             },
             visited,
-            queue: VecDeque::from([root]),
+            queue: VecDeque::from([(root, Parts::ALL, 0)]),
             kept: HashSet::default(),
         }
     }
@@ -2695,6 +2838,38 @@ impl WalkState {
         Self { kept, ..self }
     }
 
+    /// Whether the walk takes the calls of `at` for the first time.
+    fn expands_first(&mut self, at: SymbolAt) -> bool {
+        (self.visited.get_mut(&at))
+            .is_some_and(|visit| !std::mem::replace(&mut visit.expanded, true))
+    }
+
+    /// Counts `at` once among the symbols some of whose calls the walk does not follow.
+    fn leave(&mut self, at: SymbolAt) {
+        if let Some(visit) = self.visited.get_mut(&at)
+            && !std::mem::replace(&mut visit.left, true)
+        {
+            self.left_out.unexpanded += 1;
+        }
+    }
+
+    fn leave_queued(&mut self) {
+        for (at, ..) in std::mem::take(&mut self.queue) {
+            self.leave(at);
+        }
+    }
+
+    /// Queues the parts of `edge.far` the edge reaches and no edge before it did, which `reached` holds.
+    fn take_further(&mut self, edge: Edge, reached: Visit, depth: u32) {
+        let further = edge.parts.without(reached.parts);
+        if further.is_empty() || edge.confidence < self.limits.min_confidence {
+            return;
+        }
+        let parts = reached.parts.with(further);
+        self.visited.insert(edge.far, Visit { parts, ..reached });
+        self.queue.push_back((edge.far, further, depth));
+    }
+
     fn take(&mut self, edges: &[Edge], depth: u32, visit: &mut impl FnMut(Edge, u32)) {
         for &edge in edges {
             // constraint: the root, at a depth of 0, is the one symbol whose edges are taken at a depth of 1
@@ -2702,7 +2877,8 @@ impl WalkState {
                 self.left_out.self_call = Some(edge);
                 continue;
             }
-            if self.visited.contains_key(&edge.far) {
+            if let Some(&reached) = self.visited.get(&edge.far) {
+                self.take_further(edge, reached, depth);
                 continue;
             }
             if edge.confidence < self.limits.min_confidence {
@@ -2717,12 +2893,13 @@ impl WalkState {
             {
                 self.left_out.truncated = true;
                 self.left_out.turned_away += 1;
-                // constraint: a symbol turned away stays visited, so the cap counts it once and taken stays exact
-                self.visited.insert(edge.far, depth);
+                // constraint: a symbol turned away stays visited, so the cap counts it once and taken stays exact, and
+                // in every part, so no later edge queues it
+                self.visited.insert(edge.far, Visit::of(Parts::ALL));
                 continue;
             }
-            self.visited.insert(edge.far, depth);
-            self.queue.push_back(edge.far);
+            self.visited.insert(edge.far, Visit::of(edge.parts));
+            self.queue.push_back((edge.far, edge.parts, depth));
             visit(edge, depth);
         }
     }
@@ -2735,13 +2912,22 @@ enum PathEnd {
     Exhausted,
 }
 
-type Toward = Option<(SymbolAt, Edge)>;
+/// A symbol a search over callers reached, in the parts of its code that call the step it goes `toward`, by its place
+/// in [`PathSearch::steps`], through the edge beside it; the search's target goes toward none.
+struct Step {
+    at: SymbolAt,
+    parts: Parts,
+    depth: u32,
+    toward: Option<(usize, Edge)>,
+}
 
 struct PathSearch {
     start: SymbolAt,
     limits: Limits,
-    toward: HashMap<SymbolAt, (u32, Toward), FixedState>,
-    queue: VecDeque<SymbolAt>,
+    /// The steps in the order the search reached them, which is the order it looks at their callers in.
+    steps: Vec<Step>,
+    /// The parts of its code each symbol is a step in, and the depth of the last such step.
+    taken: HashMap<SymbolAt, (Parts, u32), FixedState>,
     turned_away: usize,
     at_depth_bound: usize,
     below_confidence: usize,
@@ -2751,63 +2937,78 @@ impl PathSearch {
     fn take(
         &mut self,
         cascade: &Cascade<'_>,
-        (nearer_the_end, depth): (SymbolAt, u32),
+        (nearer_the_end, depth): (usize, u32),
         edges: &[Edge],
     ) -> PathEnd {
         let is_taken = |search: &Self, edge: &Edge| {
-            !search.toward.contains_key(&cascade.canonical(edge.far))
+            !search.taken.contains_key(&cascade.canonical(edge.far))
                 && edge.confidence >= search.limits.min_confidence
         };
         for (at, &edge) in edges.iter().enumerate() {
             let reached = cascade.canonical(edge.far);
-            if self.toward.contains_key(&reached) {
+            let step = |parts| Step {
+                at: reached,
+                parts,
+                depth,
+                toward: Some((nearer_the_end, edge)),
+            };
+            if let Some(&taken) = self.taken.get(&reached) {
+                self.take_further((step(edge.parts), edge.confidence), taken);
                 continue;
             }
             if edge.confidence < self.limits.min_confidence {
                 self.below_confidence += 1;
                 continue;
             }
-            if self.limits.max_symbols > 0 && self.toward.len() >= self.limits.max_symbols {
+            if self.limits.max_symbols > 0 && self.taken.len() >= self.limits.max_symbols {
                 self.turned_away = 1 + edges[at + 1..]
                     .iter()
                     .filter(|edge| is_taken(self, edge))
                     .count();
                 return PathEnd::Truncated;
             }
+            self.taken.insert(reached, (edge.parts, depth));
+            self.steps.push(step(edge.parts));
             if reached == self.start {
-                self.toward
-                    .insert(reached, (depth, Some((nearer_the_end, edge))));
                 return PathEnd::Found;
             }
-            self.reach(reached, depth, Some((nearer_the_end, edge)));
+            self.at_depth_bound += usize::from(depth >= self.limits.depth);
         }
         PathEnd::Exhausted
     }
 
-    fn reach(&mut self, at: SymbolAt, depth: u32, toward: Toward) {
-        self.toward.insert(at, (depth, toward));
-        if depth < self.limits.depth {
-            self.queue.push_back(at);
-        } else {
-            self.at_depth_bound += 1;
+    /// Takes the parts of `step` that `taken`, those of the steps into its symbol before it, does not hold, if there
+    /// are any and the search follows an edge of `confidence`. The last of those steps was `last` calls away, so a
+    /// symbol that stood at the depth bound is counted there already.
+    fn take_further(&mut self, (step, confidence): (Step, u8), (taken, last): (Parts, u32)) {
+        let parts = step.parts.without(taken);
+        if parts.is_empty() || confidence < self.limits.min_confidence {
+            return;
         }
+        self.taken.insert(step.at, (taken.with(parts), step.depth));
+        self.at_depth_bound +=
+            usize::from(last < self.limits.depth && step.depth >= self.limits.depth);
+        self.steps.push(Step { parts, ..step });
     }
 
     fn hops<'g>(&self, graph: &'g Graph, end: PathEnd) -> Vec<Reached<'g>> {
         let mut hops = Vec::new();
-        let mut node = self.start;
-        while end == PathEnd::Found
-            && let Some(&(_, Some((callee, edge)))) = self.toward.get(&node)
+        let mut step = self.steps.last().filter(|_| end == PathEnd::Found);
+        while let Some(&Step {
+            at,
+            toward: Some((nearer, edge)),
+            ..
+        }) = step
         {
             hops.push(Reached {
-                symbol: graph.definition_at(node),
+                symbol: graph.definition_at(at),
                 depth: narrow(hops.len()),
                 confidence: edge.confidence,
                 line: edge.line,
                 through: edge.through.map(|parent| graph.definition_at(parent)),
                 in_closure: edge.in_closure,
             });
-            node = callee;
+            step = self.steps.get(nearer);
         }
         hops
     }

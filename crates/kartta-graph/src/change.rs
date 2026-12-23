@@ -7,6 +7,7 @@ use hashbrown::{HashMap, HashSet};
 use crate::analyze::{Analysis, ReachBand, listed_last};
 use crate::calls::{Calls, Edge, Limits, Reached, WalkState};
 use crate::graph::{Definition, Graph, is_data_kind, keep_first};
+use crate::parts::Parts;
 use crate::stored::SymbolAt;
 
 /// How far [`Graph::analyze_change`] walks from each changed symbol, and how much of what it reaches it lists.
@@ -329,12 +330,12 @@ impl<'g> Analysis<'g> {
         let passes = |edge: &&Edge| edge.confidence >= floor;
         let data_callers = is_data_kind(graph.sym(at).kind).then(|| {
             self.calls
-                .callers_of(canonical)
+                .callers_of(canonical, Parts::ALL)
                 .iter()
                 .filter(passes)
                 .count()
         });
-        let direct = self.calls.dependents_of(canonical);
+        let direct = self.calls.dependents_of(canonical, Parts::ALL);
         let direct_count = direct.iter().filter(passes).count();
         let (caller_count, user_count) =
             data_callers.map_or((direct_count, 0), |callers| (callers, direct_count));

@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use kartta_lang::{Access, CallableRole, SymbolFlags, SymbolKind};
+use kartta_lang::{Access, Accessor, CallableRole, SymbolFlags, SymbolKind};
 
 use crate::search::WordSet;
 use crate::strings::Str;
@@ -266,19 +266,37 @@ pub(crate) struct Folded {
     pub(crate) line: u32,
 }
 
+/// The two bits a call or a use holds for the accessor its site stands in, no accessor's being 0.
+const fn accessor_bits(accessor: Option<Accessor>) -> u32 {
+    match accessor {
+        None => 0,
+        Some(Accessor::Getter) => 1,
+        Some(Accessor::Setter) => 2,
+    }
+}
+
+const fn accessor_of_bits(bits: u32) -> Option<Accessor> {
+    match bits & 0b11 {
+        0 => None,
+        1 => Some(Accessor::Getter),
+        _ => Some(Accessor::Setter),
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoredCall {
     caller: u32,
     pub(crate) callee: Str,
     pub(crate) receiver: Option<Str>,
-    line_and_arguments: u32,
+    line_accessor_and_arguments: u32,
 }
 
 impl StoredCall {
-    // constraint: a call holds its count of arguments above its line, so it stays 16 bytes in every language, and a
-    // call past the last line this leaves reads as that line
-    const LAST_LINE: u32 = (1 << 24) - 1;
-    const ARGUMENTS_SHIFT: u32 = Self::LAST_LINE.count_ones();
+    // constraint: a call holds the accessor its site stands in and its count of arguments above its line, so it stays
+    // 16 bytes in every language, and a call past the last line this leaves reads as that line
+    const LAST_LINE: u32 = (1 << 22) - 1;
+    const ACCESSOR_SHIFT: u32 = Self::LAST_LINE.count_ones();
+    const ARGUMENTS_SHIFT: u32 = Self::ACCESSOR_SHIFT + 2;
     const FROM_ROOT: u32 = 1 << 31;
     const QUALIFIED: u32 = 1 << 30;
     const ON_A_CLASS: u32 = 1 << 29;
@@ -313,7 +331,7 @@ impl StoredCall {
             caller: caller_index,
             callee,
             receiver,
-            line_and_arguments: (arguments as u32) << Self::ARGUMENTS_SHIFT
+            line_accessor_and_arguments: (arguments as u32) << Self::ARGUMENTS_SHIFT
                 | if line < Self::LAST_LINE {
                     line
                 } else {
@@ -323,11 +341,24 @@ impl StoredCall {
     }
 
     pub(crate) const fn line(self) -> u32 {
-        self.line_and_arguments & Self::LAST_LINE
+        self.line_accessor_and_arguments & Self::LAST_LINE
     }
 
     pub(crate) const fn arguments(self) -> u8 {
-        (self.line_and_arguments >> Self::ARGUMENTS_SHIFT) as u8
+        (self.line_accessor_and_arguments >> Self::ARGUMENTS_SHIFT) as u8
+    }
+
+    pub(crate) const fn accessor(self) -> Option<Accessor> {
+        accessor_of_bits(self.line_accessor_and_arguments >> Self::ACCESSOR_SHIFT)
+    }
+
+    /// This call, new and in no accessor yet, with the accessor whose body holds it.
+    pub(crate) const fn held_by(self, accessor: Option<Accessor>) -> Self {
+        Self {
+            line_accessor_and_arguments: self.line_accessor_and_arguments
+                | accessor_bits(accessor) << Self::ACCESSOR_SHIFT,
+            ..self
+        }
     }
 
     pub(crate) const fn written_from_root(self) -> Self {
@@ -495,14 +526,14 @@ impl StoredLocalCall {
 }
 
 // constraint: 16 bytes a site, as a call: the receiver's form and the access ride in the top bits of `site_of`, the
-// qualifier or the path in `written`, and whether a closure holds the use above its line, so a use past the last line
-// this leaves reads as that line
+// qualifier or the path in `written`, and whether a closure holds the use and which accessor does above its line, so a
+// use past the last line this leaves reads as that line
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoredUse {
     site_of: u32,
     pub(crate) name: Str,
     written: Option<Str>,
-    line_and_closure: u32,
+    line_accessor_and_closure: u32,
 }
 
 /// What a stored use's name is written on, as [`kartta_lang::Receiver`] says, its text interned.
@@ -519,6 +550,8 @@ impl StoredUse {
     const FORM_SHIFT: u32 = 30;
     const ACCESS_SHIFT: u32 = 28;
     const IN_CLOSURE: u32 = 1 << 31;
+    const LAST_LINE: u32 = (1 << 29) - 1;
+    const ACCESSOR_SHIFT: u32 = Self::LAST_LINE.count_ones();
 
     pub(crate) const fn new(
         site_of: u32,
@@ -538,16 +571,16 @@ impl StoredUse {
             Access::Update => 2,
             Access::Type => 3,
         };
-        let line = if line < Self::IN_CLOSURE {
+        let line = if line < Self::LAST_LINE {
             line
         } else {
-            Self::IN_CLOSURE - 1
+            Self::LAST_LINE
         };
         Self {
             site_of: site_of | form << Self::FORM_SHIFT | access << Self::ACCESS_SHIFT,
             name,
             written,
-            line_and_closure: if in_closure {
+            line_accessor_and_closure: if in_closure {
                 line | Self::IN_CLOSURE
             } else {
                 line
@@ -559,12 +592,25 @@ impl StoredUse {
         self.site_of & (Self::SITES - 1)
     }
 
+    /// This use, new and in no accessor yet, with the accessor whose body holds it.
+    pub(crate) const fn held_by(self, accessor: Option<Accessor>) -> Self {
+        Self {
+            line_accessor_and_closure: self.line_accessor_and_closure
+                | accessor_bits(accessor) << Self::ACCESSOR_SHIFT,
+            ..self
+        }
+    }
+
+    pub(crate) const fn accessor(self) -> Option<Accessor> {
+        accessor_of_bits(self.line_accessor_and_closure >> Self::ACCESSOR_SHIFT)
+    }
+
     pub(crate) const fn line(self) -> u32 {
-        self.line_and_closure & !Self::IN_CLOSURE
+        self.line_accessor_and_closure & Self::LAST_LINE
     }
 
     pub(crate) const fn is_in_closure(self) -> bool {
-        self.line_and_closure & Self::IN_CLOSURE != 0
+        self.line_accessor_and_closure & Self::IN_CLOSURE != 0
     }
 
     pub(crate) const fn receiver(self) -> UseReceiver {
@@ -734,7 +780,37 @@ mod tests {
         let mut strings = Strings::default();
         let call = StoredCall::new(0, strings.intern("f"), None, (u32::MAX, 1));
 
-        assert_eq!((call.line(), call.arguments()), (StoredCall::LAST_LINE, 1));
+        assert_eq!((call.line(), call.arguments()), (4_194_303, 1));
+        assert_eq!(call.accessor(), None);
+    }
+
+    #[test]
+    fn a_call_and_a_use_keep_the_accessor_that_holds_them_apart_from_all_beside_it() {
+        let mut strings = Strings::default();
+        let name = strings.intern("n");
+        let accessors = [None, Some(Accessor::Getter), Some(Accessor::Setter)];
+
+        for (accessor, line) in accessors
+            .into_iter()
+            .flat_map(|it| [(it, 0), (it, u32::MAX)])
+        {
+            let call = StoredCall::new(0, name, None, (line, u8::MAX)).held_by(accessor);
+            let used = |in_closure| {
+                let receiver = (name, UseReceiver::Bare);
+                StoredUse::new(0, receiver, Access::Read, (line, in_closure)).held_by(accessor)
+            };
+            let read =
+                |stored: StoredUse| (stored.accessor(), stored.line(), stored.is_in_closure());
+            let last = line.min(536_870_911);
+
+            assert_eq!(
+                (call.accessor(), call.line(), call.arguments()),
+                (accessor, line.min(4_194_303), u8::MAX)
+            );
+            assert_eq!(read(used(false)), (accessor, last, false));
+            assert_eq!(read(used(true)), (accessor, last, true));
+        }
+        assert_eq!(size_of::<StoredCall>(), 16);
     }
 
     #[test]
@@ -782,7 +858,7 @@ mod tests {
             (held.line(), held.is_in_closure(), held.access()),
             (9, true, Access::Write)
         );
-        assert_eq!((past.line(), past.is_in_closure()), (u32::MAX >> 1, false));
+        assert_eq!((past.line(), past.is_in_closure()), (536_870_911, false));
         assert!(!used(9, false).is_in_closure());
     }
 }

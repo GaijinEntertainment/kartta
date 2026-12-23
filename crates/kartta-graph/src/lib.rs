@@ -61,6 +61,7 @@ mod one_edit;
 mod order;
 mod overloads;
 mod overrides;
+mod parts;
 mod resolution;
 mod resolve;
 mod scope;
