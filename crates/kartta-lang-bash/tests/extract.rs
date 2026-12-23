@@ -465,3 +465,13 @@ fn an_expansion_or_an_assignment_of_a_variable_is_no_use_of_it() {
         [SymbolKind::Variable]
     );
 }
+
+#[test]
+fn a_command_after_an_assignment_takes_the_line_of_its_name() {
+    let raw = extract(b"multi() {\n  LANG=C \\\n    stage\n}\n");
+
+    let lines: Vec<(&str, u32)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(lines, [("stage", 3)]);
+}
