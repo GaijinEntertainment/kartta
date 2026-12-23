@@ -27,7 +27,7 @@ use self::declarator::{
     split_return_type, unterminated,
 };
 use self::name::{
-    call_target, class_symbol, head_scope, include_spec, is_simple_identifier, own_name,
+    call_target, class_symbol, enum_name, head_scope, include_spec, is_simple_identifier, own_name,
     sanitize_name, specializes, template_parameters, type_base_name,
 };
 use self::sites::{Locals, body_start};
@@ -478,7 +478,7 @@ impl<'s, 't> Replayer<'s, 't> {
     }
 
     fn define_enum(&mut self, node: Node<'_>) {
-        let Some(name) = node.child_by_field_name("name") else {
+        let Some(name) = enum_name(node) else {
             return;
         };
         let mut symbol = exported_symbol(text(name, self.source), SymbolKind::Enum, node);
@@ -3690,6 +3690,44 @@ void anchor() {}
 
         assert_eq!(qualified_names(&raw), ["Status", "anchor"]);
         assert_eq!(symbol(&raw, "Status").kind, SymbolKind::Enum);
+    }
+
+    #[test]
+    fn an_unnamed_enum_with_a_base_emits_no_symbol() {
+        let raw = extract(
+            br"
+typedef unsigned int uint32;
+enum : uint32 { Low = 1 };
+enum : ns::Base { Scoped };
+enum : unsigned int { Sized };
+enum : int { Builtin };
+enum /* flags */
+    : uint32 { Commented };
+typedef enum : uint32 { Aliased } Flags;
+struct Box {
+    enum : uint32 { Member };
+    enum : int { Other };
+};
+enum Named : uint32 { High };
+enum class Strong : ns::Base { Top };
+enum Box::Late : int { Last };
+",
+        );
+
+        let kinds: Vec<_> = (raw.symbols.iter())
+            .map(|symbol| (symbol.qualified_name.as_str(), symbol.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("uint32", SymbolKind::TypeAlias),
+                ("Flags", SymbolKind::TypeAlias),
+                ("Box", SymbolKind::Struct),
+                ("Named", SymbolKind::Enum),
+                ("Strong", SymbolKind::Enum),
+                ("Box::Late", SymbolKind::Enum),
+            ]
+        );
     }
 
     #[test]
