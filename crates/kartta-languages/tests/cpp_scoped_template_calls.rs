@@ -77,6 +77,40 @@ template <class R> struct Invoke { template <class... A> static void call(A...) 
 template <> struct Invoke<void> { template <class... A> static void call(A...) {} };
 }
 void member_template() { tpl::Invoke<void>::call<int>(1); }
+namespace clock
+{
+template <class D> struct time_point { static void max() {} };
+}
+namespace app
+{
+template <class D> using time_point = std::chrono::time_point<D>;
+template <class T> using Outer = ns::Outer<T>;
+using Inner = std::inner;
+void through_an_alias_of_a_class_not_held() { time_point<int>::max(); }
+void through_an_alias_of_a_held_class() { Outer<char>::make(); }
+void through_a_nested_class_an_alias_shares_its_name_with() { ns::Outer<int>::Inner::make(); }
+}
+namespace local
+{
+template <class D> using time_point = moment<D>;
+void through_an_alias_of_an_unscoped_name() { time_point<int>::max(); }
+}
+namespace far
+{
+namespace sub
+{
+template <class T> struct Held { static void make() {} };
+}
+template <class T> using Held = sub::Held<T>;
+}
+namespace near
+{
+namespace sub
+{
+template <class T> struct Held { static void make() {} };
+}
+void through_an_alias_spelled_from_its_own_scope() { far::Held<int>::make(); }
+}
 ";
 
 fn build() -> (TempDir, Engine) {
@@ -143,6 +177,15 @@ fn a_call_through_a_scope_with_template_arguments_binds_the_member_of_the_class_
         ("through_a_nested_class", "Inner::make:29"),
         ("through_a_class", "Plain::make:31"),
         ("member_template", "Invoke::call:64"),
+        ("app::through_an_alias_of_a_held_class", "Outer::make:30"),
+        (
+            "app::through_a_nested_class_an_alias_shares_its_name_with",
+            "Inner::make:29",
+        ),
+        (
+            "near::through_an_alias_spelled_from_its_own_scope",
+            "Held::make:89",
+        ),
     ] {
         assert_eq!(callees(&engine, caller), [expected], "{caller}");
     }
@@ -186,6 +229,16 @@ fn a_call_through_a_scope_whose_arguments_pick_no_class_binds_nothing() {
         (Vec::new(), vec![Miss::Undefined]),
         "the scope names a class of no scope the graph holds"
     );
+    for caller in [
+        "app::through_an_alias_of_a_class_not_held",
+        "local::through_an_alias_of_an_unscoped_name",
+    ] {
+        assert_eq!(
+            bound(&engine, caller),
+            (Vec::new(), vec![Miss::Undefined]),
+            "{caller}: the scope is an alias of a class the graph does not hold"
+        );
+    }
 }
 
 #[test]

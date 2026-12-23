@@ -17,7 +17,7 @@ struct Reading<'s> {
     separator: &'s str,
 }
 
-impl Cascade<'_> {
+impl<'g> Cascade<'g> {
     /// The class a receiver's spelling names through the type aliases its names name, by its bare name, with the
     /// spelling it reaches: `IteratorImpl` for `NodeList::iterator`, where `typedef List<Node> NodeList;` and `List`
     /// declares `typedef IteratorImpl<T, List> iterator;`, and `Vector` for `dag::Array<int>` past the arguments an
@@ -40,6 +40,13 @@ impl Cascade<'_> {
     /// The spelling a receiver's spelling reaches through the type aliases its names name, as
     /// [`Self::through_aliases`] follows them, whether or not a class of the graph has its last name.
     pub(crate) fn aliased_spelling(&self, call: &Call, written: &str) -> Option<String> {
+        self.aliased_in_scope(call, written)
+            .map(|(spelled, _)| spelled)
+    }
+
+    /// What [`Self::aliased_spelling`] reaches, with the scope the last alias sits in, from which that spelling is
+    /// read.
+    pub(crate) fn aliased_in_scope(&self, call: &Call, written: &str) -> Option<(String, &'g str)> {
         let written = unargued(written);
         let separator = self.conventions.scope_separator?;
         let caller = call.caller_at();
@@ -66,7 +73,7 @@ impl Cascade<'_> {
         let Cow::Owned(spelled) = spelled else {
             return None;
         };
-        Some(spelled)
+        Some((spelled, reading.scope))
     }
 
     // constraint: C++ looks a name up in the class around the use before the namespaces around it, and a name after a
