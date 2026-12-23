@@ -281,6 +281,7 @@ const EXTENSIONS: [&str; 10] = [
     "cpp", "cc", "cxx", "h", "hpp", "hxx", "hh", "c", "inl", "inc",
 ];
 const OBJC_EXTENSIONS: [&str; 2] = ["m", "mm"];
+const C_SOURCE_EXTENSIONS: [&str; 1] = ["c"];
 const BRACKET_INCLUDE: u32 = 0;
 const QUOTED_INCLUDE: u32 = 1;
 const LIBRARY_USE: u32 = 2;
@@ -311,6 +312,7 @@ const CONVENTIONS: Conventions = {
     conventions.library_namespace = Some("std");
     conventions.scalar_overloads = ScalarOverloads::Exact;
     conventions.type_constructions = TypeConstructions::ClassesOnly;
+    conventions.type_free_sources = &C_SOURCE_EXTENSIONS;
     conventions.include_reach = IncludeReach::Transitive;
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
     conventions.value_uses = ValueUses::Included;

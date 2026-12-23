@@ -394,6 +394,11 @@ pub struct Conventions {
     pub scalar_overloads: ScalarOverloads,
     /// Which types a call that binds a type constructs.
     pub type_constructions: TypeConstructions,
+    /// The extensions, in any letter case, of the sources none of whose calls names a type, C's `c`: C looks a called
+    /// name up apart from a struct's, a union's or an enumeration's tag and has no constructor, so such a call binds no
+    /// type and no constructor, where C++'s `T(1)` may construct the type it names. Empty where a language has no such
+    /// sources.
+    pub type_free_sources: &'static [&'static str],
 }
 
 impl Conventions {
@@ -453,6 +458,7 @@ impl Conventions {
         type_parts: TypeParts::Apart,
         scalar_overloads: ScalarOverloads::Unread,
         type_constructions: TypeConstructions::AnyType,
+        type_free_sources: &[],
     };
 }
 

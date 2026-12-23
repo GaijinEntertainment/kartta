@@ -861,6 +861,14 @@ impl Graph {
         modules
     }
 
+    /// Whether no call of the file at `slot` names a type: the file is a source of
+    /// [`Conventions::type_free_sources`](kartta_lang::Conventions).
+    pub(crate) fn names_no_type(&self, slot: u32) -> bool {
+        let sources = self.conventions.type_free_sources;
+        !sources.is_empty()
+            && path::has_extension(self.strings.resolve(self.file(slot).path), sources)
+    }
+
     fn definition(&self, slot: u32, symbol: &StoredSymbol) -> Definition<'_> {
         let flags = self.flags_in(slot, symbol.flags);
         Definition {
@@ -1192,9 +1200,6 @@ impl Graph {
                 }
                 if class.is_some() {
                     stored = stored.on_a_class();
-                }
-                if extraction.calls_name_no_type {
-                    stored = stored.naming_no_type();
                 }
                 with_written_marks(stored, call)
             })
