@@ -349,6 +349,7 @@ lost, and what would reopen it.
 - [3.276 Blank a macro alone on its line above the C++ block it opens](/design-docs/adr/3.276-cpp-macro-opened-blocks.md)
 - [3.277 Read a Python method's decorator as the accessor of a property it makes](/design-docs/adr/3.277-python-property-accessors.md)
 - [3.278 Record a C, C++ or Objective-C typedef under the name its declarator wraps, and nothing where a macro hides it](/design-docs/adr/3.278-cpp-typedef-names.md)
+- [3.280 Read a Kotlin property's accessors after its type](/design-docs/adr/3.280-kotlin-property-accessors.md)
 
 ## crates/kartta-languages
 
