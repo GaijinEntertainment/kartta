@@ -20,7 +20,14 @@ use crate::walk::{
 
 mod body;
 
-pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
+/// What the `tree` of `source` declares, calls and uses. `left_out` is where `source` names a type the tree leaves out,
+/// in source order, each a use of the symbol around it.
+pub(crate) fn raw_walk(
+    tree: &Tree,
+    source: &[u8],
+    mut left_out: Vec<Range<usize>>,
+) -> RawExtraction {
+    left_out.reverse();
     let mut walk = Walk {
         source,
         flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
@@ -34,6 +41,8 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         parents: Vec::new(),
         unseen_until: 0,
         accessors: Vec::new(),
+        left_out,
+        left_out_from: (0, 0),
         raw: RawExtraction::default(),
     };
     preorder(tree.root_node(), |node| walk.visit(node));
@@ -76,12 +85,17 @@ struct Walk<'s> {
     unseen_until: usize,
     /// The bytes of each accessor's body of the property the walk is in, or last was in.
     accessors: Vec<(Range<usize>, Accessor)>,
+    /// Where the source names a type the tree leaves out past the node the walk visits, the next one last.
+    left_out: Vec<Range<usize>>,
+    /// The byte and the row of the last such type the walk recorded.
+    left_out_from: (usize, usize),
     raw: RawExtraction,
 }
 
 impl Walk<'_> {
     fn visit(&mut self, node: Node<'_>) -> bool {
         let start = node.start_byte();
+        self.left_out_types(start);
         while self.types.last().is_some_and(|open| open.end <= start) {
             self.types.pop();
         }
@@ -143,24 +157,7 @@ impl Walk<'_> {
     fn body_in_closures(&mut self, node: Node<'_>, kind: &str) -> bool {
         let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
         let goes_on = self.body(node);
-        let holder_start = self.sites.last().map_or(0, |(span, _)| span.start);
-        let recorded = self.raw.calls.len() > calls || self.raw.uses.len() > uses;
-        if recorded && self.closures.hold(node.start_byte(), holder_start) {
-            for call in &mut self.raw.calls[calls..] {
-                call.in_closure = true;
-            }
-            for site in &mut self.raw.uses[uses..] {
-                site.in_closure = true;
-            }
-        }
-        if recorded && let Some(accessor) = self.accessor_at(node.start_byte()) {
-            for call in &mut self.raw.calls[calls..] {
-                call.accessor = Some(accessor);
-            }
-            for site in &mut self.raw.uses[uses..] {
-                site.accessor = Some(accessor);
-            }
-        }
+        self.mark_place(node.start_byte(), calls, uses);
         if node.start_byte() < self.unseen_until {
             for call in &mut self.raw.calls[calls..] {
                 call.on_an_unseen_value = true;
@@ -170,6 +167,31 @@ impl Walk<'_> {
             self.closures.open(node);
         }
         goes_on
+    }
+
+    /// Marks each call from `calls` on and each use from `uses` on, all recorded at the byte `at`, with the closure
+    /// inside its symbol's declaration and the accessor's body that hold it.
+    fn mark_place(&mut self, at: usize, calls: usize, uses: usize) {
+        if self.raw.calls.len() == calls && self.raw.uses.len() == uses {
+            return;
+        }
+        let holder_start = self.sites.last().map_or(0, |(span, _)| span.start);
+        if self.closures.hold(at, holder_start) {
+            for call in &mut self.raw.calls[calls..] {
+                call.in_closure = true;
+            }
+            for site in &mut self.raw.uses[uses..] {
+                site.in_closure = true;
+            }
+        }
+        if let Some(accessor) = self.accessor_at(at) {
+            for call in &mut self.raw.calls[calls..] {
+                call.accessor = Some(accessor);
+            }
+            for site in &mut self.raw.uses[uses..] {
+                site.accessor = Some(accessor);
+            }
+        }
     }
 
     /// The accessor whose body holds the byte `at`, of the property the walk is in, or last was in.
