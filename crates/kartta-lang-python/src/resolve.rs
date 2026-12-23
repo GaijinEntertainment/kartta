@@ -6,13 +6,15 @@ use kartta_lang::{
     Resolver, SymbolFlags,
 };
 
-use crate::walk::{FUTURE_FORM, IMPORT_FORM, MODULE_FORM};
+use crate::MODULE_FALLBACK;
+use crate::walk::{FUTURE_FORM, IMPORT_FORM, MODULE_FORM, OPEN_FORM, REBOUND_FORM};
 
 pub(crate) struct Modules;
 
 impl Resolver for Modules {
     fn resolve(&self, raw: RawExtraction, path: &str, repository: &dyn Repository) -> Extraction {
-        let (mut extraction, directives) = raw.into_extraction(path);
+        let (mut extraction, mut directives) = raw.into_extraction(path);
+        let rebound = directives.pop_if(|directive| directive.form == REBOUND_FORM);
 
         let module = module_name(path);
         let flags = SymbolFlags::empty()
@@ -29,8 +31,14 @@ impl Resolver for Modules {
             repository,
             path,
             includes: Vec::new(),
+            bindings: Vec::new(),
+            rebound: rebound.map_or_else(Vec::new, |directive| directive.names),
         };
         for mut directive in directives {
+            if directive.form == OPEN_FORM {
+                imports.open(&directive.spec, &module);
+                continue;
+            }
             let found = imports.includes.len();
             let imported = match directive.form {
                 IMPORT_FORM => directive.names.len() / 2,
@@ -38,13 +46,19 @@ impl Resolver for Modules {
                 _ => directive.names.len(),
             };
             if directive.form != FUTURE_FORM {
-                imports.resolve(&directive.spec, &directive.names[..imported]);
+                imports.resolve(&directive, imported);
             }
-            if imports.includes.len() > found {
+            let is_inside = imports.includes.len() > found;
+            if is_inside
+                && bound_names(&directive.names, imported).any(|name| name == MODULE_FALLBACK)
+            {
+                imports.open("", &module);
+            }
+            if is_inside {
                 continue;
             }
             if directive.form != FUTURE_FORM {
-                imports.bind_outside(&mut extraction.bindings, &directive, imported);
+                imports.bind_outside(&directive, imported);
             }
             directive.names.truncate(imported);
             extraction.imports.push(ImportRef::new(
@@ -54,6 +68,7 @@ impl Resolver for Modules {
             ));
         }
         extraction.includes = imports.includes;
+        extraction.bindings = imports.bindings;
 
         extraction
     }
@@ -63,11 +78,19 @@ struct Imports<'a> {
     repository: &'a dyn Repository,
     path: &'a str,
     includes: Vec<IncludeRef>,
+    bindings: Vec<ImportBinding>,
+    /// The names an import of the file binds that the file binds to something else too.
+    rebound: Vec<String>,
 }
+
+/// The names a from-import writes, each with the alias it is bound under, empty where it is bound under its own name.
+type Names<'n> = (&'n [String], &'n [String]);
 
 impl Imports<'_> {
     // constraint: a from-import without names and a wildcard one resolve like a plain import, to the module alone
-    fn resolve(&mut self, spec: &str, names: &[String]) {
+    fn resolve(&mut self, directive: &RawDirective, imported: usize) {
+        let spec = directive.spec.as_str();
+        let names = directive.names.split_at(imported);
         if spec.starts_with('.') {
             self.relative(spec, names);
             return;
@@ -76,10 +99,55 @@ impl Imports<'_> {
         if module.is_empty() {
             return;
         }
-        match self.absolute(&module) {
-            Found::Package(package) => self.submodules(&package, names),
+        let found = self.absolute(&module);
+        if directive.form == MODULE_FORM {
+            self.bind_imported_module(&module, directive.names.first());
+            return;
+        }
+        match found {
+            Found::Package(package) => self.submodules(&package, Some(&module), names),
             Found::Module => {}
             Found::Nowhere => self.namespace(&module, names),
+        }
+    }
+
+    // constraint: a module that code of its file replaces or gives names answers a name as its `__getattr__` does, from
+    // code no definition of the file shows, so the file binds that function to code outside the graph
+    fn open(&mut self, registered: &str, module: &str) {
+        let is_its_own = module.strip_suffix(registered).is_some_and(|around| {
+            registered.is_empty() || around.is_empty() || around.ends_with('.')
+        });
+        if is_its_own && !self.binds(MODULE_FALLBACK) {
+            let fallback = MODULE_FALLBACK.to_owned();
+            self.bindings.push(ImportBinding::new(None, None, fallback));
+        }
+    }
+
+    fn binds(&self, name: &str) -> bool {
+        (self.bindings.iter())
+            .any(|binding| binding.alias.as_ref().unwrap_or(&binding.last_segment) == name)
+    }
+
+    // constraint: `import a.b` binds `a`, the package around the module it names, and `import a.b as c` binds `a.b`
+    // (`Doc/reference/simple_stmts.rst` of cpython, The import statement)
+    fn bind_imported_module(&mut self, module: &str, alias: Option<&String>) {
+        let bound = alias.map_or_else(|| module.split('/').next().unwrap_or(module), |_| module);
+        let found = anchors(self.path).find_map(|anchor| {
+            let path = child(anchor, bound);
+            self.probe(&path).map(|(target, _)| (path, target))
+        });
+        let target = found.filter(|(path, target)| !self.is_contested(bound, path, target));
+        if let Some((_, target)) = target {
+            self.bind_module(alias.map_or(bound, String::as_str), target);
+        }
+    }
+
+    // constraint: a binding under a name other than its last segment reads as one of an item the file holds, so a
+    // module's carries the name it is bound under as its last segment, whatever its file is called
+    fn bind_module(&mut self, name: &str, file: String) {
+        if !self.rebound.iter().any(|rebound| rebound == name) && !self.binds(name) {
+            self.bindings
+                .push(ImportBinding::new(None, Some(file), name.to_owned()));
         }
     }
 
@@ -92,15 +160,10 @@ impl Imports<'_> {
     // shortcut: a package that only its `__init__.py` holds is not looked for past the anchors, since every
     // initializer of the tree shares that name and the probe would read each of them per import; look for it once a
     // resolver keeps the tree's package directories
-    fn bind_outside(
-        &self,
-        bindings: &mut Vec<ImportBinding>,
-        directive: &RawDirective,
-        imported: usize,
-    ) {
+    fn bind_outside(&mut self, directive: &RawDirective, imported: usize) {
         let spec = directive.spec.as_str();
         let module = dotted_path(spec);
-        let (names, aliases) = directive.names.split_at(imported);
+        let names = &directive.names[..imported];
         if spec.starts_with('.')
             || module.is_empty()
             || self.holds_elsewhere(&module)
@@ -119,16 +182,14 @@ impl Imports<'_> {
                 return;
             }
             let last_segment = if alias.is_some() { last_segment } else { head }.to_owned();
-            bindings.push(ImportBinding::new(alias, None, last_segment));
+            self.bindings
+                .push(ImportBinding::new(alias, None, last_segment));
             return;
         }
-        bindings.extend(names.iter().zip(aliases).map(|(name, alias)| {
-            ImportBinding::new(
-                Some(if alias.is_empty() { name } else { alias }.clone()),
-                None,
-                last_segment.to_owned(),
-            )
-        }));
+        self.bindings.extend(
+            bound_names(&directive.names, imported)
+                .map(|name| ImportBinding::new(Some(name.clone()), None, last_segment.to_owned())),
+        );
     }
 
     fn holds(&self, module: &str) -> bool {
@@ -136,14 +197,35 @@ impl Imports<'_> {
     }
 
     fn holds_elsewhere(&self, module: &str) -> bool {
-        [".py", ".pyi"].into_iter().any(|extension| {
-            let file = format!("{module}{extension}");
-            self.repository.files_named(base(&file)).any(|found| {
-                found
-                    .strip_suffix(&file)
-                    .is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
-            })
+        [".py", ".pyi"]
+            .into_iter()
+            .any(|extension| self.is_under(&format!("{module}{extension}"), |_| true))
+    }
+
+    /// Whether the repository holds `file` under a directory `admits` takes, written with its trailing separator and
+    /// empty at the root.
+    fn is_under(&self, file: &str, admits: impl Fn(&str) -> bool) -> bool {
+        self.repository.files_named(base(file)).any(|found| {
+            (found.strip_suffix(file))
+                .is_some_and(|dir| (dir.is_empty() || dir.ends_with('/')) && admits(dir))
         })
+    }
+
+    // constraint: `sys.path`, which no file shows, picks the directory an absolute import is read from
+    // (`Doc/reference/import.rst` of cpython, The Path Based Finder), so a module file under two directories is known
+    // by neither, and a call on it binds by its name; a module inside a package is imported by the package's name, so
+    // one contests no module outside every package; an import never runs a stub, so a stub contests only a stub
+    /// Whether another directory than the one around `path` holds `module`, the module at `path` as an absolute import
+    /// writes it and whose file is `target`, and is as likely to be the one the import reads.
+    fn is_contested(&self, module: &str, path: &str, target: &str) -> bool {
+        let around = path.strip_suffix(module).unwrap_or_default();
+        let is_package = |dir: &str| self.repository.contains(&format!("{dir}__init__.py"));
+        let is_elsewhere = |extension: &str| {
+            self.is_under(&format!("{module}{extension}"), |other| {
+                other != around && (!is_package(other) || is_package(around))
+            })
+        };
+        is_elsewhere(".py") || (target.rsplit('.').next() == Some("pyi") && is_elsewhere(".pyi"))
     }
 
     // constraint: an absolute module is probed from the repository root first, then from each directory around the
@@ -162,13 +244,13 @@ impl Imports<'_> {
     // constraint: a module found nowhere may be a namespace package, a directory without an `__init__.py`; its names
     // are probed under the anchors in the order a module is, and the first anchor that holds one of them is the
     // package, so a portion of it under a later anchor is not merged
-    fn namespace(&mut self, module: &str, names: &[String]) {
-        if names.is_empty() {
+    fn namespace(&mut self, module: &str, names: Names<'_>) {
+        if names.0.is_empty() {
             return;
         }
         for anchor in anchors(self.path) {
             let found = self.includes.len();
-            self.submodules(&child(anchor, module), names);
+            self.submodules(&child(anchor, module), Some(module), names);
             if self.includes.len() > found {
                 return;
             }
@@ -178,7 +260,7 @@ impl Imports<'_> {
     // constraint: a relative import climbs one directory per leading dot after the first, and the module it names is a
     // dependency whether or not its names are submodules; its names are probed as submodules unless it is a plain
     // module file, because a directory without an `__init__.py` is still a namespace package
-    fn relative(&mut self, spec: &str, names: &[String]) {
+    fn relative(&mut self, spec: &str, names: Names<'_>) {
         let dots = spec.bytes().take_while(|&byte| byte == b'.').count();
         let Some(climbed) = join(dir(self.path), &"../".repeat(dots - 1)) else {
             return;
@@ -191,15 +273,24 @@ impl Imports<'_> {
             self.includes.push(IncludeRef::new(target));
         }
         if !plain_module {
-            self.submodules(&package, names);
+            self.submodules(&package, None, names);
         }
     }
 
     // constraint: an imported name that is no file under the package is a symbol of it and adds no include
-    fn submodules(&mut self, package: &str, names: &[String]) {
-        for name in names {
-            if let Some((target, _)) = self.probe(&child(package, name)) {
-                self.includes.push(IncludeRef::new(target));
+    /// Includes each of the names that is a module of `package`, which an absolute import writes as `written`, and
+    /// binds it.
+    fn submodules(&mut self, package: &str, written: Option<&str>, (names, aliases): Names<'_>) {
+        for (name, alias) in names.iter().zip(aliases) {
+            let path = child(package, name);
+            let Some((target, _)) = self.probe(&path) else {
+                continue;
+            };
+            self.includes.push(IncludeRef::new(target.clone()));
+            let is_contested = |written| self.is_contested(&child(written, name), &path, &target);
+            if !written.is_some_and(is_contested) {
+                let bound = Some(alias).filter(|alias| !alias.is_empty());
+                self.bind_module(bound.unwrap_or(name), target);
             }
         }
     }
@@ -219,6 +310,12 @@ impl Imports<'_> {
         }
         None
     }
+}
+
+/// The names a from-import binds, each the alias or, without one, the name it writes among its first `imported`.
+fn bound_names(names: &[String], imported: usize) -> impl Iterator<Item = &String> {
+    let (names, aliases) = names.split_at(imported);
+    (names.iter().zip(aliases)).map(|(name, alias)| if alias.is_empty() { name } else { alias })
 }
 
 enum Found {
