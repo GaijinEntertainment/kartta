@@ -908,6 +908,41 @@ fn a_parameter_names_the_one_type_its_annotation_spells() {
 }
 
 #[test]
+fn a_member_call_calls_a_value_unless_its_receiver_is_a_module_namespace() {
+    let extraction = extracted(
+        "src/f.tsx",
+        "import * as space from './a.js';\nimport main, { named } from './b.js';\nconst lazy = require('./c.js');\n\
+         export function f(p: Svc, callback) {\n  space.a();\n  new space.B();\n  main.c();\n  named.d();\n  \
+         lazy.e();\n  p.f();\n  space.made().g();\n  bare();\n  callback();\n  \
+         return <space.Panel><main.Button /></space.Panel>;\n}\n\
+         export function hides(space) {\n  space.h();\n}\n",
+    );
+
+    let marked: Vec<(&str, bool)> = (extraction.calls.iter())
+        .map(|call| (call.callee.as_str(), call.calls_a_value))
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("require", false),
+            ("a", false),
+            ("B", false),
+            ("c", true),
+            ("d", true),
+            ("e", true),
+            ("f", true),
+            ("g", true),
+            ("made", false),
+            ("bare", false),
+            ("callback", true),
+            ("Panel", false),
+            ("Button", true),
+            ("h", true),
+        ]
+    );
+}
+
+#[test]
 fn a_value_a_union_annotates_names_the_types_of_the_union() {
     let extraction = extracted(
         "src/f.ts",

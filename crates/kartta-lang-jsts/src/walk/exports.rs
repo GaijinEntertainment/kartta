@@ -84,7 +84,14 @@ impl Emitter<'_> {
     /// Declares the names `binder`, an import or a declarator that [`binds_a_require`], binds until `until`.
     pub(super) fn declare_imported(&mut self, binder: Node<'_>, until: usize) {
         imported_names(binder, &mut |name| {
-            self.declare(name.byte_range(), until, Binding::Definition);
+            let is_a_namespace =
+                (name.parent()).is_some_and(|clause| clause.kind() == "namespace_import");
+            let binding = if is_a_namespace {
+                Binding::Namespace
+            } else {
+                Binding::Definition
+            };
+            self.declare(name.byte_range(), until, binding);
         });
     }
 

@@ -250,11 +250,12 @@ pub struct CallRef {
     /// False where a member call can call what a module or a table holds, a class among it, as Python's `models.User()`
     /// does.
     pub calls_a_method: bool,
-    /// Whether a bare call's name is bound, where the call is written, to a value its scope holds, as a parameter, a
-    /// name a pattern binds or a named function expression's own name, so the call calls that value rather than a
-    /// declaration its scope finds: under
-    /// [`LocalFunctions::CarriedByValues`](crate::LocalFunctions::CarriedByValues), such a call may reach a function a
-    /// body declares, as a call through a receiver may. False for every other call.
+    /// Whether the call calls a value rather than a declaration a scope finds: a bare call whose name is bound, where
+    /// the call is written, to a value its scope holds, as a parameter, a name a pattern binds or a named function
+    /// expression's own name, and a member call whose receiver is no module namespace, which names what its module
+    /// exports. Under [`LocalFunctions::CarriedByValues`](crate::LocalFunctions::CarriedByValues), such a call may
+    /// reach a function a body declares. False for every other call, and for every call of a language of another
+    /// [`LocalFunctions`](crate::LocalFunctions).
     pub calls_a_value: bool,
     /// Whether the call is a message send, whose method the receiver's class alone answers for when it runs, as
     /// Objective-C's `[widget draw]` and `[self draw]`, or a call that a property's dot syntax on `self` or on a name

@@ -2085,6 +2085,7 @@ impl<'g> Cascade<'g> {
                 let step = Call {
                     callee,
                     receiver: None,
+                    calls_a_value: false,
                     arguments: 0,
                     ..*call
                 };

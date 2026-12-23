@@ -283,7 +283,11 @@ impl Emitter<'_> {
         } else {
             0
         };
-        let (mut arguments, mut binds_apart, mut calls_a_value) = (passed, false, false);
+        let (mut arguments, mut binds_apart) = (passed, false);
+        // constraint: a module namespace's members are the bindings the module exports, so a call through one names an
+        // export, where any other receiver is a value
+        let mut calls_a_value = (receiver.as_deref())
+            .is_some_and(|name| self.binding(name.as_bytes()) != Some(&Binding::Namespace));
         // constraint: a call at file scope, as the top level of a wrapper function's body, keeps its name alone, so a
         // local it calls is named there and not called
         if receiver.is_none() && !self.function_spans.is_empty() {

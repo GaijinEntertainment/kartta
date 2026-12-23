@@ -203,6 +203,8 @@ enum Binding {
     /// A name an import or a `require` binds, or a function or a class the module declares at its top level: a name
     /// taken as a value uses it, and a member taken of it keeps the name as its receiver.
     Definition,
+    /// The name an `import * as` binds: a [`Binding::Definition`] whose members are what the module exports.
+    Namespace,
     /// A function a block outside every body declares, the span reaching over each block that declares the name, which
     /// only Annex B.3.3 makes the module's name, in a script that is not strict code: a [`Binding::Definition`] there,
     /// and in a module a binding of those blocks alone.
