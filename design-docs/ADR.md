@@ -356,6 +356,7 @@ lost, and what would reopen it.
 - [3.278 Record a C, C++ or Objective-C typedef under the name its declarator wraps, and nothing where a macro hides it](/design-docs/adr/3.278-cpp-typedef-names.md)
 - [3.280 Read a Kotlin property's accessors after its type](/design-docs/adr/3.280-kotlin-property-accessors.md)
 - [3.283 Bind a Rust call on a value of a type outside the tree only to a trait's member](/design-docs/adr/3.283-rust-outside-values.md)
+- [3.286 Repair what the Kotlin grammar cannot parse](/design-docs/adr/3.286-kotlin-parse-repair.md)
 
 ## crates/kartta-languages
 
