@@ -5101,6 +5101,51 @@ fn a_method_call_on_a_value_binds_a_member_of_its_caller_s_owner_in_its_file_onl
 }
 
 #[test]
+fn a_call_of_a_runtime_method_on_an_expression_binds_a_member_of_its_file_only_as_a_guess() {
+    let bound = |member_calls, receiver: &str, callee: &str, called: bool| {
+        let mut conventions = Conventions::default();
+        conventions.member_calls = member_calls;
+        conventions.runtime_methods = &["push"];
+        let mut call = member_call(0, receiver, callee, 2);
+        call.calls_a_method = called;
+        let symbols = vec![
+            function("run", 1),
+            member("Queue", "push", SymbolKind::Method, 10),
+            member("Queue", "admit", SymbolKind::Method, 20),
+        ];
+        callees(
+            &graph_of(conventions, &[file("src/queue.rs", symbols, vec![call])]),
+            "run",
+        )
+    };
+
+    assert_eq!(
+        bound(MemberCalls::ModulePaths, "", "push", true),
+        ["src/queue.rs:10@15"]
+    );
+    assert_eq!(
+        bound(MemberCalls::ModulePaths, ".jobs", "push", true),
+        ["src/queue.rs:10@80"],
+        "a value with a name"
+    );
+    assert_eq!(
+        bound(MemberCalls::ModulePaths, "", "admit", true),
+        ["src/queue.rs:20@80"],
+        "a name no runtime type declares"
+    );
+    assert_eq!(
+        bound(MemberCalls::ModulePaths, "", "push", false),
+        ["src/queue.rs:10@80"],
+        "a call that reads no value"
+    );
+    assert_eq!(
+        bound(MemberCalls::default(), "", "push", true),
+        ["src/queue.rs:10@80"],
+        "a language whose member calls the rule does not reach"
+    );
+}
+
+#[test]
 fn a_method_call_on_a_value_of_a_type_from_outside_the_graph_binds_only_a_member_of_a_trait() {
     let bound = |member_calls, receiver: &str, owner: Symbol, path: &str| {
         let mut conventions = Conventions::default();

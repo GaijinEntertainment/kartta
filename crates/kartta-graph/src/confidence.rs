@@ -43,7 +43,9 @@ pub const RECEIVER: u8 = 85;
 /// Under [`kartta_lang::MemberCalls::ModulePaths`], a method call on a value the graph cannot type, or on a type
 /// alias, binds a member of the caller's own owner here only as a guess, at [`FIRST_PARTY`], where the language's
 /// standard library declares the name or the member is the caller itself: `child.wait()` in `Client::wait`, after
-/// `let child = spawn();`.
+/// `let child = spawn();`. One on an expression whose type nothing shows binds any member of the file at
+/// [`FIRST_PARTY`] instead where [`Conventions::runtime_methods`](kartta_lang::Conventions::runtime_methods) lists the
+/// name: `self.slots.lock().push(slot)` binds `Queue::push` as a guess.
 ///
 /// Under `ModulePaths` too, a method call on a type alias that other files alone declare binds here only a member of an
 /// interface, or one an implementation gives a type the graph does not hold, and one on a value whose type the caller's
