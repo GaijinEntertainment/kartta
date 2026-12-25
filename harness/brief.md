@@ -8,7 +8,7 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
 ## Before you write code
 
 - Read the repository's `CLAUDE.md` files and `.claude/rules/rust.md`.
-- Check that `git-commit:commit`, `the-blueprint:adr` and `kensai-local` all load. If one answers "Unknown skill", here
+- Check that `git-commit:commit`, `the-workflow:adr` and `kensai-local` all load. If one answers "Unknown skill", here
   or later in the run, stop and report it, leave the worktree as it is, and never commit by hand: skills can drop while
   agents run, and the coordinator relaunches you on the same worktree.
 - Invoke `the-coder:coding`, then the skills for what you touch: `rust:rust` and `rust:rust-testing`; `golang:golang`;
@@ -58,7 +58,7 @@ and `<worktrees>` are the configuration's `paths.cache`, `paths.work`, `kartta.c
   proof below on the chosen one alone.
 - Research stays inside the issue: measure what its acceptance criteria ask. Another finding goes in the report as a
   defect with the evidence you already hold; do not measure it further.
-- Change the area's ADR through the `the-blueprint:adr` skill. The figures beyond the deciding one go in your report,
+- Change the area's ADR through the `the-workflow:adr` skill. The figures beyond the deciding one go in your report,
   which go in your PR text.
 - Count an ADR's lines without its History section before you edit it. If the count is past 150, or your edit would
   take it past 150, do not commit to it: stop and report the file and its count. The coordinator has it split first,
