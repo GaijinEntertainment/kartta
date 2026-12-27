@@ -95,6 +95,8 @@ harness/harness eval score suite.json <out-dir>
   task and arm, and remove the transcripts of a task or arm they no longer name, whose rows stay while the transcripts
   do.
 - One run per cell cannot separate two arms: compare them on several runs of several tasks.
+- Screen a change of a tool or its texts with `--runs 2` or `3`, on a few tasks of one or two repositories. Take a
+  larger sample only for a figure that will be published.
 
 ## Reading the report
 
