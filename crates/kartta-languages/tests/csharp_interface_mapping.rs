@@ -174,6 +174,158 @@ fn an_explicit_implementation_is_reached_through_the_interface_it_names_alone() 
     }
 }
 
+const HIDDEN: &str = "\
+namespace Demo;
+public interface IKept { void Kept(); void Go(); }
+public class Root
+{
+    public virtual void Go() { }
+    public virtual int Size => 0;
+    public virtual void Kept() { }
+}
+public class Plain : Root
+{
+    public override void Go() { }
+    public override int Size => 1;
+    private void Kept(int other) { }
+}
+public class Again : Plain, IKept
+{
+    public new virtual void Go() { }
+    public new virtual int Size => 2;
+    private new void Kept() { }
+    void IKept.Kept() { }
+}
+public class Middle : Again
+{
+    public override void Go() { }
+    public override int Size => 3;
+}
+public class Last : Middle
+{
+    public override void Go() { }
+    public override int Size => 4;
+    public override void Kept() { }
+}
+public class Twice : Last
+{
+    public new virtual int Size => 5;
+}
+public class Under : Twice
+{
+    public override int Size => 6;
+}
+public class Use
+{
+    public void Top(Root it) { it.Go(); }
+    public int TopSize(Root it) => it.Size;
+    public void Anew(Again it) { it.Go(); }
+    public int AnewSize(Again it) => it.Size;
+    public int TwiceSize(Twice it) => it.Size;
+    public void Private(Root it) { it.Kept(); }
+    public void Mapped(IKept it) { it.Go(); }
+}
+";
+
+#[test]
+fn an_override_overrides_the_member_its_nearest_base_declares_anew_and_none_above_it() {
+    let (_tree, engine) = build(&[("A.cs", HIDDEN)]);
+    let (_, graph) = engine.graph_of("A.cs").expect("C# claims the file");
+
+    for (user, lines) in [
+        ("Top", vec![11]),
+        ("TopSize", vec![12]),
+        ("Anew", vec![24, 29]),
+        ("AnewSize", vec![25, 30]),
+        ("TwiceSize", vec![39]),
+        ("Private", vec![31]),
+        ("Mapped", vec![17, 24, 29]),
+    ] {
+        let lines: Vec<(&str, u32)> = lines.into_iter().map(|line| ("A.cs", line)).collect();
+        assert_eq!(reached(graph, &format!("Demo.Use.{user}")), lines, "{user}");
+    }
+}
+
+/// `Near` is declared anew as `internal` and overridden so, and `Far` is overridden as `public`, which C# allows below
+/// an `internal` one only in another assembly. The graph reads the access and no assembly, so one file holds both here.
+const INTERNAL: &str = "\
+namespace Demo;
+public class Root
+{
+    internal virtual void Near() { }
+    public virtual void Far() { }
+}
+public class Again : Root
+{
+    internal new virtual void Near() { }
+    internal new virtual void Far() { }
+}
+public class Last : Again
+{
+    internal override void Near() { }
+    public override void Far() { }
+}
+public class Use
+{
+    public void TopNear(Root it) { it.Near(); }
+    public void AnewNear(Again it) { it.Near(); }
+    public void TopFar(Root it) { it.Far(); }
+}
+";
+
+#[test]
+fn an_internal_member_declared_anew_ends_an_override_of_its_access_alone() {
+    let (_tree, engine) = build(&[("A.cs", INTERNAL)]);
+    let (_, graph) = engine.graph_of("A.cs").expect("C# claims the file");
+
+    assert_eq!(reached(graph, "Demo.Use.TopNear"), []);
+    assert_eq!(reached(graph, "Demo.Use.AnewNear"), [("A.cs", 14)]);
+    assert_eq!(reached(graph, "Demo.Use.TopFar"), [("A.cs", 15)]);
+}
+
+/// `Same` starts a line of its own beside `Root`'s, as its parameter's type is another one in each case, which the text
+/// of the two does not show.
+const NEAR_ALIKE: &str = "\
+namespace One { public class Key { } }
+namespace Two { public class Key { } }
+namespace Demo {
+public class Root
+{
+    public virtual void Null(int key) { }
+    public virtual void Of(int key) { }
+    public virtual void Named(One.Key key) { }
+}
+public class Same<T> : Root
+{
+    public virtual void Null(int? key) { }
+    public virtual void Of(T key) { }
+    public virtual void Named(Two.Key key) { }
+}
+public class Last : Same<string>
+{
+    public override void Null(int key) { }
+    public override void Of(int key) { }
+    public override void Named(One.Key key) { }
+}
+public class Use
+{
+    public void CallNull(Root it) { it.Null(1); }
+    public void CallOf(Root it) { it.Of(1); }
+    public void CallNamed(Root it) { it.Named(null); }
+}
+}
+";
+
+#[test]
+fn a_member_of_another_parameter_type_ends_no_override_of_the_one_above_it() {
+    let (_tree, engine) = build(&[("A.cs", NEAR_ALIKE)]);
+    let (_, graph) = engine.graph_of("A.cs").expect("C# claims the file");
+
+    assert_eq!(reached(graph, "Demo.Use.CallNull"), [("A.cs", 18)]);
+    assert_eq!(reached(graph, "Demo.Use.CallOf"), [("A.cs", 19)]);
+    assert_eq!(reached(graph, "Demo.Use.CallNamed"), [("A.cs", 20)]);
+}
+
 const BRIDGED: &str = "\
 namespace Demo;
 public enum Mode { On }

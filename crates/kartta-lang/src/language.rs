@@ -998,7 +998,8 @@ pub enum Implements {
         /// Whether the method overrides a method of a class.
         class: SameMethod,
         /// Whether two methods of one name write their parameters alike, which tells that they have one signature where
-        /// `class` and `interface` may read two as one.
+        /// `class` and `interface` may read two as one. A method that overrides one a class declares anew overrides
+        /// none above that class, where the three are written alike.
         alike: SameMethod,
         /// Whether the method implements a method of an interface.
         interface: ImplementsMember,

@@ -7,9 +7,27 @@
 // `CSharpOverrideComparer` does not compare, `MemberSignatureComparer.cs`:178-181
 /// Whether the member `member` spells is declared `override` and stands for the class's member `parent` spells: a
 /// property for a property, whatever their types, and a method for one of its signature, as [`implements`] reads the
-/// two.
+/// two, each of the access an override of the other keeps. An explicit implementation of an interface's member is no
+/// parent.
 pub(crate) fn overrides(member: &str, parent: &str) -> bool {
-    is_declared(member, "override") && stands_for(member, parent, |_, _| true)
+    is_declared(member, "override")
+        && stands_for(member, parent, |_, _| true)
+        && keeps_access(member, parent)
+}
+
+// constraint: an override has the access of the member it overrides, but for a `protected internal` one of another
+// assembly, which it overrides as `protected`, C# standard `classes.md`:2981 and 4557; a `private` member, a class's
+// where it writes no access, is overridden by none, nor an `internal` one by another assembly's, :2967
+/// Whether an override may declare the access of `member` where the member it overrides declares that of `parent`.
+fn keeps_access(member: &str, parent: &str) -> bool {
+    let access = |signature| {
+        let head = declared_head(signature).unwrap_or_default();
+        ["public", "protected", "internal", "private"].map(|word| word_at(head, word).is_some())
+    };
+    let (own, parent) = (access(member), access(parent));
+    let is_private = matches!(parent, [false, false, false, _]);
+    let (protected, protected_internal) = ([false, true, false, false], [false, true, true, false]);
+    (own == parent && !is_private) || (own == protected && parent == protected_internal)
 }
 
 /// Whether `member` and `other`, two members of one name, have as many type parameters and write the passing modes and
@@ -444,7 +462,7 @@ mod tests {
 
         assert!(overrides("public override void Run(int at)", parent));
         assert!(overrides(
-            "[Note(\"x\")]\nprotected sealed override void Run(Int32 step)",
+            "[Note(\"x\")]\npublic sealed override void Run(Int32 step)",
             parent
         ));
         assert!(!overrides("public override void Run(string at)", parent));
@@ -462,6 +480,10 @@ mod tests {
             assert!(!overrides(hiding, parent), "{hiding} hides Run");
             assert!(implements(hiding, parent), "{hiding} has Run's signature");
         }
+        assert!(!overrides(
+            "public override void Run(int at)",
+            "void IRunner.Run(int at)"
+        ));
         for hiding in [
             "public static void Run(int at)",
             "public new static void Run(int at)",
@@ -508,6 +530,38 @@ mod tests {
             "Fx.Size Size => IRunner.Size",
         ] {
             assert!(!is_explicit(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn an_override_keeps_the_access_of_the_member_it_overrides() {
+        for (own, parent, keeps) in [
+            ("public", "public", true),
+            ("public", "internal", false),
+            ("public", "protected", false),
+            ("public", "", false),
+            ("internal", "internal", true),
+            ("internal", "public", false),
+            ("internal", "private", false),
+            ("internal", "", false),
+            ("protected", "protected", true),
+            ("protected", "protected internal", true),
+            ("protected internal", "internal protected", true),
+            ("protected internal", "protected", false),
+            ("private", "private", false),
+            ("", "", false),
+            ("protected", "internal", false),
+            ("protected", "private protected", false),
+            ("private protected", "protected private", true),
+        ] {
+            let overrides = |spelled: &str| {
+                overrides(
+                    &format!("{own} override {spelled}"),
+                    &format!("{parent} new virtual {spelled}"),
+                )
+            };
+            assert_eq!(overrides("void Go(int at)"), keeps, "{own} over {parent}");
+            assert_eq!(overrides("int Size => …"), keeps, "{own} over {parent}");
         }
     }
 
@@ -717,7 +771,7 @@ mod tests {
 
         assert!(overrides("public override object Value => …", parent));
         assert!(overrides(
-            "[Note(\"x\")] protected sealed override string Value { get {…} }",
+            "[Note(\"x\")] public sealed override string Value { get {…} }",
             parent
         ));
         for hiding in [
@@ -728,6 +782,10 @@ mod tests {
         ] {
             assert!(!overrides(hiding, parent), "{hiding} hides Value");
         }
+        assert!(!overrides(
+            "public override object Value => …",
+            "object IRunner.Value => …"
+        ));
         assert!(!overrides(
             "public override object Value()",
             "public object Value { get; }"
