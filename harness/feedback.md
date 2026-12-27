@@ -1,6 +1,6 @@
 # Harness feedback
 
-Every kartta agent writes down where the evaluation harness fell short before its final message. The coordinator then
+Every kartta agent writes down where the evaluation harness fell short before its final message. The manager then
 fixes the harness once, so that later agents do not write the same tool again. The evaluation harness is every tool and
 procedure that measures or compares a change: `harness/` (`harness parity`, `harness dump`, `harness edges`,
 `harness refresh` and the rest), the wire probe, perf runs, reader tests, fixtures and gate worktrees.
@@ -11,16 +11,17 @@ procedure that measures or compares a change: `harness/` (`harness parity`, `har
   agent with no branch names it after the issue or the topic of its prompt: `explore-206.md`. One file per agent,
   because several agents finish at the same time.
 - A continuation of an earlier agent's unit appends a section to the file that the earlier agent wrote.
-- Write it before your final message, and name its path in that message.
+- Write it before your final message, and name its path in that message. A verifier writes no file: it puts the same
+  content at the end of its report, and the manager files it.
 
 ## What it holds
 
 - **Used:** the harness tools you ran.
 - **Missing or wrong:** each gap, one per bullet: what the proof needed, what the harness lacked or did wrong, and what
   the gap cost you in wall-clock time.
-- **Wrote instead:** each script, harness or binary you wrote to fill a gap: its path under
-  `<cache>/scratch/<branch>/`, its usage line and what it outputs. Leave it there. The coordinator
-  folds it into the shared harness and then deletes your feedback file.
+- **Wrote instead:** each script, harness or binary you wrote to fill a gap: its path under your brief's `<scratch>`, or
+  under `<cache>/scratch/<topic>/` (the configuration's `paths.cache`) where you have no brief, its usage line and what
+  it outputs. Leave it there. The manager folds it into the shared harness and then deletes your feedback file.
 - Where the harness held everything that your work needed, one line says so and names the tools you ran.
 
 The example shows the form. Its tools and paths are illustrations, not an inventory of what exists.

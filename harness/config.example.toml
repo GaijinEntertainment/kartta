@@ -16,7 +16,7 @@ github = "owner/kartta"
 # Everything the harness writes and recreates: targets/ (built servers), dumps/, runs/, scratch/, series/, trees/ (the
 # public trees setup clones), compilers/ (the language references), perf-cache/, grep-index/ and the leak lexicon.
 cache = "~/.cache/kartta-harness"
-# The coordinator's working directory outside the repository: the PR texts (pr/<branch>.md) and each unit's harness
+# The manager's working directory outside the repository: the PR texts (pr/<branch>.md) and each unit's harness
 # feedback file (harness/<branch>.md), which harness/feedback.md describes.
 work = "~/kartta-work"
 
