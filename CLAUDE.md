@@ -55,6 +55,34 @@ so cost per entry is the design pressure on every surface.
 
 </answers>
 
+<autonomy>
+
+- Carry out your own recommendation, and report it afterwards, when a later commit or a reopened issue can undo it: a
+  design choice, the scope of an issue, an issue closed on its evidence, the next item of a backlog the user gave.
+- Ask before you reverse a decision the user made, before you act in a repository the user did not name for the work,
+  and for what only the user can supply.
+- Merge a pull request of a unit or of Dependabot without asking once every commit passed its review and `ci-ok` passed.
+  Wait for the user's approval when it changes the root README, or another README beyond the sentences about the
+  behavior it changes, and for the answer when an open question to the user covers it.
+- Finish another author's pull request on that pull request, so that it is the one merged: push the added commits to its
+  branch, or ask the author to allow maintainer edits. Never land a substitute and close theirs. Read a pull request
+  again right before an action that closes it.
+- Once the user ordered a release, run it end to end as `RELEASING.md` orders it, the tag included. Only the approval of
+  its public documents and the first publish of a new npm package need the user.
+
+</autonomy>
+
+<tracker>
+
+- File each defect or follow-up a change leaves open as an issue here, without asking. This is the approval the
+  `the-workflow:task-creation` skill waits for.
+- Check each claim before you file it: read each function, path and count it names, and run one control that the claimed
+  cause predicts behaves differently. An agent's report is a claim, not evidence.
+- Label the issue with the crates or scopes it concerns, and with `hitl` when it needs a human.
+- File only kartta's own work. Work in another product goes to the user.
+
+</tracker>
+
 <capability-map>
 
 - `crates/kartta-walk` — parallel traversal and the tree it discovers. The entry model, ignore semantics, path lookup
