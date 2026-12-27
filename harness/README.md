@@ -2,8 +2,8 @@
 
 Every tool that measures, compares or gates a change to kartta, behind one entry point: `harness/harness`. It builds
 two revisions of the engine, runs them over trees you choose, and tells you what moved: MCP answers, call-graph edges,
-extractions, time, memory, and whether the tests pin the behaviour. The unit brief (`brief.md`) says which of these
-proofs a change owes; this manual says how to run each one and how to read what it prints.
+extractions, time, memory, and whether the tests pin the behaviour. The verifier brief (`verify.md`) says which of
+these proofs a change owes; this manual says how to run each one and how to read what it prints.
 
 ## Setup on a new machine
 
@@ -181,11 +181,14 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
 
 ## The development process
 
-- `brief.md` is the brief every unit agent follows: the worktree, the reproduction, the proof each kind of change
-  owes, the cost check, the review and the report. `.claude/agents/kartta-unit-implementer.md` and
-  `kartta-explorer.md` send agents to it.
+- `process.md` is what the session that manages units follows: shaping a unit, the prompts for its two agents, the
+  review and the landing.
+- `brief.md` is the coder's brief: the reproduction, the change, the commits, the gates and the report, with the machine
+  budget and the hard rules that hold for every agent.
+- `verify.md` is the verifier's brief: how to measure, and the proof each kind of change owes.
+- `.claude/agents/kartta-explorer.md` defines the agent that answers a question before a unit starts.
 - `feedback.md` says how an agent writes down where the harness fell short, so the gap is fixed once.
-- `linux-gates.Dockerfile` builds the image the brief's Linux gate runs in.
+- `linux-gates.Dockerfile` builds the image the coder brief's Linux gate runs in.
 
 ## MCP commands in detail
 

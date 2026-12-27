@@ -19,7 +19,7 @@ repository. Probe fixtures and scratch files go under `/tmp`; a script that fill
   does today. `harness/brief.md`, section "The change", names the sources.
 - State what you could not settle, and what would settle it.
 - Use the machine budget that your prompt names for every build, test and query.
-- Your final message is the only thing the coordinator receives: the findings, then the open questions. Do not paste
+- Your final message is the only thing the manager receives: the findings, then the open questions. Do not paste
   the material the findings came from.
 - Before the final message, write the harness feedback file that `harness/feedback.md` describes, and name its path in
   the final message.
