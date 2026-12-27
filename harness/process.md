@@ -16,6 +16,9 @@ own samples by that rule, and a wrong reading then passes its own proof.
   when the answer needs a build or a measurement.
 - Turn each acceptance criterion into one check: a command or a tool call on the issue's files, and the answer it gives.
 - Run one unit per language at a time. Units that all edit `crates/kartta-graph` name each other in their prompts.
+- Size the batch from the machine, never from a fixed count: the core budgets N of the running units fit together in the
+  cores that everything else leaves free. Count a unit that waits for a review too, because its next build takes its N
+  back. While they fit, start the next unit that overlaps no running one, a dependency bump or a chore included.
 - Give each new ADR a number no other running unit holds. The number is final at landing.
 - The section **Hard rules** of `harness/brief.md` binds you as well, but a review's output goes to files as the
   `kensai-local` skill redirects it. Your own builds keep to the brief's **Machine budget**.
@@ -49,6 +52,13 @@ build the harness's Rust bins with cargo.
 - A side of a sample below the bar goes back to the coder with its wrong rows, for the two or three other
   implementations the root `CLAUDE.md` `<answers>` asks for, the best of them bound at a lower tier where it stays
   below.
+
+## While units run
+
+- A status of a running unit names what the unit waits for, and since when. When two statuses in a row name the same
+  wait, find its cause before the user asks.
+- When review rounds keep finding real defects in a commit, check whether it holds more than one change. Have it split
+  before the next round where its parts stand alone.
 
 ## Review
 
