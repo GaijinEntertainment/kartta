@@ -111,6 +111,13 @@ so cost per entry is the design pressure on every surface.
   another moving tag.
 - Do not name or cite a predecessor implementation this code was ported from, in any file, commit message or ADR. State
   the behavior and its reason directly.
+- Put no non-public path, file name, identifier, code line or tool output of a private tree in anything that leaves this
+  machine: a commit, an issue, a pull request, a comment, an announcement. Write how many such places there are instead,
+  and name the tree by the `public_name` the harness configuration gives it, or as "a private tree". Before you send
+  such a text, read it for any of these, and run `harness/harness leak check <file>` over it where
+  `harness/harness config check` finds a configuration.
+- Never present kartta as better than a named tool in public text. State kartta's own measured figures, each with the
+  kind of work it was measured on.
 - Before reporting work that changes a hot path's cost landscape as done, compare its time and peak memory against
   `main` on the same tree, the one `<performance>` names for that kind of work. The landscape changes with a new stored
   structure or field, a new pass, a step whose complexity changes, or a new allocation or parse per item on the build
