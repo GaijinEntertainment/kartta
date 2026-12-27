@@ -420,7 +420,7 @@ pub(crate) fn parent_methods<'g>(
                 .collect();
             lineage.push(class);
             Dispatching {
-                parents,
+                parents: without_hidden((types, cascade), (symbol, parents), &lineage),
                 lineage: Some(lineage),
             }
         }
@@ -433,6 +433,57 @@ pub(crate) fn parent_methods<'g>(
     parents.dedup();
     parents.retain(|&at| at != method);
     dispatching
+}
+
+// constraint: the member an override overrides is the one of its signature that the nearest base class that declares an
+// accessible one declares, C# standard `classes.md`:2967, and one declared without `override` there hides those above
+// it, :3092, as Roslyn's `OverriddenOrHiddenMembersHelpers.FindOverriddenOrHiddenMembers` stops at the first base type
+// that declares one
+/// `parents`, the members `method` overrides or implements, without those a class declares above another that declares
+/// the member anew: one that `method` overrides and that is declared no override, one that does not override its own
+/// signature. Where `method`, that one and the one above are not written alike, they may be two members, and the one
+/// above stays. `lineage` is the types above the class of `method`, nearest first, then that class. Every one of
+/// `parents` under any reading but [`Implements::ClassOrInterface`], and where a class declares none of them.
+fn without_hidden(
+    (types, cascade): (&Types<'_>, &Cascade<'_>),
+    (method, mut parents): (&StoredSymbol, Vec<SymbolAt>),
+    lineage: &[SymbolAt],
+) -> Vec<SymbolAt> {
+    let graph = cascade.graph;
+    let is_a_class = |ty: SymbolAt| graph.sym(ty).kind != SymbolKind::Interface;
+    let is_of_a_class = |&at: &SymbolAt| cascade.class_of(at).is_some_and(is_a_class);
+    let (Implements::ClassOrInterface { .. }, [above @ .., _]) =
+        (cascade.conventions.implements, lineage)
+    else {
+        return parents;
+    };
+    if !parents.iter().any(is_of_a_class) {
+        return parents;
+    }
+    let named = graph.named(method.name);
+    let is_anew = |at: SymbolAt, ty: SymbolAt| {
+        let symbol = graph.sym(at);
+        symbol.kind == method.kind
+            && cascade.class_of(at) == Some(ty)
+            && overrides(cascade, method, (symbol, false))
+            && !overrides(cascade, symbol, (symbol, false))
+            && cascade.are_written_alike(symbol, method)
+    };
+    let nearest = (above.iter())
+        .filter(|&&ty| is_a_class(ty))
+        .find_map(|&ty| {
+            (graph.in_file(named, ty.file).iter())
+                .find(|&&at| is_anew(at, ty))
+                .map(|&at| (ty, graph.sym(at)))
+        });
+    if let Some((ty, anew)) = nearest {
+        let hidden = types.ancestors(ty, ty.file);
+        parents.retain(|&at| {
+            !(cascade.class_of(at)).is_some_and(|base| is_a_class(base) && hidden.contains(&base))
+                || !cascade.are_written_alike(anew, graph.sym(at))
+        });
+    }
+    parents
 }
 
 /// Whether `method` overrides `parent`, a method of its name, or implements it where `in_an_interface` says the
