@@ -28,7 +28,8 @@ commit is a lockstep `X.Y.(Z+1)` of every artifact**, cut from the start below, 
 
 ## Cut a release
 
-1. On a branch, run `scripts/version.sh X.Y.Z`. Its pull request runs the release workflow's builds and both publishes
+1. On a branch, bring the READMEs and the other public documents in line with what changed since the last release, and
+   run `scripts/version.sh X.Y.Z`. Its pull request runs the release workflow's builds and both publishes
    as dry runs.
 
 2. On that branch, run the Claude Code line of `crates/kartta-mcp/README.md` in a shell of its own. A scratch
@@ -53,7 +54,8 @@ commit is a lockstep `X.Y.(Z+1)` of every artifact**, cut from the start below, 
    the scratch project it shows `kartta` as not checked (`claude mcp list --help`). A line that fails is a defect in the
    README: fix it on the branch against Claude Code's MCP documentation (`https://code.claude.com/docs/en/mcp`).
 
-3. Merge the pull request once the dry runs and the check pass.
+3. Merge the pull request once the dry runs and the check pass, and the maintainer who ordered the release approved its
+   public documents as they stand in it.
 
 4. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z <commit>`, then `git push origin vX.Y.Z`.
 
