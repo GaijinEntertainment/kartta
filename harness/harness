@@ -146,7 +146,7 @@ GROUPS = {
         "selftest": ("timeabselftest.py", [], (), "what time ab runs in each round and prints, over a stand-in run"),
     }),
     "gates": ("per-commit gates", {
-        "rust": ("gates.sh", [], (), "fmt, width, notices, clippy, doc and tests per commit in one warm target"),
+        "rust": ("gates.sh", [], (), "fmt, width, notices, clippy, msrv, doc and tests per commit in one warm target"),
         "lint": ("lintgates.sh", [], (), "actionlint, shellcheck, rumdl, links and version check per commit"),
         "go": ("gogates.sh", [], (), "go vet, go test -race and govulncheck per commit"),
         "node": ("nodegates.sh", [], (), "the Node binding's gates per commit"),
