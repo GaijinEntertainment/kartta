@@ -170,6 +170,20 @@ impl<'a> Content<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContentId(pub(crate) NonZeroU32);
 
+/// For a consumer that keeps ids outside memory, beside what it recorded of each file.
+impl From<ContentId> for NonZeroU32 {
+    fn from(id: ContentId) -> Self {
+        id.0
+    }
+}
+
+/// The id a consumer kept as a number. A number no build of the index handed out names no file.
+impl From<NonZeroU32> for ContentId {
+    fn from(id: NonZeroU32) -> Self {
+        Self(id)
+    }
+}
+
 impl ContentId {
     pub(crate) const fn slot(self) -> usize {
         self.0.get() as usize - 1
