@@ -633,6 +633,26 @@ class Account {
 }
 
 #[test]
+fn a_class_constant_named_static_takes_its_name() {
+    let raw = extract(
+        b"<?php\nclass Modifiers {\n    const STATIC = 8, FINAL = 32;\n    private const Static = 1;\n    \
+          const int static = 2;\n    const Flag OTHER = 3;\n}\n",
+    );
+
+    assert_eq!(
+        names(&raw.symbols),
+        [
+            "Modifiers",
+            "Modifiers::STATIC",
+            "Modifiers::FINAL",
+            "Modifiers::Static",
+            "Modifiers::static",
+            "Modifiers::OTHER",
+        ]
+    );
+}
+
+#[test]
 fn a_constant_at_file_scope_has_no_owner() {
     let raw = extract(b"<?php\nnamespace App;\n\nconst VERSION = '1.2.3';\n");
 
