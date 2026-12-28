@@ -533,8 +533,10 @@ fn stemmed_hash(word: &str) -> u32 {
     word_hash(&stem(word))
 }
 
+/// `word`, in lowercase, without its plural, `-ing` or `-ed` ending, so a word of a query meets its other forms.
 // constraint: each cut ends where an ASCII ending starts, so what stays is a whole UTF-8 word
-fn stem(word: &str) -> Cow<'_, str> {
+#[must_use]
+pub fn stem(word: &str) -> Cow<'_, str> {
     let n = word.len();
     if n > 4 && word.ends_with("ies") {
         return Cow::Owned(format!("{}y", &word[..n - 3]));

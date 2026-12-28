@@ -95,4 +95,5 @@ pub use crate::overrides::{Override, Overrides};
 pub use crate::resolution::{CallSite, Miss, Misses, Resolution, Unbound};
 pub use crate::search::{Hit, Search};
 pub use crate::stats::Stats;
-pub use crate::task::{TaskFile, TaskFiles};
+pub use crate::task::{TaskFile, TaskFiles, stem};
+pub use crate::words::{path_words, words};

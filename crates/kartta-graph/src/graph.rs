@@ -97,6 +97,9 @@ pub struct Definition<'g> {
     pub kind: SymbolKind,
     /// The root-relative path of the file that holds it.
     pub file: &'g str,
+    /// Its zero-based place among the definitions of its file, in the order the extraction lists them. With `file`, it
+    /// tells a definition from every other of the graph.
+    pub position: u32,
     /// The one-based line it starts on.
     pub line: u32,
     /// The one-based line it ends on, never before `line`.
@@ -470,6 +473,15 @@ impl Graph {
         Some(whole.into_iter().map(|at| self.definition_at(at)).collect())
     }
 
+    /// Whether the file at `path` is generated code, as the flags of its definitions say. `false` for a file with no
+    /// definition, and for one the graph does not hold.
+    #[must_use]
+    pub fn is_generated(&self, path: &str) -> bool {
+        let slot = (self.strings.get(path)).and_then(|path| self.slot_of(path));
+        let first = slot.and_then(|slot| self.file(slot).symbols.first());
+        first.is_some_and(|symbol| symbol.flags.is_generated())
+    }
+
     /// The definitions `selector`'s name selects in the files and on the line it looks at, nearest to the file `from`
     /// first, then those outside test code, then those outside vendored code, then by path and line, at most `limit` of
     /// them; its candidate limit plays no part. A `&str` selects in every file, on every line.
@@ -689,6 +701,15 @@ impl Graph {
         qualified_tail(unargued).unwrap_or(unargued)
     }
 
+    /// How many files call `name`, and how many use it otherwise, added up, whichever definition of the name each one
+    /// means.
+    #[must_use]
+    pub fn files_naming(&self, name: &str) -> usize {
+        self.strings.get(name).map_or(0, |name| {
+            listed(&self.sites, &name).len() + self.files_using(name)
+        })
+    }
+
     /// How many files record a use of `name`.
     pub(crate) fn files_using(&self, name: Str) -> usize {
         self.uses.get(&name).map_or(0, Vec::len)
@@ -781,6 +802,17 @@ impl Graph {
             .collect()
     }
 
+    /// The file at `path` and every file of this graph that it reaches through includes, in no order. Empty when the
+    /// graph does not hold it.
+    #[must_use]
+    pub fn reached_through_includes(&self, path: &str) -> Vec<&str> {
+        let from = (self.strings.get(path)).and_then(|path| self.slot_of(path));
+        self.with_included(from.into_iter().collect())
+            .into_iter()
+            .map(|slot| self.strings.resolve(self.file(slot).path))
+            .collect()
+    }
+
     #[expect(
         clippy::expect_used,
         reason = "every index names only the files the graph holds, and a slot is vacant only between a removal \
@@ -816,7 +848,22 @@ impl Graph {
     }
 
     pub(crate) fn definition_at(&self, at: SymbolAt) -> Definition<'_> {
-        self.definition(at.file, self.sym(at))
+        let (slot, symbol) = (at.file, self.sym(at));
+        Definition {
+            name: self.strings.resolve(symbol.name),
+            qualified_name: self.strings.resolve(symbol.qualified_name),
+            owner: symbol.owner.map(|owner| self.strings.resolve(owner)),
+            kind: symbol.kind,
+            file: self.strings.resolve(self.file(slot).path),
+            position: at.index,
+            line: symbol.line,
+            end_line: symbol.end_line.max(symbol.line),
+            signature: symbol
+                .signature
+                .map(|signature| self.strings.resolve(signature)),
+            exported: symbol.exported(),
+            flags: self.flags(at),
+        }
     }
 
     /// The flags of the symbol at `at`, test code too when its file is a test module.
@@ -903,38 +950,26 @@ impl Graph {
 
     /// The files whose path `is_source` admits, and every file they reach through includes.
     fn pasted_from(&self, is_source: impl Fn(&str) -> bool) -> HashSet<u32, FixedState> {
-        let mut pasted: HashSet<u32, FixedState> = (self.by_path.iter())
-            .filter(|&(&path, _)| is_source(self.strings.resolve(path)))
-            .map(|(_, &slot)| slot)
-            .collect();
-        let mut pending: Vec<u32> = pasted.iter().copied().collect();
+        self.with_included(
+            (self.by_path.iter())
+                .filter(|&(&path, _)| is_source(self.strings.resolve(path)))
+                .map(|(_, &slot)| slot)
+                .collect(),
+        )
+    }
+
+    /// These files, and every file they reach through includes.
+    fn with_included(&self, mut files: HashSet<u32, FixedState>) -> HashSet<u32, FixedState> {
+        let mut pending: Vec<u32> = files.iter().copied().collect();
         while let Some(slot) = pending.pop() {
             let includes = self.file(slot).includes.iter();
             pending.extend(
                 includes
                     .filter_map(|&target| self.slot_of(target))
-                    .filter(|&included| pasted.insert(included)),
+                    .filter(|&included| files.insert(included)),
             );
         }
-        pasted
-    }
-
-    fn definition(&self, slot: u32, symbol: &StoredSymbol) -> Definition<'_> {
-        let flags = self.flags_in(slot, symbol.flags);
-        Definition {
-            name: self.strings.resolve(symbol.name),
-            qualified_name: self.strings.resolve(symbol.qualified_name),
-            owner: symbol.owner.map(|owner| self.strings.resolve(owner)),
-            kind: symbol.kind,
-            file: self.strings.resolve(self.file(slot).path),
-            line: symbol.line,
-            end_line: symbol.end_line.max(symbol.line),
-            signature: symbol
-                .signature
-                .map(|signature| self.strings.resolve(signature)),
-            exported: symbol.exported(),
-            flags,
-        }
+        files
     }
 
     fn place_in_path_order(&mut self, slot: u32, path: &str) {
