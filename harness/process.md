@@ -90,6 +90,8 @@ build the harness's Rust bins with cargo.
   stays open. Run `rumdl fmt` and `rumdl check` on it with `--config <checkout>/.rumdl.toml --disable MD041`.
 - `harness leak check <work>/pr/<branch>.md` and `harness leak check --git <checkout> origin/main..<branch>` find
   nothing. Then push and open the PR.
+- When a commit breaks CI, amend that commit and force-push the branch in place of adding one, so that every commit on
+  `main` builds. An amended commit goes back to the review and the verifier as a rebased one does.
 - Merge with `harness land pr <pr> <branch> <issue>...`, which does not wait for CI: run it once `ci-ok` passed,
   within the root `CLAUDE.md` `<autonomy>`.
 - File each defect the reports name and no issue holds, with its evidence, through the `the-workflow:task-creation`

@@ -64,6 +64,8 @@ so cost per entry is the design pressure on every surface.
 - Merge a pull request of a unit or of Dependabot without asking once every commit passed its review and `ci-ok` passed.
   Wait for the user's approval when it changes the root README, or another README beyond the sentences about the
   behavior it changes, and for the answer when an open question to the user covers it.
+- The manager of a unit force-pushes its unmerged `unit-*` branch without asking, to amend a commit that breaks CI or
+  that a review refused. Never force-push `main` or another author's branch.
 - Finish another author's pull request on that pull request, so that it is the one merged: push the added commits to its
   branch, or ask the author to allow maintainer edits. Never land a substitute and close theirs. Read a pull request
   again right before an action that closes it.
