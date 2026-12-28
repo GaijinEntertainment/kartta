@@ -11,7 +11,8 @@
 //! `default =`, in an `if`, a loop or a `switch` too, is a variable symbol at its first such assignment in the file.
 //! An assignment inside a rule's body, one of a name the file declared `local`, one on targets (`x on t = v`) and one
 //! whose name is computed (`$(x) = v`) is no symbol. Jam has no namespaces, so a symbol's qualified name is its name,
-//! and every symbol is exported.
+//! and every symbol is exported. A file whose opening comments hold a [`Banner`](kartta_lang::Banner) is generated
+//! code.
 //!
 //! A statement that starts with a word no assignment follows, `Main app : main.cpp ;`, invokes the rule it spells,
 //! and so does the first word inside brackets, `[ GLOB $(dir) : *.cpp ]`, past `on target` too: each is a call from
