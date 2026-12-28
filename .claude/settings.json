@@ -2,14 +2,14 @@
   "enabledPlugins": {
     "git-commit@foundry": true,
     "skill-enforcer@foundry": true,
-    "the-blueprint@foundry": true,
     "the-coder@foundry": true,
     "the-workflow@foundry": true,
     "golang@foundry": true,
     "rust@foundry": true,
     "javascript@foundry": true,
     "cli@foundry": true,
-    "open-source@foundry": true
+    "open-source@foundry": true,
+    "draft@foundry": true
   },
   "extraKnownMarketplaces": {
     "foundry": {
