@@ -63,6 +63,15 @@ long_added_lines() {
   done < <(git show --format= --diff-merges=first-parent -M -U0 --no-color --no-ext-diff "$1" -- '*.rs')
   return $found
 }
+msrv_check() {
+  local msrv=$(rg -or '$1' '^rust-version = "([0-9.]+)"' Cargo.toml)
+  [[ -n $msrv ]] || { say "cannot read rust-version from Cargo.toml"; return 1; }
+  [[ $msrv == <->.<-> ]] && msrv+=.0
+  # constraint: cargo +<version> installs a missing toolchain
+  rustup toolchain list | rg -q "^$msrv-" ||
+    { say "toolchain $msrv is not installed: rustup toolchain install $msrv --profile minimal"; return 1; }
+  cargo +$msrv check --locked --workspace --exclude kartta-node --all-features -q
+}
 fail=0
 for c in "$@"; do
   git rev-parse -q --verify "$c^{commit}" >/dev/null || { print -u2 -- "no such commit: $c"; exit 2; }
@@ -84,6 +93,7 @@ for c in "$@"; do
   cargo fmt --all --check || { say "FAIL fmt $c"; failed=1; }
   if [ -f notices/generate.py ]; then python3 notices/generate.py >/dev/null 2>&1 && git diff --quiet -- notices/ || { say "FAIL notices $c"; failed=1; git checkout -q -- notices/ 2>/dev/null; }; fi
   cargo clippy --locked --workspace --all-targets --all-features -q -- -D warnings || { say "FAIL clippy $c"; failed=1; }
+  msrv_check || { say "FAIL msrv $c"; failed=1; }
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps -q || { say "FAIL doc $c"; failed=1; }
   out=$(cargo test --locked --workspace --all-features -q 2>&1)
   test_status=$?

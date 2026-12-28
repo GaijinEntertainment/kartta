@@ -11,7 +11,8 @@ these proofs a change owes; this manual says how to run each one and how to read
    through which `harness/harness` runs such a Python where `python3` is missing, as on Windows; git, cargo with rustup,
    `rg`, `jq`, `zsh` and `bash`, `gh` for landing, `actionlint`, `shellcheck` and `rumdl` for the lint gates, Go for the
    Go gates and probes, Node through `vp` for the Node gates, Docker for the Linux gates and the PHP probes. The timing
-   commands run macOS's `/usr/bin/time -l` and its output, so they run on macOS only.
+   commands run macOS's `/usr/bin/time -l` and its output, so they run on macOS only. `gates rust` also needs the
+   toolchain of the root `Cargo.toml`'s `rust-version` installed through rustup, by its full version.
 2. Copy `harness/config.example.toml` to `harness/config.toml`, then replace the placeholders under `[kartta]` and
    `[paths]` and add a `[[trees]]` entry for each tree of your own. The file is ignored by git: it is the only
    place a machine's paths, private trees and cache directory appear. `harness config check` parses it and lists the
@@ -96,9 +97,9 @@ harness/harness time ab 6 "$(harness/harness dump one <base> --bin build-time --
 
 ### Gates and mutation: `harness gates`, `harness proof` (`notes/gates-mutation.md`)
 
-`gates rust` runs fmt, width, notices, clippy, doc and the workspace tests on each commit alone in a scratch worktree
-with one warm target; `gates lint`, `go` and `node` do the same for the other planes, `gates ci-step` runs one CI step
-locally. `proof mutate` applies each change that disables a behaviour and reports whether a test fails,
+`gates rust` runs fmt, width, notices, clippy, msrv, doc and the workspace tests on each commit alone in a scratch
+worktree with one warm target; `gates lint`, `go` and `node` do the same for the other planes, `gates ci-step` runs one
+CI step locally. `proof mutate` applies each change that disables a behaviour and reports whether a test fails,
 `proof tests-on-base` runs a tip's tests on the base's code, `proof layouts` builds ten git repository layouts, and
 `proof reduce` deletes the lines of a fixture that a command passing on it does not need.
 
