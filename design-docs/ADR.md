@@ -9,7 +9,7 @@ lost, and what would reopen it.
 
 ## .github/workflows
 
-- [4.46 Cut one 0.1.0 of every artifact for macOS, Linux and Windows](/design-docs/adr/4.46-release-scope.md)
+- [4.46 Release every artifact in one version for macOS, Linux and Windows](/design-docs/adr/4.46-release-scope.md)
 - [4.48 Check on every pull request what a published crate carries](/design-docs/adr/4.48-crate-packaging.md)
 - [4.55 Cut a release from a version tag](/design-docs/adr/4.55-release-workflow.md)
 - [4.56 Test the Go binding on musl against the archive a release ships](/design-docs/adr/4.56-go-musl-job.md)
