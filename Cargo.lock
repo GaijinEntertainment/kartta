@@ -1011,6 +1011,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kartta-legend"
+version = "0.10.0"
+dependencies = [
+ "foldhash",
+ "kartta",
+ "kartta-graph",
+ "kartta-lang",
+ "kartta-languages",
+ "memchr",
+ "rayon",
+ "tempfile",
+]
+
+[[package]]
 name = "kartta-mcp"
 version = "0.10.0"
 dependencies = [

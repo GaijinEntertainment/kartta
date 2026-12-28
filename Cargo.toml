@@ -27,6 +27,7 @@ members = [
     "crates/kartta-lang-ruby",
     "crates/kartta-lang-rust",
     "crates/kartta-languages",
+    "crates/kartta-legend",
     "crates/kartta-mcp",
     "crates/kartta-node",
     "crates/kartta-walk",
