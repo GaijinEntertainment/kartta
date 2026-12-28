@@ -24,9 +24,9 @@ so cost per entry is the design pressure on every surface.
 - Decide a design choice by measuring the candidates built, each tuned before the comparison, never by an estimate. A
   fix for one issue builds the candidate its root cause points to first, and a second only when the first misses its
   bar.
-- While a call stays under ~500 ms, memory and simplicity outrank speed, and a sub-millisecond difference decides
-  nothing. Check each candidate's worst case against 500 ms before ranking it on memory.
-- The 500 ms bar binds a call whose work an index, a limit or a cap bounds. A call whose answer needs work that grows
+- While a call stays under ~1 s, memory and simplicity outrank speed, and a sub-millisecond difference decides
+  nothing. Check each candidate's worst case against 1 s before ranking it on memory.
+- The 1 s bar binds a call whose work an index, a limit or a cap bounds. A call whose answer needs work that grows
   with the tree, such as a search for a rare pattern the content index cannot narrow, may pass it. The change or issue
   then names what makes the work grow, shows that the call repeats none of it, and states the measured time with the
   tree's entry count.
