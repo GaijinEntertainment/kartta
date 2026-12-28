@@ -60,7 +60,6 @@ public text may use with a count; without one it is "a private tree". `setup` ne
   checkout is on `main`, `<branch>` is the PR's head, its `ci-ok` check passed, and `leak check` finds nothing in its
   title, body, commit messages and added lines; a diff that cannot be fetched stops it. After GitHub reports it MERGED,
   it removes `<worktrees>/<branch>` and the local and remote branch, then fast-forwards the configured checkout, and
-  prints each named issue's state and board status; a remote it cannot read stops it.
-  It moves nothing on the board: a closed issue it prints as `In Progress` is moved by hand.
+  prints each named issue's state; a remote it cannot read stops it.
 - A Dependabot branch's text quotes release notes, so `land pr` lets the words of `leak.allow_dependabot` through for
   it.
