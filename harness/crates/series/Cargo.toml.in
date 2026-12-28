@@ -12,7 +12,7 @@ path = "@SRC@/main.rs"
 kartta = { path = "@TREE@/crates/kartta" }
 kartta-fs = { path = "@TREE@/crates/kartta-fs" }
 kartta-languages = { path = "@TREE@/crates/kartta-languages" }
-libc = "0.2.191"
+libc = "0.2.192"
 rayon = "1.12.0"
 tree-sitter = "0.27.1"
 

@@ -33,7 +33,7 @@ memmap2 = "0.9.12"
 rayon = "1.12.0"
 # The parser grep-regex compiles patterns with, read here for the trigrams a match must contain.
 regex-syntax = "0.8.12"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [features]
 # Following a tree through the operating system's change notifications. Off by default: a consumer that never watches
@@ -44,7 +44,7 @@ watch = ["dep:notify"]
 tempfile = "3.27.0"
 
 [target."cfg(unix)".dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
