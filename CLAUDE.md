@@ -74,8 +74,12 @@ so cost per entry is the design pressure on every surface.
 
 <tracker>
 
-- File each defect or follow-up a change leaves open as an issue here, without asking. This is the approval the
-  `the-workflow:task-creation` skill waits for.
+- Take the next issue of the area the user names by age and impact together. For each open issue of the area, add the
+  number of those that are older to the number of those that count more wrong and missing results in total on public
+  trees; an issue without a count counts zero. Take the lowest sum, and the older issue on a tie.
+- Set no milestone and use no project board.
+- File each defect or follow-up a change leaves open as an issue here, without asking, with its count on the public
+  trees. This is the approval the `the-workflow:task-creation` skill waits for.
 - Check each claim before you file it: read each function, path and count it names, and run one control that the claimed
   cause predicts behaves differently. An agent's report is a claim, not evidence.
 - Label the issue with the crates or scopes it concerns, and with `hitl` when it needs a human.

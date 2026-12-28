@@ -201,6 +201,5 @@ report in your own report form. It holds beside what that form asks:
 - **Checks:** the gates on each commit, the count of what moved per tree, and in one line the extra work the change runs
   and per what.
 - **Open:** each defect found and not fixed, with the evidence an issue needs, its count on the tree where you hold one,
-  and the crates a fix would touch; what a Windows path does where the change holds one; the issue's Severity and
-  Complexity on the board, where what you measured changes them, though a lower weight never ends the unit; the kartta
-  MCP findings, or "none"; and the path of the harness feedback file.
+  and the crates a fix would touch; what a Windows path does where the change holds one; the kartta MCP findings,
+  or "none"; and the path of the harness feedback file.
