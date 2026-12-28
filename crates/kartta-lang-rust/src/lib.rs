@@ -274,7 +274,9 @@ impl Language for Rust {
     }
 
     fn doc_comments(&self) -> DocComments {
-        DocComments::C_LIKE.with_carried(&["#["])
+        DocComments::C_LIKE
+            .with_carried(&["#["])
+            .with_inner_lines(&["//!"])
     }
 
     fn conventions(&self) -> Conventions {
