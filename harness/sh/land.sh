@@ -74,10 +74,6 @@ git -C $main fetch -q origin
 git -C $main merge -q --ff-only origin/main
 print -r -- "landed $branch at $(git -C $main log -1 --format='%h %s')"
 
-status_query='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){
-  projectItems(first:5){nodes{fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}'
 for issue in "$@"; do
-  board=$(gh api graphql -f query=$status_query -f owner=${repo%%/*} -f name=${repo#*/} -F n=$issue \
-    --jq '.data.repository.issue.projectItems.nodes[0].fieldValueByName.name')
-  print -r -- "#$issue $(gh issue view $issue --repo $repo --json state --jq .state) $board"
+  print -r -- "#$issue $(gh issue view $issue --repo $repo --json state --jq .state)"
 done
