@@ -76,8 +76,8 @@ both. A build has:
 - One release, which sets every `go1.N` up to its own.
 - Any other tags.
 
-A `_test.go` file is test code. A `*.pb.go` file or one with the `// Code generated ... DO NOT EDIT.` banner is
-generated code.
+A `_test.go` file is test code. A `*.pb.go` file or one whose opening comments say
+that a tool generated it is generated code.
 
 ## Fingerprint
 
