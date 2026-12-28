@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use kartta::{
-    BuildError, BuildOptions, CancelToken, Engine, EngineOutcome, EngineRefresh, Followed,
-    Follower, Watch, WatchError, Watcher,
+    BuildError, BuildOptions, CancelToken, ContentIndexStorage, Engine, EngineOptions,
+    EngineOutcome, EngineRefresh, FileReader, Followed, Follower, Watch, WatchError, Watcher,
 };
 use kartta_fs::EntryKind;
+use kartta_legend::Documentation;
 use tokio::sync::watch;
 
 /// How long `index_root` waits for the build it started before it answers that the build is still running: under the
@@ -37,6 +38,8 @@ pub(crate) struct Indexed {
     pub(crate) languages: Option<String>,
     pub(crate) gitignore: Gitignore,
     pub(crate) engine: Engine,
+    /// What `find_existing` reads beside the engine, or why the build recorded none.
+    pub(crate) documentation: Result<Arc<Documentation>, String>,
     pub(crate) errors: Vec<Failure>,
     pub(crate) watch: Watch,
 }
@@ -367,6 +370,7 @@ pub(crate) struct Roots {
     /// Held for the length of each build, so builds run one at a time.
     building: Mutex<()>,
     watch: bool,
+    records_documentation: bool,
     bound: NonZeroUsize,
 }
 
@@ -497,8 +501,15 @@ impl Roots {
             builds: AtomicU64::default(),
             building: Mutex::new(()),
             watch,
+            records_documentation: false,
             bound,
         }
+    }
+
+    /// These roots, each build recording the documentation `find_existing` reads when `records` is set.
+    pub(crate) const fn recording_documentation(mut self, records: bool) -> Self {
+        self.records_documentation = records;
+        self
     }
 
     /// Starts building `request` on a blocking thread and returns where its outcome arrives, or the error that says
@@ -574,7 +585,7 @@ impl Roots {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             roots.lock().running = Some((id, request.root.clone()));
-            let (built, follower) = match build(&request, &options, &cancel, roots.watch) {
+            let (built, follower) = match build(&request, &options, &cancel, &roots) {
                 Ok((served, follower)) => (Ok(Arc::new(served)), follower),
                 Err(error) => (Err(error), None),
             };
@@ -882,13 +893,33 @@ fn release(mut served: Arc<Served>) {
     }
 }
 
-/// Builds the engine `request` asks for, and with `watch` the follower of a watcher started before the build walked,
-/// which follows the tree once the index holds what changed while it was built.
+/// What a build gave: the engine with the failures it met, and the documentation it recorded.
+struct Built {
+    outcome: EngineOutcome,
+    documentation: Result<Arc<Documentation>, String>,
+}
+
+/// Where a build records the documentation of its files: on disk where the content index keeps its files, or
+/// in the temporary directory when it keeps none there.
+fn documentation(options: &BuildOptions) -> Result<Arc<Documentation>, String> {
+    let directory = match &options.content_index {
+        Some(ContentIndexStorage::File { dir } | ContentIndexStorage::Mapped { dir }) => {
+            dir.clone()
+        }
+        _ => std::env::temp_dir(),
+    };
+    Documentation::new(&directory)
+        .map(Arc::new)
+        .map_err(|error| format!("cannot record it in {}: {error}", directory.display()))
+}
+
+/// Builds the engine `request` asks for, and when `roots` watch their trees the follower of a watcher started before
+/// the build walked, which follows the tree once the index holds what changed while it was built.
 fn build(
     request: &Request,
     options: &BuildOptions,
     cancel: &CancelToken,
-    watch: bool,
+    roots: &Roots,
 ) -> Result<(Served, Option<Follower>), String> {
     let languages =
         kartta_languages::select(&request.languages).map_err(|error| error.to_string())?;
@@ -898,33 +929,55 @@ fn build(
         }
         error => error.to_string(),
     };
-    if !watch {
+    let documentation = if roots.records_documentation {
+        documentation(options)
+    } else {
+        Err("the tools this server serves read none".to_owned())
+    };
+    let mut options = EngineOptions::from(options);
+    options.reader = documentation
+        .as_ref()
+        .ok()
+        .map(|documentation| Arc::clone(documentation) as Arc<dyn FileReader>);
+    if !roots.watch {
         let outcome =
             Engine::build(&request.root, options, languages, Some(cancel)).map_err(failed)?;
+        let built = Built {
+            outcome,
+            documentation,
+        };
         let mut off = Watch::default();
         off.off = Some("turned off in the server configuration".to_owned());
-        return Ok((Served::new(request, outcome, cancel, off), None));
+        return Ok((Served::new(request, built, cancel, off), None));
     }
     let (outcome, watcher) =
         Engine::build_watched(&request.root, options, languages, Some(cancel)).map_err(failed)?;
-    Ok(served_watched(request, outcome, cancel, watcher))
+    let built = Built {
+        outcome,
+        documentation,
+    };
+    Ok(served_watched(request, built, cancel, watcher))
 }
 
-/// The engine `outcome` holds as served, with the changes `watcher` holds taken in, so the index answers for what
+/// The engine `built` holds as served, with the changes `watcher` holds taken in, so the index answers for what
 /// changed while it was built, and the follower that follows the tree from there, or none once the watch is off.
 fn served_watched(
     request: &Request,
-    outcome: EngineOutcome,
+    built: Built,
     cancel: &CancelToken,
     watcher: Result<Watcher, WatchError>,
 ) -> (Served, Option<Follower>) {
-    let served = Served::new(request, outcome, cancel, Watch::default());
+    let served = Served::new(request, built, cancel, Watch::default());
     let follower = Follower::caught_up(&served, watcher);
     (served, follower)
 }
 
 impl Served {
-    fn new(request: &Request, outcome: EngineOutcome, cancel: &CancelToken, watch: Watch) -> Self {
+    fn new(request: &Request, built: Built, cancel: &CancelToken, watch: Watch) -> Self {
+        let Built {
+            outcome,
+            documentation,
+        } = built;
         let root = outcome.engine.index().root();
         let errors = outcome
             .errors
@@ -942,6 +995,7 @@ impl Served {
                 }),
                 gitignore: Gitignore::of(request),
                 engine: outcome.engine,
+                documentation,
                 errors,
                 watch,
             }),

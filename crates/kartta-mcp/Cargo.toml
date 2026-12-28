@@ -23,6 +23,7 @@ path = "src/main.rs"
 kartta = { workspace = true, features = ["watch"] }
 kartta-fs.workspace = true
 kartta-languages.workspace = true
+kartta-legend.workspace = true
 # The server speaks MCP over stdio alone, so no HTTP transport and no client side are built.
 rmcp = { version = "3.17.0", default-features = false, features = ["macros", "server", "transport-io"] }
 schemars = "1.2.3"

@@ -49,6 +49,7 @@ them takes these lines instead, which name the tool for each kind of question:
 - Who calls, uses, implements or imports a name or a file, and what an edit to it reaches: kartta find_usages,
   before any text search of the name.
 - Whether one function reaches another, and through which functions: kartta find_call_path.
+- Whether the repository already has code for a need, before you write it: kartta find_existing.
 - Where a name is defined, and its code: kartta read_definitions by name; a file's outline: read_definitions with
   the file's path.
 - Text that is not a name, such as a message or a key: kartta grep, in place of the built-in text search and shell
@@ -117,12 +118,15 @@ stdout carries protocol frames alone, and every diagnostic goes to stderr.
 
 ### The compact set
 
-This is the default: six tools with plain-line answers, for an agent that carries every tool it holds on every turn.
+This is the default: seven tools with plain-line answers, for an agent that carries every tool it holds on every turn.
 
 - `grep` and `glob` search file contents and paths.
 - `read_definitions` reads the source of symbols by name, or the outline of a file.
 - `find_usages` lists what calls, references, implements or imports a symbol or a file, each with its line.
 - `find_call_path` shows whether one function reaches another, and through which.
+- `find_existing` lists the code that may already serve a need described in three phrasings or more. For it, each build
+  records the first words that document each definition, file and directory on disk, beside the trigram index, or in the
+  temporary directory when that index is off or in memory.
 - `index_stats` shows the state of each index.
 
 A query call answers for the repository that its `root` or an absolute path in its arguments names. Without either it

@@ -8,6 +8,8 @@ the need in a few phrasings and answers the definitions other code can use, grou
 its signature and the first line of its documentation, where it has them. It counts what its limit left out, and the
 count can be too low on a C or C++ tree.
 
+`kartta-mcp` serves it as its tool `find_existing`.
+
 ## What it searches
 
 A definition is scored by the words the phrasings share with these texts:

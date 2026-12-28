@@ -1031,6 +1031,7 @@ dependencies = [
  "kartta",
  "kartta-fs",
  "kartta-languages",
+ "kartta-legend",
  "rmcp",
  "schemars",
  "serde",
