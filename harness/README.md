@@ -155,6 +155,17 @@ over throwaway repositories with a stand-in server.
 harness/harness search subjects <tree> --range <base>^..<tip> --path crates/ --threads 4 -- <kartta-mcp>
 ```
 
+### Search measured on questions: `harness search questions` (`notes/search-questions.md`)
+
+Whether a search finds the package or the file that already solves a stated problem. `questions` asks each question of a
+JSON file, with its phrasings, of a tool call on a tree, and counts the questions whose expected place is the first,
+among the first 5 and among the first 10 distinct places of the answer. `questions-selftest` runs it with a stand-in
+server.
+
+```sh
+harness/harness search questions <questions.json> <set>=<root> --threads 4 -- <kartta-mcp> {root}
+```
+
 ### Private trees, the leak check and landing: `harness leak`, `harness land` (`notes/leaks-landing.md`)
 
 A tree the configuration marks `private` is measured like any other, and outside the machine is named only by its

@@ -200,9 +200,11 @@ GROUPS = {
         "mine": ("evalmine.py", [], (), "draft a suite from the commits of a repository's history"),
         "selftest": ("agentevalselftest.py", [], (), "run eval over a throwaway repository with a stand-in agent"),
     }),
-    "search": ("how near a search answer comes to the files a change touched", {
+    "search": ("how near a search answer comes to the files a change touched, or to the places a question expects", {
         "subjects": ("subjects.py", [], (), "ask each picked commit's subject of a tool call and count the files hit"),
+        "questions": ("questions.py", [], (), "ask a file's questions of a tool call and rank the places they expect"),
         "selftest": ("subjectsselftest.py", [], (), "pick and ask over throwaway repositories with a stand-in server"),
+        "questions-selftest": ("questionsselftest.py", [], (), "rank the places of a stand-in server's answers"),
     }),
     "leak": ("find text that names a private tree", {
         "check": ("leakcheck.py", [], BASE, "lines of files or of a git range that name a private tree"),
