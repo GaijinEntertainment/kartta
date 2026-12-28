@@ -10,9 +10,7 @@ use tree_sitter::{Node, Tree, TreeCursor};
 pub(crate) const REQUIRE_FORM: u32 = 0;
 pub(crate) const INCLUDE_FORM: u32 = 1;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT", "Code generated"])
-    .with_lines(&["//"])
-    .with_block("/*", "*/");
+const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
 
 // constraint: the function annotations daslang's runtime defines that only tune how a function compiles or what it
 // may do; any other annotation, its own `[export]`, `[init]` or `[run]` or a project's `[es]` or `[console_cmd]`,

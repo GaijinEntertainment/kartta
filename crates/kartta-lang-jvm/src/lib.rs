@@ -16,8 +16,8 @@
 //! class, an interface or an enum is a class, an interface or an enum symbol, a record a class and an annotation
 //! interface an interface. A member is exported when it is `public` or `protected`, or declared in an interface and
 //! not `private`; a top-level type when it is `public`. A declaration inside a body of code, a local class or an
-//! anonymous class's member, makes no symbol. A file whose leading comments carry `@generated` or `DO NOT EDIT` is
-//! generated code.
+//! anonymous class's member, makes no symbol. A file whose opening comments hold a
+//! [`Banner`](kartta_lang::Banner) is generated code.
 //!
 //! A Kotlin file's class, interface, object, enum class, annotation class, function, secondary constructor, property,
 //! property a primary constructor declares with `val` or `var`, enum entry and type alias are symbols, qualified as a

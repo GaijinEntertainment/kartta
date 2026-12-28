@@ -1,6 +1,5 @@
 use kartta_lang::Banner;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"]);
 const DOUBLE_TRIPLE_QUOTE: &[u8] = b"\"\"\"";
 const SINGLE_TRIPLE_QUOTE: &[u8] = b"'''";
 
@@ -21,7 +20,7 @@ pub(crate) fn is_generated_source(source: &[u8]) -> bool {
                     Some(line[end + delimiter.len()..].trim_ascii()),
                 )
             });
-            if BANNER.marks(inside) {
+            if Banner::marks(inside) {
                 return true;
             }
             let Some(after) = after else {
@@ -67,7 +66,7 @@ fn header_line(mut line: &[u8]) -> HeaderLine {
         let Some(end) = find_close(body, delimiter) else {
             return marked_or(body, HeaderLine::OpensDocstring(delimiter));
         };
-        if BANNER.marks(&body[..end]) {
+        if Banner::marks(&body[..end]) {
             return HeaderLine::Marked;
         }
         line = body[end + delimiter.len()..].trim_ascii();
@@ -75,7 +74,7 @@ fn header_line(mut line: &[u8]) -> HeaderLine {
 }
 
 fn marked_or(text: &[u8], otherwise: HeaderLine) -> HeaderLine {
-    if BANNER.marks(text) {
+    if Banner::marks(text) {
         HeaderLine::Marked
     } else {
         otherwise

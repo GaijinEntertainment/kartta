@@ -104,14 +104,13 @@
 //! the call's name alone.
 //!
 //! A file named `test_*`, `*_test` or `conftest`, or below a `test` or `tests` directory in any case, is test code. A
-//! `*_pb2` or `*_pb2_grpc` file, or one with a `@generated` or `DO NOT EDIT` marker in the comments and module
-//! docstring that open it, outside a backtick span, is generated code. The header is read after a UTF-8 byte order
-//! mark, and its docstring is a triple-quoted plain, raw or unicode string, never a bytes or formatted one, that no
-//! escaped quote closes. A `.pyi` stub takes the module name and the role
-//! of the `.py` source it describes. A free `def main` at module level is an entry point, as is a method whose name
-//! opens and ends with `__`, the spelling Python keeps for the special methods it calls, `__init__` or `__eq__`, and a
-//! property's accessor: no call spells their names. The `__` spelling is a heuristic, so a class's own `__custom__` is
-//! one too.
+//! `*_pb2` or `*_pb2_grpc` file, or one with a [`Banner`](kartta_lang::Banner) in the comments and module docstring
+//! that open it, is generated code. The header is read after a UTF-8 byte order mark, and its docstring is a
+//! triple-quoted plain, raw or unicode string, never a bytes or formatted one, that no escaped quote closes. A `.pyi`
+//! stub takes the module name and the role of the `.py` source it describes. A free `def main` at module level is an
+//! entry point, as is a method whose name opens and ends with `__`, the spelling Python keeps for the special methods
+//! it calls, `__init__` or `__eq__`, and a property's accessor: no call spells their names. The `__` spelling is a
+//! heuristic, so a class's own `__custom__` is one too.
 //!
 //! # Properties
 //!

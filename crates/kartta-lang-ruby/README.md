@@ -68,7 +68,7 @@ copy of the standard library. A file under no `lib` belongs to the library above
 directory. So a call on an owner binds the owner of its own copy first.
 
 A `*_test.rb` or `*_spec.rb` file, or one under `test`, `tests` or `spec` in any case, is test code. A `*_pb.rb` file,
-or one whose leading comments carry `@generated`, `DO NOT EDIT` or `This file is auto-generated`, is generated code.
+or one whose opening comments say that a tool generated it, is generated code.
 
 ## Fingerprint
 

@@ -202,8 +202,8 @@ apart from values, so `kevent()` binds the `extern` function `kevent` beside a `
 
 Code gated by an attribute whose path ends in `test` or `bench`, as `#[test]` and `#[tokio::test]` do, or by a `cfg`
 that holds only under `test` is test code. So is a file below a `tests` directory outside `src`, in the lower case of
-Cargo's own target directory. A `*.gen.rs` or `*_generated.rs` file, or one with a `@generated` or `DO NOT EDIT` marker
-in its leading comments, is generated code.
+Cargo's own target directory. A `*.gen.rs` or `*_generated.rs` file, or one whose opening comments
+say that a tool generated it, is generated code.
 
 ## Fingerprint
 

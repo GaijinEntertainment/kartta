@@ -17,9 +17,7 @@ use self::syntax::{
     named_child_of_kind, symbol, targets_an_item, type_base,
 };
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"])
-    .with_lines(&["//"])
-    .with_block("/*", "*/");
+const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
 
 mod arguments;
 mod attributes;

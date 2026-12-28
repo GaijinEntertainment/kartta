@@ -1,7 +1,5 @@
 use kartta_lang::Banner;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"]);
-
 // constraint: a minifier or a code generator writes a whole module on a few lines, and a hand-written file opens with
 // a short line of code, so a first line of code longer than this is a build output
 const MINIFIED_LINE: usize = 500;
@@ -36,7 +34,7 @@ fn header_line(mut line: &[u8], block_open: bool) -> HeaderLine {
         let Some(close) = find(line, b"*/") else {
             return comment(line, true);
         };
-        if BANNER.marks(&line[..close]) {
+        if Banner::marks(&line[..close]) {
             return HeaderLine::Generated;
         }
         line = line[close + 2..].trim_ascii();
@@ -56,7 +54,7 @@ fn header_line(mut line: &[u8], block_open: bool) -> HeaderLine {
     };
 
     let block_end = close + 4;
-    if BANNER.marks(&line[..block_end]) {
+    if Banner::marks(&line[..block_end]) {
         HeaderLine::Generated
     } else if line[block_end..].trim_ascii().is_empty() {
         HeaderLine::Comment { block_open: false }
@@ -66,7 +64,7 @@ fn header_line(mut line: &[u8], block_open: bool) -> HeaderLine {
 }
 
 fn comment(text: &[u8], block_open: bool) -> HeaderLine {
-    if BANNER.marks(text) {
+    if Banner::marks(text) {
         HeaderLine::Generated
     } else {
         HeaderLine::Comment { block_open }

@@ -185,8 +185,7 @@
 //! distinct atom, leaving an atom written once unknown: `cfg(all(test, not(miri)))` gates, while
 //! `cfg(any(test, feature = "x"))`, `cfg(not(test))` and the never-true `cfg(any())` do not; past 12 repeated atoms
 //! the rest stay unknown. A file that a test-gated `mod` or a test file pulls in is a test include. A `*.gen.rs` or
-//! `*_generated.rs` file, or one with a `@generated` or `DO NOT EDIT` marker in its leading comments, outside a
-//! backtick span, is generated code.
+//! `*_generated.rs` file, or one whose opening comments hold a [`Banner`](kartta_lang::Banner), is generated code.
 //!
 //! # Fingerprint
 //!

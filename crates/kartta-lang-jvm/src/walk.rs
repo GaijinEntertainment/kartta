@@ -28,9 +28,7 @@ pub(crate) const STATIC_MEMBERS_IMPORT: u32 = 3;
 /// member's name.
 pub(crate) const PACKAGE_MEMBER_IMPORT: u32 = 4;
 
-pub(crate) const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"])
-    .with_lines(&["//"])
-    .with_block("/*", "*/");
+pub(crate) const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
 
 pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     let mut walk = Walk {
