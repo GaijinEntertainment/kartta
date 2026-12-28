@@ -222,7 +222,7 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   differing ancestor is listed as UNTRACED: that is a plan bug. Then for each tool it prints a unified diff of the
   first `--show` differences. It warns when the two runs differ in plan version, stride, sample, tree or grep index.
   `--timing` adds per tool the ms each run's calls took, summed over the calls both runs asked, and lists each such
-  call of 500 ms or more on either side, slowest first; the verdict ignores `ms` either way.
+  call of 1 s or more on either side, slowest first; the verdict ignores `ms` either way.
 - `perf` alternates a and b each round (a, b, a, b, ...). Each run starts `/usr/bin/time -l kartta-mcp` with
   `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off` and `KARTTA_UPDATE_CHECK=off` and times `index_repo` from the client.
   It waits `--settle` seconds,
