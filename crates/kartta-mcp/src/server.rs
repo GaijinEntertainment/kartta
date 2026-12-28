@@ -616,7 +616,7 @@ impl Server {
         Parameters(p): Parameters<IndexRootParams>,
     ) -> Result<String, String> {
         let told = |text| self.noticed(text, Told::IndexRoot);
-        self.index_root_answer(p).await.map(&told).map_err(&told)
+        self.index_root_answer(p).await.map(told).map_err(told)
     }
 
     /// The `index_root` answer of `p`, an error included, before the notice of a newer release.

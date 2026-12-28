@@ -269,37 +269,6 @@ fn lines_after(text: &str) -> Option<(&str, u32, u32)> {
     (start > 0 && start <= end && !before.is_empty()).then_some((before, start, end))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_subject_reads_its_lines_after_the_last_colon_past_a_drive() {
-        assert_eq!(lines_after("pkg/a.go:10-40"), Some(("pkg/a.go", 10, 40)));
-        assert_eq!(lines_after("pkg/a.go:7"), Some(("pkg/a.go", 7, 7)));
-        assert_eq!(
-            lines_after(r"C:\r\pkg\a.go:10-40"),
-            Some((r"C:\r\pkg\a.go", 10, 40))
-        );
-        assert_eq!(lines_after(r"C:\r\pkg\a.go"), None);
-        assert_eq!(lines_after("pkg/a.go:0"), None);
-        assert_eq!(lines_after("pkg/a.go:40-10"), None);
-        assert_eq!(lines_after("Greet"), None);
-    }
-
-    #[test]
-    fn a_subject_reads_a_name_before_its_at_and_a_windows_path_after_it() {
-        let root = Path::new(if cfg!(windows) { r"C:\r" } else { "/r" });
-        let written = format!("Greet@{}:12", root.join("pkg").join("a.go").display());
-
-        let asked = Asked::of(root, written);
-
-        let (name, path, line) = asked.pinned.expect("a pinned subject");
-        assert_eq!((name.as_str(), line), ("Greet", Some(12)));
-        assert_eq!(path.replace('\\', "/"), "pkg/a.go");
-    }
-}
-
 /// What one call asks of an index: the languages it narrows to, how many levels of callers it follows, and the least
 /// confidence a use it lists needs, `SAME_FILE` where `exact` asks for the unmarked uses alone.
 struct Ask<'g, 'l> {
@@ -1146,5 +1115,36 @@ fn reached(symbol: kartta::SegmentSymbol<'_>) -> Reached<'_> {
         ambiguous: symbol.ambiguous,
         ambiguous_other_arity: symbol.ambiguous_other_arity,
         value_reads: symbol.value_reads,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subject_reads_its_lines_after_the_last_colon_past_a_drive() {
+        assert_eq!(lines_after("pkg/a.go:10-40"), Some(("pkg/a.go", 10, 40)));
+        assert_eq!(lines_after("pkg/a.go:7"), Some(("pkg/a.go", 7, 7)));
+        assert_eq!(
+            lines_after(r"C:\r\pkg\a.go:10-40"),
+            Some((r"C:\r\pkg\a.go", 10, 40))
+        );
+        assert_eq!(lines_after(r"C:\r\pkg\a.go"), None);
+        assert_eq!(lines_after("pkg/a.go:0"), None);
+        assert_eq!(lines_after("pkg/a.go:40-10"), None);
+        assert_eq!(lines_after("Greet"), None);
+    }
+
+    #[test]
+    fn a_subject_reads_a_name_before_its_at_and_a_windows_path_after_it() {
+        let root = Path::new(if cfg!(windows) { r"C:\r" } else { "/r" });
+        let written = format!("Greet@{}:12", root.join("pkg").join("a.go").display());
+
+        let asked = Asked::of(root, written);
+
+        let (name, path, line) = asked.pinned.expect("a pinned subject");
+        assert_eq!((name.as_str(), line), ("Greet", Some(12)));
+        assert_eq!(path.replace('\\', "/"), "pkg/a.go");
     }
 }
