@@ -9,17 +9,18 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kartta::{
-    BuildError, BuildOptions, CancelToken, ChangeQuery, Definitions, Engine, Extraction, Language,
-    Limits, Miss, RawExtraction, Region, Repository, Resolver, Symbol, SymbolKind, confidence,
+    BuildError, BuildOptions, CancelToken, ChangeQuery, Content, ContentId, ContentVisitor,
+    Definitions, Engine, EngineOptions, Extraction, FileReader, Language, Limits, Miss,
+    RawExtraction, Region, Repository, Resolver, Symbol, SymbolKind, confidence,
 };
-use kartta_fs::{Content, ContentIndexStorage, ContentVisitor, Index, Namespace};
+use kartta_fs::{ContentIndexStorage, Index, Namespace};
 use kartta_lang::{CallRef, SymbolId};
 use tempfile::TempDir;
 
@@ -562,6 +563,89 @@ fn a_followed_family_with_no_file_at_the_build_builds_its_resolver_when_it_gains
         places(&graph.definitions("four", None, 10)),
         ["three.gamma:2"]
     );
+}
+
+/// Keeps the id and the text of every file it is handed, and wants all but `.skip` files.
+#[derive(Debug, Default)]
+struct Kept(Mutex<Vec<(NonZeroU32, String)>>);
+
+impl FileReader for Kept {
+    fn wants(&self, path: &str) -> bool {
+        !has_extension(path, "skip")
+    }
+
+    fn read(&self, content: &Content<'_>, _: Option<&dyn Language>, _: &[Symbol]) {
+        let text = String::from_utf8_lossy(content.bytes()).into_owned();
+        let mut kept = self.0.lock().expect("no visit panics");
+        kept.push((content.id().into(), text));
+    }
+
+    fn settle(&self, _: &Engine) {}
+}
+
+impl Kept {
+    /// The path and the text of each file `engine` still holds as it was read.
+    fn current(&self, engine: &Engine) -> Vec<(String, String)> {
+        let mut paths = engine.index().paths();
+        let mut current: Vec<(String, String)> = self
+            .0
+            .lock()
+            .expect("no visit panics")
+            .iter()
+            .filter_map(|(id, text)| {
+                let position = engine.index().content_position(ContentId::from(*id))?;
+                Some((paths.get(position).to_owned(), text.clone()))
+            })
+            .collect();
+        current.sort();
+        current
+    }
+}
+
+#[test]
+fn a_reader_is_handed_the_files_it_wants_at_the_build_and_at_a_refresh() {
+    let dir = tree(&[
+        ("a.defs", "def parse\n"),
+        ("b.defs", "def keep\n"),
+        ("notes.txt", "for people\n"),
+        ("c.skip", "for nobody\n"),
+    ]);
+    let kept = Arc::new(Kept::default());
+    let index = stamped();
+    let mut options = EngineOptions::from(&index);
+    options.reader = Some(Arc::clone(&kept) as Arc<dyn FileReader>);
+    let languages: Vec<Box<dyn Language>> = vec![Box::new(Defs::new("defs", "defs", ".defs"))];
+
+    let mut engine = Engine::build(dir.path(), options, languages, None)
+        .expect("the tree builds")
+        .engine;
+
+    let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
+    assert_eq!(
+        kept.current(&engine),
+        [
+            file("a.defs", "def parse\n"),
+            file("b.defs", "def keep\n"),
+            file("notes.txt", "for people\n"),
+        ]
+    );
+    let (_, graph) = engine.graph_of("a.defs").expect("defs claims the file");
+    assert_eq!(graph.definitions("parse", None, 10).total, 1);
+
+    fs::write(dir.path().join("a.defs"), "def parse_all\n").expect("edit a.defs");
+    fs::remove_file(dir.path().join("notes.txt")).expect("remove notes.txt");
+    engine.refresh(None).expect("the refresh completes");
+
+    let current = kept.current(&engine);
+    assert!(
+        current.contains(&file("a.defs", "def parse_all\n")),
+        "{current:?}"
+    );
+    assert!(
+        current.contains(&file("b.defs", "def keep\n")),
+        "{current:?}"
+    );
+    assert_eq!(current.len(), 2);
 }
 
 #[test]

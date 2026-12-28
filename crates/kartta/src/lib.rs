@@ -96,11 +96,11 @@ mod stats;
 
 pub use kartta_fs::{
     BinaryExtensions, BinaryExtensionsError, BuildError, BuildOptions, CancelToken, Capped, Case,
-    ContentIndexStats, ContentIndexStorage, Cut, Entry, EntryKind, Failure, Filter, FilterError,
-    FuzzyMatch, FuzzyMatches, FuzzyOptions, GlobOptions, GrepOptions, IgnoreSources, Index,
-    IndexMemory, Line, LineKind, ListError, ListOptions, Listed, Listing, MatchedFile, Matches,
-    PathFault, Paths, PatternError, Patterns, PrunedNames, PrunedNamesError, RefreshOutcome,
-    Stopped, merge_content_cache,
+    Content, ContentId, ContentIndexStats, ContentIndexStorage, ContentVisitor, Cut, Entry,
+    EntryKind, Failure, Filter, FilterError, FuzzyMatch, FuzzyMatches, FuzzyOptions, GlobOptions,
+    GrepOptions, IgnoreSources, Index, IndexMemory, Line, LineKind, ListError, ListOptions, Listed,
+    Listing, MatchedFile, Matches, PathFault, Paths, PatternError, Patterns, PrunedNames,
+    PrunedNamesError, RefreshOutcome, Stopped, merge_content_cache,
 };
 #[cfg(feature = "watch")]
 pub use kartta_fs::{WatchError, Watcher};
@@ -120,8 +120,8 @@ pub use kartta_lang::{
 };
 
 pub use crate::engine::{
-    DeclinedRegions, Engine, EngineChange, EngineOutcome, EngineRefresh, Symlink, Widened,
-    replace_failures,
+    DeclinedRegions, Engine, EngineChange, EngineOptions, EngineOutcome, EngineRefresh, FileReader,
+    Symlink, Widened, replace_failures,
 };
 #[cfg(feature = "watch")]
 pub use crate::follow::{Followed, Follower, Watch};
