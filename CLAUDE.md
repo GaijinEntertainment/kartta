@@ -84,6 +84,10 @@ so cost per entry is the design pressure on every surface.
   trees. This is the approval the `the-workflow:task-creation` skill waits for.
 - Check each claim before you file it: read each function, path and count it names, and run one control that the claimed
   cause predicts behaves differently. An agent's report is a claim, not evidence.
+- Accept a limit of the answers in an ADR only when it does no more than lose results and the ADR gives its count on the
+  public trees. A limit that can give a wrong result, or that has no count, gets an issue, which the ADR links. Close an
+  open issue whose behavior an ADR accepts under this rule, and name the ADR. A cost in time or memory is a trade, which
+  `<performance>` covers.
 - Label the issue with the crates or scopes it concerns, and with `hitl` when it needs a human.
 - File only kartta's own work. Work in another product goes to the user.
 
