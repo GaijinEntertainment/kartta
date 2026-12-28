@@ -216,7 +216,7 @@ impl Language for Python {
     }
 
     fn doc_comments(&self) -> DocComments {
-        DocComments::lines(&["#"])
+        DocComments::lines(&["#"]).with_docstrings()
     }
 
     fn conventions(&self) -> Conventions {

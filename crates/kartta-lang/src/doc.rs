@@ -8,6 +8,8 @@ pub struct DocComments {
     line_comments: &'static [&'static str],
     block_comments: &'static [BlockComment],
     carried: &'static [&'static str],
+    inner_lines: &'static [&'static str],
+    docstrings: bool,
 }
 
 /// A comment that opens with one token and closes with another, `/*` and `*/`, across as many lines as it needs.
@@ -24,6 +26,8 @@ impl DocComments {
         line_comments: &[],
         block_comments: &[],
         carried: &[],
+        inner_lines: &[],
+        docstrings: false,
     };
 
     /// The comments of C: `//` to the end of the line, and `/*` to `*/`.
@@ -56,6 +60,47 @@ impl DocComments {
             carried: prefixes,
             ..self
         }
+    }
+
+    /// These comments, where a line that starts with one of `prefixes` documents the file or the body that holds it, as
+    /// `//!` does in Rust. [`DocComments::first_line`] counts such a line above a definition as any other comment.
+    #[must_use]
+    pub const fn with_inner_lines(self, prefixes: &'static [&'static str]) -> Self {
+        Self {
+            inner_lines: prefixes,
+            ..self
+        }
+    }
+
+    /// These comments, and the string a file or a body opens with, as Python documents a module, a class and a
+    /// function.
+    #[must_use]
+    pub const fn with_docstrings(self) -> Self {
+        Self {
+            docstrings: true,
+            ..self
+        }
+    }
+
+    /// Whether the string a file or a body opens with documents it. [`DocComments::first_line`] answers for the lines
+    /// above a definition alone, so it never counts that string.
+    #[must_use]
+    pub const fn docstrings(&self) -> bool {
+        self.docstrings
+    }
+
+    /// Whether `line`, one of the lines above a declaration, is an attribute, a decorator or a template header that the
+    /// declaration carries there, and no text that documents it.
+    #[must_use]
+    pub fn is_carried(&self, line: &[u8]) -> bool {
+        starts_with_any(line, self.carried)
+    }
+
+    /// Whether `line`, one of the lines above a declaration, documents the file or the body that holds it, and not the
+    /// declaration.
+    #[must_use]
+    pub fn is_inner(&self, line: &[u8]) -> bool {
+        starts_with_any(line, self.inner_lines)
     }
 
     /// The first line of what documents the definition that starts on the one-based `line` of `lines`, where
@@ -195,6 +240,13 @@ impl BlockComment {
     }
 }
 
+fn starts_with_any(line: &[u8], prefixes: &[&str]) -> bool {
+    let line = line.trim_ascii_start();
+    prefixes
+        .iter()
+        .any(|prefix| line.starts_with(prefix.as_bytes()))
+}
+
 fn contains(line: &[u8], token: &str) -> bool {
     line.windows(token.len())
         .any(|window| window == token.as_bytes())
@@ -303,6 +355,20 @@ mod tests {
         let text = "/// Parses.\n#[must_use]\n#[inline]\npub fn parse() {}\n";
         assert_eq!(first_line(rust, text, 4), 1);
         assert_eq!(first_line(C, text, 4), 4);
+    }
+
+    #[test]
+    fn a_carried_line_is_no_text_and_a_comment_is() {
+        let rust = DocComments::lines(&["//"]).with_carried(&["#["]);
+        assert!(rust.is_carried(b"    #[must_use]"));
+        assert!(!rust.is_carried(b"/// Parses."));
+        assert!(!C.is_carried(b"#[must_use]"));
+    }
+
+    #[test]
+    fn a_language_says_whether_a_string_documents_the_body_it_opens() {
+        assert!(!C.docstrings());
+        assert!(C.with_docstrings().docstrings());
     }
 
     const LUA: DocComments = DocComments::lines(&["--"]).with_blocks(&[
