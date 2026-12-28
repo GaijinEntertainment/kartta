@@ -265,10 +265,13 @@ impl Repair<'_> {
                 b"<" => angles += 1,
                 b">" => angles = angles.saturating_sub(1),
                 b"," if angles == 0 => typed = false,
-                b"(" | b"[" if let Some(close) = self.close(next) => {
-                    found.push((next, close));
-                    next = close;
-                }
+                b"(" | b"[" => match self.close(next) {
+                    Some(close) => {
+                        found.push((next, close));
+                        next = close;
+                    }
+                    None => return Vec::new(),
+                },
                 b"," | b"." | b"?" | b"*" => {}
                 _ if self.is_word(next) => {}
                 _ => return Vec::new(),
