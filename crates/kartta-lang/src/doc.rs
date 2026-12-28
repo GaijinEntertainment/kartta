@@ -248,13 +248,13 @@ fn starts_with_any(line: &[u8], prefixes: &[&str]) -> bool {
 }
 
 fn contains(line: &[u8], token: &str) -> bool {
-    line.windows(token.len())
-        .any(|window| window == token.as_bytes())
+    last(line, token).is_some()
 }
 
 fn last(line: &[u8], token: &str) -> Option<usize> {
+    let first = token.as_bytes().first()?;
     line.windows(token.len())
-        .rposition(|window| window == token.as_bytes())
+        .rposition(|window| window.first() == Some(first) && window == token.as_bytes())
 }
 
 #[cfg(test)]
