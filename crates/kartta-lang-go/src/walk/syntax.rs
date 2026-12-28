@@ -72,26 +72,6 @@ pub(super) fn is_exported(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
 }
 
-// constraint: `go help generate` fixes the banner as a line matching `^// Code generated .* DO NOT EDIT\.$` before the
-// package clause, so the scan stops at the clause and an indented comment is not the banner; a byte order mark the
-// go command accepts before the first line is not part of it
-pub(super) fn is_generated_source(source: &[u8]) -> bool {
-    let source = source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source);
-    for raw in source.split(|&byte| byte == b'\n') {
-        let line = raw.strip_suffix(b"\r").unwrap_or(raw);
-        if line.starts_with(b"// Code generated ") && line.ends_with(b" DO NOT EDIT.") {
-            return true;
-        }
-        if let Some(rest) = line.trim_ascii_start().strip_prefix(b"package")
-            && rest.first().is_some_and(u8::is_ascii_whitespace)
-        {
-            break;
-        }
-    }
-
-    false
-}
-
 // constraint: `reflect.StructTag` reads a tag as space-separated `key:"value"` pairs, and a value of `-` makes
 // `encoding/json`, `encoding/xml` and their kin skip the field, so a tag hands its field to some library where one
 // pair's value is anything else; a tag that holds no such pair hands it over too, since a library may read it whole
