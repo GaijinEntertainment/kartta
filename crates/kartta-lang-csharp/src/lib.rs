@@ -246,8 +246,8 @@ const fn every_file(_path: &str) -> bool {
 // only once the directives are out of the text, and with every section kept each branch's declarations stand where a
 // build that selects it finds them. A directive line inside a verbatim string or a block comment is no directive,
 // `lexical-structure.md`:1548, so a line that holds `"` or `*/`, which may close the string or the comment it stands
-// in, stays as written; a directive holds either only in a trailing comment, and tree-sitter-c-sharp 0.25 then parses
-// only the first branch of its conditional, its `grammar.js`:2574-2580
+// in, stays as written; a directive holds either only in a trailing comment, and tree-sitter-c-sharp 0.25.1 then parses
+// only the first branch of its conditional, its `grammar.js`:2644-2650
 /// `source` with each `#if`, `#elif`, `#else` and `#endif` line turned to spaces, or `None` when it holds none.
 fn every_section(source: &[u8]) -> Option<Vec<u8>> {
     let mut sections: Option<Vec<u8>> = None;
