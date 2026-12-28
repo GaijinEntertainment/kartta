@@ -128,7 +128,7 @@ def add_crates(notices):
     for (name, version), artifacts in users.items():
         package = manifests[name, version]
         directory = Path(package["manifest_path"]).parent
-        sources = [(str(path.relative_to(directory)), path) for path in licence_files(directory)]
+        sources = [(path.relative_to(directory).as_posix(), path) for path in licence_files(directory)]
         sources += [(text, NOTICES / "texts" / text) for text in UNPACKAGED.get(name, ())]
         if not sources:
             unlicensed.append(name)
@@ -143,7 +143,7 @@ def add_standard_library(notices):
         sys.exit("rust-src is missing: run `rustup component add rust-src`")
     for name in STD_IN_TREE:
         path = library / name
-        sources = [(str(file.relative_to(path)), file) for file in licence_files(path)]
+        sources = [(file.relative_to(path).as_posix(), file) for file in licence_files(path)]
         notices.add(f"{name} of the standard library", "see its text", ALL, sources)
     for name in STD_VENDORED:
         path = next(library.glob(f"vendor/{name}-[0-9]*"))
