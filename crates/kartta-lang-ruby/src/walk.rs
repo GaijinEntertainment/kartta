@@ -16,8 +16,7 @@ use crate::owner::{
 pub(crate) const REQUIRE_FORM: u32 = 0;
 pub(crate) const REQUIRE_RELATIVE_FORM: u32 = 1;
 
-const BANNER: Banner =
-    Banner::new(&["@generated", "DO NOT EDIT", "This file is auto-generated"]).with_lines(&["#"]);
+const BANNER: Banner = Banner::new().with_lines(&["#"]);
 
 pub(crate) const IDENTIFIER: &str = "identifier";
 

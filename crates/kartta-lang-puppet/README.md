@@ -34,7 +34,8 @@ A class reference includes the manifest the module autoloader loads for it: `foo
 anywhere whose path ends that way.
 
 A file under a `spec`, `tests`, `test` or `examples` directory beside a module's `manifests/`, each in the lower case of
-the module layout, is test code. A file whose leading comments carry `@generated` or `DO NOT EDIT` is generated code.
+the module layout, is test code. A file whose opening comments say that a tool generated it is
+generated code.
 
 ## Fingerprint
 

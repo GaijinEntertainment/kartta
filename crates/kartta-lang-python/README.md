@@ -92,8 +92,8 @@ module's own file, `a/b.py` or `a/b.pyi`, or that of a name it imports as a subm
 entry reaches. A package that only its `__init__.py` holds counts only where the probe reaches it.
 
 A `test_*`, `*_test` or `conftest` file, or a file below a `test` or `tests` directory in any case, is test code. A
-`*_pb2` or `*_pb2_grpc` file, or one with a `@generated` or `DO NOT EDIT` marker in its opening comments and module
-docstring, is generated code.
+`*_pb2` or `*_pb2_grpc` file, or one whose opening comments or module docstring say that a tool
+generated it, is generated code.
 
 A free `def main` at module level is an entry point. So is a method whose name opens and ends with `__`, the spelling
 Python keeps for the special methods it calls, `__init__` or `__eq__`. So is a property's accessor. No call spells their

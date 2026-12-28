@@ -9,7 +9,7 @@ use crate::class::class_name;
 
 pub(crate) const CLASS_FORM: u32 = 0;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"]).with_lines(&["#"]);
+const BANNER: Banner = Banner::new().with_lines(&["#"]);
 
 const IDENTIFIER: &str = "identifier";
 const CLASS_IDENTIFIER: &str = "class_identifier";

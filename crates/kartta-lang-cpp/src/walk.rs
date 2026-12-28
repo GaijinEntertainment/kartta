@@ -33,9 +33,7 @@ use self::name::{
 use self::sites::{Locals, body_start};
 use crate::repair::is_macro_name;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT", "Code generated"])
-    .with_lines(&["//"])
-    .with_block("/*", "*/");
+const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
 
 pub(crate) fn raw_walk(tree: &Tree, source: &[u8], objc_copy: bool) -> RawExtraction {
     let mut replayer = Replayer::new(source, objc_copy);
