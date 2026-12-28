@@ -14,6 +14,8 @@ own samples by that rule, and a wrong reading then passes its own proof.
 - Read the issue with its comments, and ask the kartta tools its reproduction with the new worktree as `root`. Where
   `main` already meets the issue, close it with the input that shows it and remove the worktree. Send `kartta-explorer`
   when the answer needs a build or a measurement.
+- Put the fix at the cause that the issue shares with others, and close each other issue whose acceptance criteria the
+  unit's proof covers.
 - Turn each acceptance criterion into one check: a command or a tool call on the issue's files, and the answer it gives.
 - Run one unit per language at a time. Units that all edit `crates/kartta-graph` name each other in their prompts.
 - Size the batch from the machine, never from a fixed count: the core budgets N of the running units fit together in the
@@ -84,11 +86,11 @@ build the harness's Rust bins with cargo.
   second, comma-separated with no spaces (`adr` alone where only ADRs change), then the body. The body holds the problem
   and the fix, why this rule won over the candidates the coder built, `## Testing` with the verifier's figures and their
   base, `## Cost` in absolute units, or in one line the work the change adds, and `## Boundaries` with what stays open
-  or wrong. `Closes #<n>` comes last, or `Refs #<n>` where an acceptance criterion stays open. Run `rumdl fmt` and
-  `rumdl check` on it with `--config <checkout>/.rumdl.toml --disable MD041`.
+  or wrong. A `Closes #<n>` for each issue the unit closes comes last, or `Refs #<n>` where an acceptance criterion
+  stays open. Run `rumdl fmt` and `rumdl check` on it with `--config <checkout>/.rumdl.toml --disable MD041`.
 - `harness leak check <work>/pr/<branch>.md` and `harness leak check --git <checkout> origin/main..<branch>` find
   nothing. Then push and open the PR.
-- Merge with `harness land pr <pr> <branch> <issue>`, which does not wait for CI: run it once `ci-ok` passed,
-  within the root `CLAUDE.md` `<autonomy>`. Move the issue on the board where it still shows `In Progress`.
+- Merge with `harness land pr <pr> <branch> <issue>...`, which does not wait for CI: run it once `ci-ok` passed,
+  within the root `CLAUDE.md` `<autonomy>`.
 - File each defect the reports name and no issue holds, with its evidence, through the `the-workflow:task-creation`
   skill, as the root `CLAUDE.md` `<tracker>` says. Fold the harness feedback files into the harness, then delete them.
