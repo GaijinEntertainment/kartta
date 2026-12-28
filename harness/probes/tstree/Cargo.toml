@@ -17,7 +17,7 @@ kartta-languages = { path = "../../../crates/kartta-languages" }
 tree-sitter = "0.27.3"
 tree-sitter-bash = "0.25.1"
 tree-sitter-blk = "1.0.1"
-tree-sitter-c-sharp = "0.24.0"
+tree-sitter-c-sharp = "0.25.1"
 tree-sitter-cpp = "0.23.4"
 tree-sitter-daslang = "0.6.0"
 tree-sitter-dshl = "1.0.0"
