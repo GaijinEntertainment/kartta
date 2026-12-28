@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use kartta_fs::{Content, ContentId, ContentVisitor, Namespace};
-use kartta_lang::Language;
+use kartta_lang::{Language, RawExtraction};
+
+use crate::engine::FileReader;
 
 pub(crate) struct Extracted {
     pub(crate) id: ContentId,
@@ -33,6 +35,7 @@ struct Counters {
 
 pub(crate) struct Extracting<'l> {
     languages: &'l [Box<dyn Language>],
+    reader: Option<&'l dyn FileReader>,
     namespaces: Box<[Namespace]>,
     counters: Box<[Counters]>,
     extracted: Mutex<Vec<Extracted>>,
@@ -40,7 +43,10 @@ pub(crate) struct Extracting<'l> {
 }
 
 impl<'l> Extracting<'l> {
-    pub(crate) fn new(languages: &'l [Box<dyn Language>]) -> Self {
+    pub(crate) fn new(
+        languages: &'l [Box<dyn Language>],
+        reader: Option<&'l dyn FileReader>,
+    ) -> Self {
         let namespaces = languages
             .iter()
             .map(|language| {
@@ -51,6 +57,7 @@ impl<'l> Extracting<'l> {
 
         Self {
             languages,
+            reader,
             namespaces,
             counters: languages.iter().map(|_| Counters::default()).collect(),
             extracted: Mutex::new(Vec::new()),
@@ -97,30 +104,21 @@ impl<'l> Extracting<'l> {
             .push(buffer);
         encoded
     }
-}
 
-impl ContentVisitor for Extracting<'_> {
-    fn wants(&self, path: &str) -> bool {
-        let Some(language) = claimant(self.languages, path) else {
-            return false;
-        };
-        self.counters[language]
-            .claimed
-            .fetch_add(1, Ordering::Relaxed);
-        true
-    }
-
-    fn visit(&self, content: Content<'_>) {
-        let Some(language) = claimant(self.languages, content.path()) else {
-            return;
-        };
+    fn take(&self, language: usize, content: &Content<'_>) {
         let counters = &self.counters[language];
         counters.read.fetch_add(1, Ordering::Relaxed);
         let cached = content.cached(&self.namespaces[language]);
         if cached.is_some() {
             counters.cached.fetch_add(1, Ordering::Relaxed);
         }
-        let encoded = cached.map_or_else(|| self.extract(language, &content), Box::from);
+        let encoded = cached.map_or_else(|| self.extract(language, content), Box::from);
+        if let Some(reader) = self.reader {
+            let language = &*self.languages[language];
+            let raw = RawExtraction::decode(&encoded)
+                .unwrap_or_else(|| language.extract(content.bytes()));
+            reader.read(content, Some(language), &raw.symbols);
+        }
 
         self.extracted
             .lock()
@@ -131,5 +129,25 @@ impl ContentVisitor for Extracting<'_> {
                 cached: cached.is_some(),
                 encoded,
             });
+    }
+}
+
+impl ContentVisitor for Extracting<'_> {
+    fn wants(&self, path: &str) -> bool {
+        let Some(language) = claimant(self.languages, path) else {
+            return self.reader.is_some_and(|reader| reader.wants(path));
+        };
+        self.counters[language]
+            .claimed
+            .fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    fn visit(&self, content: Content<'_>) {
+        if let Some(language) = claimant(self.languages, content.path()) {
+            self.take(language, &content);
+        } else if let Some(reader) = self.reader {
+            reader.read(&content, None, &[]);
+        }
     }
 }

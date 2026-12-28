@@ -1,17 +1,18 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Component, Path};
-use std::{io, iter};
+use std::sync::Arc;
+use std::{fmt, io, iter};
 
 use foldhash::fast::FixedState;
 use kartta_fs::{
-    BuildError, BuildOptions, BuildOutcome, CancelToken, ContentVisitor, Entry, EntryKind, Index,
-    PathFault, RefreshOutcome, Stopped,
+    BuildError, BuildOptions, BuildOutcome, CancelToken, Content, ContentVisitor, Entry, EntryKind,
+    Index, PathFault, RefreshOutcome, Stopped,
 };
 #[cfg(feature = "watch")]
 use kartta_fs::{WatchError, Watcher};
 use kartta_graph::{Change, ChangeQuery, Definition, Graph, Region, Resolution};
-use kartta_lang::{DocComments, Language};
+use kartta_lang::{DocComments, Language, Symbol};
 
 use crate::extracting::{Extracting, FileCounts, claimant};
 use crate::following::{Following, Refreshing, Walked};
@@ -21,6 +22,44 @@ use crate::stats::{EngineMemory, EngineStats, LanguageFiles};
 
 const ENTRIES_PER_PART: usize = 30;
 const FEWEST_PARTS: usize = 50;
+
+/// A reader of the files an engine's walks read, beside the engine's languages.
+///
+/// The walk that builds the engine hands it every file a language claims and every other file it
+/// [wants](FileReader::wants), from the read that extracts the file, and each refresh hands it the files it reads
+/// again. [`kartta_fs::Index::content_position`] tells which file an id it kept names, and answers `None` for one a
+/// refresh read again or dropped. A reader serves one engine, since the ids of two indexes can be equal.
+pub trait FileReader: Send + Sync + fmt::Debug {
+    /// Whether the walk reads the file at `path`, which no language claims, for this reader.
+    fn wants(&self, path: &str) -> bool;
+
+    /// Takes a file, with the language that claims it, if one does, and the definitions extracted from it. The walk's
+    /// threads call it side by side.
+    fn read(&self, content: &Content<'_>, language: Option<&dyn Language>, definitions: &[Symbol]);
+
+    /// Called at the end of a build and of each refresh, when the index of `engine` holds every file the reader was
+    /// handed that is still there, and its graphs what the languages made of them.
+    fn settle(&self, engine: &Engine);
+}
+
+/// What an engine is built with beside its languages: the options of its index, and a reader of the files its walks
+/// read. A `&BuildOptions` converts into one with no reader.
+#[derive(Debug, Clone)]
+pub struct EngineOptions<'o> {
+    /// How the engine's index is built.
+    pub index: &'o BuildOptions,
+    /// The reader, which the engine keeps for its refreshes.
+    pub reader: Option<Arc<dyn FileReader>>,
+}
+
+impl<'o> From<&'o BuildOptions> for EngineOptions<'o> {
+    fn from(index: &'o BuildOptions) -> Self {
+        Self {
+            index,
+            reader: None,
+        }
+    }
+}
 
 /// A tree's file index and the code graph of its languages, built from one walk that reads each source file once.
 ///
@@ -32,6 +71,7 @@ const FEWEST_PARTS: usize = 50;
 pub struct Engine {
     index: Index,
     languages: Vec<Box<dyn Language>>,
+    reader: Option<Arc<dyn FileReader>>,
     file_counts: Vec<FileCounts>,
     families: Vec<Family>,
     family_of: Vec<usize>,
@@ -229,15 +269,17 @@ impl Engine {
     /// index of the whole tree. Every deeper failure is collected into [`EngineOutcome::errors`]. An extraction the
     /// cache holds in a form this build cannot read is extracted again from a second read of the file, and that read
     /// failing is collected as [`BuildError::Read`].
-    pub fn build(
+    pub fn build<'o>(
         root: impl AsRef<Path>,
-        options: &BuildOptions,
+        options: impl Into<EngineOptions<'o>>,
         languages: Vec<Box<dyn Language>>,
         cancel: Option<&CancelToken>,
     ) -> Result<EngineOutcome, BuildError> {
         let root = root.as_ref();
+        let options = options.into();
+        let index = options.index;
         let (outcome, ()) = Self::build_from_walk(options, languages, cancel, |visitor| {
-            Ok((Index::build_with(root, options, Some(visitor), cancel)?, ()))
+            Ok((Index::build_with(root, index, Some(visitor), cancel)?, ()))
         })?;
         Ok(outcome)
     }
@@ -267,26 +309,32 @@ impl Engine {
     /// As [`Engine::build`], and the refusal of [`Engine::check_watched`] before anything is watched or walked. The
     /// watcher's own failures are the second value, as [`kartta_fs::Index::build_watched`] says.
     #[cfg(feature = "watch")]
-    pub fn build_watched(
+    pub fn build_watched<'o>(
         root: impl AsRef<Path>,
-        options: &BuildOptions,
+        options: impl Into<EngineOptions<'o>>,
         languages: Vec<Box<dyn Language>>,
         cancel: Option<&CancelToken>,
     ) -> Result<(EngineOutcome, Result<Watcher, WatchError>), BuildError> {
-        Self::check_watched(options)?;
+        let options = options.into();
+        let index = options.index;
+        Self::check_watched(index)?;
         let root = root.as_ref();
         Self::build_from_walk(options, languages, cancel, |visitor| {
-            Index::build_watched(root, options, Some(visitor), cancel)
+            Index::build_watched(root, index, Some(visitor), cancel)
         })
     }
 
     fn build_from_walk<T>(
-        options: &BuildOptions,
+        options: EngineOptions<'_>,
         languages: Vec<Box<dyn Language>>,
         cancel: Option<&CancelToken>,
         walk: impl FnOnce(&dyn ContentVisitor) -> Result<(BuildOutcome, T), BuildError>,
     ) -> Result<(EngineOutcome, T), BuildError> {
-        let extracting = Extracting::new(&languages);
+        let EngineOptions {
+            index: options,
+            reader,
+        } = options;
+        let extracting = Extracting::new(&languages, reader.as_deref());
         let (
             BuildOutcome {
                 index, mut errors, ..
@@ -323,16 +371,20 @@ impl Engine {
         let following = options
             .stamps
             .then(|| Following::new(inserted.followed, resolvers));
-        release_freed_memory();
 
         let engine = Self {
             index,
             languages,
+            reader,
             file_counts,
             families,
             family_of,
             following,
         };
+        if let Some(reader) = &engine.reader {
+            reader.settle(&engine);
+        }
+        release_freed_memory();
         Ok((EngineOutcome { engine, errors }, walked))
     }
 
@@ -495,7 +547,7 @@ impl Engine {
         let Some(following) = self.following.as_mut() else {
             return Err(BuildError::RefreshWithoutStamps);
         };
-        let extracting = Extracting::new(&self.languages);
+        let extracting = Extracting::new(&self.languages, self.reader.as_deref());
         let (outcome, walked) = walk(&mut self.index, &extracting)?;
         let (extracted, counts) = extracting.into_extracted();
         let refresh = following.refresh(
@@ -512,6 +564,9 @@ impl Engine {
                 counts,
             },
         );
+        if let Some(reader) = &self.reader {
+            reader.settle(self);
+        }
         Ok((refresh, walked))
     }
 
@@ -754,7 +809,7 @@ impl Engine {
             let file = self.file_lines(path, through.unwrap_or(0));
             let reading = file
                 .as_ref()
-                .map(|file| file.reading(self.doc_comments_of(path), options));
+                .map(|file| file.reading(self.doc_comments(path), options));
             for &at in run {
                 sources[at] = Some(match &reading {
                     Ok(reading) => Ok(reading.source(&definitions[at])),
@@ -773,7 +828,9 @@ impl Engine {
         )
     }
 
-    fn doc_comments_of(&self, path: &str) -> DocComments {
+    /// How the language that claims `path` writes documentation, [`DocComments::NONE`] where none does.
+    #[must_use]
+    pub fn doc_comments(&self, path: &str) -> DocComments {
         claimant(&self.languages, path).map_or(DocComments::NONE, |language| {
             self.languages[language].doc_comments()
         })
