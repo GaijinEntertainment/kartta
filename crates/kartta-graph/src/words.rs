@@ -1,6 +1,10 @@
+/// Hands `emit` each word of `text` in lowercase.
+///
+/// A name splits at its separators and its humps, and prose at whatever is neither a letter nor a digit, but for a
+/// combining mark, which its word leaves out. `word` is the buffer each word is built in.
 // constraint: what a file is indexed under and what a query asks for split with this one function, so a word of a
 // query meets the same word of a name
-pub(crate) fn words(text: &str, word: &mut String, emit: &mut dyn FnMut(&str)) {
+pub fn words(text: &str, word: &mut String, emit: &mut dyn FnMut(&str)) {
     word.clear();
     let mut previous: Option<char> = None;
     let mut chars = text.chars().peekable();
@@ -45,9 +49,10 @@ pub(crate) const fn is_combining_mark(c: char) -> bool {
     )
 }
 
+/// Hands `emit` each of the [`words`] of the last three segments of `path`.
 // constraint: the last three segments of a path, the extension cut from the file's name alone, since a directory
 // named `v1.2` has none
-pub(crate) fn path_words(path: &str, word: &mut String, emit: &mut dyn FnMut(&str)) {
+pub fn path_words(path: &str, word: &mut String, emit: &mut dyn FnMut(&str)) {
     let mut segments = path.rsplit('/');
     let file = segments.next().unwrap_or(path);
     let stem = match file.rsplit_once('.') {
