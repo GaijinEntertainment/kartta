@@ -1,11 +1,13 @@
 use std::collections::HashSet;
 
 use kartta_lang::{
-    CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolId, SymbolKind,
-    UseRef,
+    Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags,
+    SymbolId, SymbolKind, UseRef,
 };
 
 use crate::lex::{Lexer, Mode, Word};
+
+const BANNER: Banner = Banner::new().with_lines(&["#"]);
 
 const INCLUDE_FORM: u32 = 0;
 pub(crate) const SOURCE_FORM: u32 = 1;
@@ -39,6 +41,7 @@ pub(crate) fn raw_walk(source: &[u8]) -> RawExtraction {
         frames: Vec::new(),
         locals: Vec::new(),
         assigned: HashSet::new(),
+        flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
         raw: RawExtraction::default(),
     };
     while let Some(word) = reader.lexer.next() {
@@ -97,6 +100,7 @@ struct Reader<'s> {
     frames: Vec<Frame>,
     locals: Vec<String>,
     assigned: HashSet<String>,
+    flags: SymbolFlags,
     raw: RawExtraction,
 }
 
@@ -281,6 +285,7 @@ impl Reader<'_> {
     fn symbol(&self, name: Word, kind: SymbolKind, (head, open): (Word, Word)) -> Symbol {
         let mut symbol = Symbol::new(name.text(self.source), kind, head.line, open.line);
         symbol.exported = true;
+        symbol.flags = self.flags;
         symbol.signature = self.source.get(head.start..open.start).map(|written| {
             String::from_utf8_lossy(written)
                 .split_ascii_whitespace()
@@ -442,6 +447,7 @@ impl Reader<'_> {
             .map_or(name.line, |word| word.line);
         let mut symbol = Symbol::new(text.as_ref(), SymbolKind::Variable, name.line, end);
         symbol.exported = true;
+        symbol.flags = self.flags;
         self.assigned.insert(text.into_owned());
         self.raw.push_symbol(symbol);
     }

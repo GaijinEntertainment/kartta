@@ -53,6 +53,10 @@
 //! `Texture2D t` and then `t.SampleLevel(...)`, nor a call of an object's method, `SampleLevel` or `Load`, on a value
 //! whose type the file does not name, as a global's.
 //!
+//! # Generated code
+//!
+//! A DSHL or an HLSL file whose opening comments hold a [`Banner`] is generated code.
+//!
 //! # Resolution
 //!
 //! The shader compiler looks an `include` up under the include paths of the build configuration that compiles the
@@ -104,7 +108,7 @@ use std::sync::OnceLock;
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, IncludeReach, Language, OwnMembers, RawExtraction, Receivers,
+    Banner, Conventions, DocComments, IncludeReach, Language, OwnMembers, RawExtraction, Receivers,
     Recursion, Repository, Resolver, SymbolKind, ValueUses,
 };
 use kartta_lang_cpp::Cpp;
@@ -128,6 +132,8 @@ impl Dshl {
         Self
     }
 }
+
+const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
 
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
@@ -171,7 +177,8 @@ impl Language for Dshl {
     }
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
-        kartta_lang::tree::extract(&grammar(), source, walk::raw_walk)
+        let raw = kartta_lang::tree::extract(&grammar(), source, walk::raw_walk);
+        flagged_by_its_header(raw, source)
     }
 
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
@@ -222,12 +229,22 @@ impl Language for Hlsl {
     }
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
-        hlsl::extract(source, None)
+        flagged_by_its_header(hlsl::extract(source, None), source)
     }
 
     fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {
         Dshl.resolver(repository)
     }
+}
+
+// constraint: the C++ extraction reads a copy that holds only the `hlsl { }` blocks, so it takes a block's first
+// comment for the header of the file
+fn flagged_by_its_header(mut raw: RawExtraction, source: &[u8]) -> RawExtraction {
+    let generated = BANNER.opens(source);
+    for symbol in &mut raw.symbols {
+        symbol.flags = symbol.flags.with_generated(generated);
+    }
+    raw
 }
 
 // constraint: HLSL text, a file's or a block's, is extracted by `kartta-lang-cpp`, so a change there changes what

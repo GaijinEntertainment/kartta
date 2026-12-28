@@ -24,6 +24,25 @@ fn symbols(raw: &RawExtraction) -> Vec<(&str, SymbolKind, u32, u32)> {
 }
 
 #[test]
+fn a_header_that_announces_generated_code_flags_every_symbol() {
+    let body = "Version = 1 ;\nrule Build { }\nactions Link { }\n";
+    let flags = |source: String| -> Vec<bool> {
+        Jam::new()
+            .extract(source.as_bytes())
+            .symbols
+            .iter()
+            .map(|symbol| symbol.flags.is_generated())
+            .collect()
+    };
+
+    assert_eq!(
+        flags(format!("# This file is generated. Do not edit!\n{body}")),
+        [true; 3]
+    );
+    assert_eq!(flags(format!("# The build rules.\n{body}")), [false; 3]);
+}
+
+#[test]
 fn a_rule_and_an_actions_block_are_functions_spanning_their_bodies() {
     let raw = extract(concat!(
         "rule BuildApp target : sources\n",
