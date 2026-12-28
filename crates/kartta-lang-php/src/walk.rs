@@ -624,8 +624,9 @@ impl<'s> Emitter<'s> {
                 .map(|name| self.receiver_class(name)),
             "optional_type" => self.declared_class(declared.named_child(0)?),
             "union_type" => {
-                let mut members = named_child_nodes(declared)
-                    .filter(|member| self.source[member.byte_range()] != *b"null");
+                let mut members = named_child_nodes(declared).filter(|member| {
+                    !self.source[member.byte_range()].eq_ignore_ascii_case(b"null")
+                });
                 let (Some(class), None) = (members.next(), members.next()) else {
                     return None;
                 };

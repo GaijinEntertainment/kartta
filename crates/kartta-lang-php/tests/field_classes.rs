@@ -82,6 +82,7 @@ fn an_alternative_that_holds_no_object_leaves_the_class() {
         "Container|null",
         "null|Container",
         "Container|false",
+        "Container|NULL",
         "int|Container|array",
     ] {
         assert_eq!(

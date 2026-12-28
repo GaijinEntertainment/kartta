@@ -427,6 +427,7 @@ fn null_in_a_type_takes_nothing_from_the_class_a_call_can_run_on() {
         "?Local $v",
         "Local|null $v",
         "null|Local $v",
+        "Local|NULL $v",
         "Local $v = null",
     ] {
         assert_eq!(
@@ -464,6 +465,8 @@ fn a_type_that_settles_no_one_class_leaves_the_variable() {
         "mixed $v",
         "callable $v",
         "iterable $v",
+        "String $v",
+        "?ARRAY $v",
         "?int $v",
         "int|null $v",
         "Local|Far $v",
