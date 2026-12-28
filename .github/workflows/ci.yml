@@ -273,6 +273,9 @@ jobs:
       - name: search subjects picks a throwaway history's commits by scope, source file count and path, and counts the
           changed files a stand-in server's answers name at each commit's parent
         run: harness/harness search selftest
+      - name: search questions fills a call with a question's phrasings, reads the places a stand-in server's answer
+          names and ranks the one the question expects
+        run: harness/harness search questions-selftest
       - name: time switches runs each switch with its own variables and the side with none with no switch's variable,
           rotates the sides and prints the instructions each switch turns off
         run: harness/harness time switches-selftest
