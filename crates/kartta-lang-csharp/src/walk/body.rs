@@ -536,22 +536,6 @@ impl Walk<'_> {
                 self.narrow(operand, node.end_byte());
             }
         }
-        // constraint: `is` binds tighter than `&&`, C# standard `expressions.md` 12.4.2, where tree-sitter-c-sharp
-        // 0.24 reads `x is T && y` as `x` matched against a constant pattern `T && y`
-        let tested = (node.parent())
-            .filter(|pattern| pattern.kind() == "constant_pattern")
-            .and_then(|pattern| pattern.parent())
-            .filter(|test| test.kind() == "is_pattern_expression")
-            .and_then(|test| test.child_by_field_name("expression"));
-        if let Some(tested) = tested {
-            let mut ty = node;
-            while is_and(ty)
-                && let Some(left) = ty.child_by_field_name("left")
-            {
-                ty = left;
-            }
-            self.narrowed_to(tested, Some(ty), ty.end_byte()..node.end_byte());
-        }
     }
 
     /// Narrows the simple name `test` tests the type of, or each one the operands of a `&&` `test` writes test, from
@@ -755,14 +739,10 @@ impl Walk<'_> {
     }
 }
 
-// constraint: tree-sitter-c-sharp 0.24 reads the type of `x is T` as a constant pattern where `T` is a simple name
 /// The type the pattern `pattern` tests a value against, where it names one.
 fn pattern_type(pattern: Node<'_>) -> Option<Node<'_>> {
     match pattern.kind() {
         "type_pattern" | "declaration_pattern" => pattern.child_by_field_name("type"),
-        "constant_pattern" => named_child_nodes(pattern)
-            .next()
-            .filter(|ty| matches!(ty.kind(), "identifier" | "generic_name")),
         _ => None,
     }
 }
