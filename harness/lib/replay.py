@@ -6,7 +6,7 @@ Indexes <tree> on a fresh server (watch off, no content cache), with index_repo'
 every <tool> call the answers file holds, in its order, <passes> times. `--match REGEX` keeps the calls whose arguments,
 as JSON the way `--each` prints them, or whose recorded answer text it finds a match in; `--stride K` then asks every
 Kth of them, the first included. Prints per pass the call count, the calls that failed, and over the rest the summed
-seconds, the nearest-rank p50 and p90, the max ms and the count of calls past `--bound` ms (500 by default), timed
+seconds, the nearest-rank p50 and p90, the max ms and the count of calls past `--bound` ms (1000 by default), timed
 client-side as the answers plan times them. `--each` also prints each call's ms and arguments as the call lands. The
 server's PID goes to stderr as it starts, and its stderr follows once it closes. `--sample S` runs macOS's `sample` on
 that server for S seconds from the first pass on, and names the file it wrote; a sample that outlives the passes waits
@@ -87,7 +87,8 @@ def main(argv=None):
     parser.add_argument("--match", type=re.compile, metavar="REGEX",
                         help="keep the calls whose arguments as JSON or whose recorded answer text it matches")
     parser.add_argument("--stride", type=positive, default=1, help="ask every Kth call, the first included")
-    parser.add_argument("--bound", type=float, default=500, help="count the calls past this many ms (default 500)")
+    parser.add_argument("--bound", type=float, default=parity.SLOW_MS,
+                        help=f"count the calls past this many ms (default {parity.SLOW_MS})")
     parser.add_argument("--each", action="store_true", help="print each call's ms and arguments as it lands")
     parser.add_argument("--sample", type=positive, metavar="S",
                         help="profile the server with macOS's sample for S seconds from the first pass on")

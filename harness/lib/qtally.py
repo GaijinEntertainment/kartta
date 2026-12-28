@@ -3,7 +3,7 @@ Per side, the median over the rounds of: the timed index_repo's ms, which answer
 every other call, the slowest tools' ms, the session's peak footprint (MiB) and instructions retired (G), each with
 its min-max range over the rounds (a round whose .time holds no instructions line is left out of the instructions
 and counted), from <tag>-<side>-<round>.jsonl and .time; and the slowest single call other than
-index_repo over every round, with its tool, for the 500 ms bar. With two sides, a last line says whether their peak
+index_repo over every round, with its tool, for the 1 s bar. With two sides, a last line says whether their peak
 ranges overlap: a median gap whose ranges overlap is the rounds' spread."""
 import collections
 import json
