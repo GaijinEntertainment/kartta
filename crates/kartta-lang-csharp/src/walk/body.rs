@@ -748,8 +748,8 @@ fn pattern_type(pattern: Node<'_>) -> Option<Node<'_>> {
 }
 
 // constraint: everything after a conditional access's `?` reads the value its condition holds, C# standard
-// `expressions.md` 12.8.8, and tree-sitter-c-sharp 0.25 puts that whole chain inside the access, `a?.b.c()` as `a` and
-// `.b.c()`, a further `?` nesting to the right, its `grammar.js`:1940-1944
+// `expressions.md` 12.8.8, and tree-sitter-c-sharp 0.25.1 puts that whole chain inside the access, `a?.b.c()` as `a`
+// and `.b.c()`, a further `?` nesting to the right, its `grammar.js`:1974-1978
 /// The expression whose value the member binding `binding` reads: the condition of the conditional access whose chain
 /// it starts, `a` of `a?.b.c()`.
 fn bound_object(binding: Node<'_>) -> Option<Node<'_>> {
@@ -780,7 +780,6 @@ fn type_arguments_of(parent: Node<'_>) -> Option<Node<'_>> {
     named_child_nodes(parent).find(|part| part.kind() == "type_argument_list")
 }
 
-/// The name a call's or an access's `name` writes, without its type arguments.
 /// The type the last `typeof` of `arguments` writes, where each of them but a keyed method's key, the second, is a
 /// `typeof`.
 fn last_typeof<'t>(arguments: impl Iterator<Item = Node<'t>>, keyed: bool) -> Option<Node<'t>> {
@@ -810,6 +809,7 @@ fn registers(name: &str) -> Option<bool> {
     matches!(lifetime, "Singleton" | "Scoped" | "Transient").then_some(keyed)
 }
 
+/// The name a call's or an access's `name` writes, without its type arguments.
 fn simple_name(name: Node<'_>, source: &[u8]) -> Option<String> {
     match name.kind() {
         "identifier" => Some(text(name, source)),
