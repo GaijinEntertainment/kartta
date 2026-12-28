@@ -619,7 +619,7 @@ fn outside_braces(text: &str) -> Vec<String> {
 }
 
 /// The first whole number an argument of `names` holds, as a number or as a string that spells one.
-fn number(arguments: &Arguments, names: &[&str]) -> Option<usize> {
+pub(super) fn number(arguments: &Arguments, names: &[&str]) -> Option<usize> {
     names.iter().find_map(|name| match arguments.0.get(*name)? {
         Value::Number(number) => number
             .as_u64()

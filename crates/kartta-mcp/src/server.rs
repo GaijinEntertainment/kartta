@@ -194,7 +194,10 @@ impl Server {
             ToolSet::Compact => Self::compact_router(),
         };
         let server = Self {
-            roots: Arc::new(Roots::new(config.watch, config.max_roots)),
+            roots: Arc::new(
+                Roots::new(config.watch, config.max_roots)
+                    .recording_documentation(config.tools == ToolSet::Compact),
+            ),
             config: Arc::new(config),
             index_wait: INDEX_WAIT,
             update,

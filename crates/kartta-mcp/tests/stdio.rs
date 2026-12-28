@@ -164,7 +164,7 @@ fn the_compact_set_is_served_unset_empty_or_named_and_an_unknown_name_keeps_it()
     for named in [None, Some(""), Some(" Compact "), Some("five")] {
         assert_eq!(served(named), compact, "{named:?}");
     }
-    assert_eq!(compact.0.as_array().map(Vec::len), Some(6));
+    assert_eq!(compact.0.as_array().map(Vec::len), Some(7));
 }
 
 #[test]

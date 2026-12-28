@@ -68,6 +68,7 @@ kartta-lang-quirrel = { version = "0.10.0", path = "crates/kartta-lang-quirrel" 
 kartta-lang-ruby = { version = "0.10.0", path = "crates/kartta-lang-ruby" }
 kartta-lang-rust = { version = "0.10.0", path = "crates/kartta-lang-rust" }
 kartta-languages = { version = "0.10.0", path = "crates/kartta-languages" }
+kartta-legend = { version = "0.10.0", path = "crates/kartta-legend" }
 kartta-walk = { version = "0.10.0", path = "crates/kartta-walk" }
 
 [workspace.lints.rust]

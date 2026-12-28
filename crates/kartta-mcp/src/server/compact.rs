@@ -5,6 +5,7 @@
 //! the instructions.
 
 mod find_call_path;
+mod find_existing;
 mod find_usages;
 mod glob;
 mod grep;
@@ -41,12 +42,13 @@ pub(super) const INSTRUCTIONS: &str = "This session has the kartta MCP server: a
     knowing the file; it returns the bytes a file read returns. Given a file path, the outline of its definitions.\n- \
     Text that is not a symbol, such as a message, a key or a pattern: grep. File names and directory listings: glob. \
     Use them in place of shell grep, rg, find and ls and the built-in search tools; each takes several patterns in one \
-    call.\n- Whether an index is built, building or failed: index_stats. Other calls wait for a build.\n\nThe files \
-    you are going to change are different: read those as you normally would.\n\nThe graph is built from syntax, with \
-    no compiler behind it: a close approximation, not exact. An answer says where it approximates: it marks a use it \
-    bound loosely and lists the uses it could not bind. A list of usages can still miss one.\n\nEach answer names the \
-    repository it read, by default the one the server started in. In another checkout or git worktree, pass root or \
-    absolute paths; each is indexed on first use. Where a name exists in several languages, language picks one.";
+    call.\n- Whether the repository already has code for a need, before you write it: find_existing.\n- Whether an \
+    index is built, building or failed: index_stats. Other calls wait for a build.\n\nThe files you are going to \
+    change are different: read those as you normally would.\n\nThe graph is built from syntax, with no compiler behind \
+    it: a close approximation, not exact. An answer says where it approximates: it marks a use it bound loosely and \
+    lists the uses it could not bind. A list of usages can still miss one.\n\nEach answer names the repository it \
+    read, by default the one the server started in. In another checkout or git worktree, pass root or absolute paths; \
+    each is indexed on first use. Where a name exists in several languages, language picks one.";
 
 /// The names a call's `root` is read by: the schema's, and those an agent guesses for it.
 const ROOT_NAMES: [&str; 4] = ["root", "repo", "repository", "cwd"];
@@ -74,6 +76,7 @@ impl Server {
             + Self::find_call_path_router()
             + Self::read_definitions_router()
             + Self::find_usages_router()
+            + Self::find_existing_router()
     }
 
     /// The repository a call answers for: the `root` it names, else the repository of the first absolute path an
