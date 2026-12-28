@@ -82,6 +82,8 @@ build the harness's Rust bins with cargo.
   commits alone.
 - A commit the rebase changed beyond its context lines and its ADR number goes back to the review, and to the verifier
   for the rows it can move. So does a figure that a change on `main` since the base can move.
+- File the issue of each limit that the root `CLAUDE.md` `<tracker>` keeps an ADR from accepting, and have the coder put
+  its link in the ADR before the push.
 - Write the PR text to `<work>/pr/<branch>.md`: the title on the first line, in the imperative, the crate labels on the
   second, comma-separated with no spaces (`adr` alone where only ADRs change), then the body. The body holds the problem
   and the fix, why this rule won over the candidates the coder built, `## Testing` with the verifier's figures and their
