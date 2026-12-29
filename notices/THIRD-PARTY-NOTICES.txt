@@ -55,7 +55,7 @@ grep-searcher 0.1.17                       Unlicense OR MIT  [kartta-ffi, kartta
 hashbrown 0.17.1                           MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 hashbrown 0.17.2                           MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 itoa 1.0.19                                MIT OR Apache-2.0  [kartta-ffi, kartta-node]
-libc 0.2.189                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
+libc 0.2.191                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 libc 0.2.192                               MIT OR Apache-2.0  [kartta-ffi, kartta-node]
 libloading 0.9.1                           ISC  [kartta-node]
 log 0.4.35                                 MIT OR Apache-2.0  [kartta-ffi, kartta-node]
@@ -2040,7 +2040,7 @@ Copyright notices are retained in src/* files where relevant.
 ================================================================================
 constant_time_eq 0.6.2 (LICENSE-APACHE)
 itoa 1.0.19 (LICENSE-APACHE)
-libc 0.2.189 (LICENSE-APACHE)
+libc 0.2.191 (LICENSE-APACHE)
 libc 0.2.192 (LICENSE-APACHE)
 rustc-hash 2.1.4 (LICENSE-APACHE)
 serde 1.0.230 (LICENSE-APACHE)
@@ -3934,7 +3934,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-libc 0.2.189 (LICENSE-MIT)
+libc 0.2.191 (LICENSE-MIT)
 libc 0.2.192 (LICENSE-MIT)
 ================================================================================
 
