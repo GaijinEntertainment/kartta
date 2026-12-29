@@ -79,7 +79,7 @@ For the library and bindings, see [Install](#install).
 
 ## What an agent gets
 
-Of the six default tools, five answer questions about the code:
+Of the seven default tools, six answer questions about the code:
 
 | The agent asks | Tool |
 | --- | --- |
@@ -89,11 +89,12 @@ Of the six default tools, five answer questions about the code:
 | Show me the source of these three functions, or what this file defines. | `read_definitions` |
 | Which lines match this regular expression? | `grep` |
 | Which file has this name or matches this glob, and what is in this directory? | `glob` |
+| Does the repository already have code for this, before I write it? | `find_existing` |
 
-One server can index several repositories. The sixth tool, `index_stats`, lists them and shows what each index holds
+One server can index several repositories. The seventh tool, `index_stats`, lists them and shows what each index holds
 and whether it is still building. It does not start a build or wait for one.
 
-Unless the agent names another repository, the five query tools use the repository where the server started. The
+Unless the agent names another repository, the six query tools use the repository where the server started. The
 first query for a repository builds its index. If a build is under way, the query waits for it.
 
 The agent can give a bare or qualified symbol name without a file, line or column. If the index has no definition for
@@ -227,7 +228,8 @@ may change the MCP server's tools, the C ABI and every crate's API. Notes for ea
   [Node](bindings/node/README.md).
 - The building blocks: [`kartta-walk`](crates/kartta-walk/README.md), [`kartta-fs`](crates/kartta-fs/README.md),
   [`kartta-fuzz`](crates/kartta-fuzz/README.md), [`kartta-cache`](crates/kartta-cache/README.md),
-  [`kartta-graph`](crates/kartta-graph/README.md) and [`kartta-lang`](crates/kartta-lang/README.md).
+  [`kartta-graph`](crates/kartta-graph/README.md), [`kartta-legend`](crates/kartta-legend/README.md) and
+  [`kartta-lang`](crates/kartta-lang/README.md).
 - The languages: [`kartta-languages`](crates/kartta-languages/README.md), and one crate each:
   [Go](crates/kartta-lang-go/README.md), [C, C++, Objective-C and Objective-C++](crates/kartta-lang-cpp/README.md),
   [TypeScript, TSX, JavaScript and Vue](crates/kartta-lang-jsts/README.md), [Rust](crates/kartta-lang-rust/README.md),
