@@ -1,7 +1,7 @@
 # The images the workflows run in. Nothing builds this file: Dependabot's docker ecosystem moves each digest in it, and
 # scripts/images.sh hands each stage's image to a job, in the variable its name in capitals names (ADR 4.79).
 # constraint: Dependabot reads a FROM line alone, so each line holds its whole reference, past 120 characters if it must
-FROM rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS rust_musl
+FROM rust:1.101.0-alpine3.24@sha256:2f9eeb0e956710d5c1b119d41ce874662fbfa2e53cf9dd05b8e78584c16ab013 AS rust_musl
 # The Node of `.nvmrc` for the musl images, which hold none.
 FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS node_musl
 # ADR 4.55: a distribution at the glibc floor that took no part in the build.
