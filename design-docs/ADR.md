@@ -362,6 +362,10 @@ lost, and what would reopen it.
 
 - [3.32 Hand an engine every shipped language from one crate, and select them by name](/design-docs/adr/3.32-language-set-selection.md)
 
+## crates/kartta-legend
+
+- [3.287 Find existing code by the words that document it, in a crate beside the graph](/design-docs/adr/3.287-existing-code-search.md)
+
 ## crates/kartta-mcp
 
 - [1.52 Name the ignore files an index applied](/design-docs/adr/1.52-applied-ignore-files.md)
