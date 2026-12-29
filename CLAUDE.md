@@ -101,6 +101,8 @@ so cost per entry is the design pressure on every surface.
 - `crates/kartta-fuzz` — the path scorer.
 - `crates/kartta-languages` — every language kartta ships, as one set and as a selection by name. A new language crate
   joins it.
+- `crates/kartta-legend` — what documents each definition, and the search for existing code by it. It reads the graph
+  and adds nothing to it.
 - `crates/kartta` — the engine's entry point. It carries no API.
 - `harness/` — the evaluation harness and the process of a unit, which is one issue or defect fixed on its own branch.
   Follow `harness/process.md` in a session that hands units to agents.
