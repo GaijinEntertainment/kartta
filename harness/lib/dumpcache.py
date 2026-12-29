@@ -167,7 +167,7 @@ def manifest(checkout):
                    if (checkout / "crates" / crate).is_dir())
     return (
         '[package]\nname = "kartta-dumpcache"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
-        f'{bins}[dependencies]\n{deps}dhat = "=0.3.3"\nfoldhash = "0.2.0"\nlibc = "0.2.191"\nrayon = "1.12.0"\n'
+        f'{bins}[dependencies]\n{deps}dhat = "=0.3.3"\nfoldhash = "0.2.0"\nlibc = "0.2.192"\nrayon = "1.12.0"\n'
         'tree-sitter = "0.27.1"\n\n[profile.release]\ndebug = 1\n\n'
         "[workspace]\n"
     )

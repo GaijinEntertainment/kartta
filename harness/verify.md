@@ -6,6 +6,8 @@ sections **Machine budget**, **Hard rules** and **The kartta MCP** too: they hol
 
 - Commit messages, ADRs and comments of the change are claims: open each source they cite at its `path:line`, and say
   whether it holds what the change says it does.
+- Reproduce each limit of the answers that an ADR of the change adds, and check its count. One with no linked issue may
+  only lose results: say so when it gives a wrong one.
 - Draw and classify every sample yourself: `<cache>/scratch/<branch>/` holds the coder's reading, of which you reuse no
   sample and no verdict. A cached dump is safe to reuse.
 - Write your own files under `<scratch>` alone; the harness keeps the dumps it makes in the cache. What

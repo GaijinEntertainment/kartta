@@ -624,8 +624,9 @@ impl<'s> Emitter<'s> {
                 .map(|name| self.receiver_class(name)),
             "optional_type" => self.declared_class(declared.named_child(0)?),
             "union_type" => {
-                let mut members = named_child_nodes(declared)
-                    .filter(|member| self.source[member.byte_range()] != *b"null");
+                let mut members = named_child_nodes(declared).filter(|member| {
+                    !self.source[member.byte_range()].eq_ignore_ascii_case(b"null")
+                });
                 let (Some(class), None) = (members.next(), members.next()) else {
                     return None;
                 };
@@ -986,7 +987,7 @@ impl<'s> Emitter<'s> {
                     .child_by_field_name("name")
                     .and_then(|variable| variable_identifier(variable, self.source))
             } else {
-                first_named_text(element, "name", self.source)
+                constant_name(node, element).map(|name| text(name, self.source))
             };
             if let Some(name) = name {
                 self.member(name, &member, element);
@@ -1576,6 +1577,17 @@ fn is_private(node: Node<'_>, source: &[u8]) -> bool {
 
 fn variable_identifier(variable: Node<'_>, source: &[u8]) -> Option<String> {
     first_named_text(variable, "name", source)
+}
+
+// constraint: `const STATIC = 1;` names a constant `STATIC` (`class_const_decl`, `Zend/zend_language_parser.y`), which
+// the grammar reads as the constant's type before an empty name
+fn constant_name<'t>(declaration: Node<'t>, element: Node<'t>) -> Option<Node<'t>> {
+    let name = named_child_nodes(element).find(|child| child.kind() == "name")?;
+    if name.byte_range().is_empty() {
+        declaration.child_by_field_name("type")
+    } else {
+        Some(name)
+    }
 }
 
 // constraint: the grammar writes a promoted parameter's name as a `variable_name` or a `by_ref` around one

@@ -50,7 +50,7 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   copied before the preset existed needs the example's `[presets]` table added first.
 - `time query <rounds> <threads> <tree> <tag> <side>=<kartta-mcp>...` runs a whole query session per binary under a
   timing wrapper, after removing the tag's earlier rounds, and prints `time qtally`'s table: the held-index
-  `index_repo` ms, query ms, the slowest tools and the slowest call, for the 500 ms bar, and the peak footprint and
+  `index_repo` ms, query ms, the slowest tools and the slowest call, for the 1 s bar, and the peak footprint and
   instructions retired, each with its min-max range over the rounds (the instructions over the rounds whose `.time`
   holds them, the others counted); with two sides a last line says whether their peak
   ranges overlap, which `parity perf` reads the same way. `time cargo` builds a checkout

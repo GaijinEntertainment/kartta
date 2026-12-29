@@ -20,7 +20,7 @@ path = "src/onefile.rs"
 kartta-fs = { path = "../../../crates/kartta-fs" }
 kartta-lang = { path = "../../../crates/kartta-lang", features = ["tree-sitter"] }
 kartta-languages = { path = "../../../crates/kartta-languages" }
-libc = "0.2.191"
+libc = "0.2.192"
 tree-sitter = "0.27.1"
 tree-sitter-javascript = "0.25.0"
 tree-sitter-typescript = "0.23.2"

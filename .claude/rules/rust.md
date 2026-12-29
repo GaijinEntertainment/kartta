@@ -24,7 +24,8 @@ paths:
   `use std::assert_matches;`. On failure it prints the value, which `assert!(matches!(value, Pattern))` does not. The
   path `std::assert_matches::assert_matches` does not resolve.
 - Keep `assert_matches!` and `debug_assert_matches!` out of code a consumer builds. Both are stable since Rust 1.96,
-  above the workspace's `rust-version`, and only the `msrv` CI job refuses them there: clippy does not.
+  above the workspace's `rust-version`, and clippy does not refuse them there: only the `cargo +<version> check` of
+  `<verification>` and the `msrv` CI job do.
 - Do not write a `match` that ends in `panic!` to assert a pattern: `assert_matches!` states the same check in one line.
 
 </testing>
@@ -44,6 +45,8 @@ paths:
 - Run these gates before you report a change as done:
   - `cargo fmt --all`
   - `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+  - `cargo +<version> check --locked --workspace --exclude kartta-node --all-features`, where `<version>` is the
+    `rust-version` of the root `Cargo.toml` as a full version
   - `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps`
   - `cargo test --locked --workspace`
   - `cargo deny check`, after a change to the dependencies

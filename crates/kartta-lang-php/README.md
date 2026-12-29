@@ -49,7 +49,7 @@ A `use` includes the file that the PSR-4 autoload of the repository's `composer.
 `use function` or a `use const`, the file it maps the namespace to. Any other `use` is an import as written.
 
 A file whose name ends in `Test.php`, or one under `test` or `tests` in any case, is test code. A `*.generated.php` or
-`*_pb.php` file, or one whose leading comments carry `@generated` or `DO NOT EDIT`, is generated code.
+`*_pb.php` file, or one whose opening comments say that a tool generated it, is generated code.
 
 ## Fingerprint
 

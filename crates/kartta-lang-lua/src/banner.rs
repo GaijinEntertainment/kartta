@@ -1,6 +1,5 @@
 use kartta_lang::Banner;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"]);
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
 enum HeaderLine {
@@ -20,7 +19,7 @@ pub(crate) fn is_generated_source(source: &[u8]) -> bool {
         let mut line = line.trim_ascii();
         if let Some(level) = open_level {
             let (comment, after) = comment_and_code_after_close(line, level);
-            if BANNER.marks(comment) {
+            if Banner::marks(comment) {
                 return true;
             }
             let Some(after) = after else {
@@ -56,7 +55,7 @@ fn header_line(mut line: &[u8]) -> HeaderLine {
             return marked(line, HeaderLine::OpensLongComment { level });
         };
 
-        if BANNER.marks(&body[..end]) {
+        if Banner::marks(&body[..end]) {
             return HeaderLine::Generated;
         }
         line = body[end + level + 2..].trim_ascii();
@@ -64,7 +63,7 @@ fn header_line(mut line: &[u8]) -> HeaderLine {
 }
 
 fn marked(comment: &[u8], unmarked: HeaderLine) -> HeaderLine {
-    if BANNER.marks(comment) {
+    if Banner::marks(comment) {
         HeaderLine::Generated
     } else {
         unmarked

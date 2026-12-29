@@ -56,8 +56,8 @@
 //! of exactly that qualified name, and no type of the graph where the class lies outside the tree.
 //!
 //! A file whose name ends in `Test.php`, or under a `test` or `tests` directory in any case, is test code. A file
-//! named `*.generated.php` or `*_pb.php`, or whose leading comments carry `@generated` or `DO NOT EDIT`, is generated
-//! code. No symbol is an entry point.
+//! named `*.generated.php` or `*_pb.php`, or whose opening comments hold a [`Banner`](kartta_lang::Banner), is
+//! generated code. No symbol is an entry point.
 //!
 //! # Fingerprint
 //!

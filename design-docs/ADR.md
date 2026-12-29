@@ -9,7 +9,7 @@ lost, and what would reopen it.
 
 ## .github/workflows
 
-- [4.46 Cut one 0.1.0 of every artifact for macOS, Linux and Windows](/design-docs/adr/4.46-release-scope.md)
+- [4.46 Release every artifact in one version for macOS, Linux and Windows](/design-docs/adr/4.46-release-scope.md)
 - [4.48 Check on every pull request what a published crate carries](/design-docs/adr/4.48-crate-packaging.md)
 - [4.55 Cut a release from a version tag](/design-docs/adr/4.55-release-workflow.md)
 - [4.56 Test the Go binding on musl against the archive a release ships](/design-docs/adr/4.56-go-musl-job.md)
@@ -232,7 +232,7 @@ lost, and what would reopen it.
 
 - [3.1 Plug languages in through a trait](/design-docs/adr/3.1-language-plugin-contract.md)
 - [3.68 Keep a use in 16 bytes and spell its text once a file](/design-docs/adr/3.68-use-storage-layout.md)
-- [3.76 Count a generated-code marker only outside a code span](/design-docs/adr/3.76-generated-code-markers.md)
+- [3.76 Read a generated-code banner where a file says it of itself](/design-docs/adr/3.76-generated-code-markers.md)
 - [3.120 Derive a language's fingerprint from its code and its dependencies' versions](/design-docs/adr/3.120-language-fingerprints.md)
 - [3.123 Hand a resolver the repository each file resolves against](/design-docs/adr/3.123-resolver-repository-handoff.md)
 - [3.134 Find a doc comment by the comment forms of its language](/design-docs/adr/3.134-doc-comment-forms.md)

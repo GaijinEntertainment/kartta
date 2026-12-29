@@ -78,7 +78,7 @@ brackets, the spelling of a system header, that several copies end in and none h
 Where no file matches in the specifier's letter case, the include takes the one file that matches it in another ASCII
 case, by the same paths without ranking copies.
 
-Test or generated code is marked by the file's name.
+Test or generated code is marked by the file's name, and generated code by opening comments that say so.
 
 ## Objective-C
 

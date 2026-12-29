@@ -62,8 +62,8 @@ Under a `.sqconfig`, a path that names no file takes the one file that differs f
 game's vromfs does. A mount's name, a specifier's `.nut` suffix, and every match without a `.sqconfig` keep letter case.
 
 A file under a `test`, `tests` or `testData` directory in any case, or named `*_test.nut` or `test_*.nut`, is test code.
-`testData` is where the Quirrel compiler keeps its test scripts. A file named `*.gen.*` or `*_gen.*`, or whose leading
-comments carry `@generated`, `DO NOT EDIT` or `Code generated`, is generated code.
+`testData` is where the Quirrel compiler keeps its test scripts. A file named `*.gen.*` or `*_gen.*`, or whose opening
+comments say that a tool generated it, is generated code.
 
 ## Fingerprint
 

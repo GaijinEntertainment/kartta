@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use kartta_lang::tree::{Closures, child_nodes, line, named_child_nodes, signature, text};
 use kartta_lang::{
-    FILE_SCOPE, ImplementsAssertion, RawDirective, RawExtraction, Symbol, SymbolFlags, SymbolId,
-    SymbolKind,
+    Banner, FILE_SCOPE, ImplementsAssertion, RawDirective, RawExtraction, Symbol, SymbolFlags,
+    SymbolId, SymbolKind,
 };
 use tree_sitter::{Node, Tree, TreeCursor};
 
@@ -13,9 +13,8 @@ use crate::build::of_header;
 use self::anonymous::literal_type;
 use self::locals::{Block, Local, LocalKind, declares_left, header_statement};
 use self::syntax::{
-    assertion_value_type, base_type_name, default_name_candidates, is_exported,
-    is_generated_source, parents_of, receiver_type, tag_hands_over_its_field, trim_quotes,
-    unparenthesized,
+    assertion_value_type, base_type_name, default_name_candidates, is_exported, parents_of,
+    receiver_type, tag_hands_over_its_field, trim_quotes, unparenthesized,
 };
 use self::types::{
     element_of, first_of, holds_channel, is_container_path, is_container_type, is_one_container,
@@ -28,6 +27,8 @@ mod locals;
 mod syntax;
 mod types;
 mod uses;
+
+const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
 
 pub(crate) const IMPORT_FORM: u32 = 0;
 
@@ -166,7 +167,7 @@ impl<'a> Emitter<'a> {
             reflected_values: Vec::new(),
             skipped_fields: Vec::new(),
             unserialized: Vec::new(),
-            file_is_generated: is_generated_source(source),
+            file_is_generated: BANNER.opens(source),
             is_plugin,
             symbol_count: 0,
             raw,

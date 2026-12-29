@@ -50,11 +50,10 @@
 //!
 //! A symbol is unexported inside an anonymous namespace, as a `static` free function, and as a namespace-scope
 //! constant that is neither `extern` nor `inline`, but for a file-scope constant of a `.c` file, which C links outside
-//! its file unless it is `static`. A file whose leading comments, after a byte order mark if it has one,
-//! announce generated code — `@generated`, `DO NOT EDIT` or `Code generated` outside a backtick span — flags every
-//! symbol generated, and a free `main`, `wmain`, `WinMain`, `wWinMain` or `DagorWinMain` at global scope is an entry
-//! point, as is a constructor, a destructor and an operator, which the language calls for an object it makes or ends
-//! and for an expression.
+//! its file unless it is `static`. A file whose opening comments hold a
+//! [`Banner`](kartta_lang::Banner) flags every symbol generated, and a free `main`, `wmain`, `WinMain`, `wWinMain` or
+//! `DagorWinMain` at global scope is an entry point, as is a constructor, a destructor and an operator, which the
+//! language calls for an object it makes or ends and for an expression.
 //!
 //! A declaration's signature keeps the macros after its parameters, `void raise(const char* format, ...)
 //! PRINTF_ATTR(2, 3);`, which the parser reads as a declaration of their own, and a definition keeps the body the

@@ -24,9 +24,9 @@ so cost per entry is the design pressure on every surface.
 - Decide a design choice by measuring the candidates built, each tuned before the comparison, never by an estimate. A
   fix for one issue builds the candidate its root cause points to first, and a second only when the first misses its
   bar.
-- While a call stays under ~500 ms, memory and simplicity outrank speed, and a sub-millisecond difference decides
-  nothing. Check each candidate's worst case against 500 ms before ranking it on memory.
-- The 500 ms bar binds a call whose work an index, a limit or a cap bounds. A call whose answer needs work that grows
+- While a call stays under ~1 s, memory and simplicity outrank speed, and a sub-millisecond difference decides
+  nothing. Check each candidate's worst case against 1 s before ranking it on memory.
+- The 1 s bar binds a call whose work an index, a limit or a cap bounds. A call whose answer needs work that grows
   with the tree, such as a search for a rare pattern the content index cannot narrow, may pass it. The change or issue
   then names what makes the work grow, shows that the call repeats none of it, and states the measured time with the
   tree's entry count.
@@ -64,6 +64,8 @@ so cost per entry is the design pressure on every surface.
 - Merge a pull request of a unit or of Dependabot without asking once every commit passed its review and `ci-ok` passed.
   Wait for the user's approval when it changes the root README, or another README beyond the sentences about the
   behavior it changes, and for the answer when an open question to the user covers it.
+- The manager of a unit force-pushes its unmerged `unit-*` branch without asking, to amend a commit that breaks CI or
+  that a review refused. Never force-push `main` or another author's branch.
 - Finish another author's pull request on that pull request, so that it is the one merged: push the added commits to its
   branch, or ask the author to allow maintainer edits. Never land a substitute and close theirs. Read a pull request
   again right before an action that closes it.
@@ -74,10 +76,18 @@ so cost per entry is the design pressure on every surface.
 
 <tracker>
 
-- File each defect or follow-up a change leaves open as an issue here, without asking. This is the approval the
-  `the-workflow:task-creation` skill waits for.
+- Take the next issue of the area the user names by age and impact together. For each open issue of the area, add the
+  number of those that are older to the number of those that count more wrong and missing results in total on public
+  trees; an issue without a count counts zero. Take the lowest sum, and the older issue on a tie.
+- Set no milestone and use no project board.
+- File each defect or follow-up a change leaves open as an issue here, without asking, with its count on the public
+  trees. This is the approval the `the-workflow:task-creation` skill waits for.
 - Check each claim before you file it: read each function, path and count it names, and run one control that the claimed
   cause predicts behaves differently. An agent's report is a claim, not evidence.
+- Accept a limit of the answers in an ADR only when it does no more than lose results and the ADR gives its count on the
+  public trees. A limit that can give a wrong result, or that has no count, gets an issue, which the ADR links. Close an
+  open issue whose behavior an ADR accepts under this rule, and name the ADR. A cost in time or memory is a trade, which
+  `<performance>` covers.
 - Label the issue with the crates or scopes it concerns, and with `hitl` when it needs a human.
 - File only kartta's own work. Work in another product goes to the user.
 

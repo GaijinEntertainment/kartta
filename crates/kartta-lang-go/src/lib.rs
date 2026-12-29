@@ -74,18 +74,18 @@
 //! under `ios` and `unix` under a Unix one, one `GOARCH`, one compiler of `gc` and `gccgo`, one release, which sets
 //! every `go1.N` up to its own, and any other tags.
 //!
-//! A `_test.go` file is test code, and a file named `*.pb.go` or carrying the `// Code generated ... DO NOT EDIT.`
-//! banner is generated code. A file under a `vendor` directory is vendored code. A free `func main` in `package main`
-//! is the program's entry point, and so is a free `func init()` in any package, which the runtime calls and no code
-//! can name. A struct field whose tag hands it to a library by its name, as `json:"name"` does, is read by reflection
-//! ([`SymbolFlags::is_reflected`](kartta_lang::SymbolFlags::is_reflected)). So is a field whose tag holds no
-//! `key:"value"` pair, since a library may read such a tag whole. A tag whose every value is `-`, which makes
-//! `encoding/json` and its kin skip the field, hands nothing over. An exported field is read by reflection too where
-//! the file passes a value of its struct to a call named `Marshal`, `MarshalIndent`, `MarshalWrite`, `Unmarshal`,
-//! `UnmarshalRead`, `Encode` or `Decode`, unless a tag skips the field, or to `ValueOf` or `TypeOf`, whatever its tags,
-//! as `encoding/json`, `encoding/xml`, `reflect` and their kin name theirs: `json.Unmarshal(data, &info)` for
-//! `var info Info` marks the exported fields of `Info`, and those of the structs they hold, when `Info` is a
-//! package-level struct of the file, or an alias, a defined type or a container type of one, and the walk names the
+//! A `_test.go` file is test code, and a file named `*.pb.go` or whose opening comments
+//! hold a [`Banner`](kartta_lang::Banner) is generated code. A file under a `vendor` directory is vendored code. A free
+//! `func main` in `package main` is the program's entry point, and so is a free `func init()` in any package, which the
+//! runtime calls and no code can name. A struct field whose tag hands it to a library by its name, as `json:"name"`
+//! does, is read by reflection ([`SymbolFlags::is_reflected`](kartta_lang::SymbolFlags::is_reflected)). So is a field
+//! whose tag holds no `key:"value"` pair, since a library may read such a tag whole. A tag whose every value is `-`,
+//! which makes `encoding/json` and its kin skip the field, hands nothing over. An exported field is read by reflection
+//! too where the file passes a value of its struct to a call named `Marshal`, `MarshalIndent`, `MarshalWrite`,
+//! `Unmarshal`, `UnmarshalRead`, `Encode` or `Decode`, unless a tag skips the field, or to `ValueOf` or `TypeOf`,
+//! whatever its tags, as `encoding/json`, `encoding/xml`, `reflect` and their kin name theirs: `json.Unmarshal(data,
+//! &info)` for `var info Info` marks the exported fields of `Info`, and those of the structs they hold, when `Info` is
+//! a package-level struct of the file, or an alias, a defined type or a container type of one, and the walk names the
 //! value's type by its name. A func type hands its results' fields, and a channel its element's, to `ValueOf` and
 //! `TypeOf` alone, since a serializing library refuses both. An exported function or package-level variable of a
 //! `package main` file that declares no `func main`, as a plugin's files are, is read by name too: the plugin's host

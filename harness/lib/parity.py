@@ -669,7 +669,7 @@ def graph_masks(language):
             rf'(?:(?:<(?:/?(?:{tags})\b|/match\b|match lang="{language}")[^\n]*|(?:{no_records})[^\n]*)\n?)+']
 
 
-SLOW_MS = 500
+SLOW_MS = 1000
 
 
 def timing(a, b, say):

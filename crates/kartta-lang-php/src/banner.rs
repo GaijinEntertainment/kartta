@@ -1,6 +1,5 @@
 use kartta_lang::Banner;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT"]);
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 
 enum Run {
@@ -21,7 +20,7 @@ pub(crate) fn is_generated_source(source: &[u8]) -> bool {
         let mut line = line.trim_ascii();
         if in_block {
             let end = find(line, b"*/");
-            if BANNER.marks(&line[..end.unwrap_or(line.len())]) {
+            if Banner::marks(&line[..end.unwrap_or(line.len())]) {
                 return true;
             }
             let Some(end) = end else {
@@ -53,7 +52,7 @@ fn leading_comments(mut line: &[u8]) -> Run {
             return Run::Continues;
         }
         if line.starts_with(b"//") || (line.starts_with(b"#") && !line.starts_with(b"#[")) {
-            return if BANNER.marks(line) {
+            return if Banner::marks(line) {
                 Run::Announced
             } else {
                 Run::Continues
@@ -63,13 +62,13 @@ fn leading_comments(mut line: &[u8]) -> Run {
             return Run::Ends;
         };
         let Some(end) = find(comment, b"*/") else {
-            return if BANNER.marks(line) {
+            return if Banner::marks(line) {
                 Run::Announced
             } else {
                 Run::OpensBlock
             };
         };
-        if BANNER.marks(&comment[..end]) {
+        if Banner::marks(&comment[..end]) {
             return Run::Announced;
         }
         line = comment[end + 2..].trim_ascii();

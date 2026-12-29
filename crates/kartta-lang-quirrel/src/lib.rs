@@ -72,8 +72,7 @@
 //!
 //! A file with a `test`, `tests` or `testData` directory in its path, in any case, the last where the Quirrel compiler
 //! keeps its test scripts, or whose stem ends in `_test` or starts with `test_`, is test code. A file whose name holds
-//! `.gen.` or `_gen.`, or whose leading comments carry `@generated`, `DO NOT EDIT` or `Code generated`, is generated
-//! code.
+//! `.gen.` or `_gen.`, or whose opening comments hold a [`Banner`](kartta_lang::Banner), is generated code.
 //!
 //! # Fingerprint
 //!

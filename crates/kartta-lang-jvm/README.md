@@ -119,7 +119,7 @@ A renaming import, `import fx.model.Account as Profile`, binds the type under it
 includes the type's `.kt` file where no `.java` one declares it.
 
 A file under a `test` or `androidTest` directory, or whose class name starts with `Test` or ends in `Test`, `Tests` or
-`TestCase`, is test code. A file whose leading comments carry `@generated` or `DO NOT EDIT` is generated code.
+`TestCase`, is test code. A file whose opening comments say that a tool generated it is generated code.
 
 ## Fingerprint
 

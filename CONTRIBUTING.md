@@ -60,6 +60,8 @@ you open the pull request.
 - For Rust, run the gates from the repository root, as [`.claude/rules/rust.md`](/.claude/rules/rust.md) lists them:
   - `cargo fmt --all`
   - `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+  - `cargo +<version> check --locked --workspace --exclude kartta-node --all-features`, where `<version>` is the
+    `rust-version` of the root `Cargo.toml` as a full version
   - `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps`
   - `cargo test --locked --workspace`
   - `cargo deny check`, after a change to the dependencies

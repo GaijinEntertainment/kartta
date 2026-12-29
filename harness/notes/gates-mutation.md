@@ -6,7 +6,8 @@
 
 - `gates rust <scratch-worktree> <target-dir> <jobs> <commit>...` checks out each commit in a detached worktree of your
   own (it refuses one on a branch, which it would detach) and runs fmt, `width` (120 characters) on the lines the commit
-  adds to `.rs` files, the notices check where `notices/generate.py` exists, clippy, doc and the workspace tests with
+  adds to `.rs` files, the notices check where `notices/generate.py` exists, clippy, `msrv` (CI's `msrv`
+  command on the installed toolchain the commit's `rust-version` names), doc and the workspace tests with
   every feature, as CI runs them, in one warm target. It prints `tests passed=N failed=N suites=N` per commit,
   `FAIL <gate> <commit>` per failure, then `== done fail=<0|1>`, and exits with that value. Give it a target only
   scratch worktrees build into. A commit that passes every gate goes into `<target-dir>/gates-passed`, keyed by its

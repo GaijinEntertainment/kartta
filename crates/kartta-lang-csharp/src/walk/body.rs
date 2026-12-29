@@ -536,22 +536,6 @@ impl Walk<'_> {
                 self.narrow(operand, node.end_byte());
             }
         }
-        // constraint: `is` binds tighter than `&&`, C# standard `expressions.md` 12.4.2, where tree-sitter-c-sharp
-        // 0.24 reads `x is T && y` as `x` matched against a constant pattern `T && y`
-        let tested = (node.parent())
-            .filter(|pattern| pattern.kind() == "constant_pattern")
-            .and_then(|pattern| pattern.parent())
-            .filter(|test| test.kind() == "is_pattern_expression")
-            .and_then(|test| test.child_by_field_name("expression"));
-        if let Some(tested) = tested {
-            let mut ty = node;
-            while is_and(ty)
-                && let Some(left) = ty.child_by_field_name("left")
-            {
-                ty = left;
-            }
-            self.narrowed_to(tested, Some(ty), ty.end_byte()..node.end_byte());
-        }
     }
 
     /// Narrows the simple name `test` tests the type of, or each one the operands of a `&&` `test` writes test, from
@@ -755,21 +739,17 @@ impl Walk<'_> {
     }
 }
 
-// constraint: tree-sitter-c-sharp 0.24 reads the type of `x is T` as a constant pattern where `T` is a simple name
 /// The type the pattern `pattern` tests a value against, where it names one.
 fn pattern_type(pattern: Node<'_>) -> Option<Node<'_>> {
     match pattern.kind() {
         "type_pattern" | "declaration_pattern" => pattern.child_by_field_name("type"),
-        "constant_pattern" => named_child_nodes(pattern)
-            .next()
-            .filter(|ty| matches!(ty.kind(), "identifier" | "generic_name")),
         _ => None,
     }
 }
 
 // constraint: everything after a conditional access's `?` reads the value its condition holds, C# standard
-// `expressions.md` 12.8.8, and tree-sitter-c-sharp 0.25 puts that whole chain inside the access, `a?.b.c()` as `a` and
-// `.b.c()`, a further `?` nesting to the right, its `grammar.js`:1940-1944
+// `expressions.md` 12.8.8, and tree-sitter-c-sharp 0.25.1 puts that whole chain inside the access, `a?.b.c()` as `a`
+// and `.b.c()`, a further `?` nesting to the right, its `grammar.js`:1974-1978
 /// The expression whose value the member binding `binding` reads: the condition of the conditional access whose chain
 /// it starts, `a` of `a?.b.c()`.
 fn bound_object(binding: Node<'_>) -> Option<Node<'_>> {
@@ -800,7 +780,6 @@ fn type_arguments_of(parent: Node<'_>) -> Option<Node<'_>> {
     named_child_nodes(parent).find(|part| part.kind() == "type_argument_list")
 }
 
-/// The name a call's or an access's `name` writes, without its type arguments.
 /// The type the last `typeof` of `arguments` writes, where each of them but a keyed method's key, the second, is a
 /// `typeof`.
 fn last_typeof<'t>(arguments: impl Iterator<Item = Node<'t>>, keyed: bool) -> Option<Node<'t>> {
@@ -830,6 +809,7 @@ fn registers(name: &str) -> Option<bool> {
     matches!(lifetime, "Singleton" | "Scoped" | "Transient").then_some(keyed)
 }
 
+/// The name a call's or an access's `name` writes, without its type arguments.
 fn simple_name(name: Node<'_>, source: &[u8]) -> Option<String> {
     match name.kind() {
         "identifier" => Some(text(name, source)),

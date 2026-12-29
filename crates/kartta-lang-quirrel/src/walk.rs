@@ -11,9 +11,7 @@ use crate::exports::Exports;
 
 const IMPORT_FORM: u32 = 0;
 
-const BANNER: Banner = Banner::new(&["@generated", "DO NOT EDIT", "Code generated"])
-    .with_lines(&["//"])
-    .with_block("/*", "*/");
+const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
 
 // constraint: a node is judged as a value by its parent's kind and its field there, which only the cursor holds, as
 // `Node::parent` walks down from the root

@@ -35,7 +35,7 @@ and `loadfile` include the path as written, from the file's directory and then f
 does not hold includes nothing.
 
 A `*_spec.lua` or `*_test.lua` file, or one under `spec`, `test` or `tests` in any case, is test code. A `*.gen.lua` or
-`*_pb.lua` file, or one whose leading comments carry `@generated` or `DO NOT EDIT`, is generated code.
+`*_pb.lua` file, or one whose opening comments say that a tool generated it, is generated code.
 
 ## Fingerprint
 

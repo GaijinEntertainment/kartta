@@ -418,18 +418,18 @@ class Perf(unittest.TestCase):
                 report += whole.read_text().splitlines()
         return exited.exception.code, printed.getvalue().splitlines()
 
-    TIMED = [("grep", "grep 1", 100, 300), ("grep", "grep 2", 700, 200), ("find_callers", "find_callers 1", 50, 450),
-             ("find_callers", "find_callers 2", 50, 500), ("list_dir", "list_dir 1", 900, None)]
+    TIMED = [("grep", "grep 1", 100, 300), ("grep", "grep 2", 1200, 200), ("find_callers", "find_callers 1", 50, 950),
+             ("find_callers", "find_callers 2", 50, 1000), ("list_dir", "list_dir 1", 900, None)]
 
     def test_compare_timing_sums_each_tool_and_lists_the_slow_calls(self):
         code, lines = self.compare_runs(self.TIMED, "--timing")
         start = lines.index("ms of the calls both runs asked, per tool:")
         self.assertEqual(lines[start + 2:start + 7], [
-            f"{'find_callers':22} {2:6} {100:10.1f} {950:10.1f} {'+850.0%':>7}",
-            f"{'grep':22} {2:6} {800:10.1f} {500:10.1f} {'-37.5%':>7}",
-            "calls of 500 ms or more on either side: 2",
-            f"  a {700:9.1f}  b {200:9.1f}  grep 2",
-            f"  a {50:9.1f}  b {500:9.1f}  find_callers 2",
+            f"{'find_callers':22} {2:6} {100:10.1f} {1950:10.1f} {'+1850.0%':>7}",
+            f"{'grep':22} {2:6} {1300:10.1f} {500:10.1f} {'-61.5%':>7}",
+            "calls of 1000 ms or more on either side: 2",
+            f"  a {1200:9.1f}  b {200:9.1f}  grep 2",
+            f"  a {50:9.1f}  b {1000:9.1f}  find_callers 2",
         ])
         self.assertEqual(code, 1, lines)
 
@@ -440,7 +440,7 @@ class Perf(unittest.TestCase):
 
     def test_compare_timing_leaves_the_verdict_to_the_answers(self):
         code, lines = self.compare_runs(self.TIMED[:4], "--timing")
-        self.assertIn("calls of 500 ms or more on either side: 2", lines)
+        self.assertIn("calls of 1000 ms or more on either side: 2", lines)
         self.assertEqual(code, 0, lines)
 
     DROPPED = [("find_callers", "find_callers 1", 1, 1, '<callers>\n<match total="0">\n</match>\n</callers>',
@@ -945,8 +945,8 @@ Path(sys.argv[sys.argv.index("-file") + 1]).write_text(" ".join(sys.argv[1:3]))
 class Replay(unittest.TestCase):
     """`parity replay` against a stand-in server, on a clock that each call moves by the ms its arguments name."""
 
-    CALLS = [{"name": "a", "ms": 10}, {"name": "b", "ms": 600}, {"name": "c", "ms": 5, "fail": True},
-             {"name": "d", "ms": 30}]
+    CALLS = [{"name": "a", "ms": 10}, {"name": "b", "ms": 1100}, {"name": "c", "ms": 5, "fail": True},
+             {"name": "d", "ms": 900}]
 
     @classmethod
     def setUpClass(cls):
@@ -1012,18 +1012,18 @@ class Replay(unittest.TestCase):
         self.assertEqual(out, [
             'indexed: <index status="ready"/>',
             'pass 1 call 1/4: 10.0 ms {"name": "a", "ms": 10}',
-            'pass 1 call 2/4: 600.0 ms {"name": "b", "ms": 600}',
+            'pass 1 call 2/4: 1100.0 ms {"name": "b", "ms": 1100}',
             'pass 1 call 3/4: failed 5.0 ms {"name": "c", "ms": 5, "fail": true}',
-            'pass 1 call 4/4: 30.0 ms {"name": "d", "ms": 30}',
-            "pass 1: calls=4 failed=1 sum_s=0.64 p50=30.0 p90=600.0 max=600.0 over_500ms=1",
+            'pass 1 call 4/4: 900.0 ms {"name": "d", "ms": 900}',
+            "pass 1: calls=4 failed=1 sum_s=2.01 p50=900.0 p90=1100.0 max=1100.0 over_1000ms=1",
         ])
         self.assertEqual(self.shown, [1, 2, 3, 4])
 
     def test_strides_over_the_calls_and_counts_past_the_bound_given(self):
         code, out, err, _ = self.replay("--stride", "3", "--bound", "20", passes=2)
         self.assertIsNone(code, err)
-        self.assertEqual(out[1:], [f"pass {number}: calls=2 failed=0 sum_s=0.04 p50=10.0 p90=30.0 max=30.0 over_20ms=1"
-                                   for number in (1, 2)])
+        self.assertEqual(out[1:], [f"pass {number}: calls=2 failed=0 sum_s=0.91 p50=10.0 p90=900.0 max=900.0"
+                                   " over_20ms=1" for number in (1, 2)])
 
     def test_prints_the_server_stderr_once_it_closes(self):
         code, out, err, _ = self.replay()
@@ -1067,9 +1067,9 @@ class Replay(unittest.TestCase):
         code, out, err, _ = self.replay("--match", '"name": "b"|answer D', "--each")
         self.assertIsNone(code, err)
         self.assertEqual(out[1:], [
-            'pass 1 call 1/2: 600.0 ms {"name": "b", "ms": 600}',
-            'pass 1 call 2/2: 30.0 ms {"name": "d", "ms": 30}',
-            "pass 1: calls=2 failed=0 sum_s=0.63 p50=30.0 p90=600.0 max=600.0 over_500ms=1",
+            'pass 1 call 1/2: 1100.0 ms {"name": "b", "ms": 1100}',
+            'pass 1 call 2/2: 900.0 ms {"name": "d", "ms": 900}',
+            "pass 1: calls=2 failed=0 sum_s=2.00 p50=900.0 p90=1100.0 max=1100.0 over_1000ms=1",
         ])
         code, out, err, started = self.replay("--match", "answer E")
         self.assertEqual(code, f"harness parity replay: {self.answers} holds no find_callers call matching answer E")
@@ -1084,11 +1084,11 @@ class Replay(unittest.TestCase):
             'a indexed: <index status="ready"/>',
             'b indexed: <index status="ready"/>',
             'pass 1 call 1/4: a 10.0 ms, b 20.0 ms {"name": "a", "ms": 10}',
-            'pass 1 call 2/4: a 600.0 ms, b 1200.0 ms {"name": "b", "ms": 600}',
+            'pass 1 call 2/4: a 1100.0 ms, b 2200.0 ms {"name": "b", "ms": 1100}',
             'pass 1 call 3/4: a failed 5.0 ms, b failed 10.0 ms {"name": "c", "ms": 5, "fail": true}',
-            'pass 1 call 4/4: a 30.0 ms, b 60.0 ms {"name": "d", "ms": 30}',
-            "pass 1 a: calls=4 failed=1 sum_s=0.64 p50=30.0 p90=600.0 max=600.0 over_500ms=1",
-            "pass 1 b: calls=4 failed=1 sum_s=1.28 p50=60.0 p90=1200.0 max=1200.0 over_500ms=1",
+            'pass 1 call 4/4: a 900.0 ms, b 1800.0 ms {"name": "d", "ms": 900}',
+            "pass 1 a: calls=4 failed=1 sum_s=2.01 p50=900.0 p90=1100.0 max=1100.0 over_1000ms=1",
+            "pass 1 b: calls=4 failed=1 sum_s=4.02 p50=1800.0 p90=2200.0 max=2200.0 over_1000ms=2",
         ])
         lines = err.splitlines()
         self.assertEqual(lines[:2], [f"a server pid {started[0].proc.pid}", f"b server pid {started[1].proc.pid}"])
