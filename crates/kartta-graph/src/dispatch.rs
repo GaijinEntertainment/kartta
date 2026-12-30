@@ -39,11 +39,12 @@ impl Dispatching {
     /// class or below it, and a call on a value of a `declared` type runs it wherever that type admits.
     /// From anywhere else it may run on a value of any implementor, unless the caller constructs a class that
     /// `parent`'s type is or is above: then it runs the method only where the method's owner is one of those classes
-    /// or above it. `constructed` lists each class the caller constructs, first, with the types above it. Before all
-    /// of these, a call on a value of `declared`, `parent`'s type or a class below it as [`declared_class`] reads it,
-    /// runs the method only where the method's owner is that class or below it, or, for an interface, where a class
-    /// below the owner is, as [`inherited_below`] reads it, and the types from the owner up do not give that class
-    /// other type arguments than the receiver does, as the language's [`TypeArguments`] reads them.
+    /// or above it. A caller that constructs a namesake of the method's owner in the owner's file, as two functions may
+    /// hold a class of one name, is read so too. `constructed` lists each class the caller constructs, first, with the
+    /// types above it. Before all of these, a call on a value of `declared`, `parent`'s type or a class below it as
+    /// [`declared_class`] reads it, runs the method only where the method's owner is that class or below it, or, for an
+    /// interface, where a class below the owner is, as [`inherited_below`] reads it, and the types from the owner up do
+    /// not give that class other type arguments than the receiver does, as the language's [`TypeArguments`] reads them.
     pub(crate) fn may_run<'g>(
         &self,
         (types, cascade): (&Types<'g>, &Cascade<'g>),
@@ -78,8 +79,9 @@ impl Dispatching {
         let (Some(base), Some(owner)) = (base, lineage.last()) else {
             return true;
         };
+        let named = |class: SymbolAt| (class.file, cascade.graph.sym(class).qualified_name);
         let mut fixed = (constructed.iter())
-            .filter(|classes| classes.contains(&base))
+            .filter(|classes| classes.contains(&base) || named(classes[0]) == named(*owner))
             .peekable();
         fixed.peek().is_none() || fixed.any(|classes| classes.contains(owner))
     }

@@ -673,8 +673,7 @@ impl<'g> Cascade<'g> {
         searched: &mut HashSet<SymbolAt, FixedState>,
     ) -> Inherited {
         for parent in self.graph.file(ty.file).parents_of(ty.index) {
-            let innermost = self.parent_scope(ty, parent.written);
-            let in_scope = |at: SymbolAt| self.in_local_scope(innermost, at);
+            let in_scope = self.parent_in_scope(ty, parent.written);
             let Some(base) = self.type_seen_from(ty, parent.written, in_scope) else {
                 return Inherited::Unknown;
             };
@@ -949,15 +948,17 @@ impl<'g> Cascade<'g> {
         self.innermost_local_scope(child, named.filter(|&at| self.spells_chain(at, written)))
     }
 
-    fn last_named(&self, written: Str) -> &'g [SymbolAt] {
+    pub(crate) fn last_named(&self, written: Str) -> &'g [SymbolAt] {
         let strings = &self.graph.strings;
         let chain = strings.resolve(written);
         let separator = self.conventions.owner_chain_separator.unwrap_or(".");
-        let last = chain.rsplit(separator).next().unwrap_or(chain);
-        strings.get(last).map_or(&[][..], |last| self.named(last))
+        match chain.rsplit_once(separator) {
+            Some((_, last)) => strings.get(last).map_or(&[][..], |last| self.named(last)),
+            None => self.named(written),
+        }
     }
 
-    fn spells_chain(&self, at: SymbolAt, written: Str) -> bool {
+    pub(crate) fn spells_chain(&self, at: SymbolAt, written: Str) -> bool {
         let qualified = self
             .graph
             .strings

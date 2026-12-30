@@ -335,6 +335,8 @@ impl Cascade<'_> {
         self.body_of_a_type_holding(own, position, derives)
     }
 
+    // constraint: an owner's chain names a class alone, since a method's name alone binds a call to an interface or a
+    // trait in a namespace, as `items.map()` of an array, which its type's body would hand to each type implementing it
     fn body_of_a_type_holding(
         &self,
         own: Str,
@@ -342,10 +344,16 @@ impl Cascade<'_> {
         is_one: impl Fn(SymbolKind) -> bool,
     ) -> Option<SymbolAt> {
         self.graph
-            .in_file(self.named(own), file)
+            .in_file(self.last_named(own), file)
             .iter()
             .copied()
-            .find(|&ty| is_one(self.graph.sym(ty).kind) && self.body(ty).contains(file, line))
+            .find(|&ty| {
+                let symbol = self.graph.sym(ty);
+                is_one(symbol.kind)
+                    && self.body(ty).contains(file, line)
+                    && (symbol.name == own
+                        || symbol.kind == SymbolKind::Class && self.spells_chain(ty, own))
+            })
     }
 
     /// The type, an enum among them, whose body in its own file holds `at`.
@@ -595,8 +603,8 @@ impl Cascade<'_> {
     }
 
     /// What a base written in `child`'s scope names: where a language joins an owner chain, the qualified name of the
-    /// symbol of a kind `base_kind` admits that the lookup from that scope outward reaches first; elsewhere the base's
-    /// last segment, whatever it names.
+    /// symbol of a kind `base_kind` admits, `child` apart, that the lookup from that scope outward reaches first;
+    /// elsewhere the base's last segment, whatever it names.
     pub(crate) fn base_owner(
         &self,
         child: SymbolAt,
@@ -629,7 +637,10 @@ impl Cascade<'_> {
                     || (self.imported_base(child.file, name, base_kind)).map(|owner| (owner, true)),
                 );
             };
-            if let Some(owner) = self.base_named(&format!("{at}{separator}{name}"), base_kind) {
+            if let Some(owner) = self.base_named(&format!("{at}{separator}{name}"), base_kind)
+                && (self.qualified_as(owner))
+                    .any(|other| other != child && base_kind(self.graph.sym(other).kind))
+            {
                 return Some((owner, false));
             }
             scope = at.rsplit_once(separator).map(|(outer, _)| outer);
@@ -671,6 +682,25 @@ impl Cascade<'_> {
     /// function, any other where no function around holds one of the name.
     pub(crate) fn in_local_scope(&self, innermost: Option<SymbolAt>, at: SymbolAt) -> bool {
         self.local_scope(at) == innermost
+    }
+
+    /// Whether the parent `child` writes as `written` may name a type: never `child` itself, and of its own file only
+    /// the one that a scope around `child` declares, as [`Self::base_read`] reads it, where one does.
+    pub(crate) fn parent_in_scope(
+        &self,
+        child: SymbolAt,
+        written: Str,
+    ) -> impl Fn(SymbolAt) -> bool + '_ {
+        let innermost = self.parent_scope(child, written);
+        let named = self.graph.strings.resolve(written);
+        let read = self.base_read(child, named, hands_members_on);
+        move |at| {
+            at != child
+                && self.in_local_scope(innermost, at)
+                && (at.file != child.file
+                    || read
+                        .is_none_or(|(owner, imported)| imported || self.member_owner(at) == owner))
+        }
     }
 
     /// The function around a symbol local to a body: the nearest one before it in its file that spans it, else its
@@ -2797,10 +2827,8 @@ impl Cascade<'_> {
         child: SymbolAt,
         admitted: fn(SymbolKind) -> bool,
     ) -> Vec<SymbolAt> {
-        let innermost = self.parent_scope(child, base.written);
-        let admits = |ty: SymbolAt| {
-            ty != child && admitted(self.graph.sym(ty).kind) && self.in_local_scope(innermost, ty)
-        };
+        let in_scope = self.parent_in_scope(child, base.written);
+        let admits = |ty: SymbolAt| admitted(self.graph.sym(ty).kind) && in_scope(ty);
         if base.written_from_root {
             let mut located = self.located_base_types(base, child);
             located.retain(|&ty| admits(ty));
