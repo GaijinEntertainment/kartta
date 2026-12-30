@@ -21,7 +21,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::{tree, write};
 use kartta_fs::{
     BuildError, BuildOptions, BuildOutcome, CancelToken, Case, Content, ContentIndexStorage,
-    ContentVisitor, Cut, Filter, GrepOptions, Index, LineKind, Matches, Narrowing, Patterns,
+    ContentVisitor, Cut, Filter, GrepOptions, GroupSearch, Index, LineKind, Matches, Narrowing,
+    Patterns,
 };
 use tempfile::TempDir;
 
@@ -1198,6 +1199,73 @@ fn a_search_through_the_index_finds_what_a_full_search_finds() {
         );
         assert_accounted(&through);
     }
+}
+
+#[test]
+fn a_group_search_takes_out_each_group_with_a_file_that_holds_a_match_and_no_other() {
+    let dir = tree(&[
+        ("code/a.rs", "fn run() {}\n"),
+        ("code/b.rs", "fn walk() {}\n"),
+        ("docs/a.md", "a runner\n"),
+        ("large/a.txt", &format!("run\n{}", "x".repeat(64))),
+        ("blob/a.txt", "\0run\n"),
+        ("blob/a.png", "run\n"),
+        ("other/a.txt", "run\n"),
+    ]);
+    let index = build(dir.path(), None).index;
+    let groups = ["code/", "docs/", "large/", "blob/"];
+    let mut search = GroupSearch::new(groups.to_vec(), 1000, 64);
+
+    let told = index.search_groups(&patterns(&[r"\brun\b"]), &mut search, |path| {
+        groups.into_iter().find(|under| path.starts_with(under))
+    });
+
+    assert_eq!(told, Ok(()));
+    assert_eq!(search.open, ["docs/", "large/", "blob/"]);
+}
+
+#[test]
+fn a_group_search_reads_the_files_it_has_left_in_index_order() {
+    let dir = tree(&[
+        ("a/1.txt", "a runner\n"),
+        ("a/2.txt", "run\n"),
+        ("b/1.txt", "run\n"),
+    ]);
+    let index = build(dir.path(), None).index;
+    let search_with = |files_left: usize| {
+        let mut search = GroupSearch::new(vec!["a/", "b/"], files_left, 1024);
+        let told = index.search_groups(&patterns(&[r"\brun\b"]), &mut search, |path| {
+            Some(if path.starts_with("a/") { "a/" } else { "b/" })
+        });
+        assert_eq!(told, Ok(()));
+        (search.open, search.files_left)
+    };
+
+    assert_eq!(search_with(0), (vec!["a/", "b/"], 0));
+    assert_eq!(search_with(1), (vec!["a/", "b/"], 0));
+    assert_eq!(search_with(2), (vec!["b/"], 0));
+    assert_eq!(search_with(4), (vec![], 1));
+}
+
+#[test]
+fn a_group_search_that_no_index_narrows_reads_nothing_and_says_why() {
+    let dir = tree(&[("a.txt", "needle\n")]);
+    let search_every = |index: &Index, pattern: &str| {
+        let mut search = GroupSearch::new(vec![()], 1000, 1024);
+        let told = index.search_groups(&patterns(&[pattern]), &mut search, |_| Some(()));
+        (told, search.files_left)
+    };
+    let indexed = build(dir.path(), None).index;
+
+    assert_eq!(search_every(&indexed, "needle"), (Ok(()), 999));
+    assert_eq!(
+        search_every(&indexed, "ne"),
+        (Err(Narrowing::NoTrigram), 1000)
+    );
+    assert_eq!(
+        search_every(&index(dir.path()), "needle"),
+        (Err(Narrowing::NoIndex), 1000)
+    );
 }
 
 #[test]
