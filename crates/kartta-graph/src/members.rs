@@ -12,7 +12,7 @@ use crate::extensions::only;
 use crate::resolve::{
     Bound, Call, Cascade, THROUGH_INCLUDES_MAX_DEFINITIONS, UseMiss, derived, derives,
 };
-use crate::scope::{Shape, fields_spelled};
+use crate::scope::{Scoped, Shape, fields_spelled};
 use crate::stored::SymbolAt;
 use crate::strings::Str;
 use crate::twins::{Twin, kept, unargued};
@@ -715,8 +715,9 @@ impl<'g> Cascade<'g> {
     // constraint: a type is seen from `scope`'s file where it declares it, else from the one file of those it includes
     // that does and that no nearer namespace hides, else as the one type of the innermost namespace around `scope` that
     // the language's `NamespaceTypes` reads by qualified name, else from the one file of the directories it
-    // dot-imports; where a script pastes its includes in, the one file its includes reach in turn that declares it
-    // stands in for the last two
+    // dot-imports; where a script pastes its includes in, past `scope`'s file the type is the one that the files it
+    // includes offer, else the files those reach in turn, else the type that the files including `scope`'s offer, each
+    // its own before what it includes; two files that declare it at one of these steps leave it unseen
     pub(crate) fn type_seen_from(
         &self,
         scope: SymbolAt,
@@ -727,6 +728,9 @@ impl<'g> Cascade<'g> {
         if let Some(ty) = self.types_named(file, written).find(|&ty| in_scope(ty)) {
             return Some(ty);
         }
+        if self.conventions.include_reach == IncludeReach::Script {
+            return self.type_pasted_into(file, written, in_scope);
+        }
         let includes = self.includes(file);
         let declared = includes
             .iter()
@@ -734,22 +738,6 @@ impl<'g> Cascade<'g> {
         let class_of = |ty| Some(self.qualified_name(ty));
         if let Some(ty) = (self.nearest_import((scope, written), declared, class_of)).ok()? {
             return Some(ty);
-        }
-        if self.conventions.include_reach == IncludeReach::Script {
-            let closure = OnceCell::new();
-            let in_closure = |target: u32| {
-                (closure.get_or_init(|| self.closure(file)))
-                    .binary_search(&target)
-                    .is_ok()
-            };
-            let reached = (self.last_named(written))
-                .chunk_by(|left, right| left.file == right.file)
-                .filter(|named| in_closure(named[0].file))
-                .filter_map(|named| {
-                    (named.iter().copied())
-                        .find(|&ty| self.is_type_spelled(ty, written) && in_scope(ty))
-                });
-            return only(reached);
         }
         let dirs = OnceCell::new();
         let dot_imported = |&ty: &SymbolAt| {
@@ -766,6 +754,41 @@ impl<'g> Cascade<'g> {
             return only(held.clone()).or_else(|| only(held.filter(dot_imported)));
         }
         only(named.filter(dot_imported))
+    }
+
+    /// The type `written` names past `file`, in a language whose scripts paste their includes in.
+    fn type_pasted_into(
+        &self,
+        file: u32,
+        written: Str,
+        in_scope: impl Fn(SymbolAt) -> bool,
+    ) -> Option<SymbolAt> {
+        let declared: Vec<SymbolAt> = (self.last_named(written))
+            .chunk_by(|left, right| left.file == right.file)
+            .filter_map(|named| {
+                (named.iter().copied())
+                    .find(|&ty| self.is_type_spelled(ty, written) && in_scope(ty))
+            })
+            .collect();
+        if declared.is_empty() {
+            return None;
+        }
+        let offered_to = |file: u32| {
+            if let Some(&own) = declared.iter().find(|ty| ty.file == file) {
+                return Scoped::One(own);
+            }
+            let includes = self.includes(file);
+            let direct = one_of(declared.iter().filter(|ty| includes.contains(&ty.file)));
+            if direct != Scoped::Nothing {
+                return direct;
+            }
+            one_of(declared.iter().filter(|ty| self.reaches(file, ty.file)))
+        };
+        match offered_to(file) {
+            Scoped::One(ty) => Some(ty),
+            Scoped::Several => None,
+            Scoped::Nothing => self.offered_by_includers(file, offered_to),
+        }
     }
 
     // constraint: C# looks a name up in the namespace around it, then in what the using directives of that namespace's
@@ -914,6 +937,14 @@ impl<'g> Cascade<'g> {
             .strings
             .resolve(self.graph.sym(at).qualified_name);
         self.ends_chain(qualified, written)
+    }
+}
+
+fn one_of<'t>(mut types: impl Iterator<Item = &'t SymbolAt>) -> Scoped {
+    match (types.next(), types.next()) {
+        (None, _) => Scoped::Nothing,
+        (Some(&ty), None) => Scoped::One(ty),
+        (Some(_), Some(_)) => Scoped::Several,
     }
 }
 
