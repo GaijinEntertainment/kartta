@@ -594,6 +594,7 @@ fn given_unlisted(draft: &mut Draft<'_, '_>, left_out: &ImplementorsLeftOut) {
 /// The lines that end a symbol's section: what the walk, the implementors and the overrides left out, why it has no
 /// use, and the sites of its name that bound none.
 fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
+    draft.pieces.extend(unfollowed(usages).map(Piece::Line));
     if usages.unexpanded > 0 {
         draft.line(format!(
             "{} {} calls away not followed further",
@@ -601,9 +602,10 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
             usages.depth
         ));
     }
-    if let Some((whole, turned_away)) = usages.turned_away {
+    if let Some((cap, whole, turned_away)) = usages.turned_away {
         draft.line(format!(
-            "the walk stopped at {WALKED} symbols: levels past {whole} are partial, {turned_away} callers turned away"
+            "the walk stopped at {cap} symbols: levels past {whole} are partial, {} turned away",
+            counted(turned_away, "caller", "callers")
         ));
     }
     let left_out = &usages.implementors_left_out;
@@ -688,6 +690,30 @@ fn unbound<'s, 'g>(
         sites,
         vendored: vendored.len(),
         total,
+    }
+}
+
+/// The line that says which direct users of a symbol the depth the call asked for does not follow, when it is past the
+/// first and there are any.
+fn unfollowed(usages: &Usages<'_>) -> Option<String> {
+    let depth = usages.depth;
+    match usages.unfollowed {
+        _ if depth == 1 => None,
+        None => Some(format!(
+            "depth {depth} reaches no further for this {}, which lists its direct users alone; find_usages of a \
+             function, a method or a macro among them by name follows its callers",
+            kind(usages.symbol.kind)
+        )),
+        Some(0) => None,
+        Some(users) => Some(format!(
+            "{} not run it, so depth {depth} does not follow {} callers",
+            counted(users, "direct user does", "direct users do"),
+            if users == 1 {
+                "that user's"
+            } else {
+                "those users'"
+            }
+        )),
     }
 }
 

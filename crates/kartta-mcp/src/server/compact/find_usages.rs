@@ -6,8 +6,9 @@
 //!   read in this order: a file the index holds, for the users of all it defines; `path:start-end` or `path:line` of
 //!   one, for what an edit of those lines reaches; `Name@path` or `Name@path:line`, the definitions under that path or
 //!   starting on that line; else a name or `Owner.name`. `depth` follows 1 to [`DEEPEST`] levels of callers of a name,
-//!   1 by default; a file lists the direct users of its definitions at any depth, and says so past 1. `language` keeps
-//!   the graphs it names, a file or a span of another graph answering so.
+//!   1 by default. A file, and a symbol whose users run none of its code, as a plain field, a constant, an auto
+//!   property or a type no code calls, lists direct users at any depth, and says so past 1. `language` keeps the
+//!   graphs it names, a file or a span of another graph answering so.
 //! - **`exact`.** `exact: true` lists only the uses the explicit set leaves unmarked: the callers walk takes
 //!   `SAME_FILE` as its floor, so a deeper level follows exact calls alone, and the other uses and file-level users
 //!   bound below it are dropped. A section counts what it left out, the callers and file-level users the walk's floor
@@ -17,10 +18,13 @@
 //!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
 //!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
 //!   a field and the deeper levels; for a type others name as a parent, its implementations, and for a method, the
-//!   methods that override or implement it, at most [`IMPLEMENTORS`] of each. For a C# property, a callers walk one
-//!   level deep, with no cap, as its references have none, adds the users that reach it only through the property of
-//!   a parent it stands for. A name's queries of one graph share what they resolve, so that graph resolves the name
-//!   once for them all.
+//!   methods that override or implement it, at most [`IMPLEMENTORS`] of each. For a property that writes an accessor
+//!   with a body, C#'s or Kotlin's, a callers walk one level deep, with no cap, as its references have none, adds, for
+//!   C#, the users that reach it only through the property of a parent it stands for; at a depth past 1, a walk that
+//!   stops at [`WALKED`] symbols, or at the direct users where they are more, adds the callers of the users that run
+//!   such an accessor. Past that depth a walked section counts the direct users whose callers no level follows, since
+//!   they do not run the symbol: a function read as a value, a type named in a signature. A name's queries of one graph
+//!   share what they resolve, so that graph resolves the name once for them all.
 //!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
 //!   includers, the references of each type it defines for its uses as a type and of each function or method read as
 //!   a value for those reads, and the implementations of each type others name as a parent; uses inside the file are
@@ -332,8 +336,12 @@ pub(super) struct Usages<'g> {
     pub(super) overrides_unlisted: usize,
     /// The caller levels the call asked for, and what the walk over them left out.
     pub(super) depth: u32,
+    /// How many of its direct users the levels past the first do not follow, since no use of theirs runs it. `None`
+    /// where no use of the symbol runs it, as for a plain field, a constant or a type no code calls.
+    pub(super) unfollowed: Option<usize>,
     pub(super) unexpanded: usize,
-    pub(super) turned_away: Option<(u32, usize)>,
+    /// Where the walk's cap stopped it: that cap, the last level it holds whole, and how many callers it turned away.
+    pub(super) turned_away: Option<(usize, u32, usize)>,
     pub(super) local_value: bool,
     /// The uses of the symbol's kind its graph records nowhere, as its language's conventions state them.
     pub(super) unrecorded: Option<&'static str>,
@@ -622,9 +630,7 @@ impl<'g> Ask<'g, '_> {
             .flatten();
         let mut rows: Vec<Row<'g>> = Vec::new();
         let mut top_level = references.file_scope.clone();
-        let mut walked = Walked::default();
         if let Some(walk) = &walk {
-            walked = Walked::of(walk, self.depth);
             rows.extend(walk.reached.iter().map(caller));
             rows.extend(walk.self_call.iter().map(|own| Row {
                 file: symbol.file,
@@ -653,17 +659,24 @@ impl<'g> Ask<'g, '_> {
             confidence: site.confidence,
             in_closure: site.in_closure,
         }));
-        if walk.is_none() {
-            rows.extend(users_through_a_parent(graph, queries, &symbol));
+        let property = (walk.is_none())
+            .then(|| self.property(graph, queries, &symbol))
+            .flatten();
+        if let Some(property) = &property {
+            let unlisted = |user: &&kartta::Reached<'g>| user.depth > 1 || user.through.is_some();
+            rows.extend(property.reached.iter().filter(unlisted).map(caller));
+            top_level.extend(&property.file_scope);
         }
+        let run = walk.as_ref().or(property.as_ref());
+        let walked = (run.map(|walk| Walked::of(walk, self.depth))).unwrap_or_default();
         let (implementors, implementors_left_out) = implementors(graph, &symbol);
         rows.extend(implementors);
         let (overrides, overrides_unlisted) = overrides(graph, &symbol);
         rows.extend(overrides);
-        let loose = left_out_below(self.floor, walk.as_ref(), &mut rows, &mut top_level);
-        let callable = walk.is_some();
+        let loose = left_out_below(self.floor, walk.as_ref(), &mut rows, &mut top_level)
+            + property.as_ref().map_or(0, |walk| walk.below_confidence);
         let (ambiguous, ambiguous_uses): (Vec<Ambiguous<'g>>, Vec<Ambiguous<'g>>) =
-            (references.ambiguous_sites.iter()).partition(|site| !callable || site.call);
+            (references.ambiguous_sites.iter()).partition(|site| walk.is_none() || site.call);
         Usages {
             family,
             symbol,
@@ -676,12 +689,71 @@ impl<'g> Ask<'g, '_> {
             implementors_left_out,
             overrides_unlisted,
             depth: self.depth,
+            unfollowed: run.map(|walk| self.unfollowed(walk, references)),
             unexpanded: walked.unexpanded,
             turned_away: walked.turned_away,
             local_value: references.local_value,
             unrecorded: unrecorded(graph, symbol.kind),
             loose,
         }
+    }
+
+    /// The walk over the uses of `symbol` where it is a property whose signature writes an accessor with a body, as
+    /// C#'s and Kotlin's do: its direct users that run such an accessor, with no cap and at any confidence, those that
+    /// reach it only through the property of a parent it stands for among them, and past the first level their callers,
+    /// while fewer symbols than their [`cap`] are reached.
+    fn property(
+        &self,
+        graph: &'g Graph,
+        queries: &mut Queries<'g>,
+        symbol: &Definition<'g>,
+    ) -> Option<Walk<'g>> {
+        let may_run = match symbol.kind {
+            SymbolKind::Field => true,
+            SymbolKind::Variable | SymbolKind::Constant => self.depth > 1,
+            _ => false,
+        };
+        let direct = (may_run && graph.conventions().accessor_words.is_some())
+            .then(|| queries.callers(pinned(symbol), Limits::new(1)))
+            .flatten()
+            .filter(|walk| walk.accessor)?;
+        if self.depth == 1 {
+            return Some(direct);
+        }
+        let limits = Limits::new(self.depth)
+            .with_max_symbols(cap(direct.reached.len()))
+            .with_min_confidence(self.floor);
+        let mut walk = queries.callers(pinned(symbol), limits)?;
+        walk.below_confidence -= (direct.reached.iter().map(|user| user.confidence))
+            .chain(direct.self_call.iter().map(|own| own.confidence))
+            .filter(|&confidence| confidence < self.floor)
+            .count();
+        walk.reached.retain(|caller| caller.depth > 1);
+        walk.reached.extend(direct.reached);
+        Some(walk)
+    }
+
+    /// How many direct users of `references`' symbol have their callers at no level: those `walk` does not reach above
+    /// the last level asked. Their uses do not run the symbol, as a read of a function as a value, a type named in a
+    /// signature, or a read of a property whose setter alone has a body; one that also calls a caller is reached a
+    /// level or more later, and the last level's callers are not followed. None at a depth of 1, nor where the cap
+    /// stopped `walk` among the direct users, so that it follows none of them.
+    fn unfollowed(&self, walk: &Walk<'g>, references: &References<'g>) -> usize {
+        if self.depth == 1 || walk.whole_depth == 0 {
+            return 0;
+        }
+        let mut users: HashSet<Definition<'_>> = (references.sites.iter())
+            .filter(|site| site.confidence >= self.floor)
+            .map(|site| site.site_of)
+            .collect();
+        users.remove(&references.symbol);
+        let followed = (walk.reached.iter())
+            .filter(|reached| reached.depth < self.depth)
+            .filter(|reached| reached.confidence >= self.floor);
+        for reached in followed {
+            users.remove(&reached.symbol);
+        }
+        users.len()
     }
 
     /// The users of every definition `file` holds, from the other files: one analysis of the whole file, and for each
@@ -801,11 +873,17 @@ struct Pick<'p, 'g> {
     references: Option<References<'g>>,
 }
 
+/// How many symbols a walk that lists `direct` users stops at: [`WALKED`], or the symbol it starts from and those users
+/// where they are more.
+fn cap(direct: usize) -> usize {
+    WALKED.max(direct + 1)
+}
+
 /// What a walk over callers left out past the levels it lists.
 #[derive(Debug, Default)]
 struct Walked {
     unexpanded: usize,
-    turned_away: Option<(u32, usize)>,
+    turned_away: Option<(usize, u32, usize)>,
 }
 
 impl Walked {
@@ -818,9 +896,10 @@ impl Walked {
             } else {
                 0
             },
-            turned_away: walk
-                .truncated
-                .then_some((walk.whole_depth, walk.turned_away)),
+            turned_away: walk.truncated.then(|| {
+                let direct = walk.reached.iter().filter(|user| user.depth == 1);
+                (cap(direct.count()), walk.whole_depth, walk.turned_away)
+            }),
         }
     }
 }
@@ -1017,22 +1096,6 @@ fn left_out_below<'g>(
         kept
     });
     left_out
-}
-
-/// The definitions that reach `symbol`, a property whose accessors its signature writes, as C#'s, only through the
-/// property of a base class or an interface that it stands for: its own sites hold no use of theirs.
-fn users_through_a_parent<'g>(
-    graph: &'g Graph,
-    queries: &mut Queries<'g>,
-    symbol: &Definition<'g>,
-) -> impl Iterator<Item = Row<'g>> {
-    (symbol.kind == SymbolKind::Field && graph.conventions().accessor_words.is_some())
-        .then(|| queries.callers(pinned(symbol), Limits::new(1)))
-        .flatten()
-        .into_iter()
-        .flat_map(|walk| walk.reached)
-        .filter(|reached| reached.through.is_some())
-        .map(|reached| caller(&reached))
 }
 
 /// A caller a walk reached, as a row of its call.

@@ -594,6 +594,442 @@ fn depth_follows_the_callers_of_the_callers_a_level_each() {
 }
 
 #[test]
+fn depth_follows_the_callers_of_a_csharp_property_s_users_as_it_does_a_method_s() {
+    let tree = tree(&[(
+        "Fx.cs",
+        "namespace Fx;\n\npublic class Box\n{\n    public int Size => Measure();\n    \
+         public int GetSize() => Measure();\n    private int Measure() => 1;\n}\n\npublic class Use\n{\n    \
+         public int Near(Box box) => box.Size;\n    public int Far(Box box) => Near(box);\n    \
+         public int NearCall(Box box) => box.GetSize();\n    public int FarCall(Box box) => NearCall(box);\n}\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let one = usages(&mut client, tree.path(), &json!({"of": "Box.Size"}));
+    let property = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Box.Size", "depth": 2}),
+    );
+    let method = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Box.GetSize", "depth": 2}),
+    );
+
+    assert_eq!(
+        one,
+        "== Fx.Box.Size (csharp field) Fx.cs:5: 1 read in 1 file\n\
+         Fx.cs\n\
+         \x20 12: public int Near(Box box) => box.Size;  [read in Fx.Use.Near]"
+    );
+    assert_eq!(
+        property,
+        format!(
+            "{one}\n\
+             -- 2 calls away: 1 caller in 1 file\n\
+             Fx.cs\n\
+             \x20 13: public int Far(Box box) => Near(box);  [call in Fx.Use.Far]\n\
+             1 caller 2 calls away not followed further"
+        )
+    );
+    assert!(
+        method.ends_with(
+            "-- 2 calls away: 1 caller in 1 file\n\
+             Fx.cs\n\
+             \x20 15: public int FarCall(Box box) => NearCall(box);  [call in Fx.Use.FarCall]\n\
+             1 caller 2 calls away not followed further"
+        ),
+        "{method}"
+    );
+}
+
+#[test]
+fn a_property_that_reads_itself_is_none_of_the_users_no_level_follows() {
+    let tree = tree(&[(
+        "Box.cs",
+        "public class Box\n{\n    private Box parent;\n    public int Depth => parent.Depth + 1;\n    \
+         public int Near() => Depth;\n}\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Box.Depth", "depth": 2}),
+    );
+
+    assert_eq!(
+        answer,
+        "== Box.Depth (csharp field) Box.cs:4: 2 reads in 1 file\n\
+         Box.cs\n\
+         \x20 4: public int Depth => parent.Depth + 1;  [read in Box.Depth]\n\
+         \x20 5: public int Near() => Depth;  [read in Box.Near]"
+    );
+}
+
+#[test]
+fn depth_follows_the_callers_of_a_user_that_reaches_a_property_through_an_interface() {
+    let tree = tree(&[(
+        "Shapes.cs",
+        "namespace Demo;\n\npublic interface IShape { int Area { get; } }\n\n\
+         public class Square : IShape\n{\n    public int Area => 1;\n}\n\npublic class Box\n{\n    \
+         public int Through(IShape shape) => shape.Area;\n    public int Above(IShape shape) => Through(shape);\n    \
+         public int Top(IShape shape) => Above(shape);\n}\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Square.Area", "depth": 3}),
+    );
+
+    assert_eq!(
+        answer,
+        "== Demo.Square.Area (csharp field) Shapes.cs:7: 1 call in 1 file\n\
+         Shapes.cs\n\
+         \x20 12: public int Through(IShape shape) => shape.Area;  \
+         [call through Demo.IShape.Area in Demo.Box.Through]\n\
+         -- 2 calls away: 1 caller in 1 file\n\
+         Shapes.cs\n\
+         \x20 13: public int Above(IShape shape) => Through(shape);  [call in Demo.Box.Above]\n\
+         -- 3 calls away: 1 caller in 1 file\n\
+         Shapes.cs\n\
+         \x20 14: public int Top(IShape shape) => Above(shape);  [call in Demo.Box.Top]\n\
+         1 caller 3 calls away not followed further"
+    );
+}
+
+#[test]
+fn depth_follows_a_kotlin_property_s_users_that_run_an_accessor_and_counts_the_others() {
+    let tree = tree(&[(
+        "box.kt",
+        "package fx\n\nclass Box {\n    val size: Int get() = measure()\n    var kept: Int = 0\n        \
+         set(value) { field = value; measure() }\n    fun measure(): Int = 1\n}\n\n\
+         val wide: Int get() = Box().measure()\n\n\
+         fun near(box: Box): Int = box.size\nfun far(box: Box): Int = near(box)\n\
+         fun load(box: Box): Int = box.kept\nfun aboveLoad(box: Box): Int = load(box)\n\
+         fun save(box: Box) { box.kept = 2 }\nfun aboveSave(box: Box) { save(box) }\n\
+         fun top(): Int = wide\nfun aboveTop(): Int = top()\n",
+    )]);
+    let mut client = compact(tree.path());
+    let mut ask = |of: &str| usages(&mut client, tree.path(), &json!({"of": of, "depth": 2}));
+
+    let size = ask("Box.size");
+    let kept = ask("Box.kept");
+    let wide = ask("wide");
+
+    assert!(
+        size.contains("[read in fx.near]")
+            && size.contains("-- 2 calls away: 1 caller in 1 file\n")
+            && size.contains("[call in fx.far]"),
+        "{size}"
+    );
+    assert!(
+        kept.contains("[read in fx.load]")
+            && kept.contains("[write in fx.save]")
+            && kept.contains("-- 2 calls away: 1 caller in 1 file\n")
+            && kept.contains("[call in fx.aboveSave]")
+            && !kept.contains("[call in fx.aboveLoad]"),
+        "{kept}"
+    );
+    assert!(
+        kept.contains(
+            "1 direct user does not run it, so depth 2 does not follow that user's callers"
+        ),
+        "{kept}"
+    );
+    assert!(
+        wide.contains("[read in fx.top]")
+            && wide.contains("-- 2 calls away: 1 caller in 1 file\n")
+            && wide.contains("[call in fx.aboveTop]"),
+        "{wide}"
+    );
+}
+
+#[test]
+fn exact_counts_a_loosely_bound_user_of_a_property_and_its_callers_once_at_a_depth_past_the_first()
+{
+    let tree = tree(&[
+        (
+            "Box.cs",
+            "namespace A;\n\npublic class Box\n{\n    public int Sized => 1;\n    \
+             public int Kept { get; set { field = value; } }\n}\n\npublic class Use\n{\n    \
+             public int Loose() { var box = Outside.Make(); return box.Sized; }\n    \
+             public int AboveLoose() => Loose();\n    public int Near(Box box) => box.Sized;\n    \
+             public int Far(Box box) => Near(box);\n    \
+             public int LooseRead() { var box = Outside.Make(); return box.Kept; }\n    \
+             public void Save(Box box) { box.Kept = 1; }\n}\n",
+        ),
+        (
+            "Other.cs",
+            "namespace B;\n\npublic class Other\n{\n    \
+             public int LooseFar(Box box) { var use = Outside.Make(); return use.Near(box); }\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Box.Sized", "depth": 2, "exact": true}),
+    );
+    let set = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Box.Kept", "depth": 2, "exact": true}),
+    );
+
+    assert_eq!(
+        answer,
+        "== A.Box.Sized (csharp field) Box.cs:5: 1 read in 1 file\n\
+         Box.cs\n\
+         \x20 13: public int Near(Box box) => box.Sized;  [read in A.Use.Near]\n\
+         -- 2 calls away: 1 caller in 1 file\n\
+         Box.cs\n\
+         \x20 14: public int Far(Box box) => Near(box);  [call in A.Use.Far]\n\
+         1 caller 2 calls away not followed further\n\
+         exact left out 2 uses bound loosely; a call without it lists every use",
+        "the loosely bound user and the loosely bound caller of the exact one"
+    );
+    assert_eq!(
+        set,
+        "== A.Box.Kept (csharp field) Box.cs:6: 1 write in 1 file\n\
+         Box.cs\n\
+         \x20 16: public void Save(Box box) { box.Kept = 1; }  [write in A.Use.Save]\n\
+         exact left out 1 use bound loosely; a call without it lists every use",
+        "a user that exact leaves out is not counted among those no level follows"
+    );
+}
+
+#[test]
+fn exact_counts_a_property_s_loosely_bound_read_of_itself_once_at_every_depth() {
+    let tree = tree(&[(
+        "Node.cs",
+        "namespace A;\n\npublic class Node\n{\n    public Node Parent() => this;\n    \
+         public int Height => Parent().Height;\n    public int Root => Parent().Depth;\n    \
+         public int Depth => 1;\n}\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    for name in ["Node.Height", "Node.Depth"] {
+        for depth in 1..=3 {
+            let answer = usages(
+                &mut client,
+                tree.path(),
+                &json!({"of": name, "depth": depth, "exact": true}),
+            );
+            assert!(
+                answer.contains(
+                    "\nexact left out 1 use bound loosely; a call without it lists every use"
+                ),
+                "{name} at depth {depth}: {answer}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_property_with_five_hundred_direct_users_lists_them_all_and_counts_the_callers_its_walk_turned_away()
+ {
+    let mut users = String::new();
+    for at in 0..510 {
+        let _ = writeln!(
+            users,
+            "    public int Read{at}(Square square) => square.Area;"
+        );
+    }
+    let tree = tree(&[(
+        "Shapes.cs",
+        &format!(
+            "namespace Demo;\n\npublic class Square\n{{\n    public int Area => 1;\n}}\n\n\
+             public class Box\n{{\n{users}    \
+             public int Above(Square square) => Read0(square);\n}}\n"
+        ),
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Demo.Square.Area", "depth": 2}),
+    );
+
+    assert!(
+        answer.starts_with("== Demo.Square.Area (csharp field) Shapes.cs:5: 510 reads in 1 file\n"),
+        "{answer}"
+    );
+    assert!(
+        answer.ends_with(
+            "the walk stopped at 511 symbols: levels past 1 are partial, 1 caller turned away"
+        ),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_type_and_a_function_count_the_direct_users_that_do_not_run_them_past_the_first_depth() {
+    let tree = tree(&[
+        (
+            "Extra.cs",
+            "public class Block { }\n\npublic class Factory\n{\n    public Block Create() => new Block();\n    \
+         public Block Above() => Create();\n    public bool Named(Block block) => block != null;\n    \
+         public bool AboveNamed() => Named(null);\n    public bool Both(Block block) => new Block() == block;\n}\n",
+        ),
+        (
+            "run.ts",
+            "function run() { return 1; }\nfunction calls() { return run(); }\nfunction above() { return calls(); }\n\
+             function reads() { return run; }\nfunction aboveReads() { return reads(); }\n\
+             function readsToo() { return [run]; }\nfunction callsAndReads() { run(); return run; }\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+    let mut ask =
+        |of: &str, depth: u32| usages(&mut client, tree.path(), &json!({"of": of, "depth": depth}));
+
+    let (named, constructed) = (ask("Block", 1), ask("Block", 2));
+    let (read, called) = (ask("run", 1), ask("run", 2));
+    let followed = ask("Factory.Create", 2);
+
+    assert_eq!(
+        constructed,
+        format!(
+            "{named}\n\
+             -- 2 calls away: 1 caller in 1 file\n\
+             Extra.cs\n\
+             \x20 6: public Block Above() => Create();  [call in Factory.Above]\n\
+             2 direct users do not run it, so depth 2 does not follow those users' callers\n\
+             1 caller 2 calls away not followed further"
+        ),
+        "`Named`, and `Above`, which names the type and calls the method that constructs it"
+    );
+    assert_eq!(
+        called,
+        format!(
+            "{read}\n\
+             -- 2 calls away: 1 caller in 1 file\n\
+             run.ts\n\
+             \x20 3: function above() {{ return calls(); }}  [call in above]\n\
+             2 direct users do not run it, so depth 2 does not follow those users' callers\n\
+             1 caller 2 calls away not followed further"
+        )
+    );
+    assert!(!followed.contains("not run it"), "{followed}");
+}
+
+#[test]
+fn a_user_the_walk_reaches_only_at_the_last_level_is_one_whose_callers_no_level_follows() {
+    let tree = tree(&[(
+        "run.ts",
+        "function target() { return 1; }\nfunction a() { return target(); }\n\
+         function x() { a(); return target; }\nfunction aboveX() { return x(); }\n",
+    )]);
+    let mut client = compact(tree.path());
+    let mut ask = |depth: u32| {
+        usages(
+            &mut client,
+            tree.path(),
+            &json!({"of": "target", "depth": depth}),
+        )
+    };
+
+    let (direct, last, followed) = (ask(1), ask(2), ask(3));
+
+    let second = format!(
+        "{direct}\n\
+         -- 2 calls away: 1 caller in 1 file\n\
+         run.ts\n\
+         \x20 3: function x() {{ a(); return target; }}  [call in x]\n"
+    );
+    assert_eq!(
+        last,
+        format!(
+            "{second}1 direct user does not run it, so depth 2 does not follow that user's callers\n\
+             1 caller 2 calls away not followed further"
+        )
+    );
+    assert_eq!(
+        followed,
+        format!(
+            "{second}-- 3 calls away: 1 caller in 1 file\n\
+             run.ts\n\
+             \x20 4: function aboveX() {{ return x(); }}  [call in aboveX]\n\
+             1 caller 3 calls away not followed further"
+        )
+    );
+}
+
+#[test]
+fn a_function_whose_direct_callers_the_cap_cut_names_none_of_them_as_a_user_that_does_not_run_it() {
+    let mut users = String::new();
+    for at in 0..510 {
+        let _ = writeln!(users, "function call{at}() {{ return run(); }}");
+    }
+    let tree = tree(&[(
+        "run.ts",
+        &format!("function run() {{ return 1; }}\n{users}"),
+    )]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "run", "depth": 2}));
+
+    assert!(
+        answer.ends_with(
+            "the walk stopped at 500 symbols: levels past 0 are partial, 11 callers turned away"
+        ),
+        "{answer}"
+    );
+    assert!(!answer.contains("not run it"), "{answer}");
+}
+
+#[test]
+fn a_symbol_no_level_past_the_first_follows_says_it_lists_direct_users_alone() {
+    let tree = tree(&[
+        (
+            "Fx.cs",
+            "namespace Fx;\n\npublic interface IBox { }\n\npublic class Box\n{\n    public int Plain;\n    \
+             public const int Limit = 3;\n    public int Auto { get; set; }\n}\n\npublic class Use\n{\n    \
+             public int Near(Box box) => box.Plain + box.Auto + Box.Limit;\n    \
+             public int Far(Box box) => Near(box);\n    public void Takes(IBox box) { }\n}\n",
+        ),
+        (
+            "box.ts",
+            "export class Crate {\n  wide = 1;\n  get size(): number { return 1; }\n}\n\
+             export function near(box: Crate) { return box.size; }\n\
+             export function far(box: Crate) { return near(box); }\n\
+             export function plain(box: Crate) { return box.wide; }\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    for (of, kind) in [
+        ("Fx.Box.Plain", "field"),
+        ("Fx.Box.Limit", "field"),
+        ("Fx.Box.Auto", "field"),
+        ("Fx.IBox", "interface"),
+        ("Crate.wide", "field"),
+    ] {
+        let one = usages(&mut client, tree.path(), &json!({"of": of}));
+        let two = usages(&mut client, tree.path(), &json!({"of": of, "depth": 2}));
+
+        assert_eq!(
+            two,
+            format!(
+                "{one}\ndepth 2 reaches no further for this {kind}, which lists its direct users alone; find_usages \
+                 of a function, a method or a macro among them by name follows its callers"
+            )
+        );
+    }
+    let getter = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "Crate.size", "depth": 2}),
+    );
+    assert!(getter.contains("[call in far]"), "{getter}");
+    assert!(!getter.contains("reaches no further"), "{getter}");
+}
+
+#[test]
 fn past_the_first_level_test_callers_are_counted_and_not_listed() {
     let tree = tree(&[
         ("go.mod", "module example.com/d\n\ngo 1.22\n"),
