@@ -16,12 +16,21 @@ const BANNER: Banner = Banner::new().with_lines(&["#"]);
 
 const PROGRAM: &str = "program";
 
-pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
+/// A byte to write over the source's, so that the grammar reads a statement it joined to the one before it alone.
+pub(crate) struct Rewrite {
+    pub(crate) at: usize,
+    pub(crate) byte: u8,
+}
+
+/// What `tree` extracts to, and the rewrites that part the statements it joins. `source` is the text the names are read
+/// from, whose bytes a rewritten copy keeps in place.
+pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> (RawExtraction, Vec<Rewrite>) {
     let mut emitter = Emitter {
         source,
         scopes: Vec::new(),
         flags: SymbolFlags::empty().with_generated(BANNER.opens(source)),
         raw: RawExtraction::default(),
+        misread: Vec::new(),
     };
 
     preorder(tree.root_node(), |node| {
@@ -31,7 +40,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         true
     });
 
-    emitter.raw
+    (emitter.raw, emitter.misread)
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +54,7 @@ struct Emitter<'a> {
     scopes: Vec<Scope>,
     flags: SymbolFlags,
     raw: RawExtraction,
+    misread: Vec<Rewrite>,
 }
 
 impl Emitter<'_> {
@@ -66,6 +76,9 @@ impl Emitter<'_> {
             }
             "variable_assignment" => self.variable(node),
             "command" => self.command(node, caller),
+            "word" if self.source.get(start).is_some_and(u8::is_ascii_whitespace) => {
+                self.part_line(node);
+            }
             _ => {}
         }
     }
@@ -102,6 +115,26 @@ impl Emitter<'_> {
         if top_level {
             let symbol = self.symbol(text(name, self.source), SymbolKind::Variable, node);
             self.raw.push_symbol(symbol);
+        }
+    }
+
+    // constraint: tree-sitter-bash 0.25.1 reads a line that starts with a backslash as one more word of the command on
+    // the line before, a word that starts at the line break; without the backslash it reads the line alone, but a
+    // reserved word, which the backslash makes a command name, would open or close a statement
+    fn part_line(&mut self, word: Node<'_>) {
+        let written = &self.source[word.byte_range()];
+        let blank = written
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace())
+            .count();
+        let at = word.start_byte() + blank;
+        if let [b'\\', name @ ..] = &written[blank..]
+            && name
+                .first()
+                .is_some_and(|first| first.is_ascii_alphanumeric() || b"_./".contains(first))
+            && !RESERVED_WORDS.contains(&name)
+        {
+            self.misread.push(Rewrite { at, byte: b' ' });
         }
     }
 
@@ -280,6 +313,23 @@ fn quoting_backslashes(
         None
     })
 }
+
+const RESERVED_WORDS: [&[u8]; 14] = [
+    b"case",
+    b"do",
+    b"done",
+    b"elif",
+    b"else",
+    b"esac",
+    b"fi",
+    b"for",
+    b"function",
+    b"if",
+    b"select",
+    b"then",
+    b"until",
+    b"while",
+];
 
 const EXPANSIONS: [&str; 4] = [
     "simple_expansion",
