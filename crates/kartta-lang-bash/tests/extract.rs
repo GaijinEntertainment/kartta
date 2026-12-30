@@ -154,6 +154,66 @@ fn an_assignment_in_a_top_level_compound_command_is_a_global_and_a_command_prefi
 }
 
 #[test]
+fn each_variable_of_a_line_that_sets_several_and_runs_nothing_is_a_global() {
+    for (source, expected, calls) in [
+        (
+            "x=0\na=1 b=2\nls x\nlast=1\n",
+            vec!["x", "a", "b", "last"],
+            vec!["ls"],
+        ),
+        (
+            "one=1\nfive=5 six=6 seven=7\nexport e1=1 e2=2\ntwo=2\n",
+            vec!["one", "five", "six", "seven", "e1", "e2", "two"],
+            vec![],
+        ),
+        (
+            "x=0\na= b=$(id) # why\n\n# more\n[ -n \"$x\" ] && run\n",
+            vec!["x", "a", "b"],
+            vec!["id", "run"],
+        ),
+        (
+            "x=0\na=1 b=2\nc=3\nd=4 \\\n  e=5\nf=6 \\\n  g=7 ls\n",
+            vec!["x", "a", "b", "c", "d", "e"],
+            vec!["ls"],
+        ),
+        ("x=0\r\na=1 b=2\r\nls\r\n", vec!["x", "a", "b"], vec!["ls"]),
+        ("x=0\na=1 b=2\n\\ls\n", vec!["x", "a", "b"], vec!["ls"]),
+        ("x=0\na=1 b=2\n  \\ls\n", vec!["x", "a", "b"], vec!["ls"]),
+        (
+            "x=0\na=1 b=2 # why\n\n# more\n\\ls\n",
+            vec!["x", "a", "b"],
+            vec!["ls"],
+        ),
+        (
+            "x=0\na=1 b=2\nif test -n \"$x\"; then run; fi\n",
+            vec!["x", "a", "b"],
+            vec!["test", "run"],
+        ),
+        (
+            "x=0\na=1 b=2\nfor f in x; do run; done\n",
+            vec!["x", "a", "b"],
+            vec!["run"],
+        ),
+        ("a=1 b=2 \\\r\n  ls\r\n", vec![], vec!["ls"]),
+        ("x=0\na=1 b=2 ls x\n", vec!["x"], vec!["ls"]),
+        ("x=0\na=1 b=2 \\\n  ls x\n", vec!["x"], vec!["ls"]),
+    ] {
+        let raw = extract(source.as_bytes());
+
+        assert_eq!(names(&raw), expected, "{source}");
+        let lines: Vec<&str> = source.lines().collect();
+        assert!(
+            raw.symbols.iter().all(
+                |symbol| lines[symbol.line as usize - 1].contains(&format!("{}=", symbol.name))
+            ),
+            "{source}"
+        );
+        let commands: Vec<&str> = raw.calls.iter().map(|call| call.callee.as_str()).collect();
+        assert_eq!(commands, calls, "{source}");
+    }
+}
+
+#[test]
 fn a_command_is_a_call_from_the_function_around_it() {
     let raw = extract(SAMPLE);
     let deploy = id_of(&raw, "deploy");

@@ -13,7 +13,8 @@ quoting. An alias name computed at run time, or one no command can spell, is no 
 
 Every variable assigned outside every function is a variable symbol. The assignment may be bare or behind `export`,
 `declare`, `readonly` or `typeset`, and it may stand in an `if` or a loop. An assignment that prefixes a command,
-`LANG=C sort`, is no symbol, and neither is one inside a function.
+`LANG=C sort`, is no symbol, and neither is one inside a function. Variables on a line that ends in a redirect,
+`a=1 b=2 >&2`, are not found.
 
 Bash has no namespaces, so the qualified name of a symbol is its name.
 
