@@ -806,7 +806,8 @@ pub enum Receivers {
     /// spell a chain of fields as C++'s does, `.inner` or `Material.textures[]`: the HLSL of the `dshl` family,
     /// whose DSHL owners are joined with `.`, which a separator would read as scopes. The graph binds a member of the
     /// owner that the [value type](crate::Symbol::value_types) of the chain's last field names, each field found in the
-    /// owner the one before it reached.
+    /// owner the one before it reached. A callee or a parent that starts with C++'s `::` is written from the root, and
+    /// a bare callee so written binds only a definition that no namespace and no type holds.
     FieldChains,
     /// As [`Receivers::Owners`], where a receiver can also spell what a call returned and the name that holds it,
     /// `mod.C()|c` for `c` after `c = mod.C()`, in a language that constructs a class by calling it. The graph binds

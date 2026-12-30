@@ -51,7 +51,8 @@
 //! `saturate(...)`, is not recorded: the compiler defines them, and a namesake a file declares is most often a
 //! stand-in for the compiler's. Neither is a member call on a parameter or a local declared as an HLSL object type,
 //! `Texture2D t` and then `t.SampleLevel(...)`, nor a call of an object's method, `SampleLevel` or `Load`, on a value
-//! whose type the file does not name, as a global's.
+//! whose type the file does not name, as a global's. A call written from the root, `::f(x)`, binds only a function
+//! that no namespace and no structure holds.
 //!
 //! # Generated code
 //!

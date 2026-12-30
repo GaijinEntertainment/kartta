@@ -21,7 +21,7 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
             // and one recorded with its template arguments names no definition
             call.callee
                 .truncate(without_own_arguments(&call.callee).len());
-            !names_a_builtin(&call.callee)
+            !names_a_builtin(call.callee.trim_start_matches("::"))
         }
         Some("") => OBJECT_METHODS.binary_search(&call.callee.as_str()).is_err(),
         Some(receiver) => !names_an_object_type(receiver),

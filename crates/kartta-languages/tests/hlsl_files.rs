@@ -801,6 +801,58 @@ fn a_bare_call_of_an_overload_keeps_the_first_overload_of_its_file() {
     assert_ne!(walk.self_call, None);
 }
 
+const ROOTED: &str = "float f(float x) { return x; }\n\
+                      struct Shape\n{\n  \
+                        float f(float x) { return ::f(x); }\n  \
+                        float g(float x) { return ::g(x); }\n  \
+                        float area(float x) { return ::f(1.0) + ::g(x); }\n\
+                      };\n";
+
+#[test]
+fn a_call_written_from_the_root_binds_the_global_function_past_the_methods_of_its_name() {
+    let block = format!("shader s\n{{\n  hlsl(ps) {{\n{ROOTED}  }}\n}}\n");
+    for (path, source, line) in [("a.hlsl", ROOTED, 1), ("s.dshl", block.as_str(), 4)] {
+        let (_tree, engine) = build(&[(path, source)]);
+        let graph = graph(&engine, path);
+
+        for caller in ["Shape::f", "Shape::area"] {
+            assert_eq!(
+                callees(graph, caller),
+                [(path, line, confidence::SAME_FILE)],
+                "{path} {caller}"
+            );
+        }
+        assert_eq!(callers(graph, "Shape::g"), [], "{path}");
+    }
+}
+
+#[test]
+fn a_call_written_from_the_root_binds_no_function_a_namespace_holds() {
+    let held = "namespace N { float f(float x) { return x * 3; } }\n";
+    let both = format!("{held}float f(float x) {{ return x; }}\n");
+    for (defining, bound) in [(held, None), (both.as_str(), Some(2))] {
+        let own = format!("{defining}float own(float x) {{ return ::f(x); }}\n");
+        let including = "#include \"defining.hlsl\"\nfloat including(float x) { return ::f(x); }\n";
+        let (_tree, engine) = build(&[
+            ("own.hlsl", &own),
+            ("defining.hlsl", defining),
+            ("including.hlsl", including),
+        ]);
+        let graph = graph(&engine, "own.hlsl");
+
+        for (caller, callee, tier) in [
+            ("own", "own.hlsl", confidence::SAME_FILE),
+            ("including", "defining.hlsl", confidence::INCLUDE),
+        ] {
+            assert_eq!(
+                callees(graph, caller),
+                Vec::from_iter(bound.map(|line| (callee, line, tier))),
+                "{caller} with the function at {bound:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_hlsl_call_binds_no_overload_by_its_scalar_arguments() {
     let (_tree, engine) = build(&[

@@ -1141,7 +1141,9 @@ impl Graph {
     }
 
     fn written_from_root<'a>(&self, written: &'a str) -> Option<&'a str> {
-        let separator = self.conventions.scope_separator?;
+        let spells_chains_as_cpp = self.conventions.receivers == Receivers::FieldChains;
+        let separator =
+            (self.conventions.scope_separator).or_else(|| spells_chains_as_cpp.then_some("::"))?;
         self.conventions
             .owner_chain_separator
             .is_none()
