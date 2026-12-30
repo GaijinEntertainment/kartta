@@ -135,6 +135,11 @@ in each configured arm, and scores the files it says it would modify against the
 drafts a suite from a history, `score` reads the transcripts again, and `selftest` runs the flow with a stand-in agent.
 An arm is an `[[arms]]` entry of the configuration, so the flow compares any MCP servers on any repository.
 
+A task that names `expected` code instead of required files is a reuse task: the agent writes the change, and the score
+says whether a line it added names code the tree already holds for the need. It does not say that the change works. For
+each arm the report also counts the calls of every tool of its servers, and for each reuse run it lists those the agent
+called before its first edit.
+
 It differs from `audit agent`, which gives the agent the kartta server as its only tool and grades the tool it picked.
 `eval` leaves the agent its built-in tools in every arm, so it shows whether what an arm adds changes the outcome.
 

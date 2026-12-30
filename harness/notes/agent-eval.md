@@ -1,6 +1,7 @@
 # Agent evaluation
 
-`harness eval`: what an agent configuration reaches when it prepares a real change, with and without an MCP server.
+`harness eval`: what an agent configuration reaches when it prepares a real change, with and without an MCP server, and
+whether it uses the code a repository holds for a need when it writes one.
 
 ## What it measures, and why it is built this way
 
@@ -19,9 +20,12 @@ to prepare a change that was really made, and counts how much of that change it 
   every required file in 8 tasks when it read the commit's full message, and in 4 when it read the intent alone
   (2026-12-11, one run per task). A statement that lists the endpoints or fields to touch can make every arm score the
   same.
-- **The agent is asked to stop before it writes code.** The prompt tells it to prepare the change and list the files it
-  would modify, and the edit tools are denied; Bash is not, so this is an instruction and not a guarantee. Writing the
-  change would add the model's coding skill to a measure meant for what the tool gave it.
+- **In a change task the agent is asked to stop before it writes code.** The prompt tells it to prepare the change and
+  list the files it would modify, and the edit tools are denied; Bash is not, so this is an instruction and not a
+  guarantee. Writing the change would add the model's coding skill to a measure meant for what the tool gave it.
+- **In a reuse task the agent writes the change.** Whether it calls the code the tree holds or writes that code a second
+  time shows only in what it wrote. The prompt tells it to implement the change and to commit, build and run nothing. It
+  says nothing about looking for existing code, since that is what the task measures.
 - **Every arm runs the same agent.** An arm differs from the baseline only in the MCP servers it adds, the setup that
   builds their index, and an optional instruction text. A difference between two arms belongs to all they differ in:
   an arm with a server and no instruction text shows the server, and the same arm with the text shows both.
@@ -62,6 +66,20 @@ stays outside the repository.
   forgot is right, and the count holds it against the answer. Read the extra files of a surprising row in `scores.json`
   before you conclude from them.
 
+### Reuse tasks
+
+A task with `expected` in place of `required` is a reuse task, and one suite may hold both kinds. `eval mine` drafts
+change tasks only.
+
+```json
+{"id": "page-orders", "commit": "<sha>", "statement": "Let a caller page through the orders.", "expected": ["clampPage"]}
+```
+
+- **Take a commit whose parent holds the code** that meets the need.
+- **State the need** and neither the name of that code nor that the tree holds it.
+- **List in `expected` each identifier whose use counts**, as a function and the type that wraps it. A name that other
+  code of the change could hold, such as `parse`, counts where it means something else.
+
 ## Running it
 
 ```sh
@@ -70,25 +88,29 @@ harness/harness eval run suite.json <out-dir> --arms base,kartta --runs 3
 harness/harness eval score suite.json <out-dir>
 ```
 
-- `run` extracts each task's parent commit once and clones it per arm, copy-on-write where the filesystem has it. The
-  agent keeps Bash, so it can write into its checkout, which the runs of one task and arm share. `run` ends with the
-  files written in each checkout since its setup: a checkout it lists gave its later runs another tree. To run
-  that task and arm again, remove `<out-dir>/trees/<task>/<arm>`, the `<arm>.ready` file beside it and the transcripts
+- `run` checks each task's parent commit out once and clones it per arm, copy-on-write where the filesystem has it. The
+  agent keeps Bash, so it can write into its checkout, which the runs of one change task and arm share. `run` ends with
+  the files written in each checkout since its setup: a checkout it lists gave its later runs another tree. To run that
+  task and arm again, remove `<out-dir>/trees/<task>/<arm>`, the `<arm>.ready` file beside it and the transcripts
   `<out-dir>/runs/<task>.<arm>.*`.
+- Each run of a reuse task has a checkout of its own, `<out-dir>/trees/<task>/<arm>/<run>`, and the arm's `setup` runs
+  in each. A run that did not finish starts again in a new one. `<out-dir>/runs/<task>.<arm>.<run>.diff` compares it
+  with the tree as the setup left it, so it holds what changed since then, a file the arm's server wrote included. A
+  file the run moved appears as removed and added.
 - The prompt tells the agent to read and search nothing outside its checkout, as an instruction and not a guarantee. In
   a trial on 2026-12-11, 4 of 19 runs searched the whole disk for a directory by name, which can reach another copy of
-  the repository that holds the answer. The report lists each finished run whose `Read`, `Grep`, `Glob` or `Bash` calls
-  named a path outside its checkout, with the count of such calls and the first outside path of each, up to five. `Glob`
-  counts by its `pattern` too, `Grep` by its `path` alone. A `Bash` command counts by the absolute and `~` paths its
-  text holds, `/dev/` aside, so a command that leaves the checkout another way goes uncounted, and a search pattern in a
-  command that starts with `/` counts as a path: read the listed paths before you conclude.
+  the repository that holds the answer. The report lists each finished run whose `Read`, `Grep`, `Glob`, `Bash` or edit
+  calls named a path outside its checkout, with the count of such calls and the first outside path of each, up to five.
+  `Glob` counts by its `pattern` too, `Grep` by its `path` alone. A `Bash` command counts by the absolute and `~` paths
+  its text holds, `/dev/` aside, so a command that leaves the checkout another way goes uncounted, and a search pattern
+  in a command that starts with `/` counts as a path: read the listed paths before you conclude.
 - A run ends when its answer is written, and `run` then stops the processes the agent left. A shell left in the
   background would hold the run, and its place among the parallel runs, until the shell ended.
 - `--no-memory-writes` adds to every arm's prompt that the agent writes to no memory, note store or knowledge base. Pass
   it when the client keeps a memory between runs, its own or a plugin's: what one run saves, a later run of the task
   reads. It is an instruction too.
-- A run whose transcript holds a result is not asked again, so a stopped `run` continues where it ended and more
-  `--runs` add to the ones made.
+- A run whose transcript holds a result, for a reuse run beside its diff, is not asked again, so a stopped `run`
+  continues where it ended and more `--runs` add to the ones made.
 - `scores.json` holds every task and arm scored in the out-dir. A `run` or `score` of some of them replaces the rows of
   those it grades and keeps the others' rows while their transcripts remain, and the report counts the kept rows by
   arm. A kept row was graded against the suite and the arms as they were then: after editing either, `score` every
@@ -109,6 +131,23 @@ harness/harness eval score suite.json <out-dir>
 - `own_calls` counts calls of the arm's servers, and the arm row counts the runs that made any: in a run that made
   none, the arm gave the agent only what it added to the prompt, its tool descriptions and its instruction text. Many
   such runs are a finding about the tool's description and not about its answers.
+- `used the expected code` says that a line a reuse run added holds an `expected` name as a whole word outside a
+  comment. It does not say that the use is right or that the change works, since nothing is built. Read the run's diff
+  before you conclude, because the score reads lines and not the language:
+  - it also counts an import nothing uses, a name in a string, a line or a file the run only moved, a second definition
+    under the expected name, and a text file the arm's server wrote into the checkout during the run;
+  - it reads a comment by `//`, `/*` or `#` before the name, or by `*`, `--` or `<!--` at the start of the line, so a
+    name in a docstring or in a bare line of a block comment counts, and one after Python's `//` operator does not. A
+    marker with no space around it, such as `#name` or `x()// name`, counts as code, and one inside a string starts no
+    comment. An apostrophe that opens no string, as in a Rust lifetime, can pair with a later one and hide a comment's
+    marker between them;
+  - it misses a use through a wrapper or an alias the task does not list.
+- The table of tools lists each tool of an arm's servers that the client offered or the agent called, over the change
+  and the reuse tasks this `run` or `score` graded. A tool with 0 calls was offered and never chosen.
+- `own tools called before the first edit` lists those of the arm's tools a reuse run called before its first `Edit`,
+  `Write` or `NotebookEdit` call. `no edit call` says that the transcript holds no such call. The report does not tell a
+  run that wrote through Bash from one that wrote nothing: read the diff. The order does not show that the answer led to
+  the code: the transcript does.
 - The report has no price. A run that follows another reads the prompt cache the first one wrote, so two equal runs
   differ in price. `tokens` sums the input, output and cached tokens of a run, which the cache does not change.
 - A client that defers tool schemas shows the agent only the names of a server's tools until it asks for them. A
