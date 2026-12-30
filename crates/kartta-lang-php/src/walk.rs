@@ -22,6 +22,9 @@ const NAMES: [&str; 3] = ["name", "qualified_name", "relative_name"];
 
 pub(crate) const CONSTRUCTOR: &str = "__construct";
 
+/// The operator a static call takes its member with, which a receiver the source writes as a class ends in.
+pub(crate) const SCOPE: &str = "::";
+
 // constraint: an anonymous class is named by the names that lead to it, joined by `·` as a Go anonymous struct is, in
 // braces, which no PHP name holds, so the name stays apart from a class and a variable of those names: `{make·job}`
 const JOIN: &str = "\u{b7}";
@@ -199,6 +202,7 @@ impl<'s> Emitter<'s> {
                 let receiver = self.class_from_the_root(node).or(receiver);
                 let receiver = self.called_class(node).or(receiver);
                 let receiver = self.field_call(&callee, node).or(receiver);
+                let receiver = self.written_as_a_class(node, receiver);
                 self.call(callee, receiver, node);
             }
             "array_creation_expression" => self.array_callable(node),
@@ -417,6 +421,25 @@ impl<'s> Emitter<'s> {
         } else {
             class
         })
+    }
+
+    // constraint: a name before `::` is the class PHP compiles it to and `self` the class whose method runs, which a
+    // trait's method takes from the class that uses the trait (`zend_fixup_trait_method`, `Zend/zend_inheritance.c`),
+    // so there `self` names no one class; `static` binds late, and `parent` is a base receiver
+    /// `receiver`, ending in [`SCOPE`] where the static call `call` writes it as one class.
+    fn written_as_a_class(&self, call: Node<'_>, receiver: Option<String>) -> Option<String> {
+        let names_one_class = call.child_by_field_name("scope").is_some_and(|scope| {
+            NAMES.contains(&scope.kind())
+                || scope_keyword(&self.source[scope.byte_range()]) == Some("self")
+                    && self.types.last().is_some_and(|open| {
+                        self.raw.symbols[open.id.0 as usize].kind != SymbolKind::Trait
+                    })
+        });
+        if names_one_class {
+            receiver.map(|class| class + SCOPE)
+        } else {
+            receiver
+        }
     }
 
     // constraint: a class takes its `extends` and `implements` names as parents, and an interface its `extends` names,

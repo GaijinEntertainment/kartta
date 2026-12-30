@@ -1026,11 +1026,16 @@ pub enum NamedMemberCalls {
     /// [`Conventions::scope_separator`], as C++'s `Base::f()` and `p->Base::f()` are.
     Qualified,
     /// As [`NamedMemberCalls::BaseReceivers`], and a member call on a receiver that is the name of the class of the
-    /// method it binds or of a class below it, as PHP's `Base::make()`, Python's `Base.f(self)` and Quirrel's
-    /// `Base.f()` are. A language whose extraction writes a value's type as its receiver as written states no such
-    /// calls. Under [`BareReceivers::Classes`], of the members that classes of one name hold, such a call binds the
-    /// one of the class its receiver names in the caller's scope, else the nearest.
+    /// method it binds or of a class below it, as Python's `Base.f(self)` and Quirrel's `Base.f()` are. A language
+    /// whose extraction writes a value's type as its receiver as written states no such calls. Under
+    /// [`BareReceivers::Classes`], of the members that classes of one name hold, such a call binds the one of the class
+    /// its receiver names in the caller's scope, else the nearest.
     OnClasses,
+    /// As [`NamedMemberCalls::OnClasses`], for a call whose receiver ends in this text alone, and the class is the one
+    /// the receiver names in the caller's scope. The extraction writes the text after a receiver that the source may
+    /// write as a class, PHP's `self::` and `Base::`, and leaves it out after the type of a
+    /// value, which the graph otherwise reads as the same name.
+    OnWrittenClasses(&'static str),
 }
 
 /// Which classes a value of the type a call's receiver names may be an instance of.

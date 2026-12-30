@@ -19,15 +19,17 @@
 //! case, else under the namespace, `Base` in `namespace App;` the parent `App\Base`, and `C` after `use A\B as C;` the
 //! parent `A\B`. A member is exported unless it is `private`.
 //!
-//! A call records its receiver: the variable of a member call, `$this` or `$svc`, the scope of a static call, `Logger`,
-//! `self` or `parent`, and the empty receiver where that is an expression, `$this->pool()->get()`. A call on a variable
-//! that still holds what a `new` assigned it records the class: the anonymous class's name, `$job->handle()` the
-//! receiver `{testRun·job}`, the name PHP compiles a written class to, from the root, `\App\Job`, or `self`, `static`
-//! or `parent`. A call on a property of `$this` records the class the property's declared type names, or else the one
-//! class the writes in its class's body give it, `\App\Pool` for `$this->pool->get()`; a property a class with parents
+//! A call records its receiver: the variable of a member call, `$this` or `$svc`, the scope of a static call,
+//! `Logger::` and `self::` with the operator, which tells a class written there from a value of its type, or `parent`,
+//! `static` and a trait's `self` without it, and the empty receiver where that is an expression,
+//! `$this->pool()->get()`. A call on a variable that still holds what a `new` assigned it records the class: the
+//! anonymous class's name, `$job->handle()` the receiver `{testRun·job}`, the name PHP compiles a written class to,
+//! from the root, `\App\Job`, or `self`, `static` or `parent`. A call on a property of `$this` records the class the
+//! property's declared type names, or else the one class the writes in its class's body give it, `\App\Pool` for
+//! `$this->pool->get()`; a property a class with parents
 //! says nothing of records `->pool`, and a property with a class holds it from the root as its value type, for the
 //! graph to read up the parents. A qualified scope is the name
-//! PHP compiles it to, from the root: `Sub\Logger::log()` in the namespace `App` is the receiver `\App\Sub\Logger`. A
+//! PHP compiles it to, from the root: `Sub\Logger::log()` in the namespace `App` is the receiver `\App\Sub\Logger::`. A
 //! qualified function call,
 //! `\App\run()`, and a construction, `new \App\User()`, call the last segment of the name. A construction of the alias
 //! of a `use` calls `__construct` with the class's name from the root as its receiver, `\App\Model` for `new Eloquent`
@@ -52,7 +54,7 @@
 //! nothing. A `use` includes the file that the PSR-4 autoload of the repository's `composer.json` files maps its name
 //! to, or else, for a `use function` or a `use const`, the file it maps the name's namespace to; a `use` that maps to
 //! no file of the repository is an import as written. A call on the alias of a `use` has the class's name from the
-//! root as its receiver, `\App\Model` for `Eloquent::boot()` after `use App\Model as Eloquent;`, which reads the type
+//! root as its receiver, `\App\Model::` for `Eloquent::boot()` after `use App\Model as Eloquent;`, which reads the type
 //! of exactly that qualified name, and no type of the graph where the class lies outside the tree.
 //!
 //! A file whose name ends in `Test.php`, or under a `test` or `tests` directory in any case, is test code. A file
@@ -123,7 +125,7 @@ const CONVENTIONS: Conventions = {
     conventions.unrecorded_data = &[SymbolKind::Field, SymbolKind::Constant];
     conventions.bare_receivers = BareReceivers::Classes(&["parent", "self", "static"]);
     conventions.base_receivers = &["parent"];
-    conventions.named_member_calls = NamedMemberCalls::OnClasses;
+    conventions.named_member_calls = NamedMemberCalls::OnWrittenClasses(walk::SCOPE);
     conventions.constructor = Some(walk::CONSTRUCTOR);
     conventions.parent_spelling = ParentSpelling::FromRoot;
     conventions.receiver_members = ReceiverMembers::Inherited;

@@ -7,8 +7,8 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar;
 use kartta_lang::{
-    Conventions, DeclaredTypes, Extraction, IncludeReach, ParentSpelling, Receiver, Receivers,
-    Symbol, SymbolFlags, SymbolId, SymbolKind, path,
+    Conventions, DeclaredTypes, Extraction, IncludeReach, NamedMemberCalls, ParentSpelling,
+    Receiver, Receivers, Symbol, SymbolFlags, SymbolId, SymbolKind, path,
 };
 
 use crate::order::PathOrder;
@@ -1177,10 +1177,15 @@ impl Graph {
         }
     }
 
-    /// The owner a receiver on a class spells before the language's class member separator, empty where it names
-    /// none, and `None` for a receiver on anything else.
+    /// The owner a receiver on a class spells before the language's class member separator, or before the text
+    /// [`NamedMemberCalls::OnWrittenClasses`] names, empty where it names none, and `None` for a receiver on anything
+    /// else.
     pub(crate) fn class_named<'a>(&self, receiver: &'a str) -> Option<&'a str> {
-        receiver.strip_suffix(self.conventions.class_member_separator?)
+        let ending = match self.conventions.named_member_calls {
+            NamedMemberCalls::OnWrittenClasses(ending) => Some(ending),
+            _ => self.conventions.class_member_separator,
+        };
+        receiver.strip_suffix(ending?)
     }
 
     fn store_parents(&mut self, symbols: &[Symbol]) -> Box<[Parent]> {

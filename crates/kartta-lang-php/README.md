@@ -24,6 +24,10 @@ A call records its receiver. For a member call that is the variable, or the anon
 variable. For a static call it is the scope, by the name PHP compiles a qualified one to. Where the receiver is an
 expression, the call records the empty receiver.
 
+A static call's scope that names one class ends in `::`, `Logger::` for `Logger::log()` and `self::` for `self::log()`,
+so `self::log()` differs from a call on a value typed `self`. A value's type, `static`, `parent` and a trait's `self`
+have no such ending.
+
 A construction of a named class, however spelled, calls that class and `__construct` on the name PHP compiles it to. It
 binds the class and the constructor it holds or inherits, or nothing for a class outside the tree. A construction of an
 anonymous class calls that class.

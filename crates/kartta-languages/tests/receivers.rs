@@ -13,7 +13,7 @@
 //! receiver as the name of the caller's owner. Quirrel lists `this`, which names the caller's class, and keeps the
 //! caller's owner for every other name.
 
-use kartta_lang::CallRef;
+use kartta_lang::{CallRef, Conventions, NamedMemberCalls};
 use kartta_languages::all;
 
 /// The first call of `callee` the language records in `source`, or `None` where it records none.
@@ -27,13 +27,21 @@ fn call_of(language: &str, source: &str, callee: &str) -> Option<CallRef> {
         .find(|call| call.callee == callee)
 }
 
-/// The receivers the language lists for a value of the caller's own type, empty where it lists none.
-fn own_type_receivers(language: &str) -> &'static [&'static str] {
-    all()
-        .into_iter()
+fn conventions_of(language: &str) -> Conventions {
+    (all().into_iter())
         .find(|candidate| candidate.name() == language)
-        .and_then(|language| language.conventions().own_type_receivers)
+        .map(|language| language.conventions())
         .unwrap_or_default()
+}
+
+/// `receiver` without the text that ends one written as a class, where the language names such a text.
+fn without_the_class_ending<'a>(conventions: &Conventions, receiver: &'a str) -> &'a str {
+    match conventions.named_member_calls {
+        NamedMemberCalls::OnWrittenClasses(ending) => {
+            receiver.strip_suffix(ending).unwrap_or(receiver)
+        }
+        _ => receiver,
+    }
 }
 
 #[test]
@@ -206,11 +214,12 @@ fn a_member_call_on_a_value_of_the_caller_s_type_records_a_receiver_its_language
 
     for (language, source) in cases {
         let receiver = call_of(language, source, "drain").and_then(|call| call.receiver);
-        let own_type = own_type_receivers(language);
+        let conventions = conventions_of(language);
+        let own_type = conventions.own_type_receivers.unwrap_or_default();
         assert!(
-            receiver
-                .as_deref()
-                .is_some_and(|receiver| own_type.contains(&receiver)),
+            receiver.as_deref().is_some_and(
+                |receiver| own_type.contains(&without_the_class_ending(&conventions, receiver))
+            ),
             "{language} records {receiver:?}, not one of {own_type:?}: {source}"
         );
     }
