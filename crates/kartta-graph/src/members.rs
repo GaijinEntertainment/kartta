@@ -112,6 +112,9 @@ impl<'g> Cascade<'g> {
         if self.conventions.base_receivers.contains(&spelled) {
             return Some(self.base_member(site, name));
         }
+        if spelled.starts_with('|') {
+            return self.member_of_a_union(site, path, name);
+        }
         if let Some(element) = spelled.strip_suffix("[]")
             && fields_spelled(spelled).is_none()
         {
@@ -133,6 +136,29 @@ impl<'g> Cascade<'g> {
             return Some(self.owner_member(site, owned, name));
         }
         self.included_owner_member(site, owned, name)
+    }
+
+    // constraint: TypeScript looks a property of a union up in each of its types
+    // (`src/compiler/checker.ts:15578-15583`, TypeScript 7.0.2), so a use names no one member where the types have
+    // different ones
+    /// The member that one type of `union` has, each type looked up from the file that declares it, or `None` where no
+    /// type has one.
+    fn member_of_a_union(
+        &self,
+        site: SymbolAt,
+        union: Str,
+        name: Str,
+    ) -> Option<Result<Bound, UseMiss>> {
+        self.held_types(site.file, union)
+            .filter_map(|(ty, file)| {
+                let seen_from = self.type_declared_in(file, ty).unwrap_or(site);
+                self.path_member(seen_from, ty, name)
+            })
+            .filter(|found| *found != Err(UseMiss::Elsewhere))
+            .reduce(|one, other| match (one, other) {
+                (Ok((at, tier)), Ok((again, second))) if at == again => Ok((at, tier.max(second))),
+                _ => Err(UseMiss::Ambiguous),
+            })
     }
 
     // constraint: a member read on the base receiver is one of the class the enclosing class extends, C# standard

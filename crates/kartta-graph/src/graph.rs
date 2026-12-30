@@ -1365,6 +1365,7 @@ impl Graph {
                     }
                     Receiver::Own => UseReceiver::Own,
                     Receiver::Path(path) => {
+                        self.intern_types_of_a_union(path);
                         UseReceiver::Path((!path.is_empty()).then(|| self.strings.intern(path)))
                     }
                     _ => UseReceiver::Path(None),
