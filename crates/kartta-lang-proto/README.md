@@ -42,6 +42,10 @@ roots and the tree does not, so an import names the file whose path ends with th
 Where several files end so, the one that shares the most leading directories with the importing file is named, and none
 where that leaves a tie.
 
+Where no file ends so, the import names the file whose path does once one Go major-version directory, `v2` or higher, is
+left out: `x/api/kv.proto` names `x/api/v3/kv.proto`. A vendored Go module sits below that directory, and the imports
+between its files need not spell it. Several such files are told apart by the same rule.
+
 An import that names no file of the repository, such as Google's well-known types, is an import as written. An
 `import public`, `weak` or `option` is an import as any other.
 
