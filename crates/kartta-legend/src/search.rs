@@ -22,9 +22,10 @@ const DIRECTORY_WORDS: usize = 30;
 /// `documentation` is the reader the engine was built with. Each definition is scored by the words the phrasings share
 /// with its qualified name, its signature and its documentation, and with the path of its file, the summary the file
 /// opens with and the documentation of its directory. A word counts more the more phrasings hold it and the fewer
-/// definitions do, and a definition that more files name goes before its equals. A phrasing that is a name, alone or as
-/// `Owner.method`, puts the best of the definitions of that name first. Code vendored into the tree comes after all
-/// others, and generated code answers nothing. The same phrasings over the same tree give the same answer.
+/// definitions do, and a definition that more files name goes before its equals, the files that use one name being
+/// shared out among its definitions. A phrasing that is a name, alone or as `Owner.method`, puts the best of the
+/// definitions of that name first. Code vendored into the tree comes after all others, and generated code answers
+/// nothing. The same phrasings over the same tree give the same answer.
 ///
 /// # Errors
 ///
@@ -172,7 +173,7 @@ impl<'e> Search<'e, '_> {
                 || (self.names.iter()).any(|name| is_name_of(name, &definition))
             {
                 definitions.push(DefinitionMatch {
-                    files_naming: graph.files_naming(name_in_use(&definition)),
+                    files_per_definition: graph.files_per_definition(name_in_use(&definition)),
                     definition,
                     own,
                     signature,
