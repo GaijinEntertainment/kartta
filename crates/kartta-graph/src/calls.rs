@@ -158,10 +158,15 @@ pub struct Walk<'g> {
     /// none is nearer, made as a call of the root can be made: through a receiver for a member, and for a free
     /// definition bare, or through a receiver where no member of the name is a call target, and passing a count of
     /// arguments the root takes where the call counts them. A call left ambiguous among the types of a union its
-    /// receiver spells counts for the members of those types alone. Any of them may call the root, and none is among
-    /// [`reached`](Self::reached). Counted for the root alone, so every depth counts the same;
-    /// a root local to a body counts none, and neither does a walk over callees.
+    /// receiver spells counts for the members of those types alone. The [`not_included`](Self::not_included) calls
+    /// count too. Any of them may call the root, and none is among [`reached`](Self::reached). Counted for the root
+    /// alone, so every depth counts the same; a root local to a body counts none, and neither does a walk over callees.
     pub ambiguous: usize,
+    /// Of the [`ambiguous`](Self::ambiguous) calls, those that miss as [`Miss::NotIncluded`]: the root is the one
+    /// method of the name, and no include of their file reaches it. Each is on the root's owner or a class below it, or
+    /// on a value of unknown class in a file that makes a call on that owner, and its file reaches no type of the
+    /// owner's name.
+    pub not_included: usize,
     /// The calls of the root's name left ambiguous and made as [`ambiguous`](Self::ambiguous) counts them, but
     /// passing a count of arguments the root does not take, which [`ambiguous`](Self::ambiguous) leaves out: none of
     /// them can call the root. Counted as [`ambiguous`](Self::ambiguous) is, so none for a root local to a body or a
@@ -309,7 +314,8 @@ pub struct Reference<'g> {
     pub access: Access,
 }
 
-/// A call or a use of a symbol's name that may be the symbol's: it bound no definition, since several may be meant.
+/// A call or a use of a symbol's name that may be the symbol's: it bound no definition, since several may be meant, or
+/// since no include of its file reaches the symbol, as [`Walk::not_included`] counts.
 ///
 /// A list of them holds those in the files that see the symbol first, as a name a file spells binds a definition it
 /// sees: those in the symbol's own file, then in its package where a package is a directory, then in the files that
@@ -388,6 +394,8 @@ pub struct References<'g> {
     /// no other tier picked one of the members of the name, and those of the own receiver that several bases may
     /// hold: any of them, this one included, may be meant. The uses are counted for a member only.
     pub ambiguous: usize,
+    /// The calls of the symbol's name that [`Walk::not_included`] counts for a walk from it.
+    pub not_included: usize,
     /// The calls of the symbol's name that [`Walk::ambiguous_other_arity`] counts for a walk from it, which
     /// [`ambiguous`](Self::ambiguous) leaves out.
     pub ambiguous_other_arity: usize,
@@ -725,6 +733,7 @@ impl Graph {
         walk.below_confidence += below_confidence;
         let ambiguous = calls.ambiguous(root, false, SiteQuery::new(limits.ambiguous));
         walk.ambiguous = ambiguous.total;
+        walk.not_included = ambiguous.not_included;
         walk.ambiguous_other_arity = ambiguous.other_arity;
         walk.ambiguous_sites = ambiguous.sites;
         (walk.passed_over, walk.candidates) =
@@ -868,6 +877,7 @@ impl Graph {
             counts,
             file_scope,
             ambiguous: ambiguous.total,
+            not_included: ambiguous.not_included,
             ambiguous_other_arity: ambiguous.other_arity,
             ambiguous_sites: ambiguous.sites,
             local_value: self.is_local_value(root),
@@ -1089,13 +1099,14 @@ struct Uncertain {
     ambiguous_bare: usize,
     ambiguous_through_a_receiver: usize,
     ambiguous_counted: Vec<(bool, u8, usize)>,
-    ambiguous_on_a_union: Vec<Call>,
+    ambiguous_by_owner: Vec<Call>,
     has_members: Option<bool>,
 }
 
 /// The calls and uses [`Walk::ambiguous`] or [`References::ambiguous`] counts, and the first of them.
 struct AmbiguousSites<'g> {
     total: usize,
+    not_included: usize,
     other_arity: usize,
     sites: Vec<Ambiguous<'g>>,
 }
@@ -1107,8 +1118,17 @@ struct AmbiguousAt {
     line: u32,
     made: Made,
     arguments: u8,
-    /// Where [`Uncertain::ambiguous_on_a_union`] holds the call.
-    on_a_union: Option<usize>,
+    /// Where [`Uncertain::ambiguous_by_owner`] holds the call.
+    by_owner: Option<usize>,
+}
+
+/// The calls of a symbol's name that may call it, those of them that miss as [`Miss::NotIncluded`], and those that pass
+/// a count of arguments it does not take.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AmbiguousCalls {
+    pub(crate) total: usize,
+    pub(crate) not_included: usize,
+    pub(crate) other_arity: usize,
 }
 
 /// How a call or a use of a name is made: a call bare or through a receiver, or a use that touches the name so.
@@ -1130,13 +1150,15 @@ impl Made {
 }
 
 impl Uncertain {
-    /// Adds `call` and gives its place in `ambiguous_on_a_union` where it has one.
+    /// Adds `call` and gives its place in `ambiguous_by_owner` where it has one.
     fn add(&mut self, call: &Call, missed: Option<Miss>) -> Option<usize> {
-        let on_a_union = (call.receiver_type == ReceiverType::Several).then(|| {
-            self.ambiguous_on_a_union.push(*call);
-            self.ambiguous_on_a_union.len() - 1
+        let by_owner = (call.receiver_type == ReceiverType::Several
+            || is_a_member_call_not_included(call, missed))
+        .then(|| {
+            self.ambiguous_by_owner.push(*call);
+            self.ambiguous_by_owner.len() - 1
         });
-        let ambiguous = usize::from(missed == Some(Miss::Ambiguous) && on_a_union.is_none());
+        let ambiguous = usize::from(missed == Some(Miss::Ambiguous) && by_owner.is_none());
         if ambiguous > 0 && call.arguments != 0 {
             let way = (call.receiver.is_some(), call.arguments);
             match (self.ambiguous_counted.iter_mut())
@@ -1149,13 +1171,13 @@ impl Uncertain {
         if call.receiver.is_none() {
             self.bare = true;
             self.ambiguous_bare += ambiguous;
-            return on_a_union;
+            return by_owner;
         }
         self.ambiguous_through_a_receiver += ambiguous;
         if self.through_a_receiver_in.last() != Some(&call.file) {
             self.through_a_receiver_in.push(call.file);
         }
-        on_a_union
+        by_owner
     }
 
     fn has_members(&mut self, cascade: &Cascade<'_>, name: Str) -> bool {
@@ -1166,6 +1188,10 @@ impl Uncertain {
             })
         })
     }
+}
+
+fn is_a_member_call_not_included(call: &Call, missed: Option<Miss>) -> bool {
+    missed == Some(Miss::NotIncluded) && call.receiver.is_some()
 }
 
 impl<'g> Calls<'g> {
@@ -1256,21 +1282,20 @@ impl<'g> Calls<'g> {
         [true, through_a_receiver]
     }
 
-    /// The calls of `at`'s name [`Walk::ambiguous`] counts, and those [`Walk::ambiguous_other_arity`] counts.
-    pub(crate) fn ambiguous_calls(&mut self, at: SymbolAt) -> (usize, usize) {
+    /// The calls of `at`'s name that [`Walk`] counts for a walk from it.
+    pub(crate) fn ambiguous_calls(&mut self, at: SymbolAt) -> AmbiguousCalls {
         let ways = self.counted_ways(at);
         self.calls_of_ways(at, ways)
     }
 
-    /// The calls of `root`'s name left ambiguous, made in the ways `[bare, through_a_receiver]` count, but for those
-    /// whose count of arguments `root` does not take; then those.
+    /// The calls of `root`'s name left ambiguous that are made in the ways `[bare, through_a_receiver]` count.
     fn calls_of_ways(
         &self,
         root: SymbolAt,
         [bare, through_a_receiver]: [bool; 2],
-    ) -> (usize, usize) {
+    ) -> AmbiguousCalls {
         let Some(uncertain) = self.uncertain.get(&self.graph.sym(root).name) else {
-            return (0, 0);
+            return AmbiguousCalls::default();
         };
         let counted = |made| if made { through_a_receiver } else { bare };
         let turned_away: usize = (uncertain.ambiguous_counted.iter())
@@ -1279,12 +1304,18 @@ impl<'g> Calls<'g> {
             })
             .map(|&(_, _, calls)| calls)
             .sum();
-        let (taken, not_taken) = (uncertain.ambiguous_on_a_union.iter())
-            .filter(|&&call| through_a_receiver && self.cascade.is_owned_in(call, root))
-            .fold((0, 0), |(taken, not_taken), call| {
-                let takes = usize::from(self.cascade.may_take(root, true, call.arguments));
-                (taken + takes, not_taken + 1 - takes)
-            });
+        let mut by_owner = AmbiguousCalls::default();
+        for call in &uncertain.ambiguous_by_owner {
+            if !through_a_receiver || !self.may_run_by_owner(call, root) {
+                continue;
+            }
+            if self.cascade.may_take(root, true, call.arguments) {
+                by_owner.total += 1;
+                by_owner.not_included += usize::from(call.receiver_type != ReceiverType::Several);
+            } else {
+                by_owner.other_arity += 1;
+            }
+        }
         let made: usize = [
             (bare, uncertain.ambiguous_bare),
             (through_a_receiver, uncertain.ambiguous_through_a_receiver),
@@ -1293,7 +1324,20 @@ impl<'g> Calls<'g> {
         .filter(|&&(counted, _)| counted)
         .map(|&(_, calls)| calls)
         .sum();
-        (made - turned_away + taken, turned_away + not_taken)
+        AmbiguousCalls {
+            total: made - turned_away + by_owner.total,
+            other_arity: turned_away + by_owner.other_arity,
+            ..by_owner
+        }
+    }
+
+    /// Whether `call`, one [`Uncertain::ambiguous_by_owner`] holds, may run `root` by the owner of `root`.
+    fn may_run_by_owner(&self, call: &Call, root: SymbolAt) -> bool {
+        if call.receiver_type == ReceiverType::Several {
+            self.cascade.is_owned_in(*call, root)
+        } else {
+            self.cascade.may_run_unincluded(call, root)
+        }
     }
 
     /// How many calls of `root`'s name [`ambiguous_calls`](Self::ambiguous_calls) counts, with `uses` the uses of its
@@ -1307,19 +1351,20 @@ impl<'g> Calls<'g> {
             0
         };
         let ways = self.counted_ways(root);
-        let (calls, other_arity) = self.calls_of_ways(root, ways);
-        let total = calls + ambiguous_uses;
+        let calls = self.calls_of_ways(root, ways);
+        let total = calls.total + ambiguous_uses;
         if query.limit == 0 || total == 0 {
             return AmbiguousSites {
                 total,
-                other_arity,
+                not_included: calls.not_included,
+                other_arity: calls.other_arity,
                 sites: Vec::new(),
             };
         }
         let [bare, through_a_receiver] = ways;
         let cascade = &self.cascade;
-        let on_unions = (self.uncertain.get(&name))
-            .map_or(&[][..], |uncertain| &uncertain.ambiguous_on_a_union);
+        let by_owner =
+            (self.uncertain.get(&name)).map_or(&[][..], |uncertain| &uncertain.ambiguous_by_owner);
         let kept = |site: &AmbiguousAt| match site.made {
             Made::Bare => {
                 bare && query.keeps(None) && cascade.may_take(root, false, site.arguments)
@@ -1328,7 +1373,7 @@ impl<'g> Calls<'g> {
                 through_a_receiver
                     && query.keeps(None)
                     && cascade.may_take(root, true, site.arguments)
-                    && (site.on_a_union).is_none_or(|at| cascade.is_owned_in(on_unions[at], root))
+                    && (site.by_owner).is_none_or(|at| self.may_run_by_owner(&by_owner[at], root))
             }
             Made::Use(access) => uses && query.keeps(Some(access)),
         };
@@ -1370,7 +1415,8 @@ impl<'g> Calls<'g> {
             .collect();
         AmbiguousSites {
             total,
-            other_arity,
+            not_included: calls.not_included,
+            other_arity: calls.other_arity,
             sites,
         }
     }
@@ -2035,13 +2081,16 @@ impl<'g> Calls<'g> {
                     || self.graph.sym(callee).flags.is_fallback()
                     || (through_a_value && self.cascade.canonical(callee) == call.caller_at())
             });
-            let lists = self.lists_ambiguous && resolved.err() == Some(Miss::Ambiguous);
+            let missed = resolved.err();
+            let lists = self.lists_ambiguous
+                && (missed == Some(Miss::Ambiguous)
+                    || is_a_member_call_not_included(&call, missed));
             let spelled = (uncertain || lists)
                 && (renames.is_empty() || self.spells(name, self.graph.renamed_from(name), &call));
-            let on_a_union = (uncertain && spelled)
+            let by_owner = (uncertain && spelled)
                 .then(|| {
                     let uncertain = self.uncertain.entry(name).or_default();
-                    uncertain.add(&call, resolved.err())
+                    uncertain.add(&call, missed)
                 })
                 .flatten();
             if lists && spelled {
@@ -2050,7 +2099,7 @@ impl<'g> Calls<'g> {
                     line: call.line,
                     made: Made::of(&call),
                     arguments: call.arguments,
-                    on_a_union,
+                    by_owner,
                 };
                 self.ambiguous_sites.entry(name).or_default().push(site);
             }
@@ -2595,7 +2644,7 @@ impl<'g> Calls<'g> {
                         line: stored.line(),
                         made: Made::Use(stored.access()),
                         arguments: 0,
-                        on_a_union: None,
+                        by_owner: None,
                     }));
                     among_members |= missed == UseMiss::Ambiguous;
                     unbound_files.extend(judges_data.then_some(site.file));
@@ -2669,6 +2718,7 @@ impl<'g> Calls<'g> {
             unresolved: self.unresolved,
             unbound: std::mem::take(&mut self.unbound),
             ambiguous: 0,
+            not_included: 0,
             ambiguous_other_arity: 0,
             ambiguous_sites: Vec::new(),
             file_scope: Vec::new(),

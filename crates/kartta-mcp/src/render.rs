@@ -20,7 +20,7 @@ use kartta::{
 
 pub(crate) use self::calls::{
     AMBIGUOUS_LISTED, CallersAsk, EditAsk, PathAsk, SiteFilter, call_path, callees, callers,
-    change, impact, references,
+    change, impact, references, why_unbound,
 };
 pub(crate) use self::existing::{NOTHING_SHARED, existing};
 pub(crate) use self::files::{

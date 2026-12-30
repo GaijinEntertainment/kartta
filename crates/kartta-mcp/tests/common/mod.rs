@@ -6,6 +6,30 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+/// A C++ tree whose `game/resize.cpp` writes an include that two headers match, so it resolves to neither, and calls
+/// the one method of its name through a value of no known class and through one of the method's class.
+pub(crate) const AN_INCLUDE_TWO_HEADERS_MATCH: &[(&str, &str)] = &[
+    (
+        "ui/manager.h",
+        "#pragma once\n\nclass WidgetManager\n{\npublic:\n  void refreshLayouts(int reason);\n};\n\n\
+         extern WidgetManager *g_widgets;\n",
+    ),
+    (
+        "ui/manager.cpp",
+        "#include \"manager.h\"\n\nWidgetManager *g_widgets = nullptr;\n\n\
+         void WidgetManager::refreshLayouts(int reason) {}\n",
+    ),
+    (
+        "net/manager.h",
+        "#pragma once\n\nclass LinkManager\n{\npublic:\n  void reconnect();\n};\n",
+    ),
+    (
+        "game/resize.cpp",
+        "#include \"manager.h\"\n\nvoid onResize()\n{\n  g_widgets->refreshLayouts(1);\n}\n\n\
+         void onTheme(WidgetManager *manager)\n{\n  manager->refreshLayouts(2);\n}\n",
+    ),
+];
+
 /// The `kartta-mcp` binary, driven over its stdio as an MCP client drives it.
 pub(crate) struct Client {
     child: Child,
