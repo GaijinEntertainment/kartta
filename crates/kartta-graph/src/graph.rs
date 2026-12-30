@@ -1209,13 +1209,26 @@ impl Graph {
             .iter()
             .enumerate()
             .filter(|(_, symbol)| !symbol.value_types.is_empty())
-            .map(|(index, symbol)| ValueTypes {
-                symbol: narrow(index),
-                types: self
-                    .strings
-                    .intern(&symbol.value_types.join(VALUE_TYPE_SEPARATOR)),
+            .map(|(index, symbol)| {
+                let types = symbol.value_types.join(VALUE_TYPE_SEPARATOR);
+                self.intern_types_of_a_union(types.trim_start_matches('?'));
+                ValueTypes {
+                    symbol: narrow(index),
+                    types: self.strings.intern(&types),
+                }
             })
             .collect()
+    }
+
+    /// Interns `spelled` and the name of each type it names where it spells a union under [`Receivers::ReturnPaths`],
+    /// as the cascade looks up both.
+    fn intern_types_of_a_union(&mut self, spelled: &str) {
+        if self.conventions.receivers == Receivers::ReturnPaths && spelled.starts_with('|') {
+            self.strings.intern(spelled);
+            for name in types_of(spelled) {
+                self.strings.intern(name.trim_start_matches('?'));
+            }
+        }
     }
 
     fn store_callables(&mut self, extraction: &Extraction) -> Box<[StoredCallable]> {
@@ -1266,10 +1279,7 @@ impl Graph {
                 {
                     self.strings.intern(name);
                 }
-                let union = receiver.filter(|receiver| return_paths && receiver.starts_with('|'));
-                for name in union.into_iter().flat_map(types_of) {
-                    self.strings.intern(name.trim_start_matches('?'));
-                }
+                self.intern_types_of_a_union(receiver.unwrap_or_default());
                 if typed
                     && let Some((head, _)) = receiver.and_then(|receiver| receiver.split_once('<'))
                 {

@@ -1,6 +1,6 @@
-//! What a TypeScript member call on what another call returns reaches: a member of the type that call's return
-//! annotation spells, nothing where the graph holds no definition of that type, and never a namesake of another type in
-//! the caller's file.
+//! What a TypeScript member call on what another call returns reaches: a member of the one type that call's return
+//! annotation names and that declares it, nothing where the annotation is one type the graph holds no definition of,
+//! and never a namesake of another type in the caller's file.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -240,6 +240,236 @@ fn a_call_on_a_bare_call_s_result_reads_the_type_of_the_export_and_not_of_a_func
         [
             ("src/shape.ts", "area", confidence::RECEIVER),
             ("src/shape.ts", "made", confidence::RE_EXPORT),
+        ]
+    );
+}
+
+/// The `Circle.area` of a caller's file, a namesake of the method of each type the functions of [`FIND`] return.
+const CIRCLE: &str = "export class Circle {\n  area(): string {\n    return '';\n  }\n}\n\n";
+
+const FIND: &str = "import type { Shape } from './shape';\nimport type { Board as Panel } from './board';\n\
+     import type { Remote } from 'remote';\n\n\
+     export function find(): Shape | undefined {}\n\
+     export async function load(): Promise<Shape | null> {}\n\
+     export function mixed<T>(value: T): T | Shape {}\n\
+     export function either(): Shape | Panel {}\n\
+     export function panel(): Panel | null {}\n\
+     export function finder(): Finder | undefined {}\n\
+     export function remote(): Remote | undefined {}\n\
+     export function element(): HTMLElement | null {}\n\
+     export function text(): string | undefined {}\n\
+     export function untyped() {}\n\
+     export class Finder {\n  next(): Shape | null {}\n  other(): Shape | Panel {}\n}\n";
+
+const BOARD: &str = "export class Board {\n  area(): number {\n    return 2;\n  }\n}\n";
+
+/// What the call of `area` in `body` binds, as [`area_after`] gives it, where the file imports the functions of
+/// [`FIND`].
+fn area_in(body: &str) -> Result<(String, u8), Miss> {
+    let names = "either, element, find, finder, load, mixed, panel, remote, text, untyped";
+    area_after(FIND, names, body)
+}
+
+/// What the call of `area` in `body`, a function's of a file that declares [`CIRCLE`] and imports `names` from a file
+/// of the text `find`, binds, as the method's qualified name and the confidence, or why it binds none.
+fn area_after(find: &str, names: &str, body: &str) -> Result<(String, u8), Miss> {
+    let user = format!(
+        "import {{ {names} }} from './find';\n\n{CIRCLE}export async function user() {{\n  {body}\n}}\n"
+    );
+    let (_tree, engine) = build(&[
+        ("src/shape.ts", SHAPE),
+        ("src/board.ts", BOARD),
+        ("src/find.ts", find),
+        ("src/user.ts", &user),
+    ]);
+    let (_, graph) = engine
+        .graph_of("src/user.ts")
+        .expect("a language claims the file");
+    let sites = graph.call_sites("src/user.ts").expect("the file is held");
+    let area = (sites.iter())
+        .find(|site| site.callee == "area")
+        .expect("the body calls the method");
+    area.binding
+        .map(|(method, confidence)| (method.qualified_name.to_owned(), confidence))
+}
+
+#[test]
+fn a_call_on_the_result_of_a_function_that_returns_a_union_binds_the_method_of_its_one_type() {
+    for (body, method) in [
+        ("return find()?.area();", "Shape.area"),
+        (
+            "const found = find();\n  return found ? found.area() : 0;",
+            "Shape.area",
+        ),
+        (
+            "const found = await load();\n  return found ? found.area() : 0;",
+            "Shape.area",
+        ),
+        ("return mixed(1).area();", "Shape.area"),
+        ("return finder()?.next()?.area();", "Shape.area"),
+        ("return panel()?.area();", "Board.area"),
+    ] {
+        assert_eq!(
+            area_in(body),
+            Ok((method.to_owned(), confidence::RECEIVER)),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_an_awaited_union_binds_where_no_other_annotation_spells_the_union() {
+    let find = "import type { Shape } from './shape';\n\n\
+                export async function load(): Promise<Shape | null> {}\n";
+    for body in [
+        "return (await load())?.area();",
+        "const found = await load();\n  return found?.area();",
+    ] {
+        assert_eq!(
+            area_after(find, "load", body),
+            Ok(("Shape.area".to_owned(), confidence::RECEIVER)),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_returned_union_names_the_type_the_function_s_file_reaches_and_no_namesake_of_the_caller_s_file()
+ {
+    let user = "import { find } from './find';\n\n\
+                export class Shape {\n  area(): string {\n    return '';\n  }\n}\n\n\
+                export function user() {\n  return find()?.area();\n}\n";
+    let (_tree, engine) = build(&[
+        ("src/shape.ts", SHAPE),
+        ("src/board.ts", BOARD),
+        ("src/find.ts", FIND),
+        ("src/user.ts", user),
+    ]);
+
+    assert_eq!(
+        reached(&engine, "src/user.ts", "user"),
+        [
+            ("src/find.ts", "find", confidence::INCLUDE),
+            ("src/shape.ts", "area", confidence::RECEIVER),
+        ]
+    );
+}
+
+#[test]
+fn a_union_that_a_function_of_the_caller_s_file_returns_names_the_type_the_file_imports() {
+    let user = "import type { Shape } from './types/shape';\nimport type * as api from 'api';\n\n\
+                function find(): Shape | undefined {}\n\
+                function open(): api.Shape | undefined {}\n\n\
+                export function imported() {\n  return find()?.area();\n}\n\n\
+                export function ambient() {\n  return open()?.area();\n}\n";
+    let api = "declare module 'api' {\n  export class Shape {\n    area(): number;\n  }\n}\n";
+    let (_tree, engine) = build(&[
+        ("api/index.d.ts", api),
+        ("lib/shape.ts", SHAPE),
+        ("src/types/shape.ts", SHAPE),
+        ("src/user.ts", user),
+    ]);
+
+    for (caller, declaring) in [
+        ("imported", "src/types/shape.ts"),
+        ("ambient", "api/index.d.ts"),
+    ] {
+        let reached = reached(&engine, "src/user.ts", caller);
+        assert!(
+            reached.contains(&(declaring, "area", confidence::RECEIVER)),
+            "{caller} {reached:?}"
+        );
+        assert_eq!(reached.len(), 2, "{caller} {reached:?}");
+    }
+}
+
+#[test]
+fn a_call_on_a_returned_union_of_several_types_that_declare_the_method_is_ambiguous_among_those() {
+    for body in [
+        "return either().area();",
+        "return finder()?.other().area();",
+    ] {
+        assert_eq!(area_in(body), Err(Miss::Ambiguous), "{body}");
+    }
+
+    let namesake = CIRCLE.replace("Circle", "Shape");
+    let user = format!(
+        "import {{ either }} from './find';\n\n{namesake}export function user() {{\n  return either().area();\n}}\n"
+    );
+    let (_tree, engine) = build(&[
+        ("src/shape.ts", SHAPE),
+        ("src/board.ts", BOARD),
+        ("src/find.ts", FIND),
+        ("src/user.ts", &user),
+    ]);
+    let ambiguous = |path: &str, name: &str| {
+        let (_, graph) = engine.graph_of(path).expect("a language claims the file");
+        let walk = graph
+            .callers(
+                Selector::new(name, Some(path)),
+                Limits::new(1).with_ambiguous(10),
+            )
+            .expect("the name is defined");
+        assert!(walk.reached.is_empty(), "{name}");
+        walk.ambiguous
+    };
+    assert_eq!(ambiguous("src/shape.ts", "Shape.area"), 1);
+    assert_eq!(ambiguous("src/board.ts", "Board.area"), 1);
+    assert_eq!(ambiguous("src/user.ts", "Shape.area"), 0);
+}
+
+#[test]
+fn a_call_on_a_returned_union_of_no_type_the_graph_holds_binds_nothing() {
+    for body in [
+        "return remote()?.area();",
+        "const found = remote();\n  return found?.area();",
+        "return element()?.area();",
+    ] {
+        assert_eq!(area_in(body), Err(Miss::NotAdmitted), "{body}");
+    }
+}
+
+#[test]
+fn a_call_on_a_result_whose_path_reaches_no_type_binds_as_on_a_value_of_no_known_type() {
+    for body in [
+        "return untyped().area();",
+        "return text()?.area();",
+        "return either().next().area();",
+    ] {
+        assert_eq!(
+            area_in(body),
+            Ok(("Circle.area".to_owned(), confidence::UNIQUE)),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_returned_union_of_a_type_without_the_method_binds_no_namesake_of_the_caller_s_file()
+{
+    assert_eq!(area_in("return finder()?.area();"), Err(Miss::NotAdmitted));
+}
+
+#[test]
+fn a_call_on_a_returned_union_binds_a_method_its_type_inherits_from_the_caller_s_file() {
+    let user = "import { open } from './open';\n\n\
+                export class Shape {\n  area(): number {\n    return 1;\n  }\n}\n\n\
+                export function user() {\n  return open()?.area();\n}\n";
+    let tile = "import { Shape } from './user';\n\n\
+                export class Tile extends Shape {}\n";
+    let open = "import type { Tile as Panel } from './tile';\n\n\
+                export function open(): Panel | null {}\n";
+    let (_tree, engine) = build(&[
+        ("src/tile.ts", tile),
+        ("src/open.ts", open),
+        ("src/user.ts", user),
+    ]);
+
+    assert_eq!(
+        reached(&engine, "src/user.ts", "user"),
+        [
+            ("src/open.ts", "open", confidence::INCLUDE),
+            ("src/user.ts", "area", confidence::SAME_FILE),
         ]
     );
 }

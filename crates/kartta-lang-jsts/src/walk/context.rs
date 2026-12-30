@@ -113,7 +113,8 @@ impl Emitter<'_> {
         (!generic).then_some(span)
     }
 
-    /// The value type a function's return annotation spells: its one type, or `?` and the one type a `Promise` holds.
+    /// The value type a function's return annotation spells: its one type, or the types of its union as
+    /// [`Emitter::spelled_union`] spells them, after a `?` where a `Promise` holds them. None where it names no type.
     /// An alias of [`ALIASES_OF_THEIR_ARGUMENTS`] keeps its name here. Where the graph holds no type of that name, a
     /// call on the result binds nothing past the owner tier, and a type the graph holds keeps every tier. With no type
     /// the call would bind by the member's name alone, which is most often another object's.
@@ -128,7 +129,10 @@ impl Emitter<'_> {
                     .child_by_field_name("type_arguments")?
                     .named_child(0)
             });
-        let spelled = |at| self.named_type(at).map(|span| self.spelled(span));
+        let spelled = |at| {
+            (self.named_type(at).map(|span| self.spelled(span)))
+                .or_else(|| self.spelled_union(at).filter(|union| union != "|"))
+        };
         promised
             .map_or_else(
                 || spelled(annotation),
