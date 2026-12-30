@@ -871,6 +871,24 @@ fn a_using_of_a_namespace_includes_the_files_its_project_places_it_in() {
 }
 
 #[test]
+fn a_using_written_with_the_verbatim_prefix_includes_the_files_of_the_name_without_it() {
+    let tree = [
+        "Fx/Fx.csproj",
+        "Fx/App/C.cs",
+        "Fx/event/A.cs",
+        "Fx/Util/class.cs",
+    ];
+    let extraction = resolve(
+        "using Fx.@event;\nusing static Fx.Util.@class;\nusing @Lib.Net;\n\nclass C {}\n",
+        "Fx/App/C.cs",
+        &tree,
+    );
+
+    assert_eq!(includes(&extraction), ["Fx/event/A.cs", "Fx/Util/class.cs"]);
+    assert_eq!(imports(&extraction), ["Lib.Net"]);
+}
+
+#[test]
 fn a_using_reaches_a_namespace_under_the_root_the_importing_file_s_own_namespace_leaves() {
     let tree = [
         "lib/Fx/Web/App.cs",
@@ -1119,6 +1137,167 @@ fn an_attribute_names_its_class_through_a_using_alias_and_with_its_suffix() {
         .collect();
 
     assert_eq!(classes, ["TagAttribute", "ObsoleteAttribute"]);
+}
+
+#[test]
+fn an_attribute_written_with_the_verbatim_prefix_names_its_class_as_written() {
+    let raw = extract(
+        "namespace Fx;\n\n[@Note]\n[Fx.@Mark]\n[@Tag<int>]\n[@Fx.Plain]\npublic class C { }\n",
+    );
+    let classes: Vec<&str> = (raw.uses.iter())
+        .filter(|site| site.access == Access::Type)
+        .map(|site| site.name.as_str())
+        .collect();
+
+    assert_eq!(classes, ["Note", "Mark", "Tag`1", "PlainAttribute"]);
+}
+
+#[test]
+fn a_definition_is_named_without_the_verbatim_prefix_that_its_signature_keeps() {
+    let raw = extract(
+        r"namespace Fx.@event;
+
+public class @class
+{
+    public int @field, plain;
+    public int @lock { get; }
+    public void @do<@T>(int @in) { }
+    public static implicit operator @Key(@class value) => null;
+}
+public enum @enum { @default }
+public record Point(int @new);
+",
+    );
+
+    assert_eq!(raw.package.as_deref(), Some("Fx.event"));
+    assert_eq!(
+        qualified_names(&raw),
+        [
+            "Fx.event.class",
+            "Fx.event.class.field",
+            "Fx.event.class.plain",
+            "Fx.event.class.lock",
+            "Fx.event.class.do",
+            "Fx.event.class.operator Key",
+            "Fx.event.enum",
+            "Fx.event.enum.default",
+            "Fx.event.Point",
+            "Fx.event.Point.new",
+        ]
+    );
+    let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();
+    assert_eq!(signature("Fx.event.class"), Some("public class @class"));
+    assert_eq!(signature("Fx.event.class.field"), Some("public int @field"));
+    assert_eq!(
+        signature("Fx.event.class.lock"),
+        Some("public int @lock { get; }")
+    );
+    assert_eq!(
+        signature("Fx.event.class.do"),
+        Some("public void @do<@T>(int @in)")
+    );
+    assert_eq!(signature("Fx.event.Point.new"), Some("int @new"));
+}
+
+#[test]
+fn a_name_written_with_and_without_the_verbatim_prefix_is_one_name() {
+    let raw = extract(
+        r"using @Mail = Fx.@Net.@Sender;
+
+class Box : @Base
+{
+    int plain;
+    @Store _store;
+    void Go(@Store store, List<@Item> items, Mail mail)
+    {
+        @Go(); this.@Go(); @store.@Save(); @_store.Save(); Fx.@Tools.Run(); mail.Send(); items.Add(1);
+        new @Store { @Size = 1 };
+        var a = @plain + this.@plain + store.@Size;
+        System.Action @run = null;
+        run();
+    }
+}
+static class Ext { static void On<@T>(this T value) { } }
+",
+    );
+    let calls: Vec<(&str, Option<&str>)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("Go", None),
+            ("Go", Some("this")),
+            ("Save", Some("Store")),
+            ("Save", Some("Store")),
+            ("Run", Some("Tools")),
+            ("Send", Some("Sender")),
+            ("Add", Some("List`1<Item>")),
+            ("Store", None),
+        ]
+    );
+    let uses: Vec<(&str, String)> = (raw.uses.iter())
+        .filter(|site| site.access != Access::Type)
+        .map(|site| (site.name.as_str(), format!("{:?}", site.receiver)))
+        .collect();
+    assert_eq!(
+        uses,
+        [
+            ("_store", "Bare".to_owned()),
+            ("Fx", "Bare".to_owned()),
+            ("Size", "Path(\"Store\")".to_owned()),
+            ("plain", "Bare".to_owned()),
+            ("plain", "Own".to_owned()),
+            ("Size", "Path(\"Store\")".to_owned()),
+        ]
+    );
+    assert!(raw.uses.iter().any(|site| site.name == "Item"));
+    assert_eq!(symbol(&raw.symbols, "Box").parents, ["Base"]);
+    assert_eq!(symbol(&raw.symbols, "Ext.On").parents, ["Object"]);
+}
+
+#[test]
+fn a_type_parameter_declared_with_the_verbatim_prefix_is_no_type_argument_of_a_receiver() {
+    let raw = extract("class Q<@T>\n{\n    Box<T> _box;\n    void Run() { _box.Go(); }\n}\n");
+
+    assert_eq!(raw.calls[0].receiver.as_deref(), Some("Box`1"));
+}
+
+#[test]
+fn a_name_that_means_something_else_without_the_verbatim_prefix_keeps_it() {
+    let raw = extract(
+        r"class @_ { }
+class @base { public void Go() { } }
+class C
+{
+    int @this;
+    void Run(@base other, @_ last) { _ = 1; other.Go(); @nameof(other); nameof(other); @this = 2; }
+    void @nameof(object of) { }
+}
+",
+    );
+
+    assert_eq!(
+        qualified_names(&raw),
+        [
+            "@_",
+            "@base",
+            "@base.Go",
+            "C",
+            "C.@this",
+            "C.Run",
+            "C.@nameof"
+        ]
+    );
+    let calls: Vec<(&str, Option<&str>)> = (raw.calls.iter())
+        .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+        .collect();
+    assert_eq!(calls, [("Go", Some("@base")), ("@nameof", None)]);
+    let types: Vec<&str> = (raw.uses.iter())
+        .filter(|site| site.access == Access::Type)
+        .map(|site| site.name.as_str())
+        .collect();
+    assert_eq!(types, ["@base", "@_"]);
 }
 
 #[test]

@@ -16,6 +16,10 @@ A type is qualified by the namespaces around it, `Fx.App.C`. A nested type is qu
 namespace qualifies what it declares and makes no symbol of its own. Each part of a `partial` type is a symbol of the
 type's one qualified name.
 
+A name is recorded without the prefix `@`, `class` for `@class`, in a definition and in each call and use. The names
+`@_`, `@this`, `@base` and `@nameof` keep it, since each means something else without it. A signature keeps the prefix
+as the source writes it.
+
 A member is exported when it is `public` or `protected`, declared in an interface and not `private`, an enum member, or
 an explicit implementation of an interface's member. A top-level type is exported when it is `public`.
 
@@ -74,7 +78,8 @@ Only the receiver of a use keeps the namespaces and the types that qualify it, w
 
 A field or a property is a use when it is read or written by its simple name, through `this` or `base`, or on a value
 whose type the file names. A type is a use when it is named in a declaration, a base list, a type argument, a cast,
-`as`, `typeof` or an attribute. An attribute names its class with the `Attribute` suffix.
+`as`, `typeof` or an attribute. An attribute names its class with the `Attribute` suffix, and one written `[@Note]` the
+class `Note`.
 
 An assignment in an object initializer, `new User { Name = n }`, writes the member of the class created. A type whose
 name a type around it gives a field or a property, `Color` beside `public Color Color`, records no use, since the graph

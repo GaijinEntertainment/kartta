@@ -18,8 +18,10 @@
 //! an indexer one named `this`. Each part of a `partial` type is a symbol of the type's one qualified name. A generic
 //! type's name ends in a backtick and its count of type parameters, ``Fx.Box`1`` for `Box<T>`, as its documentation ID
 //! writes it, and so does each name of a type written with type arguments, so `Box` and `Box<T>` are two types. A
-//! member is exported when it is `public` or `protected`, declared in an interface and not `private`, an enum member,
-//! or an explicit implementation of an interface's member; a top-level type when it is `public`. A declaration inside a
+//! name is recorded without the prefix `@`, `class` for `@class`, but for `@_`, `@this`, `@base` and `@nameof`, which
+//! mean something else without it, and a signature keeps the prefix. A member is exported when it is `public` or
+//! `protected`, declared in an interface and not `private`, an enum member, or an explicit implementation of an
+//! interface's member; a top-level type when it is `public`. A declaration inside a
 //! body of code, a local function among them, makes no symbol. A declaration that a branch of `#if`, `#elif` or `#else`
 //! holds is declared where the conditional stands, whichever branch holds it. A file is read with its `#if`, `#elif`,
 //! `#else` and `#endif` lines blanked, so that a construct the branches split, as a method head in each before one
@@ -77,8 +79,9 @@
 //!
 //! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
 //! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,
-//! are uses; an attribute names its class with the `Attribute` suffix. An assignment in an object initializer, `new
-//! User { Name = n }`, writes the member of the class created. A type whose name a type around it gives a field or a
+//! are uses; an attribute names its class with the `Attribute` suffix, and one written `[@Note]` the class `Note`. An
+//! assignment in an object initializer, `new User { Name = n }`, writes the member of the class created. A type whose
+//! name a type around it gives a field or a
 //! property, `Color` beside `public Color Color`, records no use, since the graph would bind the member. A member read
 //! or written on any other value, a lambda's parameter or a call's result among them, binds only the one field or
 //! property of its name its own file declares, as likely where the repository holds no other of the name and else as a
