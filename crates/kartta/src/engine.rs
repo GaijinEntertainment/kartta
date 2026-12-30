@@ -610,6 +610,13 @@ impl Engine {
             .find_map(|language| Some((language.name(), language.declines(path)?)))
     }
 
+    /// Why the language that claims the file at `path` [leaves unread](Language::leaves_unread) a file that holds
+    /// `source`; `None` when the language reads that content, and when no language claims the file.
+    #[must_use]
+    pub fn unread(&self, path: &str, source: &[u8]) -> Option<&str> {
+        self.languages[claimant(&self.languages, path)?].leaves_unread(source)
+    }
+
     /// The symlink the index holds at `path`, with the entry its target points to; `None` when the index holds no
     /// symlink there.
     #[must_use]

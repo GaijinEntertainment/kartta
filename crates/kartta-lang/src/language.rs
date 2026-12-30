@@ -65,6 +65,14 @@ pub trait Language: Send + Sync + fmt::Debug {
     /// far as the language can read it.
     fn extract(&self, source: &[u8]) -> RawExtraction;
 
+    /// Why [`Language::extract`] reads no definition of `source`, a claimed file's whole content, on purpose, as a
+    /// clause an answer can quote, as daslang does for a file of its first syntax. `None`, the default, for content the
+    /// language reads, whatever it finds in it.
+    fn leaves_unread(&self, source: &[u8]) -> Option<&str> {
+        let _ = source;
+        None
+    }
+
     /// The resolver for one build over `repository`, which the build asks of the first language of the
     /// [family](Language::family) once and then shares between its threads and every file of the family. A language
     /// that reads configuration — a `go.mod`, a `tsconfig.json` — reads it here, and the resolver owns what it read:

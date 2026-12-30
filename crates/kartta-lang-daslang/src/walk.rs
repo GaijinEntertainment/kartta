@@ -72,7 +72,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
 // constraint: the grammar reads only the second-generation syntax, which a file opts into with a top-level
 // `options gen2`; reading the option from the tree rather than the text keeps a commented-out or quoted `options gen2`
 // from passing a first-generation file, whose tree would be errors
-fn opts_into_gen2(root: Node<'_>, source: &[u8]) -> bool {
+pub(crate) fn opts_into_gen2(root: Node<'_>, source: &[u8]) -> bool {
     let mut opted_in = false;
     let options = child_nodes(root).filter(|node| node.kind() == "options_declaration");
     for declaration in options {

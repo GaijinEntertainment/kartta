@@ -92,6 +92,12 @@ impl Language for Defs {
         raw
     }
 
+    fn leaves_unread(&self, source: &[u8]) -> Option<&str> {
+        source
+            .starts_with(b"old ")
+            .then_some("no build reads the old syntax")
+    }
+
     fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {
         self.resolvers.fetch_add(1, Ordering::Relaxed);
         let _configuration = repository.read("config.cfg");
@@ -357,6 +363,23 @@ fn the_first_language_to_decline_a_file_names_itself_and_its_reason() {
     );
     assert_eq!(engine.declined("a.alpha"), None);
     assert_eq!(engine.declined("c.md"), None);
+}
+
+#[test]
+fn a_file_left_unread_answers_the_reason_the_language_that_claims_it_gives_for_its_content() {
+    let tree = tree(&[("a.defs", "")]);
+    let engine = build(
+        tree.path(),
+        &BuildOptions::default(),
+        vec![Box::new(Defs::new("defs", "defs", ".defs"))],
+    );
+
+    assert_eq!(
+        engine.unread("a.defs", b"old def a\n"),
+        Some("no build reads the old syntax")
+    );
+    assert_eq!(engine.unread("a.defs", b"def a\n"), None);
+    assert_eq!(engine.unread("c.md", b"old def c\n"), None);
 }
 
 fn shared_family() -> (Defs, Defs) {
