@@ -361,6 +361,7 @@ lost, and what would reopen it.
 - [3.286 Repair what the Kotlin grammar cannot parse](/design-docs/adr/3.286-kotlin-parse-repair.md)
 - [3.288 Type the value a TypeScript or JavaScript call or `new` gives by the path of calls to it](/design-docs/adr/3.288-jsts-call-results.md)
 - [3.289 Name the class around a TypeScript or JavaScript method as the receiver of a call on `this`](/design-docs/adr/3.289-jsts-this-receivers.md)
+- [3.291 Record the HLSL calls that a shader's own functions answer, and bind each by the lookup DXC makes](/design-docs/adr/3.291-hlsl-calls.md)
 
 ## crates/kartta-languages
 
