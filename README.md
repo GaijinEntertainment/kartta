@@ -110,7 +110,7 @@ the index updates. On Kubernetes, the delay before a caller in a new file appear
 Structure and text come from one index, so the agent needs no second tool for the lines a graph does not hold. A
 dependency committed to the tree is in the graph too. It ranks after the repository's own code.
 
-A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit`. That gives 20 tools, one per engine
+A client that builds its own functions on the server sets `KARTTA_TOOLS=explicit`. That gives 21 tools, one per engine
 question, with tagged-record answers, `find_symbols`, `find_callees`, `impact_of_change` and `find_unused` among them
 ([the server's README](crates/kartta-mcp/README.md)).
 
