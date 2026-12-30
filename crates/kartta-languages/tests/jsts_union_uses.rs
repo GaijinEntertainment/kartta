@@ -103,7 +103,8 @@ fn a_property_read_or_written_on_a_union_binds_the_field_of_the_one_type_that_ha
          export function write(p: Shape | undefined): void {\n  if (p) {\n    p.sides = 5;\n  }\n}\n\n\
          export function held(all: Shape[]): number {\n  const found: Shape | undefined = all[0];\n  \
          return found?.sides ?? 0;\n}\n\n\
-         export function either(p: Shape | Square): number {\n  return 'sides' in p ? p.sides : p.edge;\n}\n";
+         export function either(p: Shape | Square): number {\n  return 'sides' in p ? p.sides : p.edge;\n}\n\n\
+         export function asserted(p: Shape | undefined): number {\n  return p!.sides;\n}\n";
     let (_tree, engine) = build(&[("shapes.ts", SHAPES), ("user.ts", user)]);
 
     assert_eq!(
@@ -113,6 +114,7 @@ fn a_property_read_or_written_on_a_union_binds_the_field_of_the_one_type_that_ha
             ("write", Access::Write, confidence::RECEIVER),
             ("held", Access::Read, confidence::RECEIVER),
             ("either", Access::Read, confidence::RECEIVER),
+            ("asserted", Access::Read, confidence::RECEIVER),
         ]
     );
     assert_eq!(

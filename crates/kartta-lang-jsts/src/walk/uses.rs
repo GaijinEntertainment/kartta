@@ -4,7 +4,7 @@ use tree_sitter::Node;
 use super::calls::names_a_class;
 use super::context::literal_annotation;
 use super::{Binding, Emitter, Held, Span};
-use crate::syntax::start_line;
+use crate::syntax::{called_on, start_line};
 
 impl Emitter<'_> {
     // constraint: a member called or constructed is a call site already, and a JSX element's name is a call
@@ -12,10 +12,9 @@ impl Emitter<'_> {
         if caller == FILE_SCOPE || is_callee(member) {
             return;
         }
-        let (Some(object), Some(property)) = (
-            member.child_by_field_name("object"),
-            member.child_by_field_name("property"),
-        ) else {
+        let (Some(object), Some(property)) =
+            (called_on(member), member.child_by_field_name("property"))
+        else {
             return;
         };
         if !matches!(
