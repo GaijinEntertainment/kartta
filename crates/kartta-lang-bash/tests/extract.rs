@@ -517,6 +517,120 @@ fn an_ordinary_header_a_late_marker_or_a_quoted_one_marks_nothing() {
 }
 
 #[test]
+fn a_zsh_expansion_changes_no_function_around_it() {
+    for expansion in [
+        r#""${lines[(r)* ${(b)ref}]%% *}""#,
+        r#""${lines[(I)$ref]}""#,
+        "${+commands[fetch]}",
+        "${(s.:.)${ref#*/}:h}",
+        "${^ref}",
+        "${~ref}",
+        "${:-%x}",
+        r"${(j:\}(:)ref}",
+        "${${ref%/}/(a|b)/c}",
+    ] {
+        let raw = extract(
+            format!(
+                "head_of() {{\n  local -a lines=(\"$@\")\n  REPLY={expansion}\n}}\n\n\
+                 update() {{\n  head_of \"$1\"\n}}\n"
+            )
+            .as_bytes(),
+        );
+
+        let functions: Vec<(&str, u32, u32)> = raw
+            .symbols
+            .iter()
+            .map(|symbol| (symbol.name.as_str(), symbol.line, symbol.end_line))
+            .collect();
+        assert_eq!(
+            functions,
+            [("head_of", 1, 4), ("update", 6, 8)],
+            "{expansion}"
+        );
+        let calls: Vec<(&str, SymbolId, u32)> = raw
+            .calls
+            .iter()
+            .map(|call| (call.callee.as_str(), call.site_of, call.line))
+            .collect();
+        assert_eq!(
+            calls,
+            [("head_of", id_of(&raw, "update"), 7)],
+            "{expansion}"
+        );
+    }
+}
+
+#[test]
+fn the_commands_a_zsh_expansion_runs_are_calls_and_its_text_stays_as_written() {
+    let raw = extract(
+        br#"run() {
+  remote=${"$(remote_of "$1")":-origin}
+  lines=("${(@f)$(
+    list_all $(mode_of "$1")
+  )}")
+  ${(z)EDITOR} file
+  . "${(%):-%x}/lib/x.sh"
+}
+eval name=\${$(name_of "$1")}
+first=1 second=2
+last
+"#,
+    );
+    let run = id_of(&raw, "run");
+
+    let calls: Vec<(&str, SymbolId, u32)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.site_of, call.line))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("remote_of", run, 2),
+            ("list_all", run, 4),
+            ("mode_of", run, 4),
+            ("${(z)EDITOR}", run, 6),
+            ("eval", FILE_SCOPE, 9),
+            ("name_of", FILE_SCOPE, 9),
+            ("last", FILE_SCOPE, 11),
+        ]
+    );
+    assert_eq!(names(&raw), ["run", "first", "second"]);
+    assert_eq!(specs(&raw), ["lib/x.sh"]);
+}
+
+#[test]
+fn text_that_only_looks_like_a_zsh_expansion_hides_no_command() {
+    for (line, calls) in [
+        ("echo '${+x'; run; echo '}'", vec!["echo", "run", "echo"]),
+        (r"echo \${+x; run; echo }", vec!["echo", "run", "echo"]),
+        (
+            "echo \"${(k)$(printf ')'; run)}\"",
+            vec!["echo", "printf", "run"],
+        ),
+        (
+            r#"echo "${(k)$(printf "\")$(id ")")"; run)}""#,
+            vec!["echo", "printf", "id", "run"],
+        ),
+        (r"echo ${:-\{}; run", vec!["echo", "run"]),
+        ("echo \"${:-{}\"; run", vec!["echo", "run"]),
+    ] {
+        let source = format!("f() {{ {line}; }}\ng() {{ f; }}\necho \"${{ echo hi; }}\"\n");
+        let raw = extract(source.as_bytes());
+
+        assert_eq!(names(&raw), ["f", "g"], "{source}");
+        let f = id_of(&raw, "f");
+        let made: Vec<&str> = raw
+            .calls
+            .iter()
+            .filter(|call| call.site_of == f)
+            .map(|call| call.callee.as_str())
+            .collect();
+        assert_eq!(made, calls, "{source}");
+    }
+}
+
+#[test]
 fn bash_claims_its_extensions_in_any_case() {
     let bash = Bash::new();
 
