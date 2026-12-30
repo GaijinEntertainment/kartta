@@ -22,9 +22,12 @@
 //!
 //! An import names the file whose path ends with the import's path at a directory boundary, as protoc opens it below
 //! one of the roots its `--proto_path` flags name, which a build file or a `buf.yaml` states and the tree does not.
-//! Where several files end so, the one that shares the most leading directories with the importing file is named,
-//! and none where that leaves a tie. An import that names no file of the repository, such as Google's well-known
-//! types, is an import as written. An `import public`, `weak` or `option` is an import as any other.
+//! Where no file ends so, it names the file whose path does once one Go major-version directory, `v2` or higher, is
+//! left out, as `x/api/kv.proto` names `x/api/v3/kv.proto`: a vendored Go module sits below that directory, and the
+//! imports between its files need not spell it. Where several files fit, the one that shares the most leading
+//! directories with the importing file is named, and none where that leaves a tie. An import that names no file of the
+//! repository, such as Google's well-known types, is an import as written. An `import public`, `weak` or `option` is
+//! an import as any other.
 //!
 //! # Uses
 //!

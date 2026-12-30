@@ -330,6 +330,95 @@ fn an_import_two_files_end_with_equally_near_names_none() {
     assert_eq!(imports, ["common/c.proto"]);
 }
 
+fn included(files: &[&str], importing: &str, spec: &str) -> Vec<String> {
+    resolved(files, importing, &format!("import \"{spec}\";\n"))
+        .includes
+        .into_iter()
+        .map(|include| include.target)
+        .collect()
+}
+
+#[test]
+fn an_import_names_a_file_below_a_go_major_version_directory_it_does_not_spell() {
+    let files = ["x/api/v3/kvpb/kv.proto"];
+
+    assert_eq!(
+        included(&files, "x/api/v3/rpcpb/rpc.proto", "x/api/kvpb/kv.proto"),
+        files
+    );
+    assert_eq!(
+        included(&files, "y/watch.proto", "x/api/v3/kvpb/kv.proto"),
+        files
+    );
+    assert_eq!(
+        included(
+            &["vendor/x/api/v12/kv.proto"],
+            "y/watch.proto",
+            "api/kv.proto"
+        ),
+        ["vendor/x/api/v12/kv.proto"]
+    );
+}
+
+#[test]
+fn of_several_major_versions_an_import_names_the_nearest_and_none_on_a_tie() {
+    let files = ["x/api/v2/kvpb/kv.proto", "x/api/v3/kvpb/kv.proto"];
+
+    assert_eq!(
+        included(&files, "x/api/v3/rpcpb/rpc.proto", "x/api/kvpb/kv.proto"),
+        ["x/api/v3/kvpb/kv.proto"]
+    );
+    assert_eq!(
+        included(&files, "y/watch.proto", "x/api/kvpb/kv.proto"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_file_that_ends_with_an_import_as_written_outranks_a_nearer_one_below_a_major_version() {
+    let importing = "a/api/v3/rpc.proto";
+
+    for files in [
+        ["a/api/v3/kv.proto", "b/api/kv.proto"],
+        ["b/api/kv.proto", "a/api/v3/kv.proto"],
+    ] {
+        assert_eq!(
+            included(&files, importing, "api/kv.proto"),
+            ["b/api/kv.proto"]
+        );
+    }
+    assert!(
+        included(
+            &["b/api/kv.proto", "c/api/kv.proto", "a/api/v3/kv.proto"],
+            importing,
+            "api/kv.proto"
+        )
+        .is_empty(),
+        "two files that end with the import tie"
+    );
+}
+
+#[test]
+fn an_import_names_no_file_below_another_directory_it_does_not_spell() {
+    for file in [
+        "x/api/v/kv.proto",
+        "x/api/v0/kv.proto",
+        "x/api/v1/kv.proto",
+        "x/api/v03/kv.proto",
+        "x/api/v2beta1/kv.proto",
+        "x/api/w3/kv.proto",
+        "x/api/v2/v3/kv.proto",
+        "x/api/v3/inner/kv.proto",
+        "xx/api/v3/kv.proto",
+        "v3/kv.proto",
+    ] {
+        assert!(
+            included(&[file], "y/watch.proto", "x/api/kv.proto").is_empty(),
+            "{file}"
+        );
+    }
+}
+
 #[test]
 fn a_type_a_definition_names_is_a_use_read_as_protoc_looks_the_name_up() {
     let raw = extract(SAMPLE);
