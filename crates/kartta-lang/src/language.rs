@@ -1033,8 +1033,10 @@ pub enum NamedMemberCalls {
     OnClasses,
     /// As [`NamedMemberCalls::OnClasses`], for a call whose receiver ends in this text alone, and the class is the one
     /// the receiver names in the caller's scope. The extraction writes the text after a receiver that the source may
-    /// write as a class, PHP's `self::` and `Base::`, and leaves it out after the type of a
-    /// value, which the graph otherwise reads as the same name.
+    /// write as a class, PHP's `self::` and `Base::` and JavaScript's `Base.`, and leaves it out after the type of a
+    /// value, which the graph otherwise reads as the same name. Under [`Conventions::class_member_separator`], a
+    /// receiver that is the class of the method that makes the call may be that method's `self` or the class of it,
+    /// which can be a class below, so the call names no member.
     OnWrittenClasses(&'static str),
 }
 

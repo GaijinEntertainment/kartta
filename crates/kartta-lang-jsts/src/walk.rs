@@ -15,6 +15,7 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree};
 
+pub(crate) use self::calls::MEMBER_ACCESS;
 use self::context::{literal_annotation, parameter_name, parameters_of, untyped_name};
 pub(crate) use self::exports::{
     DEFAULT_IMPORT_FORM, MODULE_FORM, RENAMED_IMPORT_FORM, SCRIPT_USES_FORM, mark_module,

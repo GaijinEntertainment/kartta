@@ -816,9 +816,9 @@ fn a_receiver_the_caller_declares_names_a_type_only_where_its_annotation_does() 
             ("map", Some("")),
             ("go", Some("")),
             ("go", Some("ns")),
-            ("create", Some("Widget")),
-            ("log", Some("console")),
-            ("go", Some("later")),
+            ("create", Some("Widget.")),
+            ("log", Some("console.")),
+            ("go", Some("later.")),
         ]
     );
 }
@@ -1076,7 +1076,7 @@ fn a_call_on_a_name_asserted_not_null_records_the_receiver_of_the_name() {
         [
             ("a", Some("| Svc")),
             ("b", Some("| Svc")),
-            ("c", Some("Svc")),
+            ("c", Some("Svc.")),
             ("d", Some("Svc::next()")),
             ("next", Some("| Svc")),
             ("e", Some("")),
@@ -1105,22 +1105,22 @@ fn a_declared_value_names_no_type_only_inside_the_scope_that_declares_it() {
         calls(&extraction),
         [
             ("go", Some("")),
-            ("create", Some("Widget")),
+            ("create", Some("Widget.")),
             ("go", Some("")),
             ("go", Some("")),
-            ("create", Some("Widget")),
+            ("create", Some("Widget.")),
             ("make", None),
-            ("go", Some("Box")),
+            ("go", Some("Box.")),
             ("go", Some("make()")),
-            ("go", Some("Box")),
+            ("go", Some("Box.")),
             ("go", Some("")),
             ("go", Some("")),
-            ("create", Some("Widget")),
+            ("create", Some("Widget.")),
             ("go", Some("")),
-            ("create", Some("Widget")),
-            ("g", Some("merged")),
-            ("create", Some("Widget")),
-            ("go", Some("Named")),
+            ("create", Some("Widget.")),
+            ("g", Some("merged.")),
+            ("create", Some("Widget.")),
+            ("go", Some("Named.")),
             ("go", Some("")),
             ("go", Some("")),
         ]
@@ -1271,7 +1271,7 @@ fn a_javascript_receiver_the_file_declares_names_no_type() {
             ("go", Some("")),
             ("make", None),
             ("go", Some("make()")),
-            ("create", Some("Widget")),
+            ("create", Some("Widget.")),
         ]
     );
 }
@@ -1624,7 +1624,7 @@ fn a_call_on_this_names_the_enclosing_class() {
             ("undo", Some("")),
             ("register", None),
             ("clear", Some("")),
-            ("forEach", Some("items")),
+            ("forEach", Some("items.")),
             ("fill", Some("Circle")),
             ("register", None),
             ("step", Some("")),

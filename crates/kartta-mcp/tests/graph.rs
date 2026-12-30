@@ -6133,6 +6133,64 @@ fn a_static_call_on_a_trait_s_self_or_on_a_facade_still_reaches_overrides() {
 }
 
 #[test]
+fn a_static_call_written_on_a_class_reaches_no_override_and_one_on_this_or_on_a_value_does() {
+    let base = "class Base {\n  static make() {}\n  static ofThis() { this.make(); }\n  \
+                static ofBase() { Base.make(); }\n  run() {}\n  go() { this.run(); }\n}\n\
+                class Sub extends Base {\n  static make() {}\n  run() {}\n}\n\
+                class Use {\n  onBase() { Base.make(); }\n";
+    let script = format!("{base}  onSub() {{ Sub.make(); }}\n}}\n");
+    let typed = format!("{base}  onValue(b: Base) {{ b.run(); }}\n}}\n");
+    let calls = |sub: &str, value: &str, caller: &str| {
+        [
+            ("find_callers", json!({"name": sub})),
+            ("find_callers", json!({"name": value})),
+            ("find_callees", json!({"name": caller})),
+        ]
+    };
+    let read = |file: (&str, &str), calls: [(&str, Value); 3]| {
+        let answers = answers_over(&[file], &calls);
+        [0, 1, 2].map(|at| ref_names(&answers[at]))
+    };
+
+    assert_eq!(
+        read(
+            ("a.js", &script),
+            calls("Sub.make", "Sub.run", "Use.onBase")
+        ),
+        [
+            vec!["Base.ofThis", "Use.onSub"],
+            vec!["Base.go"],
+            vec!["Base.make"]
+        ],
+    );
+    assert_eq!(
+        read(("a.ts", &typed), calls("Sub.make", "Sub.run", "Use.onBase")),
+        [
+            vec!["Base.ofThis"],
+            vec!["Base.go", "Use.onValue"],
+            vec!["Base.make"]
+        ],
+    );
+    assert_eq!(
+        read(
+            (
+                "a.rb",
+                "class Base\n  def self.make\n  end\n\n  def self.of_self\n    self.make\n  end\n\n  \
+                 def of_class\n    self.class.make\n  end\n\n  def run\n  end\n\n  def go\n    run\n  end\nend\n\n\
+                 class Sub < Base\n  def self.make\n  end\n\n  def run\n  end\nend\n\n\
+                 def on_base\n  Base.make\n  ::Base.make\nend\n",
+            ),
+            calls("Sub.make", "Sub#run", "on_base"),
+        ),
+        [
+            vec!["Base.of_self", "Base#of_class"],
+            vec!["Base#go"],
+            vec!["Base.make"]
+        ],
+    );
+}
+
+#[test]
 fn a_call_on_a_value_of_a_declared_class_reaches_only_the_overrides_that_class_runs() {
     let answers = answers_over(
         &[

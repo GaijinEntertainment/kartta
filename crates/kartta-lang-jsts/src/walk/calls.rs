@@ -43,6 +43,9 @@ const THROUGH_A_PARAMETER: u8 = u8::MAX;
 /// How many calls a path of calls holds at most, so that each call of a chain reads a bounded part of it.
 const PATH_CALLS: usize = 8;
 
+/// The token a member call takes its member with, which a receiver that no declaration shows to be a value ends in.
+pub(crate) const MEMBER_ACCESS: &str = ".";
+
 impl Emitter<'_> {
     pub(super) fn jsx_call(&mut self, node: Node<'_>, site_of: SymbolId) {
         let Some(name) = node.child_by_field_name("name") else {
@@ -137,7 +140,12 @@ impl Emitter<'_> {
         {
             Some(self.returned_path(result).unwrap_or_default())
         } else {
-            self.value_receiver(receiver.clone())
+            let recorded = self.value_receiver(receiver.clone());
+            if recorded == receiver {
+                recorded.map(|name| self.written_as_a_class(name))
+            } else {
+                recorded
+            }
         };
         self.push_call((callee.clone(), recorded), (node, name), site_of);
         self.test_registration(node, &callee, receiver.as_deref());
@@ -165,6 +173,15 @@ impl Emitter<'_> {
             },
             _ => name,
         })
+    }
+
+    // constraint: `this` and a value of a class spell the class's name as their receiver too, and may be an instance
+    // of a class below it, while a class's own name is that class; a module namespace is no class
+    fn written_as_a_class(&self, mut name: String) -> String {
+        if !name.is_empty() && self.binding(name.as_bytes()) != Some(&Binding::Namespace) {
+            name.push_str(MEMBER_ACCESS);
+        }
+        name
     }
 
     /// The path of calls a call spells from the owner it is written on: `opened()`, `Kartta::open()`,
