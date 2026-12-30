@@ -1,6 +1,7 @@
+use std::borrow::Cow;
 use std::iter;
 
-use kartta_lang::path::{base, child, dir, has_component, join};
+use kartta_lang::path::{base, child, dir, has_component, join, sole};
 use kartta_lang::{
     Extraction, ImportBinding, ImportRef, IncludeRef, RawDirective, RawExtraction, Repository,
     Resolver, SymbolFlags,
@@ -131,9 +132,9 @@ impl Imports<'_> {
     // constraint: `import a.b` binds `a`, the package around the module it names, and `import a.b as c` binds `a.b`
     // (`Doc/reference/simple_stmts.rst` of cpython, The import statement)
     fn bind_imported_module(&mut self, module: &str, alias: Option<&String>) {
-        let bound = alias.map_or_else(|| module.split('/').next().unwrap_or(module), |_| module);
-        let found = anchors(self.path).find_map(|anchor| {
-            let path = child(anchor, bound);
+        let bound = alias.map_or_else(|| top_level(module), |_| module);
+        let found = self.search_path(module).find_map(|anchor| {
+            let path = child(&anchor, bound);
             self.probe(&path).map(|(target, _)| (path, target))
         });
         let target = found.filter(|(path, target)| !self.is_contested(bound, path, target));
@@ -156,10 +157,7 @@ impl Imports<'_> {
     // relative import names the package's own code, a wildcard import binds no name it writes, and `import a.b`
     // binds `a`, which the repository can hold where it does not hold `a.b`; a module file of the repository that
     // no anchor reaches, or a submodule file of an imported name, is most often reached through a `sys.path` entry,
-    // so its import binds nothing
-    // shortcut: a package that only its `__init__.py` holds is not looked for past the anchors, since every
-    // initializer of the tree shares that name and the probe would read each of them per import; look for it once a
-    // resolver keeps the tree's package directories
+    // so its import binds nothing, and neither does one of a package that several directories hold
     fn bind_outside(&mut self, directive: &RawDirective, imported: usize) {
         let spec = directive.spec.as_str();
         let module = dotted_path(spec);
@@ -171,13 +169,17 @@ impl Imports<'_> {
         {
             return;
         }
+        let head = top_level(&module);
+        let roots = self.package_roots(head);
+        if (roots.iter()).any(|root| self.probe(&child(root, &module)).is_some()) {
+            return;
+        }
         let last_segment = base(&module);
         if directive.form == MODULE_FORM {
             let alias = directive.names.first().cloned();
-            let head = module.split('/').next().unwrap_or(&module);
             if alias.is_none()
                 && head.len() < module.len()
-                && (self.holds(head) || self.holds_elsewhere(head))
+                && (!roots.is_empty() || self.holds(head) || self.holds_elsewhere(head))
             {
                 return;
             }
@@ -228,17 +230,51 @@ impl Imports<'_> {
         is_elsewhere(".py") || (target.rsplit('.').next() == Some("pyi") && is_elsewhere(".pyi"))
     }
 
+    /// The directories an absolute import of `module` is probed under, in order: each anchor of the file, then the one
+    /// directory elsewhere that holds the top-level package of `module`.
+    fn search_path(&self, module: &str) -> impl Iterator<Item = Cow<'_, str>> {
+        let package = top_level(module);
+        let elsewhere = move || {
+            sole(self.package_roots(package).into_iter()).filter(|root| {
+                let path = child(root, package);
+                !self.is_contested(package, &path, &path)
+            })
+        };
+        (anchors(self.path).map(Cow::Borrowed))
+            .chain(iter::once_with(elsewhere).flatten().map(Cow::Owned))
+    }
+
+    // constraint: `sys.path` holds the directory around a top-level package, never one that is a package itself, whose
+    // packages an import names through it; a package below a test directory is most often a fixture, so it stands for
+    // no module that a file past its own directories imports
+    /// The directories, at any depth, that hold `package` as a top-level package, by its stub where none holds its
+    /// source.
+    fn package_roots(&self, package: &str) -> Vec<String> {
+        let is_package = |dir: &str| {
+            (INITIALIZERS.iter()).any(|name| self.repository.contains(&child(dir, name)))
+        };
+        (INITIALIZERS.iter())
+            .map(|initializer| -> Vec<String> {
+                (self.repository.files_in_dirs_named(package, initializer))
+                    .map(|file| dir(dir(&file)).to_owned())
+                    .filter(|root| !has_component(root, &TEST_DIRECTORIES) && !is_package(root))
+                    .collect()
+            })
+            .find(|roots| !roots.is_empty())
+            .unwrap_or_default()
+    }
+
     // constraint: an absolute module is probed from the repository root first, then from each directory around the
     // importing file, nearest first, as a src layout places it; with `app/db.py` and `src/app/db.py` both present,
     // `import app.db` from under `src/` takes the root one
     fn absolute(&mut self, module: &str) -> Found {
-        for anchor in anchors(self.path) {
-            if let Some((target, package)) = self.probe(&child(anchor, module)) {
-                self.includes.push(IncludeRef::new(target));
-                return package.map_or(Found::Module, Found::Package);
-            }
-        }
-        Found::Nowhere
+        let found =
+            (self.search_path(module)).find_map(|anchor| self.probe(&child(&anchor, module)));
+        let Some((target, package)) = found else {
+            return Found::Nowhere;
+        };
+        self.includes.push(IncludeRef::new(target));
+        package.map_or(Found::Module, Found::Package)
     }
 
     // constraint: a module found nowhere may be a namespace package, a directory without an `__init__.py`; its names
@@ -325,6 +361,15 @@ enum Found {
     Nowhere,
 }
 
+const INITIALIZERS: [&str; 2] = ["__init__.py", "__init__.pyi"];
+
+const TEST_DIRECTORIES: [&str; 2] = ["test", "tests"];
+
+/// The first segment of `module`, a module's path as [`dotted_path`] writes it.
+fn top_level(module: &str) -> &str {
+    module.split_once('/').map_or(module, |(first, _)| first)
+}
+
 fn anchors(path: &str) -> impl Iterator<Item = &str> {
     let around = iter::successors(Some(dir(path)).filter(|from| *from != "."), |from| {
         from.rsplit_once('/').map(|(parent, _)| parent)
@@ -368,7 +413,7 @@ fn is_test_file(path: &str) -> bool {
     stem == "conftest"
         || stem.ends_with("_test")
         || stem.starts_with("test_")
-        || has_component(path, &["test", "tests"])
+        || has_component(path, &TEST_DIRECTORIES)
 }
 
 fn is_generated_path(path: &str) -> bool {

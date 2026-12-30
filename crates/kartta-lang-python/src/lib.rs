@@ -59,15 +59,19 @@
 //! An `import` or `from ... import` that names a module of the repository includes its file, `a/b/__init__.py` or else
 //! `a/b.py`, or failing both its stub, `a/b/__init__.pyi` or `a/b.pyi`: an absolute module is probed from the
 //! repository root and then from each directory around the importing file, nearest first, and a relative one from the
-//! importing file's directory, one level up for each leading dot after the first. A from-import also includes each
-//! imported name that is a submodule of the package, a namespace package without an `__init__.py` included, and probes
-//! none below a plain module file. An import that includes no file, such as one of the standard library or a
-//! `from __future__ import`, is recorded as written. An absolute one also binds the names it writes outside the
-//! repository, `json` for `import json`, `np` for `import numpy as np` and `Field` for
-//! `from sphinx.util.docfields import Field`, so a call through such a name or of it binds no definition of the
-//! repository. It binds none where the repository holds the module's own file, `a/b.py` or `a/b.pyi`, or that of a
-//! name the import writes as a submodule, at any depth, as one a `sys.path` entry reaches; a package that only its
-//! `__init__.py` holds counts there only where the probe reaches it.
+//! importing file's directory, one level up for each leading dot after the first. An absolute module found nowhere so
+//! is read from the one directory of the tree that holds its top-level package, `lib/kit/part.py` for `import kit.part`
+//! in `test/`, where a directory that is a package itself or lies below a `test` or `tests` directory does not count. A
+//! directory with the package's source comes before one with its stub alone. Where several directories of that kind
+//! hold the package, or a module file of its name lies outside every package in another directory, nothing tells which
+//! one the import means, so it includes no file. A from-import also includes each imported name that is a submodule of
+//! the package, a namespace package without an `__init__.py` included, and probes none below a plain module file. An
+//! import that includes no file, such as one of the standard library or a `from __future__ import`, is recorded as
+//! written. An absolute one also binds the names it writes outside the repository, `json` for `import json`, `np` for
+//! `import numpy as np` and `Field` for `from sphinx.util.docfields import Field`, so a call through such a name or of
+//! it binds no definition of the repository. It binds none where the repository holds the module's own file, `a/b.py`
+//! or `a/b.pyi`, or that of a name the import writes as a submodule, at any depth, as one a `sys.path` entry reaches,
+//! or where one of several directories that hold its top-level package holds the module.
 //!
 //! An import that names a module of the repository binds the name it writes to the file the probe finds for that
 //! module: `a` to that of `a` for `import a.b`, `c` to that of `a.b` for `import a.b as c`, and `b` to it for
@@ -83,8 +87,8 @@
 //!
 //! An absolute import of a module that a second directory holds as `a/b.py` binds its name to neither, since
 //! `sys.path`, which no file shows, picks the directory. A module inside a package answers to the package's name first,
-//! so it leaves one outside every package its name. A package of the module's name, `a/b/__init__.py`, is not looked
-//! for in a second directory.
+//! so it leaves one outside every package its name. A package of the name in a second directory leaves its name to a
+//! module that lies around the importing file.
 //!
 //! A member call on `self`, `cls` or `other`, or on a class the module defines or imports, binds the member the nearest
 //! class above that class holds, where the class holds none itself. A parent is read by the last name its base writes,

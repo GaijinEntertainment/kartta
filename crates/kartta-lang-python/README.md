@@ -87,6 +87,12 @@ An import that names a module of the repository includes its file, `a/b/__init__
 its stub, `a/b/__init__.pyi` or `a/b.pyi`. An absolute module is probed from the repository root, then from each
 directory around the importing file. A relative one climbs one directory for each leading dot after the first.
 
+An absolute module that this probe does not find is read from the one directory of the tree that holds its top-level
+package: `import kit.part` in `test/` reads `lib/kit/part.py`. A directory that is a package itself, or lies below a
+`test` or `tests` directory, does not count. A directory with the package's source comes before one with its stub alone.
+Where several directories of that kind hold the package, or a module file of its name lies outside every package in
+another directory, the import includes no file.
+
 A from-import also includes each imported name that is a submodule of the package, a namespace package without an
 `__init__.py` included. A plain module file has no submodules.
 
@@ -94,7 +100,7 @@ An import that includes no file, such as one of the standard library, is recorde
 the names it writes, `json` for `import json` or `np` for `import numpy as np`, to code outside the repository, so a
 call through such a name or of it binds no function of the repository. It binds none where the repository holds the
 module's own file, `a/b.py` or `a/b.pyi`, or that of a name it imports as a submodule, at any depth, as one a `sys.path`
-entry reaches. A package that only its `__init__.py` holds counts only where the probe reaches it.
+entry reaches, or where one of several directories that hold its top-level package holds the module.
 
 A `test_*`, `*_test` or `conftest` file, or a file below a `test` or `tests` directory in any case, is test code. A
 `*_pb2` or `*_pb2_grpc` file, or one whose opening comments or module docstring say that a tool

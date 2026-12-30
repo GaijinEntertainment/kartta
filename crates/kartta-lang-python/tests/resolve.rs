@@ -320,6 +320,93 @@ fn a_file_the_import_does_not_name_leaves_the_module_its_name() {
 }
 
 #[test]
+fn a_package_no_directory_around_the_file_holds_is_found_by_its_name() {
+    for (source, included) in [
+        ("import kit\n", ["lib/kit/__init__.py"].as_slice()),
+        ("import kit.part\n", &["lib/kit/part.py"]),
+        ("from kit import cut\n", &["lib/kit/__init__.py"]),
+        (
+            "from kit import part\n",
+            &["lib/kit/__init__.py", "lib/kit/part.py"],
+        ),
+        ("from kit.part import run\n", &["lib/kit/part.py"]),
+        ("import kit.sub\n", &["lib/kit/sub/__init__.py"]),
+        ("import stubs\n", &["typed/stubs/__init__.pyi"]),
+        ("import sub\n", &[]),
+        ("import json\n", &[]),
+        ("import bit\n", &[]),
+    ] {
+        let files = [
+            "lib/kit/__init__.py",
+            "lib/kit/__init__.pyi",
+            "lib/kit/part.py",
+            "lib/kit/sub/__init__.py",
+            "lib/bit.py",
+            "stubs/kit/__init__.pyi",
+            "stubs/kit/part.pyi",
+            "tests/kit/__init__.py",
+            "tests/data/json/__init__.py",
+            "typed/stubs/__init__.pyi",
+        ];
+
+        let found = includes(&files, source.as_bytes(), "pkg/service.py");
+
+        assert_eq!(found, included, "{source}");
+    }
+    let files = ["lib/kit/__init__.py", "lib/kit/part.py"];
+    let modules = bound_modules_among(
+        &files,
+        b"import kit\nimport kit.part as p\nfrom kit import part\n",
+    );
+    assert_eq!(
+        modules,
+        [
+            to_file("kit", "lib/kit/__init__.py"),
+            to_file("p", "lib/kit/part.py"),
+            to_file("part", "lib/kit/part.py"),
+        ]
+    );
+}
+
+#[test]
+fn a_package_that_another_directory_can_hold_as_well_is_neither_found_nor_outside() {
+    for files in [
+        ["lib/kit/__init__.py", "src/kit/__init__.py"],
+        ["lib/kit/__init__.py", "scripts/kit.py"],
+    ] {
+        for source in [
+            "import kit\n",
+            "from kit import cut\n",
+            "import kit.missing\n",
+        ] {
+            assert_eq!(
+                includes(&files, source.as_bytes(), "pkg/service.py"),
+                Vec::<String>::new(),
+                "{source} among {files:?}"
+            );
+            assert_eq!(
+                bound_modules_among(&files, source.as_bytes()),
+                [],
+                "{source} among {files:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_fixture_package_leaves_the_import_of_its_name_outside() {
+    let files = [
+        "tests/data/json/__init__.py",
+        "app/core/json/__init__.py",
+        "app/core/__init__.py",
+    ];
+
+    let modules = bound_modules_among(&files, b"import json\n");
+
+    assert_eq!(modules, [("json".to_owned(), None)]);
+}
+
+#[test]
 fn a_name_that_may_hold_something_else_than_the_module_is_bound_to_none() {
     for source in [
         "try:\n    from . import near\nexcept ImportError:\n    near = None\n",
