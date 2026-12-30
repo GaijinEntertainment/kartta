@@ -74,6 +74,10 @@ impl Modules<'_> {
         if specifier.starts_with("./") || specifier.starts_with("../") {
             return self.probe(&join(dir(importer), specifier)?);
         }
+        // constraint: TypeScript reads `.` and `..` as a directory alone, so `.` in `src/a.ts` never names `src.ts`
+        if matches!(specifier, "." | "..") {
+            return self.probe_index(&join(dir(importer), specifier)?);
+        }
         if specifier.starts_with('#') {
             return self.resolve_alias(&self.configs.pkg_imports, specifier, importer);
         }
@@ -172,11 +176,18 @@ impl Modules<'_> {
     // constraint: the root directory is the empty path, so its index files are `index.*` with no leading separator, and
     // a file suffix on the empty path names nothing
     fn probe_suffixes(&self, base_path: &str) -> Option<String> {
+        if base_path.is_empty() {
+            return self.probe_index(base_path);
+        }
         (PROBE_SUFFIXES.iter())
-            .filter_map(|suffix| match base_path {
-                "" => suffix.strip_prefix('/').map(str::to_owned),
-                base_path => Some(format!("{base_path}{suffix}")),
-            })
+            .map(|suffix| format!("{base_path}{suffix}"))
+            .find(|candidate| self.repository.contains(candidate))
+    }
+
+    fn probe_index(&self, directory: &str) -> Option<String> {
+        (PROBE_SUFFIXES.iter())
+            .filter_map(|suffix| suffix.strip_prefix('/'))
+            .map(|index| child(directory, index))
             .find(|candidate| self.repository.contains(candidate))
     }
 }
