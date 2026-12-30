@@ -1,7 +1,7 @@
-//! What a call through the receiver that names the caller's base class binds: Quirrel's `base`, daslang's `super` and
-//! PHP's `parent` reach the member of the class the caller's class declares as its base, never the caller's own
-//! override, with the base in the caller's file or in another, while a call on the caller's own receiver still binds
-//! the override.
+//! What a call through the receiver that names the caller's base class binds: Quirrel's and C#'s `base`, daslang's,
+//! Java's and Kotlin's `super` and PHP's `parent` reach the member of the class the caller's class declares as its
+//! base, never the caller's own override, with the base in the caller's file or in another, while a call on the
+//! caller's own receiver still binds the override.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -304,5 +304,95 @@ fn php_parent_imported_from_outside_binds_no_namesake() {
             Vec::<String>::new(),
             vec!["Maps\\DetailMap::goBack".to_owned()]
         ]
+    );
+}
+
+const CSHARP_BASE: &str = "class BaseMap {\n  public virtual void goBack() {}\n}\n";
+
+const CSHARP_CHILD: &str = "class DetailMap : BaseMap {
+  public override void goBack() {}
+  public void doQuit() {
+    base.goBack();
+  }
+  public void doStay() {
+    this.goBack();
+  }
+}
+";
+
+#[test]
+fn csharp_base_binds_the_base_class_s_member() {
+    let one_file = format!("{CSHARP_BASE}{CSHARP_CHILD}");
+    assert_eq!(
+        callees("csharp", &[("DetailMap.cs", &one_file)], "DetailMap.cs"),
+        [["BaseMap.goBack"], ["DetailMap.goBack"]]
+    );
+    assert_eq!(
+        callees(
+            "csharp",
+            &[("BaseMap.cs", CSHARP_BASE), ("DetailMap.cs", CSHARP_CHILD)],
+            "DetailMap.cs"
+        ),
+        [["BaseMap.goBack"], ["DetailMap.goBack"]]
+    );
+}
+
+const JAVA_BASE: &str = "class BaseMap {\n  void goBack() {}\n}\n";
+
+const JAVA_CHILD: &str = "class DetailMap extends BaseMap {
+  @Override void goBack() {}
+  void doQuit() {
+    super.goBack();
+  }
+  void doStay() {
+    this.goBack();
+  }
+}
+";
+
+#[test]
+fn java_super_binds_the_base_class_s_member() {
+    let one_file = format!("{JAVA_BASE}{JAVA_CHILD}");
+    assert_eq!(
+        callees("java", &[("DetailMap.java", &one_file)], "DetailMap.java"),
+        [["BaseMap.goBack"], ["DetailMap.goBack"]]
+    );
+    assert_eq!(
+        callees(
+            "java",
+            &[("BaseMap.java", JAVA_BASE), ("DetailMap.java", JAVA_CHILD)],
+            "DetailMap.java"
+        ),
+        [["BaseMap.goBack"], ["DetailMap.goBack"]]
+    );
+}
+
+const KOTLIN_BASE: &str = "open class BaseMap {\n  open fun goBack() {}\n}\n";
+
+const KOTLIN_CHILD: &str = "class DetailMap : BaseMap() {
+  override fun goBack() {}
+  fun doQuit() {
+    super.goBack()
+  }
+  fun doStay() {
+    this.goBack()
+  }
+}
+";
+
+#[test]
+fn kotlin_super_binds_the_base_class_s_member() {
+    let one_file = format!("{KOTLIN_BASE}{KOTLIN_CHILD}");
+    assert_eq!(
+        callees("kotlin", &[("DetailMap.kt", &one_file)], "DetailMap.kt"),
+        [["BaseMap.goBack"], ["DetailMap.goBack"]]
+    );
+    assert_eq!(
+        callees(
+            "kotlin",
+            &[("BaseMap.kt", KOTLIN_BASE), ("DetailMap.kt", KOTLIN_CHILD)],
+            "DetailMap.kt"
+        ),
+        [["BaseMap.goBack"], ["DetailMap.goBack"]]
     );
 }
