@@ -51,3 +51,29 @@ fn a_call_in_an_included_file_binds_the_rule_another_include_of_its_includer_def
         .collect();
     assert_eq!(bound, [("rules.jam", 1, confidence::UNIQUE)]);
 }
+
+#[test]
+fn a_call_binds_the_rule_of_a_file_an_include_names_by_its_path_past_a_namesake_beside_the_caller()
+{
+    let (_tree, engine) = build(&[
+        (
+            "a/top.jam",
+            "include b/mid.jam ;\nrule Setup { Copy media ; }\n",
+        ),
+        ("a/rules.jam", "rule Other { Echo beside ; }\n"),
+        ("b/mid.jam", "include c/rules.jam ;\n"),
+        ("c/rules.jam", "rule Copy { Echo here ; }\n"),
+        ("d/rules.jam", "rule Copy { Echo there ; }\n"),
+    ]);
+    let (_, graph) = engine
+        .graph_of("a/top.jam")
+        .expect("a language claims the file");
+
+    let bound: Vec<(&str, u32, u8)> = (graph.callees("Setup", Limits::new(1)))
+        .expect("the name is defined")
+        .reached
+        .iter()
+        .map(|reached| (reached.symbol.file, reached.symbol.line, reached.confidence))
+        .collect();
+    assert_eq!(bound, [("c/rules.jam", 1, confidence::INCLUDE)]);
+}

@@ -81,7 +81,8 @@
 //! A macro call binds what its own file declares, else the one file it includes directly, else the one file those
 //! include in turn, as [`IncludeReach::Script`] says, unless a copy of the macro sits nearer the call, else the macro
 //! the tiers by name find. Each step reads only the macros that take the call's arguments, and a call none takes binds
-//! nothing.
+//! nothing. What a file reaches through an include that another file writes of a file outside its own directory is the
+//! copy beside the first file, where there is one, as a game's configuration lists the game's own directory first.
 //!
 //! # Fingerprint
 //!
@@ -110,8 +111,8 @@ use std::sync::OnceLock;
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Banner, Conventions, DocComments, IncludeReach, Language, OwnMembers, RawExtraction, Receivers,
-    Recursion, Repository, Resolver, SymbolKind, ValueUses,
+    Banner, Conventions, DocComments, IncludeLookup, IncludeReach, Language, OwnMembers,
+    RawExtraction, Receivers, Recursion, Repository, Resolver, SymbolKind, ValueUses,
 };
 use kartta_lang_cpp::Cpp;
 
@@ -144,6 +145,7 @@ const CONVENTIONS: Conventions = {
     conventions.unrecorded_data = &[SymbolKind::Field];
     conventions.value_uses = ValueUses::ImportedThenReached;
     conventions.include_reach = IncludeReach::Script;
+    conventions.include_lookup = IncludeLookup::StartingDirectoryFirst;
     // constraint: HLSL looks a member up in the record type of its base (DXC `Sema/SemaExprMember.cpp:1253-1256`), and
     // the C++ extraction of its text spells a chain of fields as C++'s; a scope separator would read DSHL's dotted
     // owners, a block a macro declares, as scopes

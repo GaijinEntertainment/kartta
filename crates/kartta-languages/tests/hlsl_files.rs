@@ -572,6 +572,109 @@ fn a_call_in_a_file_pasted_twice_binds_nothing_where_a_block_further_up_defines_
 }
 
 #[test]
+fn a_call_in_a_file_a_game_includes_binds_no_other_game_s_copy_through_a_shared_file() {
+    let (_tree, engine) = build(&[
+        (
+            "gameA/s/main.dshl",
+            "shader s\n{\n  hlsl(ps) {\n    #include \"shared.hlsl\"\n    #include \"caller.hlsl\"\n  }\n}\n",
+        ),
+        (
+            "gameA/s/caller.hlsl",
+            "float use_it(float x) { return deep(x); }\n",
+        ),
+        ("gameA/s/deep.hlsl", "float deep(float x) { return x; }\n"),
+        ("prog/lib/shared.hlsl", "#include \"deep.hlsl\"\n"),
+        (
+            "prog/gameB/deep.hlsl",
+            "float deep(float x) { return x * 2.0; }\n",
+        ),
+    ]);
+
+    assert_eq!(
+        callees(graph(&engine, "gameA/s/caller.hlsl"), "use_it"),
+        [("gameA/s/deep.hlsl", 1, confidence::UNIQUE)]
+    );
+}
+
+#[test]
+fn a_call_in_a_game_s_file_binds_no_other_game_s_copy_through_a_shared_file_it_includes() {
+    let (_tree, engine) = build(&[
+        (
+            "gameA/s/main.hlsl",
+            "#include \"shared.hlsl\"\nfloat use_it(float x) { return deep(x); }\n",
+        ),
+        ("gameA/s/copied.hlsl", "#include \"used.hlsl\"\n"),
+        ("prog/lib/shared.hlsl", "#include \"copied.hlsl\"\n"),
+        ("prog/lib/used.hlsl", "float deep(float x) { return x; }\n"),
+        ("prog/gameB/copied.hlsl", "#include \"other.hlsl\"\n"),
+        (
+            "prog/gameB/other.hlsl",
+            "float deep(float x) { return x * 2.0; }\n",
+        ),
+    ]);
+
+    let graph = graph(&engine, "gameA/s/main.hlsl");
+    assert_eq!(
+        callees(graph, "use_it"),
+        [("prog/lib/used.hlsl", 1, confidence::INCLUDE)]
+    );
+    let mut reached = graph.reached_through_includes("gameA/s/main.hlsl");
+    reached.sort_unstable();
+    assert_eq!(
+        reached,
+        [
+            "gameA/s/copied.hlsl",
+            "gameA/s/main.hlsl",
+            "prog/lib/shared.hlsl",
+            "prog/lib/used.hlsl",
+        ]
+    );
+}
+
+#[test]
+fn a_file_beside_the_caller_stands_for_no_namesake_the_caller_includes_itself_or_that_lies_beside_its_includer()
+ {
+    let (_tree, engine) = build(&[
+        (
+            "game/main.hlsl",
+            "#include \"parts/first.hlsl\"\nfloat use_it(float x) { return deep(x) + deeper(x); }\n",
+        ),
+        (
+            "game/first.hlsl",
+            "float unrelated(float x) { return x; }\n",
+        ),
+        (
+            "game/second.hlsl",
+            "float unrelated_too(float x) { return x; }\n",
+        ),
+        (
+            "lib/parts/first.hlsl",
+            "#include \"second.hlsl\"\n#include \"third.hlsl\"\n",
+        ),
+        (
+            "lib/parts/second.hlsl",
+            "float deeper(float x) { return x; }\n",
+        ),
+        (
+            "lib/parts/third.hlsl",
+            "float deep(float x) { return x; }\n",
+        ),
+        (
+            "elsewhere/other.hlsl",
+            "float deep(float x) { return x * 2.0; }\nfloat deeper(float x) { return x * 2.0; }\n",
+        ),
+    ]);
+
+    assert_eq!(
+        callees(graph(&engine, "game/main.hlsl"), "use_it"),
+        [
+            ("lib/parts/second.hlsl", 1, confidence::INCLUDE),
+            ("lib/parts/third.hlsl", 1, confidence::INCLUDE),
+        ]
+    );
+}
+
+#[test]
 fn a_call_in_a_file_blocks_include_binds_what_every_block_offering_the_name_defines() {
     let (_tree, engine) = build(&[
         ("port.hlsl", OVERLOADS),

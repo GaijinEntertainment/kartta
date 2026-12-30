@@ -268,6 +268,8 @@ pub struct Conventions {
     pub bare_extensions: BareExtensions,
     /// How far through its includes a file's calls bind the names they define.
     pub include_reach: IncludeReach,
+    /// Which file an include stands for in what another file reaches through it.
+    pub include_lookup: IncludeLookup,
     /// The files the language records as including a file, as a phrase an answer can quote after "counts", where a
     /// count of a file's includers would otherwise read as one of every file that names it: Rust's `the files whose
     /// bodiless mod declaration loads this file, so a crate root has none, and not a file that only names its items in
@@ -451,6 +453,7 @@ impl Conventions {
         free_functions: FreeFunctions::OfAnyPackage,
         bare_extensions: BareExtensions::OfAnyType,
         include_reach: IncludeReach::Direct,
+        include_lookup: IncludeLookup::Resolved,
         includers: None,
         foreign_includers: None,
         module_seen_everywhere: None,
@@ -739,6 +742,20 @@ pub enum IncludeReach {
     /// including it declare or reach, or, where these hold none, the first file that does on each path further up; two
     /// such files name none.
     Script,
+}
+
+/// Which file an include stands for in what another file reaches through it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum IncludeLookup {
+    /// The file it resolved to: an include names one file, whatever file a compile starts from.
+    #[default]
+    Resolved,
+    /// The file of its name beside the file the reach starts from, where there is one, as a DSHL game's
+    /// configuration lists the game's own shader directory first; else the file it resolved to. An include that the
+    /// starting file writes itself, and one of a file beside the file that writes it, stand for the file they resolved
+    /// to.
+    StartingDirectoryFirst,
 }
 
 /// What a member call's receiver spells.
