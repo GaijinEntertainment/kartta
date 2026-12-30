@@ -36,6 +36,15 @@ fn a_relative_source_resolves_from_the_sourcing_script_with_or_without_its_exten
 }
 
 #[test]
+fn a_source_command_written_with_a_backslash_resolves() {
+    let files = MemoryRepository::of_paths(["lib.sh"]);
+
+    let extraction = resolve(&files, b"\\. ./lib.sh\n", "run.sh");
+
+    assert_eq!(includes(&extraction), ["lib.sh"]);
+}
+
+#[test]
 fn a_root_relative_source_resolves_as_written_then_by_a_segment_suffix() {
     let files = MemoryRepository::of_paths(["lib/util.sh", "vendor/common/colors.bash"]);
 

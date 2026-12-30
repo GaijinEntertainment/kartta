@@ -102,10 +102,10 @@ fn an_alias_defines_a_function_and_is_no_call() {
 #[test]
 fn a_quoted_alias_definition_names_what_its_quotes_hold() {
     let raw = extract(
-        b"alias 'drm!'='docker rm -f'\nalias \"whole=ls -l\"\nalias q'uot'\"ed\"=ls e=$EDITOR ..='cd ..'\n",
+        b"alias 'drm!'='docker rm -f'\nalias \"whole=ls -l\"\nalias q'uot'\"ed\"=ls e=$EDITOR ..='cd ..' \\ls=ls\n",
     );
 
-    assert_eq!(names(&raw), ["drm!", "whole", "quoted", "e", ".."]);
+    assert_eq!(names(&raw), ["drm!", "whole", "quoted", "e", "..", "ls"]);
 }
 
 #[test]
@@ -181,6 +181,46 @@ fn a_quoted_command_is_called_by_what_its_quotes_hold() {
     let commands: Vec<&str> = raw.calls.iter().map(|call| call.callee.as_str()).collect();
     assert_eq!(commands, ["deploy", "greet", "./my tool"]);
     assert_eq!(specs(&raw), ["lib/util.sh"]);
+}
+
+#[test]
+fn a_command_is_called_by_its_name_without_the_backslashes_that_quote_its_characters() {
+    let raw = extract(
+        br#"run() {
+    \. ./lib.sh
+    \deploy prod
+    de\ploy prod
+    'de\ploy' prod
+    "de\ploy" prod
+    "cost\$x\\y" 1
+    back\\slash
+    ./my\ tool -v
+    \"x\" 1
+    \pre'a\b'c"\d$E"
+    "${X:-\$}" run
+    "$X " run
+}
+"#,
+    );
+
+    let commands: Vec<&str> = raw.calls.iter().map(|call| call.callee.as_str()).collect();
+    assert_eq!(
+        commands,
+        [
+            "deploy",
+            "deploy",
+            r"de\ploy",
+            r"de\ploy",
+            r"cost$x\y",
+            r"back\slash",
+            "./my tool",
+            r#""x""#,
+            r"prea\bc\d$E",
+            r"${X:-\$}",
+            "$X ",
+        ]
+    );
+    assert_eq!(specs(&raw), ["./lib.sh"]);
 }
 
 #[test]

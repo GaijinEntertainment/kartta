@@ -1,4 +1,5 @@
 use std::iter;
+use std::ops::Range;
 
 use kartta_lang::tree::{line, named_child_nodes, preorder, text};
 use kartta_lang::{
@@ -220,21 +221,64 @@ fn is_alias_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(|c| "()<>;&| \t\n\"`'\\$/".contains(c))
 }
 
-/// The text of `word` up to the byte `end`, without the quotes around it or around the parts it joins.
+/// The text of `word` up to the byte `end`, without the quotes around it or around the parts it joins and without the
+/// backslashes that quote a character of it.
 fn unquoted(word: Node<'_>, end: usize, source: &[u8]) -> String {
-    let mut held = String::new();
-    let mut read = word.start_byte();
-    let quoted = iter::once(word)
-        .chain(named_child_nodes(word))
-        .filter(|part| matches!(part.kind(), "raw_string" | "string"));
-    for quote in quoted.flat_map(|part| [part.start_byte(), part.end_byte().saturating_sub(1)]) {
-        if (read..end).contains(&quote) && matches!(source[quote], b'\'' | b'"') {
-            held.push_str(&String::from_utf8_lossy(&source[read..quote]));
-            read = quote + 1;
-        }
+    let start = word.start_byte();
+    let written = &source[start..end];
+    if !written.iter().any(|byte| b"'\"\\".contains(byte)) {
+        return String::from_utf8_lossy(written).into_owned();
     }
-    held.push_str(&String::from_utf8_lossy(&source[read..end]));
-    held
+
+    let mut held = Vec::with_capacity(written.len());
+    let mut read = start;
+    let mut leave_out = |at: usize| {
+        if (read..end).contains(&at) {
+            held.extend_from_slice(&source[read..at]);
+            read = at + 1;
+        }
+    };
+    preorder(word, |part| {
+        let range = part.byte_range();
+        match part.kind() {
+            // constraint: the token of a closing quote takes in the blanks before it
+            "\"" => range.rev().take(1).for_each(&mut leave_out),
+            "raw_string" => [range.start, range.end.saturating_sub(1)]
+                .into_iter()
+                .for_each(&mut leave_out),
+            "word" => quoting_backslashes(range, source, |_| true).for_each(&mut leave_out),
+            // constraint: inside double quotes a backslash quotes these characters alone and otherwise stays (bash 5.3
+            // manual, "Double Quotes")
+            "string_content" => {
+                quoting_backslashes(range, source, |quoted| b"$`\"\\".contains(&quoted))
+                    .for_each(&mut leave_out);
+            }
+            _ => {}
+        }
+        !EXPANSIONS.contains(&part.kind())
+    });
+    held.extend_from_slice(&source[read..end]);
+    String::from_utf8_lossy(&held).into_owned()
+}
+
+/// Where a backslash of `source[range]` quotes the character after it, one that `quotes` accepts.
+fn quoting_backslashes(
+    range: Range<usize>,
+    source: &[u8],
+    quotes: impl Fn(u8) -> bool,
+) -> impl Iterator<Item = usize> {
+    let mut read = range.start;
+    iter::from_fn(move || {
+        while read + 1 < range.end {
+            let at = read;
+            if source[at] == b'\\' && quotes(source[at + 1]) {
+                read += 2;
+                return Some(at);
+            }
+            read += 1;
+        }
+        None
+    })
 }
 
 const EXPANSIONS: [&str; 4] = [

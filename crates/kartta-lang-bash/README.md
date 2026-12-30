@@ -8,8 +8,8 @@ extension is `sh` or `bash`, in any case.
 
 ## What a file extracts to
 
-Every function definition is a function symbol, and so is every name that `alias name=value` defines, read without the
-quotes around it. An alias name computed at run time, or one no command can spell, is no symbol.
+Every function definition is a function symbol, and so is every name that `alias name=value` defines, read without its
+quoting. An alias name computed at run time, or one no command can spell, is no symbol.
 
 Every variable assigned outside every function is a variable symbol. The assignment may be bare or behind `export`,
 `declare`, `readonly` or `typeset`, and it may stand in an `if` or a loop. An assignment that prefixes a command,
@@ -19,7 +19,8 @@ Bash has no namespaces, so the qualified name of a symbol is its name.
 
 ## Calls and uses
 
-Every command is a call of its name, read without the quotes around it, from the function around it. A name computed at
+Every command is a call of its name, read without the quotes around it and the backslashes that quote its characters,
+from the function around it. A name computed at
 run time, `"${DOCKER[@]}" run`, is a call of the expansion as written, `${DOCKER[@]}`, and binds nothing. A subshell,
 a loop or a command substitution opens no scope. Outside every function, a command is a call from file scope, before the
 script's first definition too. It binds a function or an alias of its name and never a variable.
