@@ -85,8 +85,7 @@ pub(crate) const PHRASINGS: usize = 3;
 /// How many places `find_existing` lists when the call names no limit.
 const PLACES: usize = 10;
 
-/// How many places `find_existing` lists at most, which keeps its compact answer within 20,000 bytes where its paths
-/// take 90 bytes at most: a place takes 1,300 bytes beside its paths.
+/// How many places `find_existing` lists at most.
 pub(crate) const MOST_PLACES: usize = 12;
 
 /// How many names one `read_definitions` call reads at most.
@@ -430,14 +429,14 @@ fn worded(mut given: Vec<String>) -> Result<Vec<String>, String> {
 fn existing<'i>(
     indexed: &'i Indexed,
     phrasings: &[String],
-    limit: Option<usize>,
+    limit: Option<NonZeroUsize>,
 ) -> Result<Existing<'i>, String> {
     let documentation = indexed
         .documentation
         .as_ref()
         .map_err(|reason| format!("find_existing has no documentation to search: {reason}"))?;
     let phrasings: Vec<&str> = phrasings.iter().map(String::as_str).collect();
-    let limit = limit.unwrap_or(PLACES).clamp(1, MOST_PLACES);
+    let limit = limit.map_or(PLACES, NonZeroUsize::get).min(MOST_PLACES);
     find_existing(&indexed.engine, documentation, &phrasings, limit).map_err(|error| {
         format!("find_existing cannot use the documentation it keeps on disk: {error}")
     })
@@ -1237,7 +1236,7 @@ impl Server {
     ) -> Result<String, String> {
         let phrasings = worded(p.phrasings)?;
         self.answer(&p.root, move |indexed| {
-            let existing = existing(indexed, &phrasings, p.limit.map(NonZeroUsize::get))?;
+            let existing = existing(indexed, &phrasings, p.limit)?;
             Ok(render::existing(&existing, indexed.languages.as_deref()))
         })
         .await

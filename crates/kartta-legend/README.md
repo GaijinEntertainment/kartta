@@ -8,7 +8,7 @@ the need in a few phrasings and answers the definitions other code can use, grou
 its signature and the first line of its documentation, where it has them. It counts what its limit left out, and the
 count can be too low on a C or C++ tree.
 
-`kartta-mcp` serves it as its tool `find_existing`.
+`kartta-mcp` serves it as the tool `find_existing` of its explicit set.
 
 ## What it searches
 

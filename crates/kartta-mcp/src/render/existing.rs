@@ -7,8 +7,8 @@ use crate::llmxml::Element;
 use crate::server::MOST_PLACES;
 
 /// What an answer says when no definition shares a word with the phrasings.
-pub(crate) const NOTHING_SHARED: &str = "no definition other code can use shares a word with the phrasings - \
-                                         describe the need in other words";
+const NOTHING_SHARED: &str = "no definition other code can use shares a word with the phrasings - describe the need in \
+                              other words";
 
 /// The `find_existing` answer: a `<place>` per package or file, the best first and vendored code last, each holding its
 /// best definitions; or, with no place, that nothing shares a word, and `built`, the languages a filtered build holds.

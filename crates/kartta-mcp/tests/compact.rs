@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use common::{Client, go_module, read_from, rooted};
 
 /// The most bytes the compact `tools/list` result takes, as compact JSON, for the whole set once it is complete.
-const LIST_BYTES: usize = 5 * 1024 + 732;
+const LIST_BYTES: usize = 5 * 1024;
 /// The most characters the compact instructions hold.
 const INSTRUCTIONS_CHARACTERS: usize = 2000;
 
@@ -69,7 +69,6 @@ fn the_compact_set_lists_its_tools_loaded_upfront_and_read_only_within_its_budge
         marked,
         [
             r#""find_call_path" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
-            r#""find_existing" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
             r#""find_usages" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
             r#""glob" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
             r#""grep" {"readOnlyHint":true} {"anthropic/alwaysLoad":true}"#,
