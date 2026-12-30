@@ -52,7 +52,8 @@ reads is a use. Keyword-like values, intrinsics and hardware features are not.
 In HLSL, a call spelled by a scalar, vector or matrix type, `float4(...)`, or by an intrinsic function,
 `saturate(...)`, is not recorded. Nor is a member call on a parameter or a local declared as an HLSL object type,
 `Texture2D t` and then `t.SampleLevel(...)`. Nor is a call of an object's method, `SampleLevel` or `Load`, on a value
-whose type the file does not name, as a global's.
+whose type the file does not name, as a global's. A call written from the root, `::f(x)`, binds only a function
+that no namespace and no structure holds.
 
 ## Resolution
 

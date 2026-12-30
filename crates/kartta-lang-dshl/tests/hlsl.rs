@@ -94,7 +94,7 @@ fn a_call_drops_the_template_arguments_of_its_own_name_and_a_builtin_stays_out()
     let raw = hlsl(
         "template <typename T> T twice(T x) { return x + x; }\n\
          float shade() { return twice<float>(1.0) + dot<float>(1.0, 2.0) + vector<float, 4>(0, 0, 0, 0).x; }\n\
-         float rooted() { return ::twice<float>(1.0); }\n\
+         float rooted() { return ::twice<float>(1.0) + ::ns::twice(1.0) + ::saturate(1.0); }\n\
          float scoped() { return ns::twice<vector<float, 2> >(1.0) + Box<float>::area<int>(1.0); }\n",
     );
 
@@ -103,6 +103,7 @@ fn a_call_drops_the_template_arguments_of_its_own_name_and_a_builtin_stays_out()
         [
             (Some("shade"), "twice"),
             (Some("rooted"), "::twice"),
+            (Some("rooted"), "::ns::twice"),
             (Some("scoped"), "ns::twice"),
             (Some("scoped"), "Box<float>::area"),
         ]
