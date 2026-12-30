@@ -10,6 +10,7 @@ mod unused;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt::{Display, Write};
+use std::fs;
 use std::path::Path;
 
 use kartta::confidence::Certainty;
@@ -208,7 +209,7 @@ impl<'e> Graphless<'e> {
             })
     }
 
-    fn note(self) -> String {
+    pub(crate) fn note(self) -> String {
         let why = match self {
             Self::Symlink(symlink) => return symlink_note(&symlink),
             Self::Special => {
@@ -236,6 +237,27 @@ impl<'e> Graphless<'e> {
         };
         format!("{why} - read or grep it")
     }
+}
+
+/// `definitions`, those the graph of `file` holds of it, or, where it holds none, why the file as it is now gives its
+/// language nothing to read: it is empty, or its language leaves its content unread.
+pub(crate) fn read_outline<'g>(
+    engine: &Engine,
+    file: &str,
+    definitions: Vec<Definition<'g>>,
+) -> Result<Vec<Definition<'g>>, String> {
+    let source = (definitions.is_empty())
+        .then(|| fs::read(engine.index().root().join(file)).ok())
+        .flatten();
+    let Some(source) = source else {
+        return Ok(definitions);
+    };
+    if source.is_empty() {
+        return Err("the file is empty".to_owned());
+    }
+    (engine.unread(file, &source)).map_or(Ok(definitions), |reason| {
+        Err(format!("not read - {reason}; grep finds its text"))
+    })
 }
 
 /// What the languages a build left out say of the regions an `impact_of_change` engine answer counts as unclaimed,

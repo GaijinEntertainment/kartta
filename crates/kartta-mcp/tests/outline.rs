@@ -30,6 +30,28 @@ fn lines(lines: &[&str]) -> String {
 }
 
 #[test]
+fn an_outline_that_lists_nothing_says_whether_the_file_is_empty_unread_or_unsettled() {
+    let listed_nothing = |why: &str| format!("<outline of=\"a.das\" total=\"0\">{why}</outline>");
+    let first_generation = "def total(shape : Shape) : int\n  return shape.sides\n";
+
+    assert_eq!(outline("a.das", ""), listed_nothing("the file is empty"));
+    assert_eq!(
+        outline("a.das", first_generation),
+        listed_nothing(
+            "not read - it does not opt into `options gen2`, and kartta reads no other daslang syntax; grep finds \
+             its text"
+        )
+    );
+    assert_eq!(
+        outline("a.das", "options gen2\n"),
+        listed_nothing(
+            "no definitions recorded - the graph holds this file but lists none: its parse failed, or it declares \
+             none; index_stats reports whether the language has files without symbols"
+        )
+    );
+}
+
+#[test]
 fn a_typescript_local_and_inline_type_member_name_the_definition_that_holds_them() {
     let answer = outline(
         "kartta.ts",

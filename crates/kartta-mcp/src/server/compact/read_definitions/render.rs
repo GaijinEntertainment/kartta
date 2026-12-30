@@ -207,6 +207,15 @@ fn push_section(parts: &mut Vec<Part>, section: &Section<'_>, languages: Option<
             file,
             family,
             definitions,
+        } if definitions.is_empty() => {
+            parts.push(Part::Text(format!(
+                "== {file} ({family}): no definitions - its language found none in it, or could not parse it"
+            )));
+        }
+        Section::Outline {
+            file,
+            family,
+            definitions,
         } => push_outline(parts, file, family, definitions),
         Section::Graphless { file, why } => {
             parts.push(Part::Text(format!("== {file}: {}", graphless(why))));
@@ -413,12 +422,6 @@ fn push_missed(parts: &mut Vec<Part>, missed: &Missed<'_>, languages: Option<&[S
 /// The outline of a file: one line per definition, its lines, kind, qualified name and signature, the variables and
 /// constants inside a function or a method counted and not listed.
 fn push_outline(parts: &mut Vec<Part>, file: &str, family: &str, definitions: &[Definition<'_>]) {
-    if definitions.is_empty() {
-        parts.push(Part::Text(format!(
-            "== {file} ({family}): no definitions - its language found none in it, or could not parse it"
-        )));
-        return;
-    }
     let mut block = Block {
         lines: Vec::new(),
         starts: Vec::new(),

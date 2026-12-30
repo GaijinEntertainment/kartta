@@ -22,7 +22,9 @@
 //! - **An outline.** `== <file> (<family>): <n> definitions`, with `, <k> locals inside functions not listed` for the
 //!   variables and constants inside a function or a method; then a line per definition in source order: its lines and
 //!   its signature, ` - in <owner>` after it, where the signature spells its name, else its lines, kind and qualified
-//!   name, and `: <signature>` when it has one.
+//!   name, and `: <signature>` when it has one. A file with none answers `the file is empty`, or `not read - <reason>`
+//!   for one its language leaves unread, as its crate states it, or that its language found none or could not parse it,
+//!   which the graph does not tell apart.
 //! - **The budget.** Past [`render::ANSWER_BYTES`], a body or an outline of [`render::WHOLE_BYTES`] or less stays whole
 //!   unless the short ones do not fit either, and each other keeps its size's share of what the other lines leave,
 //!   ending on `(<n> lines left out: <a>-<b>)` or `(<n> definitions left out, from line <a>)`. A name, a place or a
@@ -47,7 +49,7 @@ use super::{
 use crate::ToolSet;
 use crate::languages::CATALOG;
 use crate::paths::{self, Wanted};
-use crate::render::Graphless;
+use crate::render::{Graphless, read_outline};
 use crate::server::{
     SOURCE_LINE_BYTES, Selected, Server, selected, selected_definitions, unmatched,
 };
@@ -296,11 +298,15 @@ impl<'n> Asked<'n> {
                 match claimed.and_then(|(family, graph)| {
                     graph.outline(file).map(|definitions| (family, definitions))
                 }) {
-                    Some((family, definitions)) => Section::Outline {
-                        file,
-                        family,
-                        definitions,
-                    },
+                    Some((family, definitions)) => read_outline(&indexed.engine, file, definitions)
+                        .map_or_else(
+                            |why| Section::Line(format!("== {file} ({family}): {why}")),
+                            |definitions| Section::Outline {
+                                file,
+                                family,
+                                definitions,
+                            },
+                        ),
                     None => Section::Graphless {
                         file,
                         why: Graphless::of(

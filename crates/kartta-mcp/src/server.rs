@@ -37,7 +37,7 @@ use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relati
 use crate::render::{
     self, AMBIGUOUS_LISTED, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk,
     NameDefinitions, PathAsk, Ranked, Read, SUGGESTIONS, Selection, SiteFilter, TypesUnder,
-    Unbuilt, Unmatched, UnusedAsk,
+    Unbuilt, Unmatched, UnusedAsk, read_outline,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
 use crate::update::{self, Notice, Told};
@@ -1426,10 +1426,15 @@ impl Server {
         self.answer(&p.root, move |indexed| {
             let file = &*held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
-            let outline = claimed.and_then(|(_, graph)| graph.outline(file));
-            let graphless = Graphless::of(&indexed.engine, file, claimed.map(|(family, _)| family));
+            let held = claimed
+                .and_then(|(_, graph)| graph.outline(file))
+                .ok_or_else(|| {
+                    let family = claimed.map(|(family, _)| family);
+                    Graphless::of(&indexed.engine, file, family).note()
+                })
+                .and_then(|definitions| read_outline(&indexed.engine, file, definitions));
             let listed = p.limit.map_or(OUTLINE_LISTED, NonZeroUsize::get);
-            Ok(render::outline(file, graphless, outline.as_deref(), listed))
+            Ok(render::outline(file, &held, listed))
         })
         .await
     }

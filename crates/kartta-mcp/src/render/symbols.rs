@@ -895,22 +895,21 @@ pub(crate) fn importers(
 
 /// The `file_outline` answer: a `<symbol/>` per definition of the file in source order, `listed` of them at most,
 /// `in` naming the definition that holds one without an owner. The definitions outside every label take the limit
-/// first, and the labels with the definitions they hold share what it leaves, in source order. `graphless` says why a
-/// file no graph answers for has none.
+/// first, and the labels with the definitions they hold share what it leaves, in source order. `held` is what the
+/// file's graph holds of it, or why it holds none.
 pub(crate) fn outline(
     file: &str,
-    graphless: Graphless<'_>,
-    outline: Option<&[Definition<'_>]>,
+    held: &Result<Vec<Definition<'_>>, String>,
     listed: usize,
 ) -> String {
     let element = Element::new("outline").attr("of", file);
-    match outline {
-        None => element.attr("total", 0).inline(&graphless.note()),
-        Some([]) => element.attr("total", 0).inline(
-            "no definitions recorded - the graph holds this file but lists none: its language declined it, its parse \
-             failed, or it declares none; index_stats reports whether the language has files without symbols",
+    match held.as_deref() {
+        Err(why) => element.attr("total", 0).inline(why),
+        Ok([]) => element.attr("total", 0).inline(
+            "no definitions recorded - the graph holds this file but lists none: its parse failed, or it declares \
+             none; index_stats reports whether the language has files without symbols",
         ),
-        Some(definitions) => {
+        Ok(definitions) => {
             let mut labels = Vec::new();
             let in_label: Vec<bool> = (definitions.iter())
                 .map(|definition| labelled(&mut labels, definition))
