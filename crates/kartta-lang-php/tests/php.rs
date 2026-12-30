@@ -284,7 +284,7 @@ fn member_and_static_calls_record_their_receivers() {
     assert_eq!(member.receiver.as_deref(), Some("$this"));
     assert_eq!(member.site_of, secret);
     let scoped = call(&raw.calls, "log");
-    assert_eq!(scoped.receiver.as_deref(), Some("Logger"));
+    assert_eq!(scoped.receiver.as_deref(), Some("Logger::"));
     assert_eq!(scoped.site_of, secret);
     assert_eq!(call(&raw.calls, "maybe").receiver.as_deref(), Some("$svc"));
 }
@@ -379,8 +379,8 @@ class Runner {
 
     assert_eq!(receiver("build"), Some(""));
     assert_eq!(receiver("get"), Some(""));
-    assert_eq!(receiver("log"), Some("Logger"));
-    assert_eq!(receiver("x"), Some("self"));
+    assert_eq!(receiver("log"), Some("Logger::"));
+    assert_eq!(receiver("x"), Some("self::"));
     assert_eq!(receiver("y"), Some("parent"));
     assert_eq!(receiver("vcall"), Some("$cls"));
 }
@@ -393,7 +393,7 @@ fn a_constant_in_braces_records_a_call_as_a_variable_name_does() {
         ("$this->{X}()", "$X", "$this"),
         ("$this?->{X}()", "$X", "$this"),
         ("$o::{X}()", "$X", "$o"),
-        ("Foo::{X}()", "$X", "Foo"),
+        ("Foo::{X}()", "$X", "Foo::"),
         ("self::{X}()", "$X", "self"),
         ("$this->{/* note */ X}()", "$X", "$this"),
         ("$this->{__FUNCTION__}()", "$__FUNCTION__", "$this"),
@@ -445,13 +445,13 @@ class Runner {
     );
     let receiver = |callee: &str| call(&raw.calls, callee).receiver.as_deref();
 
-    assert_eq!(receiver("qlog"), Some("\\App\\Sub\\Logger"));
-    assert_eq!(receiver("flog"), Some("\\Vendor\\Logger"));
-    assert_eq!(receiver("glog"), Some("\\Logger"));
-    assert_eq!(receiver("nhelp"), Some("\\App\\Helper"));
-    assert_eq!(receiver("ilog"), Some("\\Other\\Log\\Writer"));
-    assert_eq!(receiver("clog"), Some("\\Other\\Log\\Writer"));
-    assert_eq!(receiver("alog"), Some("\\Other\\Log\\Writer"));
+    assert_eq!(receiver("qlog"), Some("\\App\\Sub\\Logger::"));
+    assert_eq!(receiver("flog"), Some("\\Vendor\\Logger::"));
+    assert_eq!(receiver("glog"), Some("\\Logger::"));
+    assert_eq!(receiver("nhelp"), Some("\\App\\Helper::"));
+    assert_eq!(receiver("ilog"), Some("\\Other\\Log\\Writer::"));
+    assert_eq!(receiver("clog"), Some("\\Other\\Log\\Writer::"));
+    assert_eq!(receiver("alog"), Some("\\Other\\Log\\Writer::"));
 }
 
 #[test]
@@ -460,8 +460,31 @@ fn a_qualified_scope_outside_a_namespace_is_the_receiver_it_spells() {
         extract(b"<?php\nfunction go() { Sub\\Logger::qlog(); namespace\\Helper::nhelp(); }\n");
     let receiver = |callee: &str| call(&raw.calls, callee).receiver.as_deref();
 
-    assert_eq!(receiver("qlog"), Some("\\Sub\\Logger"));
-    assert_eq!(receiver("nhelp"), Some("\\Helper"));
+    assert_eq!(receiver("qlog"), Some("\\Sub\\Logger::"));
+    assert_eq!(receiver("nhelp"), Some("\\Helper::"));
+}
+
+#[test]
+fn only_a_receiver_written_as_one_class_ends_in_the_scope_operator() {
+    let raw = extract(
+        b"<?php\nclass A {\n    function go(self $q, A $a) {\n        \
+          self::own(); static::late(); $q->typed(); $a->named();\n    }\n}\n\
+          trait T {\n    function go() { self::used(); A::named_in_a_trait(); }\n}\n",
+    );
+    let receiver = |callee: &str| call(&raw.calls, callee).receiver.as_deref();
+
+    assert_eq!(
+        ["own", "late", "typed", "named", "used", "named_in_a_trait"].map(receiver),
+        [
+            Some("self::"),
+            Some("static"),
+            Some("self"),
+            Some("\\A"),
+            Some("self"),
+            Some("A::")
+        ],
+        "a value typed self is an instance of the class or of one below, and a trait's self is each class that uses it"
+    );
 }
 
 #[test]

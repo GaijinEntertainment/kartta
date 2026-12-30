@@ -5950,7 +5950,7 @@ fn a_call_that_names_the_class_whose_member_runs_reaches_no_override() {
                  public static function make() {}\n    public function doQuit() { parent::goBack(); }\n    \
                  public function doSelf() { self::goBack(); }\n    public function doLate() { static::goBack(); }\n}\n\
                  class LeafMap extends DetailMap {\n    public function goBack() {}\n}\n\
-                 function build() { BaseMap::make(); }\n",
+                 function build() { BaseMap::make(); }\nfunction buildQualified() { \\App\\BaseMap::make(); }\n",
             ),
             (
                 "a.py",
@@ -5989,13 +5989,13 @@ fn a_call_that_names_the_class_whose_member_runs_reaches_no_override() {
     );
     assert_eq!(
         ref_names(&answers[1]),
-        [r"App\\DetailMap::doSelf", r"App\\DetailMap::doLate"],
-        "self, which PHP also writes for a value of the class's type, and static::goBack() reach LeafMap's goBack: {}",
+        [r"App\\DetailMap::doLate"],
+        "self::goBack() runs DetailMap's goBack, and static::goBack() may run LeafMap's: {}",
         answers[1]
     );
     assert!(
         ref_names(&answers[2]).is_empty(),
-        "BaseMap::make() runs BaseMap's make: {}",
+        "BaseMap::make() runs BaseMap's make, by its bare name and by its qualified one: {}",
         answers[2]
     );
     assert_eq!(
@@ -6076,7 +6076,7 @@ fn a_call_on_an_interface_or_on_a_value_still_reaches_overrides() {
     assert_eq!(
         ref_names(&answers[1]),
         [r"App\\Container::make"],
-        "a value typed self is any class below Container, as self::ids() is spelled alike: {}",
+        "a value typed self is of Container or of any class below it: {}",
         answers[1]
     );
     assert_eq!(
@@ -6084,6 +6084,51 @@ fn a_call_on_an_interface_or_on_a_value_still_reaches_overrides() {
         ["loop.poll"],
         "a value that a class's name spells is no call on that class: {}",
         answers[2]
+    );
+}
+
+#[test]
+fn a_static_call_on_a_trait_s_self_or_on_a_facade_still_reaches_overrides() {
+    let answers = answers_over(
+        &[
+            (
+                "vite.php",
+                "<?php\nnamespace App;\nclass Vite { public function asset() {} }\n\
+                 class FakeVite extends Vite { public function asset() {} }\n",
+            ),
+            (
+                "facade_vite.php",
+                "<?php\nnamespace App\\Facades;\n\
+                 class Vite { public static function __callStatic($m, $a) {} }\n",
+            ),
+            (
+                "page.php",
+                "<?php\nnamespace App\\Pages;\nuse App\\Facades\\Vite;\nfunction show() { Vite::asset(); }\n",
+            ),
+            (
+                "flips.php",
+                "<?php\nnamespace App;\ntrait Flips {\n    public function flip() {}\n    \
+                 public function turn() { self::flip(); }\n}\n\
+                 class Coin {\n    use Flips;\n    public function flip() {}\n}\n",
+            ),
+        ],
+        &[
+            ("find_callers", json!({"name": "App\\Coin::flip"})),
+            ("find_callers", json!({"name": "App\\FakeVite::asset"})),
+        ],
+    );
+
+    assert_eq!(
+        ref_names(&answers[0]),
+        [r"App\\Flips::turn"],
+        "a trait's self is each class that uses the trait: {}",
+        answers[0]
+    );
+    assert_eq!(
+        ref_names(&answers[1]),
+        [r"App\\Pages\\show"],
+        "a facade named as the class it forwards to is another class: {}",
+        answers[1]
     );
 }
 

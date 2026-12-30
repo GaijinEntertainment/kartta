@@ -1967,13 +1967,20 @@ impl Cascade<'_> {
         receiver: Str,
         (candidates, members): (&Candidates<'_>, &[SymbolAt]),
     ) -> Option<SymbolAt> {
-        if self.conventions.named_member_calls != NamedMemberCalls::OnClasses || members.len() < 2 {
+        if !self.names_classes_as_the_source_does() || members.len() < 2 {
             return None;
         }
         let class = self.class_in_the_caller_s_scope(call, receiver, |kind| {
             derives(kind) || kind == SymbolKind::Enum
         })?;
         self.held_by(class, candidates)
+    }
+
+    const fn names_classes_as_the_source_does(&self) -> bool {
+        matches!(
+            self.conventions.named_member_calls,
+            NamedMemberCalls::OnClasses | NamedMemberCalls::OnWrittenClasses(_)
+        )
     }
 
     // constraint: a `use` maps a class's name to the file PSR-4 names for it, and the graph keeps the file alone
@@ -2351,8 +2358,9 @@ impl Cascade<'_> {
     // constraint: where a bare receiver names a class, the language reads that name through the file's imports, else
     // under the file's namespace, so a type those give stands ahead of a namesake a transitive include reaches
     /// The class of the receiver's name, of a kind `admits` takes, that the caller's file holds or includes itself,
-    /// else one of the caller's scope. Under [`NamedMemberCalls::OnClasses`] the file's own class is one of that scope,
-    /// and an included one stands in a file named for it.
+    /// else one of the caller's scope. Under [`NamedMemberCalls::OnClasses`] and
+    /// [`NamedMemberCalls::OnWrittenClasses`] the file's own class is one of that scope, and an included one stands in
+    /// a file named for it.
     fn class_in_the_caller_s_scope(
         &self,
         call: &Call,
@@ -2372,7 +2380,7 @@ impl Cascade<'_> {
                 .qualifier(self.class_of(caller).unwrap_or(caller))
         });
         let in_scope = |&ty: &SymbolAt| self.graph.qualifier(ty) == *scope;
-        let by_name = self.conventions.named_member_calls == NamedMemberCalls::OnClasses;
+        let by_name = self.names_classes_as_the_source_does();
         let imported = types.clone().filter(|ty| {
             if ty.file == call.file {
                 return !by_name || in_scope(ty);

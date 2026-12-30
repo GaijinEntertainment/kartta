@@ -271,7 +271,8 @@ fn inherited_below(
 /// it, as the parents read for implementors reach it: a receiver that only spells some class's name is a value. An
 /// interface's method holds no body to run, so a call bound to one names nothing: a PHP facade's static call binds the
 /// interface the facade forwards to. A call on what a class's own call returned, as [`Call::on_an_instance`] holds it,
-/// names the member too: the value is of that class and of none below it.
+/// names the member too: the value is of that class and of none below it. Under
+/// [`NamedMemberCalls::OnWrittenClasses`] the class is the one [`declared_class`] reads.
 pub(crate) fn names_the_member(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     call: &Call,
@@ -293,7 +294,12 @@ pub(crate) fn names_the_member(
             .is_some_and(|separator| strings.resolve(call.callee).contains(separator));
     let on_a_class = (call.receiver)
         .filter(|_| matches!(conventions.named_member_calls, NamedMemberCalls::OnClasses));
-    if !(through_a_base || qualified || on_a_class.is_some())
+    let on_a_written_class = call.on_a_class
+        && matches!(
+            conventions.named_member_calls,
+            NamedMemberCalls::OnWrittenClasses(_)
+        );
+    if !(through_a_base || qualified || on_a_class.is_some() || on_a_written_class)
         || graph.sym(method).kind != SymbolKind::Method
     {
         return false;
@@ -304,6 +310,7 @@ pub(crate) fn names_the_member(
     graph.sym(class).kind != SymbolKind::Interface
         && (through_a_base
             || qualified
+            || on_a_written_class && declared_class((types, cascade), call, method).is_some()
             || on_a_class.is_some_and(|receiver| {
                 cascade.named(receiver).iter().any(|&at| {
                     matches!(graph.sym(at).kind, SymbolKind::Class | SymbolKind::Struct)
