@@ -17,12 +17,12 @@ const DEFINITIONS: usize = 3;
 pub struct Existing<'e> {
     /// The best places, the best first.
     pub places: Vec<Place<'e>>,
-    /// How many other places define something that shares a word with the phrasings. A header that shares one only
-    /// through the C or C++ files that define what it declares counts when one of those definitions competed for a
-    /// place.
+    /// How many other places define something that shares a word with the phrasings or that one names. A header that
+    /// does so only through the C or C++ files that define what it declares counts when one of those definitions
+    /// competed for a place.
     pub more_places: usize,
-    /// How many other definitions share a word with the phrasings, in these places and in the others. In a C or C++
-    /// file that no other includes, only those that competed for a place count.
+    /// How many other definitions share a word with the phrasings or are named by one, in these places and in the
+    /// others. In a C or C++ file that no other includes, only those that competed for a place count.
     pub more_definitions: usize,
 }
 

@@ -7,6 +7,9 @@ use kartta_graph::{stem, words};
 /// How many letters of a word's stem count, so `normalize`, `normalization` and `normalizer` are one term.
 const LETTERS: usize = 6;
 
+/// What the languages write between the parts of a qualified name.
+pub(crate) const QUALIFIER_SEPARATORS: [char; 5] = ['.', ':', '\\', '#', '/'];
+
 const STOP_WORDS: &[&str] = &[
     "a", "all", "also", "an", "and", "any", "are", "as", "at", "be", "but", "by", "can", "do",
     "each", "for", "from", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its",
