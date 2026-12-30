@@ -1,4 +1,4 @@
-//! `find_existing` of the explicit set: the records of its answer, and that it names what the compact set names.
+//! `find_existing`, driven over stdio as an agent's client drives it.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and an integration test crate is built \
@@ -13,7 +13,7 @@ mod common;
 
 use serde_json::json;
 
-use common::{Client, read_from, tree};
+use common::{Client, tree};
 
 const FRYING: [&str; 3] = ["fry", "fry it", "to fry"];
 
@@ -87,94 +87,31 @@ fn an_answer_holds_a_record_per_place_and_symbol_and_counts_what_it_left_out() {
     );
 }
 
-/// Each place a compact answer names, followed by the `file:line` of each of its definitions.
-fn compact_places(answer: &str) -> Vec<Vec<String>> {
-    answer
-        .split("\n\n")
-        .skip(1)
-        .filter(|block| !block.starts_with('('))
-        .map(|block| {
-            let mut lines: Vec<&str> = block
-                .lines()
-                .filter(|line| !line.starts_with("  ") && *line != "vendored code:")
-                .collect();
-            let package = lines[0].strip_prefix("package ");
-            if package.is_some() {
-                lines.remove(0);
-            }
-            let at: Vec<&str> = lines
-                .iter()
-                .filter_map(|line| line.split(' ').next())
-                .collect();
-            let file = at[0].split(':').next().unwrap_or_default();
-            std::iter::once(package.unwrap_or(file))
-                .chain(at)
-                .map(str::to_owned)
-                .collect()
-        })
-        .collect()
-}
-
-/// Each place an explicit answer names, followed by the `file:line` of each of its symbols.
-fn explicit_places(answer: &str) -> Vec<Vec<String>> {
-    let quoted = |text: &str| text.split('"').next().unwrap_or_default().to_owned();
-    answer
-        .split("<place path=\"")
-        .skip(1)
-        .map(|place| {
-            let symbols = place.split(" loc=\"").skip(1).map(|symbol| {
-                let loc = quoted(symbol);
-                loc.split('-').next().unwrap_or_default().to_owned()
-            });
-            std::iter::once(quoted(place)).chain(symbols).collect()
-        })
-        .collect()
-}
-
 #[test]
-fn both_sets_name_the_same_places_and_definitions_in_the_same_order() {
-    let mut files: Vec<(String, String)> = (10..24)
+fn an_answer_lists_ten_places_by_default_and_twelve_at_most() {
+    let files: Vec<(String, String)> = (10..24)
         .map(|n| {
-            let words = "fry ".repeat(n % 5);
-            let text = format!(
-                "package p{n}\n\n// Heat{n} can {words}it.\nfunc Heat{n}() {{}}\n\nfunc Fry{n}(\n\toil int,\n) {{\n}}\n"
-            );
-            (format!("cup{n}/pan.go"), text)
+            let package = format!("package p{n}\n\nfunc Fry() {{}}\n");
+            (format!("cup{n}/pan.go"), package)
         })
         .collect();
-    files.push((
-        "web/vendor/fryer.js".to_owned(),
-        "export function fry() {}\n".to_owned(),
-    ));
-    files.push((
-        "web/oil.ts".to_owned(),
-        "/** Oil to fry in. */\nexport class Oil {}\n".to_owned(),
-    ));
     let files: Vec<(&str, &str)> = files
         .iter()
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
     let tree = tree(&files);
-    let mut compact = Client::serving(Some("compact"), &[tree.path()]);
-    let mut explicit = Client::start(&[]);
-    explicit.index(tree.path());
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
 
     for (limit, places) in [(None, 10), (Some(1), 1), (Some(12), 12), (Some(50), 12)] {
         let arguments = json!({"phrasings": FRYING, "limit": limit});
-        let compact = compact.answer("find_existing", &arguments);
-        let explicit = explicit.answer("find_existing", &arguments);
+        let answer = client.answer("find_existing", &arguments);
 
-        let named = explicit_places(&explicit);
-        assert_eq!(named.len(), places, "{explicit}");
+        assert_eq!(answer.matches("<place path=").count(), places, "{answer}");
         assert_eq!(
-            named,
-            compact_places(read_from(&compact, tree.path())),
-            "{limit:?}"
-        );
-        assert_eq!(
-            explicit.contains("a fixed cap cut this list - no parameter or call lists the rest"),
+            answer.contains("a fixed cap cut this list - no parameter or call lists the rest"),
             places == 12,
-            "{explicit}"
+            "{answer}"
         );
     }
 }

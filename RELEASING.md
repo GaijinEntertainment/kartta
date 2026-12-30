@@ -49,10 +49,10 @@ commit is a lockstep `X.Y.(Z+1)` of every artifact**, cut from the start below, 
    ```
 
    The last command prints `connected`, then one `mcp__kartta__` line per tool of the default set: `find_call_path`,
-   `find_existing`, `find_usages`, `glob`, `grep`, `index_stats` and `read_definitions`. The `init` event reports the
-   server this session started. `claude mcp list` starts no user server in a folder nobody trusted, so in the scratch
-   project it shows `kartta` as not checked (`claude mcp list --help`). A line that fails is a defect in the README: fix
-   it on the branch against Claude Code's MCP documentation (`https://code.claude.com/docs/en/mcp`).
+   `find_usages`, `glob`, `grep`, `index_stats` and `read_definitions`. The `init` event reports the server this
+   session started. `claude mcp list` starts no user server in a folder nobody trusted, so in the scratch project it
+   shows `kartta` as not checked (`claude mcp list --help`). A line that fails is a defect in the README: fix it on the
+   branch against Claude Code's MCP documentation (`https://code.claude.com/docs/en/mcp`).
 
 3. Merge the pull request once the dry runs and the check pass, and the maintainer who ordered the release approved its
    public documents as they stand in it.
