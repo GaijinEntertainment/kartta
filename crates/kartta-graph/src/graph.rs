@@ -701,12 +701,13 @@ impl Graph {
         qualified_tail(unargued).unwrap_or(unargued)
     }
 
-    /// How many files call `name`, and how many use it otherwise, added up, whichever definition of the name each one
-    /// means.
+    /// How many files call `name`, and how many use it otherwise, added up and shared out among the definitions of the
+    /// name, whichever one each file means.
     #[must_use]
-    pub fn files_naming(&self, name: &str) -> usize {
+    pub fn files_per_definition(&self, name: &str) -> usize {
         self.strings.get(name).map_or(0, |name| {
-            listed(&self.sites, &name).len() + self.files_using(name)
+            let files = listed(&self.sites, &name).len() + self.files_using(name);
+            files / self.named(name).len().max(1)
         })
     }
 

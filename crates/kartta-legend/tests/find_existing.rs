@@ -782,6 +782,22 @@ fn of_equals_the_one_more_files_name_goes_first() {
 }
 
 #[test]
+fn a_name_that_many_files_define_for_themselves_goes_before_no_better_match() {
+    let own_log = |name: &str| format!("log = open_log()\n\n\ndef {name}():\n    log.write()\n");
+    let shelves: Vec<(String, String)> = (0..30)
+        .map(|n| (format!("shelf_{n}.py"), own_log(&format!("dust_{n}"))))
+        .collect();
+    let mut files: Vec<(&str, &str)> = (shelves.iter())
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let bread = own_log("bake_bread");
+    files.push(("bread.py", &bread));
+
+    let tree = Tree::of(&files);
+    assert_eq!(tree.names(&["bread"]), ["bake_bread", "log"]);
+}
+
+#[test]
 fn equals_on_one_line_keep_the_order_of_their_file() {
     let overloads: Vec<String> = (0..200)
         .map(|n| format!("void fry(T{n} a, {} b);", ["int", "pan"][n % 2]))

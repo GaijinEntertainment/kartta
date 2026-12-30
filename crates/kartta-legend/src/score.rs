@@ -44,7 +44,7 @@ pub(crate) struct DefinitionMatch<'e> {
     pub(crate) own: Bag,
     /// The words of its signature that its name does not hold.
     pub(crate) signature: Bag,
-    pub(crate) files_naming: usize,
+    pub(crate) files_per_definition: usize,
 }
 
 /// What the tree holds, matched or not, which a text's length and a word's rarity are measured against.
@@ -224,7 +224,7 @@ impl Scoring<'_> {
             .zip(&self.weights)
             .map(|(count, weight)| weight * count / (SATURATION + count))
             .sum();
-        words * USE_SHARE.mul_add(real(1 + matched.files_naming).log2(), 1.0)
+        words * USE_SHARE.mul_add(real(1 + matched.files_per_definition).log2(), 1.0)
     }
 }
 

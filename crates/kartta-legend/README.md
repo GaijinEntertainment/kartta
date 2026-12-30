@@ -26,7 +26,9 @@ In the comments a file opens with, these paragraphs describe nothing: a license,
 order to an editor, the file's own name, and a title without a full stop on the first line, directly above a copyright,
 which most often names the project.
 
-A definition that more files name goes before its equals. For a method, the files that name its type count.
+A definition that more files name goes before its equals. For a method, the files that name its type count. The
+files that use a name are shared out among its definitions, so the `logger` that every module defines for itself does
+not count as widely used.
 
 ## How it ranks
 
