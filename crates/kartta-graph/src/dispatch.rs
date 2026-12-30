@@ -16,7 +16,7 @@ use crate::strings::Str;
 
 /// The type a call's receiver names where the call runs on a value of it, as [`declared_class`] reads it: it rules
 /// out the classes whose methods no such value runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Declared {
     pub(crate) class: SymbolAt,
     /// The receiver as written, ending in the type arguments it gives `class`, where it gives some.

@@ -98,7 +98,9 @@ pub struct Reached<'g> {
     /// symbol [`through`](Self::through) a parent its owner reaches only through a base its file's imports name.
     pub confidence: u8,
     /// The one-based line of the call, in the caller's file. Where a caller calls a callee from several lines, the
-    /// first line among the calls the most confident tier bound, those outside every closure first.
+    /// first line among the calls the most confident tier bound, those outside every closure first. Where the caller
+    /// reaches the callee [`through`](Self::through) a parent's member, only the calls whose own receiver may run the
+    /// callee count.
     pub line: u32,
     /// The member the call or the use binds where it reaches the member that runs only through it: a method of the same
     /// name that a parent of that member's owner declares, an interface, a trait or a base class, or a property
@@ -479,6 +481,12 @@ pub struct Undispatched<'g> {
     pub method: Definition<'g>,
 }
 
+/// Whether a call names the member that runs, and the type its receiver names, as [`Edge`] holds them.
+type Receiver = (bool, Option<Declared>);
+
+/// The strongest edge of each callable, caller and receiver.
+type CallerEdges = HashMap<(SymbolAt, SymbolAt, Receiver), Edge, FixedState>;
+
 /// What a use uses, the symbol that holds it, its line and its access.
 type UseSite = (SymbolAt, SymbolAt, u32, Access);
 
@@ -523,6 +531,26 @@ impl Edge {
             parts: Parts::of(stored.accessor()),
             ..Self::new(far, confidence, stored.line())
         }
+    }
+
+    /// What the receiver says of the method that runs in the callee's place.
+    const fn receiver(&self) -> Receiver {
+        (self.names_the_member, self.declared)
+    }
+
+    const fn rank(&self) -> (u8, bool, Reverse<u32>) {
+        (self.confidence, !self.in_closure, Reverse(self.line))
+    }
+
+    /// Merges `other`, of the same symbols, into this edge, which keeps the receiver of the stronger of the two.
+    fn merge(&mut self, other: Self) {
+        let in_closure = self.in_closure && other.in_closure;
+        let parts = self.parts.with(other.parts);
+        if other.rank() > self.rank() {
+            *self = other;
+        }
+        self.in_closure = in_closure;
+        self.parts = parts;
     }
 
     pub(crate) fn reached(self, graph: &Graph, depth: u32) -> Reached<'_> {
@@ -659,24 +687,21 @@ fn accessor_decorated(head: &str, (getters, setter): (&[&str], &str)) -> Accesso
 }
 
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
-    let held = strongest.entry(key).or_insert(edge);
-    let names_the_member = held.names_the_member && edge.names_the_member;
-    let declared = (held.declared.zip(edge.declared))
-        .filter(|(held, edge)| held.class == edge.class)
-        .map(|(held, edge)| Declared {
-            arguments: held.arguments.filter(|_| held.arguments == edge.arguments),
-            ..held
-        });
-    let in_closure = held.in_closure && edge.in_closure;
-    let parts = held.parts.with(edge.parts);
-    let rank = |edge: &Edge| (edge.confidence, !edge.in_closure, Reverse(edge.line));
-    if rank(&edge) > rank(held) {
-        *held = edge;
-    }
-    held.names_the_member = names_the_member;
-    held.declared = declared;
-    held.in_closure = in_closure;
-    held.parts = parts;
+    strongest
+        .entry(key)
+        .and_modify(|held| held.merge(edge))
+        .or_insert(edge);
+}
+
+/// Merges the edges of one symbol into one, in `edges` sorted as [`Calls::sort`] sorts them.
+fn merge_receivers(edges: &mut Vec<Edge>) {
+    edges.dedup_by(|edge, held| {
+        let is_one = edge.far == held.far;
+        if is_one {
+            held.merge(*edge);
+        }
+        is_one
+    });
 }
 
 impl Graph {
@@ -1053,6 +1078,9 @@ pub(crate) struct Calls<'g> {
     undispatched: Vec<Undispatched<'g>>,
     implementations: HashMap<SymbolAt, Vec<(SymbolAt, Dispatching)>, FixedState>,
     callers: HashMap<SymbolAt, Vec<Edge>, FixedState>,
+    /// The callers of each callable that one of them calls on several receivers, one edge for each receiver, which
+    /// `callers` and `accessor_callers` merge into one for each caller.
+    callers_by_receiver: HashMap<SymbolAt, Vec<Edge>, FixedState>,
     /// Where the resolutions are [`shared`](Self::shared), the callers of each accessor whose property's uses call it,
     /// those uses' calls with the ones in `callers`: a query that wants callables reads them in place of `callers`, and
     /// one that wants referents counts the uses alone.
@@ -1060,6 +1088,8 @@ pub(crate) struct Calls<'g> {
     called_names: HashSet<Str, FixedState>,
     uncertain: HashMap<Str, Uncertain, FixedState>,
     uses: HashMap<SymbolAt, Vec<(Edge, Access)>, FixedState>,
+    /// The uses of each property, each with its receiver, which `uses` merges where one line holds several.
+    property_uses: HashMap<SymbolAt, Vec<(Edge, Access)>, FixedState>,
     /// The uses that run each accessor, as [`Calls::runs`] picks it, once `resolve_uses` read the accessor's name, each
     /// with the part of the accessor's property it runs.
     accessor_runs: HashMap<SymbolAt, Vec<(Edge, Parts)>, FixedState>,
@@ -1433,10 +1463,12 @@ impl<'g> Calls<'g> {
             undispatched: Vec::new(),
             implementations: HashMap::default(),
             callers: HashMap::default(),
+            callers_by_receiver: HashMap::default(),
             accessor_callers: HashMap::default(),
             called_names: HashSet::default(),
             uncertain: HashMap::default(),
             uses: HashMap::default(),
+            property_uses: HashMap::default(),
             accessor_runs: HashMap::default(),
             used_names: HashSet::default(),
             ambiguous: HashMap::default(),
@@ -1717,19 +1749,20 @@ impl<'g> Calls<'g> {
         strongest.into_values().collect()
     }
 
-    /// The edges that may run a member standing for `parent`: its callers, or for a property of `accessors` the uses of
-    /// `parent` whose access runs one of them.
+    /// The edges that may run a member standing for `parent`, one for each receiver: its callers, or for a property of
+    /// `accessors` the uses of `parent` whose access runs one of them.
     fn running(
         &self,
         parent: SymbolAt,
         accessors: Option<Accessors>,
     ) -> impl Iterator<Item = &Edge> {
         let callers = match accessors {
-            None => self.resolved_callers(parent),
+            None => (self.callers_by_receiver.get(&parent))
+                .map_or_else(|| self.resolved_callers(parent), Vec::as_slice),
             Some(_) => &[],
         };
         let uses = accessors.map(|accessors| {
-            (listed(&self.uses, &parent).iter())
+            (listed(&self.property_uses, &parent).iter())
                 .filter(move |(_, access)| !accessors.run_by(*access).is_empty())
                 .map(|(edge, _)| edge)
         });
@@ -2065,7 +2098,7 @@ impl<'g> Calls<'g> {
         if !self.called_names.insert(name) {
             return;
         }
-        let mut strongest: HashMap<(SymbolAt, SymbolAt), Edge, FixedState> = HashMap::default();
+        let mut strongest: CallerEdges = HashMap::default();
         let renames = self.renamed_in(name);
         for site in self.sites_spelled(name, &renames) {
             let call = self.cascade.call(site);
@@ -2126,28 +2159,25 @@ impl<'g> Calls<'g> {
                     confidence: tier,
                     ..edge
                 };
-                keep_stronger(&mut strongest, (twin, call.caller_at()), edge);
+                keep_stronger(&mut strongest, (twin, edge.far, edge.receiver()), edge);
             }
-            keep_stronger(&mut strongest, (callable, call.caller_at()), edge);
+            keep_stronger(&mut strongest, (callable, edge.far, edge.receiver()), edge);
         }
-        if self.shared {
-            self.resolve_accessor_calls(name, &strongest);
-        } else if self.wanted == Wanted::Callables {
+        if !self.shared && self.wanted == Wanted::Callables {
             for (accessor, edge) in self.accessor_calls(name) {
-                keep_stronger(&mut strongest, (accessor, edge.far), edge);
+                keep_stronger(&mut strongest, (accessor, edge.far, edge.receiver()), edge);
             }
         }
-        let by_callable = self.by_callable(strongest);
+        let by_callable = self.by_callable(&strongest);
         self.callers.extend(by_callable);
+        if self.shared {
+            self.resolve_accessor_calls(name, strongest);
+        }
     }
 
     /// Keeps in `accessor_callers` the callers of each accessor named `name` that the uses of its property call, with
     /// the callers `called` holds of it, merged as one resolution of both would merge them.
-    fn resolve_accessor_calls(
-        &mut self,
-        name: Str,
-        called: &HashMap<(SymbolAt, SymbolAt), Edge, FixedState>,
-    ) {
+    fn resolve_accessor_calls(&mut self, name: Str, mut called: CallerEdges) {
         let accessor_calls = self.accessor_calls(name);
         if accessor_calls.is_empty() {
             return;
@@ -2155,28 +2185,27 @@ impl<'g> Calls<'g> {
         let accessors: HashSet<SymbolAt, FixedState> = (accessor_calls.iter())
             .map(|&(accessor, _)| accessor)
             .collect();
-        let mut strongest: HashMap<(SymbolAt, SymbolAt), Edge, FixedState> = (called.iter())
-            .filter(|((callable, _), _)| accessors.contains(callable))
-            .map(|(&key, &edge)| (key, edge))
-            .collect();
+        called.retain(|(callable, _, _), _| accessors.contains(callable));
         for (accessor, edge) in accessor_calls {
-            keep_stronger(&mut strongest, (accessor, edge.far), edge);
+            keep_stronger(&mut called, (accessor, edge.far, edge.receiver()), edge);
         }
-        let by_callable = self.by_callable(strongest);
+        let by_callable = self.by_callable(&called);
         self.accessor_callers.extend(by_callable);
     }
 
-    /// The edges of `strongest` by the callable each reaches, each callable's in path order.
-    fn by_callable(
-        &self,
-        strongest: HashMap<(SymbolAt, SymbolAt), Edge, FixedState>,
-    ) -> HashMap<SymbolAt, Vec<Edge>, FixedState> {
+    /// The edges of `strongest` by the callable each reaches, one for each caller, each callable's in path order. It
+    /// keeps in `callers_by_receiver` those of a callable some caller calls on several receivers.
+    fn by_callable(&mut self, strongest: &CallerEdges) -> HashMap<SymbolAt, Vec<Edge>, FixedState> {
         let mut by_callable: HashMap<SymbolAt, Vec<Edge>, FixedState> = HashMap::default();
-        for ((callable, _), edge) in strongest {
+        for (&(callable, _, _), &edge) in strongest {
             by_callable.entry(callable).or_default().push(edge);
         }
-        for edges in by_callable.values_mut() {
+        for (&callable, edges) in &mut by_callable {
             self.sort(edges);
+            if edges.windows(2).any(|pair| pair[0].far == pair[1].far) {
+                self.callers_by_receiver.insert(callable, edges.clone());
+                merge_receivers(edges);
+            }
         }
         by_callable
     }
@@ -2231,17 +2260,19 @@ impl<'g> Calls<'g> {
 
     pub(crate) fn callees_of(&mut self, body: SymbolAt, parts: Parts) -> Vec<Edge> {
         let uses = self.accessor_uses(body, parts);
-        self.bound_callees((body, parts), &uses)
+        let mut edges = self.bound_callees((body, parts), &uses);
+        merge_receivers(&mut edges);
+        edges
     }
 
     /// The callees the calls `parts` of `body`'s code holds and its `uses`, as [`Calls::accessor_uses`] lists them,
-    /// bind.
+    /// bind, in path order, one edge for each receiver.
     fn bound_callees(
         &mut self,
         (body, parts): (SymbolAt, Parts),
         uses: &[(Edge, StoredUse)],
     ) -> Vec<Edge> {
-        let mut strongest: HashMap<SymbolAt, Edge, FixedState> = HashMap::default();
+        let mut strongest: HashMap<(SymbolAt, Receiver), Edge, FixedState> = HashMap::default();
         for site in self.call_sites(body) {
             if !self.part_of(site).meets(parts) {
                 continue;
@@ -2252,7 +2283,8 @@ impl<'g> Calls<'g> {
                 Ok(None) => continue,
                 Err(miss) => {
                     (self.through_a_field(site, &call, miss).into_iter())
-                        .for_each(|edge| keep_stronger(&mut strongest, edge.far, edge));
+                        .map(|edge| ((edge.far, edge.receiver()), edge))
+                        .for_each(|(key, edge)| keep_stronger(&mut strongest, key, edge));
                     continue;
                 }
             };
@@ -2276,14 +2308,16 @@ impl<'g> Calls<'g> {
                     confidence: tier,
                     ..edge(twin)
                 };
-                keep_stronger(&mut strongest, twin, edge);
+                keep_stronger(&mut strongest, (twin, edge.receiver()), edge);
             }
-            keep_stronger(&mut strongest, callable, edge(callable));
+            let edge = edge(callable);
+            keep_stronger(&mut strongest, (callable, edge.receiver()), edge);
         }
         for &(edge, stored) in uses {
             for (far, accessor) in self.runs(edge.far, stored) {
                 let parts = self.run_as(far, accessor);
-                keep_stronger(&mut strongest, far, Edge { far, parts, ..edge });
+                let edge = Edge { far, parts, ..edge };
+                keep_stronger(&mut strongest, (far, edge.receiver()), edge);
             }
         }
         let mut edges: Vec<Edge> = strongest.into_values().collect();
@@ -2332,30 +2366,31 @@ impl<'g> Calls<'g> {
             {
                 let used = self.cascade.canonical(used);
                 let edge = Edge::of_use(used, bound.1, *stored);
-                made.push((self.on_a_property(edge, used, (body, stored)), *stored));
+                let on_a_property = self.on_a_property(edge, used, (body, stored));
+                made.push((on_a_property.unwrap_or(edge), *stored));
             }
         }
         made
     }
 
     /// `edge`, of the use `stored` at `site` that binds `used`, with what the use's receiver says of the property that
-    /// runs where `used` is one.
+    /// runs; none where `used` is no property.
     fn on_a_property(
         &self,
         edge: Edge,
         used: SymbolAt,
         (site, stored): (SymbolAt, &StoredUse),
-    ) -> Edge {
+    ) -> Option<Edge> {
         if !dispatch::is_a_property(&self.graph.conventions, self.graph.sym(used)) {
-            return edge;
+            return None;
         }
         let (names_the_member, declared) =
             dispatch::property_receiver(&self.cascade, site, stored.receiver());
-        Edge {
+        Some(Edge {
             names_the_member,
             declared,
             ..edge
-        }
+        })
     }
 
     // constraint: ECMAScript runs a property's getter for a read and its setter for a write, a read then a write for
@@ -2533,6 +2568,7 @@ impl<'g> Calls<'g> {
         let uses = self.accessor_uses(body, parts);
         let mut edges = self.bound_callees((body, parts), &uses);
         let dispatched = self.dispatched_callees(body, &edges, &uses);
+        merge_receivers(&mut edges);
         edges.extend(dispatched);
         Cow::Owned(edges)
     }
@@ -2627,7 +2663,8 @@ impl<'g> Calls<'g> {
         let judges_data = self.graph.conventions.data_uses == DataUses::Every;
         let mut unbound_files: Vec<u32> = Vec::new();
         let renamings = Self::renamings(name, &self.renamed_in(name));
-        // constraint: a lone query of referents dispatches no use, and queries that share what they resolve may
+        // constraint: a lone query of referents dispatches no use, and queries that share what they resolve may; an
+        // accessor that a decorator makes is a method, not a property, and its uses reach it as calls
         let may_run = self.graph.conventions.accessor_words.is_some()
             && (self.shared || self.wanted == Wanted::Callables)
             && (self.graph.named(name).iter()).any(|&at| self.accessor(at).any());
@@ -2653,11 +2690,14 @@ impl<'g> Calls<'g> {
             };
             let twins = self.cascade.use_twins(site.file, (used, confidence));
             let edge = Edge::of_use(at, confidence, stored);
-            let read = may_run.then_some((at, &stored));
             let site_of = |used| (used, at, stored.line(), stored.access());
             for used in twins.into_iter().chain([used]) {
                 let used = self.cascade.canonical(used);
-                let edge = read.map_or(edge, |read| self.on_a_property(edge, used, read));
+                (may_run.then_some(edge))
+                    .and_then(|edge| self.on_a_property(edge, used, (at, &stored)))
+                    .map(|edge| (edge, stored.access()))
+                    .into_iter()
+                    .for_each(|use_of| self.property_uses.entry(used).or_default().push(use_of));
                 let held = runs.len();
                 runs.extend(
                     (self.runs(used, stored))
@@ -2691,8 +2731,13 @@ impl<'g> Calls<'g> {
         }
     }
 
+    // constraint: the strongest edge of a symbol comes first, for [`Edge::merge`] clears `in_closure` on a weaker
+    // one, which then outranks a stronger one inside a closure that would come after it
     fn sort(&self, edges: &mut [Edge]) {
-        edges.sort_unstable_by_key(|edge| (self.graph.path_rank(edge.far.file), edge.far.index));
+        edges.sort_unstable_by_key(|edge| {
+            let file = self.graph.path_rank(edge.far.file);
+            (file, edge.far.index, Reverse(edge.rank()))
+        });
     }
 
     fn walk(&mut self, state: WalkState, edges_of: EdgesOf<'g>) -> Walk<'g> {
