@@ -101,8 +101,7 @@ impl Modules<'_> {
         if specifier.starts_with('/') {
             return None;
         }
-        (governing.base_urls.iter())
-            .find_map(|base_url| self.probe(&without_empty_components(child(base_url, specifier))))
+        (governing.base_urls.iter()).find_map(|base_url| self.probe(&join(base_url, specifier)?))
     }
 
     // constraint: a bare name takes the package's `exports`, then its `module`, then its `main`, then its directory, so
@@ -192,8 +191,8 @@ impl Modules<'_> {
     }
 }
 
-// constraint: TypeScript normalizes a `baseUrl` candidate and a substituted `paths`, `exports` or `imports` target, so
-// an empty component names nothing; a `.` or `..` one it applies under `paths` and refuses under a package map
+// constraint: TypeScript normalizes a substituted `paths`, `exports` or `imports` target, so an empty component names
+// nothing; a `.` or `..` one it applies under `paths` and refuses under a package map
 fn without_empty_components(path: String) -> String {
     if path.split('/').any(str::is_empty) {
         path.split('/')
