@@ -280,11 +280,12 @@ pub struct CallRef {
     /// which can be later, elsewhere or never, and not when `site_of` runs. False for every other call, and for every
     /// call of a language that marks none.
     pub in_closure: bool,
-    /// Whether the call is a bare one written where it may run on a value that no definition around it shows, as inside
-    /// a function literal, an object expression or a declaration local to a body, and past a test that reads `this` as
+    /// Whether the call is written where a value that no definition around it shows may be in scope, as inside a
+    /// function literal, an object expression or a declaration local to a body, and past a test that reads `this` as
     /// another type: under [`BareExtensions::OfReceiversInScope`](crate::BareExtensions::OfReceiversInScope), such a
-    /// call binds an extension function of any type. False for every other call, and for every call of a language that
-    /// marks none.
+    /// bare call binds an extension function of any type, and under
+    /// [`MemberExtensions::OfReceiversInScope`](crate::MemberExtensions::OfReceiversInScope), such a call on a value
+    /// one that any class declares. False for every other call, and for every call of a language that marks none.
     pub on_an_unseen_value: bool,
     /// The accessor whose body holds the call, where [`site_of`](Self::site_of) is a property that is one symbol with
     /// its accessors; `None` for a call outside their bodies, as one in the property's initializer, and for every call

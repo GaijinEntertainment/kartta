@@ -66,6 +66,10 @@ pub const SAME_FILE: u8 = 80;
 /// whose type the extraction cannot name at [`FIRST_PARTY`]. Under
 /// [`kartta_lang::MemberCalls::MembersOrTypedExtensions`] the same holds of an extension method, `s.Twice()` binding
 /// `Twice(this string s)`, and a value whose type the extraction cannot name binds none.
+///
+/// Under [`kartta_lang::MemberExtensions::OfReceiversInScope`], an extension that a class declares as its member and a
+/// value in scope offers binds at [`SAME_FILE`] where it extends the receiver's type, and at [`INCLUDE`] where it
+/// extends another type or the extraction cannot name the receiver's.
 pub const PACKAGE: u8 = 75;
 /// The one file of those the caller's file includes that defines the name binds.
 ///

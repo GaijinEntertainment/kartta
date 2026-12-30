@@ -916,8 +916,9 @@ impl Cascade<'_> {
         (!named.iter().any(aliased)).then(|| named.iter().copied().filter(types).collect())
     }
 
-    /// Whether one of `types` is one of `wanted`, or its bases lead to one, each base read as every type it may name.
-    pub(crate) fn lead_to(&self, types: Vec<SymbolAt>, wanted: &[SymbolAt]) -> bool {
+    /// Whether one of `types` is one of `wanted`, or its bases lead to one, each base read as every type it may name;
+    /// `None` where none does and a base may be of any type.
+    pub(crate) fn lead_to(&self, types: Vec<SymbolAt>, wanted: &[SymbolAt]) -> Option<bool> {
         let base_types = |base: DeclaredBase, ty: SymbolAt| {
             Some(self.located_base_types(base, ty))
                 .filter(|located| !located.is_empty())
@@ -925,20 +926,22 @@ impl Cascade<'_> {
         };
         let mut walked: HashSet<SymbolAt, FixedState> = HashSet::default();
         let mut pending = types;
+        let mut known = true;
         while let Some(ty) = pending.pop() {
             if wanted.contains(&ty) {
-                return true;
+                return Some(true);
             }
             if !walked.insert(ty) {
                 continue;
             }
-            let known = (self.declared_bases(ty).into_iter())
-                .try_for_each(|base| base_types(base, ty).map(|types| pending.extend(types)));
-            if known.is_none() {
-                return true;
+            for base in self.declared_bases(ty) {
+                match base_types(base, ty) {
+                    Some(types) => pending.extend(types),
+                    None => known = false,
+                }
             }
         }
-        false
+        known.then_some(false)
     }
 
     fn type_ancestors(&self, ty: SymbolAt) -> Option<Rc<Ancestors>> {

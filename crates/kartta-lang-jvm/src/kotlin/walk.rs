@@ -235,11 +235,7 @@ impl Walk<'_> {
     }
 
     fn finish(self) -> RawExtraction {
-        let mut raw = deferred::finish(self.raw, &self.names, self.parents, self.pending);
-        for call in &mut raw.calls {
-            call.on_an_unseen_value &= call.receiver.is_none();
-        }
-        raw
+        deferred::finish(self.raw, &self.names, self.parents, self.pending)
     }
 
     /// The symbol whose declaration holds the node the walk visits.
@@ -670,7 +666,7 @@ fn accessor_bodies(property: Node<'_>) -> impl Iterator<Item = (Range<usize>, Ac
 /// for a member of an interface's companion object through the companion, `fx.Channel.Factory.BUFFERED`, named
 /// `Companion` where it is unnamed.
 fn member_qualified_name(node: Node<'_>, qualifier: &str, name: &str, source: &[u8]) -> String {
-    let Some(companion) = interface_companion(node) else {
+    let Some(companion) = naming_companion(node) else {
         return format!("{qualifier}.{name}");
     };
     companion.child_by_field_name("name").map_or_else(
@@ -679,8 +675,9 @@ fn member_qualified_name(node: Node<'_>, qualifier: &str, name: &str, source: &[
     )
 }
 
-/// The companion object of an interface whose body declares `node`, or `None` where no such body does.
-fn interface_companion(node: Node<'_>) -> Option<Node<'_>> {
+/// The companion object whose body declares `node` where it is an interface's or `node` is an extension function, or
+/// `None` where no such body does.
+fn naming_companion(node: Node<'_>) -> Option<Node<'_>> {
     let mut body = node.parent()?;
     if body.kind() == "ERROR" {
         body = body.parent()?;
@@ -689,7 +686,11 @@ fn interface_companion(node: Node<'_>) -> Option<Node<'_>> {
         .parent()
         .filter(|companion| companion.kind() == "companion_object")?;
     let declaration = companion.parent()?.parent()?;
-    (type_kind(declaration) == SymbolKind::Interface).then_some(companion)
+    let is_an_extension = || {
+        node.kind() == "function_declaration"
+            && declared_name(node).is_some_and(|name| extended_type(node, name).is_some())
+    };
+    (type_kind(declaration) == SymbolKind::Interface || is_an_extension()).then_some(companion)
 }
 
 fn is_top_level(node: Node<'_>) -> bool {

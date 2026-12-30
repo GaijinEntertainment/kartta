@@ -1,6 +1,6 @@
 //! How a member call binds an extension function, a function declared outside the type it is called on.
 
-use kartta_lang::{BareExtensions, ExtensionCallers, MemberCalls, SymbolKind};
+use kartta_lang::{BareExtensions, ExtensionCallers, MemberCalls, MemberExtensions, SymbolKind};
 
 use crate::confidence;
 use crate::graph::QUALIFIER_SEPARATORS;
@@ -29,6 +29,15 @@ impl Tie {
             _ => Self::Apart,
         }
     }
+
+    /// What a call binds at `tier` where the first is `at`.
+    fn bound(self, at: SymbolAt, tier: u8) -> Option<Bound> {
+        match self {
+            Self::Alone => Some((at, tier)),
+            Self::Overloads => Some((at, tier.min(confidence::INCLUDE))),
+            Self::Apart => None,
+        }
+    }
 }
 
 /// The type a member call's receiver is a value of, as far as the call shows it.
@@ -38,6 +47,32 @@ enum Receiving<'g> {
     Class(SymbolAt),
     /// A type the graph does not hold, by its last name.
     Named(&'g str),
+}
+
+/// An extension function that `class` declares as its member.
+struct MemberExtension {
+    at: SymbolAt,
+    class: SymbolAt,
+    /// Whether the value a call is written on is known to be of the type the function extends.
+    of_the_value: bool,
+}
+
+/// A value in scope where a call is written.
+enum InScope {
+    /// The value the caller extends, of one of the types its declaration may name; `None` where the graph cannot tell.
+    Extended(Option<Vec<SymbolAt>>),
+    /// An instance of a class around the caller; `None` where the graph holds no body of that class.
+    Around(Option<SymbolAt>),
+}
+
+impl InScope {
+    /// The types the value may be of; `None` where the graph cannot tell.
+    fn types(&self) -> Option<Vec<SymbolAt>> {
+        match self {
+            Self::Extended(types) => types.clone(),
+            Self::Around(class) => class.map(|class| vec![class]),
+        }
+    }
 }
 
 impl Cascade<'_> {
@@ -52,13 +87,23 @@ impl Cascade<'_> {
     /// type the call shows takes one that extends that type or a type above it; any other, one of any type, as a guess.
     /// A receiver no import roots, `Job` where an on-demand import supplies `Job`, shows the one class of that name its
     /// file sees or the graph holds, and where no extension of that class answers, binds as a value of no named type.
+    /// Under [`MemberExtensions::OfReceiversInScope`] a member extension of the value's type that a value in scope
+    /// offers comes ahead of these, and ahead of `by_name`, what the call binds by its name below
+    /// [`confidence::RECEIVER`], at [`confidence::SAME_FILE`]. One of another type, or of any on a value of no named
+    /// type, comes ahead of `by_name` and behind an extension of the value's type, at [`confidence::INCLUDE`].
     /// Under [`MemberCalls::MembersOrTypedExtensions`] a method whose first parent names the type it extends is one of
     /// them too, a receiver names its value's type as the file writes it, and a value whose type the extraction cannot
     /// name, or one no extension of its type answers, binds none. Where [`kartta_lang::Conventions::library_types`]
     /// lists the value's type, an extension of a type it converts to answers too, the fewest conversions away first,
     /// unless a method of the type takes as many arguments as the call passes.
     /// A call in a file whose path [`ExtensionCallers`] refuses binds none.
-    pub(crate) fn extension(&self, call: &Call) -> Option<Bound> {
+    pub(crate) fn extension(&self, call: &Call, by_name: Option<Bound>) -> Option<Bound> {
+        if by_name.is_some_and(|(_, tier)| {
+            tier >= confidence::RECEIVER
+                || self.conventions.member_extensions == MemberExtensions::ByName
+        }) {
+            return None;
+        }
         let (typed, calls_extensions) = match self.conventions.member_calls {
             MemberCalls::MembersOrExtensions(ExtensionCallers(calls)) => (false, calls),
             MemberCalls::MembersOrTypedExtensions(ExtensionCallers(calls)) => (true, calls),
@@ -75,15 +120,29 @@ impl Cascade<'_> {
         if typed {
             return receiving.and_then(|receiving| self.extension_on(call, Some(receiving), true));
         }
+        let members = self.member_extensions(call, receiving);
+        if let of_its_type @ Some(_) = self.member_extension(call, &members, true) {
+            return of_its_type;
+        }
+        let of_any_type = || self.member_extension(call, &members, false);
+        if by_name.is_some() {
+            return of_any_type();
+        }
+        if receiving.is_none() {
+            return of_any_type().or_else(|| self.extension_on(call, None, false));
+        }
         // constraint: a receiver no import roots finds its class by the last name alone, and the types above a class
         // the graph does not hold are unknown, so no extension of the class so found answering does not show that no
         // extension answers
         let unrooted = !receiver.starts_with(QUALIFIER_SEPARATORS) && !self.is_own_type(receiver);
-        self.extension_on(call, receiving, false).or_else(|| {
-            (unrooted && receiving.is_some())
-                .then(|| self.extension_on(call, None, false))
-                .flatten()
-        })
+        self.extension_on(call, receiving, false)
+            .or_else(of_any_type)
+            .or_else(|| self.extension_of_an_unseen_value(call, &members))
+            .or_else(|| {
+                unrooted
+                    .then(|| self.extension_on(call, None, false))
+                    .flatten()
+            })
     }
 
     // constraint: a call written on no value runs an extension only on an implicit receiver of its scope, whose type
@@ -119,23 +178,20 @@ impl Cascade<'_> {
         let extended = (self.types_meant(extended.written)).filter(|held| !held.is_empty());
         !self
             .receivers_in_scope(call.caller_at())
-            .any(|types| match (types, &extended) {
-                (Some(types), Some(extended)) => self.lead_to(types, extended),
+            .any(|value| match (value.types(), &extended) {
+                (Some(types), Some(extended)) => self.lead_to(types, extended) != Some(false),
                 _ => true,
             })
     }
 
-    /// The types a value in scope in the body of `caller` may be of, for each such value: those the type it extends
-    /// names, and each class around it; `None` for a value whose type the graph cannot tell.
-    fn receivers_in_scope(
-        &self,
-        caller: SymbolAt,
-    ) -> impl Iterator<Item = Option<Vec<SymbolAt>>> + '_ {
+    /// The values in scope in the body of `caller`, the innermost first: the one it extends, and an instance of each
+    /// class around it.
+    fn receivers_in_scope(&self, caller: SymbolAt) -> impl Iterator<Item = InScope> + '_ {
         let symbol = self.graph.sym(caller);
         let is_a_type = has_values(symbol.kind);
         let extended = (self.graph.file(caller.file).parents_of(caller.index).last())
             .filter(|_| !is_a_type)
-            .map(|extended| self.types_meant(extended.written));
+            .map(|extended| InScope::Extended(self.types_meant(extended.written)));
         let class_around = |at: SymbolAt| self.graph.sym(at).owner.map(|_| self.type_around(at));
         let innermost = if is_a_type {
             Some(Some(caller))
@@ -143,9 +199,207 @@ impl Cascade<'_> {
             class_around(caller)
         };
         let around = std::iter::successors(innermost, move |&class| class_around(class?));
-        extended
-            .into_iter()
-            .chain(around.map(|class| class.map(|class| vec![class])))
+        extended.into_iter().chain(around.map(InScope::Around))
+    }
+
+    /// Whether `at` is an extension function that a class declares as its member, which a call on a value reaches
+    /// through a value in scope.
+    fn is_a_member_extension(&self, at: SymbolAt) -> bool {
+        self.conventions.member_extensions != MemberExtensions::ByName
+            && self.graph.sym(at).kind == SymbolKind::Method
+            && !self.graph.file(at.file).parents_of(at.index).is_empty()
+    }
+
+    // constraint: a member extension runs on an instance of its class that is an implicit receiver, Kotlin
+    // specification `overload-resolution.md`:58-59, or on an object an import names it out of, `packages.md`:32-34
+    /// Whether the member extension at `at` is out of reach of the name of `call`, written on a value: one that the
+    /// call's file does not import and, where the call may run on a value no definition shows, one that is neither
+    /// exported nor of that file, or is private to a class not around the caller.
+    pub(crate) fn is_out_of_a_call_s_name(&self, call: &Call, at: SymbolAt) -> bool {
+        call.receiver.is_some()
+            && self.is_a_member_extension(at)
+            && !(call.on_an_unseen_value
+                && self.shows_a_member(call.file, at)
+                && !self.is_private_elsewhere(call, at))
+            && !self.imports_a_member(call.file, at)
+            && matches!(
+                self.conventions.member_calls,
+                MemberCalls::MembersOrExtensions(ExtensionCallers(calls))
+                    if calls(self.graph.strings.resolve(self.graph.file(call.file).path))
+            )
+    }
+
+    fn shows_a_member(&self, file: u32, at: SymbolAt) -> bool {
+        at.file == file || self.graph.sym(at).exported()
+    }
+
+    // constraint: code reaches a private member only inside the class that declares it, one of a companion object
+    // inside the class around that object, Kotlin specification `declarations.md`:1927-1928 and
+    // `FirVisibilityChecker.kt`:319-392 (`canSeePrivateMemberOf`) of Kotlin 2.4.21
+    /// Whether the member extension at `at` is private to a class that is not around the caller of `call`.
+    fn is_private_elsewhere(&self, call: &Call, at: SymbolAt) -> bool {
+        let MemberExtensions::OfReceiversInScope(scopes) = self.conventions.member_extensions
+        else {
+            return false;
+        };
+        (scopes.is_private)(self.signature(at)) && {
+            let class = self.type_around(at);
+            !(self.receivers_in_scope(call.caller_at()))
+                .any(|value| matches!(value, InScope::Around(around) if around == class))
+        }
+    }
+
+    fn signature(&self, at: SymbolAt) -> &str {
+        (self.graph.sym(at).signature).map_or("", |text| self.graph.strings.resolve(text))
+    }
+
+    /// The member extensions that take the arguments `call` passes on a value of `receiving`, none where a member of
+    /// its class answers the call.
+    fn member_extensions(
+        &self,
+        call: &Call,
+        receiving: Option<Receiving<'_>>,
+    ) -> Vec<MemberExtension> {
+        let test = self.graph.flags(call.caller_at()).is_test();
+        let members: Vec<MemberExtension> = (self.named(call.callee).iter())
+            .filter_map(|&at| {
+                let symbol = self.graph.sym(at);
+                (self.is_a_member_extension(at)
+                    && (test || !symbol.flags.is_test())
+                    && takes_the_arguments(call, symbol)
+                    && !self.is_private_elsewhere(call, at))
+                .then_some(())?;
+                let extended = self.graph.file(at.file).parents_of(at.index).first()?;
+                Some(MemberExtension {
+                    at,
+                    class: self.type_around(at)?,
+                    of_the_value: receiving.is_some_and(|receiving| {
+                        (self.conforms(receiving, extended.written, at.file)).is_some()
+                    }),
+                })
+            })
+            .collect();
+        match receiving {
+            Some(Receiving::Class(class))
+                if !members.is_empty()
+                    && (self.member_of_an_instance(call, class))
+                        .is_some_and(|member| !self.is_a_member_extension(member)) =>
+            {
+                Vec::new()
+            }
+            _ => members,
+        }
+    }
+
+    // constraint: a call on a value looks its name up among the members of the value's type, then among the member
+    // extensions of each implicit receiver, the innermost first, and then in the scopes of the file,
+    // `FirTowerResolveTask.kt`:358-396 (`runResolverForExpressionReceiver`) of Kotlin 2.4.21
+    /// What `call` binds of the `members` whose `of_the_value` is `of_the_value`: one the innermost value in scope to
+    /// offer one offers.
+    fn member_extension(
+        &self,
+        call: &Call,
+        members: &[MemberExtension],
+        of_the_value: bool,
+    ) -> Option<Bound> {
+        let members = members
+            .iter()
+            .filter(|member| member.of_the_value == of_the_value);
+        members.clone().next()?;
+        let tier = if of_the_value {
+            confidence::SAME_FILE
+        } else {
+            confidence::INCLUDE
+        };
+        let mut nested = None;
+        for value in self.receivers_in_scope(call.caller_at()) {
+            let offered = members
+                .clone()
+                .filter(|member| self.offers(&value, nested, member));
+            if let Some((at, tie)) = self.lowest(call.file, offered) {
+                return tie.bound(at, tier);
+            }
+            if let InScope::Around(class) = value {
+                nested = class;
+            }
+        }
+        None
+    }
+
+    /// The one member extension of the value's type that `call` reaches where it may run on a value no definition
+    /// shows, as a guess.
+    fn extension_of_an_unseen_value(
+        &self,
+        call: &Call,
+        members: &[MemberExtension],
+    ) -> Option<Bound> {
+        let shown = members.iter().filter(|member| {
+            call.on_an_unseen_value
+                && member.of_the_value
+                && self.shows_a_member(call.file, member.at)
+        });
+        only(shown.map(|member| member.at)).map(|at| (at, confidence::FIRST_PARTY))
+    }
+
+    // constraint: the companion objects of a class and of its superclasses are implicit receivers in the class, and no
+    // interface's is one below it, Kotlin specification `overload-resolution.md`:41-44 and `scoping.md`:88-96
+    /// Whether `value`, around the class `nested` that holds the caller, declares or inherits `member`.
+    fn offers(&self, value: &InScope, nested: Option<SymbolAt>, member: &MemberExtension) -> bool {
+        let holder = self.graph.sym(member.class);
+        let of_the_companion = self.qualified_owner(member.at)
+            != Some(self.graph.strings.resolve(holder.qualified_name));
+        let in_scope = match *value {
+            InScope::Extended(_) => !of_the_companion,
+            InScope::Around(class) if of_the_companion => {
+                holder.kind != SymbolKind::Interface || class == Some(member.class)
+            }
+            InScope::Around(class) => nested
+                .zip(class)
+                .is_none_or(|(nested, class)| self.has_an_instance_of(class, nested)),
+        };
+        in_scope
+            && (value.types())
+                .is_some_and(|types| self.lead_to(types, &[member.class]) == Some(true))
+    }
+
+    /// Whether the code of the class `nested` has an instance in scope of `around`, the class around it.
+    fn has_an_instance_of(&self, around: SymbolAt, nested: SymbolAt) -> bool {
+        match self.conventions.member_extensions {
+            MemberExtensions::OfReceiversInScope(scopes) => {
+                (scopes.has_the_outer_instance)(self.signature(nested), self.signature(around))
+            }
+            _ => true,
+        }
+    }
+
+    /// The one of `offered` that a class below those of the others declares, else the one `file` sees nearest, and what
+    /// is offered beside it.
+    fn lowest<'m>(
+        &self,
+        file: u32,
+        offered: impl Iterator<Item = &'m MemberExtension>,
+    ) -> Option<(SymbolAt, Tie)> {
+        let is_below = |one: &MemberExtension, other: &MemberExtension| {
+            self.has_located_ancestor(one.class, self.graph.sym(other.class).qualified_name)
+        };
+        let seen = |one: &MemberExtension| self.extension_seen_from(file, one.at);
+        let (lowest, tie) =
+            offered
+                .map(|one| (one, Tie::Alone))
+                .reduce(|(lowest, tie), (one, _)| {
+                    if one.class == lowest.class {
+                        (lowest, tie.with(true))
+                    } else if is_below(one, lowest) {
+                        (one, Tie::Alone)
+                    } else if is_below(lowest, one) || seen(lowest) > seen(one) {
+                        (lowest, tie)
+                    } else if seen(one) > seen(lowest) {
+                        (one, Tie::Alone)
+                    } else {
+                        (lowest, tie.with(false))
+                    }
+                })?;
+        Some((lowest.at, tie))
     }
 
     /// The extension function `call` binds on a value of `receiving`, or of a type it does not show, a method that
@@ -200,22 +454,22 @@ impl Cascade<'_> {
             });
         }
         let (tier, _, at, tie) = nearest?;
-        let tier = receiving.map_or(confidence::FIRST_PARTY, |_| tier);
-        match tie {
-            Tie::Alone => Some((at, tier)),
-            Tie::Overloads => Some((at, tier.min(confidence::INCLUDE))),
-            Tie::Apart => None,
-        }
+        tie.bound(at, receiving.map_or(confidence::FIRST_PARTY, |_| tier))
     }
 
-    /// The type of the value the receiver spells: the caller's own class for its own type's receiver, and the class a
+    /// The type of the value the receiver spells: the class of the caller's own receiver, and the class a
     /// receiver written from the root names, or that class's last name where the graph does not hold it or the receiver
     /// is written as an on-demand import may supply it, or, where the receiver is `typed` as the file writes it, the
     /// class of its name nearest the call, else its last name; `None` for a value whose type the extraction cannot
     /// name.
-    fn receiving<'r>(&self, call: &Call, receiver: &'r str, typed: bool) -> Option<Receiving<'r>> {
+    fn receiving<'r>(
+        &'r self,
+        call: &Call,
+        receiver: &'r str,
+        typed: bool,
+    ) -> Option<Receiving<'r>> {
         if self.is_own_type(receiver) {
-            return self.class_of(call.caller_at()).map(Receiving::Class);
+            return self.own_class(call.caller_at()).map(Receiving::Class);
         }
         if typed && !receiver.is_empty() {
             return Some(self.receiver_class(call, call.receiver?).map_or_else(
@@ -231,6 +485,23 @@ impl Cascade<'_> {
             || Receiving::Named(rooted.rsplit('.').next().unwrap_or(rooted)),
             Receiving::Class,
         ))
+    }
+
+    // constraint: `this` in the body of an extension names the value it extends, Kotlin specification
+    // `overload-resolution.md`:33 and :54-55
+    /// The class of the value the caller's own receiver names in the code of `caller`: the one it extends, else its
+    /// own; `None` for a type the graph does not hold.
+    fn own_class(&self, caller: SymbolAt) -> Option<SymbolAt> {
+        let extended = (self
+            .graph
+            .file(caller.file)
+            .parents_of(caller.index)
+            .first())
+        .filter(|_| !has_values(self.graph.sym(caller).kind));
+        let Some(extended) = extended else {
+            return self.class_of(caller);
+        };
+        only((self.qualified_as(extended.written)).filter(|&at| derives(self.graph.sym(at).kind)))
     }
 
     fn is_own_type(&self, receiver: &str) -> bool {
