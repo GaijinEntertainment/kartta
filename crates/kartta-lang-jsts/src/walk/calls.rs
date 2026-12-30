@@ -163,16 +163,20 @@ impl Emitter<'_> {
                 | Binding::Local(_, held)
                 | Binding::Module(held)
                 | Binding::Parameter(held),
-            ) => match held {
-                Some(Held::Type((start, end))) => {
-                    format!("| {}", String::from_utf8_lossy(&self.source[*start..*end]))
-                }
-                Some(Held::Constructed(class)) => format!("{}()", self.spelled(*class)),
-                Some(Held::Receiver(receiver)) => self.receivers[*receiver].clone(),
-                Some(Held::Literal(_)) | None => String::new(),
-            },
+            ) => held.map_or_else(String::new, |held| self.held_receiver(held)),
             _ => name,
         })
+    }
+
+    fn held_receiver(&self, held: Held) -> String {
+        match held {
+            Held::Type((start, end)) => {
+                format!("| {}", String::from_utf8_lossy(&self.source[start..end]))
+            }
+            Held::Constructed(class) => format!("{}()", self.spelled(class)),
+            Held::Receiver(receiver) => self.receivers[receiver].clone(),
+            Held::Literal(_) => String::new(),
+        }
     }
 
     // constraint: `this` and a value of a class spell the class's name as their receiver too, and may be an instance
