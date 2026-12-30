@@ -238,7 +238,8 @@
 //!   macro name alone on its line above an `@interface`, a `@protocol` or an `@implementation` is blanked there, as
 //!   one above a class key is.
 //!
-//! An `.m` file whose text opens with a `%`, a MATLAB or Octave script and never Objective-C, yields nothing.
+//! An `.m` file whose text opens with a `%` or a `function` line, a MATLAB or Octave script and never Objective-C,
+//! yields nothing.
 //!
 //! A file [`Cpp`] claims that opens an `@interface` or an `@protocol` at the start of a line, an Objective-C header
 //! with a `.h` path, is read as an `.m` or an `.mm` file is, since its path does not tell it from a C or a C++
@@ -410,6 +411,11 @@ impl Language for ObjC {
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
         objc::extract(source)
+    }
+
+    fn leaves_unread(&self, source: &[u8]) -> Option<&str> {
+        objc::opens_as_matlab(source)
+            .then_some("it opens as a MATLAB or Octave script does, not as Objective-C")
     }
 
     fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {
