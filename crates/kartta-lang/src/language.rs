@@ -5,6 +5,7 @@ use std::io;
 
 use crate::doc::DocComments;
 use crate::extraction::{Extraction, RawExtraction};
+use crate::path;
 use crate::symbol::SymbolKind;
 
 /// A language the code graph understands: which files are its, what it extracts from their bytes, and how it
@@ -143,6 +144,24 @@ pub trait Repository: Sync {
 
     /// The regular files directly in `dir`, in index order.
     fn files_in_dir<'a>(&'a self, dir: &str) -> Box<dyn Iterator<Item = String> + 'a>;
+
+    /// The regular files `name` directly in a directory whose last component is `dir`, in index order.
+    ///
+    /// This is for a language that gives the file of every package one name, such as `__init__.py`, where
+    /// [`files_named`] answers one file for each package of the tree. The root has no name, so no `dir` finds a file
+    /// directly in it. The default filters the answer of [`files_named`].
+    ///
+    /// [`files_named`]: Repository::files_named
+    fn files_in_dirs_named<'a>(
+        &'a self,
+        dir: &str,
+        name: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        let dir = dir.to_owned();
+        Box::new(self.files_named(name).filter(move |file| {
+            (file.rsplit_once('/')).is_some_and(|(around, _)| path::base(around) == dir)
+        }))
+    }
 
     /// The regular files whose last component is `name`, in index order.
     fn files_named<'a>(&'a self, name: &str) -> Box<dyn Iterator<Item = String> + 'a>;
