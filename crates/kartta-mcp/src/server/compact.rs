@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use super::{GREP_LINE_BYTES, Server, answer_from};
 use crate::languages::CATALOG;
 use crate::paths::GLOB_CHARACTERS;
-use crate::render::{ECHOED_BYTES, echoed};
+use crate::render::{ECHOED_BYTES, UnrecordedDefinitions, echoed, unrecorded_definition_lines};
 use crate::state::{Dropped, Full, Indexed, Request, Served, Started, Unready};
 
 /// The index a call answers from, or the line that answers in its place.
@@ -370,6 +370,16 @@ fn left_out_line(items: &[String], one: &str, many: &str) -> Option<String> {
     }
     line.push(')');
     Some(line)
+}
+
+/// Ends `answer`, outside its budget, with what the graphs of `gaps` hold no definition of, a line per graph.
+fn push_unrecorded_definitions<'a>(
+    answer: &mut String,
+    gaps: impl IntoIterator<Item = &'a UnrecordedDefinitions<'a>>,
+) {
+    for (at, line) in unrecorded_definition_lines(gaps).iter().enumerate() {
+        let _ = write!(answer, "{}({line})", if at == 0 { "\n\n" } else { "\n" });
+    }
 }
 
 /// `count` and the noun it counts, `one` for a count of 1 and `many` for any other.

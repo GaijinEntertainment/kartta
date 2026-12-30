@@ -25,6 +25,14 @@
 //!   name, and `: <signature>` when it has one. A file with none answers `the file is empty`, or `not read - <reason>`
 //!   for one its language leaves unread, as its crate states it, or that its language found none or could not parse it,
 //!   which the graph does not tell apart.
+//! - **Kinds left out.** An answer that holds an outline of a file its language reads, or a miss whose name a file of a
+//!   searched graph spells, ends with a line for each such graph whose language leaves kinds of definition out, as its
+//!   crate states them: `(the <family> graph records no <kinds> - grep for one)`, and for misses `, and a <family>
+//!   file spells <name> - grep finds it`. The line stands outside the budget. No line says so of a name under three
+//!   bytes, one that ends in a character no word holds, or an index built without its content index, since a search for
+//!   it would read every file. The search reads 1,000 files a call at most, for all its names, so a name that more
+//!   files may spell, or one after it, can miss its line
+//!   ([ADR 4.104](/design-docs/adr/4.104-unrecorded-definitions.md)).
 //! - **The budget.** Past [`render::ANSWER_BYTES`], a body or an outline of [`render::WHOLE_BYTES`] or less stays whole
 //!   unless the short ones do not fit either, and each other keeps its size's share of what the other lines leave,
 //!   ending on `(<n> lines left out: <a>-<b>)` or `(<n> definitions left out, from line <a>)`. A name, a place or a
@@ -50,9 +58,7 @@ use crate::ToolSet;
 use crate::languages::CATALOG;
 use crate::paths::{self, Wanted};
 use crate::render::{Graphless, read_outline};
-use crate::server::{
-    SOURCE_LINE_BYTES, Selected, Server, selected, selected_definitions, unmatched,
-};
+use crate::server::{Misses, SOURCE_LINE_BYTES, Selected, Server, selected, selected_definitions};
 use crate::state::Indexed;
 
 /// How many names one call answers: each answers up to [`SHOWN`] bodies, and the answer shares one budget.
@@ -210,9 +216,10 @@ fn answer(indexed: &Indexed, call: &Call) -> String {
         .iter()
         .map(|name| held_spelling(index, name))
         .collect();
+    let misses = Misses::of(indexed);
     let mut sections: Vec<Section<'_>> = names
         .iter()
-        .map(|name| Asked::of(index, name, path.as_deref()).find(indexed, &searched))
+        .map(|name| Asked::of(index, name, path.as_deref()).find(&misses, &searched))
         .collect();
     let wanted: Vec<Definition<'_>> = sections
         .iter()
@@ -231,7 +238,7 @@ fn answer(indexed: &Indexed, call: &Call) -> String {
             found.sources = sources.by_ref().take(found.shown.len()).collect();
         }
     }
-    render::answer(&sections, languages, left_out)
+    render::answer(&indexed.engine, &sections, languages, left_out)
 }
 
 /// One name of a call, read against the index: the outline of a file, the definitions a name selects in a place, or
@@ -287,10 +294,11 @@ impl<'n> Asked<'n> {
     }
 
     /// The section this name answers, the sources of its definitions read later for every name at once.
-    fn find<'g>(&self, indexed: &'g Indexed, searched: &[(&'g str, &'g Graph)]) -> Section<'g>
+    fn find<'g>(&self, misses: &Misses<'g>, searched: &[(&'g str, &'g Graph)]) -> Section<'g>
     where
         'n: 'g,
     {
+        let indexed = misses.indexed;
         match self {
             Self::Wrong(line) => Section::Line(line.clone()),
             Self::Outline(file) => {
@@ -337,7 +345,7 @@ impl<'n> Asked<'n> {
                         written,
                         place: place.clone(),
                         line: *line,
-                        unmatched: unmatched(searched, selector, |_| true),
+                        miss: misses.name(searched, selector, |_| true),
                     });
                 }
                 Section::Found(Found {

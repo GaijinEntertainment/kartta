@@ -859,6 +859,7 @@ fn file_outline_find_importers_and_find_implementations_answer_for_the_module() 
                     r#"<symbol name="Greet" qn="pkg.Service.Greet" owner="Service" kind="method" lines="12-14" "#,
                     r#"sig="func (s *Service) Greet(name string) string"/>"#,
                 ),
+                "<note>the go graph records no embedded field - grep for one</note>",
                 "</outline>",
             ]),
             format!(r#"<outline of="README.md" total="0">{NOT_HELD}</outline>"#),

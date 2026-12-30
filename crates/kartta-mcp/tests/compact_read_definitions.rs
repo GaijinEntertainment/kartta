@@ -241,7 +241,8 @@ fn a_file_path_answers_its_outline_and_a_directory_says_how_to_ask_for_it() {
     let tree = go_module();
     let mut client = compact(&[tree.path()]);
     let outline = "== pkg/service.go (go): 3 definitions\n4 struct pkg.Service\n7-9 func New() *Service\n\
-                   12-14 func (s *Service) Greet(name string) string - in Service";
+                   12-14 func (s *Service) Greet(name string) string - in Service\n\n\
+                   (the go graph records no embedded field - grep for one)";
 
     let named = read(
         &mut client,
@@ -277,7 +278,8 @@ fn an_outline_counts_the_locals_of_a_function_and_lists_none_of_them() {
 
     assert_eq!(
         answer,
-        "== e.go (go): 4 definitions, 2 locals inside functions not listed\n3 const e.Top\n5-9 func f() int"
+        "== e.go (go): 4 definitions, 2 locals inside functions not listed\n3 const e.Top\n5-9 func f() int\n\n\
+         (the go graph records no embedded field - grep for one)"
     );
 }
 
@@ -456,13 +458,17 @@ fn an_outline_past_the_budget_counts_the_definitions_it_left_out() {
     let tree = tree(&[("c.go", &format!("package p\n\n{constants}"))]);
     let mut client = compact(&[tree.path()]);
 
-    let answer = read(&mut client, tree.path(), &json!({"names": "c.go"}));
+    let whole = read(&mut client, tree.path(), &json!({"names": "c.go"}));
+    let answer = whole
+        .strip_suffix("\n\n(the go graph records no embedded field - grep for one)")
+        .expect("the line on the kinds left out ends the answer");
 
     let listed = answer
         .lines()
         .filter(|line| line.contains(" const p.C"))
         .count();
     assert!(answer.len() <= ANSWER_BYTES, "{} bytes", answer.len());
+    assert!(whole.len() > ANSWER_BYTES, "{} bytes", whole.len());
     assert!(
         answer.starts_with("== c.go (go): 4000 definitions\n3 const p.C0\n"),
         "{}",

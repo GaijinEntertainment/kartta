@@ -57,12 +57,20 @@ fn a_rule_is_found_by_its_name_and_outlined_with_its_file() {
             lines(&[
                 r#"<outline of="rules.jam" total="1">"#,
                 r#"<symbol name="BuildApp" kind="function" lines="1-4" sig="rule BuildApp"/>"#,
+                concat!(
+                    "<note>the jam graph records no variable set other than by a global assignment outside a ",
+                    "rule's body - grep for one</note>",
+                ),
                 "</outline>",
             ]),
             lines(&[
                 r#"<outline of="Jamfile" total="2">"#,
                 r#"<symbol name="TargetType" kind="variable" lines="3"/>"#,
                 r#"<symbol name="Sources" kind="variable" lines="4"/>"#,
+                concat!(
+                    "<note>the jam graph records no variable set other than by a global assignment outside a ",
+                    "rule's body - grep for one</note>",
+                ),
                 "</outline>",
             ]),
         ]

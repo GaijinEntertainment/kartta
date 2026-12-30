@@ -85,6 +85,10 @@ fn a_typescript_local_and_inline_type_member_name_the_definition_that_holds_them
                 r#"sig="close(): void"/>"#,
             ),
             r#"<symbol name="handle" in="Kartta.close" kind="constant" lines="8"/>"#,
+            concat!(
+                "<note>the jsts graph records no enum member, destructured variable, object property that ",
+                "holds a plain value, or name an assignment to a member adds - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -153,6 +157,7 @@ fn a_definition_a_label_holds_waits_for_the_limit_with_the_labels() {
             r#"<symbol name="g" kind="function" lines="5" sig="int g()"/>"#,
             r#"<symbol name="h" kind="function" lines="6" sig="int h()"/>"#,
             "the limit cut this list - a higher limit lists the rest",
+            "<note>the cpp graph records no macro, enumerator, namespace or concept - grep for one</note>",
             "</outline>",
         ])
     );
@@ -166,6 +171,7 @@ fn a_definition_a_label_holds_waits_for_the_limit_with_the_labels() {
             r#"<symbol name="g" kind="function" lines="5" sig="int g()"/>"#,
             r#"<symbol name="h" kind="function" lines="6" sig="int h()"/>"#,
             "the limit cut this list - a higher limit lists the rest",
+            "<note>the cpp graph records no macro, enumerator, namespace or concept - grep for one</note>",
             "</outline>",
         ])
     );
@@ -193,6 +199,10 @@ fn an_outline_lists_its_first_definitions_up_to_the_limit_and_counts_every_one()
             r#"<symbol name="open" kind="function" lines="1-4" sig="function open(root: string): number"/>"#,
             r#"<symbol name="opened" in="open" kind="constant" lines="2"/>"#,
             "the limit cut this list - a higher limit lists the rest",
+            concat!(
+                "<note>the jsts graph records no enum member, destructured variable, object property that ",
+                "holds a plain value, or name an assignment to a member adds - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -203,6 +213,10 @@ fn an_outline_lists_its_first_definitions_up_to_the_limit_and_counts_every_one()
             r#"<symbol name="open" kind="function" lines="1-4" sig="function open(root: string): number"/>"#,
             r#"<symbol name="opened" in="open" kind="constant" lines="2"/>"#,
             r#"<symbol name="Kartta" kind="class" lines="5"/>"#,
+            concat!(
+                "<note>the jsts graph records no enum member, destructured variable, object property that ",
+                "holds a plain value, or name an assignment to a member adds - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -222,6 +236,10 @@ fn a_definition_on_the_line_of_a_callable_names_it_only_as_a_member_of_its_signa
             r#"<symbol name="pick" kind="function" lines="1" sig="function pick(item: {id: string})"/>"#,
             r#"<symbol name="id" in="pick" kind="field" lines="1" sig="id: string"/>"#,
             r#"<symbol name="fallback" kind="constant" lines="1"/>"#,
+            concat!(
+                "<note>the jsts graph records no enum member, destructured variable, object property that ",
+                "holds a plain value, or name an assignment to a member adds - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -242,6 +260,10 @@ fn a_javascript_local_function_and_object_literal_method_name_the_definition_tha
             r#"<symbol name="parse" in="load" kind="function" lines="2" sig="parse = () =>"/>"#,
             r#"<symbol name="api" kind="constant" lines="5-8"/>"#,
             r#"<symbol name="get" in="api" kind="function" lines="6-7" sig="get()"/>"#,
+            concat!(
+                "<note>the jsts graph records no enum member, destructured variable, object property that ",
+                "holds a plain value, or name an assignment to a member adds - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -271,6 +293,10 @@ fn a_python_nested_function_names_the_function_that_holds_it_and_an_attribute_ke
                 r#"<symbol name="helper" qn="deco.helper" in="deco.Service.greet" kind="function" lines="10-11" "#,
                 r#"sig="def helper():"/>"#,
             ),
+            concat!(
+                "<note>the python graph records no alias of a type statement, or variable set other than by a name = ",
+                "value statement directly in a module or a class - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -289,6 +315,7 @@ fn a_go_local_names_the_function_that_holds_it() {
             r#"<outline of="count.go" total="2">"#,
             r#"<symbol name="Count" qn="p.Count" kind="function" lines="3-6" sig="func Count() int"/>"#,
             r#"<symbol name="total" qn="p.total" in="p.Count" kind="variable" lines="4"/>"#,
+            "<note>the go graph records no embedded field - grep for one</note>",
             "</outline>",
         ])
     );
@@ -309,6 +336,7 @@ fn a_rust_item_of_a_body_and_of_an_inline_module_name_what_holds_them() {
             r#"<symbol name="inner" in="top" kind="function" lines="2" sig="fn inner()"/>"#,
             r#"<symbol name="tests" kind="namespace" lines="6-8"/>"#,
             r#"<symbol name="case" qn="tests::case" in="tests" kind="function" lines="7" sig="fn case()"/>"#,
+            "<note>the rust graph records no field of an enum variant - grep for one</note>",
             "</outline>",
         ])
     );
@@ -327,6 +355,7 @@ fn a_lua_local_function_names_the_function_that_holds_it() {
             r#"<outline of="ui.lua" total="2">"#,
             r#"<symbol name="top" kind="function" lines="1-4" sig="local function top()"/>"#,
             r#"<symbol name="inner" in="top" kind="function" lines="2" sig="local function inner() end"/>"#,
+            "<note>the lua graph records no variable or table field that holds a plain value - grep for one</note>",
             "</outline>",
         ])
     );
@@ -345,6 +374,10 @@ fn a_quirrel_local_function_names_the_function_that_holds_it() {
             r#"<outline of="ui.nut" total="2">"#,
             r#"<symbol name="top" kind="function" lines="1-4" sig="function top()"/>"#,
             r#"<symbol name="inner" in="top" kind="function" lines="2" sig="local function inner()"/>"#,
+            concat!(
+                "<note>the quirrel graph records no variable or table slot that holds a plain value, except a slot ",
+                "written directly in a top-level let or local table - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -363,6 +396,10 @@ fn a_php_function_declared_in_a_function_names_the_function_that_holds_it() {
             r#"<outline of="boot.php" total="2">"#,
             r#"<symbol name="boot" kind="function" lines="3-5" sig="function boot()"/>"#,
             r#"<symbol name="helper" in="boot" kind="function" lines="4" sig="function helper()"/>"#,
+            concat!(
+                "<note>the php graph records no namespace, variable that holds a plain value, or constant ",
+                "that define() sets - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -382,6 +419,7 @@ fn a_ruby_method_defined_in_a_method_names_the_method_that_holds_it() {
             r#"<symbol name="Service" kind="class" lines="1-6"/>"#,
             r#"<symbol name="setup" qn="Service#setup" owner="Service" kind="method" lines="2-5" sig="def setup"/>"#,
             r#"<symbol name="ready" in="Service#setup" kind="function" lines="3-4" sig="def ready end"/>"#,
+            "<note>the ruby graph records no variable, or method that define_method makes - grep for one</note>",
             "</outline>",
         ])
     );
@@ -403,6 +441,7 @@ fn a_cpp_local_type_names_the_function_that_holds_it_and_a_typedef_struct_names_
             r#"<symbol name="y" qn="Local::y" owner="Local" kind="field" lines="3" sig="int y"/>"#,
             r#"<symbol name="Pair" kind="struct" lines="8-10"/>"#,
             r#"<symbol name="a" qn="Pair::a" owner="Pair" kind="field" lines="9" sig="int a"/>"#,
+            "<note>the cpp graph records no macro, enumerator, namespace or concept - grep for one</note>",
             "</outline>",
         ])
     );
@@ -421,6 +460,10 @@ fn a_bash_function_defined_in_a_function_names_the_function_that_holds_it() {
             r#"<outline of="run.sh" total="2">"#,
             r#"<symbol name="main" kind="function" lines="2-6"/>"#,
             r#"<symbol name="helper" in="main" kind="function" lines="3-5"/>"#,
+            concat!(
+                "<note>the bash graph records no variable set or declared inside a function, for one command, or ",
+                "other than by name=value - grep for one</note>",
+            ),
             "</outline>",
         ])
     );
@@ -436,6 +479,7 @@ fn a_puppet_class_declared_in_a_class_names_the_class_that_holds_it() {
             r#"<outline of="init.pp" total="2">"#,
             r#"<symbol name="outer" kind="class" lines="1-4"/>"#,
             r#"<symbol name="inner" in="outer" kind="class" lines="2-3"/>"#,
+            "<note>the puppet graph records no variable or class parameter - grep for one</note>",
             "</outline>",
         ])
     );
@@ -457,6 +501,7 @@ fn definitions_sharing_a_declaration_name_nothing_as_holding_each_other() {
             r#"<symbol name="Pair" qn="p.Pair" kind="function" lines="8-11" sig="func Pair()"/>"#,
             r#"<symbol name="a" qn="p.a" in="p.Pair" kind="variable" lines="9"/>"#,
             r#"<symbol name="b" qn="p.b" in="p.Pair" kind="variable" lines="9"/>"#,
+            "<note>the go graph records no embedded field - grep for one</note>",
             "</outline>",
         ])
     );

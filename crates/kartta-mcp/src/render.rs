@@ -15,8 +15,8 @@ use std::path::Path;
 
 use kartta::confidence::Certainty;
 use kartta::{
-    Conventions, Definition, Engine, EngineChange, Entry, EntryKind, Region, Resolution, Selector,
-    SymbolFlags, SymbolKind, Symlink, TypeUses, UnmatchedKind,
+    Conventions, Definition, Engine, EngineChange, Entry, EntryKind, Graph, Region, Resolution,
+    Selector, SymbolFlags, SymbolKind, Symlink, TypeUses, UnmatchedKind,
 };
 
 pub(crate) use self::calls::{
@@ -449,6 +449,14 @@ fn empty_languages_note(languages: Option<&str>) -> Option<&'static str> {
     )
 }
 
+/// A name that selected no symbol: what it does match in the graphs a query searched, and which of those graphs may
+/// leave out what it names, as their language records no definition of its kind.
+#[derive(Debug, Default)]
+pub(crate) struct NameMiss<'g> {
+    pub(crate) unmatched: Unmatched<'g>,
+    pub(crate) unrecorded_definitions: Vec<UnrecordedDefinitions<'g>>,
+}
+
 /// What a name that selected no symbol does match, in the graphs a query searched.
 #[derive(Debug, Clone)]
 pub(crate) enum Unmatched<'g> {
@@ -456,6 +464,84 @@ pub(crate) enum Unmatched<'g> {
     Named(kartta::Unmatched<'g>),
     /// The close alternatives a search found, each with its family, as [`kartta::suggestions`] lists them.
     Suggested(Vec<(&'g str, Definition<'g>)>),
+}
+
+impl Default for Unmatched<'_> {
+    fn default() -> Self {
+        Self::Suggested(Vec::new())
+    }
+}
+
+/// The kinds of definition that the language of the graph `family` leaves out of it, as
+/// [`Conventions::unrecorded_definitions`] words them, and the name of a miss that a file of the graph spells; no name
+/// for the outline of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnrecordedDefinitions<'g> {
+    pub(crate) family: &'g str,
+    pub(crate) kinds: &'static str,
+    pub(crate) spelled: Option<String>,
+}
+
+impl<'g> UnrecordedDefinitions<'g> {
+    /// What an outline of a file of `graph`, the graph of `family`, leaves out; `None` where its language records every
+    /// kind.
+    pub(crate) fn of(family: &'g str, graph: &Graph) -> Option<Self> {
+        Some(Self {
+            family,
+            kinds: graph.conventions().unrecorded_definitions?,
+            spelled: None,
+        })
+    }
+}
+
+/// The [`unrecorded_definition_lines`] of `gaps`, each as a `<note>`.
+fn unrecorded_definition_notes<'a>(
+    gaps: impl IntoIterator<Item = &'a UnrecordedDefinitions<'a>>,
+) -> Vec<String> {
+    (unrecorded_definition_lines(gaps).iter())
+        .map(|line| Element::new("note").inline(line))
+        .collect()
+}
+
+/// A line for each graph of `gaps`, in the order they first name it: the kinds of definition it holds none of, and the
+/// names its files spell.
+pub(crate) fn unrecorded_definition_lines<'a>(
+    gaps: impl IntoIterator<Item = &'a UnrecordedDefinitions<'a>>,
+) -> Vec<String> {
+    let mut graphs: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+    for gap in gaps {
+        let at = (graphs.iter())
+            .position(|(family, ..)| *family == gap.family)
+            .unwrap_or_else(|| {
+                graphs.push((gap.family, gap.kinds, Vec::new()));
+                graphs.len() - 1
+            });
+        let names = &mut graphs[at].2;
+        if let Some(name) = gap.spelled.as_deref()
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    (graphs.into_iter())
+        .map(|(family, kinds, names)| {
+            let found = match names[..] {
+                [] => " - grep for one".to_owned(),
+                [name] => format!(
+                    ", and a {family} file spells {} - grep finds it",
+                    echoed(name)
+                ),
+                _ => {
+                    let names: Vec<_> = names.iter().map(|name| echoed(name)).collect();
+                    format!(
+                        ", and {family} files spell {} - grep finds them",
+                        names.join(", ")
+                    )
+                }
+            };
+            format!("the {family} graph records no {kinds}{found}")
+        })
+        .collect()
 }
 
 /// The uses of a symbol of `kind` that a graph under `conventions` records nowhere, so that a count of its sites holds
@@ -490,6 +576,20 @@ pub(crate) struct Asked<'a> {
     pub(crate) end: &'a str,
     pub(crate) selector: Selector<'a>,
     pub(crate) built: Option<&'a str>,
+    /// The `<note>` records that end the answer.
+    pub(crate) notes: &'a [String],
+}
+
+/// The answer in `element` of a tool whose one name selected nothing.
+fn missed(element: Element, ask: &CallersAsk<'_>, miss: &NameMiss<'_>) -> String {
+    let notes = unrecorded_definition_notes(&miss.unrecorded_definitions);
+    let asked = Asked {
+        end: "",
+        selector: ask.selector,
+        built: ask.built,
+        notes: &notes,
+    };
+    unresolved(element, ask.languages, asked, &miss.unmatched)
 }
 
 /// The body of an answer whose name selected nothing, its envelope naming the languages a filtered build holds: the
@@ -501,6 +601,7 @@ fn unresolved(
     unmatched: &Unmatched<'_>,
 ) -> String {
     let element = element.optional("index_languages", asked.built);
+    let notes = asked.notes.iter().cloned();
     if let Some(note) = empty_languages_note(languages) {
         return element.inline(note);
     }
@@ -508,18 +609,19 @@ fn unresolved(
         Unmatched::Named(near) if near.kind == UnmatchedKind::OneEdit => {
             return did_you_mean(
                 element.count("one_edit", near.total),
-                one_edit(near, languages),
+                one_edit(near, languages).chain(notes),
             );
         }
         Unmatched::Named(named) => (named_instead(asked, named), named),
         Unmatched::Suggested(suggestions) if suggestions.is_empty() => {
-            return element.inline("no symbol matches - find_symbols can pin the exact name");
+            let text = "no symbol matches - find_symbols can pin the exact name";
+            return noted(element, text, notes.collect());
         }
         Unmatched::Suggested(suggestions) => {
             let records = suggestions
                 .iter()
                 .map(|(family, definition)| suggestion(family, definition));
-            return did_you_mean(element, records);
+            return did_you_mean(element, records.chain(notes));
         }
     };
     let candidates = named
@@ -532,6 +634,7 @@ fn unresolved(
             "this name",
             languages,
         ))
+        .chain(notes)
         .collect();
     noted(element, &text, candidates)
 }

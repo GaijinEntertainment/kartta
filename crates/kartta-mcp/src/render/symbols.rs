@@ -9,9 +9,10 @@ use kartta::{
 
 use super::calls::{DIRECT_RECORD_BYTES, records_shown};
 use super::{
-    Asked, CallersAsk, Graphless, LIMIT_CUT, Unmatched, candidate, candidates_cut,
-    empty_languages_note, fixed_cut, flat, kind, line_cut, line_cut_after, lines, named, noted,
-    noting_cut, one_edit, push_cut_end, role, span, unresolved,
+    Asked, CallersAsk, Graphless, LIMIT_CUT, NameMiss, UnrecordedDefinitions, candidate,
+    candidates_cut, empty_languages_note, fixed_cut, flat, kind, line_cut, line_cut_after, lines,
+    missed, named, noted, noting_cut, one_edit, push_cut_end, role, span,
+    unrecorded_definition_notes, unresolved,
 };
 use crate::llmxml::Element;
 use crate::server::{SOURCE_LINE_BYTES, SOURCE_LINES};
@@ -140,7 +141,7 @@ pub(crate) struct NameDefinitions<'g> {
     pub(crate) total: usize,
     pub(crate) definitions: Vec<Read<'g>>,
     pub(crate) candidates: Vec<(&'g str, Definition<'g>)>,
-    pub(crate) unmatched: Unmatched<'g>,
+    pub(crate) miss: NameMiss<'g>,
 }
 
 /// One definition `read_definitions` answers, with its text as its file holds it now.
@@ -227,8 +228,9 @@ fn definitions_shown(
                 end: "",
                 selector: answer.selector,
                 built,
+                notes: &[],
             };
-            return unresolved(name, languages, asked, &answer.unmatched);
+            return unresolved(name, languages, asked, &answer.miss.unmatched);
         }
         let cut = answer.total > answer.definitions.len();
         let others = answer
@@ -253,7 +255,16 @@ fn definitions_shown(
                     .chain(cut.then(|| LIMIT_CUT.to_owned())),
             )
     });
-    let text = element.children(names.chain(line_cut_after(&cut_shown, SOURCE_LINE_BYTES)));
+    let notes = unrecorded_definition_notes(
+        answers
+            .iter()
+            .flat_map(|answer| &answer.miss.unrecorded_definitions),
+    );
+    let text = element.children(
+        names
+            .chain(notes)
+            .chain(line_cut_after(&cut_shown, SOURCE_LINE_BYTES)),
+    );
     (text, cut_shown.get())
 }
 
@@ -397,7 +408,7 @@ pub(crate) fn implementations(
     ask: &CallersAsk<'_>,
     listed: TypesUnder<'_>,
     found: &[(&str, Implementations<'_>)],
-    unmatched: &Unmatched<'_>,
+    miss: &NameMiss<'_>,
 ) -> String {
     let languages = ask.languages;
     let count: usize = found.iter().map(|(_, found)| found.found.len()).sum();
@@ -430,7 +441,7 @@ pub(crate) fn implementations(
         .count("excluded", listed.excluded)
         .count("passed_over", passed_over);
     if found.is_empty() {
-        return unresolved(element, languages, ask.asked(), unmatched);
+        return missed(element, ask, miss);
     }
     let selection: Vec<String> = found
         .iter()
@@ -896,20 +907,26 @@ pub(crate) fn importers(
 /// The `file_outline` answer: a `<symbol/>` per definition of the file in source order, `listed` of them at most,
 /// `in` naming the definition that holds one without an owner. The definitions outside every label take the limit
 /// first, and the labels with the definitions they hold share what it leaves, in source order. `held` is what the
-/// file's graph holds of it, or why it holds none.
+/// file's graph holds of it, or why it holds none; a `<note>` ends the outline of a language that leaves kinds of
+/// definition out.
 pub(crate) fn outline(
     file: &str,
-    held: &Result<Vec<Definition<'_>>, String>,
+    held: Result<(Vec<Definition<'_>>, Option<UnrecordedDefinitions<'_>>), String>,
     listed: usize,
 ) -> String {
     let element = Element::new("outline").attr("of", file);
-    match held.as_deref() {
-        Err(why) => element.attr("total", 0).inline(why),
-        Ok([]) => element.attr("total", 0).inline(
+    let (definitions, unrecorded) = match held {
+        Err(why) => return element.attr("total", 0).inline(&why),
+        Ok((definitions, unrecorded)) => (definitions, unrecorded_definition_notes(&unrecorded)),
+    };
+    match &definitions[..] {
+        [] => noted(
+            element.attr("total", 0),
             "no definitions recorded - the graph holds this file but lists none: its parse failed, or it declares \
              none; index_stats reports whether the language has files without symbols",
+            unrecorded,
         ),
-        Ok(definitions) => {
+        definitions => {
             let mut labels = Vec::new();
             let in_label: Vec<bool> = (definitions.iter())
                 .map(|definition| labelled(&mut labels, definition))
@@ -919,26 +936,38 @@ pub(crate) fn outline(
             let mut room = [listed, listed.saturating_sub(outside)];
             let cut = definitions.len() > listed;
             let mut open = Vec::new();
-            let records = definitions.iter().zip(&in_label).filter_map(|(definition, &held)| {
-                let holder = holder(&mut open, definition);
-                let room = &mut room[usize::from(held)];
-                *room = room.checked_sub(1)?;
-                Some(named("symbol", definition)
-                    .optional("owner", definition.owner)
-                    .optional("in", holder)
-                    .attr("kind", kind(definition.kind))
-                    .attr("lines", lines(definition))
-                    .optional("sig", definition.signature.map(flat))
-                    .close())
-            });
+            let records = definitions
+                .iter()
+                .zip(&in_label)
+                .filter_map(|(definition, &held)| {
+                    let holder = holder(&mut open, definition);
+                    let room = &mut room[usize::from(held)];
+                    *room = room.checked_sub(1)?;
+                    Some(
+                        named("symbol", definition)
+                            .optional("owner", definition.owner)
+                            .optional("in", holder)
+                            .attr("kind", kind(definition.kind))
+                            .attr("lines", lines(definition))
+                            .optional("sig", definition.signature.map(flat))
+                            .close(),
+                    )
+                });
             let labels_cut = cut && in_labels != 0;
             element
                 .attr("total", definitions.len())
                 .optional("shown", cut.then_some(listed))
                 .flag("truncated", cut)
                 .optional("labels", labels_cut.then_some(in_labels))
-                .optional("labels_shown", labels_cut.then(|| listed.saturating_sub(outside)))
-                .children(records.chain(cut.then(|| LIMIT_CUT.to_owned())))
+                .optional(
+                    "labels_shown",
+                    labels_cut.then(|| listed.saturating_sub(outside)),
+                )
+                .children(
+                    records
+                        .chain(cut.then(|| LIMIT_CUT.to_owned()))
+                        .chain(unrecorded),
+                )
         }
     }
 }

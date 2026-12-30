@@ -13,8 +13,8 @@ use super::{Arguments, echoed, from_root, loaded_upfront, schema};
 use crate::ToolSet;
 use crate::languages::CATALOG;
 use crate::paths::held_prefix;
-use crate::render::Unmatched;
-use crate::server::{CANDIDATES, PATH_MAX_SYMBOLS, Server, selected, unmatched};
+use crate::render::NameMiss;
+use crate::server::{CANDIDATES, Misses, PATH_MAX_SYMBOLS, Server, selected};
 use crate::state::Indexed;
 
 /// How many calls long a chain the search looks for: the depth the compact set was measured with in agent runs.
@@ -198,13 +198,14 @@ fn answer(
             written[1].with_name(to_read_as.as_deref().unwrap_or(&to.name)),
         ),
     ];
-    let unmatched_ends: Vec<(&str, Selector<'_>, Unmatched<'_>)> = ends
+    let misses = Misses::of(indexed);
+    let missed_ends: Vec<(&str, Selector<'_>, NameMiss<'_>)> = ends
         .into_iter()
         .filter(|&(_, end)| !selects_as_callers(searched.iter().copied(), end))
-        .map(|(name, end)| (name, end, unmatched(&searched, end, |_| true)))
+        .map(|(name, end)| (name, end, misses.name(&searched, end, |_| true)))
         .collect();
-    if !unmatched_ends.is_empty() {
-        return Ok(render::unmatched_ends(&unmatched_ends));
+    if !missed_ends.is_empty() {
+        return Ok(render::missed_ends(&missed_ends));
     }
     let selected_in = ends.map(|(_, end)| {
         searched

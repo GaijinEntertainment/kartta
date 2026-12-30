@@ -12,9 +12,9 @@ use kartta::{
 };
 
 use super::{
-    Asked, Graphless, LIMIT_CUT, Unbuilt, Unmatched, candidate, candidates_cut, edge_role,
-    empty_languages_note, file_element, fixed_cut, flat, kind, lines, named, noted, qn, role, span,
-    unrecorded_uses, unresolved,
+    Asked, Graphless, LIMIT_CUT, NameMiss, Unbuilt, candidate, candidates_cut, edge_role,
+    empty_languages_note, file_element, fixed_cut, flat, kind, lines, missed, named, noted, qn,
+    role, span, unrecorded_definition_notes, unrecorded_uses, unresolved,
 };
 use crate::llmxml::Element;
 
@@ -125,7 +125,7 @@ pub(crate) fn call_path(
     ask: &PathAsk<'_>,
     paths: &[(&str, CallPath<'_>)],
     selected_in: &[Vec<&str>; 2],
-    unmatched_ends: &[(&'static str, Selector<'_>, Unmatched<'_>)],
+    missed_ends: &[(&'static str, Selector<'_>, NameMiss<'_>)],
 ) -> String {
     let element = Element::new("call_path")
         .attr("from", ask.from)
@@ -138,7 +138,7 @@ pub(crate) fn call_path(
         if let Some(note) = empty_languages_note(ask.languages) {
             return element.inline(note);
         }
-        if unmatched_ends.is_empty() {
+        if missed_ends.is_empty() {
             let [from, to] = selected_in;
             return element.inline(&format!(
                 "no graph holds both a symbol from selects and one to selects: from selects in {}, to in {} - a call \
@@ -147,18 +147,24 @@ pub(crate) fn call_path(
                 to.join(", ")
             ));
         }
-        return element.children(
-            unmatched_ends
+        let notes = unrecorded_definition_notes(
+            missed_ends
                 .iter()
-                .map(|&(end, selector, ref unmatched)| {
+                .flat_map(|(.., miss)| &miss.unrecorded_definitions),
+        );
+        return element.children(
+            (missed_ends.iter())
+                .map(|&(end, selector, ref miss)| {
                     let parameters = format!("{end}_");
                     let asked = Asked {
                         end: &parameters,
                         selector,
                         built: ask.built,
+                        notes: &[],
                     };
-                    unresolved(Element::new(end), ask.languages, asked, unmatched)
-                }),
+                    unresolved(Element::new(end), ask.languages, asked, &miss.unmatched)
+                })
+                .chain(notes),
         );
     }
     element.children(
@@ -363,7 +369,7 @@ pub(crate) fn references(
     ask: &CallersAsk<'_>,
     listed: SiteFilter<'_>,
     found: &[(&str, &Conventions, References<'_>)],
-    unmatched: &Unmatched<'_>,
+    miss: &NameMiss<'_>,
 ) -> String {
     let element = Element::new("references")
         .attr("of", ask.selector.name)
@@ -372,7 +378,7 @@ pub(crate) fn references(
         .optional("sites_under", listed.under)
         .attr("total", found.len());
     if found.is_empty() {
-        return unresolved(element, ask.languages, ask.asked(), unmatched);
+        return missed(element, ask, miss);
     }
     element.children(found.iter().map(|(family, conventions, references)| {
         reference_match(listed, family, conventions, references)
@@ -1358,23 +1364,12 @@ pub(crate) struct CallersAsk<'a> {
     pub(crate) built: Option<&'a str>,
 }
 
-impl<'a> CallersAsk<'a> {
-    /// The selector as written, which the parameters `path_prefix` and `line` narrowed.
-    pub(crate) const fn asked(&self) -> Asked<'a> {
-        Asked {
-            end: "",
-            selector: self.selector,
-            built: self.built,
-        }
-    }
-}
-
 /// The `find_callers` answer: one `<match>` per family graph the name selects a symbol in, each listing at most
 /// `listed` callers, or the alternatives to a name none does.
 pub(crate) fn callers(
     ask: &CallersAsk<'_>,
     walks: &[(&str, Walk<'_>)],
-    unmatched: &Unmatched<'_>,
+    miss: &NameMiss<'_>,
     listed: usize,
 ) -> String {
     let element = Element::new("callers")
@@ -1384,7 +1379,7 @@ pub(crate) fn callers(
         .optional("role", ask.role)
         .attr("total", walks.len());
     if walks.is_empty() {
-        return unresolved(element, ask.languages, ask.asked(), unmatched);
+        return missed(element, ask, miss);
     }
     element.children(
         walks
@@ -1491,7 +1486,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
 pub(crate) fn callees(
     ask: &CallersAsk<'_>,
     walks: &[(&str, Walk<'_>)],
-    unmatched: &Unmatched<'_>,
+    miss: &NameMiss<'_>,
 ) -> String {
     let element = Element::new("callees")
         .attr("of", ask.selector.name)
@@ -1499,7 +1494,7 @@ pub(crate) fn callees(
         .optional("languages", ask.languages)
         .attr("total", walks.len());
     if walks.is_empty() {
-        return unresolved(element, ask.languages, ask.asked(), unmatched);
+        return missed(element, ask, miss);
     }
     let records: Vec<CalleeRecords<'_, '_>> = walks
         .iter()
