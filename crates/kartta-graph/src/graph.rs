@@ -12,7 +12,7 @@ use kartta_lang::{
 };
 
 use crate::order::PathOrder;
-use crate::resolve::{derives, types_of};
+use crate::resolve::{Cascade, derives, types_of};
 use crate::stored::{
     Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
     StoredCallable, StoredFile, StoredImplSite, StoredLocalCall, StoredReExport,
@@ -808,10 +808,11 @@ impl Graph {
     /// graph does not hold it.
     #[must_use]
     pub fn reached_through_includes(&self, path: &str) -> Vec<&str> {
-        let from = (self.strings.get(path)).and_then(|path| self.slot_of(path));
-        self.with_included(from.into_iter().collect())
-            .into_iter()
-            .map(|slot| self.strings.resolve(self.file(slot).path))
+        let Some(from) = (self.strings.get(path)).and_then(|path| self.slot_of(path)) else {
+            return Vec::new();
+        };
+        (Cascade::new(self).closure(from).iter())
+            .map(|&slot| self.strings.resolve(self.file(slot).path))
             .collect()
     }
 
@@ -952,16 +953,10 @@ impl Graph {
 
     /// The files whose path `is_source` admits, and every file they reach through includes.
     fn pasted_from(&self, is_source: impl Fn(&str) -> bool) -> HashSet<u32, FixedState> {
-        self.with_included(
-            (self.by_path.iter())
-                .filter(|&(&path, _)| is_source(self.strings.resolve(path)))
-                .map(|(_, &slot)| slot)
-                .collect(),
-        )
-    }
-
-    /// These files, and every file they reach through includes.
-    fn with_included(&self, mut files: HashSet<u32, FixedState>) -> HashSet<u32, FixedState> {
+        let mut files: HashSet<u32, FixedState> = (self.by_path.iter())
+            .filter(|&(&path, _)| is_source(self.strings.resolve(path)))
+            .map(|(_, &slot)| slot)
+            .collect();
         let mut pending: Vec<u32> = files.iter().copied().collect();
         while let Some(slot) = pending.pop() {
             let includes = self.file(slot).includes.iter();

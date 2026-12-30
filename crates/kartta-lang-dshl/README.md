@@ -69,6 +69,10 @@ Where there is none, it resolves as any other include does.
 A use binds what its own file declares, else what the one file it includes directly declares, else what the one file
 those include in turn declares. A name two files of one such step declare binds neither.
 
+What a file reaches through an include that another file writes of a file outside its own directory is the copy beside
+the first file, where there is one. A game's configuration lists the game's own directory first, so a shared file's
+include takes the game's copy.
+
 ## Fingerprint
 
 The fingerprint covers the crate's version and source and the grammar's version, node types and table sizes, so a cache

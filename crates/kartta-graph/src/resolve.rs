@@ -8,7 +8,7 @@ use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, CallsOnValues, Conventions, DeclaredTypes,
-    FILE_SCOPE, FreeFunctions, ImportBinding, IncludeReach, IncludedRuntimeMembers,
+    FILE_SCOPE, FreeFunctions, ImportBinding, IncludeLookup, IncludeReach, IncludedRuntimeMembers,
     InheritedMembers, LocalFunctions, MemberCalls, ModuleMembers, NamespaceCalls, Overloads,
     OwnMembers, Receivers, Recursion, SymbolFlags, SymbolKind, Twins, TypeConstructions,
     UntypedMembers, ValueUses, path,
@@ -695,15 +695,22 @@ impl<'g> Cascade<'g> {
 
     pub(crate) fn closure(&self, file: u32) -> Rc<[u32]> {
         derived(&self.closures, file, || {
+            let directory = (self.conventions.include_lookup
+                == IncludeLookup::StartingDirectoryFirst)
+                .then(|| {
+                    let path = self.graph.strings.resolve(self.graph.file(file).path);
+                    &path[..path.len() - path::base(path).len()]
+                });
             let mut visited: HashSet<u32, FixedState> = HashSet::default();
             visited.insert(file);
             let mut pending = vec![file];
             while let Some(current) = pending.pop() {
+                let directory = directory.filter(|_| current != file);
                 let includes = self.includes(current);
                 pending.extend(
                     includes
                         .iter()
-                        .copied()
+                        .map(|&included| self.include_seen_from(directory, current, included))
                         .filter(|&included| visited.insert(included)),
                 );
             }
@@ -711,6 +718,29 @@ impl<'g> Cascade<'g> {
             closure.sort_unstable();
             closure.into()
         })
+    }
+
+    // constraint: the DSHL compiler searches the include paths of a configuration in their order
+    // (`prog/tools/ShaderCompiler2/main.cpp:839-867` in the Dagor Engine), and an HLSL include beside the file that
+    // writes it before them (`codeBlocks.cpp:746-756`). The graph reads no configuration, so this relies on one that
+    // lists the directory of the starting file first. The resolver took the copy nearest the file that writes an
+    // include, so for one the starting file writes, a copy beside it is taken already
+    /// The file that `resolved`, the file an include of `writer` resolved to, stands for in what a file of `directory`
+    /// reaches, as [`IncludeLookup::StartingDirectoryFirst`] says; `resolved` itself with no `directory`, which ends
+    /// in its `/` and is empty for the root.
+    fn include_seen_from(&self, directory: Option<&str>, writer: u32, resolved: u32) -> u32 {
+        let Some(directory) = directory else {
+            return resolved;
+        };
+        let included = self.graph.file(resolved);
+        if self.graph.file(writer).dir == included.dir {
+            return resolved;
+        }
+        let strings = &self.graph.strings;
+        let name = path::base(strings.resolve(included.path));
+        (strings.get(&format!("{directory}{name}")))
+            .and_then(|own| self.graph.slot_of(own))
+            .unwrap_or(resolved)
     }
 
     /// Whether `target` is `file` or a file `file` reaches through its includes, however deep.
