@@ -304,7 +304,7 @@ lost, and what would reopen it.
 - [3.178 Blank a namespace's own macros at its edges](/design-docs/adr/3.178-cpp-namespace-macros.md)
 - [3.179 Bind a Rust call by name only within the crates its crate is built with](/design-docs/adr/3.179-rust-crate-reach.md)
 - [3.181 Find Rust crate roots and module files by Cargo's layout](/design-docs/adr/3.181-rust-module-layout.md)
-- [3.182 Resolve a Python import by probing the root and the directories around the file](/design-docs/adr/3.182-python-imports.md)
+- [3.182 Resolve a Python import from the directories around the file, then from the one that holds its package](/design-docs/adr/3.182-python-imports.md)
 - [3.183 Read a Ruby bare name as a call unless an earlier binding makes it a local](/design-docs/adr/3.183-ruby-bare-calls.md)
 - [3.186 Bind a name a TypeScript or JavaScript package import binds outside the repository](/design-docs/adr/3.186-jsts-package-bindings.md)
 - [3.189 Place a Ruby file in the library above its outermost `lib` or source root](/design-docs/adr/3.189-ruby-libraries.md)
