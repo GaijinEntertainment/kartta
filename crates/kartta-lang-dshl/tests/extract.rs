@@ -394,8 +394,4 @@ fn a_shader_s_own_value_is_read_by_a_bare_name_which_binds_no_field() {
         raw.uses
     );
     assert_eq!(uses(&raw), [(Some("s"), "mode")]);
-    assert_eq!(
-        Dshl::new().conventions().unrecorded_data,
-        [SymbolKind::Field]
-    );
 }

@@ -112,7 +112,7 @@ use std::sync::OnceLock;
 use kartta_lang::path::has_extension;
 use kartta_lang::{
     Banner, Conventions, DocComments, IncludeLookup, IncludeReach, Language, OwnMembers,
-    RawExtraction, Receivers, Recursion, Repository, Resolver, SymbolKind, ValueUses,
+    RawExtraction, Receivers, Recursion, Repository, Resolver, ValueUses,
 };
 use kartta_lang_cpp::Cpp;
 
@@ -142,7 +142,6 @@ const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
     conventions.own_members = OwnMembers::Unreached;
     conventions.values_are_call_targets = false;
-    conventions.unrecorded_data = &[SymbolKind::Field];
     conventions.value_uses = ValueUses::ImportedThenReached;
     conventions.include_reach = IncludeReach::Script;
     conventions.include_lookup = IncludeLookup::StartingDirectoryFirst;

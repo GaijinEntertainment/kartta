@@ -2417,7 +2417,7 @@ fn a_rust_type_s_references_say_that_its_uses_as_a_type_go_unrecorded() {
 }
 
 /// One file of each language that states a data kind unrecorded, reading and writing a symbol of each kind it states.
-const UNRECORDED_DATA: [(&str, &str); 6] = [
+const UNRECORDED_DATA: [(&str, &str); 5] = [
     (
         "fields.rs",
         "pub struct Point { pub x: u32 }\n\
@@ -2431,10 +2431,6 @@ const UNRECORDED_DATA: [(&str, &str); 6] = [
         "data.das",
         "options gen2\nlet {\n  LIMIT = 10\n}\nvar {\n  counter : int\n}\nstruct Pair {\n  first : int\n}\n\
          def bump(var p : Pair) : int {\n  counter += LIMIT\n  p.first = counter\n  return p.first\n}\n",
-    ),
-    (
-        "fog.dshl",
-        "shader s { int mode = 1; if (mode == 1) { dont_render; } }\n",
     ),
     (
         "feed.php",
@@ -2460,7 +2456,6 @@ fn every_data_kind_a_language_states_unrecorded_flags_its_references() {
         ("rust", "x", "field"),
         ("bash", "LOG", "var"),
         ("daslang", "first", "field"),
-        ("dshl", "mode", "field"),
         ("php", "TOP", "const"),
         ("php", "MAX", "const"),
         ("php", "count", "field"),
@@ -2479,6 +2474,31 @@ fn every_data_kind_a_language_states_unrecorded_flags_its_references() {
             found["data_uses_unrecorded"], true,
             "{graph} {name}: {found}"
         );
+    }
+}
+
+#[test]
+fn a_shader_field_carries_no_flag_with_a_recorded_read_or_without_one() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        tree.path().join("ray.hlsl"),
+        "struct Ray { float3 origin; float unread; };\nfloat3 read(Ray r) { return r.origin; }\n",
+    )
+    .expect("ray.hlsl");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    for (name, total) in [("origin", 1), ("unread", 0)] {
+        let answer = ok(
+            &kartta,
+            "references",
+            &json!({ "name": name, "limit": 500 }),
+        );
+
+        let field = part(&answer, "dshl");
+        assert_eq!(field["symbol"]["kind"], "field", "{name}: {field}");
+        assert_eq!(field["total"], total, "{name}: {field}");
+        assert_eq!(keys(field), REFERENCES_KEYS, "{name}: {field}");
     }
 }
 

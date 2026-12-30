@@ -48,11 +48,12 @@
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)); past the first level, the level's line counts them
 //!   too, first where the level holds no caller, and an answer that lists one there ends saying once that file-level
 //!   code has no caller, so a walk ends at its file. What the symbol's language records nowhere, a type's
-//!   uses as one or a kind of value's reads and writes, is said. A type's section counts the impls that give it to
-//!   types its implementors leave out, blanket impls and impls for types outside the graph, and a file's the impls
-//!   that give its traits to types outside the graph. A file's or a span's section says what its language counts as
-//!   including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language records
-//!   nowhere for the kinds it defines.
+//!   uses as one or a kind of value's reads and writes, is said, and that it misses some uses of a shader field. A
+//!   type's section counts the impls that give it to types its implementors leave out, blanket impls and impls for
+//!   types outside the graph, and a file's the impls that give its traits to types outside the graph. A file's or a
+//!   span's section says what its language counts as including a file
+//!   ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)), and a file's what its language leaves out for the kinds
+//!   it defines.
 //! - **A changed file.** A file that no longer has the size the index read, or no longer reads, is marked `(changed
 //!   since indexed)` after its path, or after a site's line where that line names the file, since the uses the graph
 //!   recorded may sit on other lines now; an answer that shows the mark ends with a line, outside the budget, that
@@ -60,7 +61,7 @@
 //!   the line, so the check reads nothing more; an edit that keeps the size goes unseen.
 //! - **Namesakes.** Each graph's pick, then the definitions it passed over that have sites, those outside vendored code
 //!   first, answer as sections, [`DEFINITIONS`] at most; the rest are named with their counts of sites, the uses of
-//!   their kind their language records nowhere, which those counts hold none of, and `file:line` to pin.
+//!   their kind that their language leaves out of those counts, all or some, and `file:line` to pin.
 //! - **Ambiguous sites** ([ADR 4.12](/design-docs/adr/4.12-ambiguous-call-counts.md)) follow the bound ones in the
 //!   engine's order, nearest the definition first, alike sites of one line merged, 20 lines at most, and those in
 //!   vendored code counted apart for a definition that is not vendored. A callable lists the calls, then the uses of
@@ -93,7 +94,7 @@ use serde_json::json;
 
 use super::{Arguments, echoed, from_root, loaded_upfront, push_unrecorded_definitions, schema};
 use crate::languages::CATALOG;
-use crate::render::{UnrecordedDefinitions, unrecorded_uses};
+use crate::render::{UnrecordedDefinitions, misses_some_uses, unrecorded_uses};
 use crate::server::{Misses, Server, selected};
 use crate::state::Indexed;
 
@@ -362,7 +363,7 @@ pub(super) struct Usages<'g> {
     /// Where the walk's cap stopped it: that cap, the last level it holds whole, and how many callers it turned away.
     pub(super) turned_away: Option<(usize, u32, usize)>,
     pub(super) local_value: bool,
-    /// The uses of the symbol's kind its graph records nowhere, as its language's conventions state them.
+    /// What its graph records of the uses of the symbol's kind where it leaves some out, and what grep finds.
     pub(super) unrecorded: Option<&'static str>,
     /// The uses `exact` left out, as the engine counts the callers its floor leaves out.
     pub(super) loose: usize,
@@ -433,7 +434,7 @@ pub(super) struct FileUsers<'g> {
     pub(super) ambiguous_other_arity: Vec<(&'g str, usize)>,
     /// What the file's language counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)).
     pub(super) includers: Option<&'static str>,
-    /// The uses of its definitions' kinds that its language records nowhere, each once.
+    /// What its language records of the uses of its definitions' kinds where it leaves some out, each once.
     pub(super) unrecorded: Vec<&'static str>,
     /// The implementors of its parent types the engine counts past those it lists.
     pub(super) implementors_unlisted: usize,
@@ -621,7 +622,7 @@ impl<'g> Ask<'g, '_> {
         pick: Pick<'_, 'g>,
         answered: usize,
     ) -> Result<Usages<'g>, (Definition<'g>, usize, Option<&'static str>)> {
-        let gap = unrecorded_uses(pick.graph.conventions(), pick.symbol.kind);
+        let gap = unrecorded_uses((pick.family, pick.graph.conventions()), pick.symbol.kind);
         let named = (pick.symbol, pick.sites, gap);
         if answered >= DEFINITIONS || (pick.references.is_none() && pick.sites == 0) {
             return Err(named);
@@ -719,7 +720,7 @@ impl<'g> Ask<'g, '_> {
             unexpanded: walked.unexpanded,
             turned_away: walked.turned_away,
             local_value: references.local_value,
-            unrecorded: unrecorded(graph, symbol.kind),
+            unrecorded: unrecorded((family, graph), symbol.kind),
             loose,
         }
     }
@@ -872,19 +873,24 @@ fn left_out_by_language(file: &str, family: &str) -> String {
     )
 }
 
-/// The uses of a symbol of `kind` that `graph` records nowhere: a type's uses as one where its language records
-/// none, and the reads and writes of a kind of value it records none of.
-fn unrecorded(graph: &Graph, kind: SymbolKind) -> Option<&'static str> {
+/// What `graph` records of the uses of a symbol of `kind` where it leaves some out, and what grep finds: a type's uses
+/// as one where its language records none, the reads and writes of a kind of value it records none of, and the uses of
+/// a kind it misses some of.
+fn unrecorded((family, graph): (&str, &Graph), kind: SymbolKind) -> Option<&'static str> {
     let conventions = graph.conventions();
     if kind.is_type() && conventions.type_uses == TypeUses::Nowhere {
         return Some(
-            "no use of a type where code names it as one, as a declaration, a signature or an import",
+            "no use of a type where code names it as one, as a declaration, a signature or an import, so grep finds \
+             those",
         );
+    }
+    if misses_some_uses(family, kind) {
+        return Some("only some uses of a field, so grep finds the rest");
     }
     conventions
         .unrecorded_data
         .contains(&kind)
-        .then_some("no read or write of a value of its kind")
+        .then_some("no read or write of a value of its kind, so grep finds those")
 }
 
 /// A definition a name selects, and what selected it.
@@ -1073,7 +1079,7 @@ fn file_users<'g>(
         not_included,
         ambiguous_other_arity,
         includers: graph.conventions().includers,
-        unrecorded: unrecorded_kinds(graph, &segment.symbols),
+        unrecorded: unrecorded_kinds((family, graph), &segment.symbols),
         implementors_unlisted,
         outside_type_impls,
         loose: 0,
@@ -1084,10 +1090,13 @@ fn file_users<'g>(
     }
 }
 
-/// What the language of `graph` records nowhere for the kinds `symbols` define, each once.
-fn unrecorded_kinds(graph: &Graph, symbols: &[kartta::SegmentSymbol<'_>]) -> Vec<&'static str> {
+/// What the language of `graph` leaves out of the uses of the kinds `symbols` define, each once.
+fn unrecorded_kinds(
+    (family, graph): (&str, &Graph),
+    symbols: &[kartta::SegmentSymbol<'_>],
+) -> Vec<&'static str> {
     let mut unrecorded: Vec<&'static str> = (symbols.iter())
-        .filter_map(|symbol| unrecorded(graph, symbol.definition.kind))
+        .filter_map(|symbol| unrecorded((family, graph), symbol.definition.kind))
         .collect();
     unrecorded.sort_unstable();
     unrecorded.dedup();
