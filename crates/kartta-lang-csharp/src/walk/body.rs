@@ -4,8 +4,8 @@ use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
-use super::Walk;
 use super::names::Spelled;
+use super::{Walk, name_text};
 use crate::arguments;
 use crate::overrides::system_type;
 
@@ -26,11 +26,11 @@ impl Walk<'_> {
             | "declaration_expression"
             | "declaration_pattern"
             | "foreach_statement" => self.local_declared(node),
-            "implicit_parameter" => self.bind_local(node, text(node, self.source), None),
+            "implicit_parameter" => self.bind_local(node, name_text(node, self.source), None),
             "local_function_statement" => {
                 if let (Some(name), Some(scope)) = (node.child_by_field_name("name"), node.parent())
                 {
-                    self.bind_local(scope, text(name, self.source), None);
+                    self.bind_local(scope, name_text(name, self.source), None);
                 }
             }
             "member_access_expression" => self.member_access(node),
@@ -190,7 +190,7 @@ impl Walk<'_> {
     /// [`Self::spelled`] reads.
     fn call_spelled(&self, object: Node<'_>) -> Spelled {
         if object.kind() == "identifier" && !self.narrowed.is_empty() {
-            let (at, name) = (object.start_byte(), text(object, self.source));
+            let (at, name) = (object.start_byte(), name_text(object, self.source));
             if let Some((_, _, ty, _)) = self.narrowed.iter().rfind(|(over, narrowed, _, open)| {
                 over.contains(&at)
                     && *narrowed == name
@@ -209,7 +209,7 @@ impl Walk<'_> {
             "this" => Spelled::This,
             "base" => Spelled::Base,
             "identifier" => {
-                self.identifier_spelled(object.start_byte(), &text(object, self.source))
+                self.identifier_spelled(object.start_byte(), &name_text(object, self.source))
             }
             "predefined_type" => Spelled::Type(text(object, self.source)),
             "generic_name" => self
@@ -255,7 +255,7 @@ impl Walk<'_> {
             .filter(|function| function.kind() == "member_access_expression")?
             .child_by_field_name("name")?;
         let mut parts = named_child_nodes(method);
-        let name = text(parts.next()?, self.source);
+        let name = name_text(parts.next()?, self.source);
         if !matches!(name.as_str(), "GetService" | "GetRequiredService") {
             return None;
         }
@@ -288,7 +288,7 @@ impl Walk<'_> {
         ) else {
             return Spelled::Value;
         };
-        let name = text(name, self.source);
+        let name = name_text(name, self.source);
         match object.kind() {
             "this" => Spelled::Field(name),
             "base" => Spelled::BaseField(name),
@@ -302,11 +302,13 @@ impl Walk<'_> {
     /// the first no local and every one starting in upper case.
     fn type_chain(&self, node: Node<'_>) -> Option<String> {
         let written = std::str::from_utf8(&self.source[node.byte_range()]).ok()?;
-        let first = written.split('.').next()?;
         let identifiers = written.split('.').all(|part| {
+            let part = part.strip_prefix('@').unwrap_or(part);
             starts_upper(part) && part.chars().all(|c| c.is_alphanumeric() || c == '_')
         });
-        (identifiers && !self.locals.contains_key(first)).then(|| written.to_owned())
+        let chain = identifiers.then(|| name_text(node, self.source))?;
+        let first = chain.split('.').next()?;
+        (!self.locals.contains_key(first)).then_some(chain)
     }
 
     // constraint: a member access names a member of what it is written on, C# standard `expressions.md` 12.8.7; one
@@ -386,19 +388,21 @@ impl Walk<'_> {
         );
     }
 
-    // constraint: an attribute's name names its class with or without the `Attribute` suffix, C# standard
-    // `attributes.md`:318
+    // constraint: an attribute's name names its class with or without the `Attribute` suffix, and only as written where
+    // its last identifier has the prefix `@`, C# standard `attributes.md`:318-320
     fn attribute(&mut self, node: Node<'_>) {
-        let Some(name) = node
+        let Some((written, name)) = node
             .child_by_field_name("name")
-            .and_then(|name| self.type_written(name))
+            .and_then(|written| Some((written, self.type_written(written)?)))
         else {
             return;
         };
+        let last = written.child_by_field_name("name").unwrap_or(written);
+        let verbatim = self.source[last.start_byte()] == b'@';
         let name = self.names.type_named(&name);
         let name = super::last_name(&name);
         let simple = name.split('`').next().unwrap_or(name);
-        let class = if simple.ends_with("Attribute") {
+        let class = if verbatim || simple.ends_with("Attribute") {
             name.to_owned()
         } else {
             format!("{simple}Attribute{}", &name[simple.len()..])
@@ -425,7 +429,7 @@ impl Walk<'_> {
             }
             return;
         }
-        let name = text(node, self.source);
+        let name = name_text(node, self.source);
         if self.locals.contains_key(&name)
             || self.types.last().is_some_and(|open| !open.record)
                 && self
@@ -467,8 +471,9 @@ impl Walk<'_> {
     }
 
     fn type_named(&mut self, node: Node<'_>, parent: Node<'_>, access: Access) {
-        let name = text(node, self.source);
-        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        let name = name_text(node, self.source);
+        let bare = name.strip_prefix('@').unwrap_or(&name);
+        if bare.is_empty() || !bare.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return;
         }
         let name = super::with_arity(name, type_arguments_of(parent));
@@ -499,7 +504,7 @@ impl Walk<'_> {
         {
             let Some(name) = declarator
                 .child_by_field_name("name")
-                .map(|name| text(name, self.source))
+                .map(|name| name_text(name, self.source))
             else {
                 continue;
             };
@@ -575,7 +580,7 @@ impl Walk<'_> {
         if value.kind() == "identifier"
             && let Some(ty) = ty.and_then(|ty| self.value_type(ty))
         {
-            (self.narrowed).push((over, text(value, self.source), ty, self.scopes.len()));
+            (self.narrowed).push((over, name_text(value, self.source), ty, self.scopes.len()));
         }
     }
 
@@ -588,7 +593,7 @@ impl Walk<'_> {
         else {
             return;
         };
-        let (at, name) = (node.start_byte(), text(left, self.source));
+        let (at, name) = (node.start_byte(), name_text(left, self.source));
         for (over, narrowed, ..) in &mut self.narrowed {
             if over.contains(&at) && *narrowed == name {
                 over.end = at;
@@ -607,7 +612,7 @@ impl Walk<'_> {
         let ty = node
             .child_by_field_name("type")
             .and_then(|ty| self.value_type(ty));
-        self.bind_local(node, text(name, self.source), ty);
+        self.bind_local(node, name_text(name, self.source), ty);
     }
 
     // constraint: a local's scope is the block, the statement or the lambda that declares it, a parameter's the
@@ -650,12 +655,12 @@ impl Walk<'_> {
     /// `var`.
     pub(super) fn type_written(&self, node: Node<'_>) -> Option<String> {
         match node.kind() {
-            "identifier" => Some(text(node, self.source)),
+            "identifier" => Some(name_text(node, self.source)),
             "generic_name" => {
                 let mut parts = named_child_nodes(node);
                 let name = parts.find(|part| part.kind() == "identifier")?;
                 let arguments = parts.find(|part| part.kind() == "type_argument_list");
-                Some(super::with_arity(text(name, self.source), arguments))
+                Some(super::with_arity(name_text(name, self.source), arguments))
             }
             "qualified_name" => {
                 let parts: Vec<String> = named_child_nodes(node)
@@ -812,10 +817,10 @@ fn registers(name: &str) -> Option<bool> {
 /// The name a call's or an access's `name` writes, without its type arguments.
 fn simple_name(name: Node<'_>, source: &[u8]) -> Option<String> {
     match name.kind() {
-        "identifier" => Some(text(name, source)),
+        "identifier" => Some(name_text(name, source)),
         "generic_name" => named_child_nodes(name)
             .find(|part| part.kind() == "identifier")
-            .map(|part| text(part, source)),
+            .map(|part| name_text(part, source)),
         _ => None,
     }
 }

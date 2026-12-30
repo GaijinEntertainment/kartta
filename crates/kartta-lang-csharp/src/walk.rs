@@ -11,6 +11,7 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree};
 
+use crate::overrides::is_name_char;
 use crate::walk::names::{Names, Pending};
 
 mod body;
@@ -262,7 +263,7 @@ impl Walk<'_> {
     fn namespace(&mut self, node: Node<'_>) {
         let Some(name) = node
             .child_by_field_name("name")
-            .map(|name| text(name, self.source))
+            .map(|name| name_text(name, self.source))
         else {
             return;
         };
@@ -285,10 +286,10 @@ impl Walk<'_> {
         let Some(target) = named_child_nodes(node).rfind(|part| Some(*part) != alias) else {
             return;
         };
-        let mut spec = text(target, self.source);
+        let mut spec = name_text(target, self.source);
         spec.retain(|c| !c.is_whitespace());
         let (form, names) = if let Some(alias) = alias {
-            let alias = text(alias, self.source);
+            let alias = name_text(alias, self.source);
             let class = self.value_type(target);
             self.names.alias(&alias, &spec, class);
             (ALIAS_USING, vec![alias])
@@ -344,7 +345,7 @@ impl Walk<'_> {
         let Some(name) = node.child_by_field_name("name").map(|name| {
             let parameters =
                 named_child_nodes(node).find(|part| part.kind() == "type_parameter_list");
-            with_arity(text(name, self.source), parameters)
+            with_arity(name_text(name, self.source), parameters)
         }) else {
             return;
         };
@@ -432,11 +433,11 @@ impl Walk<'_> {
                 None => return,
             },
             "conversion_operator_declaration" => match node.child_by_field_name("type") {
-                Some(ty) => format!("operator {}", text(ty, self.source)),
+                Some(ty) => format!("operator {}", name_text(ty, self.source)),
                 None => return,
             },
             _ => match node.child_by_field_name("name") {
-                Some(name) => text(name, self.source),
+                Some(name) => name_text(name, self.source),
                 None => return,
             },
         };
@@ -473,8 +474,8 @@ impl Walk<'_> {
             "nullable_type" => ty.child_by_field_name("type")?,
             _ => ty,
         };
-        let name = &self.source[bare.byte_range()];
-        let names_it = |node: Node<'_>| self.source[node.byte_range()] == *name;
+        let name = name_text(bare, self.source);
+        let names_it = |node: Node<'_>| name_text(node, self.source) == name;
         let unconstrained = bare.kind() == "identifier"
             && (method.child_by_field_name("type_parameters")).is_some_and(|list| {
                 named_child_nodes(list)
@@ -497,7 +498,7 @@ impl Walk<'_> {
         };
         let Some(name) = node
             .child_by_field_name("name")
-            .map(|name| text(name, self.source))
+            .map(|name| name_text(name, self.source))
         else {
             return;
         };
@@ -566,17 +567,16 @@ impl Walk<'_> {
         for declarator in
             named_child_nodes(declaration).filter(|part| part.kind() == "variable_declarator")
         {
-            let Some(name) = declarator
-                .child_by_field_name("name")
-                .map(|name| text(name, self.source))
-            else {
+            let Some(name_node) = declarator.child_by_field_name("name") else {
                 continue;
             };
+            let name = name_text(name_node, self.source);
             let mut symbol = self.symbol(node, &name, SymbolKind::Field);
             symbol.qualified_name = format!("{qualifier}.{name}");
             symbol.owner = Some(owner_name.clone());
             symbol.exported = exported;
-            symbol.signature = Some(format!("{declared} {name}"));
+            let as_written = String::from_utf8_lossy(&self.source[name_node.byte_range()]);
+            symbol.signature = Some(format!("{declared} {as_written}"));
             if let Some(written) = &written {
                 self.names.declare_field(&qualifier, &name, written);
             }
@@ -594,7 +594,7 @@ impl Walk<'_> {
         };
         let Some(name) = node
             .child_by_field_name("name")
-            .map(|name| text(name, self.source))
+            .map(|name| name_text(name, self.source))
         else {
             return;
         };
@@ -629,7 +629,7 @@ impl Walk<'_> {
         for parameter in named_child_nodes(parameters).filter(|part| part.kind() == "parameter") {
             let Some(name) = parameter
                 .child_by_field_name("name")
-                .map(|name| text(name, self.source))
+                .map(|name| name_text(name, self.source))
             else {
                 continue;
             };
@@ -762,6 +762,29 @@ pub(crate) fn with_arity(mut name: String, list: Option<Node<'_>>) -> String {
     if let Some(list) = list {
         let commas = child_nodes(list).filter(|part| part.kind() == ",").count();
         let _ = write!(name, "`{}", commas + 1);
+    }
+    name
+}
+
+/// The names that keep the prefix `@`, since each means something else without it: a discard, the walk's own receivers
+/// and the operator that calls no method.
+const NAMES_KEEPING_PREFIX: &[&str] = &["_", "this", "base", "nameof"];
+
+// constraint: the prefix `@` of an identifier is no part of it, C# standard `lexical-structure.md`:544
+/// The name `node` writes, without the prefix `@` of each of its identifiers, `Fx.class` for `Fx.@class`.
+fn name_text(node: Node<'_>, source: &[u8]) -> String {
+    let written = text(node, source);
+    if !written.contains('@') {
+        return written;
+    }
+    let mut parts = written.split('@');
+    let mut name = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|c| !is_name_char(c)).unwrap_or(part.len());
+        if NAMES_KEEPING_PREFIX.contains(&&part[..end]) {
+            name.push('@');
+        }
+        name.push_str(part);
     }
     name
 }

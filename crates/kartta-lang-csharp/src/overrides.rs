@@ -214,22 +214,23 @@ fn skip_type_arguments<'t>(tokens: &mut impl Iterator<Item = &'t str>) {
     }
 }
 
-/// The names and the punctuation of a type as a signature reads it: without spaces, the nullable `?`, and the
-/// namespace or the alias that qualifies a name, `System.` or `global::`, and a predefined type's keyword read as the
-/// `System` type it stands for.
+/// The names and the punctuation of a type as a signature reads it: without spaces, the nullable `?`, the prefix `@` of
+/// a name, and the namespace or the alias that qualifies one, `System.` or `global::`, and a predefined type's keyword
+/// read as the `System` type it stands for.
 pub(crate) fn tokens(text: &str) -> std::iter::Peekable<impl Iterator<Item = &str>> {
+    let is_part = |c: char| is_name_char(c) || c == '@';
     let mut rest = text;
     std::iter::from_fn(move || {
         loop {
             rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '?');
             let first = rest.chars().next()?;
-            if !is_name_char(first) {
+            if !is_part(first) {
                 let (token, after) = rest.split_at(first.len_utf8());
                 rest = after;
                 return Some(token);
             }
             let (name, after) =
-                rest.split_at(rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len()));
+                rest.split_at(rest.find(|c: char| !is_part(c)).unwrap_or(rest.len()));
             let after_qualifier = after.trim_start();
             if let Some(qualified) = after_qualifier
                 .strip_prefix("::")
@@ -238,7 +239,7 @@ pub(crate) fn tokens(text: &str) -> std::iter::Peekable<impl Iterator<Item = &st
                 rest = qualified;
             } else {
                 rest = after;
-                return Some(system_type(name));
+                return Some(system_type(name).trim_start_matches('@'));
             }
         }
     })
@@ -285,7 +286,7 @@ fn is_name(token: &str) -> bool {
     token.chars().next().is_some_and(is_name_char)
 }
 
-fn is_name_char(c: char) -> bool {
+pub(crate) fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -687,6 +688,18 @@ mod tests {
         assert!(!implements(
             "void Read(Dictionary<string, int> map)",
             "void Read(Dictionary<int, int> map)"
+        ));
+    }
+
+    #[test]
+    fn the_prefix_of_a_verbatim_identifier_is_no_part_of_a_type_s_name() {
+        assert!(implements(
+            "public void Take(@Key key, List<Fx.@Item> items)",
+            "void Take(Fx.Key @key, List<Item> items)"
+        ));
+        assert!(!implements(
+            "public void Take(@string value)",
+            "void Take(string value)"
         ));
     }
 

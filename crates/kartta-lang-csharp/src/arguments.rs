@@ -47,6 +47,7 @@ pub(crate) fn written<'a>(
         .flat_map(named_child_nodes)
         .filter_map(|parameter| parameter.child_by_field_name("name"))
         .map(|name| &source[name.byte_range()])
+        .map(|name| name.strip_prefix(b"@").unwrap_or(name))
         .collect();
     let mut spelled = String::from("<");
     let mut known = false;
