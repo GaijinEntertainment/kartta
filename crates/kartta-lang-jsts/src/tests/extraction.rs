@@ -1348,7 +1348,7 @@ fn a_declared_value_names_no_type_only_inside_the_scope_that_declares_it() {
 }
 
 #[test]
-fn a_definition_records_the_one_type_its_return_annotation_spells() {
+fn a_definition_records_the_types_its_return_annotation_names() {
     let extraction = extracted(
         "src/f.ts",
         "export function opened(): Kartta {}\n\
@@ -1363,6 +1363,13 @@ fn a_definition_records_the_one_type_its_return_annotation_spells() {
          export async function part(): Promise<Partial<Kartta>> {}\n\
          export const reopened = (): Kartta => make();\n\
          export function untyped() {}\n\
+         export function found(): Kartta | undefined {}\n\
+         export async function several(): Promise<(Kartta | null) | ns.Shape> {}\n\
+         export function mixed<T>(value: T): T | Kartta {}\n\
+         export function wrapped(): (Kartta) {}\n\
+         export function nullable(): string | null {}\n\
+         export function loose<T>(value: T): T | undefined {}\n\
+         export function thawed(): Readonly<Kartta> | undefined {}\n\
          export class Box<V> {\n  made(): Kartta {}\n  kept(): V {}\n  field = (): Kartta => make();\n}\n",
     );
 
@@ -1374,8 +1381,14 @@ fn a_definition_records_the_one_type_its_return_annotation_spells() {
     assert_eq!(value_types("reopened"), ["Kartta"]);
     assert_eq!(value_types("made"), ["Kartta"]);
     assert_eq!(value_types("field"), ["Kartta"]);
+    assert_eq!(value_types("either"), ["?| Kartta"]);
+    assert_eq!(value_types("found"), ["| Kartta"]);
+    assert_eq!(value_types("several"), ["?| Kartta | ns.Shape"]);
+    assert_eq!(value_types("mixed"), ["| ? | Kartta"]);
+    assert_eq!(value_types("wrapped"), ["| Kartta"]);
     for name in [
-        "held", "promised", "listed", "counted", "either", "open", "untyped", "kept",
+        "held", "promised", "listed", "counted", "open", "untyped", "kept", "nullable", "loose",
+        "thawed",
     ] {
         assert!(value_types(name).is_empty(), "{name}");
     }

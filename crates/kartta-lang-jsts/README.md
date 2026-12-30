@@ -59,9 +59,10 @@ because a value's name names no type. These values are the exceptions and name t
 - A variable written as one name whose `new` spells its type. A `new` or an object literal goes ahead of an annotation
   that spells no single name. Any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless only
   types with no name to give are left of it.
-- A variable written as one name that a call initializes. It names the type the call's return annotation spells, where
-  the call's definition has one. An alias such as `Readonly` names itself there. Where the repository holds no type of
-  that name, a call on the variable binds nothing; a type the repository holds keeps every tier.
+- A variable written as one name that a call initializes. It names the types the call's return annotation names, one or
+  those of a union, where the call's definition has one. An alias such as `Readonly` names itself there. Where the
+  repository holds none of those types, a call on the variable binds nothing; a single type the repository holds keeps
+  every tier.
 
 A `!` after the name asserts nothing of the type, so `p!` names what `p` names.
 

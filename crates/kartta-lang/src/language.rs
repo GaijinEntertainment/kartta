@@ -798,6 +798,10 @@ pub enum Receivers {
     /// type the graph holds binds no member, and any other binds by the member's name alone, where one of the caller's
     /// own file answers only if a type above one of the union's types owns it or one of them is an alias.
     ///
+    /// A value type can spell a union too, after its `?` where a `Promise` holds the value. A chain that ends there
+    /// binds as a receiver of that union does, its names read in the file of the definition that returns it. A chain
+    /// goes on past it only where it names one type and no `?`.
+    ///
     /// A receiver that starts with `..` spells a value whose type the calling file shows to lie outside the tree,
     /// `..Vec` with the type's name, or `..` alone where the file spells none. A path that starts at a type,
     /// `Request::builder()::method()`, spells such a value too where the graph holds no type of the start's last name

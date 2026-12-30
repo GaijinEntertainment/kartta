@@ -83,6 +83,8 @@ pub(crate) struct Call {
     /// The file whose imports the receiver's name is read through: the call's own, or, for the type a path of calls or
     /// a field gives, the one that declares the method or the field.
     pub(crate) receiver_file: u32,
+    /// Whether the receiver is a union that a path of calls gives, and not one that annotates a value of the file.
+    pub(crate) is_a_returned_union: bool,
     /// The receiver as written, under [`DeclaredTypes::Nominal`] where it ends in the type arguments of its type, which
     /// `receiver` leaves out.
     pub(crate) type_arguments: Option<Str>,
@@ -122,6 +124,7 @@ impl Call {
             receiver: None,
             on_an_instance: None,
             receiver_file: site.file,
+            is_a_returned_union: false,
             type_arguments: None,
             written_from_root: false,
             names_a_runtime_method: false,
@@ -293,6 +296,7 @@ impl<'g> Cascade<'g> {
                     receiver,
                     on_an_instance: None,
                     receiver_file: site.file,
+                    is_a_returned_union: false,
                     type_arguments,
                     written_from_root: call.is_written_from_root(),
                     names_a_runtime_method: call.receiver.is_some()
@@ -324,6 +328,7 @@ impl<'g> Cascade<'g> {
                     receiver: None,
                     on_an_instance: None,
                     receiver_file: site.file,
+                    is_a_returned_union: false,
                     type_arguments: None,
                     written_from_root: false,
                     names_a_runtime_method: false,
@@ -1921,6 +1926,17 @@ impl<'g> Cascade<'g> {
                 call
             };
         };
+        if let Some((union, file)) = owner
+            && strings.resolve(union).starts_with('|')
+        {
+            let on_the_result = Call {
+                receiver: Some(union),
+                receiver_file: file,
+                is_a_returned_union: true,
+                ..call
+            };
+            return self.on_a_union(on_the_result, union);
+        }
         let receiver_type = match owner {
             Some((owner, _)) if self.holds_no_type(owner) => ReceiverType::Outside,
             None if path == spelled && self.starts_outside_the_graph(call.file, start) => {
@@ -2047,7 +2063,7 @@ impl<'g> Cascade<'g> {
             let imported = (names.next().filter(|_| names.next().is_none()))
                 .and_then(|name| separator.map_or(Some(name), |at| name.split(at).next()))
                 .and_then(|name| strings.get(name))
-                .filter(|&name| self.binding(call.file, name) == Some(None));
+                .filter(|&name| self.binding(call.receiver_file, name) == Some(None));
             (imported.or(call.receiver), ReceiverType::Outside)
         };
         Call {
@@ -2059,7 +2075,8 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: an import names the type of one file, and the owner tier, which reads a name alone, takes a namesake
-    // nearer to the caller, one of its file first, so a type an import names is looked up in the file it reaches
+    // nearer to the caller, one of its file first, so a type an import names is looked up in the file it reaches; so is
+    // each type of a returned union in what the file of the function reaches, and the tier answers where that is none
     /// The types of `union` the graph can hold, as [`held_types`](Self::held_types) names them, each with the member of
     /// the call's name it declares.
     fn members_on(
@@ -2067,20 +2084,20 @@ impl<'g> Cascade<'g> {
         call: Call,
         union: Str,
     ) -> impl Iterator<Item = (Str, Option<SymbolAt>)> + '_ {
-        self.held_types(call.file, union).map(move |(name, file)| {
+        let spelled_in = call.receiver_file;
+        self.held_types(spelled_in, union).map(move |(name, file)| {
             let on_the_type = Call {
                 receiver: Some(name),
                 ..call
             };
             let candidates = self.candidates(&on_the_type);
-            let member = if file == call.file {
-                self.member_of_the_receiver_s_owner(&on_the_type, &candidates)
+            let of_the_owner = || self.member_of_the_receiver_s_owner(&on_the_type, &candidates);
+            let member = if file == call.file && !call.is_a_returned_union {
+                of_the_owner()
             } else {
-                self.member_of_a_type(
-                    &on_the_type,
-                    &self.types_reached(call.file, (name, file)),
-                    &candidates,
-                )
+                let types = self.types_reached(spelled_in, (name, file));
+                self.member_of_a_type(&on_the_type, &types, &candidates)
+                    .or_else(|| (file == call.file).then(of_the_owner)?)
             };
             (name, member)
         })
@@ -2291,6 +2308,7 @@ impl<'g> Cascade<'g> {
             if rest.is_empty() {
                 return Some((strings.get(owner)?, file));
             }
+            owner = owner.strip_prefix("| ").unwrap_or(owner);
             (method, rest) = rest.strip_prefix("::")?.split_once("()")?;
         }
     }
@@ -2548,9 +2566,11 @@ impl<'g> Cascade<'g> {
                 || (self.conventions.owner_chain_separator)
                     .is_some_and(|separator| self.chain_ends_in(owner, name, separator))
         };
-        self.held_types(call.file, union).any(|(name, file)| {
+        let spelled_in = call.receiver_file;
+        self.held_types(spelled_in, union).any(|(name, file)| {
             names_the_owner(name)
-                && (self.types_reached(call.file, (name, file)).iter()).any(|ty| ty.file == at.file)
+                && (self.types_reached(spelled_in, (name, file)).iter())
+                    .any(|ty| ty.file == at.file)
         }) || (self.members_on(call, union))
             .filter_map(|(_, member)| member)
             .any(|member| member.file == at.file && self.owner(member) == Some(owner))
@@ -2563,8 +2583,9 @@ impl<'g> Cascade<'g> {
         let ReceiverType::Undeclaring(union) = call.receiver_type else {
             return false;
         };
-        !self.held_types(call.file, union).any(|ty| {
-            (self.types_reached(call.file, ty).iter()).any(|&ty| {
+        let spelled_in = call.receiver_file;
+        !self.held_types(spelled_in, union).any(|ty| {
+            (self.types_reached(spelled_in, ty).iter()).any(|&ty| {
                 self.graph.sym(ty).kind == SymbolKind::TypeAlias || self.has_owner_above(ty, at)
             })
         })
