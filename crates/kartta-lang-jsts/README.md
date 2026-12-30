@@ -94,7 +94,10 @@ depends on what it is taken on:
 
 - A member on `this` binds the class around the method, or a base found without a guess.
 - A member on a value whose declaration spells one type binds a member of that type. Such a value is a parameter
-  `p: Props`, a `const cfg: Config` or a `new Pool()`, or a parameter its context types.
+  `p: Props`, a `const cfg: Config` or a `new Pool()`, or a parameter its context types. Where the declaration spells a
+  union, `p: Props | undefined`, the member binds in the one type of the union that has it, or in the one type that
+  several of them inherit it from. It binds nowhere where the types have different members of the name. A type the
+  repository does not hold counts for none.
 - A member on a class or an import binds by its name.
 
 A key of an object literal writes a field where the literal's type is written beside it, as an annotation, `as` or

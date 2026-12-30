@@ -1037,7 +1037,7 @@ impl<'g> Cascade<'g> {
             .or_else(|| self.type_in_module((file, name), &mut Vec::new()))
     }
 
-    fn type_declared_in(&self, module: u32, name: Str) -> Option<SymbolAt> {
+    pub(crate) fn type_declared_in(&self, module: u32, name: Str) -> Option<SymbolAt> {
         (self.graph.in_file(self.named(name), module).iter().copied())
             .find(|&at| self.graph.sym(at).kind.is_type() && self.declared_at_top_level(at))
     }
@@ -2117,7 +2117,11 @@ impl<'g> Cascade<'g> {
 
     /// The names the graph can hold the types `union` spells in `file` under, those outside the graph left out, each
     /// with the file the lookup of the type starts from.
-    fn held_types(&self, file: u32, union: Str) -> impl Iterator<Item = (Str, u32)> + '_ {
+    pub(crate) fn held_types(
+        &self,
+        file: u32,
+        union: Str,
+    ) -> impl Iterator<Item = (Str, u32)> + '_ {
         types_of(self.graph.strings.resolve(union))
             .filter_map(move |name| self.type_in_the_graph(file, name))
     }

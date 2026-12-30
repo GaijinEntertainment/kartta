@@ -105,8 +105,8 @@ impl Emitter<'_> {
         }
     }
 
-    // constraint: a value the file declares names the type its declaration spells, or none; any other name, a class,
-    // an import or a global, keeps its name, as a call's receiver does
+    // constraint: a value the file declares names the type its declaration spells, or the types of its union, or none;
+    // any other name, a class, an import or a global, keeps its name, as a call's receiver does
     fn named_owner(&self, object: Node<'_>) -> String {
         let name = &self.source[object.byte_range()];
         match self.binding(name) {
@@ -117,7 +117,11 @@ impl Emitter<'_> {
                 | Binding::Parameter(held),
             ) => match held {
                 Some(Held::Type(typed) | Held::Constructed(typed)) => self.spelled(*typed),
-                Some(Held::Receiver(_) | Held::Literal(_)) | None => String::new(),
+                Some(Held::Receiver(receiver)) => Some(&self.receivers[*receiver])
+                    .filter(|spelled| spelled.starts_with("| "))
+                    .cloned()
+                    .unwrap_or_default(),
+                Some(Held::Literal(_)) | None => String::new(),
             },
             Some(Binding::Type | Binding::Definition | Binding::Namespace | Binding::Script(_))
             | None => String::from_utf8_lossy(name).into_owned(),

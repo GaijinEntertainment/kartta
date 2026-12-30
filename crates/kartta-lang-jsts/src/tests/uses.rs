@@ -85,20 +85,35 @@ fn a_member_use_names_the_type_a_parameter_s_context_spells() {
 }
 
 #[test]
-fn a_member_use_on_a_value_a_union_or_an_alias_annotates_names_no_type() {
+fn a_member_use_on_a_value_a_union_annotates_names_the_types_of_the_union() {
     let extraction = extracted(
         "src/f.ts",
-        "function f(pool: Pool | null) {\n  return pool!.size + pool.size;\n}\n\
-         function g(pool: Readonly<Pool>) {\n  return pool.size;\n}\n",
+        "function f(pool: Pool | null, either: Pool | (ns.Tank | string), mixed: Pool | { size: 1 }) {\n  \
+         either.size = pool.size;\n  const next: Pool | undefined = open();\n  next.size += mixed.size;\n}\n",
     );
 
     assert_eq!(
         uses(&extraction),
         [
-            ("f", "size", path(""), Access::Read, 2),
-            ("f", "size", path(""), Access::Read, 2),
-            ("g", "size", path(""), Access::Read, 5),
+            ("f", "size", path("| Pool | ns.Tank"), Access::Write, 2),
+            ("f", "size", path("| Pool"), Access::Read, 2),
+            ("f", "size", path("| Pool"), Access::Update, 4),
+            ("f", "size", path("| Pool | ?"), Access::Read, 4),
         ]
+    );
+}
+
+#[test]
+fn a_member_use_on_a_value_whose_declaration_names_no_type_of_the_tree_names_none() {
+    let extraction = extracted(
+        "src/f.ts",
+        "function f<T>(alias: Readonly<Pool>, text: string | null, generic: T | null) {\n  const made = open();\n  \
+         return [alias.size, text.size, generic.size, made.size, open().size];\n}\n",
+    );
+
+    assert_eq!(
+        uses(&extraction),
+        vec![("f", "size", path(""), Access::Read, 3); 5]
     );
 }
 
