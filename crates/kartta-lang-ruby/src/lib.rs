@@ -125,8 +125,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, BlockComment, Conventions, DocComments, InheritedMembers, Language, OwnMembers,
-    RawExtraction, Receivers, Repository, Resolver, SymbolKind, TypeUses,
+    BareReceivers, BlockComment, Conventions, DocComments, InheritedMembers, Language,
+    NamedMemberCalls, OwnMembers, RawExtraction, Receivers, Repository, Resolver, SymbolKind,
+    TypeUses,
 };
 
 use crate::resolve::RubyResolver;
@@ -165,6 +166,8 @@ const CONVENTIONS: Conventions = {
     conventions.values_are_call_targets = false;
     conventions.owner_chain_separator = Some("::");
     conventions.class_member_separator = Some(walk::CLASS_MEMBER_SEPARATOR);
+    conventions.named_member_calls =
+        NamedMemberCalls::OnWrittenClasses(walk::CLASS_MEMBER_SEPARATOR);
     conventions.class_object_methods = runtime::CLASS_OBJECT_METHODS;
     conventions.setter_suffix = Some('=');
     conventions.own_type_receivers = Some(&["other"]);

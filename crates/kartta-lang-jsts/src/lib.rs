@@ -54,10 +54,12 @@
 //!   a variable written as one name whose annotation or `new` spells it, which it records, or that a call initializes,
 //!   which records the call as a path the graph follows through return types
 //!   ([`Receivers::ReturnPaths`]); an import binding, a class, a namespace and a class declared in a nearer scope keep
-//!   their name. An annotation records the types it names, the one or those of a union, spelled as that convention
-//!   spells a union: `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor
-//!   type are left out, so `string` records `|`, and a type with no name to give is `?`: a type parameter, an object
-//!   type, `any`, `unknown`, `object`, and an alias of the standard library that makes its type from its arguments, as
+//!   their name, which on a call ends in `.` but for a namespace import's, `Shape.` for `Shape.make()`, so that the
+//!   graph tells the class from `this` and a value of its type. An annotation records the types it names, the one or
+//!   those of a union, spelled as that convention spells a union: `null`, `undefined`, a primitive, a literal, an
+//!   array, a tuple, a function type and a constructor type are left out, so `string` records `|`, and a type with no
+//!   name to give is `?`: a type parameter, an object type, `any`, `unknown`, `object`, and an alias of the standard
+//!   library that makes its type from its arguments, as
 //!   `Readonly<Shape>` does, told by its spelling alone. One left with `?` alone records what a value without an
 //!   annotation does. A `new` or an object literal that initializes the variable goes ahead of an annotation that
 //!   spells no single name, and any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless
@@ -172,8 +174,8 @@ mod walk;
 
 use kartta_lang::{
     CallsApart, CallsOnValues, Conventions, DocComments, IncludedRuntimeMembers, Language,
-    LocalFunctions, MemberCalls, Overloads, OwnMembers, RawExtraction, Receivers, Repository,
-    Resolver, TypeUses, UntypedMembers, ValueUses,
+    LocalFunctions, MemberCalls, NamedMemberCalls, Overloads, OwnMembers, RawExtraction, Receivers,
+    Repository, Resolver, TypeUses, UntypedMembers, ValueUses,
 };
 
 use crate::flavor::Flavor;
@@ -190,6 +192,7 @@ const CONVENTIONS: Conventions = {
     conventions.local_functions = LocalFunctions::CarriedByValues;
     conventions.member_calls = MemberCalls::NearbyFreeFunctionsUnlessTyped;
     conventions.receivers = Receivers::ReturnPaths;
+    conventions.named_member_calls = NamedMemberCalls::OnWrittenClasses(walk::MEMBER_ACCESS);
     conventions.calls_apart = CallsApart::Marked;
     conventions.calls_on_values = CallsOnValues::GuessedInFile;
     conventions.runtime_methods = runtime::METHODS;

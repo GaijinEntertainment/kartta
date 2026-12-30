@@ -1631,6 +1631,15 @@ impl<'g> Cascade<'g> {
                 .is_some_and(|(rooted, owner)| rooted == self.graph.strings.resolve(owner))
     }
 
+    /// Whether `call`'s receiver is the class of the caller, as an extraction records `self` in a class's own method
+    /// and the class of `self` in an instance method: a class below that one runs the caller too, with itself for the
+    /// one the receiver names. The same class written by its name records the same receiver.
+    pub(crate) fn is_on_the_class_of_self(&self, call: &Call) -> bool {
+        self.conventions.class_member_separator.is_some()
+            && self.graph.sym(call.caller_at()).owner == call.receiver
+            || self.is_on_the_caller_s_class(call)
+    }
+
     /// Whether `at` is a member of a class that its instances answer, and no class's own method.
     fn is_instance_member(&self, at: SymbolAt) -> bool {
         !self.is_of_the_kind(true, at)

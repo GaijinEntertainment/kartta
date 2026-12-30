@@ -2,8 +2,8 @@ use std::cell::LazyCell;
 use std::rc::Rc;
 
 use kartta_lang::{
-    Conventions, DeclaredTypes, Implements, ImplementsMember, NamedMemberCalls, SameMethod,
-    SymbolKind, TypeArguments, ValueUses,
+    BareReceivers, Conventions, DeclaredTypes, Implements, ImplementsMember, NamedMemberCalls,
+    SameMethod, SymbolKind, TypeArguments, ValueUses,
 };
 
 use crate::confidence;
@@ -272,7 +272,8 @@ fn inherited_below(
 /// interface's method holds no body to run, so a call bound to one names nothing: a PHP facade's static call binds the
 /// interface the facade forwards to. A call on what a class's own call returned, as [`Call::on_an_instance`] holds it,
 /// names the member too: the value is of that class and of none below it. Under
-/// [`NamedMemberCalls::OnWrittenClasses`] the class is the one [`declared_class`] reads.
+/// [`NamedMemberCalls::OnWrittenClasses`] the class is the one [`declared_class`] reads; where receivers name constants
+/// it is the one the call bound through, and the method one of the class's own, since a constant can hold a value.
 pub(crate) fn names_the_member(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     call: &Call,
@@ -298,7 +299,8 @@ pub(crate) fn names_the_member(
         && matches!(
             conventions.named_member_calls,
             NamedMemberCalls::OnWrittenClasses(_)
-        );
+        )
+        && !cascade.is_on_the_class_of_self(call);
     if !(through_a_base || qualified || on_a_class.is_some() || on_a_written_class)
         || graph.sym(method).kind != SymbolKind::Method
     {
@@ -310,7 +312,12 @@ pub(crate) fn names_the_member(
     graph.sym(class).kind != SymbolKind::Interface
         && (through_a_base
             || qualified
-            || on_a_written_class && declared_class((types, cascade), call, method).is_some()
+            || on_a_written_class
+                && if conventions.bare_receivers == BareReceivers::Constants {
+                    cascade.is_of_the_kind(true, method)
+                } else {
+                    declared_class((types, cascade), call, method).is_some()
+                }
             || on_a_class.is_some_and(|receiver| {
                 cascade.named(receiver).iter().any(|&at| {
                     matches!(graph.sym(at).kind, SymbolKind::Class | SymbolKind::Struct)

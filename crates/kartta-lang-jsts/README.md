@@ -39,6 +39,10 @@ A call on `this` names the class as its receiver in a method, a function a class
 them. An arrow function keeps the `this` of the scope it is written in. Any other function gives a `this` of no known
 type, so a call on it names none.
 
+A call on a name that no declaration shows to be a value, as a class or an import, records the name with `.` at its
+end, `Shape.` for `Shape.make()`, so it differs from a call on a value of type `Shape`. `this`, a value's type and a
+name that `import * as` binds have no such ending.
+
 A call on a value the file declares before it, a parameter or a variable, names none inside the scope that declares it,
 because a value's name names no type. These values are the exceptions and name their type:
 
