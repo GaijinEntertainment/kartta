@@ -233,7 +233,6 @@ pub(crate) struct Cascade<'g> {
     // constraint: `scoped` sets it where a scope tier passes over the call's caller or a member of its owner, and
     // `resolve_by_name` reads it, keeping the value of a resolution it runs inside of
     pub(crate) passed_over_the_caller: Cell<bool>,
-    empty_receiver: Option<Str>,
     // constraint: a written definition is likelier a call's callee than a namesake a macro invocation writes, so a call
     // the cascade binds to a made one or leaves ambiguous among a name's made ones runs again on a twin that holds the
     // written ones alone, and takes what that run binds
@@ -270,7 +269,6 @@ impl<'g> Cascade<'g> {
             receiver_types: RefCell::default(),
             evaluations: Cell::new(0),
             passed_over_the_caller: Cell::new(false),
-            empty_receiver: graph.strings.get(""),
             written_only,
             written: OnceCell::new(),
             made_names: RefCell::default(),
@@ -1795,7 +1793,7 @@ impl<'g> Cascade<'g> {
                 Typed::NoMethod => Err(Miss::NotAdmitted),
                 Typed::PastBound => Err(Miss::PastBound),
                 Typed::Unknown => self.resolve_by_name(&Call {
-                    receiver: self.empty_receiver.or(call.receiver),
+                    receiver: Some(Str::EMPTY),
                     ..*call
                 }),
             };
@@ -1867,8 +1865,8 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a receiver that spells a chain of calls, `T::m()::n()?`, or one from a field, `T::.f::n()`, names the
-    // owner its last step gives; one that reaches no type takes the value after its `|`, else the empty receiver, which
-    // the graph interned with it
+    // owner its last step gives; one that reaches no type takes the value after its `|`, which the graph interned
+    // with it, else the empty receiver
     fn with_returned_receiver(&self, call: Call) -> Call {
         let strings = &self.graph.strings;
         if let Receivers::ReturnedInstances(maker) = self.conventions.receivers {
@@ -1899,7 +1897,7 @@ impl<'g> Cascade<'g> {
             return Call {
                 receiver: self
                     .class_of_an_inherited_field(&call, field)
-                    .or(self.empty_receiver),
+                    .or(Some(Str::EMPTY)),
                 ..call
             };
         }
@@ -2038,7 +2036,7 @@ impl<'g> Cascade<'g> {
         let (receiver, receiver_type) = if let Some((name, _)) = declaring {
             (Some(name), ReceiverType::Unread)
         } else if types_of(strings.resolve(union)).any(|name| name == "?") {
-            (strings.get(""), ReceiverType::Unread)
+            (Some(Str::EMPTY), ReceiverType::Unread)
         } else if undeclaring.is_some() {
             (undeclaring, ReceiverType::Undeclaring(union))
         } else {
@@ -2490,7 +2488,7 @@ impl<'g> Cascade<'g> {
                     return Ok((class, confidence::RECEIVER));
                 }
                 on_a_value = Call {
-                    receiver: self.empty_receiver.or(call.receiver),
+                    receiver: Some(Str::EMPTY),
                     ..*call
                 };
                 &on_a_value
@@ -2526,8 +2524,7 @@ impl<'g> Cascade<'g> {
     /// Whether `call` is on a value of no known type in a language where the caller's own file does not settle it.
     fn guesses_in_the_file(&self, call: &Call) -> bool {
         self.conventions.calls_on_values == CallsOnValues::GuessedInFile
-            && call.receiver.is_some()
-            && call.receiver == self.empty_receiver
+            && call.receiver == Some(Str::EMPTY)
     }
 
     /// The confidence at which the definition of its own file at `at` answers `call`, made on a value of no known type.
@@ -3001,7 +2998,7 @@ impl<'g> Cascade<'g> {
         call.calls_a_method
             && call.names_a_runtime_method
             && self.conventions.member_calls == MemberCalls::ModulePaths
-            && call.receiver == self.empty_receiver
+            && call.receiver == Some(Str::EMPTY)
     }
 
     // constraint: where a call on `self` names the caller's owner, a method call that binds a member of that owner

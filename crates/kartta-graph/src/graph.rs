@@ -373,6 +373,8 @@ impl Graph {
     pub fn insert(&mut self, extraction: &Extraction) {
         self.test_modules.take();
         self.type_free_headers.take();
+        let empty = self.strings.intern("");
+        debug_assert_eq!(empty, Str::EMPTY);
         let path = self.strings.intern(&extraction.file);
         let slot = if let Some(&held) = self.by_path.get(&path) {
             self.forget(held);
@@ -1234,7 +1236,6 @@ impl Graph {
     // `StoredCall::CALLERS`th of its file is not kept
     fn store_calls(&mut self, extraction: &Extraction) -> (Box<[StoredCall]>, TypeTexts) {
         let return_paths = self.conventions.receivers == Receivers::ReturnPaths;
-        let inherited_fields = self.conventions.receivers == Receivers::InheritedFields;
         let returned_instances =
             matches!(self.conventions.receivers, Receivers::ReturnedInstances(_));
         let typed = matches!(self.conventions.declared_types, DeclaredTypes::Nominal(_));
@@ -1253,11 +1254,11 @@ impl Graph {
                 let receiver = call.receiver.as_deref();
                 let class = receiver.and_then(|receiver| self.class_named(receiver));
                 if return_paths
-                    && let Some(path) = receiver
+                    && let Some((_, value)) = receiver
                         .filter(|receiver| receiver.contains("()") || receiver.contains("::."))
+                        .and_then(|path| path.split_once('|'))
                 {
-                    self.strings
-                        .intern(path.split_once('|').map_or("", |(_, value)| value));
+                    self.strings.intern(value);
                 }
                 if returned_instances
                     && let Some((_, name)) =
@@ -1268,9 +1269,6 @@ impl Graph {
                 let union = receiver.filter(|receiver| return_paths && receiver.starts_with('|'));
                 for name in union.into_iter().flat_map(types_of) {
                     self.strings.intern(name.trim_start_matches('?'));
-                }
-                if inherited_fields && receiver.is_some_and(|receiver| receiver.starts_with("->")) {
-                    self.strings.intern("");
                 }
                 if typed
                     && let Some((head, _)) = receiver.and_then(|receiver| receiver.split_once('<'))
