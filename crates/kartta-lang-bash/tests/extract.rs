@@ -224,6 +224,62 @@ fn a_command_is_called_by_its_name_without_the_backslashes_that_quote_its_charac
 }
 
 #[test]
+fn a_line_that_starts_with_a_backslash_is_a_command_of_its_own() {
+    let raw = extract(
+        b"mkdir -p \"$DIR\"\n\n\\. ./lib.sh\nMODE=\\fast\n\\deploy prod\nif \\ready; then\n\\deploy; fi\n\
+          cp a \\\n\\*.c\n\\\"x\\\" 1\nlast\n",
+    );
+
+    let commands: Vec<(&str, u32)> = raw
+        .calls
+        .iter()
+        .map(|call| (call.callee.as_str(), call.line))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            ("mkdir", 1),
+            ("deploy", 5),
+            ("ready", 6),
+            ("deploy", 7),
+            ("cp", 8),
+            ("last", 11)
+        ]
+    );
+    assert_eq!(specs(&raw), ["./lib.sh"]);
+    assert_eq!(names(&raw), ["MODE"]);
+}
+
+#[test]
+fn a_function_keeps_its_calls_where_a_line_of_its_body_starts_with_a_backslash() {
+    for (line, calls) in [
+        ("\\deploy x", vec![("deploy", 2)]),
+        ("mkdir a\n\\deploy x", vec![("mkdir", 2), ("deploy", 3)]),
+        ("\\if x", vec![("if", 2)]),
+        ("mkdir a\n\\if x", vec![("mkdir", 2)]),
+    ] {
+        let source = format!("run() {{\n{line}\n}}\nrun\n");
+        let raw = extract(source.as_bytes());
+
+        assert_eq!(names(&raw), ["run"], "{source}");
+        let run = id_of(&raw, "run");
+        let made: Vec<(&str, u32)> = raw
+            .calls
+            .iter()
+            .filter(|call| call.site_of == run)
+            .map(|call| (call.callee.as_str(), call.line))
+            .collect();
+        assert_eq!(made, calls, "{source}");
+        assert!(
+            raw.calls
+                .iter()
+                .any(|call| call.callee == "run" && call.site_of == FILE_SCOPE),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn a_command_whose_name_the_script_computes_is_a_call_of_the_expansion_without_its_quotes() {
     let raw = extract(
         br#"run() {

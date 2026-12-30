@@ -67,6 +67,7 @@
 //! ```
 
 use kartta_lang::path::has_extension;
+use kartta_lang::tree::parse;
 use kartta_lang::{
     Conventions, DocComments, Language, RawExtraction, Repository, Resolver, SymbolKind,
 };
@@ -125,7 +126,20 @@ impl Language for Bash {
     }
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
-        kartta_lang::tree::extract(&grammar(), source, walk::raw_walk)
+        let grammar = grammar();
+        let Some(tree) = parse(&grammar, source) else {
+            return RawExtraction::default();
+        };
+        let (raw, misread) = walk::raw_walk(&tree, source);
+        if misread.is_empty() {
+            return raw;
+        }
+
+        let mut copy = source.to_vec();
+        for rewrite in misread {
+            copy[rewrite.at] = rewrite.byte;
+        }
+        parse(&grammar, &copy).map_or(raw, |tree| walk::raw_walk(&tree, source).0)
     }
 
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
