@@ -77,6 +77,7 @@ fn a_message_is_found_by_its_qualified_name_and_outlined_with_its_service() {
                     r#"<symbol name="Get" qn="fx.ProtoSvc.Get" owner="ProtoSvc" kind="method" lines="7" "#,
                     r#"sig="rpc Get(ProtoToken) returns (ProtoToken)"/>"#,
                 ),
+                "<note>the proto graph records no oneof - grep for one</note>",
                 "</outline>",
             ]),
         ]

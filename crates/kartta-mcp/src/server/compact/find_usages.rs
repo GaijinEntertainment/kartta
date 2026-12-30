@@ -68,7 +68,10 @@
 //!   meant or no include of the calls' files reaches the method. A line after the calls counts those its count of
 //!   arguments turned away, which cannot call it; a file's section counts them by each definition's name, and a
 //!   span's for each definition it overlaps.
-//! - **A miss** answers what the engine reads the name as instead, else the nearest names a search finds.
+//! - **A miss** answers what the engine reads the name as instead, else the nearest names a search finds. The answer
+//!   then ends, outside the budget, with the line `read_definitions` ends a miss with for each graph whose language
+//!   leaves kinds of definition out and of whose files one spells the name
+//!   ([ADR 4.104](/design-docs/adr/4.104-unrecorded-definitions.md)).
 //! - **The budget.** About 20,000 bytes. An answer that fits is written whole; past it each section takes a share of
 //!   the budget by its estimated size, 600 bytes at least, passes what it leaves to the next, ends at a file, and names
 //!   the files it left out with their counts; a section keeps its first file and its first unbound site whatever its
@@ -88,10 +91,10 @@ use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
 use serde_json::json;
 
-use super::{Arguments, echoed, from_root, loaded_upfront, schema};
+use super::{Arguments, echoed, from_root, loaded_upfront, push_unrecorded_definitions, schema};
 use crate::languages::CATALOG;
-use crate::render::unrecorded_uses;
-use crate::server::{Server, selected};
+use crate::render::{UnrecordedDefinitions, unrecorded_uses};
+use crate::server::{Misses, Server, selected};
 use crate::state::Indexed;
 
 /// How many subjects one call answers: each answers its own sections, and the answer shares one budget.
@@ -210,9 +213,19 @@ impl Server {
                 languages: languages.as_deref(),
                 depth,
                 floor,
+                misses: Misses::of(indexed),
             };
             let found: Vec<Subject<'_>> = asked.iter().map(|asked| ask.subject(asked)).collect();
-            render::answer(indexed.engine.index(), &found, &left_out)
+            let mut answer = render::answer(indexed.engine.index(), &found, &left_out);
+            let sections = found.iter().flat_map(|subject| &subject.sections);
+            push_unrecorded_definitions(
+                &mut answer,
+                sections.flat_map(|section| match section {
+                    Section::Missed(_, unrecorded) => &unrecorded[..],
+                    _ => &[],
+                }),
+            );
+            answer
         })
         .await
     }
@@ -281,6 +294,7 @@ struct Ask<'g, 'l> {
     languages: Option<&'l [String]>,
     depth: u32,
     floor: u8,
+    misses: Misses<'g>,
 }
 
 /// What a subject found: the sections it answers, and the definitions its name selects past them.
@@ -311,8 +325,10 @@ pub(super) enum Section<'g> {
     File(Box<FileUsers<'g>>),
     /// What an edit of a span of lines reaches.
     Span(SpanReach<'g>),
-    /// Why the subject answers no usages: a miss, a path the index does not hold, a file no graph holds.
+    /// Why the subject answers no usages: a path the index does not hold, a file no graph holds.
     Said(String),
+    /// What a name that selects no symbol names instead, and which graphs hold no definition of its kind.
+    Missed(String, Vec<UnrecordedDefinitions<'g>>),
 }
 
 /// The usages of one symbol.
@@ -540,7 +556,10 @@ impl<'g> Ask<'g, '_> {
             let named = written.with_name(read_as.as_deref().unwrap_or(written.name));
             return Subject {
                 written: &asked.written,
-                sections: vec![Section::Said(render::missed(&searched, named))],
+                sections: vec![Section::Missed(
+                    render::missed(&searched, named),
+                    (self.misses).unrecorded_definitions(&searched, named),
+                )],
                 namesakes: None,
             };
         }

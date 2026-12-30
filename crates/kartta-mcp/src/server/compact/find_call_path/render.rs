@@ -6,8 +6,8 @@ use kartta::confidence::Certainty;
 use kartta::{CallPath, Candidate, Definition, Miss, Reach, Reached, Selector, UnmatchedKind};
 
 use super::{HOPS, PATH_MAX_SYMBOLS};
-use crate::render::{Unmatched, kind, span};
-use crate::server::compact::counted;
+use crate::render::{NameMiss, Unmatched, kind, span};
+use crate::server::compact::{counted, push_unrecorded_definitions};
 
 /// How many of the calls a miss could not follow that name several definitions it lists.
 const SEVERAL_LISTED: usize = 20;
@@ -295,16 +295,17 @@ pub(super) fn apart(selected_in: &[Vec<&str>; 2]) -> String {
     )
 }
 
-/// The answer when an end selects no function: per such end, why, and the definitions its name names instead.
-pub(super) fn unmatched_ends(ends: &[(&str, Selector<'_>, Unmatched<'_>)]) -> String {
+/// The answer when an end selects no function: per such end, why, and the definitions its name names instead; then what
+/// the graphs whose files spell the name of an end hold no definition of.
+pub(super) fn missed_ends(ends: &[(&str, Selector<'_>, NameMiss<'_>)]) -> String {
     let mut answer = String::new();
-    for (end, selector, unmatched) in ends {
+    for (end, selector, miss) in ends {
         if !answer.is_empty() {
             answer.push('\n');
         }
         let name = selector.name;
         let _ = write!(answer, "{end} {name:?} selects no function: ");
-        match unmatched {
+        match &miss.unmatched {
             Unmatched::Named(named) => {
                 answer.push_str(&instead(end, selector, named));
                 listing(
@@ -323,6 +324,11 @@ pub(super) fn unmatched_ends(ends: &[(&str, Selector<'_>, Unmatched<'_>)]) -> St
             }
         }
     }
+    push_unrecorded_definitions(
+        &mut answer,
+        ends.iter()
+            .flat_map(|(.., miss)| &miss.unrecorded_definitions),
+    );
     answer
 }
 

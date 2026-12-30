@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::PathBuf;
 use std::pin::pin;
@@ -13,8 +14,8 @@ use kartta::{
     suggestions,
 };
 use kartta_fs::{
-    Case, EntryKind, Filter, FuzzyOptions, GlobOptions, GrepOptions, Index, ListError, ListOptions,
-    Patterns,
+    Case, EntryKind, Filter, FuzzyOptions, GlobOptions, GrepOptions, GroupSearch, Index, ListError,
+    ListOptions, Patterns,
 };
 use kartta_legend::{Existing, find_existing};
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -36,8 +37,8 @@ use crate::params::{
 use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relative};
 use crate::render::{
     self, AMBIGUOUS_LISTED, CallersAsk, EditAsk, Elsewhere, Found, Graphless, ImportersAsk,
-    NameDefinitions, PathAsk, Ranked, Read, SUGGESTIONS, Selection, SiteFilter, TypesUnder,
-    Unbuilt, Unmatched, UnusedAsk, read_outline,
+    NameDefinitions, NameMiss, PathAsk, Ranked, Read, SUGGESTIONS, Selection, SiteFilter,
+    TypesUnder, Unbuilt, Unmatched, UnrecordedDefinitions, UnusedAsk, read_outline,
 };
 use crate::state::{GraphRow, INDEX_WAIT, Indexed, Request, Roots, Served, Unready};
 use crate::update::{self, Notice, Told};
@@ -52,6 +53,10 @@ pub(crate) const GREP_LINE_BYTES: usize = 1024;
 
 /// The largest file `grep` reads.
 const GREP_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The most files one call reads to tell which languages spell the names it misses, for all those names together
+/// ([ADR 4.104](/design-docs/adr/4.104-unrecorded-definitions.md)).
+const MISS_FILES: usize = 1000;
 
 /// What an unscoped `grep` leaves out when the call names no excludes: vendored and generated trees.
 const GREP_EXCLUDES: [&str; 4] = ["**/vendor", "**/node_modules", "**/dist", "**/__pycache__"];
@@ -527,6 +532,83 @@ fn unmatched<'g>(
         },
         Unmatched::Named,
     )
+}
+
+/// What the names of one call that select no symbol answer, the files read to say so bounded for them all.
+struct Misses<'g> {
+    indexed: &'g Indexed,
+    /// How many files the call may still read, of the [`MISS_FILES`] it starts with.
+    files_left: Cell<usize>,
+}
+
+impl<'g> Misses<'g> {
+    const fn of(indexed: &'g Indexed) -> Self {
+        Self {
+            indexed,
+            files_left: Cell::new(MISS_FILES),
+        }
+    }
+
+    /// What a selector that picked no symbol of the kinds `selects` takes answers: what [`unmatched`] finds it
+    /// matches instead, and the graphs [`Self::unrecorded_definitions`] finds may leave out what it names.
+    fn name(
+        &self,
+        searched: &[(&'g str, &'g Graph)],
+        selector: Selector<'_>,
+        selects: fn(SymbolKind) -> bool,
+    ) -> NameMiss<'g> {
+        NameMiss {
+            unmatched: unmatched(searched, selector, selects),
+            unrecorded_definitions: self.unrecorded_definitions(searched, selector),
+        }
+    }
+
+    /// The `searched` graphs whose language
+    /// [leaves kinds of definition out](kartta::Conventions::unrecorded_definitions) and of whose files one under
+    /// `selector`'s path prefix spells the last word of its name, where no definition there has the name. One search
+    /// opens the files the content index narrows it to, each graph's until one spells the word, and none past the
+    /// [`MISS_FILES`] of the call, so a graph whose first such file lies past them is missing. Empty where the index
+    /// cannot narrow it: for a word under three bytes, and for an index built without one.
+    fn unrecorded_definitions(
+        &self,
+        searched: &[(&'g str, &'g Graph)],
+        selector: Selector<'_>,
+    ) -> Vec<UnrecordedDefinitions<'g>> {
+        let silent: Vec<(&str, &'static str)> = (searched.iter())
+            .filter_map(|&(family, graph)| {
+                Some((family, graph.conventions().unrecorded_definitions?))
+            })
+            .collect();
+        let placed = selector.with_line(None);
+        let defined =
+            || (searched.iter()).any(|(_, graph)| graph.definitions(placed, None, 0).total > 0);
+        if silent.is_empty() || self.files_left.get() == 0 || defined() {
+            return Vec::new();
+        }
+        let word = (selector.name)
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or_default();
+        let Ok(pattern) = Patterns::new([format!(r"\b{word}\b")], Case::Sensitive) else {
+            return Vec::new();
+        };
+        let families = silent.iter().map(|&(family, _)| family).collect();
+        let mut search = GroupSearch::new(families, self.files_left.get(), GREP_FILE_BYTES);
+        let engine = &self.indexed.engine;
+        let _ = engine.index().search_groups(&pattern, &mut search, |path| {
+            let (family, _) = (placed.admits(path, 0)).then(|| engine.graph_of(path))??;
+            Some(family)
+        });
+        self.files_left.set(search.files_left);
+        (silent.into_iter())
+            .filter(|(family, _)| !search.open.contains(family))
+            .map(|(family, kinds)| UnrecordedDefinitions {
+                family,
+                kinds,
+                spelled: Some(word.to_owned()),
+            })
+            .collect()
+    }
 }
 
 /// The types of the `searched` graphs that name `selector`'s name as a parent no graph holds a type of, those in files
@@ -1226,6 +1308,7 @@ impl Server {
                 .max_lines(SOURCE_LINES)
                 .max_line_bytes(SOURCE_LINE_BYTES);
             let mut sources = indexed.engine.sources(&wanted, options).into_iter();
+            let misses = Misses::of(indexed);
             let answers: Vec<NameDefinitions<'_>> = per_name
                 .into_iter()
                 .map(
@@ -1247,10 +1330,10 @@ impl Server {
                             .into_iter()
                             .map(|(family, found)| (family, found.definition))
                             .collect(),
-                        unmatched: if total == 0 {
-                            unmatched(&searched, selector, |_| true)
+                        miss: if total == 0 {
+                            misses.name(&searched, selector, |_| true)
                         } else {
-                            Unmatched::Suggested(Vec::new())
+                            NameMiss::default()
                         },
                     },
                 )
@@ -1329,7 +1412,7 @@ impl Server {
                     &ask,
                     listed,
                     &found,
-                    &Unmatched::Suggested(Vec::new()),
+                    &NameMiss::default(),
                 ));
             }
             if let Some(answer) = overrides(&searched, &ask, types_under) {
@@ -1353,7 +1436,12 @@ impl Server {
                 },
                 Unmatched::Named,
             );
-            Ok(render::implementations(&ask, listed, &found, &unmatched))
+            let miss = NameMiss {
+                unmatched,
+                unrecorded_definitions: Misses::of(indexed)
+                    .unrecorded_definitions(&searched, named),
+            };
+            Ok(render::implementations(&ask, listed, &found, &miss))
         })
         .await
     }
@@ -1427,14 +1515,20 @@ impl Server {
             let file = &*held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let held = claimed
-                .and_then(|(_, graph)| graph.outline(file))
+                .and_then(|(family, graph)| {
+                    let unrecorded = UnrecordedDefinitions::of(family, graph);
+                    Some((graph.outline(file)?, unrecorded))
+                })
                 .ok_or_else(|| {
                     let family = claimed.map(|(family, _)| family);
                     Graphless::of(&indexed.engine, file, family).note()
                 })
-                .and_then(|definitions| read_outline(&indexed.engine, file, definitions));
+                .and_then(|(definitions, unrecorded)| {
+                    let definitions = read_outline(&indexed.engine, file, definitions)?;
+                    Ok((definitions, unrecorded))
+                });
             let listed = p.limit.map_or(OUTLINE_LISTED, NonZeroUsize::get);
-            Ok(render::outline(file, &held, listed))
+            Ok(render::outline(file, held, listed))
         })
         .await
     }
@@ -1487,16 +1581,17 @@ impl Server {
             );
             let from = written[0].with_name(from_read_as.as_deref().unwrap_or(&p.from));
             let to = written[1].with_name(to_read_as.as_deref().unwrap_or(&p.to));
-            let unmatched_ends: Vec<_> = if paths.is_empty() {
+            let misses = Misses::of(indexed);
+            let missed_ends: Vec<_> = if paths.is_empty() {
                 [("from", from), ("to", to)]
                     .into_iter()
                     .filter(|&(_, end)| !selects_as_callers(searched.iter().copied(), end))
-                    .map(|(name, end)| (name, end, unmatched(&searched, end, |_| true)))
+                    .map(|(name, end)| (name, end, misses.name(&searched, end, |_| true)))
                     .collect()
             } else {
                 Vec::new()
             };
-            let selected_in: [Vec<&str>; 2] = if paths.is_empty() && unmatched_ends.is_empty() {
+            let selected_in: [Vec<&str>; 2] = if paths.is_empty() && missed_ends.is_empty() {
                 [from, to].map(|end| {
                     searched
                         .iter()
@@ -1517,12 +1612,7 @@ impl Server {
                 hops,
                 built: indexed.languages.as_deref(),
             };
-            Ok(render::call_path(
-                &ask,
-                &paths,
-                &selected_in,
-                &unmatched_ends,
-            ))
+            Ok(render::call_path(&ask, &paths, &selected_in, &missed_ends))
         })
         .await
     }
@@ -1570,10 +1660,10 @@ impl Server {
                 },
             );
             let named = written.with_name(read_as.as_deref().unwrap_or(&p.name));
-            let unmatched = if found.is_empty() {
-                unmatched(&searched, named, is_referent)
+            let miss = if found.is_empty() {
+                Misses::of(indexed).name(&searched, named, is_referent)
             } else {
-                Unmatched::Suggested(Vec::new())
+                NameMiss::default()
             };
             let languages = p.languages.as_deref().map(echo);
             let ask = CallersAsk {
@@ -1587,7 +1677,7 @@ impl Server {
                 one_access: p.access.is_some(),
                 under: sites_under.as_deref(),
             };
-            Ok(render::references(&ask, listed, &found, &unmatched))
+            Ok(render::references(&ask, listed, &found, &miss))
         })
         .await
     }
@@ -1750,10 +1840,10 @@ impl Server {
                 |(family, graph), [named]| Some((family, graph.callers(named, limits)?)),
             );
             let named = written.with_name(read_as.as_deref().unwrap_or(&p.name));
-            let unmatched = if walks.is_empty() {
-                unmatched(&searched, named, |_| true)
+            let miss = if walks.is_empty() {
+                Misses::of(indexed).name(&searched, named, |_| true)
             } else {
-                Unmatched::Suggested(Vec::new())
+                NameMiss::default()
             };
             let languages = p.languages.as_deref().map(echo);
             let ask = CallersAsk {
@@ -1764,7 +1854,7 @@ impl Server {
                 built: indexed.languages.as_deref(),
             };
             let listed = p.limit.map_or(CALLERS_LISTED, NonZeroUsize::get);
-            Ok(render::callers(&ask, &walks, &unmatched, listed))
+            Ok(render::callers(&ask, &walks, &miss, listed))
         })
         .await
     }
@@ -1809,10 +1899,10 @@ impl Server {
                 |(family, graph), [named]| graph.callees(named, limits).map(|walk| (family, walk)),
             );
             let named = written.with_name(read_as.as_deref().unwrap_or(&p.name));
-            let unmatched = if walks.is_empty() {
-                unmatched(&searched, named, |_| true)
+            let miss = if walks.is_empty() {
+                Misses::of(indexed).name(&searched, named, |_| true)
             } else {
-                Unmatched::Suggested(Vec::new())
+                NameMiss::default()
             };
             let languages = p.languages.as_deref().map(echo);
             let ask = CallersAsk {
@@ -1822,7 +1912,7 @@ impl Server {
                 role: None,
                 built: indexed.languages.as_deref(),
             };
-            Ok(render::callees(&ask, &walks, &unmatched))
+            Ok(render::callees(&ask, &walks, &miss))
         })
         .await
     }

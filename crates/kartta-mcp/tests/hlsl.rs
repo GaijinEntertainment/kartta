@@ -55,6 +55,7 @@ fn a_function_is_found_on_its_line_and_outlined() {
             lines(&[
                 r#"<outline of="s.hlsl" total="1">"#,
                 r#"<symbol name="hlslTwice" kind="function" lines="1" sig="float hlslTwice(float x)"/>"#,
+                "<note>the dshl graph records no #define macro, enumerator or namespace - grep for one</note>",
                 "</outline>",
             ]),
         ]

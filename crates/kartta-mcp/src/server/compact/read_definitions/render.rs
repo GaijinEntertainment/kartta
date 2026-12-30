@@ -4,17 +4,19 @@
 use std::fmt::Write;
 use std::io;
 
-use kartta::{Definition, Source, SymbolKind, UnmatchedKind};
+use kartta::{Definition, Engine, Source, SymbolKind, UnmatchedKind};
 
 use crate::languages::echo;
-use crate::render::{Graphless, Unmatched, span};
+use crate::render::{Graphless, NameMiss, Unmatched, UnrecordedDefinitions, span};
 use crate::server::SOURCE_LINE_BYTES;
-use crate::server::compact::{counted, echoed, left_out_line, line_cut_line};
+use crate::server::compact::{
+    counted, echoed, left_out_line, line_cut_line, push_unrecorded_definitions,
+};
 
-/// How many bytes the answer takes at most, the repository line the call opens with, a dropped root's line and the
-/// line that ends an answer showing a cut line aside: past them the bodies and outlines give up lines in proportion to
-/// their size. A client moves a tool result past
-/// 50,000 characters out of the agent's context.
+/// How many bytes the answer takes at most, the repository line the call opens with, a dropped root's line, the line
+/// that ends an answer showing a cut line and the lines on the kinds of definition left out aside: past them the bodies
+/// and outlines give up lines in proportion to their size. A client moves a tool result past 50,000 characters out of
+/// the agent's context.
 pub(super) const ANSWER_BYTES: usize = 40_000;
 
 /// How many bytes a body or an outline takes at most to stay whole when the answer passes [`ANSWER_BYTES`]: a cut of
@@ -51,7 +53,7 @@ pub(super) struct Missed<'a> {
     pub(super) written: &'a str,
     pub(super) place: Option<String>,
     pub(super) line: Option<u32>,
-    pub(super) unmatched: Unmatched<'a>,
+    pub(super) miss: NameMiss<'a>,
 }
 
 /// The definitions a name selects: how many, the nearest shown in full with the text each file holds now, and the
@@ -115,8 +117,10 @@ impl Block {
 /// full while the answer fits [`ANSWER_BYTES`], else each past [`WHOLE_BYTES`], or each when the short ones do not fit
 /// either, cut to a share of what the other lines leave, in proportion to its size, and ended by a line that counts
 /// what it left out. The other lines always show, bounded by the call's count of names and of places a name lists. An
-/// answer that shows a cut line ends with the line that names what shows the rest of it, outside the budget.
+/// answer that shows a cut line ends with the line that names what shows the rest of it, outside the budget; what the
+/// graphs hold no definition of follows it.
 pub(super) fn answer(
+    engine: &Engine,
     sections: &[Section<'_>],
     languages: Option<&[String]>,
     left_out: &[String],
@@ -165,6 +169,10 @@ pub(super) fn answer(
         push_line(&mut text, "");
         push_line(&mut text, &line_cut_line(SOURCE_LINE_BYTES));
     }
+    let gaps: Vec<UnrecordedDefinitions<'_>> = (sections.iter())
+        .flat_map(|section| unrecorded_definitions(engine, section))
+        .collect();
+    push_unrecorded_definitions(&mut text, &gaps);
     text
 }
 
@@ -358,7 +366,7 @@ fn push_missed(parts: &mut Vec<Part>, missed: &Missed<'_>, languages: Option<&[S
         written,
         place: place_asked,
         line,
-        unmatched,
+        miss,
     } = missed;
     let place_asked = place_asked.as_deref();
     let written = echoed(written);
@@ -366,7 +374,8 @@ fn push_missed(parts: &mut Vec<Part>, missed: &Missed<'_>, languages: Option<&[S
         || "no definition".to_owned(),
         |languages| format!("no definition in {}", echo(languages)),
     );
-    let (why, listed, total): (String, Vec<(&str, &Definition<'_>)>, usize) = match unmatched {
+    let (why, listed, total): (String, Vec<(&str, &Definition<'_>)>, usize) = match &miss.unmatched
+    {
         Unmatched::Suggested(suggestions) if suggestions.is_empty() => {
             parts.push(Part::Text(format!(
                 "== {written}: {none}, and no name near it"
@@ -482,6 +491,21 @@ fn push_outline(parts: &mut Vec<Part>, file: &str, family: &str, definitions: &[
         counted(definitions.len(), "definition", "definitions")
     )));
     parts.push(Part::Block(block));
+}
+
+/// The kinds of definition the graphs that `section` answers from hold none of: of an outline, its file's graph, and of
+/// a miss, each graph with a file that spells the name.
+fn unrecorded_definitions<'a>(
+    engine: &'a Engine,
+    section: &Section<'a>,
+) -> Vec<UnrecordedDefinitions<'a>> {
+    match section {
+        Section::Outline { file, .. } => (engine.graph_of(file).into_iter())
+            .filter_map(|(family, graph)| UnrecordedDefinitions::of(family, graph))
+            .collect(),
+        Section::Missed(missed) => missed.miss.unrecorded_definitions.clone(),
+        _ => Vec::new(),
+    }
 }
 
 /// Why no code graph answers for a file, in words that name no tool.

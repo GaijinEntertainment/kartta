@@ -337,7 +337,7 @@ fn drafts<'s, 'g>(subject: &'s Subject<'g>) -> Vec<Draft<'s, 'g>> {
             Section::Symbol(usages) => symbol(usages),
             Section::File(users) => file(users),
             Section::Span(reach) => lines(reach),
-            Section::Said(line) => {
+            Section::Said(line) | Section::Missed(line, _) => {
                 let mut draft = Draft::default();
                 draft.line(format!("== {}", echoed(subject.written.trim())));
                 draft.line(line.clone());

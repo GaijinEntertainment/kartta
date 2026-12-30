@@ -414,6 +414,7 @@ lost, and what would reopen it.
 - [4.101 Name the tier behind a compact usages mark, and list the exact uses alone on request](/design-docs/adr/4.101-compact-usages-marks.md)
 - [4.102 Wait up to 30 seconds for an index_root build](/design-docs/adr/4.102-mcp-index-root-wait.md)
 - [4.103 Group compact find_usages results by file](/design-docs/adr/4.103-compact-find-usages.md)
+- [4.104 State the kinds of definition a language leaves out of its graph in an outline and a miss](/design-docs/adr/4.104-unrecorded-definitions.md)
 
 ## crates/kartta-node
 

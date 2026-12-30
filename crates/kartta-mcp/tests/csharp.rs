@@ -60,6 +60,7 @@ fn a_method_is_found_by_its_namespace_qualified_name_and_outlined_with_its_class
                     r#"<symbol name="CsharpTwice" qn="Fx.C.CsharpTwice" owner="C" kind="method" lines="4" "#,
                     r#"sig="public int CsharpTwice(int x)"/>"#,
                 ),
+                "<note>the csharp graph records no namespace - grep for one</note>",
                 "</outline>",
             ]),
         ]
@@ -1147,6 +1148,7 @@ fn a_call_on_a_primary_constructor_parameter_binds_through_its_type_in_another_p
                 r#"<symbol name="P" qn="Fx.P" kind="class" lines="3-6" sig="public partial class P(IFoo foo)"/>"#,
                 r#"<symbol name="foo" qn="Fx.P.foo" owner="P" kind="field" lines="3" sig="IFoo foo"/>"#,
                 r#"<symbol name="Here" qn="Fx.P.Here" owner="P" kind="method" lines="5" sig="public void Here()"/>"#,
+                "<note>the csharp graph records no namespace - grep for one</note>",
                 "</outline>",
             ]),
         ]
