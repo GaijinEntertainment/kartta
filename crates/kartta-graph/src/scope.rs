@@ -2276,10 +2276,9 @@ impl Cascade<'_> {
 
     // constraint: a class's table holds what its parents gave it, so a member no type of the graph above the class has
     // stands in a class the graph does not hold, and no class's namesake answers it; only a name written in full tells
-    // such a parent from a type the walk failed to find. A language writes the class a type extends as its first base,
-    // and a class outside the graph can use a trait of the tree, so a trait's member stays with the tiers
-    /// Whether the receiver's class holds no member of the name, no trait of the graph does, and it, or a type above
-    /// it, extends a class no type of the graph is named.
+    // such a parent from a type the walk failed to find
+    /// Whether the receiver's class holds no member of the name, and it, or a type above it, extends a class no type of
+    /// the graph is named, which [may take](Self::may_take_from_a_trait) not every candidate from a trait.
     pub(crate) fn inherits_from_outside_the_graph(
         &self,
         call: &Call,
@@ -2294,13 +2293,44 @@ impl Cascade<'_> {
         else {
             return false;
         };
-        let held_by_a_trait = |&at: &SymbolAt| {
-            self.class_of(at)
-                .is_some_and(|ty| self.graph.sym(ty).kind == SymbolKind::Trait)
+        let targets = &candidates.targets;
+        self.parent_outside_the_graph(class).is_some_and(|outside| {
+            targets.is_empty()
+                || !(targets.iter()).all(|&at| self.may_take_from_a_trait(outside, at))
+        })
+    }
+
+    // constraint: a class outside the graph can use a trait of the tree, and nothing the graph holds says so. A class
+    // of the tree that extends that class and uses the trait itself is a sign, though PHP lets both use it, that the
+    // class outside does not, and an abstract member hands a class no body
+    /// Whether the class `outside`, which the graph does not hold, may take the member `at` from a trait: one with a
+    /// body, of a trait that types of the graph use, none of them below `outside`.
+    fn may_take_from_a_trait(&self, outside: Str, at: SymbolAt) -> bool {
+        let Some(holder) = self.class_of(at).map(|ty| self.graph.sym(ty)) else {
+            return false;
         };
-        if candidates.targets.iter().any(held_by_a_trait) {
+        let member = self.graph.sym(at);
+        let strings = &self.graph.strings;
+        let is_abstract =
+            |head: Str| is_written_abstract(strings.resolve(head), strings.resolve(member.name));
+        if holder.kind != SymbolKind::Trait || member.signature.is_some_and(is_abstract) {
             return false;
         }
+        let mut users = (self.graph.parenting_files(holder.name).iter())
+            .flat_map(|&file| {
+                (self.graph.file(file).parents.iter())
+                    .filter(|parent| parent.written == holder.qualified_name)
+                    .map(move |parent| SymbolAt::new(file, parent.symbol))
+            })
+            .peekable();
+        users.peek().is_some()
+            && users.all(|user| self.parent_outside_the_graph(user) != Some(outside))
+    }
+
+    // constraint: a language writes the class a type extends as its first base
+    /// The name no type of the graph has that `class`, or the first type above it to write one, writes as the class it
+    /// extends: what each type extends comes before its traits.
+    fn parent_outside_the_graph(&self, class: SymbolAt) -> Option<Str> {
         let mut walked: HashSet<SymbolAt, FixedState> = HashSet::default();
         walked.insert(class);
         let mut pending = vec![class];
@@ -2310,18 +2340,17 @@ impl Cascade<'_> {
                 self.qualified_as(parent.written)
                     .filter(|&at| derives(self.graph.sym(at).kind))
             };
-            if parents
-                .first()
-                .is_some_and(|base| types_of(base).next().is_none())
+            if let Some(base) = parents.first()
+                && types_of(base).next().is_none()
             {
-                return true;
+                return Some(base.written);
             }
             pending.extend(
-                (parents.iter().flat_map(types_of))
+                (parents.iter().rev().flat_map(types_of))
                     .filter(|&at| holds_a_body(self.graph.sym(at).kind) && walked.insert(at)),
             );
         }
-        false
+        None
     }
 
     // constraint: a child reads the table its parents gave it, so the nearest declaration is the property; a parent's
@@ -2990,6 +3019,24 @@ fn field_links(links: &str) -> impl Iterator<Item = (usize, &str)> {
             .map_or((pointers, after), |after| (pointers + 1, after));
         rest = after;
         Some((pointers, name))
+    })
+}
+
+/// Whether `head`, the signature of the method `name`, has `abstract` among the modifiers right before its `function`,
+/// whatever the text of an attribute says.
+fn is_written_abstract(head: &str, name: &str) -> bool {
+    let mut modifiers = head.rmatch_indices(name).filter_map(|(at, _)| {
+        let before = head[..at].trim_end_matches(|c: char| c == '&' || c.is_whitespace());
+        let mut words = before.split_whitespace().rev();
+        words
+            .next()?
+            .eq_ignore_ascii_case("function")
+            .then_some(words)
+    });
+    modifiers.next().is_some_and(|words| {
+        words
+            .take_while(|word| word.bytes().all(|byte| byte.is_ascii_alphabetic()))
+            .any(|word| word.eq_ignore_ascii_case("abstract"))
     })
 }
 

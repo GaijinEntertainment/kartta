@@ -335,6 +335,25 @@ class Listing implements Listed {}
 
 trait Concern {
     public function fromATrait() {}
+    abstract public function withoutABody();
+    #[Label('an abstract example')] public function withABody() {}
+    #[Label('a function example')] abstract public function withoutABodyEither();
+}
+
+class Elsewhere extends \Vendor\Other {
+    use Concern, UsedBelowTheSameParent;
+}
+
+trait UsedBelowTheSameParent {
+    public function fromASibling() {}
+}
+
+class Sibling extends VendorAssert {
+    use UsedBelowTheSameParent;
+}
+
+trait Unused {
+    public function fromAnUnusedTrait() {}
 }
 
 class Test extends Middle {
@@ -342,6 +361,11 @@ class Test extends Middle {
     public function staticReceiver() { static::assertEmpty(); }
     public function holdsIt() { $this->own(); }
     public function traitHolds() { $this->fromATrait(); }
+    public function traitOnlyDeclares() { $this->withoutABody(); }
+    public function attributeSaysAbstract() { $this->withABody(); }
+    public function attributeSaysFunction() { $this->withoutABodyEither(); }
+    public function siblingUsesTheTrait() { $this->fromASibling(); }
+    public function nothingUsesTheTrait() { $this->fromAnUnusedTrait(); }
 }
 
 class Caller {
@@ -360,10 +384,126 @@ fn a_member_a_parent_outside_the_graph_can_hold_binds_no_namesake() {
 }
 
 #[test]
-fn a_member_of_a_trait_stays_with_the_tiers_under_a_parent_outside_the_graph() {
+fn a_member_of_a_trait_a_parent_outside_the_graph_may_use_stays_with_the_tiers() {
     assert_eq!(
         callees(OUTSIDE_PARENT, "App\\Test::traitHolds"),
         [("App\\Concern::fromATrait".to_owned(), 80)]
+    );
+}
+
+#[test]
+fn a_class_s_member_beside_a_trait_s_answers_no_call_a_parent_outside_the_graph_answers() {
+    let test = r"<?php
+namespace Tests;
+
+class ReportTest extends \Vendor\TestCase {
+    public function run() { $this->fail(); }
+}
+";
+    let nearer_class = r"<?php
+namespace Tests;
+
+class Job {
+    public function fail() {}
+}
+";
+    let concern = r"<?php
+namespace App;
+
+trait Concern {
+    public function fail() {}
+}
+
+class Elsewhere extends \Vendor\Other {
+    use Concern;
+}
+";
+    assert_eq!(
+        callees_in(
+            &[
+                ("tests/ReportTest.php", test),
+                ("tests/Job.php", nearer_class),
+                ("src/Concern.php", concern),
+            ],
+            "Tests\\ReportTest::run"
+        ),
+        []
+    );
+}
+
+#[test]
+fn an_abstract_member_of_a_trait_answers_no_call_a_parent_outside_the_graph_answers() {
+    assert_eq!(callees(OUTSIDE_PARENT, "App\\Test::traitOnlyDeclares"), []);
+}
+
+#[test]
+fn an_attribute_that_says_abstract_leaves_a_trait_s_member_its_body() {
+    assert_eq!(
+        callees(OUTSIDE_PARENT, "App\\Test::attributeSaysAbstract"),
+        [("App\\Concern::withABody".to_owned(), 80)]
+    );
+}
+
+#[test]
+fn an_attribute_that_says_function_leaves_a_trait_s_member_abstract() {
+    assert_eq!(
+        callees(OUTSIDE_PARENT, "App\\Test::attributeSaysFunction"),
+        []
+    );
+}
+
+#[test]
+fn a_trait_a_class_below_the_same_parent_outside_the_graph_uses_is_not_that_parent_s() {
+    assert_eq!(
+        callees(OUTSIDE_PARENT, "App\\Test::siblingUsesTheTrait"),
+        []
+    );
+}
+
+const TRAITS_THAT_USE_ONE_OUTSIDE: &str = r"<?php
+namespace App;
+
+trait Hooks {
+    use \Vendor\Helper;
+    public function fromHooks() {}
+}
+
+trait Plain {
+    public function fromPlain() {}
+}
+
+class Middle extends \Vendor\TestCase {}
+
+class UsesHooks extends Middle {
+    use Hooks;
+    public function call() { $this->fromPlain(); }
+}
+
+class UsesPlain extends \Vendor\TestCase {
+    use Plain;
+    public function call() { $this->fromHooks(); }
+}
+";
+
+#[test]
+fn the_parent_a_class_extends_goes_before_an_outside_trait_its_own_trait_uses() {
+    assert_eq!(
+        callees(TRAITS_THAT_USE_ONE_OUTSIDE, "App\\UsesPlain::call"),
+        [],
+        "the class below the same parent that uses the trait"
+    );
+    assert_eq!(
+        callees(TRAITS_THAT_USE_ONE_OUTSIDE, "App\\UsesHooks::call"),
+        [],
+        "the class of the receiver"
+    );
+}
+
+#[test]
+fn a_member_of_a_trait_no_type_uses_answers_no_call_a_parent_outside_the_graph_answers() {
+    assert_eq!(
+        callees(OUTSIDE_PARENT, "App\\Test::nothingUsesTheTrait"),
+        []
     );
 }
 
