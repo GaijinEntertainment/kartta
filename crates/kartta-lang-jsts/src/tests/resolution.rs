@@ -454,6 +454,113 @@ fn a_base_url_candidate_applies_its_dot_components() {
 }
 
 #[test]
+fn a_paths_target_that_substitutes_to_a_rooted_path_names_no_file() {
+    let files = MemoryRepository::new([
+        (
+            "bare/tsconfig.json",
+            r#"{ "compilerOptions": { "paths": { "*": ["*"] } } }"#,
+        ),
+        ("bare/scripts/m.ts", ""),
+        ("bare/a.ts", ""),
+        (
+            "dotted/tsconfig.json",
+            r#"{ "compilerOptions": { "paths": { "*": ["./*"] } } }"#,
+        ),
+        ("dotted/scripts/m.ts", ""),
+        ("dotted/a.ts", ""),
+        (
+            "rooted/tsconfig.json",
+            r#"{ "compilerOptions": { "paths": { "*": ["/*"] } } }"#,
+        ),
+        ("rooted/scripts/m.ts", ""),
+        ("rooted/a.ts", ""),
+    ]);
+    let root_relative = "import { b } from \"/scripts/m\";\n";
+    let plain = "import { b } from \"scripts/m\";\n";
+
+    let bare = resolved("bare/a.ts", root_relative, &files);
+    let bare_plain = resolved("bare/a.ts", plain, &files);
+    let dotted = resolved("dotted/a.ts", root_relative, &files);
+    let rooted = resolved("rooted/a.ts", plain, &files);
+
+    assert_eq!(includes(&bare), Vec::<&str>::new());
+    assert_eq!(imports(&bare), ["/scripts/m"]);
+    assert_eq!(includes(&bare_plain), ["bare/scripts/m.ts"]);
+    assert_eq!(includes(&dotted), ["dotted/scripts/m.ts"]);
+    assert_eq!(includes(&rooted), Vec::<&str>::new());
+}
+
+#[test]
+fn a_paths_candidate_applies_the_dot_components_of_its_capture() {
+    let files = MemoryRepository::new([
+        (
+            "web/tsconfig.json",
+            r#"{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }"#,
+        ),
+        ("web/lib/b.ts", ""),
+        ("web/src/c.ts", ""),
+        ("web/src/a.ts", ""),
+        ("lib/b.ts", ""),
+    ]);
+    let source = "import { b } from \"@/../lib/b\";\n\
+                  import { c } from \"@/./c\";\n\
+                  import { d } from \"@/c\";\n\
+                  import { e } from \"@/../../../lib/b\";\n";
+
+    let extraction = resolved("web/src/a.ts", source, &files);
+
+    assert_eq!(
+        includes(&extraction),
+        ["web/lib/b.ts", "web/src/c.ts", "web/src/c.ts"]
+    );
+    assert_eq!(imports(&extraction), ["@/../../../lib/b"]);
+}
+
+#[test]
+fn a_paths_target_is_relative_to_the_base_url_not_to_the_config() {
+    let files = MemoryRepository::new([
+        (
+            "web/tsconfig.json",
+            r#"{ "compilerOptions": { "baseUrl": "./app", "paths": { "@/*": ["./lib/*"] } } }"#,
+        ),
+        ("web/app/lib/both.ts", ""),
+        ("web/lib/both.ts", ""),
+        ("web/lib/beside_the_config.ts", ""),
+        ("web/app/main.ts", ""),
+    ]);
+
+    let extraction = resolved(
+        "web/app/main.ts",
+        "import { b } from \"@/both\";\nimport { c } from \"@/beside_the_config\";\n",
+        &files,
+    );
+
+    assert_eq!(includes(&extraction), ["web/app/lib/both.ts"]);
+    assert_eq!(imports(&extraction), ["@/beside_the_config"]);
+}
+
+#[test]
+fn a_package_map_refuses_the_dot_components_of_a_capture() {
+    let files = MemoryRepository::new([
+        (
+            "app/package.json",
+            r##"{ "name": "app", "imports": { "#app/*": "./src/*" }, "exports": { "./ui/*": "./src/ui/*" } }"##,
+        ),
+        ("app/src/ui/modal.ts", ""),
+        ("app/lib/b.ts", ""),
+        ("app/src/main.ts", ""),
+    ]);
+
+    let extraction = resolved(
+        "app/src/main.ts",
+        "import \"#app/../lib/b\";\nimport \"#app/./ui/modal\";\nimport \"app/ui/./modal\";\n",
+        &files,
+    );
+
+    assert_eq!(includes(&extraction), Vec::<&str>::new());
+}
+
+#[test]
 fn a_jsconfig_governs_as_a_tsconfig_and_yields_to_one_beside_it() {
     let served = r#"{ "compilerOptions": { "paths": { "/*": ["./*"] } } }"#;
     let files = MemoryRepository::new([
