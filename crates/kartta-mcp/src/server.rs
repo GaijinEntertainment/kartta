@@ -1856,9 +1856,9 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     of these counts appears only when it is not zero: unexpanded= the records at the hops limit whose own \
     callers, callees or importers were not followed, turned_away= what a node cap turned away, \
     below_confidence= what min_confidence dropped, ambiguous= the calls or uses of the name that bound no \
-    definition because several may be meant, the first 20 listed as <ambiguous/> records in find_callers and \
+    definition and may mean the symbol, the first 20 listed as <ambiguous/> records in find_callers and \
     find_references, those in files that see the symbol first, excluded= what a filter of the call (excludes, \
-    skip_dotfiles, sites_under) left out, and unresolved= the calls into code the graph does not hold. \
+    skip_dotfiles, sites_under) left out, and unresolved= calls that bound no definition the graph holds. \
     Intent map: a file by name -> find_files; files matching a glob -> glob_files; list one \
     directory -> list_dir; lines matching a regex / quote exact code -> grep; where is X \
     defined -> find_symbols; files a task in words touches -> task_files; is there code for a need \

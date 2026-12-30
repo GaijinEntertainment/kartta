@@ -858,8 +858,8 @@ The fields of [`Walk`](#walk), and:
   in the order the walk expanded their callers and each caller's calls by name before its local calls, at most the
   params' `unbound`. Absent when it lists none.
 - `ambiguous` (integer, optional): For a walk over callers, the calls of the root's name that bound no definition
-  because several definitions of the name may be meant: any of them may call the root, and none is in `reached`. Absent
-  when none.
+  because several definitions of the name may be meant, or because no C++ include of their file reaches the root, the
+  one method of the name: any of them may call the root, and none is in `reached`. Absent when none.
 - `file_scope` (array of [`FileScope`](#filescope), optional): For a walk over callers, the files whose top level calls
   or uses the name of a symbol the walk expanded and sees it, each once, at its nearest `depth`, nearest first, then in
   path order. `below_confidence` also counts the files the floor left out, at each expanded symbol a file names until
@@ -973,8 +973,8 @@ A symbol a name also selects that a references answer passed over.
 - `below_confidence` (integer, always): The sites under the confidence floor, and the files of `file_scope` under it.
 - `counts` ([`SiteCounts`](#sitecounts), always): The sites that pass the confidence floor, by kind, whatever access is
   kept.
-- `ambiguous` (integer, always): The calls of the symbol's name that bound no definition because several definitions of
-  the name may be meant, and the uses of a member's name on a value whose type the graph could not follow.
+- `ambiguous` (integer, always): The calls of the symbol's name that a walk over its callers counts as `ambiguous`, and
+  the uses of a member's name on a value whose type the graph could not follow.
 - `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses the symbol's name
   and sees the symbol, in path order. They are no sites: the graph keeps one line for each and no record of how it
   touches the symbol, so neither `limit` nor `access` bounds them. Absent when none.
@@ -988,7 +988,8 @@ A symbol a name also selects that a references answer passed over.
 
 ### Ambiguous
 
-A call or a use of the symbol's name that bound no definition, since several may be meant.
+A call or a use of the symbol's name that bound no definition, since several may be meant or, for a call, since no C++
+include of its file reaches the symbol.
 
 - `site_of` ([`Definition`](#definition), always): The definition whose body holds the call or the use.
 - `line` (integer, always): The line of the call or the use.

@@ -2134,7 +2134,7 @@ impl<'g> Cascade<'g> {
         (self.graph.strings.get(last).into_iter()).flat_map(|last| self.named_types(last))
     }
 
-    fn named_types(&self, name: Str) -> impl Iterator<Item = SymbolAt> {
+    pub(crate) fn named_types(&self, name: Str) -> impl Iterator<Item = SymbolAt> {
         (self.named(name).iter().copied()).filter(|&at| self.graph.sym(at).kind.is_type())
     }
 
@@ -2663,12 +2663,9 @@ impl<'g> Cascade<'g> {
                 .ok_or(Miss::NotAdmitted);
         }
         match one_callable().filter(|_| self.bodies_values(call, candidates).next().is_none()) {
-            Some(at)
-                if self.can_bind_by_name(call, at) && self.is_pasted_where_called(call, at) =>
-            {
-                Ok((at, confidence::UNIQUE))
-            }
-            Some(_) => Err(Miss::NotAdmitted),
+            Some(at) if !self.can_bind_by_name(call, at) => Err(Miss::NotAdmitted),
+            Some(at) if self.is_pasted_where_called(call, at) => Ok((at, confidence::UNIQUE)),
+            Some(_) => Err(Miss::NotIncluded),
             None => self
                 .one_type_outside_tests(call, &shape, targets)
                 .filter(|&at| self.is_in_the_caller_s_scope(call, at))

@@ -134,8 +134,9 @@ type Walk struct {
 	// callers and each caller's calls by name before its local calls, at most the params' Unbound.
 	Unbound []Unbound `json:"unbound,omitempty"`
 	// Ambiguous counts, for a walk over callers, the calls of the root's name that bound no definition because several
-	// definitions of the name may be meant: any of them may call the root, and none is among Reached. It is the root's
-	// alone, so every depth counts the same, and absent when 0.
+	// definitions of the name may be meant, or because no C++ include of their file reaches the root, the one method of
+	// the name: any of them may call the root, and none is among Reached. It is the root's alone, so every depth counts
+	// the same, and absent when 0.
 	Ambiguous int `json:"ambiguous,omitempty"`
 	// FileScope lists, for a walk over callers, the files whose top level calls or uses the name of a symbol the walk
 	// expanded and sees it, each once, at its nearest Depth, nearest first, then in path order. BelowConfidence also
@@ -372,9 +373,9 @@ type References struct {
 	BelowConfidence int `json:"below_confidence"`
 	// Counts counts the sites that pass the confidence floor by kind, whatever access is kept.
 	Counts SiteCounts `json:"counts"`
-	// Ambiguous counts the calls of the symbol's name that bound no definition because several definitions of the name
-	// may be meant, and the uses of a member's name on a value whose type the graph could not follow, which bound no
-	// definition: any of them may take this one.
+	// Ambiguous counts the calls of the symbol's name that a walk over its callers counts as Walk.Ambiguous, and the
+	// uses of a member's name on a value whose type the graph could not follow, which bound no definition: any of them
+	// may take this one.
 	Ambiguous int `json:"ambiguous"`
 	// FileScope lists the files whose top level calls or uses the symbol's name and sees the symbol, in path order. They
 	// are no sites: the graph keeps one line for each and not how it touches the symbol, so neither Limit nor Access
@@ -399,7 +400,8 @@ type References struct {
 	LocalValue bool `json:"local_value,omitempty"`
 }
 
-// AmbiguousSite is a call or a use of a symbol's name that bound no definition, since several may be meant.
+// AmbiguousSite is a call or a use of a symbol's name that bound no definition, since several may be meant or, for a
+// call, since no C++ include of its file reaches the symbol.
 type AmbiguousSite struct {
 	SiteOf Definition `json:"site_of"`
 	Line   int        `json:"line"`

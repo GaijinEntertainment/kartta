@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::iter;
@@ -399,11 +400,13 @@ const CALLERS_AMBIGUOUS_CUT: &str = "a fixed cap cut these ambiguous records, an
 const REFERENCES_AMBIGUOUS_CUT: &str = "a fixed cap cut these ambiguous records, and no parameter raises it - \
     a narrower sites_under lists the first 20 under it";
 
-/// The calls and uses of a symbol's name a match counts as ambiguous: how many, the listed ones a filter of the call
-/// kept, how many it kept of all of them, and how many of those listed its `sites_under` left out; and the calls of
-/// its name left ambiguous at a count of arguments the symbol does not take.
+/// The calls and uses of a symbol's name a match counts as ambiguous: how many, how many of them are calls whose file
+/// has no include that reaches the symbol, the listed ones a filter of the call kept, how many it kept of all of them,
+/// and how many of those listed its `sites_under` left out; and the calls of its name left ambiguous at a count of
+/// arguments the symbol does not take.
 struct AmbiguousSites<'a, 'g> {
     total: usize,
+    not_included: usize,
     other_arity: usize,
     kept: Vec<&'a Ambiguous<'g>>,
     kept_total: usize,
@@ -419,6 +422,7 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
         let kept_total = kept.len() + under_it.count();
         Self {
             total: references.ambiguous,
+            not_included: references.not_included,
             other_arity: references.ambiguous_other_arity,
             kept,
             kept_total,
@@ -430,6 +434,7 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
     fn of_walk(walk: &'a Walk<'g>) -> Self {
         Self {
             total: walk.ambiguous,
+            not_included: walk.not_included,
             other_arity: walk.ambiguous_other_arity,
             kept: walk.ambiguous_sites.iter().collect(),
             kept_total: walk.ambiguous,
@@ -443,6 +448,7 @@ impl<'a, 'g> AmbiguousSites<'a, 'g> {
         element
             .count("ambiguous", self.total)
             .optional("ambiguous_shown", (self.total > shown).then_some(shown))
+            .count("ambiguous_not_included", self.not_included)
             .count("ambiguous_excluded", self.excluded)
             .count("ambiguous_other_arity", self.other_arity)
     }
@@ -1738,6 +1744,19 @@ fn self_call(call: SelfCall) -> String {
         .close()
 }
 
+/// Why `total` calls of a name bound no definition: `not_included` of them since no include of their file reaches the
+/// one method of the name, the others for the reason `several` words.
+pub(crate) fn why_unbound(several: &str, total: usize, not_included: usize) -> Cow<'_, str> {
+    const NOT_INCLUDED: &str = "no include of their file reaches the method";
+    if not_included == 0 {
+        several.into()
+    } else if not_included == total {
+        NOT_INCLUDED.into()
+    } else {
+        format!("{several} or {NOT_INCLUDED}").into()
+    }
+}
+
 /// Why the root of a walk may have no callers: the callers the confidence floor dropped, else, for a function its
 /// extraction lists as a local, that the graph of `family` records none of its uses as a value, else the ambiguous
 /// calls of its name that may call it, else what it is; its recorded uses as a value take the place of what it is and
@@ -1745,6 +1764,7 @@ fn self_call(call: SelfCall) -> String {
 fn no_callers(family: &str, walk: &Walk<'_>) -> String {
     let Walk {
         ambiguous,
+        not_included,
         below_confidence,
         ..
     } = *walk;
@@ -1792,9 +1812,14 @@ fn no_callers(family: &str, walk: &Walk<'_>) -> String {
         } else {
             "no call binds it"
         };
+        let why = why_unbound(
+            "several definitions of the name may be meant",
+            ambiguous,
+            not_included,
+        );
         return format!(
-            "{binds} - ambiguous counts the calls of its name that bound none because several definitions of the name \
-             may be meant, and any of them may call this {kind}; the ambiguous records name them, and {otherwise}"
+            "{binds} - ambiguous counts the calls of its name that bound none because {why}, and any of them may call \
+             this {kind}; the ambiguous records name them, and {otherwise}"
         );
     }
     if let Some(held) = held {

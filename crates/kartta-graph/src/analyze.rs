@@ -175,6 +175,8 @@ pub struct SegmentSymbol<'g> {
     /// The calls of its name that [`Walk::ambiguous`](crate::Walk::ambiguous) counts for a walk from it: any of them
     /// may call it, and neither `callers` nor `blast` holds them.
     pub ambiguous: usize,
+    /// The calls of its name that [`Walk::not_included`](crate::Walk::not_included) counts for a walk from it.
+    pub not_included: usize,
     /// The calls of its name that [`Walk::ambiguous_other_arity`](crate::Walk::ambiguous_other_arity) counts for a
     /// walk from it, which [`ambiguous`](Self::ambiguous) leaves out.
     pub ambiguous_other_arity: usize,
@@ -368,7 +370,7 @@ impl<'g> Analysis<'g> {
         let unresolved = self.calls.unresolved() - unresolved_before;
         let blast = self.blast(at, includers, dependents_of);
         let value_reads = self.calls.value_reads(root, floor);
-        let (ambiguous, ambiguous_other_arity) = self.calls.ambiguous_calls(root);
+        let ambiguous = self.calls.ambiguous_calls(root);
         let (file_scope, file_scope_below_confidence) =
             self.graph.file_scope_of(&self.calls, root, floor);
 
@@ -377,8 +379,9 @@ impl<'g> Analysis<'g> {
             callers,
             users,
             users_unresolved,
-            ambiguous,
-            ambiguous_other_arity,
+            ambiguous: ambiguous.total,
+            not_included: ambiguous.not_included,
+            ambiguous_other_arity: ambiguous.other_arity,
             callees: DirectCalls::of(self.graph, &outgoing, floor, call_limit),
             unresolved,
             blast,

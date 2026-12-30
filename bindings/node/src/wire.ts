@@ -689,8 +689,9 @@ export type Walk = {
 	unbound?: Unbound[];
 	/**
 	 * For a walk over callers, the calls of the root's name that bound no definition because several definitions of the
-	 * name may be meant: any of them may call the root, and none is in `reached`. It is the root's alone, so every depth
-	 * counts the same; absent when none.
+	 * name may be meant, or because no C++ include of their file reaches the root, the one method of the name: any of
+	 * them may call the root, and none is in `reached`. It is the root's alone, so every depth counts the same; absent
+	 * when none.
 	 */
 	ambiguous?: number;
 	/**
@@ -912,9 +913,8 @@ export type References = {
 	/** The sites that pass the confidence floor, by kind, whatever access is kept. */
 	counts: SiteCounts;
 	/**
-	 * The calls of the symbol's name that bound no definition because several definitions of the name may be meant,
-	 * and the uses of a member's name on a value whose type the graph could not follow: any of them may take this
-	 * symbol.
+	 * The calls of the symbol's name that a walk over its callers counts as {@link Walk}'s `ambiguous`, and the uses of
+	 * a member's name on a value whose type the graph could not follow: any of them may take this symbol.
 	 */
 	ambiguous: number;
 	/**
@@ -950,7 +950,10 @@ export type References = {
 	local_value?: boolean;
 };
 
-/** A call or a use of a symbol's name that bound no definition, since several may be meant. */
+/**
+ * A call or a use of a symbol's name that bound no definition, since several may be meant or, for a call, since no C++
+ * include of its file reaches the symbol.
+ */
 export type AmbiguousSite = {
 	site_of: Definition;
 	line: number;

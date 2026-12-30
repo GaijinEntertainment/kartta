@@ -3019,6 +3019,145 @@ fn a_call_binds_the_one_callable_no_include_reaches_where_includes_name_modules(
     );
 }
 
+/// The one `draw` of the tree, a member of `ui::Widget`, with a class `ui::Panel` that derives from it, a class
+/// `Gadget` without the method beside an alias `Canvas` of `Widget`, a class `net::Widget` without it, a class `Link`
+/// that derives from that one, and `callers`.
+fn one_drawing_widget(callers: impl IntoIterator<Item = Extraction>) -> Graph {
+    let mut panel = class_in("ui", "Panel", 1, 3);
+    panel.parents = vec!["Widget".to_owned()];
+    let mut link = Symbol::new("Link", SymbolKind::Class, 1, 3);
+    link.parents = vec!["net::Widget".to_owned()];
+    let mut canvas = Symbol::new("Canvas", SymbolKind::TypeAlias, 5, 5);
+    canvas.value_types = vec!["Widget".to_owned()];
+    let mut files = vec![
+        header("ui/widget.h", widget_in("ui"), &[]),
+        header("ui/panel.h", vec![panel], &["ui/widget.h"]),
+        header(
+            "ui/gadget.h",
+            vec![Symbol::new("Gadget", SymbolKind::Class, 1, 3), canvas],
+            &[],
+        ),
+        header("net/widget.h", vec![class_in("net", "Widget", 1, 3)], &[]),
+        header("net/link.h", vec![link], &["net/widget.h"]),
+    ];
+    files.extend(callers);
+    graph_of(cpp(), &files)
+}
+
+/// The calls of `Widget::draw` that no include of their file reaches, as its walk over callers and its references count
+/// them and list their lines.
+fn drawn_past_the_includes(graph: &Graph) -> Vec<String> {
+    let walk = graph
+        .callers("Widget::draw", Limits::new(1).with_ambiguous(10))
+        .expect("the method is defined");
+    let references = graph
+        .references("Widget::draw", SiteQuery::new(10))
+        .expect("the method is defined");
+    assert_eq!(reached(&walk), Vec::<String>::new());
+    assert_eq!(walk.ambiguous_sites, references.ambiguous_sites);
+    let listed: Vec<String> = (walk.ambiguous_sites.iter())
+        .map(|site| format!("{}:{}", site.site_of.file, site.line))
+        .collect();
+    assert_eq!(
+        [
+            walk.ambiguous,
+            walk.not_included,
+            references.ambiguous,
+            references.not_included
+        ],
+        [listed.len(); 4]
+    );
+    listed
+}
+
+#[test]
+fn a_method_counts_the_calls_on_its_class_or_one_below_that_no_include_of_their_file_reaches() {
+    let graph = one_drawing_widget([
+        including(
+            "app/typed.cpp",
+            &["ui/gadget.h"],
+            vec![
+                member_call(0, "Widget", "draw", 2),
+                member_call(0, "ui::Widget", "draw", 3),
+                member_call(0, "Panel", "draw", 4),
+                member_call(0, "", "draw", 5),
+                member_call(0, "Gadget", "draw", 6),
+                member_call(0, "Foreign", "draw", 7),
+                call(0, "draw", 8),
+                member_call(0, "Canvas", "draw", 9),
+                member_call(0, "net::Widget", "draw", 10),
+                member_call(0, "net::Panel", "draw", 11),
+                member_call(0, "Link", "draw", 12),
+            ],
+        ),
+        including("app/untyped.cpp", &[], vec![member_call(0, "", "draw", 2)]),
+    ]);
+
+    assert_eq!(
+        drawn_past_the_includes(&graph),
+        [
+            "app/typed.cpp:2",
+            "app/typed.cpp:3",
+            "app/typed.cpp:4",
+            "app/typed.cpp:5",
+            "app/typed.cpp:9"
+        ],
+        "a call on a value of unknown class counts only in a file that makes a call on the method's class"
+    );
+    let missed = graph
+        .callees("run", Limits::new(1).with_unbound(10))
+        .expect("the caller is defined");
+    assert_eq!(missed.unresolved, 11);
+    assert!(
+        (missed.unbound.iter()).all(|call| call.miss.label() == "not_admitted"),
+        "{:?}",
+        missed.unbound
+    );
+}
+
+#[test]
+fn a_method_counts_no_call_on_a_namesake_of_its_class_that_the_call_s_file_reaches() {
+    let on_a_widget = || vec![member_call(0, "Widget", "draw", 2)];
+    let graph = one_drawing_widget([
+        including("net/link.cpp", &["net/widget.h"], on_a_widget()),
+        including("net/pasted.inc", &[], on_a_widget()),
+        including(
+            "net/all.cpp",
+            &["net/widget.h", "net/pasted.inc"],
+            vec![member_call(0, "", "draw", 2)],
+        ),
+        header(
+            "web/widget.h",
+            vec![Symbol::new("Widget", SymbolKind::TypeAlias, 1, 1)],
+            &[],
+        ),
+        including("web/page.cpp", &["web/widget.h"], on_a_widget()),
+    ]);
+
+    assert_eq!(drawn_past_the_includes(&graph), Vec::<String>::new());
+}
+
+#[test]
+fn a_free_function_counts_no_call_that_no_include_of_its_file_reaches() {
+    let graph = graph_of(
+        cpp(),
+        &[
+            including(
+                "app/main.cpp",
+                &[],
+                vec![call(0, "crc32", 2), member_call(0, "", "crc32", 3)],
+            ),
+            file("lib/crc.cpp", vec![function("crc32", 1)], Vec::new()),
+        ],
+    );
+    let walk = graph
+        .callers("crc32", Limits::new(1).with_ambiguous(10))
+        .expect("the function is defined");
+
+    assert_eq!((walk.ambiguous, walk.not_included), (0, 0));
+    assert_eq!(walk.ambiguous_sites, []);
+}
+
 fn header(path: &str, symbols: Vec<Symbol>, includes: &[&str]) -> Extraction {
     let mut extraction = file(path, symbols, Vec::new());
     extraction.includes = includes

@@ -15,7 +15,7 @@ use super::{
     FileUsers, ImplementorsLeftOut, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject,
     USE_FILES, Usages, Used, WALKED,
 };
-use crate::render::{Graphless, SUGGESTIONS, kind, span};
+use crate::render::{Graphless, SUGGESTIONS, kind, span, why_unbound};
 use crate::server::compact::{counted, echoed, left_out_line};
 
 /// How many bytes an answer holds before its sections are cut: a client moves a tool result past 50,000 characters out
@@ -51,6 +51,9 @@ const NO_DEFINITION: &str =
 
 /// How many of the sites that bound no definition a section lists.
 const AMBIGUOUS_LISTED: usize = crate::render::AMBIGUOUS_LISTED;
+
+/// Why a call or a use of a name that several definitions have bound none.
+const SEVERAL: &str = "several may be meant";
 
 /// What follows the path of a file that is gone or no longer has the size the index read.
 const CHANGED: &str = " (changed since indexed)";
@@ -650,8 +653,9 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
             ("call or use", "calls or uses")
         };
         let head = format!(
-            "{} of the name bound no definition, since several may be meant; nearest the definition first:",
-            counted(usages.ambiguous_total, noun.0, noun.1)
+            "{} of the name bound no definition, since {}; nearest the definition first:",
+            counted(usages.ambiguous_total, noun.0, noun.1),
+            why_unbound(SEVERAL, usages.ambiguous_total, usages.not_included)
         );
         let sites = unbound(usages, &usages.ambiguous, usages.ambiguous_total, head);
         draft.pieces.push(Piece::Unbound(sites));
@@ -665,8 +669,7 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
     if !usages.ambiguous_uses.is_empty() {
         let uses = usages.ambiguous_uses.len();
         let head = format!(
-            "{} of the name outside a call bound no definition, since several may be meant; nearest the definition \
-             first:",
+            "{} of the name outside a call bound no definition, since {SEVERAL}; nearest the definition first:",
             counted(uses, "use", "uses")
         );
         let sites = unbound(usages, &usages.ambiguous_uses, uses, head);
@@ -845,11 +848,11 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
     }
     if !users.ambiguous.is_empty() {
         let total: usize = users.ambiguous.iter().map(|(_, count)| count).sum();
-        let names = (users.ambiguous.iter()).map(|(name, count)| format!("{name} {count}"));
         draft.line(format!(
-            "{} of these names bound no definition, since several may be meant: {}",
+            "{} of these names bound no definition, since {}: {}",
             counted(total, "call", "calls"),
-            named(names)
+            why_unbound(SEVERAL, total, users.not_included),
+            named((users.ambiguous.iter()).map(|(name, count)| format!("{name} {count}")))
         ));
     }
     if !users.ambiguous_other_arity.is_empty() {
@@ -926,8 +929,9 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
         }
         if symbol.ambiguous > 0 {
             draft.line(format!(
-                "{} of its name bound no definition, since several may be meant",
-                counted(symbol.ambiguous, "call", "calls")
+                "{} of its name bound no definition, since {}",
+                counted(symbol.ambiguous, "call", "calls"),
+                why_unbound(SEVERAL, symbol.ambiguous, symbol.not_included)
             ));
         }
         if symbol.ambiguous_other_arity > 0 {

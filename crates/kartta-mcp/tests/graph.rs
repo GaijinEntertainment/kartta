@@ -15,7 +15,7 @@ use std::fmt::Write;
 
 use serde_json::{Value, json};
 
-use common::{Client, go_module, rooted, tree};
+use common::{AN_INCLUDE_TWO_HEADERS_MATCH, Client, go_module, rooted, tree};
 
 const NOT_HELD: &str =
     "no indexed language claims this file, so no code graph holds it - read or grep it";
@@ -7184,6 +7184,72 @@ fn find_callers_and_find_references_count_the_ambiguous_calls_a_count_of_argumen
         ),
         "a call whose count Grid.size takes is one of its ambiguous calls: {}",
         answers[2]
+    );
+}
+
+#[test]
+fn find_callers_and_find_references_name_the_calls_that_no_include_of_their_file_lets_bind() {
+    let answers = answers_over(
+        AN_INCLUDE_TWO_HEADERS_MATCH,
+        &[
+            ("find_callers", json!({"name": "refreshLayouts"})),
+            ("find_references", json!({"name": "refreshLayouts"})),
+            ("find_callees", json!({"name": "onTheme"})),
+        ],
+    );
+
+    for answer in &answers[..2] {
+        assert!(
+            answer.contains(" total=\"0\" ambiguous=\"2\" ambiguous_not_included=\"2\">\n"),
+            "{answer}"
+        );
+        for (holder, line) in [("onResize", 5), ("onTheme", 10)] {
+            assert!(
+                answer.contains(&format!(
+                    "<ambiguous name=\"{holder}\" loc=\"game/resize.cpp:"
+                )) && answer.contains(&format!(" at=\"{line}\"")),
+                "{answer}"
+            );
+        }
+    }
+    assert!(
+        answers[0].contains(
+            "no call binds it - ambiguous counts the calls of its name that bound none because no include of their \
+             file reaches the method, and any of them may call this method; the ambiguous records name them, and if \
+             none of them calls it, it is an entry point, dead code, or reached by dynamic dispatch"
+        ),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[2].contains(
+            "<unresolved name=\"refreshLayouts\" receiver=\"WidgetManager\" at=\"10\" miss=\"not_admitted\"/>"
+        ),
+        "{}",
+        answers[2]
+    );
+}
+
+#[test]
+fn find_callers_gives_both_reasons_the_calls_of_a_method_bound_none() {
+    let answers = answers_over(
+        &[
+            ("canvas.h", "@interface Canvas\n- (void)paint;\n@end\n"),
+            ("other.h", "struct Other { void paint() {} };\n"),
+            ("app.mm", "void run(Canvas *x) { [x paint]; }\n"),
+            ("q.cpp", "void two() { q.paint(); }\n"),
+        ],
+        &[("find_callers", json!({"name": "Canvas::paint"}))],
+    );
+
+    assert!(
+        answers[0].contains(" ambiguous=\"2\" ambiguous_not_included=\"1\">\n")
+            && answers[0].contains(
+                "because several definitions of the name may be meant or no include of their file reaches the method, \
+                 and any of them may call this method"
+            ),
+        "{}",
+        answers[0]
     );
 }
 

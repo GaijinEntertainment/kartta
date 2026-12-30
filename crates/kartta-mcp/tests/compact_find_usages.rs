@@ -17,7 +17,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use common::{Client, read_from, rooted, tree};
+use common::{AN_INCLUDE_TWO_HEADERS_MATCH, Client, read_from, rooted, tree};
 
 /// A Go module: an interface, a type that implements it by its methods, a constructor and a method, and a command
 /// that calls them, one call in a closure and one through the interface, with a test that calls the command's
@@ -1877,6 +1877,42 @@ fn a_symbol_a_file_and_a_span_count_the_calls_of_a_name_whose_count_of_arguments
         span.ends_with(
             "\n1 call of its name bound no definition at a count of arguments it does not take; none of them can \
              call it"
+        ),
+        "{span}"
+    );
+}
+
+#[test]
+fn a_method_a_file_and_a_span_count_the_calls_that_no_include_of_their_file_lets_bind() {
+    let tree = tree(AN_INCLUDE_TWO_HEADERS_MATCH);
+    let mut client = compact(tree.path());
+
+    let method = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "WidgetManager.refreshLayouts"}),
+    );
+    let file = usages(&mut client, tree.path(), &json!({"of": "ui/manager.cpp"}));
+    let span = usages(&mut client, tree.path(), &json!({"of": "ui/manager.cpp:5"}));
+
+    assert_eq!(
+        method,
+        "== WidgetManager::refreshLayouts (cpp method) ui/manager.cpp:5: no bound use\n\
+         2 calls of the name bound no definition, since no include of their file reaches the method; nearest the \
+         definition first:\n\
+         \x20 game/resize.cpp:5: g_widgets->refreshLayouts(1);  [call in onResize]\n\
+         \x20 game/resize.cpp:10: manager->refreshLayouts(2);  [call in onTheme]"
+    );
+    assert!(
+        file.ends_with(
+            "\n2 calls of these names bound no definition, since no include of their file reaches the method: \
+             refreshLayouts 2"
+        ),
+        "{file}"
+    );
+    assert!(
+        span.ends_with(
+            "\n2 calls of its name bound no definition, since no include of their file reaches the method"
         ),
         "{span}"
     );

@@ -23,6 +23,9 @@ pub enum Miss {
     /// than the one outside the graph that the receiver names, or, for a call from outside test code, a test definition
     /// that is the one callable of the name.
     NotAdmitted,
+    /// One callable has the name, and where includes paste text, no include of the caller's file, or of a file that
+    /// includes it, reaches that callable. Answers and counts write it as [`NotAdmitted`](Self::NotAdmitted).
+    NotIncluded,
     /// Several definitions of the name may be meant, and neither scope nor nearness picks one, or, for a call from
     /// outside test code, nearness picks a test definition.
     Ambiguous,
@@ -40,7 +43,7 @@ impl Miss {
             Self::ExternalImport => "external_import",
             Self::NotExported => "not_exported",
             Self::Undefined => "undefined",
-            Self::NotAdmitted => "not_admitted",
+            Self::NotAdmitted | Self::NotIncluded => "not_admitted",
             Self::Ambiguous => "ambiguous",
             Self::PastBound => "past_bound",
         }
@@ -57,7 +60,7 @@ pub struct Misses {
     pub not_exported: usize,
     /// The sites [`Miss::Undefined`] names.
     pub undefined: usize,
-    /// The sites [`Miss::NotAdmitted`] names.
+    /// The sites [`Miss::NotAdmitted`] and [`Miss::NotIncluded`] name.
     pub not_admitted: usize,
     /// The sites [`Miss::Ambiguous`] names.
     pub ambiguous: usize,
@@ -74,12 +77,16 @@ impl Misses {
             Miss::ExternalImport => &mut self.external_import,
             Miss::NotExported => &mut self.not_exported,
             Miss::Undefined => &mut self.undefined,
-            Miss::NotAdmitted => &mut self.not_admitted,
+            Miss::NotAdmitted | Miss::NotIncluded => &mut self.not_admitted,
             Miss::Ambiguous => &mut self.ambiguous,
             Miss::PastBound => &mut self.past_bound,
         };
         *count += 1;
-        if matches!(miss, Miss::Undefined | Miss::NotAdmitted) && call.receiver.is_some() {
+        if matches!(
+            miss,
+            Miss::Undefined | Miss::NotAdmitted | Miss::NotIncluded
+        ) && call.receiver.is_some()
+        {
             self.through_a_receiver += 1;
         }
     }

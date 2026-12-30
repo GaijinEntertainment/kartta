@@ -18,7 +18,7 @@ use crate::resolution::Miss;
 use crate::resolve::{Bound, Call, Cascade, derived, derives};
 use crate::stored::{Parent, StoredSymbol, SymbolAt, VALUE_TYPE_SEPARATOR};
 use crate::strings::Str;
-use crate::twins::{Twin, kept, names_one_scope, unargued};
+use crate::twins::{Twin, holder_depth, kept, names_one_scope, unargued};
 
 /// The distance [`Cascade::distance_from`] gives a definition in a file that the file it measures from neither is,
 /// includes nor shares a directory with.
@@ -1891,6 +1891,52 @@ impl Cascade<'_> {
         }
         let closure = self.closure(file);
         kept(owned, |at| closure.binary_search(&at.file).is_ok())
+    }
+
+    // constraint: a file that reaches the method's class reaches a declaration of the method, so a type of the owner's
+    // name that the file reaches is another one, and a call on it runs no method of this one
+    /// Whether `call`, a [`Miss::NotIncluded`] through a receiver, may run the method at `at`: it is on the method's
+    /// owner, and no include of its file, or of a file that includes it, reaches a type of the owner's name.
+    pub(crate) fn may_run_unincluded(&self, call: &Call, at: SymbolAt) -> bool {
+        let Some(owner) = self.owner(at) else {
+            return false;
+        };
+        let reaches_a_namesake =
+            |file| (self.named_types(owner)).any(|class| self.reaches(file, class.file));
+        !reaches_a_namesake(call.file)
+            && !(self.graph.includers_of(call.file)).any(reaches_a_namesake)
+            && self.is_on(call, (owner, self.scope_around(at)))
+    }
+
+    // constraint: a value of unknown class is most often of another class than the one owner of the name, but not where
+    // its file makes a call on that owner
+    /// Whether the class of `call`'s operand is `owner`, a class by its bare and its qualified name, or one below it,
+    /// or is unknown in a file that makes a call on `owner`. A path names each class whose qualified name it ends.
+    fn is_on(&self, call: &Call, (owner, qualified): (Str, &str)) -> bool {
+        let strings = &self.graph.strings;
+        let names =
+            |path: &str, class: &str| holder_depth(class, unargued(path), class, "::").is_some();
+        let written = call
+            .receiver
+            .map_or("", |receiver| strings.resolve(receiver));
+        let class = fields_spelled(written).map_or_else(
+            || (!written.is_empty()).then_some(Cow::Borrowed(written)),
+            |chain| (self.class_of_fields(call, chain)).map(|(_, spelled)| spelled),
+        );
+        let Some(class) = class else {
+            return (self.graph.file(call.file).calls.iter())
+                .filter_map(|call| call.receiver)
+                .any(|receiver| names(strings.resolve(receiver), qualified));
+        };
+        let aliased = self.aliased_spelling(call, &class);
+        let class = aliased.as_deref().unwrap_or(&class);
+        names(class, qualified)
+            || (strings.get(last_segment(unargued(class))).into_iter())
+                .flat_map(|class| self.named_types(class))
+                .filter(|&ty| names(class, self.qualified_name(ty)))
+                .filter_map(|ty| self.type_ancestors(ty))
+                .filter_map(|up| up.qualified_per_base.get(&owner).copied().flatten())
+                .any(|base| strings.resolve(base) == qualified)
     }
 
     pub(crate) fn member_of_the_receiver_s_owner(

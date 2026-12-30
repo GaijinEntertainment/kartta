@@ -171,14 +171,15 @@ stale when another file changes.
 - `Graph::callers` and `Graph::callees`: the callers or callees of a callable, to a depth, above a confidence floor and
   under a symbol cap, counting what the cap, the depth bound and the floor left out. Each also gives the callable's call
   of itself, which the symbols reached do not list. The callers also count the calls of the callable's name that bound
-  none because several of its definitions may be meant.
+  none because several of its definitions may be meant, or because no C++ include of their file reaches the one method
+  of the name.
 
 - `Graph::references`: the sites that call or use a symbol, a field included, by file and line, each marked a read, a
   write, an update or a use as a type. It can keep one access, where the readers take the updates and the uses as a type
   too, the writers take the updates too, the updates and the uses as a type stand alone, and none keeps a call. It
   counts every site by kind whatever it keeps. It also counts what the floor and the limit left out, the uses of a
   member's name it could not tell apart, and the calls of the symbol's name that `Graph::callers` counts as left
-  ambiguous between several of its definitions.
+  unbound.
 
 - `Graph::queries`: `references` and `callers` asked through one `Queries`, which resolves each name once between
   them, so the queries one answer asks of a name pay its resolution once. Each answers as the `Graph` method of its
