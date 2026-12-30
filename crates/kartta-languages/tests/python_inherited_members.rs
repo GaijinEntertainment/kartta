@@ -7,6 +7,7 @@
 )]
 
 use std::fs;
+use std::sync::LazyLock;
 
 use kartta::{BuildOptions, Engine, Limits};
 
@@ -17,6 +18,10 @@ fn callees(source: &str, caller: &str) -> Vec<(String, u8)> {
 
 /// [`callees`] in a tree of several files.
 fn callees_in(files: &[(&str, &str)], caller: &str) -> Vec<(String, u8)> {
+    callees_of(&build(files), caller)
+}
+
+fn build(files: &[(&str, &str)]) -> Engine {
     let tree = tempfile::tempdir().expect("a temporary directory");
     for (path, source) in files {
         fs::write(tree.path().join(path), source).expect("the file is written");
@@ -25,10 +30,11 @@ fn callees_in(files: &[(&str, &str)], caller: &str) -> Vec<(String, u8)> {
     let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
         .expect("the tree builds");
     assert!(outcome.errors.is_empty());
-    let (_, graph) = outcome
-        .engine
-        .graph_of(files[0].0)
-        .expect("Python claims the file");
+    outcome.engine
+}
+
+fn callees_of(engine: &Engine, caller: &str) -> Vec<(String, u8)> {
+    let (_, graph) = engine.graph_of("any.py").expect("Python claims the file");
     graph
         .callees(caller, Limits::new(1))
         .expect("the name is defined")
@@ -821,5 +827,127 @@ fn a_call_on_self_in_a_function_nested_in_no_method_reaches_every_override() {
     assert_eq!(
         waits("local.of_any_value"),
         ["wait.Wait.wait", "fork.Below.wait", "sibling.Sibling.wait"]
+    );
+}
+
+const AREA_AND_STEP: &str = "\
+class Base:
+    def area(self):
+        pass
+
+    def run(self):
+        self.step()
+
+    def step(self):
+        pass
+
+class Round:
+    def area(self):
+        pass
+";
+
+const CLASSES_IN_CLASSES: &str = "\
+from base import Base, Round
+
+class Holder:
+    class Kid(Base):
+        size = len
+
+        def ask(self):
+            self.area()
+
+        @classmethod
+        def ask_class(cls):
+            cls.area()
+
+        def measure(self):
+            self.size([])
+
+        def step(self):
+            self.ask()
+
+        class Kid(Round):
+            def ask_deeper(self):
+                self.area()
+
+class Another:
+    class Kid(Round):
+        def ask(self):
+            self.area()
+
+class Stranger:
+    def area(self):
+        pass
+
+    def size(self):
+        pass
+";
+
+static CLASSES_IN_CLASSES_TREE: LazyLock<Engine> =
+    LazyLock::new(|| build(&[("user.py", CLASSES_IN_CLASSES), ("base.py", AREA_AND_STEP)]));
+
+/// [`callees`] in the tree of the two sources above.
+fn nested(caller: &str) -> Vec<(String, u8)> {
+    callees_of(&CLASSES_IN_CLASSES_TREE, caller)
+}
+
+#[test]
+fn a_call_in_a_class_nested_in_a_class_binds_the_member_of_its_parent() {
+    let of_base = [("base.Base.area".to_owned(), 85)];
+    assert_eq!(nested("user.Holder.Kid.ask"), of_base);
+    assert_eq!(nested("user.Holder.Kid.ask_class"), of_base);
+}
+
+#[test]
+fn a_call_in_a_class_whose_parent_shares_its_module_s_name_binds_the_member_of_the_parent() {
+    let base = "class Base:\n    def area(self):\n        pass\n";
+    let kid =
+        "from Base import Base\n\nclass Kid(Base):\n    def ask(self):\n        self.area()\n";
+
+    assert_eq!(
+        callees_in(&[("kid.py", kid), ("Base.py", base)], "kid.Kid.ask"),
+        [("Base.Base.area".to_owned(), 85)]
+    );
+}
+
+#[test]
+fn nested_classes_of_one_name_each_read_their_own_parents() {
+    let of_round = [("base.Round.area".to_owned(), 85)];
+    assert_eq!(nested("user.Another.Kid.ask"), of_round);
+    assert_eq!(nested("user.Holder.Kid.Kid.ask_deeper"), of_round);
+}
+
+#[test]
+fn a_value_a_nested_class_writes_binds_no_namesake() {
+    assert_eq!(nested("user.Holder.Kid.measure"), []);
+}
+
+#[test]
+fn a_call_of_a_method_a_nested_class_holds_binds_it() {
+    assert_eq!(
+        nested("user.Holder.Kid.step"),
+        [("user.Holder.Kid.ask".to_owned(), 80)]
+    );
+}
+
+#[test]
+fn a_call_a_base_makes_reaches_the_override_of_a_nested_class() {
+    let (_, graph) = CLASSES_IN_CLASSES_TREE
+        .graph_of("any.py")
+        .expect("Python claims the file");
+    let walk = (graph.callees("base.Base.run", Limits::new(1))).expect("the name is defined");
+    let reached: Vec<_> = (walk.reached.iter())
+        .map(|reached| {
+            let through = (reached.through.as_ref()).map(|through| through.qualified_name);
+            (reached.symbol.qualified_name, reached.confidence, through)
+        })
+        .collect();
+
+    assert_eq!(
+        reached,
+        [
+            ("base.Base.step", 80, None),
+            ("user.Holder.Kid.step", 15, Some("base.Base.step"))
+        ]
     );
 }

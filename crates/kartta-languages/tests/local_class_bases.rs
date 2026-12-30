@@ -1,5 +1,5 @@
-//! Which class a base names where classes of one name are local to different function bodies: the class the body around
-//! the base declares, before one of the module, and never one that another body declares.
+//! Which class a base names where classes of one name are local to different bodies, of functions or of classes: the
+//! class the body around the base declares, before one of the module, and never one that another body declares.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -292,13 +292,29 @@ fn a_python_member_of_self_reaches_through_a_qualified_base_of_its_function_s_cl
 
 /// The line of each callee of the function `name` selects on `line` of `path`.
 fn callees(engine: &Engine, path: &str, name: &str, line: u32) -> Vec<u32> {
+    (callees_and_through(engine, path, name, line).into_iter())
+        .map(|(callee, _)| callee)
+        .collect()
+}
+
+/// The line of each callee of the function `name` selects on `line` of `path`, and that of the method the call reaches
+/// it through.
+fn callees_and_through(
+    engine: &Engine,
+    path: &str,
+    name: &str,
+    line: u32,
+) -> Vec<(u32, Option<u32>)> {
     let (_, graph) = engine.graph_of(path).expect("the language claims the file");
     let selector = Selector::new(name, Some(path)).with_line(Some(line));
     let callees = graph
         .callees(selector, Limits::new(1))
         .expect("the name selects a function");
     (callees.reached.iter())
-        .map(|reached| reached.symbol.line)
+        .map(|reached| {
+            let through = reached.through.as_ref().map(|method| method.line);
+            (reached.symbol.line, through)
+        })
         .collect()
 }
 
@@ -332,4 +348,98 @@ fn a_python_call_on_a_local_class_walks_to_the_base_its_function_declares() {
 
     assert_eq!(callees(&engine, "m.py", "test_inherits", 2), [4]);
     assert_eq!(callees(&engine, "m.py", "test_overrides", 12), [18]);
+}
+
+const CLASS_BODIES: &str = "\
+class Base:
+    size = 1
+
+    def area(self):
+        return 1
+
+    def extent(self):
+        return 1
+
+class Holder:
+    class Base(Base):
+        size = 2
+
+        def area(self):
+            return self.extent()
+
+    class Kid(Base):
+        def ask(self):
+            return self.area(), self.size
+";
+
+#[test]
+fn a_python_base_the_class_body_around_it_declares_is_that_class_and_never_the_child_itself() {
+    let (_tree, engine) = build("python", "m.py", CLASS_BODIES);
+    let below = |line| implementors(&engine, "m.py", "Base", line);
+
+    assert_eq!(callees(&engine, "m.py", "ask", 18), [14]);
+    assert_eq!(reads(&engine, "m.py", "size", 12), [19]);
+    assert_eq!(below(11), [("m.Holder.Kid".to_owned(), 17)]);
+
+    assert_eq!(callees(&engine, "m.py", "area", 14), [7]);
+    assert_eq!(below(1), [("m.Holder.Base".to_owned(), 11)]);
+}
+
+const REBOUND: &str = "\
+def rebound():
+    class Base:
+        def area(self):
+            return 1
+
+    class Base(Base):
+        def ask(self):
+            return self.area()
+
+    return Base
+";
+
+#[test]
+fn a_python_base_of_the_child_s_own_name_is_the_class_its_scope_held_before() {
+    let (_tree, engine) = build("python", "m.py", REBOUND);
+
+    assert_eq!(
+        implementors(&engine, "m.py", "Base", 2),
+        [("m.Base".to_owned(), 6)]
+    );
+    assert_eq!(callees(&engine, "m.py", "ask", 7), [3]);
+}
+
+const NAMESAKES: &str = "\
+import unittest
+
+class Library:
+    class Logging(unittest.TestCase):
+        def setUp(self):
+            pass
+
+class Cases:
+    def test_logging(self):
+        class Case(Library.Logging):
+            def setUp(self):
+                pass
+
+        Case().setUp()
+
+    def test_unittest(self):
+        class Case(unittest.TestCase):
+            pass
+
+        Case().setUp()
+
+    def test_any(self, case):
+        case.setUp()
+";
+
+#[test]
+fn a_python_call_reaches_no_override_of_a_namesake_of_the_local_class_its_function_constructs() {
+    let (_tree, engine) = build("python", "m.py", NAMESAKES);
+    let called = |test, line| callees_and_through(&engine, "m.py", test, line);
+
+    assert_eq!(called("test_unittest", 16), [(5, None), (17, None)]);
+    assert_eq!(called("test_any", 22), [(5, None), (11, Some(5))]);
 }
