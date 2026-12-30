@@ -764,11 +764,13 @@ impl<'s> Emitter<'s> {
         let id = self.named_symbol(node, kind, exported);
         self.overload_member(node, id, CallableRole::Definition);
         if let Some(id) = id {
-            if let Some(literal) = node.parent().filter(|parent| parent.kind() == "object") {
+            let literal = node.parent().filter(|parent| parent.kind() == "object");
+            if let Some(literal) = literal {
                 self.raw.local_symbols.push(id);
                 self.literal_accessor(node, literal, id);
             }
-            self.scopes.push(Scope::spanning(node, node, id, Some(id)));
+            let this_of = literal.is_none().then_some(id);
+            self.scopes.push(Scope::spanning(node, node, id, this_of));
         }
         self.push_type_barrier(node);
     }

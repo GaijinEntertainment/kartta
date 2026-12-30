@@ -217,6 +217,17 @@ fn parent_name(entry: Node<'_>, source: &[u8]) -> Option<String> {
     }
 }
 
+/// The value a member expression takes its member from, past each `!` after it.
+pub(crate) fn called_on(member: Node<'_>) -> Option<Node<'_>> {
+    let mut object = member.child_by_field_name("object")?;
+    while object.kind() == "non_null_expression"
+        && let Some(asserted) = object.named_child(0)
+    {
+        object = asserted;
+    }
+    Some(object)
+}
+
 /// The name a call spells and its receiver, with the node that writes the name; the name is empty where it calls none.
 pub(crate) fn call_target<'t>(call: Node<'t>, source: &[u8]) -> (String, Option<String>, Node<'t>) {
     let Some(function) = call.child_by_field_name("function") else {
@@ -227,12 +238,7 @@ pub(crate) fn call_target<'t>(call: Node<'t>, source: &[u8]) -> (String, Option<
         "identifier" => (text(function, source), None, function),
         "import" => ("import".to_owned(), None, function),
         "member_expression" => {
-            let receiver = (function.child_by_field_name("object")).map(|mut object| {
-                while object.kind() == "non_null_expression"
-                    && let Some(asserted) = object.named_child(0)
-                {
-                    object = asserted;
-                }
+            let receiver = called_on(function).map(|object| {
                 if object.kind() == "identifier" {
                     text(object, source)
                 } else {
