@@ -185,6 +185,13 @@ impl Language for Daslang {
         kartta_lang::tree::extract(&grammar(), source, walk::raw_walk)
     }
 
+    fn leaves_unread(&self, source: &[u8]) -> Option<&str> {
+        let tree = kartta_lang::tree::parse(&grammar(), source)?;
+        (!walk::opts_into_gen2(tree.root_node(), source)).then_some(
+            "it does not opt into `options gen2`, and kartta reads no other daslang syntax",
+        )
+    }
+
     fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
         Box::new(DaslangResolver)
     }

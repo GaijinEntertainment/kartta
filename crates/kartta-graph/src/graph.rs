@@ -465,7 +465,8 @@ impl Graph {
 
     /// The definitions in the file at `path`, ordered by the line each starts on, one that encloses others before
     /// them, or `None` when the graph does not hold the file. A file the graph holds with no definition answers an
-    /// empty outline: its language found none, or could not parse it.
+    /// empty outline: its language found none, could not parse it, or
+    /// [leaves it unread](kartta_lang::Language::leaves_unread).
     #[must_use]
     pub fn outline(&self, path: &str) -> Option<Vec<Definition<'_>>> {
         let slot = self.slot_of(self.strings.get(path)?)?;

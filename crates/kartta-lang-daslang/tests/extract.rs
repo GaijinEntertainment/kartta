@@ -1013,6 +1013,11 @@ fn a_file_without_the_gen2_option_extracts_to_nothing() {
         "/*\noptions gen2\n*/\ndef foo() {}\nstruct Bar {}\n",
     ] {
         assert_eq!(extract(source), RawExtraction::default(), "{source:?}");
+        assert_eq!(
+            Daslang::new().leaves_unread(source.as_bytes()),
+            Some("it does not opt into `options gen2`, and kartta reads no other daslang syntax"),
+            "{source:?}"
+        );
     }
 }
 
@@ -1027,6 +1032,11 @@ fn each_spelling_of_the_gen2_option_opts_in() {
         assert_eq!(
             named(&extract(source), "foo").kind,
             SymbolKind::Function,
+            "{source:?}"
+        );
+        assert_eq!(
+            Daslang::new().leaves_unread(source.as_bytes()),
+            None,
             "{source:?}"
         );
     }
