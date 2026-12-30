@@ -544,11 +544,23 @@ pub(crate) fn unrecorded_definition_lines<'a>(
         .collect()
 }
 
-/// The uses of a symbol of `kind` that a graph under `conventions` records nowhere, so that a count of its sites holds
-/// none of them: its uses as a type, or its reads and writes.
-pub(crate) fn unrecorded_uses(conventions: &Conventions, kind: SymbolKind) -> Option<&'static str> {
+/// Whether the graph of `family` misses uses of a symbol of `kind` that no count of an answer holds, though it records
+/// others: a shader field's.
+pub(crate) fn misses_some_uses(family: &str, kind: SymbolKind) -> bool {
+    family == "dshl" && kind == SymbolKind::Field
+}
+
+/// The uses of a symbol of `kind` that the graph of `family` under `conventions` leaves out of a count of its sites:
+/// its uses as a type, its reads and writes, or some of its uses.
+pub(crate) fn unrecorded_uses(
+    (family, conventions): (&str, &Conventions),
+    kind: SymbolKind,
+) -> Option<&'static str> {
     if conventions.type_uses == TypeUses::Nowhere && kind.is_type() {
         return Some("uses as a type");
+    }
+    if misses_some_uses(family, kind) {
+        return Some("some uses");
     }
     (conventions.unrecorded_data.contains(&kind)).then_some("reads and writes")
 }

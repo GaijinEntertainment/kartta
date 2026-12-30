@@ -631,10 +631,7 @@ fn symbol_tail<'s, 'g>(draft: &mut Draft<'s, 'g>, usages: &'s Usages<'g>) {
         && usages.ambiguous_total == 0
         && usages.ambiguous_uses.is_empty();
     if let Some(unrecorded) = usages.unrecorded {
-        draft.line(format!(
-            "the {} graph records {unrecorded}, so grep finds those",
-            usages.family
-        ));
+        draft.line(format!("the {} graph records {unrecorded}", usages.family));
     } else if silent && usages.local_value {
         draft.line(
             "it is local to the body that declares it, and the graph binds no use of a local value"
@@ -810,10 +807,7 @@ fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
     draft.pieces.extend(deeper(users).map(Piece::Line));
     draft.pieces.extend(unread(users).map(Piece::Line));
     for unrecorded in &users.unrecorded {
-        draft.line(format!(
-            "the {} graph records {unrecorded}, so grep finds those",
-            users.family
-        ));
+        draft.line(format!("the {} graph records {unrecorded}", users.family));
     }
     let used: HashSet<&str> = (using.iter().map(|block| block.file))
         .chain(users.top_level.iter().map(|scope| scope.file))

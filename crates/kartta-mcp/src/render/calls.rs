@@ -38,6 +38,11 @@ const PARTIAL_DATA_ACCESS: &[(&str, &str)] = &[
          file or the files it includes; ambiguous counts the rest",
     ),
     (
+        "dshl",
+        "the dshl graph records only some uses of a field: one by the bare name, as in a method of its struct or in a \
+         shader, binds nothing, and ambiguous counts only some of the others it misses; grep finds the rest",
+    ),
+    (
         "jsts",
         "a member access on a value whose declaration spells no one type binds nothing; ambiguous counts those",
     ),
@@ -88,13 +93,16 @@ fn candidates(
         .collect()
 }
 
-/// A references `<candidate>` with its sites, the count it ranked by, and the uses of its kind that its graph under
-/// `conventions` records nowhere, which that count holds none of.
-fn sites_count(conventions: &Conventions) -> impl Fn(Element, &Candidate<'_>) -> Element + '_ {
+/// A references `<candidate>` with its sites, the count it ranked by, and the uses of its kind that the graph of
+/// `family` under `conventions` leaves out of that count.
+fn sites_count(
+    family: &str,
+    conventions: &Conventions,
+) -> impl Fn(Element, &Candidate<'_>) -> Element {
     |element, listed| {
         element.attr("sites", listed.count).optional(
             "unrecorded",
-            unrecorded_uses(conventions, listed.symbol.kind),
+            unrecorded_uses((family, conventions), listed.symbol.kind),
         )
     }
 }
@@ -582,7 +590,7 @@ fn reference_match(
     let member_note = member_note(family, symbol.kind);
     let unrecorded = Unrecorded::of(conventions, references);
     let others = &references.candidates;
-    let ranked = sites_count(conventions);
+    let ranked = sites_count(family, conventions);
     let passed_over = candidates(others, ranked, references.passed_over, family);
     let mut tail = unbound.records(true, REFERENCES_AMBIGUOUS_CUT);
     tail.extend(passed_over);
