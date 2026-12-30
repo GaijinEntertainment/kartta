@@ -68,6 +68,25 @@ impl Language for Kotlin {
     }
 }
 
+// constraint: a class body sees the instance of the class around it where it is an `inner` one, and the object around
+// it always, Kotlin specification `declarations.md`:957-961 ("Classifier declaration scopes") at `0f762a23`
+/// Whether the code of the nested type that the signature `nested` declares has an instance in scope of the type around
+/// it, declared by `around`: `nested` is an inner class, or `around` an object.
+pub(crate) fn has_the_outer_instance(nested: &str, around: &str) -> bool {
+    let is_a_kind = |word: &&str| matches!(*word, "class" | "interface" | "object");
+    (nested.split_whitespace())
+        .take_while(|word| !is_a_kind(word))
+        .any(|word| word == "inner")
+        || around.split_whitespace().find(is_a_kind) == Some("object")
+}
+
+/// Whether the function that `signature` declares is marked `private`.
+pub(crate) fn is_private(signature: &str) -> bool {
+    (signature.split_whitespace())
+        .take_while(|&word| word != "fun")
+        .any(|word| word == "private")
+}
+
 fn grammar() -> tree_sitter::Language {
     tree_sitter_kotlin_ng::LANGUAGE.into()
 }

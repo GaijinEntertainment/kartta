@@ -28,7 +28,8 @@ property a primary constructor declares with `val` or `var`, enum entry and type
 as a Java file's are, and a top-level function or property by its package alone, `fx.kotlinTwice`.
 
 A companion object's members are its class's, as code reaches them through the class's name. The members of an
-interface's companion are qualified through the companion as well, `fx.Channel.Factory.BUFFERED`.
+interface's companion are qualified through the companion as well, `fx.Channel.Factory.BUFFERED`, and so is an extension
+function of any companion, `fx.Media.Companion.toMedia`, which no code reaches through the class's name.
 
 An object is a class symbol, an enum class an enum and an annotation class an interface. A top-level `const val` is a
 constant, and another top-level property is a variable. A Kotlin declaration is exported unless it is `private` or
@@ -88,6 +89,14 @@ parameter its bound, which a bare call alone reads. A Kotlin call on a value tha
 `s.shout()`, binds the top-level extension function of its name that the file sees nearest: its own, its package's or an
 imported file's, whose type is the value's or one above it. On a value whose type the walk cannot name, it binds one of
 any type, as a guess.
+
+An extension function that a class, an interface or an object declares as its member comes ahead of those, where a value
+in scope declares or inherits it: an instance of a class around the call, which a nested class has of the class around
+it only as an `inner` one, or of an object, a companion object of such a class, or the value that the caller extends.
+One that no value in scope offers and the call's file does not import binds only where a value that the walk does not
+record may be in scope, as in a lambda, an object expression or a declaration local to a body, and only where it is
+exported or in the call's own file. One marked `private` answers only a call in the code of the class that declares it,
+which includes its nested classes and its companion object. A companion object's answers in the class around it too.
 
 A bare Kotlin call, `shout()`, binds an extension function only of a type that a class around it, or the type
 its own function or property extends, is or derives from, and one of a type no indexed file declares in any class and

@@ -101,7 +101,7 @@ pub(crate) struct Call {
     pub(crate) receiver_type: ReceiverType,
     /// Whether a closure in the caller's code holds the call, as [`kartta_lang::CallRef::in_closure`] says.
     pub(crate) in_closure: bool,
-    /// Whether the call may run on a value no definition around it shows, as
+    /// Whether a value no definition around the call shows may be in scope, as
     /// [`kartta_lang::CallRef::on_an_unseen_value`] says.
     pub(crate) on_an_unseen_value: bool,
     pub(crate) arguments: u8,
@@ -451,6 +451,7 @@ impl<'g> Cascade<'g> {
             && self.takes_its_arguments(call, at, symbol)
             && self.binds_if_made(symbol.kind, symbol.flags)
             && !self.extends_no_receiver_in_scope(call, at)
+            && !self.is_out_of_a_call_s_name(call, at)
             && (file.locals.is_empty()
                 || file.holder(at.index).is_none_or(|holder| {
                     (symbol.owner.is_some() && SymbolAt::new(at.file, holder) == scope)
@@ -1110,8 +1111,13 @@ impl<'g> Cascade<'g> {
             }
             ConstantValue::NoValueType | ConstantValue::Untold => call,
         };
-        let resolved = (self.resolve_by_tiers(call))
-            .or_else(|miss| self.extension(call).ok_or(miss))
+        let by_name = self.resolve_by_tiers(call).and_then(|(at, tier)| {
+            (!self.is_out_of_a_call_s_name(call, at))
+                .then_some((at, tier))
+                .ok_or(Miss::NotAdmitted)
+        });
+        let resolved = (self.extension(call, by_name.ok()))
+            .map_or(by_name, Ok)
             .and_then(|(at, confidence)| {
                 if self.is_unbound_namespace(at) || !self.constant_receiver_reaches(call, at) {
                     Err(Miss::NotAdmitted)
@@ -2741,7 +2747,7 @@ impl<'g> Cascade<'g> {
     // value, and the argument counts that turn a call away need none of this, as a TS/JS definition records no count
     pub(crate) fn is_kept_from(&self, call: &Call, at: SymbolAt) -> bool {
         if call.receiver.is_some() || call.calls_a_value {
-            return false;
+            return self.is_out_of_a_call_s_name(call, at);
         }
         (!self.graph.sym(at).exported() && self.graph.exports_only(at.file))
             || self.is_of_an_unimported_package(call.file, at)
@@ -2765,6 +2771,14 @@ impl<'g> Cascade<'g> {
         !self.bindings(file).dot_names.iter().any(imported)
             && !package
                 .is_some_and(|package| defaults.contains(&self.graph.strings.resolve(package)))
+    }
+
+    // constraint: an import names a member of an object or a companion object by its path, Kotlin specification
+    // `packages.md`:32-34
+    /// Whether an import of `file` names the member at `at` by its path.
+    pub(crate) fn imports_a_member(&self, file: u32, at: SymbolAt) -> bool {
+        let qualified = self.graph.sym(at).qualified_name;
+        self.bindings(file).dot_names.contains(&qualified)
     }
 
     // constraint: a variable or a constant a body declares, and a function one declares where values carry it out of

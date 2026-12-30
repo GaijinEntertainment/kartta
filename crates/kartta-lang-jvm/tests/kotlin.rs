@@ -240,7 +240,7 @@ fn a_call_in_an_object_expression_method_stays_with_the_enclosing_function_unmar
 }
 
 #[test]
-fn a_bare_call_is_marked_where_it_may_run_on_a_value_no_definition_around_it_shows() {
+fn a_call_is_marked_where_it_may_run_on_a_value_no_definition_around_it_shows() {
     let raw = extract(
         r"class Service : Base() {
     fun plain() {
@@ -303,7 +303,7 @@ val (() -> Unit).label get() = check(47)
         marked(false),
         [5, 7, 9, 11, 12, 18, 19, 23, 24, 32, 43, 46, 47]
     );
-    assert_eq!(marked(true), Vec::<u32>::new());
+    assert_eq!(marked(true), [5], "a call on a value as a bare one");
     let bare = (raw.calls.iter()).filter(|call| call.callee == "check" && call.receiver.is_none());
     assert_eq!(bare.count(), 22);
 }
@@ -423,6 +423,28 @@ fn a_member_of_an_interface_s_companion_is_qualified_through_the_companion() {
     assert_eq!(
         symbol(&raw.symbols, "fx.Flow.Companion.EMPTY").value_types,
         [".fx.Flow"]
+    );
+}
+
+#[test]
+fn an_extension_function_of_a_class_s_companion_alone_is_qualified_through_the_companion() {
+    let raw = extract(
+        "class Media {\n  companion object {\n    fun String.toMedia(): Media = Media()\n    \
+         fun parse(text: String): Media = text.toMedia()\n  }\n}\n\nclass Named {\n  \
+         companion object Factory {\n    fun String.toNamed(): Named = Named()\n  }\n}\n",
+    );
+    let methods: Vec<(&str, Option<&str>)> = (raw.symbols.iter())
+        .filter(|symbol| symbol.kind == SymbolKind::Method)
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.owner.as_deref()))
+        .collect();
+
+    assert_eq!(
+        methods,
+        [
+            ("Media.Companion.toMedia", Some("Media")),
+            ("Media.parse", Some("Media")),
+            ("Named.Factory.toNamed", Some("Named")),
+        ]
     );
 }
 

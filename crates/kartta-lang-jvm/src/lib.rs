@@ -23,9 +23,10 @@
 //! property a primary constructor declares with `val` or `var`, enum entry and type alias are symbols, qualified as a
 //! Java file's are, and a top-level function or property by its package alone, `fx.kotlinTwice`. A companion object's
 //! members are its class's, as code reaches them through the class's name, and an interface's are qualified through the
-//! companion as well, `fx.Channel.Factory.BUFFERED`. An object is a class symbol, an enum class
-//! an enum and an annotation class an interface; a top-level `const val` is a constant and another top-level property a
-//! variable. A Kotlin declaration is exported unless it is `private` or `internal`.
+//! companion as well, `fx.Channel.Factory.BUFFERED`, as is an extension function of any companion,
+//! `fx.Media.Companion.toMedia`, which no code reaches through the class's name. An object is a class symbol, an enum
+//! class an enum and an annotation class an interface; a top-level `const val` is a constant and another top-level
+//! property a variable. A Kotlin declaration is exported unless it is `private` or `internal`.
 //!
 //! # Resolution
 //!
@@ -80,14 +81,20 @@
 //! two comparisons. A call of a local function, and a read of a local, a parameter or a lambda's `it`, record nothing;
 //! a property read or written and a type named are uses, as a Java field and type are, and a use that runs an accessor
 //! with a body is a call of the property, whose signature ends in its accessors. An extension function or property,
-//! `fun String.shout()`, names the type it extends as its parent, and after a type parameter its bound,
-//! which a bare call alone reads. A call on a value that no member of the value's type answers, `s.shout()`, binds the
-//! top-level extension function of its name that the file sees nearest, its own, its package's or an imported file's,
-//! whose type is the value's or one above it, and one of any type, as a guess, on a value whose type the walk cannot
-//! name. A bare call, `shout()`, binds an extension function only of a type that a class around it, or the
-//! type its own function or property extends, is or derives from, and one of a type no indexed file declares in any
-//! class and any extension. It binds one of any type in a script and where it may run on a value no declaration around
-//! it names, as in a lambda, an object expression or an extension local to a body.
+//! `fun String.shout()`, names the type it extends as its parent, and after a type parameter its bound, which a bare
+//! call alone reads. A call on a value that no member of the value's type answers, `s.shout()`, binds the top-level
+//! extension function of its name that the file sees nearest, its own, its package's or an imported file's, whose type
+//! is the value's or one above it, and one of any type, as a guess, on a value whose type the walk cannot name. An
+//! extension function that a class, an interface or an object declares as its member comes ahead of those, where a
+//! value in scope declares or inherits it: an instance of a class around the call, a companion object of one, or the
+//! value the caller extends. One that no value in scope offers and the call's file does not import binds only where a
+//! value that the walk does not record may be in scope, as in a lambda, an object expression or a declaration local to
+//! a body, and only where it is exported or in the call's own file. One marked `private` answers only a call in the
+//! code of the class that declares it, and a companion object's in the class around it too. A bare call, `shout()`,
+//! binds an extension function only of a type that a class around it, or the type its own function or property extends,
+//! is or derives from, and one of a type no indexed file declares in any class and any extension. It binds one of any
+//! type in a script and where it may run on a value no declaration around it names, as in a lambda, an object
+//! expression or an extension local to a body.
 //!
 //! # Fingerprint
 //!
@@ -114,8 +121,9 @@ use kartta_lang::path::has_extension;
 use kartta_lang::{
     BareExtensions, BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DefaultImports,
     DocComments, ExtensionCallers, FreeFunctions, Implements, InheritedMembers, Language,
-    MemberCalls, NamespaceTypes, OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers,
-    Receivers, Repository, Resolver, SameMethod, Twins, TypeArguments, ValueUses,
+    MemberCalls, MemberExtensions, MemberScopes, NamespaceTypes, OwnMembers, ParentSpelling,
+    RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SameMethod, Twins,
+    TypeArguments, ValueUses,
 };
 
 pub use crate::kotlin::Kotlin;
@@ -175,6 +183,10 @@ const CONVENTIONS: Conventions = {
     // specification `overload-resolution.md`:312-324
     conventions.bare_extensions =
         BareExtensions::OfReceiversInScope(ExtensionCallers(shows_its_receivers));
+    conventions.member_extensions = MemberExtensions::OfReceiversInScope(MemberScopes {
+        has_the_outer_instance: kotlin::has_the_outer_instance,
+        is_private: kotlin::is_private,
+    });
     // constraint: javac picks the most specific applicable method by its parameters' types, `Resolve.java`:1678
     // (`mostSpecific`), and Kotlin the most specific candidate, Kotlin specification `overload-resolution.md`:389
     conventions.twins = Twins::Overloads;

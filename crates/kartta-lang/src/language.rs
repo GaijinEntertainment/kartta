@@ -266,6 +266,8 @@ pub struct Conventions {
     pub free_functions: FreeFunctions,
     /// Which extension functions a bare call binds.
     pub bare_extensions: BareExtensions,
+    /// Which extension functions that a class declares as its members a call on a value binds.
+    pub member_extensions: MemberExtensions,
     /// How far through its includes a file's calls bind the names they define.
     pub include_reach: IncludeReach,
     /// Which file an include stands for in what another file reaches through it.
@@ -452,6 +454,7 @@ impl Conventions {
         namespace_types: NamespaceTypes::Directories,
         free_functions: FreeFunctions::OfAnyPackage,
         bare_extensions: BareExtensions::OfAnyType,
+        member_extensions: MemberExtensions::ByName,
         include_reach: IncludeReach::Direct,
         include_lookup: IncludeLookup::Resolved,
         includers: None,
@@ -660,6 +663,48 @@ pub enum BareExtensions {
     /// [on a value no definition shows](crate::CallRef::on_an_unseen_value) and a call in any other file bind any
     /// type's.
     OfReceiversInScope(ExtensionCallers),
+}
+
+/// Which extension functions that a class declares as its members, methods with parents, a call on a value binds under
+/// [`MemberCalls::MembersOrExtensions`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum MemberExtensions {
+    /// Those its name reaches, as a member of the class that declares them.
+    #[default]
+    ByName,
+    /// Those that a value in scope where the call is written declares or inherits: an instance of a class around the
+    /// caller, where [`MemberScopes`] says that one is in scope, the companion object of such a class, or the value
+    /// the caller extends. One that [`MemberScopes`] says is private binds only in the code of its class. A member
+    /// qualified through a scope inside its class is one of the companion object. A call
+    /// [on a value no definition shows](crate::CallRef::on_an_unseen_value) binds by its name one of its own file, or
+    /// an exported one, too, and any call one its file imports by its qualified name.
+    OfReceiversInScope(MemberScopes),
+}
+
+/// Says from [signatures](crate::Symbol::signature) what the code of a class has in its scope.
+#[derive(Debug, Clone, Copy)]
+pub struct MemberScopes {
+    /// Whether the code of the nested type that the first declares has an instance in scope of the type around it,
+    /// which the second declares.
+    pub has_the_outer_instance: fn(&str, &str) -> bool,
+    /// Whether only the code of its own class, a type nested in it included, sees the member it declares.
+    pub is_private: fn(&str) -> bool,
+}
+
+impl PartialEq for MemberScopes {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.has_the_outer_instance, other.has_the_outer_instance)
+            && std::ptr::fn_addr_eq(self.is_private, other.is_private)
+    }
+}
+
+impl Eq for MemberScopes {}
+
+impl Hash for MemberScopes {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.has_the_outer_instance, self.is_private).hash(state);
+    }
 }
 
 /// What a member call on a class the graph holds, named by the receiver or one of
