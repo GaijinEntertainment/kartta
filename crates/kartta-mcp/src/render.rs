@@ -6,6 +6,7 @@ mod symbols;
 mod task;
 mod unused;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt::{Display, Write};
 use std::path::Path;
@@ -93,6 +94,21 @@ fn languages_and(languages: Option<&str>) -> String {
     languages.map_or_else(String::new, |families| {
         format!("languages [\"{}\"] and ", families.replace(", ", "\", \""))
     })
+}
+
+/// How many bytes of a value a call wrote an answer echoes: past them it ends with `…`, so a wrong value cannot crowd
+/// the answer out.
+pub(crate) const ECHOED_BYTES: usize = 200;
+
+/// `written` as an answer echoes it: whole up to [`ECHOED_BYTES`], else cut at a character and ending with `…`.
+pub(crate) fn echoed(written: &str) -> Cow<'_, str> {
+    if written.len() <= ECHOED_BYTES {
+        return Cow::Borrowed(written);
+    }
+    Cow::Owned(format!(
+        "{}…",
+        &written[..written.floor_char_boundary(ECHOED_BYTES)]
+    ))
 }
 
 /// How many of the build's errors the index answer lists before it counts the rest.

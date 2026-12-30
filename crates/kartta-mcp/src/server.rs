@@ -16,6 +16,7 @@ use kartta_fs::{
     Case, EntryKind, Filter, FuzzyOptions, GlobOptions, GrepOptions, Index, ListError, ListOptions,
     Patterns,
 };
+use kartta_legend::{Existing, find_existing};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
@@ -72,6 +73,16 @@ const SYMBOLS: usize = 20;
 
 /// How many files `task_files` answers when the call names no limit.
 const TASK_FILES: usize = 20;
+
+/// The fewest phrasings `find_existing` takes.
+const PHRASINGS: usize = 3;
+
+/// How many places `find_existing` lists when the call names no limit.
+const PLACES: usize = 10;
+
+/// How many places `find_existing` lists at most, which keeps its compact answer within 20,000 bytes where its paths
+/// take 90 bytes at most: a place takes 1,300 bytes beside its paths.
+const MOST_PLACES: usize = 12;
 
 /// How many names one `read_definitions` call reads at most.
 const DEFINITION_NAMES: usize = 10;
@@ -397,6 +408,37 @@ fn selected<'g>(indexed: &'g Indexed, languages: Option<&[String]>) -> Vec<(&'g 
         .graphs()
         .filter(|(family, _)| CATALOG.selects(languages, family))
         .collect()
+}
+
+/// The phrasings of `given` that hold a word to search for, or what `find_existing` needs when they are fewer than
+/// [`PHRASINGS`].
+fn worded(mut given: Vec<String>) -> Result<Vec<String>, String> {
+    given.retain(|phrasing| phrasing.contains(char::is_alphanumeric));
+    if given.len() < PHRASINGS {
+        return Err(format!(
+            "find_existing needs phrasings, a list of at least {PHRASINGS} descriptions of what the code does, each in \
+             other words"
+        ));
+    }
+    Ok(given)
+}
+
+/// The best places of the code that may already serve the need `phrasings` describe: `limit` of them, or [`PLACES`]
+/// when it is `None`, and [`MOST_PLACES`] at most.
+fn existing<'i>(
+    indexed: &'i Indexed,
+    phrasings: &[String],
+    limit: Option<usize>,
+) -> Result<Existing<'i>, String> {
+    let documentation = indexed
+        .documentation
+        .as_ref()
+        .map_err(|reason| format!("find_existing has no documentation to search: {reason}"))?;
+    let phrasings: Vec<&str> = phrasings.iter().map(String::as_str).collect();
+    let limit = limit.unwrap_or(PLACES).clamp(1, MOST_PLACES);
+    find_existing(&indexed.engine, documentation, &phrasings, limit).map_err(|error| {
+        format!("find_existing cannot use the documentation it keeps on disk: {error}")
+    })
 }
 
 /// The files the `searched` graphs rank for `task`, at most `limit`: each graph's best files outside test code,

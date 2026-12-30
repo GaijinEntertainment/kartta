@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use super::{GREP_LINE_BYTES, Server, answer_from};
 use crate::languages::CATALOG;
 use crate::paths::GLOB_CHARACTERS;
+use crate::render::{ECHOED_BYTES, echoed};
 use crate::state::{Dropped, Full, Indexed, Request, Served, Started, Unready};
 
 /// The index a call answers from, or the line that answers in its place.
@@ -375,21 +376,6 @@ fn left_out_line(items: &[String], one: &str, many: &str) -> Option<String> {
 fn counted(count: usize, one: &str, many: &str) -> String {
     let noun = if count == 1 { one } else { many };
     format!("{count} {noun}")
-}
-
-/// How many bytes of a value a call wrote an answer echoes: past them it ends with `…`, so a wrong value cannot crowd
-/// the answer out.
-const ECHOED_BYTES: usize = 200;
-
-/// `written` as an answer echoes it: whole up to [`ECHOED_BYTES`], else cut at a character and ending with `…`.
-fn echoed(written: &str) -> Cow<'_, str> {
-    if written.len() <= ECHOED_BYTES {
-        return Cow::Borrowed(written);
-    }
-    Cow::Owned(format!(
-        "{}…",
-        &written[..written.floor_char_boundary(ECHOED_BYTES)]
-    ))
 }
 
 /// The line that ends an answer showing a line cut to at most `shown` of its bytes, which `[... omitted N bytes]`
