@@ -128,6 +128,7 @@ fn the_server_lists_its_tools() {
             format!("find_call_path {read_only}"),
             format!("find_callees {read_only}"),
             format!("find_callers {read_only}"),
+            format!("find_existing {read_only}"),
             format!("find_files {read_only}"),
             format!("find_implementations {read_only}"),
             format!("find_importers {read_only}"),
@@ -172,7 +173,7 @@ fn the_explicit_set_is_served_by_its_name_in_any_case() {
     let explicit = served(Some("explicit"));
 
     assert_eq!(served(Some(" Explicit ")), explicit);
-    assert_eq!(explicit.0.as_array().map(Vec::len), Some(20));
+    assert_eq!(explicit.0.as_array().map(Vec::len), Some(21));
 }
 
 #[test]
@@ -198,7 +199,7 @@ const DESCRIPTION_CHARACTERS: usize = 1200;
 const TOOL_BYTES: usize = 4 * 1024;
 /// The most bytes the whole `tools/list` result takes, as compact JSON: a client without tool search pays it in every
 /// session.
-const LIST_BYTES: usize = 42 * 1024;
+const LIST_BYTES: usize = 43 * 1024;
 /// The most characters the instructions hold: Claude Code cuts a server's instructions past 4,096.
 const INSTRUCTIONS_CHARACTERS: usize = 4096;
 
@@ -357,6 +358,7 @@ fn every_optional_argument_reads_null_as_omitted() {
         "patterns": ["Greet"],
         "query": "Greet",
         "task": "greet the service",
+        "phrasings": ["greet by name", "say hello", "service"],
         "name": "Greet",
         "names": ["Greet"],
         "from": "main",

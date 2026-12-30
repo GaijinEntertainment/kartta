@@ -192,14 +192,3 @@ fn an_edit_shows_after_a_refresh() {
         "{after}"
     );
 }
-
-#[test]
-fn the_explicit_set_has_no_such_tool() {
-    let mut client = Client::serving(Some("explicit"), &[]);
-
-    let listed = client.request("tools/list", &json!({}));
-
-    let tools = listed["tools"].as_array().expect("a tool list");
-    let named = |name: &str| tools.iter().any(|tool| tool["name"] == name);
-    assert!(named("find_symbols") && !named("find_existing"));
-}

@@ -28,10 +28,10 @@ use crate::languages::{CATALOG, echo};
 use crate::llmxml::List;
 use crate::params::{
     CallerRole, FileOutlineParams, FindCallPathParams, FindCalleesParams, FindCallersParams,
-    FindFilesParams, FindImplementationsParams, FindImportersParams, FindReferencesParams,
-    FindSymbolsParams, FindUnusedParams, GlobFilesParams, GrepParams, ImpactOfChangeParams,
-    ImpactOfEditParams, IndexRootParams, IndexStatsParams, ListDirParams, Parameters,
-    ReadDefinitionsParams, RefreshParams, TaskFilesParams,
+    FindExistingParams, FindFilesParams, FindImplementationsParams, FindImportersParams,
+    FindReferencesParams, FindSymbolsParams, FindUnusedParams, GlobFilesParams, GrepParams,
+    ImpactOfChangeParams, ImpactOfEditParams, IndexRootParams, IndexStatsParams, ListDirParams,
+    Parameters, ReadDefinitionsParams, RefreshParams, TaskFilesParams,
 };
 use crate::paths::{self, GLOB_CHARACTERS, Wanted, held_file, held_prefix, relative};
 use crate::render::{
@@ -75,14 +75,14 @@ const SYMBOLS: usize = 20;
 const TASK_FILES: usize = 20;
 
 /// The fewest phrasings `find_existing` takes.
-const PHRASINGS: usize = 3;
+pub(crate) const PHRASINGS: usize = 3;
 
 /// How many places `find_existing` lists when the call names no limit.
 const PLACES: usize = 10;
 
 /// How many places `find_existing` lists at most, which keeps its compact answer within 20,000 bytes where its paths
 /// take 90 bytes at most: a place takes 1,300 bytes beside its paths.
-const MOST_PLACES: usize = 12;
+pub(crate) const MOST_PLACES: usize = 12;
 
 /// How many names one `read_definitions` call reads at most.
 const DEFINITION_NAMES: usize = 10;
@@ -205,10 +205,7 @@ impl Server {
             ToolSet::Compact => Self::compact_router(),
         };
         let server = Self {
-            roots: Arc::new(
-                Roots::new(config.watch, config.max_roots)
-                    .recording_documentation(config.tools == ToolSet::Compact),
-            ),
+            roots: Arc::new(Roots::new(config.watch, config.max_roots)),
             config: Arc::new(config),
             index_wait: INDEX_WAIT,
             update,
@@ -1146,6 +1143,26 @@ impl Server {
 
     #[tool(
         annotations(read_only_hint = true),
+        description = "Before you write a helper, type or package: find code that may already do it, by what it does; \
+                       find_symbols takes a name. Ranked by the words of names, paths and documentation: a \
+                       <place> per package or file, best first, vendored last, with its best symbols, doc= the first \
+                       line of its documentation. definitions= counts the symbols sharing a word with the \
+                       phrasings. Test and generated code is never listed."
+    )]
+    async fn find_existing(
+        &self,
+        Parameters(p): Parameters<FindExistingParams>,
+    ) -> Result<String, String> {
+        let phrasings = worded(p.phrasings)?;
+        self.answer(&p.root, move |indexed| {
+            let existing = existing(indexed, &phrasings, p.limit.map(NonZeroUsize::get))?;
+            Ok(render::existing(&existing, indexed.languages.as_deref()))
+        })
+        .await
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
         description = "Read the source of named definitions - functions, methods, types - several names in one call: \
                        \"show me X\" without a search and a read of a guessed range. Each <name> holds its definitions \
                        nearest first, each body numbered from the doc comment above it to its last line, at most 500 \
@@ -1842,15 +1859,15 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     definition because several may be meant, the first 20 listed as <ambiguous/> records in find_callers and \
     find_references, those in files that see the symbol first, excluded= what a filter of the call (excludes, \
     skip_dotfiles, sites_under) left out, and unresolved= the calls into code the graph does not hold. \
-    Intent map: locate a file by name -> find_files; list files matching a glob -> glob_files; list one \
-    directory -> list_dir; find lines of text by regex / quote the exact code -> grep; where is X \
-    defined -> find_symbols; files a task in words touches -> task_files; where in this \
-    known file is X -> file_outline; read the source of X, Y, Z -> \
+    Intent map: a file by name -> find_files; files matching a glob -> glob_files; list one \
+    directory -> list_dir; lines matching a regex / quote exact code -> grep; where is X \
+    defined -> find_symbols; files a task in words touches -> task_files; is there code for a need \
+    already -> find_existing; where in a known file is X -> file_outline; read the source of X -> \
     read_definitions; who calls X / what breaks if I change it -> find_callers; what does X call -> \
     find_callees; where is X used -> find_references; does X reach Y through calls -> find_call_path; what \
     implements X -> find_implementations; what code does nothing call -> find_unused; which files import \
-    this file -> find_importers; how risky is this diff hunk or edit -> impact_of_edit; what does a whole \
-    diff of several hunks reach -> impact_of_change; what languages and how much code -> index_stats; files \
+    this file -> find_importers; how risky is a hunk or edit -> impact_of_edit; what does a whole \
+    diff reach -> impact_of_change; what languages and how much code -> index_stats; files \
     changed while index_stats shows watch off -> refresh.";
 
 #[tool_handler(router = self.tool_router)]

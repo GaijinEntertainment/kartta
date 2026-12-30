@@ -1,6 +1,7 @@
 //! The answers agents read: an envelope per tool, built with [`Element`], and the plain path lists of the path tools.
 
 mod calls;
+mod existing;
 mod files;
 mod symbols;
 mod task;
@@ -21,6 +22,7 @@ pub(crate) use self::calls::{
     AMBIGUOUS_LISTED, CallersAsk, EditAsk, PathAsk, SiteFilter, call_path, callees, callers,
     change, impact, references,
 };
+pub(crate) use self::existing::{NOTHING_SHARED, existing};
 pub(crate) use self::files::{
     GrepShape, Selection, default_cut, dir, globbed, grep, grep_context, paths,
 };

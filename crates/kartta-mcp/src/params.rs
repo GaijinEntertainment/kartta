@@ -16,6 +16,8 @@ use rmcp::handler::server::tool::ToolCallContext;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::server::PHRASINGS;
+
 /// What every tool but index_root and index_stats says of its `root`.
 const ROOT: &str = "Absolute path of the repository root, as index_root was given it.";
 
@@ -398,6 +400,20 @@ pub(crate) struct TaskFilesParams {
     #[schemars(description = LANGUAGES)]
     pub(crate) languages: Option<Vec<String>>,
     /// Most files listed; default 20.
+    #[serde(default)]
+    pub(crate) limit: Option<NonZeroUsize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FindExistingParams {
+    #[schemars(description = ROOT)]
+    pub(crate) root: String,
+    /// What the code does, each time in other words: the task, a likely name, the domain's term. Five find more than
+    /// three.
+    #[schemars(length(min = PHRASINGS))]
+    pub(crate) phrasings: Vec<String>,
+    /// Most places listed; default 10, at most 12.
     #[serde(default)]
     pub(crate) limit: Option<NonZeroUsize>,
 }

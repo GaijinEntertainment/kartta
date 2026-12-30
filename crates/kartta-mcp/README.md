@@ -114,6 +114,9 @@ The server serves one of two tool sets for the life of its process, and `KARTTA_
 `KARTTA_MAX_ROOTS` roots and builds one at a time. Past that bound, a build drops a root whose build failed, else the
 least recently asked root that is not building.
 
+For `find_existing`, which both sets have, each build records the first words that document each definition, file and
+directory on disk, beside the trigram index, or in the temporary directory when that index is off or in memory.
+
 stdout carries protocol frames alone, and every diagnostic goes to stderr.
 
 ### The compact set
@@ -124,9 +127,7 @@ This is the default: seven tools with plain-line answers, for an agent that carr
 - `read_definitions` reads the source of symbols by name, or the outline of a file.
 - `find_usages` lists what calls, references, implements or imports a symbol or a file, each with its line.
 - `find_call_path` shows whether one function reaches another, and through which.
-- `find_existing` lists the code that may already serve a need described in three phrasings or more. For it, each build
-  records the first words that document each definition, file and directory on disk, beside the trigram index, or in the
-  temporary directory when that index is off or in memory.
+- `find_existing` lists the code that may already serve a need described in three phrasings or more.
 - `index_stats` shows the state of each index.
 
 A query call answers for the repository that its `root` or an absolute path in its arguments names. Without either it
