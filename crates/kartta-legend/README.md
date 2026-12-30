@@ -35,6 +35,11 @@ A definition that more files name goes before its equals. For a method, the file
 - The words of all sources add up before they saturate, as in BM25F, with the values `task_files` ranks under.
 - Two words meet when their stems share their first six letters. Two words of a phrasing that are neighbors once the
   common words are out also ask for the name that writes them as one: `wait for the group` asks for `waitgroup` too.
+- A phrasing that is a name, such as `parse_url` or `Url.parse`, puts a definition of that name before all others,
+  whichever separator the language writes, though code vendored into the tree still comes last. Where several have the
+  name, it is the one that ranks best for all the phrasings together, and the others keep their rank, since a guessed
+  name can belong to something else. A generic type that the graph names with its count of type parameters goes by its
+  name alone too.
 - A package or a file ranks by its best three definitions, each counted half as much as the one before.
 - Generated code, test code, fields, enum variants, namespaces, what a module keeps to itself and what a function holds
   in its body never answer, nor does a Go `main` package. The graph flags the files that are generated. What a directory

@@ -9,8 +9,8 @@ use rayon::prelude::*;
 use crate::documentation::{Documentation, is_readme};
 use crate::place::{Existing, directory};
 use crate::record::{FileRecords, Record, WHOLE, files};
-use crate::score::{DefinitionMatch, FileMatch, Totals, best};
-use crate::terms::{Asked, Bag, term};
+use crate::score::{DefinitionMatch, FileMatch, Totals, best, is_name_of, name_parts};
+use crate::terms::{Asked, Bag, QUALIFIER_SEPARATORS, term};
 use crate::usable::{is_vendored, usable};
 
 /// How many words the documentation of a directory counts.
@@ -22,8 +22,9 @@ const DIRECTORY_WORDS: usize = 30;
 /// `documentation` is the reader the engine was built with. Each definition is scored by the words the phrasings share
 /// with its qualified name, its signature and its documentation, and with the path of its file, the summary the file
 /// opens with and the documentation of its directory. A word counts more the more phrasings hold it and the fewer
-/// definitions do, and a definition that more files name goes before its equals. Code vendored into the tree comes
-/// after all others, and generated code answers nothing. The same phrasings over the same tree give the same answer.
+/// definitions do, and a definition that more files name goes before its equals. A phrasing that is a name, alone or as
+/// `Owner.method`, puts the best of the definitions of that name first. Code vendored into the tree comes after all
+/// others, and generated code answers nothing. The same phrasings over the same tree give the same answer.
 ///
 /// # Errors
 ///
@@ -38,11 +39,15 @@ pub fn find_existing<'e>(
         let asked = Asked::new(phrasings);
         let search = Search {
             engine,
+            names: (phrasings.iter())
+                .map(|phrasing| name_parts(phrasing).collect())
+                .filter(|name: &Vec<&str>| !name.is_empty())
+                .collect(),
             directories: directories(engine, documentation, &asked)?,
             asked,
         };
         let (matches, totals) = search.matches(documentation)?;
-        let best = best(&matches, &totals, &search.asked);
+        let best = best(&matches, &totals, &search.asked, &search.names);
         Ok(Existing::of(engine, (&best, &matches), limit))
     })
 }
@@ -76,13 +81,15 @@ fn directories(
     Ok(directories)
 }
 
-struct Search<'e> {
+struct Search<'e, 'p> {
     engine: &'e Engine,
+    /// The phrasings as names, each by its parts, the last first.
+    names: Vec<Vec<&'p str>>,
     asked: Asked,
     directories: HashMap<String, Bag, FixedState>,
 }
 
-impl<'e> Search<'e> {
+impl<'e> Search<'e, '_> {
     fn matches(&self, documentation: &Documentation) -> io::Result<(Vec<FileMatch<'e>>, Totals)> {
         let segments: Vec<(Vec<FileMatch<'e>>, Totals)> = documentation
             .files
@@ -160,7 +167,10 @@ impl<'e> Search<'e> {
             totals.definitions += 1;
             totals.own.count(&own);
             totals.signatures.count(&signature);
-            if matches_file || !(own.asked.is_empty() && signature.asked.is_empty()) {
+            if matches_file
+                || !(own.asked.is_empty() && signature.asked.is_empty())
+                || (self.names.iter()).any(|name| is_name_of(name, &definition))
+            {
                 definitions.push(DefinitionMatch {
                     files_naming: graph.files_naming(name_in_use(&definition)),
                     definition,
@@ -185,6 +195,6 @@ fn name_in_use<'e>(definition: &Definition<'e>) -> &'e str {
     definition
         .owner
         .filter(|_| definition.kind == SymbolKind::Method)
-        .and_then(|owner| owner.rsplit(['.', ':', '\\', '#', '/']).next())
+        .and_then(|owner| owner.rsplit(QUALIFIER_SEPARATORS).next())
         .unwrap_or(definition.name)
 }

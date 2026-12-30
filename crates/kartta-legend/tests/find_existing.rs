@@ -468,7 +468,7 @@ fn vendored_code_goes_after_the_trees_own() {
         ),
     ]);
 
-    let existing = tree.asked(&["peel fruit"]);
+    let existing = tree.asked(&["peel fruit", "peelFruit"]);
     assert_eq!(
         paths(&existing),
         ["src/knife.ts", "third_party/peel/peel.ts"]
@@ -652,6 +652,118 @@ fn two_words_of_a_phrasing_meet_a_name_that_writes_them_as_one() {
 }
 
 #[test]
+fn a_phrasing_that_is_a_name_puts_its_definition_first() {
+    let tree = Tree::of(&[
+        (
+            "kettle.ts",
+            "/** Boils water in a kettle. */\nexport function boilWater() {}\n",
+        ),
+        ("tea.ts", "export function pourTea() {}\n"),
+        ("milk.ts", "export function pourMilk() {}\n"),
+        ("size.ts", "export function cupSize() {}\n"),
+        ("board.ts", "export function cupBoard() {}\n"),
+        ("serve.ts", "export function pourCup() {}\n"),
+        ("each.ts", "export function forEach() {}\n"),
+        (
+            "jug.rs",
+            "pub struct Jug;\nimpl Jug {\n    pub fn pour(&self) {}\n}\n",
+        ),
+        (
+            "ladle.rs",
+            "/// Scoops boiling water.\npub struct Ladle;\nimpl Ladle {\n    /// Pours boiling water.\n    \
+             pub fn pour(&self) {}\n}\n",
+        ),
+        (
+            "Tray.cs",
+            "namespace Kitchen;\npublic class Tray<TCup> {\n    public void Pour() {}\n}\n",
+        ),
+        ("TrayStand.cs", "public class TrayStand {}\n"),
+    ]);
+
+    for (phrasing, place, name) in [
+        ("pourCup", "serve.ts", "pourCup"),
+        ("forEach", "each.ts", "forEach"),
+        ("Jug::pour", "jug.rs", "pour"),
+        ("Jug.pour", "jug.rs", "pour"),
+        ("Tray", "Tray.cs", "Tray`1"),
+        ("Tray`1", "Tray.cs", "Tray`1"),
+        ("Tray.Pour", "Tray.cs", "Pour"),
+    ] {
+        let existing = tree.asked(&["boil water", "kettle of boiling water", phrasing]);
+        assert_eq!(paths(&existing)[..2], [place, "kettle.ts"], "{phrasing}");
+        assert_eq!(names(&existing)[0], name, "{phrasing}");
+    }
+}
+
+#[test]
+fn names_put_the_same_definitions_first_in_any_order() {
+    let tree = Tree::of(&[
+        (
+            "kettle.ts",
+            "/** Boils water in a kettle. */\nexport function boilWater() {}\n",
+        ),
+        ("jug.ts", "export class Jug {\n  pour() {}\n}\n"),
+        (
+            "ladle.ts",
+            "/** Scoops boiling water. */\nexport function pour() {}\n",
+        ),
+    ]);
+
+    for order in [["pour", "Jug.pour"], ["Jug.pour", "pour"]] {
+        let existing = tree.asked(&["boil water", "boiling water", order[0], order[1]]);
+        assert_eq!(
+            paths(&existing),
+            ["ladle.ts", "jug.ts", "kettle.ts"],
+            "{order:?}"
+        );
+    }
+}
+
+#[test]
+fn a_name_many_definitions_share_puts_the_one_that_fits_the_need_first() {
+    let tree = Tree::of(&[
+        (
+            "kettle.ts",
+            "/** Boils water in a kettle. */\nexport function boilWater() {}\n",
+        ),
+        (
+            "stove.ts",
+            "/** Heats a kettle of water. */\nexport function heatKettle() {}\n",
+        ),
+        ("door.ts", "export function open() {}\n"),
+        ("gate.ts", "export function open() {}\n"),
+        (
+            "lid.ts",
+            "/** Lets water in. */\nexport function open() {}\n",
+        ),
+    ]);
+
+    let existing = tree.asked(&["boil water in a kettle", "heat a kettle of water", "open"]);
+    assert_eq!(
+        paths(&existing),
+        ["lid.ts", "kettle.ts", "stove.ts", "door.ts", "gate.ts"]
+    );
+}
+
+#[test]
+fn a_name_passes_over_a_definition_no_other_code_can_include() {
+    let tree = Tree::of(&[
+        (
+            "hidden.c",
+            "// Boils water in a kettle.\nvoid pour(void) {}\n",
+        ),
+        (
+            "kettle.h",
+            "// Boils water in a kettle.\nvoid boil(void);\n",
+        ),
+        ("cup.h", "void pour(void);\n"),
+    ]);
+
+    let existing = tree.asked(&["boil water", "kettle of boiling water", "pour"]);
+    assert_eq!(paths(&existing), ["cup.h", "kettle.h"]);
+}
+
+#[test]
 fn of_equals_the_one_more_files_name_goes_first() {
     let call = "import { brushTwice } from './z';\n\nfunction polish() {\n  brushTwice();\n}\n";
     let tree = Tree::of(&[
@@ -694,7 +806,7 @@ fn equals_on_one_line_keep_the_order_of_their_file() {
 fn a_need_no_word_of_the_tree_meets_answers_no_place() {
     let tree = Tree::of(&[("kettle/kettle.go", KETTLE)]);
 
-    let existing = tree.asked(&["zebra", "the of and"]);
+    let existing = tree.asked(&["zebra", "the of and", "::"]);
     assert!(existing.places.is_empty());
     assert_eq!((existing.more_places, existing.more_definitions), (0, 0));
 }

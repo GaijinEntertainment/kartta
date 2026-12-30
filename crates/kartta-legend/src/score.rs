@@ -1,10 +1,11 @@
 use std::cell::OnceCell;
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use kartta::{Definition, Graph};
 use rayon::prelude::*;
 
-use crate::terms::{Asked, Bag};
+use crate::terms::{Asked, Bag, QUALIFIER_SEPARATORS};
 use crate::usable::declaration;
 
 /// How fast a repeated term stops adding, and how much a long text pays for its length: the values `task_files` ranks
@@ -18,11 +19,15 @@ const PART_SHARE: f64 = 0.5;
 /// What each doubling of the files that name a definition adds to its score.
 const USE_SHARE: f64 = 0.05;
 
+/// What the best of the definitions that a phrasing names adds to its score: more than the words of all phrasings can.
+const NAMED: f64 = 1e6;
+
 /// How many definitions compete for the places of an answer, or up to twice as many. Each of them in C and C++ may have
 /// to look for its header, among all the definitions of its name.
 const BEST: usize = 1500;
 
-/// A file, and those of its definitions that share a word with the phrasings, through the file or by themselves.
+/// A file, and those of its definitions that share a word with the phrasings, through the file or by themselves, or
+/// that a phrasing names.
 pub(crate) struct FileMatch<'e> {
     pub(crate) graph: &'e Graph,
     pub(crate) is_vendored: bool,
@@ -100,11 +105,13 @@ pub(crate) struct Ranked<'m, 'e> {
 }
 
 /// The [`BEST`] of the definitions in `matches`, the best first, each as other code includes it. One that no other code
-/// can include leaves its room to the next.
+/// can include leaves its room to the next. The best of those that go by one of `names` comes before all that go by
+/// none.
 pub(crate) fn best<'m, 'e>(
     matches: &'m [FileMatch<'e>],
     totals: &Totals,
     asked: &Asked,
+    names: &[Vec<&str>],
 ) -> Vec<Ranked<'m, 'e>> {
     let scoring = Scoring {
         weights: weights(matches, totals, asked),
@@ -124,6 +131,7 @@ pub(crate) fn best<'m, 'e>(
         })
         .collect();
     ranked.par_sort_unstable_by(order);
+    put_named_first(&mut ranked, names);
     let mut best = Vec::new();
     for next in ranked.chunks_mut(BEST) {
         next.sort_unstable_by_key(|ranked| ranked.definition.qualified_name);
@@ -148,6 +156,38 @@ pub(crate) fn best<'m, 'e>(
     }
     best.sort_unstable_by(order);
     best
+}
+
+/// Of the definitions in `ranked` that each of `names` names and other code can include, puts the best before all
+/// others.
+fn put_named_first(ranked: &mut [Ranked<'_, '_>], names: &[Vec<&str>]) {
+    let best_named = |name: &Vec<&str>| {
+        ranked.par_iter().position_first(|ranked| {
+            is_name_of(name, &ranked.definition)
+                && declaration(ranked.graph, ranked.definition, &OnceCell::new()).is_some()
+        })
+    };
+    let winners: BTreeSet<usize> = names.iter().filter_map(best_named).collect();
+    for (place, at) in winners.into_iter().enumerate() {
+        ranked[at].score += NAMED;
+        ranked[place..=at].rotate_right(1);
+    }
+}
+
+/// Whether the parts of `name` are those of the name of `definition`, alone or after the names of what holds it. A
+/// generic type goes by its name without the count of type parameters, which follows a backtick, too.
+pub(crate) fn is_name_of(name: &[&str], definition: &Definition<'_>) -> bool {
+    let mut own = name_parts(definition.qualified_name);
+    name.iter().all(|part| {
+        let count = own.next().and_then(|own| own.strip_prefix(part));
+        count.is_some_and(|count| count.is_empty() || count.starts_with('`'))
+    })
+}
+
+/// The parts of a qualified name of any language, the last first.
+pub(crate) fn name_parts(name: &str) -> impl Iterator<Item = &str> {
+    name.rsplit(QUALIFIER_SEPARATORS)
+        .filter(|part| !part.is_empty())
 }
 
 fn order(left: &Ranked<'_, '_>, right: &Ranked<'_, '_>) -> Ordering {
