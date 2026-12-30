@@ -131,6 +131,7 @@ fn a_bare_call_in_a_member_reaches_the_class_first() {
     let mut expected = Conventions::default();
     expected.own_members = OwnMembers::First;
     expected.runtime_methods = conventions.runtime_methods;
+    expected.unrecorded_definitions = conventions.unrecorded_definitions;
     expected.included_runtime_members = IncludedRuntimeMembers::SpelledOrOwn;
     expected.untyped_owners = UntypedOwners::Tables;
     expected.base_receivers = &["base"];

@@ -199,6 +199,10 @@ const CONVENTIONS: Conventions = {
         "the files whose import or from ... import names this file's module, a from-import also naming each submodule \
          it imports",
     );
+    conventions.unrecorded_definitions = Some(
+        "alias of a type statement, or variable set other than by a name = value statement directly in a module or a \
+         class",
+    );
     conventions
 };
 

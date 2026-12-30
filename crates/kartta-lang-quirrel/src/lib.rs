@@ -142,6 +142,10 @@ const CONVENTIONS: Conventions = {
     conventions.includers = Some(
         "the scripts whose import, from ... import, require or require_optional of a string literal names this file",
     );
+    conventions.unrecorded_definitions = Some(
+        "variable or table slot that holds a plain value, except a slot written directly in a top-level let or local \
+         table",
+    );
     conventions
 };
 

@@ -101,6 +101,7 @@ const CONVENTIONS: Conventions = {
     conventions.includers = Some(
         "the files whose bare require, dofile or loadfile of a string literal loads this file",
     );
+    conventions.unrecorded_definitions = Some("variable or table field that holds a plain value");
     conventions
 };
 

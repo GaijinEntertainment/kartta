@@ -157,6 +157,7 @@ const CONVENTIONS: Conventions = {
         "the files whose import names this file's package, the same ones for every file of the package and none for \
          a _test.go file",
     );
+    conventions.unrecorded_definitions = Some("embedded field");
     conventions
 };
 

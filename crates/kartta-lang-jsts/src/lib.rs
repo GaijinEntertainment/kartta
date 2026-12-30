@@ -217,6 +217,10 @@ const CONVENTIONS: Conventions = {
         "the files whose import, export ... from, require or import() of a string resolves to this file, listed \
          with lang=\"jsts\"",
     );
+    conventions.unrecorded_definitions = Some(
+        "enum member, destructured variable, object property that holds a plain value, or name an assignment to a \
+         member adds",
+    );
     conventions
 };
 

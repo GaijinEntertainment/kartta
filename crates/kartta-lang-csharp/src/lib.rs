@@ -187,6 +187,7 @@ const CONVENTIONS: Conventions = {
         "the files whose using directive names the namespace of this file's directory, and those whose static or \
          alias using directive names a type of this file's name",
     );
+    conventions.unrecorded_definitions = Some("namespace");
     conventions
 };
 

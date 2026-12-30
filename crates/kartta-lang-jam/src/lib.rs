@@ -96,6 +96,8 @@ const CONVENTIONS: Conventions = {
          them where none holds, and those whose include statement or dependency list names it, listed with \
          lang=\"jam\"",
     );
+    conventions.unrecorded_definitions =
+        Some("variable set other than by a global assignment outside a rule's body");
     conventions
 };
 

@@ -75,6 +75,7 @@ const CONVENTIONS: Conventions = {
     conventions.includers = Some("the files whose import statement names this file");
     conventions.unrecorded_data = &[SymbolKind::Field];
     conventions.value_uses = ValueUses::Imported;
+    conventions.unrecorded_definitions = Some("oneof");
     conventions
 };
 
