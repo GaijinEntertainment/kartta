@@ -1,7 +1,7 @@
 use std::iter;
 use std::ops::Range;
 
-use kartta_lang::tree::{line, named_child_nodes, preorder, text};
+use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, text};
 use kartta_lang::{
     Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags,
     SymbolId, SymbolKind, UseRef,
@@ -118,6 +118,39 @@ impl Emitter<'_> {
         }
     }
 
+    // constraint: tree-sitter-bash 0.25.1 reads two or more assignments on a line and the command on the next one as
+    // that command with their variables; a `;` before the last of them ends the statement on its own line
+    fn joined_assignments(&mut self, command: Node<'_>, name: Node<'_>) {
+        let mut parts =
+            child_nodes(command).take_while(|part| part.start_byte() <= name.start_byte());
+        let (Some(mut before), Some(mut part)) = (parts.next(), parts.next()) else {
+            return;
+        };
+        for after in parts {
+            if part.kind() == "variable_assignment"
+                && self.breaks_line(part, after)
+                && !self.breaks_line(before, part)
+            {
+                self.misread.push(Rewrite {
+                    at: before.end_byte(),
+                    byte: b';',
+                });
+                self.part_line(name);
+            }
+            (before, part) = (part, after);
+        }
+    }
+
+    /// Whether `after`, the node that follows `before`, starts a line that no backslash continues, or is the comment
+    /// that ends the line.
+    fn breaks_line(&self, before: Node<'_>, after: Node<'_>) -> bool {
+        let mut lines =
+            self.source[before.end_byte()..=after.start_byte()].split(|byte| *byte == b'\n');
+        lines.next_back();
+        after.kind() == "comment"
+            || lines.any(|line| !line.strip_suffix(b"\r").unwrap_or(line).ends_with(b"\\"))
+    }
+
     // constraint: tree-sitter-bash 0.25.1 reads a line that starts with a backslash as one more word of the command on
     // the line before, a word that starts at the line break; without the backslash it reads the line alone, but a
     // reserved word, which the backslash makes a command name, would open or close a statement
@@ -147,6 +180,9 @@ impl Emitter<'_> {
         let word = name.named_child(0).unwrap_or(name);
         let callee = unquoted(word, word.end_byte(), self.source);
         let command = callee.as_bytes();
+        if name.start_byte() > node.start_byte() {
+            self.joined_assignments(node, name);
+        }
 
         if command == b"alias" && self.alias_definitions(node) {
             return;

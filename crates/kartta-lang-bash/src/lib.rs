@@ -7,10 +7,11 @@
 //! # What a file extracts to
 //!
 //! Every function definition is a function symbol, and so is every name an `alias name=value` defines; every variable
-//! assigned outside every function, bare or behind `export`, `declare`, `readonly` or `typeset`, in an `if` or a loop
-//! too, is a variable symbol. An assignment that prefixes a command, `LANG=C sort`, or one inside a function, which
-//! runs only with the function, is no symbol. Bash has no namespaces, so a symbol's qualified name is its name, and
-//! every symbol is exported.
+//! assigned outside every function, alone on its line or beside others, bare or behind `export`, `declare`, `readonly`
+//! or `typeset`, in an `if` or a loop too, is a variable symbol. An assignment that prefixes a command, `LANG=C sort`,
+//! or one inside a function, which runs only with the function, is no symbol, and neither is one on a line that ends in
+//! a redirect, which the grammar reads as a prefix of the command below it. Bash has no namespaces, so a symbol's
+//! qualified name is its name, and every symbol is exported.
 //!
 //! An alias takes its name without its quoting too, `drm!` of `alias 'drm!'='docker rm'`. A name computed at run
 //! time, `alias "$name=ls"`, and one no command can spell, zsh's `alias -g '${1+"$@"}'='"$@"'`, are no symbols.
