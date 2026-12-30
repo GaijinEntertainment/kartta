@@ -357,6 +357,8 @@ lost, and what would reopen it.
 - [3.280 Read a Kotlin property's accessors after its type](/design-docs/adr/3.280-kotlin-property-accessors.md)
 - [3.283 Bind a Rust call on a value of a type outside the tree only to a trait's member](/design-docs/adr/3.283-rust-outside-values.md)
 - [3.286 Repair what the Kotlin grammar cannot parse](/design-docs/adr/3.286-kotlin-parse-repair.md)
+- [3.288 Type the value a TypeScript or JavaScript call or `new` gives by the path of calls to it](/design-docs/adr/3.288-jsts-call-results.md)
+- [3.289 Name the class around a TypeScript or JavaScript method as the receiver of a call on `this`](/design-docs/adr/3.289-jsts-this-receivers.md)
 
 ## crates/kartta-languages
 
