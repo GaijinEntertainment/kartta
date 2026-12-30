@@ -41,16 +41,18 @@ naming a path, and a search pattern in a command that starts with / reads as one
 """
 import argparse
 import collections
+import ctypes
 import fnmatch
 import json
 import os
 import posixpath
 import re
+import shutil
 import signal
+import stat
 import statistics
 import subprocess
 import sys
-import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -75,7 +77,9 @@ you, and so does a file that does not need to change.
 
 """
 TOOL_PATHS = {"Read": ("file_path",), "Grep": ("path",), "Glob": ("path", "pattern")}
-BASH_PATH = re.compile(r"'([~/][^']*)'|\"([~/][^\"]*)\"|(?:^|(?<=[\s'\"=<>(;|&,{]))([~/][^\s'\"`;|&<>(),{}]*)")
+ROOTED = r"(?:[~/]|[A-Za-z]:[\\/])" if os.name == "nt" else "[~/]"
+BASH_PATH = re.compile(rf"'({ROOTED}[^']*)'|\"({ROOTED}[^\"]*)\"|(?:^|(?<=[\s'\"=<>(;|&,{{]))"
+                       rf"({ROOTED}[^\s'\"`;|&<>(),{{}}]*)")
 NO_MEMORY_WRITES = """Write nothing to a memory, a note store or a knowledge base while you work: a later run of this \
 task would read it.
 
@@ -125,7 +129,7 @@ def arm_servers(arm, root):
 
 
 def load_suite(path):
-    with open(path) as handle:
+    with open(path, encoding="utf-8") as handle:
         suite = json.load(handle)
     repo = harnesscfg.expand(suite["repo"])
     if subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-dir"], capture_output=True).returncode:
@@ -137,15 +141,14 @@ def load_suite(path):
 
 
 def parent_tree(repo, task, out_dir):
-    """The files of the task's parent commit, extracted once for every arm to copy."""
+    """The files of the task's parent commit, checked out once for every arm to copy, through an index of its own."""
     tree = out_dir / "trees" / task["id"] / ".parent"
     if not tree.with_suffix(".ready").exists():
         tree.mkdir(parents=True, exist_ok=True)
-        archive = subprocess.Popen(["git", "-C", str(repo), "archive", task["commit"] + "^"], stdout=subprocess.PIPE)
-        with tarfile.open(fileobj=archive.stdout, mode="r|") as tar:
-            tar.extractall(tree, filter="tar")
-        if archive.wait():
-            sys.exit(f"harness eval: git archive of the parent of {task['commit']} failed in {repo}")
+        env = dict(os.environ, GIT_INDEX_FILE=str(tree.with_suffix(".index")))
+        for step in (["read-tree", task["commit"] + "^"], ["checkout-index", "--all", "--force"]):
+            if subprocess.run(["git", "-C", str(repo), "--work-tree", str(tree), *step], env=env).returncode:
+                sys.exit(f"harness eval: git {step[0]} of the parent of {task['commit']} failed in {repo}")
         tree.with_suffix(".ready").touch()
     return tree
 
@@ -156,8 +159,12 @@ def checkout(repo, task, arm, out_dir):
     ready = root.with_suffix(".ready")
     if ready.exists():
         return root
-    clone = ["cp", "-Rc"] if sys.platform == "darwin" else ["cp", "-R", "--reflink=auto"]
-    subprocess.run([*clone, str(parent_tree(repo, task, out_dir)), str(root)], check=True)
+    parent = parent_tree(repo, task, out_dir)
+    if os.name == "nt":
+        shutil.copytree(parent, root, symlinks=True)
+    else:
+        clone = ["cp", "-Rc"] if sys.platform == "darwin" else ["cp", "-R", "--reflink=auto"]
+        subprocess.run([*clone, str(parent), str(root)], check=True)
     if arm.get("setup"):
         done = subprocess.run(rooted(arm["setup"], root), shell=True, cwd=root, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL)
@@ -169,9 +176,10 @@ def checkout(repo, task, arm, out_dir):
 
 
 def written_since_setup(root):
-    found = subprocess.run(["find", str(root), "-type", "f", "-newer", str(root.with_suffix(".ready"))],
-                           capture_output=True, text=True)
-    return [path.removeprefix(str(root) + "/") for path in found.stdout.splitlines()]
+    ready = root.with_suffix(".ready").stat().st_mtime_ns
+    held = ((path, path.lstat()) for path in root.rglob("*"))
+    return [path.relative_to(root).as_posix() for path, status in held
+            if stat.S_ISREG(status.st_mode) and status.st_mtime_ns > ready]
 
 
 def transcript_path(out_dir, task, arm, run):
@@ -188,12 +196,31 @@ def runs_made(out_dir, task, arm):
 
 def events(path):
     out = []
-    for line in path.read_text().splitlines() if path.exists() else []:
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
         try:
             out.append(json.loads(line))
         except ValueError:
             continue
     return out
+
+
+def stop_call(agent):
+    """A call that stops the agent and every process it started, those whose own parent has ended included."""
+    if os.name != "nt":
+        return lambda: os.killpg(agent.pid, signal.SIGTERM)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel32.AssignProcessToJobObject.argtypes = ctypes.c_void_p, ctypes.c_void_p
+    kernel32.TerminateJobObject.argtypes = ctypes.c_void_p, ctypes.c_uint
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    job = kernel32.CreateJobObjectW(None, None)
+    if not kernel32.AssignProcessToJobObject(job, int(agent._handle)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def stop():
+        kernel32.TerminateJobObject(job, 1)
+        kernel32.CloseHandle(job)
+    return stop
 
 
 def ask(task, arm, run, root, out_dir, options):
@@ -210,27 +237,37 @@ def ask(task, arm, run, root, out_dir, options):
                                            *(f"mcp__{name}" for name in servers)]),
                "--permission-prompts", "none", "--no-session-persistence"]
     if arm.get("instructions"):
-        command += ["--append-system-prompt", harnesscfg.expand(arm["instructions"]).read_text()]
+        command += ["--append-system-prompt", harnesscfg.expand(arm["instructions"]).read_text(encoding="utf-8")]
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as transcript, path.with_suffix(".err").open("w") as errors:
+    with path.open("w", encoding="utf-8") as transcript, path.with_suffix(".err").open("w") as errors:
         agent = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=errors, stdin=subprocess.DEVNULL,
-                                 text=True, start_new_session=True)
+                                 encoding="utf-8", start_new_session=True)
+        stop = stop_call(agent)
         for line in agent.stdout:
             transcript.write(line)
             if '"result"' in line and json.loads(line).get("type") == "result":
                 break
         try:
-            os.killpg(agent.pid, signal.SIGTERM)
+            stop()
         except ProcessLookupError:
             pass
         agent.wait()
+
+
+def named_path(path, root):
+    """The absolute path that a path an agent wrote names from its checkout; on Windows its Bash writes C:/x as /c/x."""
+    if os.name == "nt":
+        path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:/", path)
+    return Path(os.path.normpath(root / os.path.expanduser(path)))
 
 
 def answered_files(answer, root, known, ignore):
     """The files an answer says to modify, as repository paths: a path one known file ends with names that file."""
     out = []
     for entry in answer.get("files_to_modify", []):
-        path = str(entry.get("path", "")).removeprefix(str(root) + "/").removeprefix("./")
+        path = str(entry.get("path", ""))
+        named = named_path(path, root)
+        path = named.relative_to(root).as_posix() if root in named.parents else path
         if path not in known:
             ending = [each for each in known if each.endswith("/" + path)]
             path = ending[0] if len(ending) == 1 else path
@@ -248,7 +285,7 @@ def outside_path(call, root):
     else:
         paths = [given[key] for key in TOOL_PATHS.get(call["name"], ()) if isinstance(given.get(key), str)]
     for path in paths:
-        target = Path(os.path.normpath(root / os.path.expanduser(path)))
+        target = named_path(path, root)
         if target != root and root not in target.parents:
             return path
     return None
@@ -291,7 +328,7 @@ def grade(task, arm, run, root, out_dir, ignore):
 def kept_rows(out_dir, cells):
     """The rows of scores.json for the tasks and arms this command does not grade, while their transcripts remain."""
     path = out_dir / "scores.json"
-    return [row for row in (json.loads(path.read_text()) if path.exists() else [])
+    return [row for row in (json.loads(path.read_text(encoding="utf-8")) if path.exists() else [])
             if (row["task"], row["arm"]) not in cells
             and transcript_path(out_dir, {"id": row["task"]}, {"name": row["arm"]}, row["run"]).exists()]
 
