@@ -16,6 +16,9 @@
 //! An alias takes its name without its quoting too, `drm!` of `alias 'drm!'='docker rm'`. A name computed at run
 //! time, `alias "$name=ls"`, and one no command can spell, zsh's `alias -g '${1+"$@"}'='"$@"'`, are no symbols.
 //!
+//! A zsh script is read as Bash. Where its parse holds an error, an expansion that only zsh reads, `${(k)map}` or
+//! `${+name}`, is read as a plain one, so it takes no function around it, and the commands it substitutes are calls.
+//!
 //! Every command is a call of its name, attributed to the function around it — a subshell, a loop, a `case` arm or a
 //! command substitution opens no scope of its own. A command outside every function is a call from file scope, before
 //! the script's first definition too. A name counts without the quotes around it and the backslashes that quote its
@@ -91,6 +94,7 @@ const CONVENTIONS: Conventions = {
 
 mod resolve;
 mod walk;
+mod zsh;
 
 /// The Bash language.
 #[derive(Debug, Clone, Copy, Default)]
@@ -128,15 +132,26 @@ impl Language for Bash {
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
         let grammar = grammar();
-        let Some(tree) = parse(&grammar, source) else {
+        let Some(mut tree) = parse(&grammar, source) else {
             return RawExtraction::default();
         };
+        let readable = tree
+            .root_node()
+            .has_error()
+            .then(|| zsh::readable_expansions(source))
+            .flatten();
+        let text = readable.as_deref().unwrap_or(source);
+        if readable.is_some()
+            && let Some(again) = parse(&grammar, text)
+        {
+            tree = again;
+        }
         let (raw, misread) = walk::raw_walk(&tree, source);
         if misread.is_empty() {
             return raw;
         }
 
-        let mut copy = source.to_vec();
+        let mut copy = readable.unwrap_or_else(|| source.to_vec());
         for rewrite in misread {
             copy[rewrite.at] = rewrite.byte;
         }
