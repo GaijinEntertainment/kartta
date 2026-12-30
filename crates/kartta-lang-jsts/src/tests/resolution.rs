@@ -533,6 +533,38 @@ fn js_extension_specifiers_rewrite_to_ts_sources() {
 }
 
 #[test]
+fn a_dot_or_two_dots_name_the_index_of_a_directory_beside_the_importer() {
+    let files = MemoryRepository::new([
+        (
+            "web/tsconfig.json",
+            r#"{ "compilerOptions": { "baseUrl": "types", "paths": { "*": ["./types/*"] } } }"#,
+        ),
+        ("web/types/index.ts", ""),
+        ("web/src/ui.ts", ""),
+        ("web/src/ui/index.ts", ""),
+        ("web/src/index.ts", ""),
+        ("web/src/ui/a.ts", ""),
+        ("web/src.ts", ""),
+        ("web/a.ts", ""),
+        ("index.ts", ""),
+        ("a.ts", ""),
+    ]);
+    let source = "import { a } from \".\";\nimport { b } from \"..\";\n";
+
+    let nested = resolved("web/src/ui/a.ts", source, &files);
+    let without_an_index = resolved("web/a.ts", source, &files);
+    let at_the_root = resolved("a.ts", source, &files);
+
+    assert_eq!(
+        includes(&nested),
+        ["web/src/ui/index.ts", "web/src/index.ts"]
+    );
+    assert_eq!(includes(&without_an_index), ["index.ts"]);
+    assert_eq!(imports(&without_an_index), ["."]);
+    assert_eq!(includes(&at_the_root), ["index.ts"]);
+}
+
+#[test]
 fn a_relative_specifier_above_the_root_names_nothing() {
     let files = MemoryRepository::of_paths(["app.ts", "util.ts"]);
 

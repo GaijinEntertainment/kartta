@@ -108,7 +108,8 @@
 //! them extends or references when it compiles that one. A specifier then resolves to a file of the repository:
 //!
 //! - `./m` and `../m` probe the specifier as written, with each script extension, and as a directory with an
-//!   `index` file; a miss retries an ESM `./m.js` as the TypeScript source beside it.
+//!   `index` file; a miss retries an ESM `./m.js` as the TypeScript source beside it. `.` and `..` probe the `index`
+//!   file of the directory alone.
 //! - `#m` takes the `imports` of the nearest `package.json` above the importing file.
 //! - Any other specifier takes the `paths` of the nearest `tsconfig.json` or `jsconfig.json` above the importing
 //!   file, the `tsconfig.json` first where a directory holds both, with its `baseUrl` and one `extends` hop applied,
