@@ -19,14 +19,17 @@ pub(crate) fn grammar() -> tree_sitter::Language {
     tree_sitter_objc::LANGUAGE.into()
 }
 
-// constraint: MATLAB writes its scripts and functions in `.m` files too, opening with a `%` comment or a `function`
-// line, which no Objective-C file opens with, and their tree would read as misread C
-pub(crate) fn extract(source: &[u8]) -> RawExtraction {
+/// Whether `source` opens as the scripts and functions MATLAB and Octave write in `.m` files do, with a `%` comment
+/// or a `function` line, which no Objective-C file opens with.
+pub(crate) fn opens_as_matlab(source: &[u8]) -> bool {
     let opening = source.trim_ascii_start();
-    if opening.first() == Some(&b'%')
+    opening.first() == Some(&b'%')
         || (opening.strip_prefix(b"function"))
             .is_some_and(|rest| rest.first().is_some_and(u8::is_ascii_whitespace))
-    {
+}
+
+pub(crate) fn extract(source: &[u8]) -> RawExtraction {
+    if opens_as_matlab(source) {
         return RawExtraction::default();
     }
     let repaired = crate::repair::for_objc_parse(source);
@@ -1161,7 +1164,7 @@ const ENCODED_COLON: &str = "_0_";
 mod tests {
     use std::assert_matches;
 
-    use kartta_lang::{Receiver, Symbol};
+    use kartta_lang::{Language, Receiver, Symbol};
 
     use super::*;
 
@@ -1916,6 +1919,21 @@ void draw(Widget *widget) {
 
         assert_eq!(raw, RawExtraction::default());
         assert_eq!(bare, RawExtraction::default());
+    }
+
+    #[test]
+    fn a_matlab_script_alone_is_left_unread_and_says_why() {
+        let objc = crate::ObjC::new();
+
+        for script in ["% diagnose\n", "\nfunction out = diagnose(a)\nend\n"] {
+            assert_eq!(
+                objc.leaves_unread(script.as_bytes()),
+                Some("it opens as a MATLAB or Octave script does, not as Objective-C")
+            );
+        }
+        for source in ["", "int functional;\n", "@interface Widget\n@end\n"] {
+            assert_eq!(objc.leaves_unread(source.as_bytes()), None, "{source}");
+        }
     }
 
     #[test]
