@@ -3,18 +3,25 @@ use std::cmp::Reverse;
 use kartta_lang::Repository;
 use kartta_lang::path::{base, dir};
 
-pub(crate) type Aliases = Vec<(String, Vec<String>)>;
+pub(crate) type Aliases<T = String> = Vec<(String, Vec<T>)>;
+
+/// A `paths` target as its config writes it, and the directory it is relative to.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PathsTarget {
+    pub(crate) anchor: String,
+    pub(crate) written: String,
+}
 
 #[derive(PartialEq)]
-pub(crate) struct ScopedAliases {
+pub(crate) struct ScopedAliases<T = String> {
     pub(crate) dir: String,
-    pub(crate) aliases: Aliases,
+    pub(crate) aliases: Aliases<T>,
     pub(crate) base_urls: Vec<String>,
 }
 
 // constraint: Node's `exports` and `imports` and TypeScript's `paths` all take an exact key before a pattern, and of
 // two patterns the one with the longer prefix before its `*`, so patterns are tried in that order
-pub(crate) fn by_specificity(patterns: &mut [(String, Vec<String>)]) {
+pub(crate) fn by_specificity<T>(patterns: &mut [(String, Vec<T>)]) {
     patterns.sort_by_key(|(pattern, _)| {
         pattern
             .find('*')

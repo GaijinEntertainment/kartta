@@ -4,15 +4,15 @@ use kartta_lang::Repository;
 use kartta_lang::path::join;
 use serde_json::Value;
 
-use crate::config::{self, Aliases, ScopedAliases, config_dir, is_json};
+use crate::config::{self, Aliases, PathsTarget, ScopedAliases, config_dir, is_json};
 
 /// The aliases of every `tsconfig.json` and `jsconfig.json` and the bundler aliases, the most nested first, where a
 /// `tsconfig.json` comes before a `jsconfig.json` of its directory and either before a bundler alias of it.
 pub(crate) fn alias_configs(
     repository: &dyn Repository,
-    bundler_aliases: Vec<ScopedAliases>,
-) -> Vec<ScopedAliases> {
-    let mut compiled: Vec<ScopedAliases> = config::named(repository, "tsconfig.json")
+    bundler_aliases: Vec<ScopedAliases<PathsTarget>>,
+) -> Vec<ScopedAliases<PathsTarget>> {
+    let mut compiled: Vec<ScopedAliases<PathsTarget>> = config::named(repository, "tsconfig.json")
         .chain(config::named(repository, "jsconfig.json"))
         .filter_map(|(path, contents)| compile(&path, &contents, repository))
         .collect();
@@ -22,7 +22,11 @@ pub(crate) fn alias_configs(
     compiled
 }
 
-fn compile(path: &str, contents: &str, repository: &dyn Repository) -> Option<ScopedAliases> {
+fn compile(
+    path: &str,
+    contents: &str,
+    repository: &dyn Repository,
+) -> Option<ScopedAliases<PathsTarget>> {
     let dir = config_dir(path);
     let value = parse(contents)?;
 
@@ -53,7 +57,7 @@ fn aliases_via_references(
     value: &Value,
     dir: &str,
     repository: &dyn Repository,
-) -> (Aliases, Vec<String>) {
+) -> (Aliases<PathsTarget>, Vec<String>) {
     let Some(references) = value.get("references").and_then(Value::as_array) else {
         return (Vec::new(), Vec::new());
     };
@@ -85,7 +89,7 @@ fn aliases_in(
     value: &Value,
     dir: &str,
     repository: &dyn Repository,
-) -> Option<(Aliases, Option<String>)> {
+) -> Option<(Aliases<PathsTarget>, Option<String>)> {
     let base = value
         .get("extends")
         .and_then(Value::as_str)
@@ -124,7 +128,12 @@ fn aliases_in(
             continue;
         }
         let targets = (targets.iter())
-            .filter_map(|target| join(anchor?, target))
+            .filter_map(|target| {
+                Some(PathsTarget {
+                    anchor: anchor?.to_owned(),
+                    written: (*target).to_owned(),
+                })
+            })
             .collect();
         aliases.push((pattern.clone(), targets));
     }
@@ -222,16 +231,19 @@ mod tests {
     use super::*;
     use kartta_lang::MemoryRepository;
 
-    fn compiled(files: &[(&str, &str)]) -> Vec<(String, Aliases, Vec<String>)> {
+    fn compiled(files: &[(&str, &str)]) -> Vec<(String, Aliases<PathsTarget>, Vec<String>)> {
         (alias_configs(&MemoryRepository::new(files.iter().copied()), Vec::new()).into_iter())
             .map(|compiled| (compiled.dir, compiled.aliases, compiled.base_urls))
             .collect()
     }
 
-    fn alias(pattern: &str, targets: &[&str]) -> (String, Vec<String>) {
+    fn alias(pattern: &str, anchor: &str, written: &str) -> (String, Vec<PathsTarget>) {
         (
             pattern.to_owned(),
-            targets.iter().map(|target| (*target).to_owned()).collect(),
+            vec![PathsTarget {
+                anchor: anchor.to_owned(),
+                written: written.to_owned(),
+            }],
         )
     }
 
@@ -272,7 +284,7 @@ mod tests {
             got,
             [(
                 "web".to_owned(),
-                vec![alias("@/*", &["web/src/*"])],
+                vec![alias("@/*", "web", "./src/*")],
                 vec!["web".to_owned()]
             )]
         );
@@ -302,7 +314,10 @@ mod tests {
             got,
             [(
                 "web".to_owned(),
-                vec![alias("@/*", &["web/src/*"]), alias("~/*", &["web/tools/*"])],
+                vec![
+                    alias("@/*", "web", "./src/*"),
+                    alias("~/*", "web", "./tools/*")
+                ],
                 vec!["web".to_owned()]
             )]
         );
@@ -322,7 +337,7 @@ mod tests {
             got,
             [(
                 String::new(),
-                vec![alias("@/*", &["src/*"])],
+                vec![alias("@/*", "", "./src/*")],
                 vec![String::new()]
             )]
         );
@@ -346,7 +361,7 @@ mod tests {
             got,
             [(
                 "web".to_owned(),
-                vec![alias("@/*", &["web/src/*"])],
+                vec![alias("@/*", "web", "./src/*")],
                 vec!["web".to_owned()]
             )]
         );
@@ -388,7 +403,7 @@ mod tests {
             got,
             [
                 ("web".to_owned(), Vec::new(), Vec::new()),
-                (String::new(), vec![alias("*", &["types/*"])], Vec::new())
+                (String::new(), vec![alias("*", "", "./types/*")], Vec::new())
             ]
         );
     }
@@ -424,7 +439,7 @@ mod tests {
             [
                 (
                     "packages/ui".to_owned(),
-                    vec![alias("@/*", &["packages/ui/src/*"])],
+                    vec![alias("@/*", "packages/ui", "./src/*")],
                     vec!["packages/ui".to_owned()]
                 ),
                 (String::new(), Vec::new(), Vec::new()),
@@ -441,7 +456,7 @@ mod tests {
 
         assert_eq!(
             got,
-            [(String::new(), vec![alias("@/*", &["src/*"])], Vec::new())]
+            [(String::new(), vec![alias("@/*", "", "./src/*")], Vec::new())]
         );
     }
 

@@ -4,7 +4,7 @@ use kartta_lang::Repository;
 use kartta_lang::path::join;
 use serde_json::{Map, Value};
 
-use crate::config::{self, Aliases, ScopedAliases, config_dir};
+use crate::config::{self, Aliases, PathsTarget, ScopedAliases, config_dir};
 
 const CONDITIONS: [&str; 7] = [
     "source", "import", "module", "default", "require", "node", "types",
@@ -21,7 +21,7 @@ pub(crate) struct PkgExports {
 pub(crate) struct Compiled {
     pub(crate) imports: Vec<ScopedAliases>,
     pub(crate) packages: Vec<PkgExports>,
-    pub(crate) vue_cli_aliases: Vec<ScopedAliases>,
+    pub(crate) vue_cli_aliases: Vec<ScopedAliases<PathsTarget>>,
 }
 
 pub(crate) fn compile(repository: &dyn Repository) -> Compiled {
@@ -61,7 +61,7 @@ pub(crate) fn compile(repository: &dyn Repository) -> Compiled {
 }
 
 // constraint: Vue CLI's webpack config aliases `@` to the project's `src` with no configuration of the project's own
-fn vue_cli_alias(value: &Value, dir: &str) -> Option<ScopedAliases> {
+fn vue_cli_alias(value: &Value, dir: &str) -> Option<ScopedAliases<PathsTarget>> {
     let uses_vue_cli = ["dependencies", "devDependencies"].iter().any(|key| {
         value
             .get(*key)
@@ -71,7 +71,13 @@ fn vue_cli_alias(value: &Value, dir: &str) -> Option<ScopedAliases> {
 
     uses_vue_cli.then(|| ScopedAliases {
         dir: dir.to_owned(),
-        aliases: vec![("@/*".to_owned(), join(dir, "src/*").into_iter().collect())],
+        aliases: vec![(
+            "@/*".to_owned(),
+            vec![PathsTarget {
+                anchor: dir.to_owned(),
+                written: "src/*".to_owned(),
+            }],
+        )],
         base_urls: Vec::new(),
     })
 }

@@ -1,7 +1,7 @@
 use kartta_lang::Repository;
 use kartta_lang::path::{child, dir, join, shared_segments};
 
-use crate::config::ScopedAliases;
+use crate::config::{PathsTarget, ScopedAliases};
 use crate::package_json::{self, PkgExports};
 use crate::tsconfig;
 
@@ -31,7 +31,7 @@ const ESM_EXTENSIONS: [&str; 4] = [".js", ".mjs", ".cjs", ".jsx"];
 
 #[derive(PartialEq)]
 pub(crate) struct Configs {
-    ts_aliases: Vec<ScopedAliases>,
+    ts_aliases: Vec<ScopedAliases<PathsTarget>>,
     pkg_imports: Vec<ScopedAliases>,
     packages: Vec<PkgExports>,
 }
@@ -85,9 +85,9 @@ impl Modules<'_> {
             .or_else(|| self.resolve_package(specifier, importer))
     }
 
-    fn resolve_alias(
+    fn resolve_alias<T: Target>(
         &self,
-        configs: &[ScopedAliases],
+        configs: &[ScopedAliases<T>],
         specifier: &str,
         importer: &str,
     ) -> Option<String> {
@@ -148,16 +148,14 @@ impl Modules<'_> {
         nearest.next().is_none().then_some(winner)
     }
 
-    fn probe_patterns(
+    fn probe_patterns<T: Target>(
         &self,
-        patterns: &[(String, Vec<String>)],
+        patterns: &[(String, Vec<T>)],
         specifier: &str,
     ) -> Option<String> {
         patterns.iter().find_map(|(pattern, targets)| {
             let captured = match_pattern(pattern, specifier)?;
-            (targets.iter()).find_map(|target| {
-                self.probe(&without_empty_components(target.replacen('*', captured, 1)))
-            })
+            (targets.iter()).find_map(|target| self.probe(&target.substitute(captured)?))
         })
     }
 
@@ -191,8 +189,31 @@ impl Modules<'_> {
     }
 }
 
-// constraint: TypeScript normalizes a substituted `paths`, `exports` or `imports` target, so an empty component names
-// nothing; a `.` or `..` one it applies under `paths` and refuses under a package map
+trait Target {
+    /// The path of the repository the target names with `captured` in place of its `*`.
+    fn substitute(&self, captured: &str) -> Option<String>;
+}
+
+impl Target for PathsTarget {
+    // constraint: TypeScript reads a substituted target that starts with `/` as an absolute path, not one under the
+    // config's directory, so `*` and `./*` differ for a capture that starts with one
+    fn substitute(&self, captured: &str) -> Option<String> {
+        let path = self.written.replacen('*', captured, 1);
+        if path.starts_with('/') {
+            return None;
+        }
+        join(&self.anchor, &path)
+    }
+}
+
+impl Target for String {
+    fn substitute(&self, captured: &str) -> Option<String> {
+        Some(without_empty_components(self.replacen('*', captured, 1)))
+    }
+}
+
+// constraint: TypeScript normalizes a substituted `exports` or `imports` target, so an empty component names nothing,
+// and refuses a `.` or `..` one, which stays in the path and names no file
 fn without_empty_components(path: String) -> String {
     if path.split('/').any(str::is_empty) {
         path.split('/')
