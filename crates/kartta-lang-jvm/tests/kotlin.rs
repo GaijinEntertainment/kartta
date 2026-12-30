@@ -774,6 +774,108 @@ fn a_receiver_names_its_type_from_the_root_and_an_upper_case_call_constructs_its
     );
 }
 
+fn chained(source: &str) -> RawExtraction {
+    extract(&format!(
+        "package fx\n\nimport fx.model.User\n\nclass App(val held: User) : Base() {{\n{source}\n}}\n\n\
+         class Config {{ companion object {{ val DEFAULT: User = User() }} }}\n"
+    ))
+}
+
+#[test]
+fn a_prefix_operator_leaves_the_receivers_of_the_chain_after_it_as_they_are() {
+    for chain in [
+        "user.isOn()",
+        "user?.isOn()",
+        "user!!.isOn()",
+        "user.on",
+        "user.held.on",
+        "user!!.on",
+        "held",
+        "held[0].on",
+        "user.held.isOn()",
+        "user.held!!.isOn()",
+        "user.isOn().and()",
+        "user.map(1) { it }",
+        "user.check<Int>(user)",
+        "held.isOn()",
+        "this.isOn()",
+        "this.held.isOn()",
+        "super.isOn()",
+        "fx.other.User(held).isOn()",
+        "fx.other.User(held)",
+        "Config.isOn()",
+        "Config.DEFAULT.isOn()",
+        "fx.other.Flags.isOn()",
+        "fx.Config.isOn()",
+        "(held as User).isOn()",
+        "(user.isOn())",
+    ] {
+        let method = |chain: &str| {
+            let raw = chained(&format!("fun f(user: User) {{\n    return {chain}\n}}"));
+            (raw.calls, raw.uses)
+        };
+        let plain = method(chain);
+        for operator in ["!", "-", "+", "! !", "! ", "! /* note */ "] {
+            assert_eq!(
+                method(&format!("{operator}{chain}")),
+                plain,
+                "{operator}{chain}"
+            );
+        }
+        for operator in ["++", "--"] {
+            assert_eq!(
+                method(&format!("{operator}{chain}")),
+                method(&format!("{chain}{operator}")),
+                "{operator}{chain}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_receiver_is_read_through_the_operators_around_the_first_operand_of_its_chain() {
+    for chain in [
+        "!User(held).isOn()",
+        "user++.isOn()",
+        "user--.isOn()",
+        "-user!!.isOn()",
+    ] {
+        let raw = chained(&format!("fun f(user: User) = {chain}"));
+        let receiver = (raw.calls.iter())
+            .find(|call| call.callee == "isOn")
+            .and_then(|call| call.receiver.as_deref());
+
+        assert_eq!(receiver, Some(".fx.model.User"), "{chain}");
+    }
+}
+
+#[test]
+fn the_value_a_prefix_operator_gives_has_no_type_the_walk_names() {
+    for value in [
+        "!user",
+        "!this.held",
+        "!User(held)",
+        "-fx.other.User(held)",
+        "-user!!",
+        "-Config.DEFAULT",
+    ] {
+        let raw = chained(&format!(
+            "fun f(user: User) {{\n    val value = {value};\n    value.isOn();\n    {value} and held;\n    \
+             ({value}).isOn()\n}}"
+        ));
+        let receivers: Vec<(&str, Option<&str>)> = (raw.calls.iter())
+            .filter(|call| matches!(call.callee.as_str(), "isOn" | "and"))
+            .map(|call| (call.callee.as_str(), call.receiver.as_deref()))
+            .collect();
+
+        assert_eq!(
+            receivers,
+            [("isOn", Some("")), ("and", Some("")), ("isOn", Some(""))],
+            "{value}"
+        );
+    }
+}
+
 #[test]
 fn properties_and_types_a_body_names_are_uses_and_its_locals_are_not() {
     let raw = extract(CALLS);
