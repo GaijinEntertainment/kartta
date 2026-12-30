@@ -26,7 +26,19 @@ if os.environ.get("STAND_IN_WRITES"):
 with open(os.path.join(os.environ["STAND_IN_LOG"], f"{time.time_ns()}-{os.getpid()}"), "w") as log:
     json.dump({"cwd": os.getcwd(), "files": sorted(os.listdir(".")), "args": args}, log)
 calls = [{"type": "tool_use", "name": "Grep"}] + [{"type": "tool_use", "name": f"mcp__{name}__find"} for name in servers]
+for path, text in json.loads(os.environ["STAND_IN_EDITS"]).items():
+    calls.append({"type": "tool_use", "name": "Edit", "input": {"file_path": path}})
+    calls += [{"type": "tool_use", "name": f"mcp__{name}__check"} for name in servers]
+    if text is None:
+        os.remove(path)
+    elif isinstance(text, dict):
+        os.rename(path, text["moved_to"])
+    else:
+        with open(path, "w") as edited:
+            edited.write(text)
+tools = ["Grep", *(f"mcp__{name}__{tool}" for name in servers for tool in ("find", "check", "unused"))]
 print(json.dumps({"type": "system", "subtype": "init", "claude_code_version": "0.0.0", "plugins": [{"name": "seated"}],
+                  "tools": tools,
                   "mcp_servers": [{"name": name} for name in [*servers, "machine-wide"]]}))
 print(json.dumps({"type": "assistant", "message": {"content": calls}}))
 if os.environ.get("STAND_IN_LINGERS"):
@@ -89,8 +101,8 @@ class Eval(unittest.TestCase):
         subprocess.run([*git, "commit", "-q", "-m", message], check=True)
         return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
-    def eval(self, action, *args, answer=(), writes="", lingers=""):
-        env = dict(os.environ, STAND_IN_WRITES=writes, STAND_IN_LINGERS=lingers,
+    def eval(self, action, *args, answer=(), writes="", lingers="", edits=()):
+        env = dict(os.environ, STAND_IN_WRITES=writes, STAND_IN_LINGERS=lingers, STAND_IN_EDITS=json.dumps(dict(edits)),
                    HARNESS_CONFIG=str(self.root / "config.toml"),
                    PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}", STAND_IN_LOG=str(self.root / "log"),
                    STAND_IN_ANSWER=json.dumps({"files_to_modify": [{"path": path} for path in answer]}))
@@ -292,6 +304,119 @@ class Eval(unittest.TestCase):
         self.assertEqual(sorted(json.dumps(row, sort_keys=True) for row in json.loads(scores.read_text())),
                          sorted(json.dumps(row, sort_keys=True) for key, row in earlier.items()
                                 if key != ("t1", "tool", 2)))
+
+    def reuse_suite(self, **changed):
+        suite = json.loads((self.root / "suite.json").read_text())
+        suite["tasks"].append({"id": "r1", "commit": suite["tasks"][0]["commit"], "statement": "page the listing",
+                               "expected": ["clamp_page", "PageBounds"]} | changed)
+        (self.root / "suite.json").write_text(json.dumps(suite))
+
+    def reuse_rows(self, done):
+        self.assertEqual(done.returncode, 0, done.stderr)
+        runs, by_arm = done.stdout.split("\n\n")[:2]
+        self.assertIn("\tused the expected code\t", runs)
+        return self.rows(done), [line.split("\t") for line in by_arm.splitlines()[1:]]
+
+    def test_a_reuse_run_used_the_expected_code_when_a_line_it_added_names_it_outside_a_comment(self):
+        self.reuse_suite()
+        texts = {"old\nreturn clamp_page(at)": "yes", "old\n/* bounds */ PageBounds(at)": "yes",
+                 'old\nlog("issue # 5", `${clamp_page(at)}`)': "yes", "old\n*at = clamp_page(at)": "yes",
+                 "old\nreturn at % 10": "no", "old\nclamp_page_two(at)": "no",
+                 "old\n// clamp_page would do": "no", "old\n   # clamp_page": "no", "old\n * as clamp_page does": "no",
+                 "old\nreturn at // not clamp_page": "no", "old\nreturn at /* clamp_page */": "no"}
+        for run, (text, used) in enumerate(texts.items(), 1):
+            with self.subTest(text):
+                done = self.eval("run", "--only", "r1", "--arms", "base", "--runs", str(run),
+                                 edits={"svc/api/handler.go": text})
+                self.assertEqual(self.reuse_rows(done)[0][-1]["used the expected code"], used)
+                diff = (self.root / "out" / "runs" / f"r1.base.{run}.diff").read_text()
+                self.assertEqual([line for line in diff.splitlines()[4:] if line.startswith("+")],
+                                 ["+" + text.splitlines()[1]])
+        _, by_arm = self.reuse_rows(done)
+        self.assertEqual(by_arm, [["base", "11", "4", "15", "2", "2"]])
+
+    def test_a_reuse_run_implements_the_change_in_a_checkout_of_its_own(self):
+        self.reuse_suite()
+        done = self.eval("run", "--only", "r1", "--runs", "2", edits={"svc/doc.go": None, "svc/added.go": "clamp_page"})
+        asked = self.asked()
+        trees = self.root / "out" / "trees" / "r1"
+        self.assertEqual(sorted(ask["cwd"] for ask in asked),
+                         [str(trees / arm / run) for arm in ("base", "tool") for run in ("1", "2")])
+        self.assertTrue(all("svc" in ask["files"] and (Path(ask["cwd"]) / "svc/added.go").exists() for ask in asked))
+        diff = (self.root / "out" / "runs" / "r1.tool.2.diff").read_text()
+        self.assertEqual([line for line in diff.splitlines() if line.startswith("diff")],
+                         ["diff --git a/tool/2/svc/added.go b/tool/2/svc/added.go",
+                          "diff --git a/tool/2.start/svc/doc.go b/tool/2.start/svc/doc.go"])
+        self.assertTrue(all(row["used the expected code"] == "yes" for row in self.reuse_rows(done)[0]))
+        args = asked[0]["args"]
+        self.assertNotIn("--json-schema", args)
+        self.assertEqual(args[args.index("--disallowedTools") + 1], "WebFetch WebSearch")
+        self.assertIn("Edit Write NotebookEdit", args[args.index("--allowedTools") + 1])
+        self.assertNotRegex(args[1].lower(), "exist|helper|reuse|re-use|duplicat|already")
+
+    def test_what_the_setup_of_an_arm_wrote_is_not_the_work_of_a_reuse_run(self):
+        self.reuse_suite(expected=["trees"])
+        done = self.eval("run", "--only", "r1", "--arms", "tool")
+        self.assertIn("trees", (self.root / "out/trees/r1/tool/1/setup.txt").read_text())
+        self.assertEqual((self.root / "out/runs/r1.tool.1.diff").read_text(), "")
+        row, = self.reuse_rows(done)[0]
+        self.assertEqual((row["used the expected code"], row["own tools called before the first edit"]),
+                         ("no", "no edit call"))
+        self.assertIn("\nno edit call: the transcript holds no Edit, Write or NotebookEdit call; this report does not "
+                      "tell a run that wrote through Bash from one that wrote nothing\n", done.stdout)
+
+    def test_the_diff_of_a_reuse_run_holds_what_it_changed_since_the_setup(self):
+        self.reuse_suite()
+        setup = self.root / "setup.py"
+        setup.write_text("import os\nos.remove('svc/doc.go')\nopen('index.txt', 'w').write('clamp_page\\n')\n"
+                         "open('svc/store/store.go', 'w').write('clamp_page\\n')\n")
+        config = (self.root / "config.toml").read_text()
+        (self.root / "config.toml").write_text(config.replace(
+            'setup = "echo {root} >> setup.txt"', f"setup = '\"{sys.executable}\" \"{setup}\"'"))
+        done = self.eval("run", "--only", "r1", "--arms", "tool", edits={
+            "svc/api/handler.go": {"moved_to": "svc/moved.go"}, "svc/store/store.go": "clamp_page\nmine\n"})
+        self.assertEqual(self.reuse_rows(done)[0][0]["used the expected code"], "no")
+        diff = (self.root / "out/runs/r1.tool.1.diff").read_text().splitlines()
+        self.assertEqual([line for line in diff if line.startswith(("---", "+++"))],
+                         ["--- a/tool/1.start/svc/api/handler.go", "+++ /dev/null",
+                          "--- /dev/null", "+++ b/tool/1/svc/moved.go",
+                          "--- a/tool/1.start/svc/store/store.go", "+++ b/tool/1/svc/store/store.go"])
+        self.assertEqual([line for line in diff if line.startswith(("-", "+")) and line[1:3] not in ("--", "++")],
+                         ["-old", "+old", "+mine"])
+
+    def test_a_task_with_an_empty_expected_list_is_a_change_task(self):
+        self.reuse_suite(required=["svc/doc.go"], expected=[])
+        done = self.eval("run", "--only", "r1", "--arms", "base", answer=["svc/doc.go"])
+        self.assertEqual([(row["task"], row["coverage"]) for row in self.rows(done)], [("r1", "1.00")])
+        self.assertIn("--json-schema", self.asked()[0]["args"])
+
+    def test_a_reuse_run_that_did_not_finish_starts_again_in_a_new_checkout(self):
+        self.reuse_suite()
+        self.eval("run", "--only", "r1", "--arms", "base", edits={"svc/doc.go": "clamp_page"})
+        (self.root / "out/runs/r1.base.1.jsonl").write_text('{"type": "system"}\n')
+        done = self.eval("run", "--only", "r1", "--arms", "base", edits={"svc/api/handler.go": "other"})
+        self.assertEqual(self.reuse_rows(done)[0][0]["used the expected code"], "no")
+        self.assertEqual((self.root / "out/trees/r1/base/1/svc/doc.go").read_text(), "old")
+
+    def test_the_report_counts_the_calls_of_each_tool_of_an_arm_and_those_before_the_first_edit(self):
+        self.reuse_suite()
+        done = self.eval("run", "--runs", "2", edits={"svc/doc.go": "new", "svc/added.go": "new"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        changes, _, saturated, reuse, _, _, tools, *_ = done.stdout.split("\n\n")
+        self.assertEqual([line.split("\t")[:3] for line in changes.splitlines()[1:]],
+                         [["t1", "base", "1"], ["t1", "base", "2"], ["t1", "tool", "1"], ["t1", "tool", "2"]])
+        self.assertEqual(saturated, "tasks every run of every arm covers fully: 0 of 1")
+        self.assertEqual([(line.split("\t")[1], line.split("\t")[-1]) for line in reuse.splitlines()[1:]],
+                         [("base", "none")] * 2 + [("tool", "mcp__graph__find")] * 2)
+        self.assertEqual(tools, "arm\ttool\tcalls\truns that called it\ntool\tmcp__graph__check\t8\t4\n"
+                         "tool\tmcp__graph__find\t4\t4\ntool\tmcp__graph__unused\t0\t0")
+
+    def test_a_task_with_required_files_and_expected_names_stops_the_run(self):
+        self.reuse_suite(required=["svc/doc.go"])
+        done = self.eval("run")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("task 'r1' of", done.stderr)
+        self.assertIn("needs either required files or expected names, one of the two", done.stderr)
 
     def test_mine_drafts_a_task_from_a_commit_that_changes_existing_files_in_several_places(self):
         wide = self.commit({"svc/api/handler.go": "3", "svc/store/store.go": "3", "svc/api/handler_test.go": "3",
