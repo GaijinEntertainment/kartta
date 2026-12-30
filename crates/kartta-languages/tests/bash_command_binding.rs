@@ -27,6 +27,10 @@ run() {
   listing
 }
 
+quoted() {
+  \shared
+}
+
 basename "$0"
 run "$@"
 "#;
@@ -88,7 +92,7 @@ fn a_command_binds_the_function_beside_a_variable_of_its_name() {
 
     assert_eq!(
         calls(&engine, "shared"),
-        (SymbolKind::Function, 4, vec![("run", 13)])
+        (SymbolKind::Function, 4, vec![("run", 13), ("quoted", 18)])
     );
 }
 
