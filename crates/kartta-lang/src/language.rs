@@ -720,7 +720,9 @@ pub enum IncludeReach {
     /// outside the repository and it can sit in a file behind an include the resolver cannot follow. For the same
     /// reason, a definition a call's arguments turn away shows no overload the graph lacks, so what is left binds as
     /// though the name held nothing else. A type that a use's receiver or a base names, and that neither the file nor
-    /// the files it includes itself declare, is the one the other files it reaches declare; two such files name none.
+    /// the files it includes itself declare, is the one the other files it reaches declare, else the one that the files
+    /// including it declare or reach, or, where these hold none, the first file that does on each path further up; two
+    /// such files name none.
     Script,
 }
 

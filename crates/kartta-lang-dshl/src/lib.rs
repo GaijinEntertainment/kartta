@@ -74,7 +74,8 @@
 //! the one file that declares the name of all the scripts its file compiles in, since an included file reads what its
 //! includers declare, and of several the copy nearest the use, since a game keeps its own copy of a global's file. A
 //! use of a field, `r.origin`, binds the field of the structure `r` is declared as, or of a base of it, each looked for
-//! in the file, then in the files it includes, then in those they include in turn.
+//! in the file, then in the files it includes, then in those they include in turn, then the same way in the files that
+//! include it.
 //!
 //! A macro call binds what its own file declares, else the one file it includes directly, else the one file those
 //! include in turn, as [`IncludeReach::Script`] says, unless a copy of the macro sits nearer the call, else the macro

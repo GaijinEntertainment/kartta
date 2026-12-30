@@ -243,6 +243,166 @@ fn a_read_of_a_field_binds_the_base_an_include_of_an_include_declares() {
     );
 }
 
+const LIB: &str = "float3 viaField(RayState r) { return r.origin; }\n\
+                   float3 viaCall(RayState r) { return r.go(); }\n";
+
+#[test]
+fn a_read_of_a_field_in_an_included_file_binds_the_struct_another_include_of_its_includer_declares()
+{
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("lib.hlsli", LIB),
+        (
+            "main.hlsl",
+            "#include \"ray.hlsli\"\n#include \"lib.hlsli\"\n",
+        ),
+    ]);
+    let graph = graph(&engine, "lib.hlsli");
+
+    assert_eq!(
+        readers(graph, "RayState::origin"),
+        [("viaField", confidence::RECEIVER)]
+    );
+    assert_eq!(
+        callers(graph, "RayState::go"),
+        [("viaCall", confidence::RECEIVER)]
+    );
+}
+
+#[test]
+fn a_read_of_a_field_in_an_included_file_binds_no_struct_where_its_includers_bring_two() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("copy.hlsli", RAY),
+        ("lib.hlsli", LIB),
+        (
+            "main.hlsl",
+            "#include \"ray.hlsli\"\n#include \"lib.hlsli\"\n",
+        ),
+        (
+            "other.hlsl",
+            "#include \"copy.hlsli\"\n#include \"lib.hlsli\"\n",
+        ),
+    ]);
+    let graph = graph(&engine, "lib.hlsli");
+
+    for declaring in ["ray.hlsli", "copy.hlsli"] {
+        let origin = Selector::new("RayState::origin", Some(declaring));
+        assert_eq!(readers(graph, origin), [], "{declaring}");
+    }
+}
+
+#[test]
+fn a_read_of_a_field_whose_own_includes_reach_two_structs_binds_neither_through_its_includer() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("trace.hlsli", TRACE),
+        ("copy.hlsli", RAY),
+        ("other.hlsli", "#include \"copy.hlsli\"\n"),
+        (
+            "lib.hlsli",
+            "#include \"trace.hlsli\"\n#include \"other.hlsli\"\n\
+             float3 viaRay(RayState r) { return r.origin; }\n",
+        ),
+        (
+            "main.hlsl",
+            "#include \"ray.hlsli\"\n#include \"lib.hlsli\"\n",
+        ),
+    ]);
+    let graph = graph(&engine, "lib.hlsli");
+
+    for declaring in ["ray.hlsli", "copy.hlsli"] {
+        let origin = Selector::new("RayState::origin", Some(declaring));
+        assert_eq!(readers(graph, origin), [], "{declaring}");
+    }
+}
+
+#[test]
+fn a_read_of_a_field_in_an_included_file_binds_the_struct_its_includer_declares_before_an_included_one()
+ {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("lib.hlsli", LIB),
+        (
+            "main.hlsl",
+            "struct RayState {\n  float3 origin;\n};\n#include \"lib.hlsli\"\n\
+             #if 0\n#include \"ray.hlsli\"\n#endif\n",
+        ),
+    ]);
+    let graph = graph(&engine, "lib.hlsli");
+    let of = |declaring| readers(graph, Selector::new("RayState::origin", Some(declaring)));
+
+    assert_eq!(of("main.hlsl"), [("viaField", confidence::RECEIVER)]);
+    assert_eq!(of("ray.hlsli"), []);
+}
+
+#[test]
+fn a_read_of_a_field_in_an_included_file_binds_the_struct_of_the_first_file_up_its_path_that_brings_one()
+ {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("copy.hlsli", RAY),
+        ("lib.hlsli", LIB),
+        ("mid.hlsli", "#include \"lib.hlsli\"\n"),
+        (
+            "main.hlsl",
+            "#include \"ray.hlsli\"\n#include \"mid.hlsli\"\n",
+        ),
+        (
+            "wrap.hlsl",
+            "#include \"copy.hlsli\"\n#include \"main.hlsl\"\n",
+        ),
+    ]);
+    let graph = graph(&engine, "lib.hlsli");
+    let of = |declaring| readers(graph, Selector::new("RayState::origin", Some(declaring)));
+
+    assert_eq!(of("ray.hlsli"), [("viaField", confidence::RECEIVER)]);
+    assert_eq!(of("copy.hlsli"), []);
+}
+
+#[test]
+fn a_read_of_a_field_in_an_included_file_binds_the_struct_of_its_includer_before_one_further_up() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        ("copy.hlsli", RAY),
+        ("lib.hlsli", LIB),
+        (
+            "main.hlsl",
+            "#include \"ray.hlsli\"\n#include \"lib.hlsli\"\n",
+        ),
+        (
+            "wrap.hlsl",
+            "#include \"copy.hlsli\"\n#include \"main.hlsl\"\n",
+        ),
+    ]);
+    let graph = graph(&engine, "lib.hlsli");
+    let of = |declaring| readers(graph, Selector::new("RayState::origin", Some(declaring)));
+
+    assert_eq!(of("ray.hlsli"), [("viaField", confidence::RECEIVER)]);
+    assert_eq!(of("copy.hlsli"), []);
+}
+
+#[test]
+fn a_read_of_a_field_in_an_included_file_binds_the_base_its_includer_brings() {
+    let (_tree, engine) = build(&[
+        ("ray.hlsli", RAY),
+        (
+            "cone.hlsli",
+            "struct Cone : RayState {\n  float angle;\n};\n",
+        ),
+        ("lib.hlsli", "float3 viaCone(Cone c) { return c.origin; }\n"),
+        (
+            "main.hlsl",
+            "#include \"ray.hlsli\"\n#include \"cone.hlsli\"\n#include \"lib.hlsli\"\n",
+        ),
+    ]);
+
+    assert_eq!(
+        readers(graph(&engine, "lib.hlsli"), "RayState::origin"),
+        [("viaCone", confidence::SAME_FILE)]
+    );
+}
+
 #[test]
 fn a_call_of_an_intrinsic_binds_no_namesake_a_file_declares() {
     let (_tree, engine) = build(&[
