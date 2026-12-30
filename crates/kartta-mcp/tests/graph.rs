@@ -6251,6 +6251,275 @@ fn a_call_on_a_value_of_a_declared_class_reaches_only_the_overrides_that_class_r
     );
 }
 
+/// The qualified name and the line of the call of each reference `answer` lists, and the parent's member it is reached
+/// through, if any.
+fn refs_at(answer: &str) -> Vec<String> {
+    let attribute = |line: &str, name: &str| -> Option<String> {
+        let value = line.split(&format!(r#" {name}=""#)).nth(1)?;
+        Some(value.split('"').next()?.to_owned())
+    };
+    (answer.lines().filter(|line| line.starts_with("<ref ")))
+        .filter_map(|line| {
+            let through = attribute(line, "through").map(|parent| format!(" through {parent}"));
+            Some(format!(
+                "{} {}{}",
+                attribute(line, "qn").or_else(|| attribute(line, "name"))?,
+                attribute(line, "at")?,
+                through.unwrap_or_default()
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn each_of_several_calls_through_one_parent_reaches_the_methods_its_own_receiver_runs() {
+    let answers = answers_over(
+        &[(
+            "a.cpp",
+            "struct Base { virtual void m() {} };\nstruct Mid1 : Base {};\nstruct Mid2 : Base {};\n\
+             struct L1 : Mid1 { void m() override {} };\nstruct L2 : Mid2 { void m() override {} };\n\
+             struct L3 : Base { void m() override {} };\n\
+             void both(Mid1* a, Mid2* b) {\n    a->m();\n    b->m();\n}\n\
+             void one(Mid1* a) { a->m(); }\nvoid any(Mid1* a, Base* b) {\n    a->m();\n    b->m();\n}\n",
+        )],
+        &[
+            ("find_callees", json!({"name": "both"})),
+            ("find_callees", json!({"name": "one"})),
+            ("find_callees", json!({"name": "any"})),
+            ("find_callers", json!({"name": "L1::m"})),
+            ("find_callers", json!({"name": "L2::m"})),
+            ("find_callers", json!({"name": "L3::m"})),
+            ("find_call_path", json!({"from": "any", "to": "L2::m"})),
+            ("find_call_path", json!({"from": "both", "to": "L3::m"})),
+        ],
+    );
+
+    assert_eq!(
+        answers
+            .iter()
+            .map(|answer| refs_at(answer))
+            .collect::<Vec<_>>(),
+        [
+            vec![
+                "Base::m 8",
+                "L1::m 8 through Base::m",
+                "L2::m 9 through Base::m"
+            ],
+            vec!["Base::m 11", "L1::m 11 through Base::m"],
+            vec![
+                "Base::m 13",
+                "L1::m 13 through Base::m",
+                "L2::m 14 through Base::m",
+                "L3::m 14 through Base::m"
+            ],
+            vec![
+                "both 8 through Base::m",
+                "one 11 through Base::m",
+                "any 13 through Base::m"
+            ],
+            vec!["both 9 through Base::m", "any 14 through Base::m"],
+            vec!["any 14 through Base::m"],
+            vec!["any 14 through Base::m"],
+            vec![],
+        ],
+        "no Mid1 and no Mid2 is an L3, and each line is that of a call whose receiver may be the method's: {answers:?}"
+    );
+}
+
+#[test]
+fn each_of_several_calls_on_nominal_types_reaches_the_classes_its_own_type_and_arguments_admit() {
+    let answers = answers_over(
+        &[
+            (
+                "p/I.java",
+                "package p;\npublic interface I { void m(); }\ninterface J1 extends I {}\ninterface J2 extends I {}\n\
+                 class X implements J1 { public void m() {} }\nclass Y implements J2 { public void m() {} }\n\
+                 class Z implements I { public void m() {} }\n",
+            ),
+            (
+                "p/Box.java",
+                "package p;\npublic interface Box<T> { T get(); }\nclass Payload {}\n\
+                 class PayBox implements Box<Payload> { public Payload get() { return null; } }\n\
+                 class StrBox implements Box<String> { public String get() { return null; } }\n\
+                 class IntBox implements Box<Integer> { public Integer get() { return null; } }\n",
+            ),
+            (
+                "p/A.java",
+                "package p;\npublic class A {\n\
+                 \x20   void types(J1 a, J2 b) { a.m(); b.m(); }\n\
+                 \x20   void arguments(Box<Payload> a, Box<String> b) { a.get(); b.get(); }\n}\n",
+            ),
+            (
+                "k/K.kt",
+                "package p\n\nclass K {\n    fun arguments(a: Box<Payload>, b: Box<String>) {\n\
+                 \x20       a.get()\n        b.get()\n    }\n}\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "p.A.types"})),
+            ("find_callers", json!({"name": "p.Z.m"})),
+            ("find_callees", json!({"name": "p.A.arguments"})),
+            ("find_callees", json!({"name": "p.K.arguments"})),
+            ("find_callers", json!({"name": "p.IntBox.get"})),
+            ("find_callers", json!({"name": "p.StrBox.get"})),
+        ],
+    );
+
+    assert_eq!(
+        answers
+            .iter()
+            .map(|answer| refs_at(answer))
+            .collect::<Vec<_>>(),
+        [
+            vec!["p.I.m 3", "p.X.m 3 through p.I.m", "p.Y.m 3 through p.I.m"],
+            vec![],
+            vec![
+                "p.Box.get 4",
+                "p.PayBox.get 4 through p.Box.get",
+                "p.StrBox.get 4 through p.Box.get"
+            ],
+            vec![
+                "p.Box.get 5",
+                "p.PayBox.get 5 through p.Box.get",
+                "p.StrBox.get 6 through p.Box.get"
+            ],
+            vec![],
+            vec![
+                "p.K.arguments 6 through p.Box.get",
+                "p.A.arguments 4 through p.Box.get"
+            ],
+        ],
+        "neither a J1 nor a J2 is a Z, and neither box holds an Integer: {answers:?}"
+    );
+}
+
+#[test]
+fn each_of_several_reads_of_a_property_on_one_line_reaches_the_properties_its_own_receiver_runs() {
+    let answers = answers_over(
+        &[(
+            "a.cs",
+            "namespace P;\npublic interface I { int Size { get; } }\npublic interface J1 : I {}\n\
+             public interface J2 : I {}\npublic class X : J1 { public int Size { get { return 1; } } }\n\
+             public class Y : J2 { public int Size { get { return 2; } } }\n\
+             public class Z : I { public int Size { get { return 3; } } }\n\
+             public class A { public int Both(J1 a, J2 b) { return a.Size + b.Size; } }\n\
+             public interface K { int Cap { get; set; } }\npublic interface L1 : K {}\npublic interface L2 : K {}\n\
+             public class Set1 : L1 { public int Cap { get; set { } } }\n\
+             public class Get1 : L1 { public int Cap { get { return 1; } set; } }\n\
+             public class Set2 : L2 { public int Cap { get; set { } } }\n\
+             public class Get2 : L2 { public int Cap { get { return 2; } set; } }\n\
+             public class B { public void Copy(L1 to, L2 from) { to.Cap = from.Cap; } }\n",
+        )],
+        &[
+            ("find_callees", json!({"name": "P.A.Both"})),
+            ("find_callers", json!({"name": "P.X.Size"})),
+            ("find_callers", json!({"name": "P.Y.Size"})),
+            ("find_callers", json!({"name": "P.Z.Size"})),
+            ("find_callees", json!({"name": "P.B.Copy"})),
+            ("find_callers", json!({"name": "P.Set1.Cap"})),
+            ("find_callers", json!({"name": "P.Get1.Cap"})),
+            ("find_callers", json!({"name": "P.Set2.Cap"})),
+            ("find_callers", json!({"name": "P.Get2.Cap"})),
+        ],
+    );
+
+    assert_eq!(
+        answers
+            .iter()
+            .map(|answer| refs_at(answer))
+            .collect::<Vec<_>>(),
+        [
+            vec!["P.X.Size 8 through P.I.Size", "P.Y.Size 8 through P.I.Size"],
+            vec!["P.A.Both 8 through P.I.Size"],
+            vec!["P.A.Both 8 through P.I.Size"],
+            vec![],
+            vec![
+                "P.Set1.Cap 16 through P.K.Cap",
+                "P.Get2.Cap 16 through P.K.Cap"
+            ],
+            vec!["P.B.Copy 16 through P.K.Cap"],
+            vec![],
+            vec![],
+            vec!["P.B.Copy 16 through P.K.Cap"],
+        ],
+        "neither a J1 nor a J2 is a Z, and the L1 is written alone and the L2 read alone, from either end: {answers:?}"
+    );
+}
+
+#[test]
+fn a_caller_s_line_is_that_of_its_surest_call_outside_a_closure_whichever_receiver_makes_it() {
+    let answers = answers_over(
+        &[
+            (
+                "p/S.kt",
+                "package p\n\nopen class S {\n    fun url(at: String): String = at\n}\n\nclass S1 : S()\n\n\
+                 class S2 : S()\n\nfun make(): S = S()\n",
+            ),
+            (
+                "q/T.kt",
+                "package q\n\nimport p.S1\nimport p.S2\nimport p.make\n\nclass T {\n    fun run(a: S1, b: S2) {\n\
+                 \x20       val later = { a.url(\"\") }\n        make().url(\"\")\n        b.url(\"\")\n    }\n}\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "q.T.run"})),
+            ("find_callers", json!({"name": "p.S.url"})),
+        ],
+    );
+
+    assert!(
+        refs_at(&answers[0]).contains(&"p.S.url 11".to_owned()),
+        "{answers:?}"
+    );
+    assert_eq!(refs_at(&answers[1]), ["q.T.run 11"], "{answers:?}");
+}
+
+#[test]
+fn a_call_that_names_a_base_s_method_leaves_the_reach_of_a_call_on_a_value_beside_it() {
+    let answers = answers_over(
+        &[
+            (
+                "a.php",
+                "<?php\nnamespace App;\nclass A { public function f() {} }\n\
+                 class B extends A { public function f() {} }\n\
+                 class C extends A {\n    public function f() {}\n    public function go(A $a) {\n\
+                 \x20       parent::f();\n        $a->f();\n    }\n}\n",
+            ),
+            (
+                "a.cpp",
+                "struct Base { virtual void m() {} };\nstruct Mid : Base {\n    void go() {\n\
+                 \x20       Base::m();\n        m();\n    }\n};\n\
+                 struct Low : Mid { void m() override {} };\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "App\\C::go"})),
+            ("find_callers", json!({"name": "App\\B::f"})),
+            ("find_callees", json!({"name": "Mid::go"})),
+            ("find_callers", json!({"name": "Low::m"})),
+        ],
+    );
+
+    assert_eq!(
+        answers
+            .iter()
+            .map(|answer| refs_at(answer))
+            .collect::<Vec<_>>(),
+        [
+            vec![
+                r"App\\A::f 8",
+                r"App\\B::f 9 through App\\A::f",
+                r"App\\C::f 9 through App\\A::f"
+            ],
+            vec![r"App\\C::go 9 through App\\A::f"],
+            vec!["Base::m 4", "Low::m 5 through Base::m"],
+            vec!["Mid::go 5 through Base::m"],
+        ],
+        "a call written on the base runs its own method alone, and the value the next line calls may be of any class \
+         below its type: {answers:?}"
+    );
+}
+
 #[test]
 fn find_callees_lists_an_implementation_after_the_callees_the_calls_bind() {
     let answers = answers_over(
