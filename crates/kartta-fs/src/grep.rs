@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use crate::content_index::Narrowed;
 use crate::filter::Filter;
-use crate::index::{Index, node_sized};
+use crate::index::{Index, Paths, node_sized};
 use crate::list::{excluded_ancestor, is_below};
 use crate::matches::{Failure, Line, LineKind, MatchedFile, Matches, Narrowing, Tally, Total};
 use crate::patterns::Patterns;
@@ -18,6 +18,10 @@ use crate::scan::{Found, Scanned, Scanner};
 const BATCH: usize = 256;
 const MIN_FILES_PER_SCANNER: usize = 16;
 const PLAN_CHUNK_LEN: usize = 16 * 1024;
+/// How many files the first batch of a group search holds, and how many scanners share a batch at most. Each batch is
+/// twice as long as the one before, so a search reads at most about twice the files up to the match of its last group.
+const FIRST_BATCH: usize = 8;
+const GROUPED_AT_ONCE: usize = 2048;
 
 /// Which files a content search reads, how much of each match it reports, and when it stops.
 ///
@@ -151,6 +155,30 @@ impl<'a> GrepOptions<'a> {
     }
 }
 
+/// What an [`Index::search_groups`] looks for: the groups of files it has found no match in, and how much it may read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GroupSearch<G> {
+    /// The groups no file read so far holds a match for, which a search takes out as it finds one.
+    pub open: Vec<G>,
+    /// How many files may still be read, by one search or by several in turn.
+    pub files_left: usize,
+    /// The most bytes a file holds to be read; a larger one is skipped, and counts as read. `0` lifts the bound.
+    pub max_file_bytes: u64,
+}
+
+impl<G: Eq> GroupSearch<G> {
+    /// A search for the groups `open` in at most `files_left` files of at most `max_file_bytes` each.
+    #[must_use]
+    pub const fn new(open: Vec<G>, files_left: usize, max_file_bytes: u64) -> Self {
+        Self {
+            open,
+            files_left,
+            max_file_bytes,
+        }
+    }
+}
+
 impl Index {
     /// Searches the content of indexed files for `patterns`, line by line, and answers in index order.
     ///
@@ -269,6 +297,108 @@ impl Index {
             return Vec::new();
         }
         self.on_threads(|| self.grep_on_current_threads(sets, options, PLAN_CHUNK_LEN))
+    }
+
+    /// Finds which groups of files hold a line that `patterns` match, and takes them out of the `open` ones of
+    /// `search`: `group_of` names the group of a file by its path, and `None` leaves the file out.
+    ///
+    /// It reads the files of the open groups that [`Index::grep`] searches, in index order and in growing batches, each
+    /// no further than its first match, and takes a group out after the batch that holds its match. Each file of a
+    /// batch takes one from `search.files_left`; one skipped for its size, or whose read fails, does too and counts as
+    /// one without a match. The search ends when none is left, and a group still open then may match in a file it did
+    /// not reach. So the index and the search alone decide which files are read, never the threads. `group_of` runs on
+    /// the index's threads, on several files at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the content index cannot narrow the search, with no file read, since such a search would read every
+    /// file of an open group: any [`Narrowing`] but [`Narrowing::Narrowed`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kartta_fs::{BuildOptions, Case, ContentIndexStorage, GroupSearch, Index, Patterns};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let dir = tempfile::tempdir()?;
+    /// std::fs::write(dir.path().join("a.rs"), "fn run() {}\n")?;
+    /// std::fs::write(dir.path().join("b.md"), "running\n")?;
+    /// let mut options = BuildOptions::default();
+    /// options.content_index = Some(ContentIndexStorage::Memory);
+    /// let index = Index::build(dir.path(), &options)?.index;
+    ///
+    /// let mut search = GroupSearch::new(vec!["rs", "md"], 1000, 1024 * 1024);
+    /// let run = Patterns::new([r"\brun\b"], Case::Sensitive)?;
+    /// let told = index.search_groups(&run, &mut search, |path| {
+    ///     Some(if path.ends_with(".rs") { "rs" } else { "md" })
+    /// });
+    ///
+    /// assert!(told.is_ok());
+    /// assert_eq!(search.open, ["md"]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn search_groups<G: Eq + Send + Sync>(
+        &self,
+        patterns: &Patterns,
+        search: &mut GroupSearch<G>,
+        group_of: impl Fn(&str) -> Option<G> + Sync,
+    ) -> Result<(), Narrowing> {
+        self.on_threads(|| self.search_groups_on_current_threads(patterns, search, &group_of))
+    }
+
+    fn search_groups_on_current_threads<G: Eq + Send + Sync>(
+        &self,
+        patterns: &Patterns,
+        search: &mut GroupSearch<G>,
+        group_of: impl Fn(&str) -> Option<G> + Sync,
+    ) -> Result<(), Narrowing> {
+        let narrowed = self.narrowed(patterns.requirement())?;
+        let options = GrepOptions::default()
+            .first_match()
+            .max_file_bytes(search.max_file_bytes);
+        let sets = slice::from_ref(patterns);
+        let group_at = |paths: &mut Paths<'_>, at: usize| {
+            let path = paths.get(at);
+            let group = (!self.binary_extensions().matches(path)).then(|| group_of(path))??;
+            Some((at, group))
+        };
+        let holds_match = |scanner: &mut Scanner<'_>, at: usize| {
+            let scanned = scanner.scan(at, &[Some(1)]);
+            matches!(scanned, Scanned::Searched(found) if matches!(&found[..], [Some(Ok(found))] if found.kept > 0))
+        };
+        let mut admitted = (0..self.len())
+            .filter(|&at| narrowed.admits(at) && self.kind_at(at) == EntryKind::File)
+            .peekable();
+        let mut unread: Vec<(usize, G)> = Vec::new();
+        let mut batch = FIRST_BATCH;
+        while search.files_left > 0 && !search.open.is_empty() {
+            while unread.len() < batch && admitted.peek().is_some() {
+                let chunk: Vec<usize> = admitted.by_ref().take(GROUPED_AT_ONCE).collect();
+                let grouped = (chunk.par_iter())
+                    .map_init(|| self.paths(), |paths, &at| group_at(paths, at))
+                    .flatten()
+                    .filter(|(_, group)| search.open.contains(group));
+                unread.par_extend(grouped);
+            }
+            let read = unread.len().min(batch).min(search.files_left);
+            if read == 0 {
+                break;
+            }
+            let matched: Vec<G> = (unread.par_drain(..read))
+                .with_min_len(batch / FIRST_BATCH)
+                .map_init(
+                    || Scanner::new(self, sets, &options),
+                    |scanner, (at, group)| holds_match(scanner, at).then_some(group),
+                )
+                .flatten()
+                .collect();
+            search.files_left -= read;
+            search.open.retain(|group| !matched.contains(group));
+            unread.retain(|(_, group)| search.open.contains(group));
+            batch *= 2;
+        }
+        Ok(())
     }
 
     fn grep_on_current_threads(
