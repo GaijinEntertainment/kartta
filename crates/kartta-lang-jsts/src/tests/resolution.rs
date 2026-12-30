@@ -430,6 +430,30 @@ fn a_base_url_candidate_drops_its_empty_components() {
 }
 
 #[test]
+fn a_base_url_candidate_applies_its_dot_components() {
+    let files = MemoryRepository::new([
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "baseUrl": "src" } }"#,
+        ),
+        ("src/helpers/fetch.ts", ""),
+        ("out/fetch.ts", ""),
+        ("src/app.ts", ""),
+    ]);
+
+    let extraction = resolved(
+        "src/app.ts",
+        "import a from \"lib/../helpers/fetch\";\nimport b from \"lib/../../out/fetch\";\n",
+        &files,
+    );
+
+    assert_eq!(
+        includes(&extraction),
+        ["src/helpers/fetch.ts", "out/fetch.ts"]
+    );
+}
+
+#[test]
 fn a_jsconfig_governs_as_a_tsconfig_and_yields_to_one_beside_it() {
     let served = r#"{ "compilerOptions": { "paths": { "/*": ["./*"] } } }"#;
     let files = MemoryRepository::new([
