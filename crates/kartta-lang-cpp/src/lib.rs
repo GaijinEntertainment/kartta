@@ -328,6 +328,7 @@ const CONVENTIONS: Conventions = {
         "the files whose #include names this file, and none through a #include of a macro, listed with \
          lang=\"cpp\"",
     );
+    conventions.unrecorded_definitions = Some("macro, enumerator, namespace or concept");
     conventions
 };
 

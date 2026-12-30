@@ -135,6 +135,8 @@ const CONVENTIONS: Conventions = {
         "the files whose include or require of a constant path names this file, and those whose use names a name the \
          PSR-4 autoload of a composer.json maps to it",
     );
+    conventions.unrecorded_definitions =
+        Some("namespace, variable that holds a plain value, or constant that define() sets");
     conventions
 };
 

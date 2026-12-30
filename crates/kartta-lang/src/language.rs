@@ -386,6 +386,12 @@ pub struct Conventions {
     /// else, a callable's, would, so no use of it does not show that nothing reads it. Empty where the language records
     /// such uses of every kind it extracts.
     pub unrecorded_data: &'static [SymbolKind],
+    /// The kinds of definition that files of the language declare and its extraction leaves out, as the words an answer
+    /// puts after "records no", the first in the singular: Go's `embedded field`. They never name a function's
+    /// parameter, take in a local of its body only where that makes them shorter and complete, and pass over a form too
+    /// rare to earn its words in every answer that states them. `None` where the extraction records every kind, or
+    /// where the language states none it leaves out.
+    pub unrecorded_definitions: Option<&'static str>,
     /// Where a bare use of a name that its own file does not declare binds.
     pub value_uses: ValueUses,
     /// The names the runtime answers before [`module_seen_everywhere`](Self::module_seen_everywhere) does, in functions
@@ -473,6 +479,7 @@ impl Conventions {
         type_uses: TypeUses::Partial,
         data_uses: DataUses::Partial,
         unrecorded_data: &[],
+        unrecorded_definitions: None,
         value_uses: ValueUses::Declared,
         native_names: &[],
         untyped_members: UntypedMembers::FileField,

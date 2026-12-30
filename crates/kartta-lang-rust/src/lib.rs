@@ -257,6 +257,7 @@ const CONVENTIONS: Conventions = {
         "the files whose bodiless mod declaration loads this file, so a crate root has none, and not a file that only \
          names its items in a use declaration or a path",
     );
+    conventions.unrecorded_definitions = Some("field of an enum variant");
     conventions
 };
 

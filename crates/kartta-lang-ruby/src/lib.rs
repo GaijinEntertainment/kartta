@@ -178,6 +178,7 @@ const CONVENTIONS: Conventions = {
         "the files whose require or require_relative with no receiver and a plain string names this file, and not a \
          class that includes a module it declares",
     );
+    conventions.unrecorded_definitions = Some("variable, or method that define_method makes");
     conventions
 };
 

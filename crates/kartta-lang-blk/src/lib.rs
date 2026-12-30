@@ -73,6 +73,7 @@ mod walk;
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
     conventions.includers = Some("the files whose include statement names this file");
+    conventions.unrecorded_definitions = Some("block or parameter");
     conventions
 };
 
