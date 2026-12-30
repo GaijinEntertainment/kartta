@@ -3050,12 +3050,8 @@ impl<'g> Cascade<'g> {
         reaches(call.file) || self.graph.includers_of(call.file).any(reaches)
     }
 
-    // constraint: a script pastes a file it includes at the include, so a bare call in the included file sees what the
-    // includer's includes define, and each includer offers what its own call binds through them: the first of the
-    // overloads one direct include defines, else of the one file its includes reach in turn; the name binds only where
-    // every includer that offers a definition offers the same one; an includer pasted in turn into the files including
-    // it sees what they paste before it, so where no includer offers one, the files including the includers offer it,
-    // and those including them where they offer nothing, each file once
+    // constraint: a bare call in a file a script includes binds what each includer's own call binds through its
+    // includes: the first of the overloads one direct include defines, else of the one file its includes reach in turn
     fn offered_where_pasted(
         &self,
         call: &Call,
@@ -3079,8 +3075,22 @@ impl<'g> Cascade<'g> {
                 .filter(|defined| closure.binary_search(&defined[0].file).is_ok());
             self.offered(call, reach, reached)
         };
+        self.offered_by_includers(call.file, offered_to)
+    }
+
+    // constraint: a script pastes a file it includes at the include, so the included file sees what the includer's
+    // includes define; the name binds only where every includer that offers a definition offers the same one; an
+    // includer pasted in turn into the files including it sees what they paste before it, so where no includer offers
+    // one, the files further up do, each once and each path up as far as its first file that offers one, under the same
+    // agreement whatever the length of the paths
+    /// The one definition that `offered_to` gives for the files including `pasted`, directly or else further up.
+    pub(crate) fn offered_by_includers(
+        &self,
+        pasted: u32,
+        offered_to: impl Fn(u32) -> Scoped,
+    ) -> Option<SymbolAt> {
         let mut offered = None;
-        for includer in self.graph.includers_of(call.file) {
+        for includer in self.graph.includers_of(pasted) {
             match offered_to(includer) {
                 Scoped::Nothing => {}
                 Scoped::One(at) if offered.is_none_or(|bound| bound == at) => offered = Some(at),
@@ -3091,9 +3101,9 @@ impl<'g> Cascade<'g> {
             return offered;
         }
         let mut visited: HashSet<u32, FixedState> = HashSet::default();
-        visited.insert(call.file);
-        visited.extend(self.graph.includers_of(call.file));
-        let mut pending: Vec<u32> = (self.graph.includers_of(call.file))
+        visited.insert(pasted);
+        visited.extend(self.graph.includers_of(pasted));
+        let mut pending: Vec<u32> = (self.graph.includers_of(pasted))
             .flat_map(|includer| self.graph.includers_of(includer))
             .filter(|&file| visited.insert(file))
             .collect();
