@@ -209,7 +209,10 @@ impl Server {
             ToolSet::Compact => Self::compact_router(),
         };
         let server = Self {
-            roots: Arc::new(Roots::new(config.watch, config.max_roots)),
+            roots: Arc::new(
+                Roots::new(config.watch, config.max_roots)
+                    .recording_documentation(config.tools == ToolSet::Explicit),
+            ),
             config: Arc::new(config),
             index_wait: INDEX_WAIT,
             update,
@@ -2528,6 +2531,23 @@ mod tests {
         check.unwrap().join().unwrap();
         assert!(!index_root(&unreached, &root).await.contains("is released"));
         drop(silent);
+    }
+
+    #[tokio::test]
+    async fn a_build_records_documentation_for_the_explicit_set_alone() {
+        let tree = tempfile::tempdir().unwrap();
+        for (tools, records) in [(ToolSet::Explicit, true), (ToolSet::Compact, false)] {
+            let server = Server::with_config(Config {
+                watch: false,
+                tools,
+                ..Config::default()
+            });
+            assert_eq!(server.index_at_launch(tree.path().to_owned()).await, None);
+
+            let root = tree.path().display().to_string();
+            let held = server.roots.current(&root).unwrap();
+            assert_eq!(held.read().unwrap().documentation.is_ok(), records);
+        }
     }
 
     #[tokio::test]
