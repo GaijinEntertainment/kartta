@@ -142,6 +142,67 @@ fn a_typeof_test_and_an_assignment_inside_it_leave_a_call_on_a_union_its_one_typ
     assert_eq!(reached_from(source), project());
 }
 
+/// What `f` of a class that declares its own `getUri` reaches by `call`, for each way the class declares its field
+/// `p` as `written`.
+fn reached_through_a_field(written: &str, call: &str) -> [Vec<Bound>; 2] {
+    let class = |members: &str| {
+        reached_from(&format!(
+            "export class Panel {{\n  {members}\n  f(): string {{\n    return {call};\n  }}\n  \
+             getUri(short: boolean): string {{\n    return '';\n  }}\n}}\n"
+        ))
+    };
+    [
+        class(&format!("private readonly {written};")),
+        class(&format!("constructor(private readonly {written}) {{}}")),
+    ]
+}
+
+#[test]
+fn a_call_on_a_field_of_this_binds_as_one_on_a_parameter_of_its_annotation() {
+    for annotation in [
+        "Project",
+        "Project | undefined",
+        "Project | Remote",
+        "Task | Project",
+        "Issue",
+        "Buffer",
+        "Remote",
+        "Project[]",
+        "string",
+    ] {
+        let parameter = reached_through(&format!("p: {annotation}"), "p.getUri(true)");
+        for call in [
+            "this.p.getUri(true)",
+            "this.p?.getUri(true)",
+            "this.p!.getUri(true)",
+        ] {
+            for field in reached_through_a_field(&format!("p: {annotation}"), call) {
+                assert_eq!(field, parameter, "{annotation} {call}");
+            }
+        }
+    }
+    for field in reached_through_a_field("p: Project", "this.p.getUri(true)") {
+        assert_eq!(field, project());
+    }
+}
+
+#[test]
+fn a_call_on_a_field_without_an_annotation_binds_by_the_name_of_the_method_alone() {
+    for field in reached_through_a_field("p = find('')", "this.p.getUri(true)") {
+        assert_eq!(field, [Err(Miss::Ambiguous)]);
+    }
+}
+
+#[test]
+fn a_method_that_calls_its_own_name_on_a_field_reaches_the_field_s_type_and_not_itself() {
+    let (_tree, engine) = built(
+        "export class Panel {\n  constructor(private readonly p: Project) {}\n  \
+         getUri(short: boolean): string {\n    return this.p.getUri(short);\n  }\n}\n",
+    );
+
+    assert_eq!(reached(&engine, "getUri"), project());
+}
+
 #[test]
 fn a_local_a_union_annotates_binds_as_a_parameter_does() {
     for body in [

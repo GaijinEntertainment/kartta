@@ -7,8 +7,8 @@ use tree_sitter::Node;
 use super::exports::marks_commonjs;
 use super::{Binding, Emitter, Held, Scope, arguments};
 use crate::syntax::{
-    call_target, first_string_argument, function_value, named_child_nodes, start_line, trim_quotes,
-    unquote,
+    call_target, called_on, first_string_argument, function_value, named_child_nodes, start_line,
+    trim_quotes, unquote,
 };
 
 const TEST_REGISTRARS: [&str; 11] = [
@@ -139,6 +139,8 @@ impl Emitter<'_> {
             && let Some(result) = called_object(node)
         {
             Some(self.returned_path(result).unwrap_or_default())
+        } else if let Some(typed) = self.field_receiver(node) {
+            Some(typed)
         } else {
             let recorded = self.value_receiver(receiver.clone());
             if recorded == receiver {
@@ -179,6 +181,27 @@ impl Emitter<'_> {
         }
     }
 
+    /// The receiver of a call on a field of `this`, where `this` is of a class and the innermost class around declares
+    /// the field, on the side `this` stands for, with an annotation that says what it holds.
+    fn field_receiver(&self, call: Node<'_>) -> Option<String> {
+        let field = (call.child_by_field_name("function"))
+            .filter(|function| function.kind() == "member_expression")
+            .and_then(called_on)
+            .filter(|object| object.kind() == "member_expression")?;
+        if field.child_by_field_name("object")?.kind() != "this" {
+            return None;
+        }
+        self.scopes.last()?.this_of?;
+        let fields = (self.types.iter().rev()).find_map(|scope| scope.fields.as_ref())?;
+        let name = &self.source[field.child_by_field_name("property")?.byte_range()];
+        let (reads_the_class, side) = fields.this.as_ref()?;
+        if !reads_the_class.contains(&call.start_byte()) {
+            return None;
+        }
+        let held = fields.held.get(&(*side, name))?;
+        Some(self.held_receiver(*held))
+    }
+
     // constraint: `this` and a value of a class spell the class's name as their receiver too, and may be an instance
     // of a class below it, while a class's own name is that class; a module namespace is no class
     fn written_as_a_class(&self, mut name: String) -> String {
@@ -213,6 +236,7 @@ impl Emitter<'_> {
             }
             let owner = self
                 .this_owner(call)
+                .or_else(|| self.field_receiver(call))
                 .or_else(|| self.value_receiver(written));
             let mut path = match owner.as_deref() {
                 None if self.holds_a_value(&callee) => return None,

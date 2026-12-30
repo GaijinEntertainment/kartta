@@ -158,9 +158,27 @@ impl Scope {
     }
 }
 
-struct TypeScope {
+struct TypeScope<'s> {
     end: usize,
     owner: Option<String>,
+    /// `None` where the scope is no class.
+    fields: Option<Fields<'s>>,
+}
+
+/// The fields a class declares.
+struct Fields<'s> {
+    /// What each field with an annotation holds, by its side and its name.
+    held: HashMap<(Side, &'s [u8]), Held>,
+    /// Where the `this` of the member the walk is in is of the class, and the side it stands for there; `None` before
+    /// the first member and in one that has a `this` of its own.
+    this: Option<(Range<usize>, Side)>,
+}
+
+/// The side of a class a member belongs to: its instances or the class itself.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Side {
+    Instance,
+    Static,
 }
 
 struct DeclScope {
@@ -225,7 +243,7 @@ struct Declared {
 struct Emitter<'s> {
     source: &'s [u8],
     scopes: Vec<Scope>,
-    types: Vec<TypeScope>,
+    types: Vec<TypeScope<'s>>,
     decls: Vec<DeclScope>,
     scope_spans: Vec<Range<usize>>,
     function_spans: Vec<Range<usize>>,
@@ -306,7 +324,7 @@ impl<'s> Emitter<'s> {
                 self.anonymous_function(node, caller);
             }
             "class_declaration" | "abstract_class_declaration" => self.class_declaration(node),
-            "class_static_block" => self.push_type_barrier(node),
+            "class_static_block" => self.static_block(node),
             "statement_block" | "switch_body" | "for_statement" | "catch_clause"
             | "for_in_statement" => {
                 self.open_scope(node);
@@ -587,9 +605,11 @@ impl<'s> Emitter<'s> {
         let mut symbol = self.unowned(name.clone(), SymbolKind::Class, class);
         symbol.parents = parents(class, self.source);
         let id = self.raw.push_symbol(symbol);
+        let fields = self.fields_of(class);
         self.types.push(TypeScope {
             end: class.end_byte(),
             owner: Some(name),
+            fields,
         });
         self.scopes
             .push(Scope::spanning(class, class, id, Some(id)));
@@ -768,6 +788,8 @@ impl<'s> Emitter<'s> {
             if let Some(literal) = literal {
                 self.raw.local_symbols.push(id);
                 self.literal_accessor(node, literal, id);
+            } else {
+                self.enter_member(node, declares_its_this(node));
             }
             let this_of = literal.is_none().then_some(id);
             self.scopes.push(Scope::spanning(node, node, id, this_of));
@@ -913,6 +935,11 @@ impl<'s> Emitter<'s> {
             .push(Scope::spanning(value, function, id, this_of));
     }
 
+    fn static_block(&mut self, block: Node<'_>) {
+        self.enter_member(block, false);
+        self.push_type_barrier(block);
+    }
+
     fn class_field(&mut self, node: Node<'_>) {
         let Some(name) = member_name(node) else {
             return;
@@ -924,6 +951,8 @@ impl<'s> Emitter<'s> {
 
         let value = node.child_by_field_name("value");
         let function = value.and_then(|value| function_value(value, self.source));
+        let has_own_this = function.is_some_and(|function| function.kind() != "arrow_function");
+        self.enter_member(node, has_own_this);
         let kind = if function.is_some() {
             SymbolKind::Method
         } else {
@@ -1060,10 +1089,67 @@ impl<'s> Emitter<'s> {
                 })
             },
         );
+        let fields = self.fields_of(node);
         self.types.push(TypeScope {
             end: node.end_byte(),
             owner,
+            fields,
         });
+    }
+
+    // constraint: a constructor's parameter with an accessibility modifier, `readonly` or `override` declares a
+    // property of the class (binder.ts:3703-3706, types.ts:896)
+    fn fields_of(&mut self, declaration: Node<'_>) -> Option<Fields<'s>> {
+        let body =
+            (declaration.child_by_field_name("body")).filter(|body| body.kind() == "class_body")?;
+        let mut held = HashMap::new();
+        for member in named_child_nodes(body) {
+            match member.kind() {
+                "public_field_definition" => self.declare_field(&mut held, member),
+                "method_definition" if self.is_constructor(member) => {
+                    let parameters = member.child_by_field_name("parameters");
+                    (parameters.into_iter().flat_map(parameters_of))
+                        .filter(|&parameter| declares_a_property(parameter))
+                        .for_each(|parameter| self.declare_field(&mut held, parameter));
+                }
+                _ => {}
+            }
+        }
+        Some(Fields { held, this: None })
+    }
+
+    fn declare_field(
+        &mut self,
+        fields: &mut HashMap<(Side, &'s [u8]), Held>,
+        declaration: Node<'_>,
+    ) {
+        let name = member_name(declaration).or_else(|| parameter_name(declaration));
+        let source = self.source;
+        if let (Some(name), Some(held)) = (name, self.annotated(declaration))
+            && let Ok(name) = std::str::from_utf8(&source[name.byte_range()])
+        {
+            fields.insert((side_of(declaration), trim_quotes(name).as_bytes()), held);
+        }
+    }
+
+    // constraint: `this` is the class in a static member and its instance in any other, past the member's name, as its
+    // decorators and a computed name take the `this` around the class. A `this` parameter gives a method another, and a
+    // function expression a field holds has that of its context (checker.ts:31488-31520,
+    // tryGetThisTypeAt, :31884-31934, getContextualThisParameterType)
+    fn enter_member(&mut self, member: Node<'_>, has_own_this: bool) {
+        if let Some(fields) = self
+            .types
+            .last_mut()
+            .and_then(|scope| scope.fields.as_mut())
+        {
+            let start =
+                member_name(member).map_or_else(|| member.start_byte(), |name| name.end_byte());
+            fields.this = (!has_own_this).then(|| (start..member.end_byte(), side_of(member)));
+        }
+    }
+
+    fn is_constructor(&self, method: Node<'_>) -> bool {
+        member_name(method).is_some_and(|name| &self.source[name.byte_range()] == b"constructor")
     }
 
     fn anonymous_class_name(&self, class: Node<'_>) -> Option<String> {
@@ -1082,6 +1168,7 @@ impl<'s> Emitter<'s> {
         self.types.push(TypeScope {
             end: node.end_byte(),
             owner: None,
+            fields: None,
         });
     }
 
@@ -1116,6 +1203,30 @@ impl<'s> Emitter<'s> {
         symbol.flags = SymbolFlags::empty().with_generated(self.file_is_generated);
         symbol
     }
+}
+
+fn side_of(member: Node<'_>) -> Side {
+    if child_nodes(member).any(|child| child.kind() == "static") {
+        Side::Static
+    } else {
+        Side::Instance
+    }
+}
+
+fn declares_its_this(function: Node<'_>) -> bool {
+    (function.child_by_field_name("parameters"))
+        .and_then(|parameters| parameters_of(parameters).next())
+        .and_then(|first| first.child_by_field_name("pattern"))
+        .is_some_and(|pattern| pattern.kind() == "this")
+}
+
+fn declares_a_property(parameter: Node<'_>) -> bool {
+    child_nodes(parameter).any(|child| {
+        matches!(
+            child.kind(),
+            "accessibility_modifier" | "override_modifier" | "readonly"
+        )
+    })
 }
 
 fn typed_by_its_literal(member: Node<'_>) -> bool {

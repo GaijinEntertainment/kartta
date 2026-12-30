@@ -63,8 +63,14 @@
 //!   `Readonly<Shape>` does, told by its spelling alone. One left with `?` alone records what a value without an
 //!   annotation does. A `new` or an object literal that initializes the variable goes ahead of an annotation that
 //!   spells no single name, and any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless
-//!   only `?` is left of it. A `!` after the name changes none of this. A definition of the file answers a call on the
-//!   empty receiver as likely at most ([`CallsOnValues::GuessedInFile`]).
+//!   only `?` is left of it. A `!` after the name changes none of this. A call on a field of `this`,
+//!   `this.shape.area()`, records what one on a parameter with the field's annotation does, where the class around
+//!   declares the field on the side `this` stands for: a static property in a static member, and in any other an
+//!   instance property or a parameter property of the constructor. One on any other field, one declared under a
+//!   computed name included, records the empty receiver. So does one in a function that declares a `this` parameter, in
+//!   a function expression a field holds, and in a class's `extends` clause, a member's decorator or a member's
+//!   computed name. A definition of the file answers a call on the empty receiver as likely at most
+//!   ([`CallsOnValues::GuessedInFile`]).
 //! - A variable, a constant or a function a function body declares by one name, unless a class is its value, is local
 //!   to that body: no use binds it, a call of its name inside the scope that declares it calls it, and a read or a call
 //!   of a namesake the module declares never binds it. A function an object literal holds as a property or a method is
