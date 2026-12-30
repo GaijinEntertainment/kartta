@@ -226,6 +226,7 @@ lost, and what would reopen it.
 - [3.282 Pick a declared C++ object's specialization by its type's template arguments](/design-docs/adr/3.282-cpp-declared-specializations.md)
 - [3.284 Bind a TypeScript or JavaScript call on a value of no known type to its file's definition as likely at most](/design-docs/adr/3.284-jsts-calls-on-values.md)
 - [3.285 Bind a Python call on a module to what the module holds](/design-docs/adr/3.285-python-module-calls.md)
+- [3.290 Look a receiver's type up where the language looks its name up](/design-docs/adr/3.290-receiver-type-lookup.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 
 ## crates/kartta-lang
