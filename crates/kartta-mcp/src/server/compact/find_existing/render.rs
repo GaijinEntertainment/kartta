@@ -6,13 +6,13 @@ use std::fmt::Write;
 use kartta::Definition;
 use kartta_legend::{Existing, Place};
 
+use crate::render::NOTHING_SHARED;
 use crate::server::compact::{counted, echoed};
 
 /// The answer to a call of `phrasings` phrasings.
 pub(super) fn existing(existing: &Existing<'_>, phrasings: usize) -> String {
     if existing.places.is_empty() {
-        return "no definition other code can use shares a word with the phrasings - describe the need in other words"
-            .to_owned();
+        return NOTHING_SHARED.to_owned();
     }
     let mut text = format!(
         "{} that may already do it, the best first, for {}\n",

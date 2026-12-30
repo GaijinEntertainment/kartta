@@ -370,7 +370,6 @@ pub(crate) struct Roots {
     /// Held for the length of each build, so builds run one at a time.
     building: Mutex<()>,
     watch: bool,
-    records_documentation: bool,
     bound: NonZeroUsize,
 }
 
@@ -501,15 +500,8 @@ impl Roots {
             builds: AtomicU64::default(),
             building: Mutex::new(()),
             watch,
-            records_documentation: false,
             bound,
         }
-    }
-
-    /// These roots, each build recording the documentation `find_existing` reads when `records` is set.
-    pub(crate) const fn recording_documentation(mut self, records: bool) -> Self {
-        self.records_documentation = records;
-        self
     }
 
     /// Starts building `request` on a blocking thread and returns where its outcome arrives, or the error that says
@@ -929,11 +921,7 @@ fn build(
         }
         error => error.to_string(),
     };
-    let documentation = if roots.records_documentation {
-        documentation(options)
-    } else {
-        Err("the tools this server serves read none".to_owned())
-    };
+    let documentation = documentation(options);
     let mut options = EngineOptions::from(options);
     options.reader = documentation
         .as_ref()
