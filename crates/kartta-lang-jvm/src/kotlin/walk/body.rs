@@ -1,4 +1,4 @@
-use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
+use kartta_lang::tree::{child_nodes, line, named_child_nodes};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
@@ -58,7 +58,7 @@ impl Walk<'_> {
                 self.push_call(call, spelled);
             }
             "navigation_expression" => {
-                let (Some(object), Some(member)) = (callee.named_child(0), last_identifier(callee))
+                let (Some(object), Some(member)) = (operand(callee), last_identifier(callee))
                 else {
                     return;
                 };
@@ -100,7 +100,11 @@ impl Walk<'_> {
         );
         call.calls_a_method = true;
         call.arguments = 1;
-        let spelled = self.spelled(object);
+        let spelled = if prefixed(object, self.source) {
+            Spelled::Value
+        } else {
+            self.spelled(object)
+        };
         self.push_call(call, Some(spelled));
     }
 
@@ -135,8 +139,7 @@ impl Walk<'_> {
             "super_expression" if object.named_child_count() == 0 => Spelled::Super,
             "identifier" => self.identifier_spelled(&identifier(object, self.source)),
             "navigation_expression" => self.access_spelled(object),
-            "call_expression" => object
-                .named_child(0)
+            "call_expression" => operand(object)
                 .and_then(|callee| self.constructed(callee))
                 .map_or(Spelled::Value, Spelled::Type),
             "parenthesized_expression" => named_child_nodes(object)
@@ -145,10 +148,10 @@ impl Walk<'_> {
                 .and_then(|cast| named_child_nodes(cast).nth(1))
                 .and_then(|ty| type_written(ty, self.source))
                 .map_or(Spelled::Value, Spelled::Type),
-            "unary_expression" if child_nodes(object).any(|part| part.kind() == "!!") => {
-                named_child_nodes(object)
-                    .next()
-                    .map_or(Spelled::Value, |inner| self.spelled(inner))
+            "unary_expression"
+                if child_nodes(object).any(|part| matches!(part.kind(), "!!" | "++" | "--")) =>
+            {
+                operand(object).map_or(Spelled::Value, |inner| self.spelled(inner))
             }
             _ => Spelled::Value,
         }
@@ -180,7 +183,7 @@ impl Walk<'_> {
     }
 
     fn access_spelled(&self, access: Node<'_>) -> Spelled {
-        let (Some(object), Some(member)) = (access.named_child(0), last_identifier(access)) else {
+        let (Some(object), Some(member)) = (operand(access), last_identifier(access)) else {
             return Spelled::Value;
         };
         let name = identifier(member, self.source);
@@ -200,7 +203,7 @@ impl Walk<'_> {
     /// The dotted name `node` writes where it names a type, `fx.model.User` or `Outer.Inner`: identifiers alone, the
     /// first no local and its last starting in upper case.
     fn type_chain(&self, node: Node<'_>) -> Option<String> {
-        let written = std::str::from_utf8(&self.source[node.byte_range()]).ok()?;
+        let written = unprefixed(node, self.source)?;
         let first = written.split('.').next()?;
         let last = written.rsplit('.').next()?;
         let identifiers = written
@@ -225,7 +228,7 @@ impl Walk<'_> {
         if self.names_a_package(node) {
             return;
         }
-        let (Some(object), Some(member)) = (node.named_child(0), last_identifier(node)) else {
+        let (Some(object), Some(member)) = (operand(node), last_identifier(node)) else {
             return;
         };
         let qualifies = matches!(parent.kind(), "navigation_expression" | "call_expression")
@@ -235,7 +238,7 @@ impl Walk<'_> {
             return;
         }
         let name = identifier(member, self.source);
-        let access = access_of(node);
+        let access = access_of(node, self.source);
         let at = line(member.start_position().row);
         match object.kind() {
             "this_expression" if object.named_child_count() == 0 => {
@@ -268,6 +271,11 @@ impl Walk<'_> {
         let mut at = node;
         if at.kind() == "identifier" && self.locals.contains_key(&identifier(at, self.source)) {
             return false;
+        }
+        while let Some(parent) = at.parent()
+            && parent.kind() == "unary_expression"
+        {
+            at = parent;
         }
         while let Some(parent) = at.parent()
             && parent.kind() == "navigation_expression"
@@ -307,7 +315,7 @@ impl Walk<'_> {
             Receiver::Bare,
             line(node.start_position().row),
         );
-        self.push_use(site, access_of(node), None);
+        self.push_use(site, access_of(node, self.source), None);
     }
 
     /// Records each type the tree leaves out before the byte `end`, inside a symbol's declaration, as a use of it,
@@ -334,7 +342,7 @@ impl Walk<'_> {
     fn type_named(&mut self, node: Node<'_>, access: Access) {
         let written = match node.kind() {
             "user_type" => type_written(node, self.source),
-            _ => Some(text(node, self.source)),
+            _ => unprefixed(node, self.source).map(str::to_owned),
         };
         if let Some(written) = written
             && let Some(site) = self.type_use(&written, node.start_position().row)
@@ -394,7 +402,9 @@ impl Walk<'_> {
                 child_nodes(node)
                     .skip_while(|part| part.kind() != "=")
                     .find(Node::is_named)
-                    .filter(|value| value.kind() == "call_expression")
+                    .filter(|value| {
+                        value.kind() == "call_expression" && !prefixed(*value, self.source)
+                    })
                     .and_then(|value| value.named_child(0))
                     .and_then(|callee| self.constructed(callee))
             })
@@ -551,6 +561,41 @@ impl Walk<'_> {
     }
 }
 
+// constraint: a prefix operator applies to the whole postfix expression after it, KotlinParser.g4:426-428 of the
+// specification, while the grammar puts it around the first operand, `(!a).b()`
+/// The expression the call or the member access `node` is written on, without the prefix operators the grammar puts
+/// around it.
+fn operand(node: Node<'_>) -> Option<Node<'_>> {
+    node.named_child(0).map(after_prefixes)
+}
+
+/// The operand of the prefix operators around `node`, or `node` where it has none.
+fn after_prefixes(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() == "unary_expression"
+        && let Some(operand) = named_child_nodes(node).find(|part| !part.is_extra())
+        && operand.start_byte() > node.start_byte()
+    {
+        node = operand;
+    }
+    node
+}
+
+/// Whether `chain` starts with a prefix operator, whose result is the value of the whole chain.
+fn prefixed(chain: Node<'_>, source: &[u8]) -> bool {
+    matches!(source[chain.start_byte()], b'!' | b'-' | b'+')
+}
+
+/// The text of `chain` after its prefix operators.
+fn unprefixed<'s>(chain: Node<'_>, source: &'s [u8]) -> Option<&'s str> {
+    let mut first = after_prefixes(chain);
+    while prefixed(first, source)
+        && let Some(object) = operand(first)
+    {
+        first = object;
+    }
+    std::str::from_utf8(&source[first.start_byte()..chain.end_byte()]).ok()
+}
+
 /// The identifier a member access names last, `save` in `user?.save`.
 fn last_identifier(node: Node<'_>) -> Option<Node<'_>> {
     named_child_nodes(node)
@@ -600,10 +645,18 @@ fn lambda_outside(node: Node<'_>) -> bool {
 }
 
 /// How the expression `node` touches what it names: written by an assignment, read and written by a compound one or
-/// an increment, else read.
-fn access_of(node: Node<'_>) -> Access {
+/// an increment, else read. An increment before a chain, `++a.b`, is one of its last name alone.
+fn access_of(node: Node<'_>, source: &[u8]) -> Access {
     let Some(parent) = node.parent() else {
         return Access::Read;
+    };
+    let is_object = |node: Node<'_>| {
+        node.parent().is_some_and(|around| {
+            matches!(
+                around.kind(),
+                "navigation_expression" | "index_expression" | "unary_expression"
+            ) && around.start_byte() == node.start_byte()
+        })
     };
     match parent.kind() {
         "assignment" if parent.child_by_field_name("left") == Some(node) => match parent
@@ -614,7 +667,15 @@ fn access_of(node: Node<'_>) -> Access {
             _ => Access::Update,
         },
         "unary_expression"
-            if child_nodes(parent).any(|part| matches!(part.kind(), "++" | "--")) =>
+            if child_nodes(parent).any(|part| matches!(part.kind(), "++" | "--"))
+                && (parent.start_byte() == node.start_byte() || !is_object(parent)) =>
+        {
+            Access::Update
+        }
+        _ if matches!(
+            source[node.start_byte()..],
+            [b'+', b'+', ..] | [b'-', b'-', ..]
+        ) && !is_object(node) =>
         {
             Access::Update
         }
