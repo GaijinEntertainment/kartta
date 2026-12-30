@@ -48,6 +48,11 @@ keeps the rows an earlier score wrote for the tasks and arms this one does not g
 and the report counts them by arm. A Bash call counts as outside by the absolute and ~ paths its text holds, /dev/
 aside, any other call by its path arguments, Glob's pattern among them and Grep's not: a command can leave the checkout
 without naming a path, and a search pattern in a command that starts with / reads as one.
+
+To score a reuse run whose .diff a failed git diff left empty or missing, with no new agent run, make the .diff again
+and then run score: in <out-dir>/trees/<task>, run git -c core.longpaths=true diff --no-index --no-renames --no-color
+--no-ext-diff --no-textconv --ignore-cr-at-eol "--output=<out-dir>/runs/<task>.<arm>.<n>.diff" -- <start> <arm>/<n>,
+where <out-dir> is absolute and <start> is .parent, or <arm>/<n>.start for an arm with a setup.
 """
 import argparse
 import collections
@@ -69,6 +74,7 @@ from pathlib import Path
 import harnesscfg
 
 ARM_KEYS = {"name", "setup", "instructions", "mcp"}
+GIT = ("git", "-c", "core.longpaths=true")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit")
 ANSWER_SCHEMA = {"type": "object", "required": ["files_to_modify"], "properties": {
     "files_to_modify": {"type": "array", "items": {"type": "object", "required": ["path"], "properties": {
@@ -167,7 +173,7 @@ def parent_tree(repo, task, out_dir):
         tree.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, GIT_INDEX_FILE=str(tree.with_suffix(".index")))
         for step in (["read-tree", task["commit"] + "^"], ["checkout-index", "--all", "--force"]):
-            if subprocess.run(["git", "-C", str(repo), "--work-tree", str(tree), *step], env=env).returncode:
+            if subprocess.run([*GIT, "-C", str(repo), "--work-tree", str(tree), *step], env=env).returncode:
                 sys.exit(f"harness eval: git {step[0]} of the parent of {task['commit']} failed in {repo}")
         tree.with_suffix(".ready").touch()
     return tree
@@ -233,9 +239,10 @@ def write_diff(out_dir, task, arm, run):
     trees = out_dir / "trees" / task["id"]
     sides = [side.relative_to(trees).as_posix()
              for side in (start_tree(out_dir, task, arm, run), checkout_path(out_dir, task, arm, run))]
-    done = subprocess.run(["git", "diff", "--no-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
-                           "--ignore-cr-at-eol", "--", *sides], cwd=trees, capture_output=True)
-    if done.returncode > 1:
+    done = subprocess.run([*GIT, "diff", "--no-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                           "--ignore-cr-at-eol", "--", *sides], cwd=trees, capture_output=True,
+                          env=dict(os.environ, LC_ALL="C"))
+    if done.returncode > 1 or re.search(rb"^error: ", done.stderr, re.MULTILINE):
         sys.exit(f"harness eval: git diff of {sides[0]} and {sides[1]} failed in {trees}: "
                  f"{done.stderr.decode(errors='replace').strip()}")
     transcript_path(out_dir, task, arm, run).with_suffix(".diff").write_bytes(done.stdout)

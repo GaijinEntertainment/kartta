@@ -15,6 +15,7 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 HARNESS = Path(__file__).resolve().parent.parent / "harness"
 STAND_IN = """#!/usr/bin/env python3
@@ -34,7 +35,7 @@ for path, text in json.loads(os.environ["STAND_IN_EDITS"]).items():
     elif isinstance(text, dict):
         os.rename(path, text["moved_to"])
     else:
-        with open(path, "w") as edited:
+        with open(path, "w", newline="") as edited:
             edited.write(text)
 tools = ["Grep", *(f"mcp__{name}__{tool}" for name in servers for tool in ("find", "check", "unused"))]
 print(json.dumps({"type": "system", "subtype": "init", "claude_code_version": "0.0.0", "plugins": [{"name": "seated"}],
@@ -383,6 +384,48 @@ class Eval(unittest.TestCase):
                           "--- a/tool/1.start/svc/store/store.go", "+++ b/tool/1/svc/store/store.go"])
         self.assertEqual([line for line in diff if line.startswith(("-", "+")) and line[1:3] not in ("--", "++")],
                          ["-old", "+old", "+mine"])
+
+    def user_git_config(self, text):
+        path = self.root / "gitconfig"
+        path.write_text(text)
+        patched = mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(path))
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows limits a path to 260 characters")
+    def test_the_diff_of_a_reuse_run_holds_its_change_beside_a_path_over_260_characters(self):
+        self.user_git_config("")
+        parent = self.root / "out/trees/r1/.parent"
+        name = "n" * (265 - len(str(parent / "svc")) - 1)
+        self.commit({f"svc/{name}": "old"})
+        self.reuse_suite(commit=self.commit({"svc/doc.go": "newer"}))
+        done = self.eval("run", "--only", "r1", "--arms", "base", edits={"svc/api/handler.go": "clamp_page"})
+        self.assertEqual(self.reuse_rows(done)[0][0]["used the expected code"], "yes")
+        self.assertTrue((parent / "svc" / name).exists())
+        diff = (self.root / "out/runs/r1.base.1.diff").read_text()
+        self.assertEqual([line for line in diff.splitlines() if line.startswith("diff")],
+                         ["diff --git a/.parent/svc/api/handler.go b/base/1/svc/api/handler.go"])
+
+    def test_an_error_of_git_diff_stops_the_run_though_git_exits_as_for_a_difference(self):
+        self.reuse_suite()
+        (self.root / "attributes").write_text("*.go filter=broken\n")
+        self.user_git_config(f'[core]\n\tattributesFile = "{(self.root / "attributes").as_posix()}"\n'
+                             '[filter "broken"]\n\tclean = exit 3\n')
+        done = self.eval("run", "--only", "r1", "--arms", "base", edits={"svc/doc.go": "clamp_page"})
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("git diff of .parent and base/1 failed in", done.stderr)
+        self.assertIn("error: external filter 'exit 3' failed", done.stderr)
+        self.assertFalse((self.root / "out/runs/r1.base.1.diff").exists())
+
+    def test_a_warning_of_git_diff_about_line_endings_does_not_stop_the_run(self):
+        self.reuse_suite()
+        self.user_git_config("[core]\n\tautocrlf = input\n\tsafecrlf = warn\n")
+        done = self.eval("run", "--only", "r1", "--arms", "base", edits={"svc/doc.go": "clamp_page\r\n"})
+        self.assertEqual(self.reuse_rows(done)[0][0]["used the expected code"], "yes")
+        trees = self.root / "out/trees/r1"
+        warned = subprocess.run(["git", "diff", "--no-index", "--", ".parent", "base/1"], cwd=trees,
+                                capture_output=True, text=True)
+        self.assertRegex(warned.stderr, "^warning: .*CRLF will be replaced by LF")
 
     def test_a_task_with_an_empty_expected_list_is_a_change_task(self):
         self.reuse_suite(required=["svc/doc.go"], expected=[])
