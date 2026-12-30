@@ -104,6 +104,23 @@ fn a_member_use_on_a_value_a_union_annotates_names_the_types_of_the_union() {
 }
 
 #[test]
+fn a_member_use_on_a_name_asserted_not_null_names_the_types_of_the_name() {
+    let extraction = extracted(
+        "src/f.ts",
+        "function f(pool?: Pool, either: Pool | null) {\n  pool!.size = either!!.size;\n  return open()!.size;\n}\n",
+    );
+
+    assert_eq!(
+        uses(&extraction),
+        [
+            ("f", "size", path("Pool"), Access::Write, 2),
+            ("f", "size", path("| Pool"), Access::Read, 2),
+            ("f", "size", path(""), Access::Read, 3),
+        ]
+    );
+}
+
+#[test]
 fn a_member_use_on_a_value_whose_declaration_names_no_type_of_the_tree_names_none() {
     let extraction = extracted(
         "src/f.ts",
