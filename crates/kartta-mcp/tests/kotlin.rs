@@ -213,6 +213,47 @@ fn a_call_on_a_generic_type_reaches_no_class_that_gives_it_other_type_arguments(
 }
 
 #[test]
+fn a_call_on_a_generic_type_reaches_no_class_one_of_whose_supertypes_gives_it_other_type_arguments()
+{
+    let answers = answers(
+        &[
+            (
+                "p/Box.java",
+                "package p;\npublic interface Box<T> { T get(); }\n",
+            ),
+            (
+                "p/Named.java",
+                "package p;\npublic interface Named<T> extends Box<T> { }\n",
+            ),
+            (
+                "p/StrBox.java",
+                concat!(
+                    "package p;\n",
+                    "public class StrBox implements Named<String>, Box<String> {\n",
+                    "    public String get() { return \"\"; }\n}\n",
+                ),
+            ),
+            (
+                "k/K.kt",
+                "package p\n\nclass K {\n    fun f(b: Box<Boolean>) { b.get() }\n}\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "p.K.f"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="p.K.f" total="1">"#,
+            r#"<match lang="jvm" of="f" qn="p.K.f" loc="k/K.kt:4" total="1" unexpanded="1">"#,
+            r#"<ref name="get" qn="p.Box.get" loc="p/Box.java:2" role="consumer" hops="1" at="4"/>"#,
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
 fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely() {
     let answers = answers(
         &[(

@@ -42,8 +42,8 @@ impl Dispatching {
     /// or above it. `constructed` lists each class the caller constructs, first, with the types above it. Before all
     /// of these, a call on a value of `declared`, `parent`'s type or a class below it as [`declared_class`] reads it,
     /// runs the method only where the method's owner is that class or below it, or, for an interface, where a class
-    /// below the owner is, as [`inherited_below`] reads it, and no type from the owner up gives that class other type
-    /// arguments than the receiver does, as the language's [`TypeArguments`] reads them.
+    /// below the owner is, as [`inherited_below`] reads it, and the types from the owner up do not give that class
+    /// other type arguments than the receiver does, as the language's [`TypeArguments`] reads them.
     pub(crate) fn may_run<'g>(
         &self,
         (types, cascade): (&Types<'g>, &Cascade<'g>),
@@ -166,8 +166,8 @@ fn may_be_stood_for(conventions: &Conventions, symbol: &StoredSymbol) -> bool {
     symbol.kind == SymbolKind::Method || is_a_property(conventions, symbol)
 }
 
-/// Whether a type of `lineage` names `declared`'s class among its parents with other type arguments than the
-/// receiver writes for it, as the language's [`TypeArguments`] reads the two types' signatures.
+/// Whether the types of `lineage` that name `declared`'s class among their parents give it other type arguments than
+/// the receiver writes for it, as the language's [`TypeArguments`] reads the signatures of these types.
 fn arguments_rule_out(
     (types, cascade): (&Types<'_>, &Cascade<'_>),
     lineage: &[SymbolAt],
@@ -200,12 +200,12 @@ fn arguments_rule_out(
                 }),
         )
     };
-    (lineage.iter().copied())
+    let mut writers = (lineage.iter().copied())
         .filter(|&ty| {
             (types.named_by_parents(ty).iter().flatten()).any(|&named| named == declared.class)
         })
-        .filter_map(signature)
-        .any(|writer| rule_out(generic, writer, &written[at..], &below))
+        .filter_map(signature);
+    rule_out(generic, &mut writers, &written[at..], &below)
 }
 
 /// The class, struct or interface symbols `name` names, the parts of one type of one qualified name; `None` where it

@@ -1,10 +1,13 @@
 //! The type arguments a C# type writes, read from a receiver's declared type and from a type declaration's signature.
 
+use std::borrow::Cow;
+
 use kartta_lang::IsBelow;
-use kartta_lang::tree::named_child_nodes;
+use kartta_lang::tree::{named_child_nodes, preorder, uncommented};
 use tree_sitter::Node;
 
-use crate::overrides::{is_type_parameter, tokens, top_level};
+use crate::overrides::{is_type_parameter, tokens, top_level, without_type_arguments};
+use crate::walk::names::Names;
 
 /// The declarations that may declare type parameters a type written inside them names.
 const DECLARES_TYPE_PARAMETERS: &[&str] = &[
@@ -23,63 +26,93 @@ const DECLARES_A_TYPE: &[&str] = &["class", "struct", "interface", "record", "en
 /// The arguments the type `node` writes for its last name, `<Dictionary<String,Int32>>` for
 /// `Fx.Box<Dictionary<string, int>>`, each read as [`tokens`] reads a type: by its last name, so `Left.Item` and
 /// `Right.Item` spell alike, and a nullable value type as its underlying type. Each is written without spaces, or `?`
-/// where it is an array, a tuple, a pointer or a function pointer, or holds a type parameter of a declaration around
-/// `node`; a name `aliased` reads as a using alias is read as the type it stands for. `None` for a type that writes no
-/// arguments, or none but such.
-pub(crate) fn written<'a>(
-    node: Node<'_>,
-    source: &[u8],
-    aliased: &impl Fn(&str) -> Option<&'a str>,
-) -> Option<String> {
+/// where it is an array, a tuple, a pointer or a function pointer, and a type parameter of a declaration around `node`
+/// is written `?` wherever it stands, `<List<?>>`; a name `names` reads as a using alias is read as the type it stands
+/// for. `None` for a type that writes no arguments, or none but `?`.
+pub(crate) fn written(node: Node<'_>, source: &[u8], names: &Names) -> Option<String> {
     let arguments = match node.kind() {
         "generic_name" => {
             named_child_nodes(node).find(|part| part.kind() == "type_argument_list")?
         }
         "qualified_name" | "alias_qualified_name" => {
-            return written(node.child_by_field_name("name")?, source, aliased);
+            return written(node.child_by_field_name("name")?, source, names);
         }
-        "nullable_type" => return written(node.child_by_field_name("type")?, source, aliased),
+        "nullable_type" => return written(node.child_by_field_name("type")?, source, names),
         _ => return None,
     };
-    let variables: Vec<&[u8]> = std::iter::successors(node.parent(), Node::parent)
-        .filter(|at| DECLARES_TYPE_PARAMETERS.contains(&at.kind()))
-        .flat_map(|at| named_child_nodes(at).filter(|part| part.kind() == "type_parameter_list"))
-        .flat_map(named_child_nodes)
-        .filter_map(|parameter| parameter.child_by_field_name("name"))
-        .map(|name| &source[name.byte_range()])
-        .map(|name| name.strip_prefix(b"@").unwrap_or(name))
-        .collect();
+    let variables = type_parameters_around(node, source);
     let mut spelled = String::from("<");
     let mut known = false;
     for (at, argument) in named_child_nodes(arguments).enumerate() {
         if at > 0 {
             spelled.push(',');
         }
-        let written = std::str::from_utf8(&source[argument.byte_range()]).unwrap_or_default();
+        let written = match argument.kind() {
+            "array_type" | "tuple_type" | "pointer_type" | "function_pointer_type" => {
+                Cow::Borrowed("")
+            }
+            _ => unaliased(argument, source, names).map_or_else(
+                || String::from_utf8_lossy(&source[argument.byte_range()]),
+                Cow::Owned,
+            ),
+        };
         let start = spelled.len();
-        let mut names_a_type = !matches!(
-            argument.kind(),
-            "array_type" | "tuple_type" | "pointer_type" | "function_pointer_type"
-        );
-        for token in tokens(written) {
-            if !names_a_type || variables.contains(&token.as_bytes()) {
-                names_a_type = false;
-                break;
-            }
-            match aliased(token) {
-                Some(target) => spelled.extend(tokens(target)),
-                None => spelled.push_str(token),
-            }
+        for token in tokens(&written) {
+            let is_variable = variables.contains(&token.as_bytes());
+            spelled.push_str(if is_variable { "?" } else { token });
         }
-        if names_a_type && spelled.len() > start {
-            known = true;
-        } else {
-            spelled.truncate(start);
+        if spelled.len() == start {
             spelled.push('?');
         }
+        known |= &spelled[start..] != "?";
     }
     spelled.push('>');
     known.then_some(spelled)
+}
+
+/// The names of the type parameters that the declarations around `node` declare.
+fn type_parameters_around<'s>(node: Node<'_>, source: &'s [u8]) -> Vec<&'s [u8]> {
+    std::iter::successors(node.parent(), Node::parent)
+        .filter(|at| DECLARES_TYPE_PARAMETERS.contains(&at.kind()))
+        .flat_map(|at| named_child_nodes(at).filter(|part| part.kind() == "type_parameter_list"))
+        .flat_map(named_child_nodes)
+        .filter_map(|parameter| parameter.child_by_field_name("name"))
+        .map(|name| &source[name.byte_range()])
+        .map(|name| name.strip_prefix(b"@").unwrap_or(name))
+        .collect()
+}
+
+// constraint: a name stands for what a using alias names only where it has no type arguments, no type parameter of a
+// declaration around it has the name, and no name qualifies it, C# standard `basic-concepts.md`:1002-1014 and 1031
+/// The text of `node`, a type or the base types of a declaration, without its comments and with the type it stands for
+/// in the place of each name that `names` reads as a using alias; `None` where it holds no such name. A qualified
+/// name stays as written, since the comparison of two types reads its last name alone.
+pub(crate) fn unaliased(node: Node<'_>, source: &[u8], names: &Names) -> Option<String> {
+    if !names.has_aliases() {
+        return None;
+    }
+    let mut read = String::new();
+    let mut from = node.start_byte();
+    preorder(node, |part| {
+        if part.kind() == "identifier"
+            && let Ok(name) = std::str::from_utf8(&source[part.byte_range()])
+            && let name = name.trim_start_matches('@')
+            && let Some(target) = names.aliased(name)
+            && part.parent().is_some_and(|around| {
+                !matches!(
+                    around.kind(),
+                    "generic_name" | "qualified_name" | "alias_qualified_name"
+                ) && around.child_by_field_name("name") != Some(part)
+            })
+            && !type_parameters_around(part, source).contains(&name.as_bytes())
+        {
+            read += &uncommented(node, from..part.start_byte(), source);
+            read += target;
+            from = part.end_byte();
+        }
+        part.kind() != "argument_list"
+    });
+    (from > node.start_byte()).then(|| read + &uncommented(node, from..node.end_byte(), source))
 }
 
 // constraint: a class implements a constructed interface with the type arguments its base types give it, and may
@@ -87,15 +120,26 @@ pub(crate) fn written<'a>(
 // converts to another of its generic type only where, at each type parameter, the arguments are one type, or the
 // parameter is declared `out` and its argument converts to the other's, or `in` and the other's converts to it,
 // `interfaces.md` 19.2.3.3, and a class or an interface converts to the classes and interfaces it derives from or
-// implements, `conversions.md` 10.2.8
-/// Whether a class whose declaration has the signature `writer` and names among its base types the generic type whose
-/// declaration has the signature `declared` is no instance of that type with `arguments`, as [`written`] spells them:
-/// whether `writer` writes arguments for the type, and each time that it does, at some position both name a type, two
-/// types apart where `declared` gives that position's type parameter no variance, or where it is declared `out` and
-/// `below` says the writer's type is not the receiver's or below it, or `in` and `below` says the receiver's type is
-/// not the writer's or below it. Where `writer` writes a type parameter of its own at a position, or a name that reads
-/// as one, `T` or `T` and a word, as a type around it may declare, that position names none.
-pub(crate) fn rule_out(declared: &str, writer: &str, arguments: &str, below: &IsBelow<'_>) -> bool {
+// implements, `conversions.md` 10.2.8; two constructed types are one type only where they are constructed from one
+// generic type, `types.md` 8.4.3, and a type parameter may stand for any type its constraints admit, `types.md` 8.5
+/// Whether a class is no instance of the generic type whose declaration has the signature `declared` with `arguments`,
+/// as [`written`] spells them. `writers` are the signatures of the types at or above the class that name the generic
+/// type among their base types, and the class is an instance of each construction they write. It is ruled out where
+/// every construction that one of them writes differs from the receiver's at some position, and every construction that
+/// the others write does too, or names no type at any position.
+///
+/// Two types at a position whose type parameter `declared` gives no variance differ where their spellings do, or, where
+/// one holds a type parameter among its own arguments, where their generic types do. At one declared `out` they differ
+/// where `below` says the writer's type is not the receiver's or below it, at one declared `in` where it says the
+/// receiver's type is not the writer's or below it, each type asked for by its [`graph_name`]. A position names no type
+/// where the writer writes an array, a tuple, a type parameter of its own, or a name that reads as one, `T` or `T` and
+/// a word, as a type around it may declare, or where `arguments` holds `?`.
+pub(crate) fn rule_out(
+    declared: &str,
+    writers: &mut dyn Iterator<Item = &str>,
+    arguments: &str,
+    below: &IsBelow<'_>,
+) -> bool {
     let declared: Vec<&str> = tokens(declared).collect();
     let Some((name, after)) = header(&declared) else {
         return false;
@@ -110,32 +154,63 @@ pub(crate) fn rule_out(declared: &str, writer: &str, arguments: &str, below: &Is
         return false;
     };
     let arguments: Vec<&str> = top_level(arguments).collect();
-    let writer: Vec<&str> = tokens(writer).collect();
-    let Some((_, after)) = header(&writer) else {
+    if arguments.len() != generic.len() {
         return false;
-    };
-    let rest = &writer[after..];
-    let own = parameters(rest).unwrap_or_default();
-    let is_variable =
-        |word: &str| is_type_parameter(word) || own.iter().any(|&(variable, _)| variable == word);
-    let apart = |one: &str, other: &str, variance: Option<&str>| {
-        other != "?"
-            && names_a_type(one, &is_variable)
-            && match variance {
-                None => one != other,
-                Some("out") => below(one, other) == Some(false),
-                Some(_) => below(other, one) == Some(false),
+    }
+    let mut ruled_out = false;
+    for writer in writers {
+        let (mut differs, mut names_none) = (false, false);
+        let writer: Vec<&str> = tokens(writer).collect();
+        let Some((_, after)) = header(&writer) else {
+            continue;
+        };
+        let rest = &writer[after..];
+        let own = parameters(rest).unwrap_or_default();
+        let is_variable = |word: &str| {
+            is_type_parameter(word) || own.iter().any(|&(variable, _)| variable == word)
+        };
+        let differ = |one: &str, other: &str, variance: Option<&str>| {
+            if other == "?" || !names_a_type(one, &is_variable) {
+                return None;
             }
-    };
-    let named = base_arguments(&rest[enclosed(rest).unwrap_or(0)..], name);
-    arguments.len() == generic.len()
-        && !named.is_empty()
-        && named.iter().all(|written| {
-            let written: Vec<&str> = top_level(written).collect();
-            written.len() == generic.len()
-                && (written.iter().zip(&arguments).zip(&generic))
-                    .any(|((&one, &other), &(_, variance))| apart(one, other, variance))
-        })
+            Some(match variance {
+                None if other.contains('?') || tokens(one).any(is_variable) => {
+                    graph_name(one) != graph_name(other)
+                }
+                None => one != other,
+                Some("out") => below(&graph_name(one), &graph_name(other)) == Some(false),
+                Some(_) => below(&graph_name(other), &graph_name(one)) == Some(false),
+            })
+        };
+        for written in base_arguments(&rest[enclosed(rest).unwrap_or(0)..], name) {
+            let written: Vec<&str> = top_level(&written).collect();
+            if written.len() != generic.len() {
+                continue;
+            }
+            let at_some_position = (written.iter().zip(&arguments).zip(&generic))
+                .filter_map(|((&one, &other), &(_, variance))| differ(one, other, variance))
+                .max();
+            match at_some_position {
+                Some(false) => return false,
+                Some(true) => differs = true,
+                None => names_none = true,
+            }
+        }
+        ruled_out |= differs && !names_none;
+    }
+    ruled_out
+}
+
+/// The name the graph holds the type `argument` under, its last name and after a backtick the count of the type
+/// arguments it writes, ``Entry`1`` for `Map<String>.Entry<Item>`.
+fn graph_name(argument: &str) -> Cow<'_, str> {
+    let (written, count) = without_type_arguments(argument);
+    let name = written.rsplit('.').next().unwrap_or(written);
+    if count == 0 {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("{name}`{count}"))
+    }
 }
 
 /// Whether `argument`, a type argument as [`base_arguments`] spells it, names a type [`written`] spells alike: no
@@ -145,7 +220,7 @@ fn names_a_type(argument: &str, is_variable: &impl Fn(&str) -> bool) -> bool {
         && !argument.starts_with('(')
         && !argument.ends_with(']')
         && !argument.contains('*')
-        && !tokens(argument).any(is_variable)
+        && !is_variable(argument)
 }
 
 /// The name a type declaration's `tokens` declare, the first name after a keyword that declares a type, and the index
@@ -232,11 +307,11 @@ fn base_arguments(tokens: &[&str], name: &str) -> Vec<String> {
 mod tests {
     use super::rule_out as rule_out_by;
 
-    /// A hierarchy where `Item` and `Flag` derive from `Spec`, and `Spec` implements `ISpec`.
+    /// A hierarchy where `Item`, `Flag` and `Spec<T>` derive from `Spec`, and `Spec` implements `ISpec`.
     fn below(one: &str, other: &str) -> Option<bool> {
         let above = |name: &str| -> Option<&[&str]> {
             match name {
-                "Item" | "Flag" => Some(&["Spec", "ISpec"]),
+                "Item" | "Flag" | "Spec`1" => Some(&["Spec", "ISpec"]),
                 "Spec" => Some(&["ISpec"]),
                 "ISpec" => Some(&[]),
                 _ => None,
@@ -247,8 +322,9 @@ mod tests {
         Some(one == other || ancestors.contains(&other))
     }
 
-    fn rule_out(declared: &str, writer: &str, arguments: &str) -> bool {
-        rule_out_by(declared, writer, arguments, &below)
+    /// Whether the types whose signatures are the lines of `writers` rule a class out.
+    fn rule_out(declared: &str, writers: &str, arguments: &str) -> bool {
+        rule_out_by(declared, &mut writers.lines(), arguments, &below)
     }
 
     #[test]
@@ -286,6 +362,27 @@ mod tests {
     }
 
     #[test]
+    fn a_class_is_ruled_out_by_no_parent_where_another_gives_the_type_the_receiver_s_arguments() {
+        let declared = "public interface IBox<TKey, T>";
+        let both = "public interface IItems<T> : IBox<Item, T>\npublic interface IFlags<T> : IBox<Flag, T>";
+        assert!(!rule_out(declared, both, "<Item,String>"));
+        assert!(!rule_out(declared, both, "<Flag,?>"));
+        assert!(rule_out(declared, both, "<Spec,String>"));
+        let open = "public interface IAny<TKey, T> : IBox<TKey, T>\npublic interface IItems<T> : IBox<Item, T>";
+        assert!(rule_out(declared, open, "<Flag,String>"));
+        assert!(!rule_out(declared, open, "<Item,String>"));
+        let other = "public class Items<T> : IBox<Item, T>, IBox<Flag>";
+        assert!(rule_out(declared, other, "<Flag,String>"));
+        let named_as_a_variable = "public class Both : IBox<TItem, string>, IBox<Flag, string>";
+        assert!(!rule_out(declared, named_as_a_variable, "<TItem,?>"));
+        let performer = "public interface IPerformer<in TSpec>";
+        let flag = "public interface IFlagPerformer : IPerformer<Flag>";
+        let any = "public interface IAnyPerformer : IPerformer<object>";
+        assert!(rule_out(performer, flag, "<Item>"));
+        assert!(!rule_out(performer, &format!("{flag}\n{any}"), "<Item>"));
+    }
+
+    #[test]
     fn a_type_parameter_an_array_a_tuple_and_no_arguments_rule_out_nothing() {
         let declared = "public interface IBox<T>";
         for writer in [
@@ -294,7 +391,6 @@ mod tests {
             "public class Raw : IBox",
             "public class Many : IBox<int[]>",
             "public class Pair : IBox<(int, string)>",
-            "public class Own<U> : IBox<List<U>>",
         ] {
             assert!(!rule_out(declared, writer, "<String>"), "{writer}");
         }
@@ -307,6 +403,55 @@ mod tests {
             declared,
             "public class Constrained<U> : IBox<string> where U : IBox<int>",
             "<String>"
+        ));
+    }
+
+    #[test]
+    fn a_generic_argument_around_a_type_parameter_differs_where_its_generic_type_does() {
+        let declared = "public interface IBox<T>";
+        let lists = "public class Lists<U> : IBox<List<U>>";
+        for arguments in ["<String>", "<Set<?>>", "<List<?,?>>", "<List>"] {
+            assert!(rule_out(declared, lists, arguments), "{arguments}");
+        }
+        for arguments in ["<List<?>>", "<List<String>>", "<?>"] {
+            assert!(!rule_out(declared, lists, arguments), "{arguments}");
+        }
+        let names = "public class Names : IBox<Fx.List<string>>";
+        assert!(!rule_out(declared, names, "<List<?>>"));
+        assert!(rule_out(declared, names, "<List<Boolean>>"));
+        let nested = "public class Entries<U> : IBox<Map<U>.Entry>";
+        assert!(!rule_out(declared, nested, "<Map<String>.Entry>"));
+        assert!(rule_out(declared, nested, "<Map<String>.Key>"));
+    }
+
+    #[test]
+    fn a_generic_argument_of_a_variant_parameter_converts_as_its_generic_type_does() {
+        let performer = "public interface IPerformer<in TSpec>";
+        let spec = "public class SpecPerformer : IPerformer<Spec>";
+        assert!(!rule_out(performer, spec, "<Spec<?>>"));
+        assert!(!rule_out(performer, spec, "<Spec<String>>"));
+        let generic = "public class GenericPerformer<U> : IPerformer<Spec<U>>";
+        assert!(rule_out(performer, generic, "<Spec>"));
+        assert!(rule_out(performer, generic, "<Item>"));
+        for arguments in [
+            "<Spec<?>>",
+            "<Spec<String>>",
+            "<List<?>>",
+            "<Spec<?,?>>",
+            "<?>",
+        ] {
+            assert!(!rule_out(performer, generic, arguments), "{arguments}");
+        }
+        let source = "public interface ISource<out T>";
+        assert!(!rule_out(
+            source,
+            "public class Specs<U> : ISource<Spec<U>>",
+            "<Spec>"
+        ));
+        assert!(rule_out(
+            source,
+            "public class Items : ISource<Item>",
+            "<Spec<?>>"
         ));
     }
 

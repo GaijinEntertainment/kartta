@@ -1706,10 +1706,12 @@ fn a_receiver_declared_with_a_generic_type_keeps_the_type_arguments_it_writes() 
     let raw = extract(
         "namespace Fx;\n\npublic class Runner<TItem>\n{\n    private readonly IBox<Item> _items;\n\
          public IBox<global::Fx.Item?> Shown { get; }\n\n\
-         public void Run(IBox<string> names, IBox<TItem> own, IPair<int[], Item> pair, Fx.IBox<Item>? maybe)\n\
+         public void Run(IBox<string> names, IBox<TItem> own, IPair<int[], Item> pair, Fx.IBox<Item>? maybe,\n\
+         IBox<Dictionary<string, List<TItem?>>> maps)\n\
          {\n        IBox<List<Item>> lists = null;\n        var located = provider.GetService<IBox<bool>>();\n\
          _items.Get();\n        Shown.Get();\n        names.Get();\n        own.Get();\n        pair.Get();\n\
-         maybe.Get();\n        lists.Get();\n        located.Get();\n        _items.Count = 1;\n    }\n}\n",
+         maybe.Get();\n        lists.Get();\n        maps.Get();\n        located.Get();\n\
+         _items.Count = 1;\n    }\n}\n",
     );
     let calls: Vec<(&str, Option<&str>)> = raw
         .calls
@@ -1728,6 +1730,7 @@ fn a_receiver_declared_with_a_generic_type_keeps_the_type_arguments_it_writes() 
             ("Get", Some("IPair`2<?,Item>")),
             ("Get", Some("IBox`1<Item>")),
             ("Get", Some("IBox`1<List<Item>>")),
+            ("Get", Some("IBox`1<Dictionary<String,List<?>>>")),
             ("Get", Some("IBox`1<Boolean>")),
         ]
     );
@@ -1748,8 +1751,8 @@ fn a_receiver_s_type_argument_written_through_a_using_alias_is_the_type_it_stand
         "using Pick = Fx.Models.Item;\nusing Picks = System.Collections.Generic.List<Fx.Models.Item>;\n\
          using Names = IBox<string>;\nusing Items = Fx.Models.IBox<Fx.Models.Item>;\n\n\
          namespace Fx;\n\npublic class Runner\n{\n\
-         public void Run(IBox<Pick> one, IBox<Picks> many, Names names, Items items)\n    {\n\
-         one.Get();\n        many.Get();\n        names.Get();\n        items.Get();\n    }\n}\n",
+         public void Run(IBox<Pick> one, IBox<Picks> many, Names names, Items items, IBox<Other.Names> other)\n    {\n\
+         other.Get();\n        one.Get();\n        many.Get();\n        names.Get();\n        items.Get();\n    }\n}\n",
     );
     let receivers: Vec<Option<&str>> = raw
         .calls
@@ -1760,11 +1763,64 @@ fn a_receiver_s_type_argument_written_through_a_using_alias_is_the_type_it_stand
     assert_eq!(
         receivers,
         [
+            Some("IBox`1<Names>"),
             Some("IBox`1<Item>"),
             Some("IBox`1<List<Item>>"),
             Some("IBox`1<String>"),
             Some("IBox`1<Item>")
         ]
+    );
+}
+
+#[test]
+fn a_type_s_signature_writes_in_its_base_list_the_type_a_using_alias_stands_for() {
+    let raw = extract(
+        "using Item = Fx.Models.Item<int>;\nusing Models = Fx.Models;\nusing Slot = Fx.ISlot<string>;\n\n\
+         namespace Fx;\n\n\
+         public class Aliased : Slot, IBox<Item>, IMap<Models.Key, List<Item /* one */[]>> { }\n\
+         public class Named(Item first) : Base<Other.Item, Item<bool>, Other::Item, Item::Key, (int Item, int At)>\
+         (Item.Zero) where T : Item { }\n\
+         public class Shadowed<Item> : IBox<Item> { }\n",
+    );
+    let written = |name: &str| symbol(&raw.symbols, name).signature.as_deref();
+
+    assert_eq!(
+        written("Fx.Aliased"),
+        Some(
+            "public class Aliased : Fx.ISlot<string>, IBox<Fx.Models.Item<int>>, \
+             IMap<Models.Key, List<Fx.Models.Item<int>[]>>"
+        )
+    );
+    assert_eq!(
+        written("Fx.Named"),
+        Some(
+            "public class Named(Item first) : \
+             Base<Other.Item, Item<bool>, Other::Item, Item::Key, (int Item, int At)>(Item.Zero) where T : Item"
+        )
+    );
+    assert_eq!(
+        written("Fx.Shadowed`1"),
+        Some("public class Shadowed<Item> : IBox<Item>")
+    );
+}
+
+#[test]
+fn an_alias_of_an_alias_is_the_type_the_outer_one_stands_for() {
+    let raw = extract(
+        "using Inner = Fx.IBox<int>;\nusing Round = Trip;\nusing Trip = Round;\n\nnamespace Fx\n{\n\
+         \x20   using Outer = Inner;\n    using Round = Trip;\n\n\
+         \x20   public class Aliased : IBox<Outer>, IBox<Round>\n    {\n\
+         \x20       void Run(IBox<Outer> one, Outer box) { one.Get(); box.Get(); }\n    }\n}\n",
+    );
+    let receivers = raw.calls.iter().map(|call| call.receiver.as_deref());
+
+    assert_eq!(
+        symbol(&raw.symbols, "Fx.Aliased").signature.as_deref(),
+        Some("public class Aliased : IBox<Fx.IBox<int>>, IBox<Trip>")
+    );
+    assert_eq!(
+        receivers.collect::<Vec<_>>(),
+        [Some("IBox`1<IBox<Int32>>"), Some("IBox`1<Int32>")]
     );
 }
 

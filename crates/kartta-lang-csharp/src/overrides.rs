@@ -300,7 +300,7 @@ fn signature(signature: &str) -> Option<(usize, &str)> {
 }
 
 /// `text` without the type parameters or arguments, `<K, V>`, that end it, and their count.
-fn without_type_arguments(text: &str) -> (&str, usize) {
+pub(crate) fn without_type_arguments(text: &str) -> (&str, usize) {
     let text = text.trim_end();
     (text.strip_suffix('>'))
         .and_then(|before| {

@@ -71,10 +71,11 @@
 //! with its type arguments, `IBox<Item>`, reaches no method of a class whose base types give that type another
 //! argument: at a type parameter declared `out`, a type of the repository that is not the receiver's argument or below
 //! it, at one declared `in`, one that the receiver's argument is not and is not below, and at any other, another type;
-//! a nullable value type's argument reads as its underlying type, `bool?` as `Boolean`. A call of a local, of a field
-//! or a property of a type around the call, which holds a delegate, or of a local function, and `nameof`, record no
-//! call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the type it stands for;
-//! only the receiver of a use keeps the namespaces and the types that qualify it, which tell the class from its
+//! a nullable value type's argument reads as its underlying type, `bool?` as `Boolean`. The signature of a type writes,
+//! in its base list, the type a using alias of its own file stands for in the alias's place. A call of a local, of a
+//! field or a property of a type around the call, which holds a delegate, or of a local function, and `nameof`, record
+//! no call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the type it stands
+//! for; only the receiver of a use keeps the namespaces and the types that qualify it, which tell the class from its
 //! namesakes.
 //!
 //! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
