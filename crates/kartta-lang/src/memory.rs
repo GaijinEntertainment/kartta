@@ -121,6 +121,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_found_by_the_name_of_its_directory_at_any_depth() {
+        let repository = MemoryRepository::of_paths([
+            "kit/__init__.py",
+            "lib/kit/__init__.py",
+            "lib/kit/deep/__init__.py",
+            "lib/toolkit/__init__.py",
+            "__init__.py",
+        ]);
+
+        assert_eq!(
+            repository
+                .files_in_dirs_named("kit", "__init__.py")
+                .collect::<Vec<_>>(),
+            ["kit/__init__.py", "lib/kit/__init__.py"]
+        );
+        for root in [".", ""] {
+            assert_eq!(
+                repository.files_in_dirs_named(root, "__init__.py").count(),
+                0
+            );
+        }
+    }
+
+    #[test]
     fn a_path_compared_without_case_finds_each_file_that_differs_only_in_ascii_case() {
         let repository = MemoryRepository::of_paths(["UI/Hud.nut", "ui/hud.nut", "ui/other.nut"]);
 

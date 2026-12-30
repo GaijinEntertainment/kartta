@@ -19,6 +19,7 @@ pub(crate) struct IndexRepository<'i> {
 pub(crate) enum Query {
     Contains,
     InDir,
+    InDirsNamed,
     Named,
     NamedIgnoringCase,
     IgnoringCase,
@@ -130,11 +131,12 @@ pub(crate) fn asked(query: Query, text: &str) -> u32 {
 }
 
 /// The keys of every question whose answer a file's appearing or vanishing at `path` can change.
-pub(crate) fn reached_by_presence(path: &str) -> [u32; 6] {
+pub(crate) fn reached_by_presence(path: &str) -> [u32; 7] {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
     [
         asked(Query::Contains, path),
         asked(Query::InDir, dir),
+        asked(Query::InDirsNamed, &path::child(path::base(dir), name)),
         asked(Query::Named, name),
         asked(Query::NamedIgnoringCase, &name.to_ascii_lowercase()),
         asked(Query::IgnoringCase, &path.to_ascii_lowercase()),
@@ -191,8 +193,9 @@ struct FoldedPaths {
     bucket_shift: u32,
 }
 
-/// The tables a repository finds an index's files in, by name and by path in any ASCII case, each built on the first
-/// question that needs it, in hash order: what an engine that follows its tree keeps from one refresh to the next.
+/// The tables a repository finds an index's entries in, every one by name and the files by path in any ASCII case,
+/// each built on the first question that needs it, in hash order: what an engine that follows its tree keeps from one
+/// refresh to the next.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct FileTables {
     by_name: Option<Box<[HashedAt]>>,
@@ -215,7 +218,7 @@ impl FileTables {
     }
 
     /// These tables as they stand for `index` after the refresh `outcome` reports: kept as they are when it kept every
-    /// position, and otherwise each file outside the parts it walked moved to its position now and the files the
+    /// position, and otherwise each entry outside the parts it walked moved to its position now and the entries the
     /// parts hold now hashed in, so a refresh costs a pass over each table, not a walk of every entry.
     pub(crate) fn refreshed(self, index: &Index, outcome: &RefreshOutcome) -> Self {
         if outcome.kept_positions() || (self.by_name.is_none() && self.folded_paths.is_none()) {
@@ -227,9 +230,6 @@ impl FileTables {
             let Ok(position) = u32::try_from(at) else {
                 break;
             };
-            if index.kind_at(at) != EntryKind::File {
-                continue;
-            }
             let path = paths.get(at);
             if self.by_name.is_some() {
                 named.push(HashedAt {
@@ -237,7 +237,7 @@ impl FileTables {
                     position,
                 });
             }
-            if self.folded_paths.is_some() {
+            if self.folded_paths.is_some() && index.kind_at(at) == EntryKind::File {
                 folded.push(HashedAt {
                     hash: folded_hash(path),
                     position,
@@ -256,7 +256,7 @@ impl FileTables {
     }
 }
 
-/// `table`'s files outside the walked parts at their positions after `outcome`, and `fresh` merged in, in hash order.
+/// `table`'s entries outside the walked parts at their positions after `outcome`, and `fresh` merged in, in hash order.
 fn moved(table: &[HashedAt], outcome: &RefreshOutcome, mut fresh: Vec<HashedAt>) -> Vec<HashedAt> {
     fresh.sort_unstable();
     let mut moved = Vec::with_capacity(table.len() + fresh.len());
@@ -280,7 +280,9 @@ fn moved(table: &[HashedAt], outcome: &RefreshOutcome, mut fresh: Vec<HashedAt>)
 
 impl FoldedPaths {
     fn new(index: &Index) -> Self {
-        Self::bucketed(hashed_files(index, |entry| folded_hash(entry.path())))
+        Self::bucketed(hashed_entries(index, |entry| {
+            (entry.kind() == EntryKind::File).then(|| folded_hash(entry.path()))
+        }))
     }
 
     fn bucketed(by_hash: Vec<HashedAt>) -> Self {
@@ -362,8 +364,20 @@ impl<'i> IndexRepository<'i> {
     }
 
     fn by_name(&self) -> &[HashedAt] {
-        self.by_name
-            .get_or_init(|| hashed_files(self.index, |entry| folded_hash(entry.name())).into())
+        self.by_name.get_or_init(|| {
+            hashed_entries(self.index, |entry| Some(folded_hash(entry.name()))).into()
+        })
+    }
+
+    /// The paths of the `kind` entries whose name has the folded hash `hash`, in index order.
+    fn named(&self, hash: u32, kind: EntryKind) -> impl Iterator<Item = String> {
+        let mut paths = self.index.paths();
+
+        hashed(self.by_name(), hash)
+            .iter()
+            .map(|named| named.position as usize)
+            .filter(move |&position| self.index.kind_at(position) == kind)
+            .map(move |position| paths.get(position).to_owned())
     }
 }
 
@@ -394,15 +408,28 @@ impl Repository for IndexRepository<'_> {
         )
     }
 
+    fn files_in_dirs_named<'a>(
+        &'a self,
+        dir: &str,
+        name: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        self.ask(Query::InDirsNamed, &path::child(dir, name));
+        let (dir, name) = (dir.to_owned(), name.to_owned());
+
+        self.answering(
+            self.named(folded_hash(&dir), EntryKind::Dir)
+                .filter(move |found| path::base(found) == dir)
+                .map(move |found| path::child(&found, &name))
+                .filter(|file| self.holds_file(file)),
+        )
+    }
+
     fn files_named<'a>(&'a self, name: &str) -> Box<dyn Iterator<Item = String> + 'a> {
         self.ask(Query::Named, name);
         let name = name.to_owned();
-        let mut paths = self.index.paths();
 
         self.answering(
-            hashed(self.by_name(), folded_hash(&name))
-                .iter()
-                .map(move |named| paths.get(named.position as usize).to_owned())
+            self.named(folded_hash(&name), EntryKind::File)
                 .filter(move |found| path::base(found) == name),
         )
     }
@@ -413,12 +440,9 @@ impl Repository for IndexRepository<'_> {
     ) -> Box<dyn Iterator<Item = String> + 'a> {
         let name = name.to_ascii_lowercase();
         self.ask(Query::NamedIgnoringCase, &name);
-        let mut paths = self.index.paths();
 
         self.answering(
-            hashed(self.by_name(), folded_hash(&name))
-                .iter()
-                .map(move |named| paths.get(named.position as usize).to_owned())
+            self.named(folded_hash(&name), EntryKind::File)
                 .filter(move |found| path::base(found).eq_ignore_ascii_case(&name)),
         )
     }
@@ -477,15 +501,14 @@ fn bucket(hash: u32, shift: u32) -> usize {
     (u64::from(hash) >> shift) as usize
 }
 
-/// Each regular file `index` holds, at its position under the hash `hash` gives it, in hash order.
-fn hashed_files(index: &Index, hash: impl Fn(&Entry<'_>) -> u32) -> Vec<HashedAt> {
+/// Each entry of `index` that `hash` gives a hash, at its position, in hash order.
+fn hashed_entries(index: &Index, hash: impl Fn(&Entry<'_>) -> Option<u32>) -> Vec<HashedAt> {
     let mut hashed: Vec<HashedAt> = index
         .entries()
         .enumerate()
-        .filter(|(_, entry)| entry.kind() == EntryKind::File)
         .filter_map(|(position, entry)| {
             Some(HashedAt {
-                hash: hash(&entry),
+                hash: hash(&entry)?,
                 position: u32::try_from(position).ok()?,
             })
         })
@@ -616,6 +639,69 @@ mod tests {
         let exact: Vec<String> = repository.files_named("sse2neon.h").collect();
         assert_eq!(exact, ["inc/sse2neon.h"]);
         assert_eq!(repository.files_named("Sse2Neon.h").count(), 0);
+    }
+
+    #[test]
+    fn a_file_is_found_by_the_name_of_its_directory_at_any_depth() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        for path in [
+            "__init__.py",
+            "kit/__init__.py",
+            "lib/kit/__init__.py",
+            "lib/kit/deep/__init__.py",
+            "lib/Kit2/__init__.py",
+            "old/kit",
+            "other/kit/bit.py",
+            "upper/KIT/__init__.py",
+        ] {
+            write(dir.path(), path);
+        }
+        let index = Index::build(dir.path(), &BuildOptions::default())
+            .expect("build the index")
+            .index;
+        let repository = IndexRepository::new(&index);
+
+        let found: Vec<String> = repository
+            .files_in_dirs_named("kit", "__init__.py")
+            .collect();
+        assert_eq!(found, ["kit/__init__.py", "lib/kit/__init__.py"]);
+        assert_eq!(
+            repository.files_named("kit").collect::<Vec<_>>(),
+            ["old/kit"]
+        );
+        for dir in ["bit", ".", ""] {
+            assert_eq!(
+                repository.files_in_dirs_named(dir, "__init__.py").count(),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_that_comes_or_goes_in_a_directory_of_the_name_reaches_the_question_for_it() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let index = Index::build(dir.path(), &BuildOptions::default())
+            .expect("build the index")
+            .index;
+        let repository = IndexRepository::recording(&index, FileTables::default());
+
+        let (_, asked) =
+            asked_while(|| repository.files_in_dirs_named("kit", "__init__.py").count());
+
+        for (path, reached) in [
+            ("lib/kit/__init__.py", true),
+            ("kit/__init__.py", true),
+            ("lib/other/__init__.py", false),
+            ("lib/kit/part.py", false),
+            ("__init__.py", false),
+        ] {
+            let keys = reached_by_presence(path);
+            assert_eq!(
+                asked.iter().any(|key| keys.contains(key)),
+                reached,
+                "{path}"
+            );
+        }
     }
 
     #[test]
