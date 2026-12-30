@@ -1085,6 +1085,226 @@ fn a_call_on_a_name_asserted_not_null_records_the_receiver_of_the_name() {
 }
 
 #[test]
+fn a_call_on_a_field_of_this_names_the_types_its_annotation_names() {
+    let extraction = extracted(
+        "src/panel.ts",
+        r"export class Panel<T> {
+  above() { this.shape.a(); }
+  private readonly shape: Shape = new Circle();
+  static shared: Shape;
+  #own: Shape;
+  maybe?: Shape | undefined;
+  either: Shape | ns.Task;
+  words: string[];
+  generic: T;
+  frozen: Readonly<Shape>;
+  bare = new Shape();
+  'quoted': Shape;
+  ['computed']: Shape;
+  constructor(private readonly held: Shape, readonly seen?: Shape, override over: Shape, plain: Shape) {
+    this.held.b(); this.seen.c(); this.over.d(); this.plain.e();
+  }
+  below() {
+    this.shape?.f(); this.shape!.g(); this.#own.h(); this.maybe.i(); this.either.j(); this.words.k();
+    this.generic.l(); this.frozen.m(); this.bare.n(); this.missing.o();
+    this.shape.next().p();
+    const next = this.shape.next();
+    next.q();
+    this.shape.inner.r(); other.shape.s();
+  }
+  static make() { this.shared.t(); }
+  named() { this.quoted.u(); this.computed.v(); }
+}
+",
+    );
+
+    let receiver_of = |callee: &str| {
+        (extraction.calls.iter())
+            .find(|call| call.callee == callee)
+            .and_then(|call| call.receiver.as_deref())
+    };
+    for (callee, receiver) in [
+        ("a", "| Shape"),
+        ("b", "| Shape"),
+        ("c", "| Shape"),
+        ("d", "| Shape"),
+        ("e", ""),
+        ("f", "| Shape"),
+        ("g", "| Shape"),
+        ("h", "| Shape"),
+        ("i", "| Shape"),
+        ("j", "| Shape | ns.Task"),
+        ("k", "|"),
+        ("l", ""),
+        ("m", ""),
+        ("n", ""),
+        ("o", ""),
+        ("p", "Shape::next()"),
+        ("q", "Shape::next()"),
+        ("r", ""),
+        ("s", ""),
+        ("t", "| Shape"),
+        ("u", "| Shape"),
+        ("v", ""),
+    ] {
+        assert_eq!(receiver_of(callee), Some(receiver), "{callee}");
+    }
+}
+
+#[test]
+fn a_call_on_a_field_of_this_reads_the_class_whose_instance_this_is() {
+    let extraction = extracted(
+        "src/panel.ts",
+        r"export class Panel {
+  shape: Shape;
+  both: Shape;
+  static both: Task;
+  half: Shape;
+  static half = new Task();
+  static other: Task;
+  handler = () => this.shape.a();
+  run() {
+    each(() => this.shape.b());
+    each(function () { this.shape.c(); });
+    const literal = { go() { this.shape.d(); }, arrow: () => this.shape.e() };
+    const Inner = class { shape: Task; go() { this.shape.f(); } };
+    each(class { shape: Task; go() { this.shape.g(); each({ on() { this.shape.h(); } }); } });
+    each(class { go() { this.shape.i(); } });
+    this.shape.j(); this.both.k(); this.half.l();
+  }
+  constructor() { this.both.n(); }
+  get read() { return this.both.o(); }
+  static made = this.both.x();
+  initial = this.both.p();
+  static { this.both.y(); }
+  inherited() { this.other.q(); }
+  static run() {
+    this.both.r(); this.half.s(); this.shape.t();
+    each(class { both: Shape; go() { this.both.u(); } });
+    each(() => this.both.v());
+  }
+  static get write() { return this.both.w(); }
+  after() { this.both.z(); }
+}
+function free() { this.shape.m(); }
+",
+    );
+
+    let receivers: Vec<(&str, &str)> = (calls(&extraction).into_iter())
+        .filter(|&(callee, _)| callee != "each")
+        .filter_map(|(callee, receiver)| Some((callee, receiver?)))
+        .collect();
+    assert_eq!(
+        receivers,
+        [
+            ("a", "| Shape"),
+            ("b", "| Shape"),
+            ("c", ""),
+            ("d", ""),
+            ("e", "| Shape"),
+            ("f", "| Task"),
+            ("g", "| Task"),
+            ("h", ""),
+            ("i", ""),
+            ("j", "| Shape"),
+            ("k", "| Shape"),
+            ("l", "| Shape"),
+            ("n", "| Shape"),
+            ("o", "| Shape"),
+            ("x", "| Task"),
+            ("p", "| Shape"),
+            ("y", "| Task"),
+            ("q", ""),
+            ("r", "| Task"),
+            ("s", ""),
+            ("t", ""),
+            ("u", "| Shape"),
+            ("v", "| Task"),
+            ("w", "| Task"),
+            ("z", "| Shape"),
+            ("m", ""),
+        ]
+    );
+}
+
+#[test]
+fn a_function_with_a_this_of_its_own_reads_no_field_of_the_class_around_it() {
+    let extraction = extracted(
+        "src/panel.ts",
+        r"export class Panel {
+  shape: Shape;
+  method(this: Other) { this.shape.a(); each(() => this.shape.b()); }
+  static make(/* own */ this: Other, count: number) { this.shape.c(); }
+  handler = function (this: Other) { this.shape.d(); };
+  wrapped = debounce(function (this: Other) { this.shape.e(); });
+  plain(self: Other) { this.shape.f(); }
+  typed: (this: Other) => void = function () { this.shape.g(); each(() => this.shape.h()); };
+  arrow: () => void = () => this.shape.i();
+  after() { this.shape.j(); }
+}
+",
+    );
+
+    let receivers: Vec<(&str, Option<&str>)> = (calls(&extraction).into_iter())
+        .filter(|&(callee, _)| !matches!(callee, "each" | "debounce"))
+        .collect();
+    assert_eq!(
+        receivers,
+        [
+            ("a", Some("")),
+            ("b", Some("")),
+            ("c", Some("")),
+            ("d", Some("")),
+            ("e", Some("")),
+            ("f", Some("| Shape")),
+            ("g", Some("")),
+            ("h", Some("")),
+            ("i", Some("| Shape")),
+            ("j", Some("| Shape")),
+        ]
+    );
+}
+
+#[test]
+fn a_call_outside_the_members_of_a_class_reads_no_field_of_it() {
+    let extraction = extracted(
+        "src/panel.ts",
+        r"export class Panel {
+  shape: Shape;
+  create() {
+    class Inner extends this.shape.a() {
+      shape: Task;
+      before() { this.shape.b(); }
+      @mark(this.shape.c()) marked() { this.shape.d(); }
+      @mark(this.shape.e()) field = this.shape.f();
+      [this.shape.g()] = this.shape.h();
+    }
+    this.shape.i();
+  }
+}
+",
+    );
+
+    let receivers: Vec<(&str, Option<&str>)> = (calls(&extraction).into_iter())
+        .filter(|&(callee, _)| callee != "mark")
+        .collect();
+    assert_eq!(
+        receivers,
+        [
+            ("a", Some("")),
+            ("b", Some("| Task")),
+            ("c", Some("")),
+            ("d", Some("| Task")),
+            ("e", Some("")),
+            ("f", Some("| Task")),
+            ("g", Some("")),
+            ("h", Some("| Task")),
+            ("i", Some("| Shape")),
+        ]
+    );
+}
+
+#[test]
 fn a_declared_value_names_no_type_only_inside_the_scope_that_declares_it() {
     let extraction = extracted(
         "src/f.ts",

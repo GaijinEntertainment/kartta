@@ -65,6 +65,13 @@ because a value's name names no type. These values are the exceptions and name t
 
 A `!` after the name asserts nothing of the type, so `p!` names what `p` names.
 
+A call on a field of `this`, `this.shape.area()`, names the types a parameter with the field's annotation names. The
+class around the call declares the field, above the call or below it: a static property for a call in a static member,
+and any other property or a parameter property of the constructor for a call in any other member. A field without an
+annotation, one declared under a computed name and one a base class declares name no type. A function that declares its
+own `this` reads no field, nor does a function expression a field holds. A call in a class's `extends` clause, in a
+member's decorator or in a member's computed name reads no field of that class.
+
 A call on a value that names no type can mean the definition of its name in the file, or one the repository does not
 hold: `$(el).contents()` beside a `contents` method. So it binds the file's definition as likely, or
 as a guess where that definition is the function the call is made from or a member of its class.
