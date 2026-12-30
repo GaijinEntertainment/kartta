@@ -1087,17 +1087,17 @@ pub enum DeclaredTypes {
     /// [`Implements::Declared`] reads them, make that interface or a type below it, as Java and Kotlin relate types
     /// only by the supertypes each declaration names. A receiver may write the arguments of its generic type after the
     /// type, `.fx.Box<Boolean>`, and a value of it is then no instance of a class that [`TypeArguments`] rules out
-    /// from a type that names the generic type among its parents.
+    /// from the types that name the generic type among their parents.
     Nominal(TypeArguments),
 }
 
 /// Says whether a class can be no instance of a generic type with the arguments a receiver writes for it.
 ///
-/// It reads the [signature](crate::Symbol::signature) of the generic type, that of a type at or above the class which
-/// names the generic type among its parents, and the arguments the receiver writes after the generic type, and may
-/// ask [`IsBelow`] how two types the arguments name relate.
+/// It reads the [signature](crate::Symbol::signature) of the generic type, those of the types at or above the class
+/// which name the generic type among their parents, and the arguments the receiver writes after the generic type, and
+/// may ask [`IsBelow`] how two types the arguments name relate.
 #[derive(Debug, Clone, Copy)]
-pub struct TypeArguments(pub fn(&str, &str, &str, &IsBelow<'_>) -> bool);
+pub struct TypeArguments(pub fn(&str, &mut dyn Iterator<Item = &str>, &str, &IsBelow<'_>) -> bool);
 
 /// The types of a language's standard library that the graph holds no declaration of, as
 /// [`Conventions::library_types`] names them.

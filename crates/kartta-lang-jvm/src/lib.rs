@@ -182,8 +182,10 @@ const CONVENTIONS: Conventions = {
     // name, javac `Types.java`:1185-1192 (`asSuper`), and Kotlin subtyping is nominal, Kotlin specification
     // `type-system.md`:107
     conventions.declared_types =
-        DeclaredTypes::Nominal(TypeArguments(|declared, writer, arguments, _| {
-            arguments::rule_out(declared, writer, arguments)
+        DeclaredTypes::Nominal(TypeArguments(|declared, mut writers, arguments, _| {
+            Iterator::any(&mut writers, |writer| {
+                arguments::rule_out(declared, writer, arguments)
+            })
         }));
     conventions.implements = Implements::Overrides(SameMethod(overrides::overrides));
     // constraint: a read of a Kotlin property calls its getter and a write its setter (Kotlin specification

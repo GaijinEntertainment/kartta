@@ -686,8 +686,7 @@ impl Walk<'_> {
     pub(super) fn value_type(&self, node: Node<'_>) -> Option<String> {
         Some(
             self.value_class(node)?
-                + &arguments::written(node, self.source, &|name| self.names.aliased(name))
-                    .unwrap_or_default(),
+                + &arguments::written(node, self.source, &self.names).unwrap_or_default(),
         )
     }
 

@@ -27,8 +27,9 @@ pub(crate) enum Spelled {
 pub(crate) type Pending = (usize, bool, Vec<SymbolId>, Spelled);
 
 /// What a using alias stands for.
+#[derive(Clone)]
 struct Alias {
-    /// The type or the namespace the directive names, as written.
+    /// The type or the namespace the directive names, as written, or what that name stands for where it is an alias.
     target: String,
     /// The class a value of that type is of, qualified as written and followed by its last name's type arguments.
     class: String,
@@ -46,19 +47,23 @@ pub(crate) struct Names {
 }
 
 impl Names {
+    // constraint: a using alias is in scope in the directives of the namespaces inside its own, C# standard
+    // `namespaces.md` 14.6.2, which the walk reaches after it
     /// Takes the using alias `alias` for the type or namespace `target`, as written, a value of which is of the class
-    /// `class`, `None` where it is of none a receiver names.
+    /// `class`, `None` where it is of none a receiver names; for what `target` stands for where it is an alias itself.
     pub(crate) fn alias(&mut self, alias: &str, target: &str, class: Option<String>) {
-        self.aliases.insert(
-            alias.to_owned(),
-            Alias {
-                target: target.to_owned(),
-                class: class.unwrap_or_else(|| target.to_owned()),
-            },
-        );
+        let read = (self.aliases.get(target).cloned()).unwrap_or_else(|| Alias {
+            target: target.to_owned(),
+            class: class.unwrap_or_else(|| target.to_owned()),
+        });
+        self.aliases.insert(alias.to_owned(), read);
     }
 
-    /// The type or namespace the using alias `alias` stands for, as written.
+    pub(crate) fn has_aliases(&self) -> bool {
+        !self.aliases.is_empty()
+    }
+
+    /// The type or namespace the using alias `alias` stands for.
     pub(crate) fn aliased(&self, alias: &str) -> Option<&str> {
         self.aliases.get(alias).map(|alias| alias.target.as_str())
     }

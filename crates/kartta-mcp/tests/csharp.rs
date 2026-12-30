@@ -1494,6 +1494,210 @@ fn a_call_on_a_contravariant_interface_reaches_a_class_whose_argument_the_receiv
 }
 
 #[test]
+fn a_call_on_a_generic_interface_reaches_a_class_that_one_of_several_parents_gives_its_arguments() {
+    let answers = answers(
+        &[
+            (
+                "P/IStep.cs",
+                "namespace P;\npublic interface IStep<T> { void Run(); }\n\
+                 public interface ITextStep : IStep<string> { }\npublic interface IFlagStep : IStep<bool> { }\n",
+            ),
+            (
+                "P/Both.cs",
+                "namespace P;\npublic class Both : IFlagStep, ITextStep { public void Run() { } }\n",
+            ),
+            (
+                "P/Flag.cs",
+                "namespace P;\npublic class Flag : IFlagStep { public void Run() { } }\n",
+            ),
+            (
+                "P/Use.cs",
+                "namespace P;\npublic class Runner\n{\n    void Go(IStep<string> texts) => texts.Run();\n}\n",
+            ),
+        ],
+        &[("find_callees", json!({"name": "P.Runner.Go"}))],
+    );
+
+    assert_eq!(
+        answers,
+        [lines(&[
+            r#"<callees of="P.Runner.Go" total="1">"#,
+            r#"<match lang="csharp" of="Go" qn="P.Runner.Go" loc="P/Use.cs:4" total="2" unexpanded="2">"#,
+            concat!(
+                r#"<ref name="Run" qn="P.IStep`1.Run" loc="P/IStep.cs:2" role="consumer" hops="1" "#,
+                r#"at="4"/>"#,
+            ),
+            concat!(
+                r#"<ref name="Run" qn="P.Both.Run" loc="P/Both.cs:2" role="consumer" "#,
+                r#"through="P.IStep`1.Run" hops="1" at="4"/>"#,
+            ),
+            "</match>",
+            "</callees>",
+        ])]
+    );
+}
+
+#[test]
+fn a_call_on_a_generic_interface_reads_an_alias_in_a_base_list_as_the_type_it_stands_for() {
+    let answers = answers(
+        &[
+            (
+                "P/Slots.cs",
+                "namespace P;\npublic class Base<T> { }\npublic class Wrap<T> : Base<T> { }\n\
+                 public class Other<T> { }\n\
+                 public interface ISlot<T> { void Hit(); }\n\
+                 public interface ITake<in T> { void Hit(); }\n\
+                 public interface IGive<out T> { void Hit(); }\n",
+            ),
+            (
+                "P/Wraps.cs",
+                "using Alias = P.Wrap<int>;\nnamespace P;\n\
+                 public class SlotWrap : ISlot<Alias> { public void Hit() { } }\n\
+                 public class TakeWrap : ITake<Alias> { public void Hit() { } }\n\
+                 public class GiveWrap : IGive<Alias> { public void Hit() { } }\n",
+            ),
+            (
+                "P/Wraps.Nested.cs",
+                "using Outer = P.Wrap<int>;\nnamespace P\n{\n    using Alias = Outer;\n\
+                 \x20   public class SlotNested : ISlot<Alias> { public void Hit() { } }\n}\n",
+            ),
+            (
+                "P/Others.cs",
+                "using Alias = P.Other<int>;\nnamespace P;\n\
+                 public class SlotOther : ISlot<Alias> { public void Hit() { } }\n\
+                 public class TakeOther : ITake<Alias> { public void Hit() { } }\n\
+                 public class GiveOther : IGive<Alias> { public void Hit() { } }\n",
+            ),
+            (
+                "P/Use.cs",
+                "namespace P;\npublic class Runner\n{\n\
+                 \x20   void Slot<T>(ISlot<Wrap<T>> on) => on.Hit();\n\
+                 \x20   void Take<T>(ITake<Wrap<T>> on) => on.Hit();\n\
+                 \x20   void Give<T>(IGive<Base<T>> on) => on.Hit();\n}\n",
+            ),
+        ],
+        &["Slot", "Take", "Give"]
+            .map(|name| ("find_callees", json!({"name": format!("P.Runner.{name}")}))),
+    );
+    let reached: Vec<Vec<&str>> = (answers.iter())
+        .map(|answer| {
+            (answer.split("qn=\"").skip(2))
+                .filter_map(|rest| rest.split('"').next())
+                .collect()
+        })
+        .collect();
+
+    assert_eq!(
+        reached,
+        [
+            vec!["P.ISlot`1.Hit", "P.SlotNested.Hit", "P.SlotWrap.Hit"],
+            vec!["P.ITake`1.Hit", "P.TakeWrap.Hit"],
+            vec!["P.IGive`1.Hit", "P.GiveWrap.Hit"],
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_a_generic_argument_around_a_type_parameter_reaches_the_classes_of_its_generic_type() {
+    let answers = answers(
+        &[(
+            "P/Boxes.cs",
+            "namespace P;\npublic interface IBox<T> { void Open(); }\npublic class List<T> { }\n\
+             public class Set<T> { }\npublic class ListBox : IBox<List<string>> { public void Open() { } }\n\
+             public class SetBox : IBox<Set<string>> { public void Open() { } }\n\
+             public class Runner { void Run<T>(IBox<List<T>> box) => box.Open(); }\n",
+        )],
+        &[
+            ("find_callees", json!({"name": "P.Runner.Run"})),
+            ("find_callers", json!({"name": "P.ListBox.Open"})),
+            ("find_callers", json!({"name": "P.SetBox.Open"})),
+        ],
+    );
+
+    assert!(answers[0].contains("P.ListBox.Open"), "{}", answers[0]);
+    assert!(!answers[0].contains("P.SetBox.Open"), "{}", answers[0]);
+    assert!(answers[1].contains("P.Runner.Run"), "{}", answers[1]);
+    assert!(!answers[2].contains("P.Runner.Run"), "{}", answers[2]);
+}
+
+#[test]
+fn a_call_on_a_contravariant_interface_reaches_a_class_by_the_generic_type_of_its_argument() {
+    let answers = answers(
+        &[
+            (
+                "P/IPipe.cs",
+                "namespace P;\npublic interface IPipe<in TContext> { void Send(); }\n",
+            ),
+            (
+                "P/Contexts.cs",
+                "namespace P;\npublic interface Consume { }\npublic interface Consume<out T> : Consume { }\n\
+                 public interface Saga<TSaga, out T> : Consume<T> { }\npublic interface Publish<out T> { }\n",
+            ),
+            (
+                "P/ConsumePipe.cs",
+                "namespace P;\npublic class ConsumePipe<T> : IPipe<Consume<T>> { public void Send() { } }\n",
+            ),
+            (
+                "P/PlainPipe.cs",
+                "namespace P;\npublic class PlainPipe : IPipe<Consume> { public void Send() { } }\n",
+            ),
+            (
+                "P/PublishPipe.cs",
+                "namespace P;\npublic class PublishPipe<T> : IPipe<Publish<T>> { public void Send() { } }\n",
+            ),
+            (
+                "P/Use.cs",
+                "namespace P;\npublic class Filter<TSaga, T>\n{\n\
+                 \x20   void Run(IPipe<Saga<TSaga, T>> saga) => saga.Send();\n\
+                 \x20   void Pass(IPipe<Consume> plain) => plain.Send();\n}\n",
+            ),
+        ],
+        &[
+            ("find_callees", json!({"name": "P.Filter`2.Run"})),
+            ("find_callees", json!({"name": "P.Filter`2.Pass"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="P.Filter`2.Run" total="1">"#,
+                r#"<match lang="csharp" of="Run" qn="P.Filter`2.Run" loc="P/Use.cs:4" total="3" unexpanded="3">"#,
+                concat!(
+                    r#"<ref name="Send" qn="P.IPipe`1.Send" loc="P/IPipe.cs:2" role="consumer" hops="1" "#,
+                    r#"at="4"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Send" qn="P.ConsumePipe`1.Send" loc="P/ConsumePipe.cs:2" role="consumer" "#,
+                    r#"through="P.IPipe`1.Send" hops="1" at="4"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Send" qn="P.PlainPipe.Send" loc="P/PlainPipe.cs:2" role="consumer" "#,
+                    r#"through="P.IPipe`1.Send" hops="1" at="4"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="P.Filter`2.Pass" total="1">"#,
+                r#"<match lang="csharp" of="Pass" qn="P.Filter`2.Pass" loc="P/Use.cs:5" total="2" unexpanded="2">"#,
+                concat!(
+                    r#"<ref name="Send" qn="P.IPipe`1.Send" loc="P/IPipe.cs:2" role="consumer" hops="1" "#,
+                    r#"at="5"/>"#,
+                ),
+                concat!(
+                    r#"<ref name="Send" qn="P.PlainPipe.Send" loc="P/PlainPipe.cs:2" role="consumer" "#,
+                    r#"through="P.IPipe`1.Send" hops="1" at="5"/>"#,
+                ),
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn a_call_on_a_contravariant_interface_rules_out_no_class_whose_argument_names_several_types() {
     let answers = answers(
         &[

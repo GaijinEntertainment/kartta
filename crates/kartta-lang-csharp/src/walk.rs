@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Range;
@@ -11,11 +12,12 @@ use kartta_lang::{
 };
 use tree_sitter::{Node, Tree};
 
+use crate::arguments;
 use crate::overrides::is_name_char;
 use crate::walk::names::{Names, Pending};
 
 mod body;
-mod names;
+pub(crate) mod names;
 
 /// `using a.b;`, its specifier the namespace's name and its one name the namespace whose declaration holds it, where
 /// one does.
@@ -685,7 +687,9 @@ impl Walk<'_> {
         signature.push_str(" }");
     }
 
-    /// The declaration's text up to its body, its accessors or its expression body, without its comments.
+    /// The declaration's text up to its body, its accessors or its expression body, without its comments, and with each
+    /// using alias in its base list read as what it stands for, since the graph compares the base types' arguments with
+    /// those of receivers in other files.
     fn signature(&self, node: Node<'_>) -> Option<String> {
         let end = ["body", "accessors", "value"]
             .into_iter()
@@ -701,7 +705,16 @@ impl Walk<'_> {
                 })
             })
             .map_or_else(|| node.end_byte(), |body| body.start_byte());
-        let text = uncommented(node, node.start_byte()..end, self.source);
+        let part = |range| uncommented(node, range, self.source);
+        let text = (named_child_nodes(node).find(|child| child.kind() == "base_list"))
+            .and_then(|list| {
+                let written = arguments::unaliased(list, self.source, &self.names)?;
+                let head = part(node.start_byte()..list.start_byte());
+                Some(Cow::Owned(
+                    head.into_owned() + &written + &part(list.end_byte()..end),
+                ))
+            })
+            .unwrap_or_else(|| part(node.start_byte()..end));
         let text = text.trim_end().trim_end_matches(';').trim_end();
         (!text.is_empty()).then(|| text.to_owned())
     }
