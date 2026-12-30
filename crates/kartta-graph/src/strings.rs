@@ -8,6 +8,9 @@ use hashbrown::HashTable;
 pub(crate) struct Str(NonZeroU32);
 
 impl Str {
+    /// The empty string, which a graph interns before any other.
+    pub(crate) const EMPTY: Self = Self(NonZeroU32::MIN);
+
     const fn slot(self) -> usize {
         self.0.get() as usize - 1
     }

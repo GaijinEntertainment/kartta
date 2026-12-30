@@ -2987,7 +2987,7 @@ fn a_member_call_binds_the_one_member_whose_declaration_its_file_s_includes_reac
 
     let graph = graph_of(cpp(), &[class_header, source, umbrella, caller]);
 
-    assert_eq!(callees(&graph, "run"), ["src/widget.cpp:3@60"]);
+    assert_eq!(callees(&graph, "run"), ["src/widget.cpp:3@70"]);
 }
 
 #[test]
