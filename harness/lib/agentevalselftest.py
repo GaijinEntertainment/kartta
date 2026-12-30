@@ -4,6 +4,8 @@
 Runs harness eval over a throwaway repository with a stand-in for the claude command, and checks the checkouts it
 makes and the scores it prints. It reads no configured tree and no configured arm, and starts no agent.
 """
+import ensurepip
+import io
 import json
 import os
 import subprocess
@@ -11,32 +13,51 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 
 HARNESS = Path(__file__).resolve().parent.parent / "harness"
 STAND_IN = """#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 args = sys.argv[1:]
 servers = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]
 if os.environ.get("STAND_IN_WRITES"):
     open(os.environ["STAND_IN_WRITES"], "w").close()
-with open(os.environ["STAND_IN_LOG"], "a") as log:
-    log.write(json.dumps({"cwd": os.getcwd(), "files": sorted(os.listdir(".")), "args": args}) + "\\n")
+with open(os.path.join(os.environ["STAND_IN_LOG"], f"{time.time_ns()}-{os.getpid()}"), "w") as log:
+    json.dump({"cwd": os.getcwd(), "files": sorted(os.listdir(".")), "args": args}, log)
 calls = [{"type": "tool_use", "name": "Grep"}] + [{"type": "tool_use", "name": f"mcp__{name}__find"} for name in servers]
 print(json.dumps({"type": "system", "subtype": "init", "claude_code_version": "0.0.0", "plugins": [{"name": "seated"}],
                   "mcp_servers": [{"name": name} for name in [*servers, "machine-wide"]]}))
 print(json.dumps({"type": "assistant", "message": {"content": calls}}))
-left = None
 if os.environ.get("STAND_IN_LINGERS"):
-    left = subprocess.Popen(["sleep", "600"])
-    with open(os.environ["STAND_IN_LINGERS"], "w") as pid:
-        pid.write(str(left.pid))
+    beat = "import sys, time\\nwhile True:\\n    open(sys.argv[1], 'a').write('.')\\n    time.sleep(0.05)"
+    orphan = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', *sys.argv[1:]])"
+    subprocess.run([sys.executable, "-c", orphan, beat, os.environ["STAND_IN_LINGERS"]])
+    while not os.path.exists(os.environ["STAND_IN_LINGERS"]):
+        time.sleep(0.01)
 print(json.dumps({"type": "result", "duration_ms": 2000,
                   "modelUsage": {"m": {"inputTokens": 10, "outputTokens": 5}},
                   "structured_output": json.loads(os.environ["STAND_IN_ANSWER"])}), flush=True)
-if left:
-    left.wait()
+if os.environ.get("STAND_IN_LINGERS"):
+    time.sleep(600)
 """
+
+
+def install(directory, script):
+    """Put the script in the directory as the claude command. Windows starts only an .exe by that bare name and would go
+    on to the installed client, so there the script is appended to the launcher pip makes a console script from."""
+    directory.mkdir()
+    if os.name != "nt":
+        (directory / "claude").write_text(script)
+        (directory / "claude").chmod(0o755)
+        return
+    pip = next((Path(ensurepip.__file__).parent / "_bundled").glob("pip-*.whl"))
+    with zipfile.ZipFile(pip) as wheel:
+        launcher = wheel.read("pip/_vendor/distlib/t64.exe")
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("__main__.py", script)
+    (directory / "claude.exe").write_bytes(launcher + f'#!"{sys.executable}"\n'.encode() + packed.getvalue())
 
 
 class Eval(unittest.TestCase):
@@ -48,10 +69,8 @@ class Eval(unittest.TestCase):
         self.commit({"svc/api/handler.go": "old", "svc/store/store.go": "old", "svc/doc.go": "old"})
         task = self.commit({"svc/api/handler.go": "new", "svc/store/store.go": "new", "svc/doc.go": "new",
                             "svc/added.go": "new"})
-        stand_in = self.root / "bin" / "claude"
-        stand_in.parent.mkdir()
-        stand_in.write_text(STAND_IN)
-        stand_in.chmod(0o755)
+        install(self.root / "bin", STAND_IN)
+        (self.root / "log").mkdir()
         (self.root / "config.toml").write_text(
             '[[arms]]\nname = "base"\n[[arms]]\nname = "tool"\nsetup = "echo {root} >> setup.txt"\n'
             '[arms.mcp.graph]\ncommand = "serve"\nargs = ["{root}"]\n')
@@ -79,7 +98,7 @@ class Eval(unittest.TestCase):
                                str(self.root / "out"), *args], env=env, capture_output=True, text=True, timeout=120)
 
     def asked(self):
-        return [json.loads(line) for line in (self.root / "log").read_text().splitlines()]
+        return [json.loads(asked.read_text()) for asked in sorted((self.root / "log").iterdir())]
 
     def rows(self, done):
         table = done.stdout.split("\n\n")[0].splitlines()
@@ -98,6 +117,19 @@ class Eval(unittest.TestCase):
         servers = json.loads(by_arm["tool"]["args"][by_arm["tool"]["args"].index("--mcp-config") + 1])
         self.assertEqual(servers, {"mcpServers": {"graph": {"command": "serve", "args": [str(checkout)],
                                                             "env": {"KARTTA_UPDATE_CHECK": "off"}}}})
+
+    def test_a_checkout_holds_a_repository_with_a_symbolic_link(self):
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        target = subprocess.run([*git, "hash-object", "-w", "--stdin"], input=b"svc/doc.go", check=True,
+                                capture_output=True).stdout.decode().strip()
+        subprocess.run([*git, "update-index", "--add", "--cacheinfo", f"120000,{target},link.go"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "link"], check=True)
+        suite = json.loads((self.root / "suite.json").read_text())
+        suite["tasks"][0]["commit"] = self.commit({"svc/doc.go": "newer"})
+        (self.root / "suite.json").write_text(json.dumps(suite))
+        done = self.eval("run", "--arms", "base")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.asked()[0]["files"], ["link.go", "svc"])
 
     def test_a_second_run_keeps_the_checkouts_and_the_finished_transcripts(self):
         self.eval("run", "--arms", "tool")
@@ -135,14 +167,13 @@ class Eval(unittest.TestCase):
     def test_a_run_ends_with_its_answer_and_stops_what_the_agent_left_running(self):
         done = self.eval("run", "--arms", "base", lingers=str(self.root / "left"), answer=["svc/api/handler.go"])
         self.assertEqual(self.rows(done)[0]["found"], "1/2")
-        left = int((self.root / "left").read_text())
-        for _ in range(50):
-            try:
-                os.kill(left, 0)
-            except ProcessLookupError:
+        beats = -1
+        for _ in range(10):
+            earlier, beats = beats, (self.root / "left").stat().st_size
+            if beats == earlier:
                 return
-            time.sleep(0.1)
-        self.fail(f"process {left} outlived its run")
+            time.sleep(0.5)
+        self.fail("a process the agent left outlived its run")
 
     def test_no_memory_writes_is_said_to_the_agent_only_when_asked_for(self):
         self.eval("run", "--arms", "base")
@@ -228,6 +259,19 @@ class Eval(unittest.TestCase):
                          "../**/handler.go\t/")
         row, = (row for row in json.loads((self.root / "out" / "scores.json").read_text()) if row["outside"])
         self.assertEqual(row["outside"][-1], "/tmp/outside file")
+
+    @unittest.skipUnless(os.name == "nt", "drive letters and /c/ paths are how Windows writes a path")
+    def test_a_windows_path_names_the_checkout_in_each_form_the_agent_writes(self):
+        checkout = self.root / "out" / "trees" / "t1" / "tool"
+        bash = f"/{checkout.drive[0].lower()}{checkout.as_posix()[2:]}"
+        calls = {("t1", "tool", 1): [("Bash", {"command": f"cat {bash}/svc/doc.go '{checkout}' {checkout.as_posix()}"}),
+                                     ("Bash", {"command": "ls /c/outside"}), ("Bash", {"command": "ls C:/outside"}),
+                                     ("Bash", {"command": 'ls "C:\\outside dir"'})]}
+        answer = [f"{bash}/svc/api/handler.go", str(checkout / "svc/store/store.go")]
+        means, _ = self.score({("t1", "tool", 1): answer}, "--arms", "tool", calls=calls)
+        self.assertEqual(means, {"tool": ("1.00", "-")})
+        row, = json.loads((self.root / "out" / "scores.json").read_text())
+        self.assertEqual((row["extra"], row["outside"]), ([], ["/c/outside", "C:/outside", "C:\\outside dir"]))
 
     def test_score_of_one_arm_keeps_the_rows_of_the_others_while_their_transcripts_remain(self):
         both = ["svc/api/handler.go", "svc/store/store.go"]
