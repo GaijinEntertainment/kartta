@@ -282,6 +282,44 @@ fn an_outline_counts_the_locals_of_a_function_and_lists_none_of_them() {
 }
 
 #[test]
+fn an_outline_that_lists_nothing_says_whether_the_file_is_empty_unread_or_unsettled() {
+    let tree = tree(&[
+        ("empty.das", ""),
+        ("comment.das", "// nothing here yet\n"),
+        (
+            "broken.das",
+            "options gen2\n\ndef total_sides(shapes : array<int> : int {\n  return length(shapes)\n\ndef other( {\n",
+        ),
+        (
+            "first_generation.das",
+            "require math\n\nstruct Shape\n  sides : int\n\ndef total(shape : Shape) : int\n  return shape.sides\n",
+        ),
+        (
+            "second_generation.das",
+            "options gen2\nrequire math\n\nstruct Shape {\n  sides : int\n}\n",
+        ),
+    ]);
+    let mut client = compact(&[tree.path()]);
+
+    let answer = read(
+        &mut client,
+        tree.path(),
+        &json!({"names": ["empty.das", "comment.das", "broken.das", "first_generation.das", "second_generation.das"]}),
+    );
+
+    assert_eq!(
+        answer,
+        "== empty.das (daslang): the file is empty\n\n\
+         == comment.das (daslang): not read - it does not opt into `options gen2`, and kartta reads no other daslang \
+         syntax; grep finds its text\n\n\
+         == broken.das (daslang): no definitions - its language found none in it, or could not parse it\n\n\
+         == first_generation.das (daslang): not read - it does not opt into `options gen2`, and kartta reads no other \
+         daslang syntax; grep finds its text\n\n\
+         == second_generation.das (daslang): 2 definitions\n4-6 struct Shape\n5 field Shape.sides"
+    );
+}
+
+#[test]
 fn a_miss_answers_the_nearest_names_and_names_no_tool() {
     let tree = go_module();
     let mut client = compact(&[tree.path()]);
