@@ -113,9 +113,6 @@ The server serves one of two tool sets for the life of its process, and `KARTTA_
 `KARTTA_MAX_ROOTS` roots and builds one at a time. Past that bound, a build drops a root whose build failed, else the
 least recently asked root that is not building.
 
-For `find_existing` of the explicit set, each build records the first words that document each definition, file and
-directory on disk, beside the trigram index, or in the temporary directory when that index is off or in memory.
-
 stdout carries protocol frames alone, and every diagnostic goes to stderr.
 
 ### The compact set
@@ -140,6 +137,9 @@ that builds its own functions on the server. `index_root` builds the index of a 
 names the root it answers from. `index_stats` without a root lists every root the process holds. Until a build
 finishes, `index_stats` answers that it is building, and every other query of that root answers an error saying so.
 When a call names a root the process holds no index of, it answers an error that names the roots it holds.
+
+For `find_existing`, each build of this set records the first words that document each definition, file and directory
+on disk, beside the trigram index, or in the temporary directory when that index is off or in memory.
 
 An answer of the explicit set is an XML-like envelope written for a model: one root element named for the question,
 counts as attributes, one record per line, and an attribute such as `truncated="true"` only where it applies. The path
