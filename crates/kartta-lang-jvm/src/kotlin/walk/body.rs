@@ -11,7 +11,7 @@ impl Walk<'_> {
     pub(super) fn body(&mut self, node: Node<'_>) -> bool {
         match node.kind() {
             "call_expression" => {
-                if let Some(callee) = node.named_child(0) {
+                if let Some(callee) = operand(node) {
                     self.call(callee, argument_count(node));
                 }
             }
@@ -563,8 +563,8 @@ impl Walk<'_> {
 
 // constraint: a prefix operator applies to the whole postfix expression after it, KotlinParser.g4:426-428 of the
 // specification, while the grammar puts it around the first operand, `(!a).b()`
-/// The expression the call or the member access `node` is written on, without the prefix operators the grammar puts
-/// around it.
+/// The expression the call, the member access or the comparison `node` starts with, without the prefix operators the
+/// grammar puts around it.
 fn operand(node: Node<'_>) -> Option<Node<'_>> {
     node.named_child(0).map(after_prefixes)
 }
@@ -683,8 +683,6 @@ fn access_of(node: Node<'_>, source: &[u8]) -> Access {
     }
 }
 
-/// Whether the identifier `node` is a name its parent declares, a label, a member name, a named argument's name or
-/// the callee of a call, rather than an expression that reads a value.
 // constraint: the grammar reads a call that passes one type argument and one value argument or a lambda,
 // `f<T>(x)`, as the comparisons `(f < T) > (x)`, while the compiler takes a `<` after a callee that closes into a
 // type argument list as one, KotlinExpressionParsing.java:400-421 and KotlinParsing.java:2485-2520
@@ -696,18 +694,19 @@ fn generic_call(node: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     };
     let opened = node.child_by_field_name("left")?;
     let argument = node.child_by_field_name("right")?;
-    let callee = opened.child_by_field_name("left")?;
-    let type_argument = opened.child_by_field_name("right")?;
-    let spelled = |part: Node<'_>| matches!(part.kind(), "identifier" | "navigation_expression");
-    (compares(node, ">")
+    if !(compares(node, ">")
         && compares(opened, "<")
         && matches!(
             argument.kind(),
             "parenthesized_expression" | "lambda_literal"
-        )
-        && spelled(callee)
-        && spelled(type_argument))
-    .then_some((callee, type_argument))
+        ))
+    {
+        return None;
+    }
+    let callee = operand(opened)?;
+    let type_argument = opened.child_by_field_name("right")?;
+    let spelled = |part: Node<'_>| matches!(part.kind(), "identifier" | "navigation_expression");
+    (spelled(callee) && spelled(type_argument)).then_some((callee, type_argument))
 }
 
 /// Whether `node`, a part of the comparison `parent`, is the callee or the type argument of a call the grammar reads
@@ -719,13 +718,21 @@ fn spells_a_generic_call(node: Node<'_>, parent: Node<'_>) -> bool {
         .is_some_and(|(callee, type_argument)| callee == node || type_argument == node)
 }
 
+/// Whether the identifier `node` is a name its parent declares, a label, a member name, a named argument's name or
+/// the callee of a call, rather than an expression that reads a value.
 fn declares(node: Node<'_>, parent: Node<'_>) -> bool {
     if parent.child_by_field_name("name") == Some(node) {
         return true;
     }
     match parent.kind() {
         "navigation_expression" => parent.named_child(0) != Some(node),
-        "call_expression" => parent.named_child(0) == Some(node),
+        "call_expression" => operand(parent) == Some(node),
+        "unary_expression" => parent.parent().is_some_and(|around| {
+            matches!(
+                around.kind(),
+                "unary_expression" | "call_expression" | "binary_expression"
+            ) && declares(node, around)
+        }),
         "infix_expression" => parent.named_child(1) == Some(node),
         "binary_expression" => spells_a_generic_call(node, parent),
         "value_argument" => node.next_sibling().is_some_and(|next| next.kind() == "="),

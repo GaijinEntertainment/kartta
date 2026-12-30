@@ -20,12 +20,12 @@ class Flag {
 
   fun isOn(): Boolean = true
 
-  operator fun not(): Other = Other()
+  operator fun not(): Other = Other(User(this))
 
-  operator fun unaryMinus(): Other = Other()
+  operator fun unaryMinus(): Other = Other(User(this))
 }
 
-class Other {
+class Other(user: User) {
   val on: Boolean = false
   val count: Int = 2
 
@@ -52,6 +52,16 @@ class User(private val held: Flag) {
   fun reads(flag: Flag): Boolean = !flag.on
 
   fun counts(flag: Flag): Int = -flag.count
+
+  fun ready(): Boolean = true
+
+  fun awaits(): Boolean = ready()
+
+  fun waits(): Boolean = !ready()
+
+  fun holds() = Other(this)
+
+  fun wraps() = -Other(this)
 }
 ";
 
@@ -102,6 +112,24 @@ fn a_call_after_a_prefix_operator_binds_as_the_call_without_it() {
         [],
         "a call on the operator's result is on a value whose type the walk does not name"
     );
+}
+
+#[test]
+fn a_bare_call_after_a_prefix_operator_binds_what_the_name_declares() {
+    let (_tree, engine) = build();
+    let (_, graph) = engine.graph_of("a.kt").expect("Kotlin claims the file");
+
+    for (caller, control, called) in [
+        ("p.User.waits", "p.User.awaits", "p.User.ready"),
+        ("p.User.wraps", "p.User.holds", "p.Other"),
+    ] {
+        let control = callees(graph, control);
+        assert_eq!(
+            control.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            [called]
+        );
+        assert_eq!(callees(graph, caller), control, "{caller}");
+    }
 }
 
 #[test]

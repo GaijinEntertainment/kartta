@@ -784,6 +784,12 @@ fn chained(source: &str) -> RawExtraction {
 #[test]
 fn a_prefix_operator_leaves_the_receivers_of_the_chain_after_it_as_they_are() {
     for chain in [
+        "isOn()",
+        "check(user, held)",
+        "check<Int>(user)",
+        "check { it }",
+        "User(held)",
+        "User(held).isOn()",
         "user.isOn()",
         "user?.isOn()",
         "user!!.isOn()",
@@ -833,13 +839,20 @@ fn a_prefix_operator_leaves_the_receivers_of_the_chain_after_it_as_they_are() {
 }
 
 #[test]
+fn a_call_of_the_value_an_operator_after_a_name_gives_is_no_call_of_the_name() {
+    let raw = chained("fun f() = !isOn!!()");
+    let reads: Vec<&str> = (raw.uses.iter())
+        .filter(|site| site.access == Access::Read)
+        .map(|site| site.name.as_str())
+        .collect();
+
+    assert!(raw.calls.iter().all(|call| call.callee != "isOn"));
+    assert_eq!(reads, ["isOn"]);
+}
+
+#[test]
 fn a_receiver_is_read_through_the_operators_around_the_first_operand_of_its_chain() {
-    for chain in [
-        "!User(held).isOn()",
-        "user++.isOn()",
-        "user--.isOn()",
-        "-user!!.isOn()",
-    ] {
+    for chain in ["user++.isOn()", "user--.isOn()", "-user!!.isOn()"] {
         let raw = chained(&format!("fun f(user: User) = {chain}"));
         let receiver = (raw.calls.iter())
             .find(|call| call.callee == "isOn")
