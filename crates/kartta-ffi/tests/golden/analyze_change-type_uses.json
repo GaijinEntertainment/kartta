@@ -1,0 +1,116 @@
+{
+  "answer": {
+    "ok": {
+      "changed_files": 2,
+      "changed_symbols": 2,
+      "declined": [],
+      "directory_regions": 0,
+      "footprint": 3,
+      "footprint_files": 3,
+      "hotspots": [],
+      "missing_regions": 0,
+      "regions_outside_symbols": 0,
+      "seeds": [
+        {
+          "band": "low",
+          "below_confidence": 0,
+          "caller_count": 2,
+          "consumer_dirs": [],
+          "consumers": [
+            {
+              "certainty": "likely",
+              "confidence": 75,
+              "depth": 1,
+              "in_closure": true,
+              "line": 5,
+              "symbol": {
+                "end_line": 7,
+                "exported": false,
+                "file": "go/later.go",
+                "kind": "func",
+                "line": 3,
+                "name": "later",
+                "qualified_name": "main.later",
+                "signature": "func later()"
+              }
+            },
+            {
+              "confidence": 80,
+              "depth": 1,
+              "line": 5,
+              "symbol": {
+                "end_line": 6,
+                "exported": false,
+                "file": "go/run.go",
+                "kind": "func",
+                "line": 4,
+                "name": "run",
+                "qualified_name": "main.run",
+                "signature": "func run()"
+              }
+            }
+          ],
+          "reach": 3,
+          "symbol": {
+            "end_line": 8,
+            "exported": false,
+            "file": "go/run.go",
+            "kind": "func",
+            "line": 8,
+            "name": "helper",
+            "qualified_name": "main.helper",
+            "signature": "func helper()"
+          },
+          "truncated": false,
+          "turned_away": 0,
+          "unexpanded": 0,
+          "value_reads": 1
+        },
+        {
+          "band": "low",
+          "below_confidence": 0,
+          "caller_count": 0,
+          "consumer_dirs": [],
+          "consumers": [],
+          "reach": 0,
+          "symbol": {
+            "end_line": 3,
+            "exported": false,
+            "file": "go/close.go",
+            "kind": "struct",
+            "line": 3,
+            "name": "file",
+            "qualified_name": "main.file"
+          },
+          "truncated": false,
+          "turned_away": 0,
+          "type_uses": 2,
+          "unexpanded": 0
+        }
+      ],
+      "special_regions": 0,
+      "symlink_regions": 0,
+      "total_hotspots": 0,
+      "transitive_sum": 3,
+      "truncated_seeds": 0,
+      "unclaimed_regions": 0,
+      "unheld_regions": 0
+    }
+  },
+  "method": "analyze_change",
+  "params": {
+    "depth": 3,
+    "regions": [
+      {
+        "end_line": 3,
+        "file": "go/close.go",
+        "start_line": 3
+      },
+      {
+        "end_line": 8,
+        "file": "go/run.go",
+        "start_line": 8
+      }
+    ]
+  }
+}

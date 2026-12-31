@@ -1,0 +1,55 @@
+{
+  "answer": {
+    "ok": {
+      "end_line": 3,
+      "file": "go/close.go",
+      "graph": "go",
+      "held": true,
+      "included_by": [],
+      "includes": [],
+      "start_line": 3,
+      "symbols": [
+        {
+          "blast": {
+            "affected_files": 0,
+            "band": "low",
+            "below_confidence": 0,
+            "by_depth": [],
+            "reach": 0,
+            "truncated": false,
+            "turned_away": 0,
+            "unexpanded": 0
+          },
+          "callees": {
+            "below_confidence": 0,
+            "listed": [],
+            "total": 0
+          },
+          "callers": {
+            "below_confidence": 0,
+            "listed": [],
+            "total": 0
+          },
+          "definition": {
+            "end_line": 3,
+            "exported": false,
+            "file": "go/close.go",
+            "kind": "struct",
+            "line": 3,
+            "name": "file",
+            "qualified_name": "main.file"
+          },
+          "type_uses": 2,
+          "unresolved": 0
+        }
+      ]
+    }
+  },
+  "method": "analyze_segment",
+  "params": {
+    "depth": 1,
+    "end_line": 3,
+    "file": "go/close.go",
+    "start_line": 3
+  }
+}

@@ -1166,6 +1166,12 @@ The fields of [`Lines`](#lines), and:
 - `value_reads` (integer, optional): For a function or a method, the recorded uses that read it as a value outside a
   call, at the confidence floor or above, counted once for each line and each way that line reads it: code may call
   it through any of them, and neither `callers` nor `blast` follows them. Absent when none.
+- `type_uses` (integer, optional): For a type, the recorded uses of it inside definitions that are no call and stand
+  outside its own lines, at the confidence floor or above, counted once for each line and each way that line uses it: a
+  change to the type reaches them too, and neither `callers` nor `blast` counts them, `band` included. A use in code at
+  the top level of a file is not among them: `file_scope` holds its file. Absent when none and for any other kind. A
+  graph whose [`GraphStats`](#graphstats) carry `type_uses_unrecorded` records no use of a type where code names it as
+  one, so there the count holds its reads as a value alone, and 0 does not show that nothing uses it.
 - `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses its name and sees
   it, at the confidence floor or above, as `file_scope` of [`References`](#references) lists them: neither `callers` nor
   `blast` holds them. Absent when none.
@@ -1250,6 +1256,13 @@ The fields of [`DeclinedView`](#declinedview), and:
 - `unexpanded` (integer, always): The symbols reached whose own callers were not followed: those at the depth bound, the
   symbol itself at a depth of 0, and those the symbol cap left.
 - `below_confidence` (integer, always): The calls under the confidence floor.
+- `value_reads` (integer, optional): For a function or a method, the uses that read it as a value, as `value_reads` of
+  [`SegmentSymbol`](#segmentsymbol) counts them: neither `caller_count` nor `reach` counts them. Absent when none.
+- `type_uses` (integer, optional): For a type, the uses of it inside definitions that are no call, as `type_uses` of
+  [`SegmentSymbol`](#segmentsymbol) counts them: neither `caller_count` nor `reach` counts them, nor does `band` grade
+  them. A use in code at the top level of a file is not among them, and no field of the seed holds it. Absent when none,
+  which does not show that nothing uses the type in a graph whose [`GraphStats`](#graphstats) carry
+  `type_uses_unrecorded`: it records no use of a type where code names it as one.
 
 ### DirCount
 

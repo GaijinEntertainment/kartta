@@ -905,6 +905,8 @@ struct SegmentSymbolDef<'g> {
     blast: Blast,
     #[serde(skip_serializing_if = "is_zero")]
     value_reads: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    type_uses: usize,
     #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
     file_scope: Vec<FileScope<'g>>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -1031,6 +1033,10 @@ struct SeedDef<'g> {
     turned_away: usize,
     unexpanded: usize,
     below_confidence: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    value_reads: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    type_uses: usize,
 }
 
 #[derive(Serialize)]
