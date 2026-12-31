@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::io;
+use std::{io, iter};
 
 use crate::doc::DocComments;
 use crate::extraction::{Extraction, RawExtraction};
@@ -189,6 +189,20 @@ pub trait Repository: Sync {
     /// cannot compare paths without case.
     fn files_ignoring_case<'a>(&'a self, path: &str) -> Box<dyn Iterator<Item = String> + 'a> {
         Box::new(self.contains(path).then(|| path.to_owned()).into_iter())
+    }
+
+    /// The regular files whose last component ends in a dot and `extension`, ASCII letters compared without case, in
+    /// index order.
+    ///
+    /// The answer reads the path of every entry, so it is for a [`Language::resolver`] that finds its configuration by
+    /// where the files of its language lie, because no convention names the configuration, and not for
+    /// [`Resolver::resolve`]. The default answers no file, for a repository that cannot list its files.
+    fn files_with_extension<'a>(
+        &'a self,
+        extension: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        let _ = extension;
+        Box::new(iter::empty())
     }
 
     /// The content of the file at `path`.

@@ -23,6 +23,7 @@ pub(crate) enum Query {
     Named,
     NamedIgnoringCase,
     IgnoringCase,
+    WithExtension,
     Read,
 }
 
@@ -131,8 +132,9 @@ pub(crate) fn asked(query: Query, text: &str) -> u32 {
 }
 
 /// The keys of every question whose answer a file's appearing or vanishing at `path` can change.
-pub(crate) fn reached_by_presence(path: &str) -> [u32; 7] {
+pub(crate) fn reached_by_presence(path: &str) -> [u32; 8] {
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
     [
         asked(Query::Contains, path),
         asked(Query::InDir, dir),
@@ -140,6 +142,7 @@ pub(crate) fn reached_by_presence(path: &str) -> [u32; 7] {
         asked(Query::Named, name),
         asked(Query::NamedIgnoringCase, &name.to_ascii_lowercase()),
         asked(Query::IgnoringCase, &path.to_ascii_lowercase()),
+        asked(Query::WithExtension, &extension.to_ascii_lowercase()),
         asked(Query::Read, path),
     ]
 }
@@ -464,6 +467,21 @@ impl Repository for IndexRepository<'_> {
         )
     }
 
+    fn files_with_extension<'a>(
+        &'a self,
+        extension: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        let extension = extension.to_ascii_lowercase();
+        self.ask(Query::WithExtension, &extension);
+        let mut paths = self.index.paths();
+
+        self.answering((0..self.index.len()).filter_map(move |at| {
+            let path = paths.get(at);
+            (path::has_extension(path, &[&extension]) && self.index.kind_at(at) == EntryKind::File)
+                .then(|| path.to_owned())
+        }))
+    }
+
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         self.ask(Query::Read, path);
         let read = if self.holds_file(path) {
@@ -694,6 +712,36 @@ mod tests {
             ("lib/other/__init__.py", false),
             ("lib/kit/part.py", false),
             ("__init__.py", false),
+        ] {
+            let keys = reached_by_presence(path);
+            assert_eq!(
+                asked.iter().any(|key| keys.contains(key)),
+                reached,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_extension_lists_its_files_and_is_reached_by_a_file_of_it_that_comes_or_goes() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        for path in ["a.dshl", "game/B.DSHL", "game/dshl", "dir.dshl/d.blk"] {
+            write(dir.path(), path);
+        }
+        let index = Index::build(dir.path(), &BuildOptions::default())
+            .expect("build the index")
+            .index;
+        let repository = IndexRepository::recording(&index, FileTables::default());
+
+        let (found, asked) =
+            asked_while(|| (repository.files_with_extension("Dshl")).collect::<Vec<String>>());
+
+        assert_eq!(found, ["a.dshl", "game/B.DSHL"]);
+        for (path, reached) in [
+            ("new/C.dshl", true),
+            ("game/B.DSHL", true),
+            ("game/dshl", false),
+            ("new.dshl/c.blk", false),
         ] {
             let keys = reached_by_presence(path);
             assert_eq!(
