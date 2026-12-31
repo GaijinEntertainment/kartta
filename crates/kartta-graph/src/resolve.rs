@@ -722,8 +722,8 @@ impl<'g> Cascade<'g> {
     // constraint: the DSHL compiler searches the include paths of a configuration in their order
     // (`prog/tools/ShaderCompiler2/main.cpp:839-867` in the Dagor Engine), and an HLSL include beside the file that
     // writes it before them (`codeBlocks.cpp:746-756`). The graph reads no configuration, so this relies on one that
-    // lists the directory of the starting file first. The resolver took the copy nearest the file that writes an
-    // include, so for one the starting file writes, a copy beside it is taken already
+    // lists the directory of the starting file first. An include that the starting file writes stands as resolved: a
+    // copy beside that file is the nearest, which the resolver takes unless the configurations it reads find another
     /// The file that `resolved`, the file an include of `writer` resolved to, stands for in what a file of `directory`
     /// reaches, as [`IncludeLookup::StartingDirectoryFirst`] says; `resolved` itself with no `directory`, which ends
     /// in its `/` and is empty for the root.

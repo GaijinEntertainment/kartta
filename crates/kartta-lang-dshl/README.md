@@ -57,10 +57,20 @@ that no namespace and no structure holds.
 
 ## Resolution
 
-The shader compiler looks an include up under the include paths of the build configuration that compiles the file. The
-repository does not record which configuration that is. So the resolver matches a spelling against the files whose path
-ends in it, and of several takes the one that shares the most directories with the including file. Two files equally
-near resolve to neither, and the include is kept as an import.
+The shader compiler looks an include up in the directories its build configuration states, then beside the including
+file. No file of the repository records which configurations compile a shader. So the resolver matches a spelling
+against the files whose path ends in it, and the only such file is the answer.
+
+Of several such files, the nearest shares the most directories with the including file. The resolver asks each
+configuration that searches a directory above the including file which of them it finds:
+
+- Where one of them finds the nearest, or none finds a file, the nearest is the answer.
+- Otherwise the answer is the one file that all those that find one find. The include is kept as an import where they
+  find different files, or where two files are equally near and no configuration finds one.
+
+A configuration is a `.blk` file in a directory above a `.dshl` file that states an `incDir`, or an `includePath` in its
+`source` block. It searches its own directory and then each directory it states, first below its own directory and then
+below each `mountPoint` it states. The files it includes count as its own text.
 
 A spelling that climbs, `../common.dshl`, is relative to the including file. An HLSL `#include`, of an HLSL file or of
 an `hlsl { }` block, takes the file of its spelling beside the including file first, where the compiler looks first.

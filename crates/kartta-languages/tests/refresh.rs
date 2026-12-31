@@ -530,6 +530,76 @@ fn a_settings_blk_edit_outside_its_mount_points_resolves_no_blk_file_again() {
     assert_eq!(answers(&engine), answers(&build(tree.path(), false)));
 }
 
+const CLOUDS: &str = "macro CLOUDS()\n  dont_render;\nendmacro\n";
+
+fn shader_tree(configuration: &[(&str, &str)]) -> TempDir {
+    let shaders = [
+        ("common/shaders/clouds.dshl", CLOUDS),
+        ("samples/sky/shaders/source/clouds.dshl", CLOUDS),
+        (
+            "samples/gi/shaders/source/shadow.dshl",
+            "include \"clouds.dshl\"\nshader shadow\n{\n  CLOUDS()\n}\n",
+        ),
+    ];
+    settled_tree_with(&[&shaders, configuration].concat())
+}
+
+fn callees_of_shadow(engine: &Engine) -> String {
+    let (_, graph) = engine
+        .graph_of("samples/gi/shaders/source/shadow.dshl")
+        .expect("dshl claims the file");
+    format!("{:#?}", graph.callees("shadow", Limits::new(1)))
+}
+
+#[test]
+fn a_shader_configuration_edit_resolves_the_shaders_again_only_where_its_directories_change() {
+    let path = "samples/gi/shaders/dirs.blk";
+    let stated = "incDir:t=\"./source\"\nfsh:t=\"5.0\"\n";
+    let tree = shader_tree(&[(path, stated)]);
+    let mut engine = build(tree.path(), true);
+    let before = callees_of_shadow(&engine);
+
+    write(tree.path(), path, &stated.replace("5.0", "6.0"));
+    let refresh = refreshed(engine.refresh_paths([path], None));
+    assert!(
+        refresh.reconfigured.is_empty(),
+        "{:?}",
+        refresh.reconfigured
+    );
+    assert_eq!(refresh.resolved_again, 0);
+
+    let common = format!("{stated}incDir:t=\"../../../common/shaders\"\n");
+    write(tree.path(), path, &common);
+    let refresh = refreshed(engine.refresh_paths([path], None));
+    let fresh = build(tree.path(), false);
+    assert_eq!(refresh.reconfigured, ["dshl"]);
+    assert_ne!(
+        callees_of_shadow(&engine),
+        before,
+        "the configuration finds the macro of common"
+    );
+    assert_eq!(callees_of_shadow(&engine), callees_of_shadow(&fresh));
+    assert_eq!(answers(&engine), answers(&fresh));
+}
+
+#[test]
+fn a_shader_configuration_that_appears_resolves_the_shaders_again() {
+    let tree = shader_tree(&[]);
+    let mut engine = build(tree.path(), true);
+    let before = callees_of_shadow(&engine);
+
+    let path = "samples/gi/shaders/dirs.blk";
+    write(tree.path(), path, "incDir:t=\"../../../common/shaders\"\n");
+    let refresh = refreshed(engine.refresh_paths([path], None));
+
+    assert_eq!(refresh.reconfigured, ["dshl"]);
+    assert_ne!(callees_of_shadow(&engine), before);
+    assert_eq!(
+        callees_of_shadow(&engine),
+        callees_of_shadow(&build(tree.path(), false))
+    );
+}
+
 #[test]
 fn a_package_json_version_bump_resolves_no_script_again() {
     let package = "{\"name\": \"web\", \"version\": \"1.0.0\", \"exports\": \"./app.ts\"}\n";

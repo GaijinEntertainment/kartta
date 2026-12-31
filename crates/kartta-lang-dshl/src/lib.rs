@@ -60,13 +60,19 @@
 //!
 //! # Resolution
 //!
-//! The shader compiler looks an `include` up under the include paths of the build configuration that compiles the
-//! file. Which configuration compiles a file is the build's, not the repository's, so [`Dshl::resolver`] matches a
-//! spelling against the files whose path ends in it, and of several takes the one sharing the most directories with the
-//! including file; two equally near resolve to neither. A spelling that climbs, `../common.dshl`, is taken relative to
-//! the including file. An include that names no file of the repository is kept as an import. An HLSL `#include`, of
-//! an HLSL file or of an `hlsl { }` block, takes the file of its spelling beside the including file first, where the
-//! compiler looks first, and resolves as an `include` where there is none.
+//! The shader compiler looks an `include` up in the directories its build configuration states, then beside the
+//! including file. Which configurations compile a file is the build's, not the repository's, so [`Dshl::resolver`]
+//! matches a spelling against the files whose path ends in it. Of several, the nearest is the one sharing the most
+//! directories with the including file, and none where two share as many. It is the answer where a configuration that
+//! searches a directory above the including file finds it, or where none of them finds a file; else the answer is the
+//! one file that all those that find one find. A configuration is a `.blk` file in a directory above a `.dshl` file
+//! that states an `incDir`, or an `includePath` in its `source` block, itself or through a file it includes. It
+//! searches its own directory and then those, first below its own directory and then below each `mountPoint` it states.
+//!
+//! A spelling that climbs, `../common.dshl`, is taken relative to the including file. An include that these rules
+//! leave without a file is kept as an import. An HLSL `#include`, of an HLSL file or of an `hlsl { }` block, takes the
+//! file of its spelling beside the including file first, where the compiler looks first, and resolves as an `include`
+//! where there is none.
 //!
 //! A use binds what its own file declares, else what the one file it includes directly declares, else what the one
 //! file those include in turn declares, as [`ValueUses::ImportedThenReached`] says; a name two files of one such step
@@ -118,6 +124,7 @@ use kartta_lang_cpp::Cpp;
 
 use crate::resolve::DshlResolver;
 
+mod configurations;
 mod copy;
 mod hlsl;
 mod resolve;
@@ -185,8 +192,8 @@ impl Language for Dshl {
         flagged_by_its_header(raw, source)
     }
 
-    fn resolver(&self, _repository: &dyn Repository) -> Box<dyn Resolver> {
-        Box::new(DshlResolver)
+    fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {
+        Box::new(DshlResolver::new(repository))
     }
 }
 

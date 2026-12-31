@@ -309,6 +309,14 @@ shader lit
 }
 "#;
 
+const CALLS_THROUGH_A_CONFIGURATION: &str = r#"include "deep.dshl"
+
+shader shadow
+{
+  DEEP_M()
+}
+"#;
+
 const SHARED_THAT_INCLUDES_THE_MACRO: &str = "include \"deep.dshl\"\n";
 
 const MACRO_IN_A_BODY: &str = r"shader lit
@@ -860,5 +868,34 @@ fn a_macro_call_binds_the_copy_its_includes_reach_past_two_copies_equally_near()
     assert_eq!(
         callers(&engine, "DEEP_M", "libs/shaders/deep.dshl"),
         (vec![("lit", 70)], 0)
+    );
+}
+
+#[test]
+fn a_macro_call_binds_the_copy_the_configuration_of_its_game_finds() {
+    let game = [
+        ("common/shaders/deep.dshl", DEEP_MACRO),
+        ("samples/sky/shaders/source/deep.dshl", DEEP_MACRO),
+        (
+            "samples/gi/shaders/include_dirs.blk",
+            "incDir:t=\"./source\"\nincDir:t=\"../../../common/shaders\"\n",
+        ),
+        (
+            "samples/gi/shaders/source/shadow.dshl",
+            CALLS_THROUGH_A_CONFIGURATION,
+        ),
+    ];
+    let (_tree, engine) = build_tree(&game);
+    let (_other_tree, alone) = build_tree(&[game[0], game[2], game[3]]);
+
+    for engine in [&engine, &alone] {
+        assert_eq!(
+            callers(engine, "DEEP_M", "common/shaders/deep.dshl"),
+            (vec![("shadow", 70)], 0)
+        );
+    }
+    assert_eq!(
+        callers(&engine, "DEEP_M", "samples/sky/shaders/source/deep.dshl"),
+        (vec![], 0)
     );
 }

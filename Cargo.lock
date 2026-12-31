@@ -872,6 +872,7 @@ dependencies = [
  "kartta-lang",
  "kartta-lang-cpp",
  "tree-sitter",
+ "tree-sitter-blk",
  "tree-sitter-dshl",
 ]
 
