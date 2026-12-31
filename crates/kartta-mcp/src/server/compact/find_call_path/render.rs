@@ -16,7 +16,7 @@ const SEVERAL_LISTED: usize = 20;
 pub(super) type CallLine = Result<(String, usize), String>;
 
 /// The marks a hop's calling line can carry, in the order a line and the legend write them, each with what it means.
-const MARKS: [(&str, &str); 4] = [
+const MARKS: [(&str, &str); 5] = [
     (
         "likely",
         "bound by the module layout, to a definition a macro writes, to the overload the argument count leaves, or \
@@ -27,6 +27,11 @@ const MARKS: [(&str, &str); 4] = [
         "through",
         "the call binds the named interface, trait or base-class method, or Go field of function type, so another \
          implementation may run",
+    ),
+    (
+        "through outside type",
+        "the call is made on a value of the named type, which the graph does not hold, so another implementation may \
+         run",
     ),
     (
         "closure",
@@ -122,6 +127,7 @@ fn marks(hop: &Reached<'_>, used: &mut [bool; MARKS.len()]) -> String {
         (Certainty::of(hop.confidence) == Certainty::Likely).then(|| "likely".to_owned()),
         (Certainty::of(hop.confidence) == Certainty::Guess).then(|| "guess".to_owned()),
         through,
+        (hop.through_outside).map(|outside| format!("through outside type {outside}")),
         hop.in_closure.then(|| "closure".to_owned()),
     ];
     let mut written = Vec::new();

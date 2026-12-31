@@ -6546,6 +6546,67 @@ fn find_callees_lists_an_implementation_after_the_callees_the_calls_bind() {
 }
 
 #[test]
+fn a_call_on_a_type_outside_the_graph_names_that_type_in_every_walk() {
+    let answers = answers_over(
+        &[(
+            "app.php",
+            "<?php\nuse Psr\\Log\\LoggerInterface;\n\
+             class FileLogger implements LoggerInterface {\n    function error() {}\n}\n\
+             function run(LoggerInterface $log) { $log->error(); }\n",
+        )],
+        &[
+            ("find_callers", json!({"name": "FileLogger::error"})),
+            ("find_callees", json!({"name": "run"})),
+            (
+                "find_call_path",
+                json!({"from": "run", "to": "FileLogger::error"}),
+            ),
+        ],
+    );
+
+    for answer in &answers {
+        assert!(
+            answer.contains(r#" through_outside="Psr\\Log\\LoggerInterface""#),
+            "{answer}"
+        );
+        assert!(!answer.contains(" unresolved="), "{answer}");
+    }
+}
+
+#[test]
+fn find_callees_counts_the_methods_it_cuts_of_the_classes_below_a_type_outside_the_graph() {
+    let mut source = String::from(
+        "<?php\nuse Vendor\\Job;\nfunction start(Job $job) { $job->run(); helper(); }\nfunction helper() {}\n",
+    );
+    for at in 0..450 {
+        writeln!(
+            source,
+            "class T{at:03} implements Job {{ function run() {{}} }}"
+        )
+        .expect("a string takes the text");
+    }
+    let answers = answers_over(
+        &[("app.php", &source)],
+        &[("find_callees", json!({"name": "start"}))],
+    );
+
+    let answer = &answers[0];
+    let mut records = answer.lines().filter(|line| line.starts_with("<ref "));
+    assert!(
+        records
+            .next()
+            .is_some_and(|line| line.contains(r#" name="helper""#)),
+        "{answer}"
+    );
+    assert!(
+        answer.contains(r#"<through outside="Vendor\\Job" total="450"/>"#),
+        "{answer}"
+    );
+    let spent: usize = records.map(|line| line.len() + 1).sum();
+    assert!(spent <= 40_000, "{spent}");
+}
+
+#[test]
 fn find_callees_lists_the_implementations_of_a_wide_interface_method_up_to_the_answer_s_size() {
     let mut types = String::from("package wide\n");
     for at in 0..450 {
@@ -6587,9 +6648,9 @@ fn find_callees_lists_the_implementations_of_a_wide_interface_method_up_to_the_a
     assert!(
         answer.contains(&format!(
             "\n<through name=\"Run\" qn=\"wide.Wide.Run\" kind=\"method\" loc=\"wide.go:5\" total=\"450\"/>\n\
-             the answer's size cut the callees reached through each method or field a through record names to their \
-             first {shown} - find_implementations of the method's type, or find_references of the field, finds the \
-             rest\n<unresolved "
+             the answer's size cut the callees reached through each method, field or outside type a through record \
+             names to their first {shown} - find_implementations of the method's type or the outside one, or \
+             find_references of the field, finds the rest\n<unresolved "
         )),
         "{answer}"
     );

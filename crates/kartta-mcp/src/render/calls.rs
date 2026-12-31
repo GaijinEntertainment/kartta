@@ -124,6 +124,7 @@ fn edge(tag: &'static str, reached: &Reached<'_>) -> Element {
             "through",
             reached.through.map(|parent| parent.qualified_name),
         )
+        .optional("through_outside", reached.through_outside)
         .flag("in_closure", reached.in_closure)
 }
 
@@ -1505,7 +1506,7 @@ pub(crate) fn callees(
     if walks.is_empty() {
         return missed(element, ask, miss);
     }
-    let records: Vec<CalleeRecords<'_, '_>> = walks
+    let records: Vec<CalleeRecords<'_>> = walks
         .iter()
         .map(|(_, walk)| CalleeRecords::of(walk))
         .collect();
@@ -1523,17 +1524,24 @@ pub(crate) fn callees(
     )
 }
 
+/// What a call reaches a callee through: the method or field it binds, or a type outside the graph.
+#[derive(Clone, Copy, PartialEq)]
+enum Through<'g> {
+    Member(Definition<'g>),
+    Outside(&'g str),
+}
+
 /// The records of a `find_callees` match: a `<ref>` per callee, with its rank among the callees reached through the
-/// same method or field, each such method or field with the bytes of those callees' records, in the order the walk
+/// same method, field or outside type, each of those with the bytes of its callees' records, in the order the walk
 /// first reached one, and an `<unresolved>` per call it lists of those that bound nothing, with the line past them.
-struct CalleeRecords<'w, 'g> {
+struct CalleeRecords<'g> {
     refs: Vec<(Option<usize>, String)>,
-    through: Vec<(&'w Definition<'g>, Vec<usize>)>,
+    through: Vec<(Through<'g>, Vec<usize>)>,
     unbound: Vec<String>,
 }
 
-impl<'w, 'g> CalleeRecords<'w, 'g> {
-    fn of(walk: &'w Walk<'g>) -> Self {
+impl<'g> CalleeRecords<'g> {
+    fn of(walk: &Walk<'g>) -> Self {
         let mut through = Vec::new();
         let mut refs = Vec::with_capacity(walk.reached.len());
         for reached in &walk.reached {
@@ -1541,8 +1549,9 @@ impl<'w, 'g> CalleeRecords<'w, 'g> {
                 .attr("hops", reached.depth)
                 .optional("at", (reached.depth == 1).then_some(reached.line))
                 .close();
-            let rank =
-                (reached.through.as_ref()).map(|parent| ranked(&mut through, parent, record.len()));
+            let parent = (reached.through.map(Through::Member))
+                .or_else(|| reached.through_outside.map(Through::Outside));
+            let rank = parent.map(|parent| ranked(&mut through, parent, record.len()));
             refs.push((rank, record));
         }
         Self {
@@ -1563,9 +1572,9 @@ impl<'w, 'g> CalleeRecords<'w, 'g> {
 }
 
 /// The rank of a callee whose record takes `bytes` among the callees `through` holds for `parent`, which it joins.
-fn ranked<'w, 'g>(
-    through: &mut Vec<(&'w Definition<'g>, Vec<usize>)>,
-    parent: &'w Definition<'g>,
+fn ranked<'g>(
+    through: &mut Vec<(Through<'g>, Vec<usize>)>,
+    parent: Through<'g>,
     bytes: usize,
 ) -> usize {
     let listed = through.iter().position(|(listed, _)| *listed == parent);
@@ -1578,14 +1587,9 @@ fn ranked<'w, 'g>(
 }
 
 /// One graph's walk: the symbol, how many callees it reached, what the walk left out, and a flat `<ref>` per callee,
-/// nearest first, at most `shown` of those reached through each method or field, with a `<through>` record that counts
-/// each one's callees where that cut them.
-fn callee_match(
-    family: &str,
-    walk: &Walk<'_>,
-    records: CalleeRecords<'_, '_>,
-    shown: usize,
-) -> String {
+/// nearest first, at most `shown` of those reached through each method, field or outside type, with a `<through>`
+/// record that counts each one's callees where that cut them.
+fn callee_match(family: &str, walk: &Walk<'_>, records: CalleeRecords<'_>, shown: usize) -> String {
     let root = &walk.root;
     let CalleeRecords {
         refs,
@@ -1658,23 +1662,26 @@ fn callee_match(
     )
 }
 
-/// A `<through>` record for each method or field whose callees `shown` cut, counting them, and the line that names
-/// the way to the rest.
-fn through_cut(through: &[(&Definition<'_>, Vec<usize>)], shown: usize) -> Vec<String> {
+/// A `<through>` record for each method, field or outside type whose callees `shown` cut, counting them, and the line
+/// that names the way to the rest.
+fn through_cut(through: &[(Through<'_>, Vec<usize>)], shown: usize) -> Vec<String> {
     let cut: Vec<String> = (through.iter())
         .filter(|(_, callees)| callees.len() > shown)
         .map(|(parent, callees)| {
-            named("through", parent)
-                .attr("kind", kind(parent.kind))
-                .attr("loc", span(parent))
-                .attr("total", callees.len())
-                .close()
+            let record = match parent {
+                Through::Member(member) => named("through", member)
+                    .attr("kind", kind(member.kind))
+                    .attr("loc", span(member)),
+                Through::Outside(outside) => Element::new("through").attr("outside", outside),
+            };
+            record.attr("total", callees.len()).close()
         })
         .collect();
     let closing = (!cut.is_empty()).then(|| {
         format!(
-            "the answer's size cut the callees reached through each method or field a through record names to their \
-             first {shown} - find_implementations of the method's type, or find_references of the field, finds the rest"
+            "the answer's size cut the callees reached through each method, field or outside type a through record \
+             names to their first {shown} - find_implementations of the method's type or the outside one, or \
+             find_references of the field, finds the rest"
         )
     });
     cut.into_iter().chain(closing).collect()
