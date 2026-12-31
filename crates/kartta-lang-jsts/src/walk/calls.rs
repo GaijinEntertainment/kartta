@@ -182,7 +182,7 @@ impl Emitter<'_> {
     }
 
     /// The receiver of a call on a field of `this`, where `this` is of a class and the innermost class around declares
-    /// the field, on the side `this` stands for, with an annotation that says what it holds.
+    /// the field, on the side `this` stands for, and says what it holds.
     fn field_receiver(&self, call: Node<'_>) -> Option<String> {
         let field = (call.child_by_field_name("function"))
             .filter(|function| function.kind() == "member_expression")
@@ -191,11 +191,15 @@ impl Emitter<'_> {
         if field.child_by_field_name("object")?.kind() != "this" {
             return None;
         }
-        self.scopes.last()?.this_of?;
         let fields = (self.types.iter().rev()).find_map(|scope| scope.fields.as_ref())?;
         let name = &self.source[field.child_by_field_name("property")?.byte_range()];
         let (reads_the_class, side) = fields.this.as_ref()?;
-        if !reads_the_class.contains(&call.start_byte()) {
+        let has_a_this_of_its_own = |scope: &Scope| {
+            scope.this_of.is_none() && reads_the_class.contains(&scope.function_start)
+        };
+        if !reads_the_class.contains(&call.start_byte())
+            || self.scopes.last().is_some_and(has_a_this_of_its_own)
+        {
             return None;
         }
         let held = fields.held.get(&(*side, name))?;
