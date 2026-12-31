@@ -2,9 +2,7 @@ use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
-use super::{
-    OpenType, Walk, declared, declared_name, extended_type, identifier, starts_upper, type_written,
-};
+use super::{OpenType, Walk, declared_name, extended_type, identifier, starts_upper, type_written};
 use crate::walk::deferred::{Spelled, names_a_constant};
 
 impl Walk<'_> {
@@ -144,6 +142,8 @@ impl Walk<'_> {
         self.raw.calls.push(call);
     }
 
+    // constraint: a cast checks no type argument, Kotlin specification expressions.md:773-784, so the value may be of a
+    // class that gives the type others
     /// What `object`, the expression a call or a member access is written on, spells of its type.
     fn spelled(&self, object: Node<'_>) -> Spelled {
         match object.kind() {
@@ -158,7 +158,7 @@ impl Walk<'_> {
                 .next()
                 .filter(|inner| inner.kind() == "as_expression")
                 .and_then(|cast| named_child_nodes(cast).nth(1))
-                .and_then(|ty| type_written(ty, self.source))
+                .and_then(|ty| self.declared_class(ty))
                 .map_or(Spelled::Value, Spelled::Type),
             "unary_expression"
                 if child_nodes(object).any(|part| matches!(part.kind(), "!!" | "++" | "--")) =>
@@ -189,8 +189,10 @@ impl Walk<'_> {
 
     /// Opens the receivers that `node`, of the kind `kind`, brings into scope, after the walk has opened its type.
     pub(super) fn open_receivers(&mut self, node: Node<'_>, kind: &str) {
-        let typed =
-            |extended| declared(extended, self.source).map_or(Spelled::Value, Spelled::Type);
+        let typed = |extended| {
+            self.declared(extended)
+                .map_or(Spelled::Value, Spelled::Type)
+        };
         let (label, labeled, unlabeled) = match kind {
             "lambda_literal" => (label_of(node, self.source), Spelled::Value, None),
             "anonymous_function" => {
@@ -492,7 +494,7 @@ impl Walk<'_> {
     /// The type the property `node` declares in `declaration`, else the class its initializer constructs.
     pub(super) fn declared_type(&self, node: Node<'_>, declaration: Node<'_>) -> Option<String> {
         named_child_nodes(declaration)
-            .find_map(|part| declared(part, self.source))
+            .find_map(|part| self.declared(part))
             .or_else(|| {
                 child_nodes(node)
                     .skip_while(|part| part.kind() != "=")
@@ -509,7 +511,7 @@ impl Walk<'_> {
         let Some(name) = named_child_nodes(node).find(|part| part.kind() == "identifier") else {
             return;
         };
-        let ty = named_child_nodes(node).find_map(|part| declared(part, self.source));
+        let ty = named_child_nodes(node).find_map(|part| self.declared(part));
         self.bind_local(node, identifier(name, self.source), ty);
     }
 
@@ -569,8 +571,7 @@ impl Walk<'_> {
     fn declared_locals(&mut self, node: Node<'_>, declaration: Node<'_>) {
         match declaration.kind() {
             "variable_declaration" => {
-                let ty =
-                    named_child_nodes(declaration).find_map(|part| declared(part, self.source));
+                let ty = named_child_nodes(declaration).find_map(|part| self.declared(part));
                 if let Some(name) =
                     named_child_nodes(declaration).find(|part| part.kind() == "identifier")
                 {

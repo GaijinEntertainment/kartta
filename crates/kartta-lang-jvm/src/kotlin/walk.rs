@@ -38,6 +38,7 @@ pub(crate) fn raw_walk(
         locals: HashMap::new(),
         scopes: Vec::new(),
         receivers: Vec::new(),
+        type_parameters: Vec::new(),
         pending: Vec::new(),
         parents: Vec::new(),
         unseen_until: 0,
@@ -69,6 +70,10 @@ type Scope = (usize, String, Option<Option<String>>);
 /// names, and what it spells of its type.
 type OpenReceiver = (usize, Option<String>, Spelled);
 
+/// A type parameter in scope: the byte its scope ends at, its name, and its bound as [`Walk::declared`] reads it. One
+/// with no name hides those before it.
+type TypeParameter = (usize, String, String);
+
 struct Walk<'s> {
     source: &'s [u8],
     flags: SymbolFlags,
@@ -84,6 +89,8 @@ struct Walk<'s> {
     scopes: Vec<Scope>,
     /// The receivers in scope at the node the walk visits, innermost last.
     receivers: Vec<OpenReceiver>,
+    /// The type parameters of the declarations open at the node the walk visits, innermost last.
+    type_parameters: Vec<TypeParameter>,
     pending: Vec<Pending>,
     /// The types each type declaration extends or implements, as written, which the walk names once it has seen the
     /// whole file.
@@ -120,8 +127,21 @@ impl Walk<'_> {
         while self.receivers.last().is_some_and(|&(end, ..)| end <= start) {
             self.receivers.pop();
         }
+        while (self.type_parameters.last()).is_some_and(|&(end, ..)| end <= start) {
+            self.type_parameters.pop();
+        }
 
         let kind = node.kind();
+        if !self.type_parameters.is_empty() && self.hides_type_parameters(node, kind) {
+            self.type_parameters
+                .push((node.end_byte(), String::new(), String::new()));
+        }
+        if matches!(
+            kind,
+            "class_declaration" | "function_declaration" | "property_declaration"
+        ) {
+            self.open_type_parameters(node);
+        }
         if let Some(end) = self.unseen_receiver(node, kind) {
             self.unseen_until = self.unseen_until.max(end);
         }
@@ -444,8 +464,7 @@ impl Walk<'_> {
             else {
                 continue;
             };
-            if let Some(written) =
-                named_child_nodes(parameter).find_map(|part| declared(part, self.source))
+            if let Some(written) = named_child_nodes(parameter).find_map(|part| self.declared(part))
             {
                 self.names.declare_field(&qualifier, &name, &written);
             }
@@ -504,6 +523,90 @@ impl Walk<'_> {
         self.open_site(node, id);
     }
 
+    // constraint: a type nested in another sees no type parameter of it, while an inner class and a local one do,
+    // Kotlin specification type-system.md:1093-1098 and `FirTypeResolveTransformer.kt`:510 of Kotlin 2.4.21
+    /// Whether the code of `node`, of the kind `kind`, sees no type parameter of the declarations around it.
+    fn hides_type_parameters(&self, node: Node<'_>, kind: &str) -> bool {
+        match kind {
+            "object_declaration" | "companion_object" => true,
+            "class_declaration" => !has_modifier(node, "inner") && self.owner_of(node).is_some(),
+            _ => false,
+        }
+    }
+
+    // constraint: a type parameter with no bound written is bounded by `Any?`, Kotlin specification
+    // type-system.md:346-349, and a bound may name any parameter of its declaration, a later one included,
+    // `FirTypeResolveTransformer.kt`:312-316 of Kotlin 2.4.21
+    fn open_type_parameters<'t>(&mut self, declaration: Node<'t>) {
+        let list = |kind: &'static str| {
+            child_nodes(declaration)
+                .filter(move |part| part.kind() == kind)
+                .flat_map(named_child_nodes)
+        };
+        let name_of = |part| {
+            named_child_nodes(part)
+                .find(|part| part.kind() == "identifier")
+                .map(|name| identifier(name, self.source))
+        };
+        let parameters: Vec<_> = list("type_parameters")
+            .filter_map(|parameter| Some((parameter, name_of(parameter)?)))
+            .collect();
+        let bound_in = |(parameter, name): &(Node<'t>, String)| {
+            let constraints =
+                list("type_constraints").filter(|&part| name_of(part).as_ref() == Some(name));
+            std::iter::once(*parameter)
+                .chain(constraints)
+                .flat_map(named_child_nodes)
+                .find(|&part| type_written(part, self.source).is_some())
+        };
+        let named_by = |bound| {
+            let written = type_written(bound, self.source)?;
+            parameters.iter().find(|(_, name)| *name == written)
+        };
+        for parameter in &parameters {
+            let bound = std::iter::successors(Some(parameter), |&next| named_by(bound_in(next)?))
+                .take(parameters.len())
+                .last()
+                .and_then(bound_in)
+                .filter(|&bound| named_by(bound).is_none())
+                .and_then(|bound| self.declared(bound))
+                .unwrap_or_else(|| "Any".to_owned());
+            self.type_parameters
+                .push((declaration.end_byte(), parameter.1.clone(), bound));
+        }
+    }
+
+    /// The upper bound of the type parameter `name` in scope at the node the walk visits, `Any` where none is written;
+    /// `None` where none of that name is in scope.
+    fn bound_of(&self, name: &str) -> Option<&str> {
+        (self.type_parameters.iter().rev())
+            .take_while(|(_, parameter, _)| !parameter.is_empty())
+            .find(|(_, parameter, _)| parameter == name)
+            .map(|(.., bound)| bound.as_str())
+    }
+
+    /// The type `node` writes without its type arguments, or for a type parameter in scope its bound without them.
+    fn declared_class(&self, node: Node<'_>) -> Option<String> {
+        let written = type_written(node, self.source)?;
+        Some(self.class_of_the_bound(&written).unwrap_or(written))
+    }
+
+    fn class_of_the_bound(&self, parameter: &str) -> Option<String> {
+        (self.bound_of(parameter)).map(|bound| bound[..arguments::start(bound)].to_owned())
+    }
+
+    // constraint: a value of a type parameter is of each of its upper bounds, Kotlin specification
+    // type-system.md:326-349
+    /// The type `node` writes, as [`type_written`] reads it, followed by the arguments [`arguments::written`] spells
+    /// where it writes them, or for a type parameter in scope its bound.
+    fn declared(&self, node: Node<'_>) -> Option<String> {
+        let written = type_written(node, self.source)?;
+        if let Some(bound) = self.bound_of(&written) {
+            return Some(bound.to_owned());
+        }
+        Some(written + &arguments::written(node, self.source).unwrap_or_default())
+    }
+
     /// Keeps the type that `node`, the declaration of the symbol `id` by the name `name`, extends as the symbol's
     /// parents, and after a type parameter its upper bound; the calls in a declaration that extends a function type,
     /// which no parent can name, may run on a value no symbol shows.
@@ -512,7 +615,7 @@ impl Walk<'_> {
             return;
         };
         if let Some(written) = type_written(extended, self.source) {
-            let bound = bound_of(node, &written, self.source);
+            let bound = self.class_of_the_bound(&written);
             let parents = std::iter::once(written).chain(bound).collect();
             self.parents.push((id, parents));
         } else {
@@ -744,30 +847,6 @@ fn declared_name(node: Node<'_>) -> Option<Node<'_>> {
         .or_else(|| child_nodes(node).find(|part| part.kind() == "variable_declaration"))
 }
 
-// constraint: a type parameter with no bound written is bounded by `Any?`, Kotlin specification type-system.md:346-349
-/// The upper bound of the type parameter `name` of the declaration `node` or of the innermost class around it that has
-/// one, as [`type_written`] reads it, `Any` where none is written; `None` where none has a type parameter of that name.
-fn bound_of(node: Node<'_>, name: &str, source: &[u8]) -> Option<String> {
-    let in_a = |declaration, list: &'static str| {
-        child_nodes(declaration)
-            .filter(move |part| part.kind() == list)
-            .flat_map(named_child_nodes)
-            .filter(|&part| {
-                named_child_nodes(part)
-                    .find(|part| part.kind() == "identifier")
-                    .is_some_and(|parameter| identifier(parameter, source) == name)
-            })
-    };
-    let (declaration, parameter) = std::iter::successors(Some(node), Node::parent)
-        .filter(|around| around.kind().ends_with("_declaration"))
-        .find_map(|around| Some((around, in_a(around, "type_parameters").next()?)))?;
-    std::iter::once(parameter)
-        .chain(in_a(declaration, "type_constraints"))
-        .flat_map(named_child_nodes)
-        .find_map(|part| type_written(part, source))
-        .or_else(|| Some("Any".to_owned()))
-}
-
 /// The body of a class, an object or a function, which its signature stops before.
 fn body_of(node: Node<'_>) -> Option<Node<'_>> {
     child_nodes(node).find(|part| {
@@ -858,13 +937,6 @@ fn class_parameter_counts(parameters: Node<'_>) -> (u8, u8) {
         }
     }
     (required, if variable { u8::MAX } else { all })
-}
-
-/// The type `node` writes, as [`type_written`] reads it, followed by the arguments [`arguments::written`] spells where
-/// it writes them.
-pub(super) fn declared(node: Node<'_>, source: &[u8]) -> Option<String> {
-    let written = type_written(node, source)?;
-    Some(written + &arguments::written(node, source).unwrap_or_default())
 }
 
 /// The type `node` writes, without its type arguments and its `?`, `fx.model.User` for `fx.model.User<T>?`, or `None`
