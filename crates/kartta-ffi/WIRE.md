@@ -1176,8 +1176,8 @@ The fields of [`Lines`](#lines), and:
 - `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses its name and sees
   it, at the confidence floor or above, as `file_scope` of [`References`](#references) lists them: neither `callers` nor
   `blast` holds them. Absent when none.
-- `file_scope_below_confidence` (integer, optional): The files of `file_scope` the confidence floor left out. Absent
-  when none.
+- `file_scope_below_confidence` (integer, optional): The files that the confidence floor left out of `file_scope`.
+  Absent when none.
 
 ### DirectCalls
 
@@ -1261,9 +1261,14 @@ The fields of [`DeclinedView`](#declinedview), and:
   [`SegmentSymbol`](#segmentsymbol) counts them: neither `caller_count` nor `reach` counts them. Absent when none.
 - `type_uses` (integer, optional): For a type, the uses of it inside definitions that are no call, as `type_uses` of
   [`SegmentSymbol`](#segmentsymbol) counts them: neither `caller_count` nor `reach` counts them, nor does `band` grade
-  them. A use in code at the top level of a file is not among them, and no field of the seed holds it. Absent when none,
-  which does not show that nothing uses the type in a graph whose [`GraphStats`](#graphstats) carry
+  them. A use in code at the top level of a file is not among them: `file_scope` holds its file. Absent when none, which
+  does not show that nothing uses the type in a graph whose [`GraphStats`](#graphstats) carry
   `type_uses_unrecorded`: it records no use of a type where code names it as one.
+- `file_scope` (array of [`FileScope`](#filescope), optional): The files whose top level calls or uses its name and sees
+  it, at the confidence floor or above, as `file_scope` of [`References`](#references) lists them: neither
+  `caller_count` nor `reach` counts them, nor does `band` grade them. Absent when none.
+- `file_scope_below_confidence` (integer, optional): The files that the confidence floor left out of `file_scope`.
+  Absent when none.
 
 ### DirCount
 

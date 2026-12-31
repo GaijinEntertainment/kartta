@@ -1037,6 +1037,10 @@ struct SeedDef<'g> {
     value_reads: usize,
     #[serde(skip_serializing_if = "is_zero")]
     type_uses: usize,
+    #[serde(serialize_with = "each", skip_serializing_if = "Vec::is_empty")]
+    file_scope: Vec<FileScope<'g>>,
+    #[serde(skip_serializing_if = "is_zero")]
+    file_scope_below_confidence: usize,
 }
 
 #[derive(Serialize)]

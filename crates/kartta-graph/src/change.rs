@@ -162,7 +162,7 @@ pub struct Seed<'g> {
     /// The files whose top level, outside every definition, calls or uses its name and sees it, at the confidence floor
     /// or above, as [`References::file_scope`](crate::References::file_scope) lists them: `reach` counts none of them.
     pub file_scope: Vec<FileScope<'g>>,
-    /// The files of [`file_scope`](Self::file_scope) the confidence floor left out.
+    /// The files that the confidence floor left out of [`file_scope`](Self::file_scope).
     pub file_scope_below_confidence: usize,
 }
 
