@@ -138,7 +138,7 @@ fn a_member_use_on_a_name_asserted_not_null_names_the_types_of_the_name() {
         [
             ("f", "size", path("Pool"), Access::Write, 2),
             ("f", "size", path("| Pool"), Access::Read, 2),
-            ("f", "size", path(""), Access::Read, 3),
+            ("f", "size", path("open()"), Access::Read, 3),
         ]
     );
 }
@@ -147,13 +147,34 @@ fn a_member_use_on_a_name_asserted_not_null_names_the_types_of_the_name() {
 fn a_member_use_on_a_value_whose_declaration_names_no_type_of_the_tree_names_none() {
     let extraction = extracted(
         "src/f.ts",
-        "function f<T>(alias: Readonly<Pool>, text: string | null, generic: T | null) {\n  const made = open();\n  \
-         return [alias.size, text.size, generic.size, made.size, open().size];\n}\n",
+        "function f<T>(alias: Readonly<Pool>, text: string | null, generic: T | null) {\n  \
+         return [alias.size, text.size, generic.size];\n}\n",
     );
 
     assert_eq!(
         uses(&extraction),
-        vec![("f", "size", path(""), Access::Read, 3); 5]
+        ["", "|", ""].map(|owner| ("f", "size", path(owner), Access::Read, 2))
+    );
+}
+
+#[test]
+fn a_member_use_on_a_value_a_call_gives_names_the_path_of_the_call() {
+    let source = "function f(pool: Pool) {\n  const made = pool.grow().open();\n  \
+         return [made.size, pool.grow().size];\n}\n";
+    let sized = |source: &str| -> Vec<Receiver> {
+        (uses(&extracted("src/f.ts", source)).into_iter())
+            .map(|(_, _, owner, ..)| owner)
+            .collect()
+    };
+
+    assert_eq!(
+        sized(source),
+        [path("Pool::grow()::open()"), path("Pool::grow()")]
+    );
+    assert_eq!(
+        sized(&format!("// @generated\n{source}")),
+        [path("Pool::grow()::open()"), path("")],
+        "a call on a call's result spells no path in a generated file"
     );
 }
 
@@ -568,7 +589,7 @@ fn a_module_s_block_function_keeps_a_use_that_a_top_level_declaration_of_its_nam
 }
 
 #[test]
-fn a_var_in_a_block_keeps_its_name_as_a_receiver_after_the_block_and_names_no_type_for_a_member() {
+fn a_var_in_a_block_keeps_its_name_as_a_receiver_after_the_block_and_its_type_for_a_member() {
     let extraction = extracted(
         "lib.js",
         "if (ready) {\n  var config = load();\n  function early() { config.load(); }\n}\n\
@@ -583,7 +604,7 @@ fn a_var_in_a_block_keeps_its_name_as_a_receiver_after_the_block_and_names_no_ty
     let members: Vec<_> = (uses(&extraction).into_iter())
         .filter(|&(_, name, ..)| name == "port")
         .collect();
-    assert_eq!(members, [("late", "port", path(""), Access::Read, 5)]);
+    assert_eq!(members, [("late", "port", path("load()"), Access::Read, 5)]);
 }
 
 #[test]

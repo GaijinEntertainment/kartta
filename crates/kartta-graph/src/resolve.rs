@@ -2274,7 +2274,7 @@ impl<'g> Cascade<'g> {
     // owner as a bare call binds, and its value type gives the next owner, as a type such a call constructs does; a `?`
     // after a call takes what an `Option`, a `Result` or a `Promise` holds, a value type marked `?` spells only that,
     // and the two meet or the path reaches no type
-    fn returned_owner(
+    pub(crate) fn returned_owner(
         &self,
         call: &Call,
         ((mut owner, mut method), mut file): ((&str, &str), u32),

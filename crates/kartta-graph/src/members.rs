@@ -5,7 +5,7 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::HashSet;
 use kartta_lang::{
-    IncludeReach, MemberCalls, NamespaceTypes, ReceiverMembers, Receivers, SymbolKind,
+    FILE_SCOPE, IncludeReach, MemberCalls, NamespaceTypes, ReceiverMembers, Receivers, SymbolKind,
 };
 
 use crate::candidates::{Candidates, INDEXED_FROM};
@@ -128,6 +128,15 @@ impl<'g> Cascade<'g> {
         }
         if spelled.starts_with('|') {
             return self.member_of_a_union(site, path, name);
+        }
+        if self.conventions.receivers == Receivers::ReturnPaths
+            && let Some((head, rest)) = spelled.split_once("()")
+        {
+            let called = head.rsplit_once("::").unwrap_or(("", head));
+            let call = Call::bare(site, name);
+            let (owner, file) = self.returned_owner(&call, (called, site.file), rest)?;
+            let returned_from = SymbolAt::new(file, FILE_SCOPE.0);
+            return self.member_of_a_union(returned_from, owner, name);
         }
         if let Some(element) = spelled.strip_suffix("[]")
             && fields_spelled(spelled).is_none()
