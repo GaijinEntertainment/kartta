@@ -1,20 +1,20 @@
 mod uses;
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
 use std::ops::Range;
 
 use self::uses::NameUse;
 use kartta_lang::tree::{child_nodes, line, named_child_nodes, preorder, signature, text};
 use kartta_lang::{
-    CallRef, FILE_SCOPE, LocalCall, RawDirective, RawExtraction, Registration, Symbol, SymbolFlags,
-    SymbolId, SymbolKind,
+    CallRef, Callable, CallableRole, FILE_SCOPE, LocalCall, RawDirective, RawExtraction,
+    Registration, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
 use tree_sitter::{Node, Tree};
 
 use crate::OWN_TYPE_RECEIVERS;
-use crate::accessors::makes_an_accessor;
+use crate::accessors::{makes_an_accessor, writer};
 use crate::banner::is_generated_source;
 use crate::runtime::BUILTINS;
 
@@ -49,6 +49,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         module_uses: Vec::new(),
         imported: HashMap::new(),
         rebound: HashSet::new(),
+        overloads: BTreeMap::new(),
         builtin_calls: Vec::new(),
         type_names_end: 0,
         calls_end: 0,
@@ -66,6 +67,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     emitter.record_module_uses();
     emitter.drop_builtin_calls();
     emitter.record_rebound_imports();
+    emitter.record_overloads();
 
     emitter.raw
 }
@@ -80,7 +82,7 @@ enum FrameKind {
 #[derive(Clone, Copy)]
 enum Binding<'a> {
     Module,
-    Imported,
+    Imported(ImportedName),
     Enclosing,
     Definition(SymbolId),
     Value,
@@ -93,7 +95,7 @@ impl Binding<'_> {
     // binding of the name there
     const fn strength(self) -> u8 {
         match self {
-            Self::Module | Self::Imported => 3,
+            Self::Module | Self::Imported(_) => 3,
             Self::Enclosing => 2,
             Self::Definition(_) => 1,
             Self::Value | Self::Returned(_) => 0,
@@ -157,6 +159,33 @@ impl OwnReceiver<'_> {
 /// The module a from-import names, or none for a plain import, and the name the import writes.
 type Origin<'a> = (Option<&'a [u8]>, &'a [u8]);
 
+/// What a name an import binds tells of an `@overload`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportedName {
+    /// The decorator itself.
+    Overload,
+    /// A module that declares it.
+    Typing,
+    Other,
+}
+
+impl ImportedName {
+    const fn of(origin: Origin<'_>) -> Self {
+        match origin {
+            (Some(b"typing" | b"typing_extensions"), b"overload") => Self::Overload,
+            (None, b"typing" | b"typing_extensions") => Self::Typing,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// The `@overload` declarations of one name in one scope, and the definition that runs in their place.
+#[derive(Default)]
+struct Overloads {
+    declarations: Vec<SymbolId>,
+    definition: Option<SymbolId>,
+}
+
 struct Attribute {
     class: Range<usize>,
     owner: String,
@@ -182,6 +211,8 @@ struct Emitter<'a> {
     /// The names bound apart from one import: by imports of several things, by the module to an import and to something
     /// else, or, where a member call is made on the name, by a scope to something else.
     rebound: HashSet<&'a [u8]>,
+    /// Each name an `@overload` declares, by the class or function whose scope holds it.
+    overloads: BTreeMap<(SymbolId, &'a [u8]), Overloads>,
     /// Where among the calls each bare call of a builtin's name that no scope around it binds sits, in ascending
     /// order: it is a call only where the module binds the name.
     builtin_calls: Vec<usize>,
@@ -203,6 +234,7 @@ impl<'a> Emitter<'a> {
         match node.kind() {
             FUNCTION_DEFINITION => {
                 if let Some(id) = self.function(node) {
+                    self.join_overloads(node, caller, id);
                     self.define(node, id);
                     self.open(node, id, FrameKind::Function);
                     self.open_receiver(node, id);
@@ -335,7 +367,7 @@ impl<'a> Emitter<'a> {
                     local_call.in_closure = call.in_closure;
                     self.raw.local_calls.push(local_call);
                 }
-                Some(Binding::Definition(_) | Binding::Imported) => self.push_call(&call),
+                Some(Binding::Definition(_) | Binding::Imported(_)) => self.push_call(&call),
                 Some(Binding::Module) => self.push_free_call(&call),
                 Some(Binding::Value | Binding::Returned(_)) => {}
                 Some(Binding::Enclosing) | None => match self.scope_frame(call.at) {
@@ -352,7 +384,7 @@ impl<'a> Emitter<'a> {
             (bindings.iter()).filter(|(_, binding)| matches!(binding, Binding::Module))
         {
             let binds = |&(bound, binding): &(&[u8], Binding<'_>)| {
-                bound == name && !matches!(binding, Binding::Module | Binding::Imported)
+                bound == name && !matches!(binding, Binding::Module | Binding::Imported(_))
             };
             if bindings.iter().any(binds) {
                 self.rebound.insert(name);
@@ -372,7 +404,7 @@ impl<'a> Emitter<'a> {
             let bound = only_binding(bindings, call.receiver);
             if !matches!(
                 bound,
-                Bound::Nowhere | Bound::Once(Binding::Imported | Binding::Module)
+                Bound::Nowhere | Bound::Once(Binding::Imported(_) | Binding::Module)
             ) {
                 self.rebound.insert(call.receiver);
             }
@@ -392,7 +424,7 @@ impl<'a> Emitter<'a> {
                 Bound::Once(Binding::Definition(local)) if binds_locals && class(local) => {
                     Some(Cow::Owned(format!("{{{}}}", local.0)))
                 }
-                Bound::Once(Binding::Imported | Binding::Module) => Some(called(callee)),
+                Bound::Once(Binding::Imported(_) | Binding::Module) => Some(called(callee)),
                 Bound::Once(_) | Bound::Apart => return,
                 Bound::Nowhere => None,
             };
@@ -424,6 +456,84 @@ impl<'a> Emitter<'a> {
     fn define(&mut self, node: Node<'_>, id: SymbolId) {
         if let Some(name) = node.child_by_field_name("name") {
             self.bind(name, Binding::Definition(id));
+        }
+    }
+
+    // constraint: `overload` returns a function that only raises (`Lib/typing.py`:2707-2744 of cpython), so a `def`
+    // that binds the name later runs in place of the declarations, and the last one where several do; the setter and
+    // the deleter of a property keep the getter the name holds
+    fn join_overloads(&mut self, function: Node<'_>, scope: SymbolId, id: SymbolId) {
+        let Some(name) = function.child_by_field_name("name") else {
+            return;
+        };
+        let signature = self.raw.symbols[id.0 as usize].signature.as_deref();
+        if signature.is_some_and(|signature| writer(signature).is_some()) {
+            return;
+        }
+        let key = (scope, &self.source[name.byte_range()]);
+        if self.declares_overload(function) {
+            self.overloads.entry(key).or_default().declarations.push(id);
+        } else if let Some(overloads) = self.overloads.get_mut(&key)
+            && (overloads.definition.is_none() || !may_not_run(function, self.source))
+        {
+            overloads.definition = Some(id);
+        }
+    }
+
+    fn declares_overload(&self, function: Node<'_>) -> bool {
+        decorators(function).any(|decorator| {
+            let attribute = decorator.child_by_field_name("attribute");
+            if attribute.is_some_and(|name| &self.source[name.byte_range()] != b"overload") {
+                return false;
+            }
+            let (name, meant) = decorator
+                .child_by_field_name("object")
+                .map_or((decorator, ImportedName::Overload), |module| {
+                    (module, ImportedName::Typing)
+                });
+            let bound = self.binding_in_force(&self.source[name.byte_range()]);
+            matches!(bound, Some(Binding::Imported(imported)) if imported == meant)
+        })
+    }
+
+    // constraint: a decorator runs where the walk meets it, so of the bindings of its name the last one before it holds
+    fn binding_in_force(&self, name: &[u8]) -> Option<Binding<'a>> {
+        let innermost = self.frames.len().saturating_sub(1);
+        (self.frames.iter().enumerate().rev())
+            .filter(|&(at, frame)| at == innermost || frame.kind != FrameKind::Class)
+            .filter_map(|(_, frame)| {
+                frame
+                    .bindings
+                    .iter()
+                    .rev()
+                    .find(|(bound, _)| *bound == name)
+            })
+            .map(|&(_, binding)| binding)
+            .find(|binding| !matches!(binding, Binding::Enclosing))
+            .filter(|binding| !matches!(binding, Binding::Module))
+            .or_else(|| self.module_names.get(name).copied())
+    }
+
+    fn record_overloads(&mut self) {
+        for Overloads {
+            declarations,
+            definition,
+        } in std::mem::take(&mut self.overloads).into_values()
+        {
+            let Some(definition) = definition else {
+                continue;
+            };
+            let key = definition.0.to_string();
+            self.raw.callables.extend(
+                (declarations.into_iter())
+                    .take_while(|&id| id < definition)
+                    .map(|declaration| {
+                        Callable::new(declaration, key.clone(), CallableRole::Declaration)
+                    }),
+            );
+            self.raw
+                .callables
+                .push(Callable::new(definition, key, CallableRole::Definition));
         }
     }
 
@@ -464,7 +574,7 @@ impl<'a> Emitter<'a> {
     // constraint: only a value's target is read as a name; a definition's name and an import's are not
     fn bind_in_module(&mut self, name: Node<'_>, binding: Binding<'a>) {
         let name_bound = &self.source[name.byte_range()];
-        let is_import = |binding| matches!(binding, Binding::Imported);
+        let is_import = |binding| matches!(binding, Binding::Imported(_));
         if (self.module_names.insert(name_bound, binding))
             .is_some_and(|earlier| is_import(earlier) != is_import(binding))
         {
@@ -516,9 +626,9 @@ impl<'a> Emitter<'a> {
             let (Some(bound), Some(written)) = (bound, written) else {
                 continue;
             };
-            self.bind(bound, Binding::Imported);
             let name = &source[bound.byte_range()];
             let origin = (module, &source[written.byte_range()]);
+            self.bind(bound, Binding::Imported(ImportedName::of(origin)));
             if *self.imported.entry(name).or_insert(origin) != origin {
                 self.rebound.insert(name);
             }
@@ -1119,6 +1229,27 @@ fn decorated(node: Node<'_>) -> Node<'_> {
         .unwrap_or(node)
 }
 
+/// Whether `function` sits in an `except` clause or under `if TYPE_CHECKING:`, which is false where the code runs.
+fn may_not_run(function: Node<'_>, source: &[u8]) -> bool {
+    let checks_types = |branch: Node<'_>, block| {
+        branch.child_by_field_name("consequence") == Some(block)
+            && branch
+                .child_by_field_name("condition")
+                .is_some_and(|condition| {
+                    let name = condition
+                        .child_by_field_name("attribute")
+                        .unwrap_or(condition);
+                    &source[name.byte_range()] == b"TYPE_CHECKING"
+                })
+    };
+    iter::successors(function.parent(), Node::parent)
+        .take_while(|around| !matches!(around.kind(), FUNCTION_DEFINITION | CLASS_DEFINITION))
+        .any(|around| {
+            around.kind() == "except_clause"
+                || (around.parent()).is_some_and(|branch| checks_types(branch, around))
+        })
+}
+
 fn is_special(name: &str) -> bool {
     name.len() > 4 && name.starts_with("__") && name.ends_with("__")
 }
@@ -1187,7 +1318,7 @@ fn only_binding<'a>(bindings: &[(&'a [u8], Binding<'a>)], name: &[u8]) -> Bound<
     };
     let alike = bound.all(|binding| match (first, binding) {
         (Binding::Returned(first), Binding::Returned(other)) => first == other,
-        (Binding::Imported, Binding::Imported) => true,
+        (Binding::Imported(_), Binding::Imported(_)) => true,
         _ => false,
     });
     match first {
@@ -1226,7 +1357,9 @@ fn is_dotted(node: Node<'_>) -> bool {
 }
 
 fn decorators(function: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    named_child_nodes(decorated(function))
+    (function.parent().into_iter())
+        .filter(|parent| parent.kind() == "decorated_definition")
+        .flat_map(named_child_nodes)
         .filter(|decorator| decorator.kind() == "decorator")
         .filter_map(|decorator| decorator.named_child(0))
 }

@@ -27,6 +27,9 @@ impl Resolver for Modules {
             }
             symbol.flags = symbol.flags.union(flags);
         }
+        for callable in &mut extraction.callables {
+            callable.key = format!("{path}#{}", callable.key);
+        }
 
         let mut imports = Imports {
             repository,
