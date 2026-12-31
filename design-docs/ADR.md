@@ -168,7 +168,7 @@ lost, and what would reopen it.
 - [3.112 Keep the names a file's top level calls and uses](/design-docs/adr/3.112-file-scope-names.md)
 - [3.130 Name the type alias a parent's lookup reaches](/design-docs/adr/3.130-type-alias-parents.md)
 - [3.131 Answer a missed name with the definitions one edit from it](/design-docs/adr/3.131-missed-name-suggestions.md)
-- [3.132 Walk from a field, a variable or a constant to its users, and count beside a reach the uses it leaves out](/design-docs/adr/3.132-data-symbol-reach.md)
+- [3.132 Walk from a field, a variable or a constant to its users](/design-docs/adr/3.132-data-symbol-reach.md)
 - [3.133 Count a blast's files from its callers and its file's includers apart](/design-docs/adr/3.133-blast-file-count.md)
 - [3.166 Break a Quirrel member call's tie by the tables its receiver reaches](/design-docs/adr/3.166-quirrel-member-call-ties.md)
 - [3.167 Bind nothing for a PHP or Java call on a class outside the graph](/design-docs/adr/3.167-php-outside-class-calls.md)
@@ -228,6 +228,7 @@ lost, and what would reopen it.
 - [3.285 Bind a Python call on a module to what the module holds](/design-docs/adr/3.285-python-module-calls.md)
 - [3.290 Look a receiver's type up where the language looks its name up](/design-docs/adr/3.290-receiver-type-lookup.md)
 - [3.293 Reach from a PHP call on a type outside the graph the methods of the classes below that type](/design-docs/adr/3.293-calls-on-outside-types.md)
+- [3.296 Count beside a reach the uses of a function as a value and of a type that it leaves out](/design-docs/adr/3.296-uses-beside-a-reach.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 - [4.105 Count the C++ calls of a method that no include of their file reaches](/design-docs/adr/4.105-calls-no-include-reaches.md)
 
