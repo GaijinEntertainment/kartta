@@ -580,6 +580,91 @@ $top = fn($x) => topcall($x);
     );
 }
 
+/// The calls of `raw` that bind a closure a variable holds, each as its line and the line that assigns the closure.
+fn closure_calls(raw: &RawExtraction) -> Vec<(u32, u32)> {
+    raw.local_calls
+        .iter()
+        .map(|call| (call.line, raw.symbols[call.local.0 as usize].line))
+        .collect()
+}
+
+#[test]
+fn a_call_of_a_variable_binds_the_closure_its_function_assigned_to_it() {
+    let source = r"<?php
+function outer() {
+    $f = fn ($m) => $m;
+    $f('a');
+    $h = fn ($x) =>
+        $f('b');
+    $walk = function ($n) use (&$walk, $f) {
+        $f($n);
+        return $n ? $walk($n - 1) : 0;
+    };
+    ($walk)($h('c'));
+    $f = static function () {};
+    $f();
+    named('a');
+}
+function given(callable $f) { return $f('d'); }
+";
+    let raw = extract(source.as_bytes());
+
+    let calls = [(4, 3), (6, 3), (8, 3), (9, 7), (11, 7), (11, 5), (13, 12)];
+    assert_eq!(closure_calls(&raw), calls);
+    let callers: Vec<&str> = (raw.local_calls.iter())
+        .map(|call| raw.symbols[call.site_of.0 as usize].name.as_str())
+        .collect();
+    assert_eq!(
+        callers,
+        ["outer", "h", "walk", "walk", "outer", "outer", "outer"]
+    );
+    assert_eq!(callees(&raw.calls), ["named"]);
+}
+
+#[test]
+fn a_call_of_a_variable_binds_no_closure_past_another_write_to_it() {
+    for (written, calls) in [
+        ("$f = 'strtolower';\n$f();", vec![]),
+        ("if ($x) { $f = fn () => 2; }\n$f();", vec![]),
+        ("if ($x) { $f = fn () => 2;\n$f(); }", vec![(5, 4)]),
+        ("foreach ($x as $i) {\n$f();\n$f = 1; }", vec![]),
+        (
+            "$f();\nwhile ($x) {\n$f(); foreach ($x as $i) { $f = 1; } }",
+            vec![(4, 3)],
+        ),
+        ("foreach ($x as $i) {\n$f(); }", vec![(5, 3)]),
+        ("foreach ($x as $f) { $f(); }\n$f();", vec![]),
+        ("[$f] = $x;\n$f();", vec![]),
+        ("$f ??= 1;\n$f();", vec![]),
+        ("unset($f);\n$f();", vec![]),
+        ("static $f;\n$f();", vec![]),
+        ("global $f;\n$f = fn () => 2;\n$f();", vec![]),
+        ("$g = &$f;\n$f = fn () => 2;\n$f();", vec![]),
+        ("$a = [&$f];\n$f = fn () => 2;\n$f();", vec![]),
+        ("$a = ['k' => &$f];\n$f();", vec![]),
+        ("$a = [&$x];\n$f();", vec![(5, 3)]),
+        ("foreach ($x as &$f) {}\n$f = fn () => 2;\n$f();", vec![]),
+        ("goto jump;\n$f = fn () => 2;\njump:\n$f();", vec![]),
+        ("$g = $f(...);", vec![]),
+        ("$$x = 1;\n$f();", vec![]),
+        ("extract($x);\n$f();", vec![]),
+        ("include $x;\n$f();", vec![]),
+        ("$g = function () use (&$f) { $f(); };\n$f();", vec![]),
+        (
+            "$f = function () use (&$f) {\n$f(); $f = 1; };\n$f();",
+            vec![(5, 4)],
+        ),
+        ("array_map(function ($f) { $f(); }, $x);", vec![]),
+        ("array_map(fn ($f) => $f(), $x);", vec![]),
+        ("$x->f(); ($x->f)(); X::$f(); f();", vec![]),
+    ] {
+        let source = format!("<?php\nfunction around($x) {{\n$f = fn () => 1;\n{written}\n}}\n");
+
+        let raw = extract(source.as_bytes());
+        assert_eq!(closure_calls(&raw), calls, "{source}");
+    }
+}
+
 #[test]
 fn properties_constants_and_promoted_parameters_are_members() {
     let raw = extract(

@@ -6,8 +6,8 @@ use kartta_lang::tree::{
     child_nodes, line, named_child_nodes, preorder, signature, signature_from, text,
 };
 use kartta_lang::{
-    CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags, SymbolId,
-    SymbolKind, UseRef,
+    CallRef, FILE_SCOPE, LocalCall, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags,
+    SymbolId, SymbolKind, UseRef,
 };
 use tree_sitter::{Node, Tree};
 
@@ -70,20 +70,29 @@ struct Member {
     exported: bool,
 }
 
-// constraint: a variable holds its class from the end of the assignment, whose right side reads the value before it, up
+// constraint: a variable holds a value from the end of the assignment, whose right side reads the value before it, up
 // to the end of the branch that assigned it, where another path may have left another value, or the next write
 struct Holder {
     variable: Range<usize>,
-    class: String,
+    held: Held,
     from: usize,
     until: usize,
 }
 
+#[derive(Clone)]
+enum Held {
+    InstanceOf(String),
+    Closure(SymbolId),
+    Shared,
+}
+
 // constraint: a variable is the function's own, a closure's included, whether or not the closure opens a symbol, so a
-// frame's holders are the ones past `holders`, and the frame's end takes them away
+// frame's holders are the ones past `holders`, and the frame's end takes them away; a closure that binds by reference
+// the variable it is assigned to can write it from its own body, so its frame keeps the index of that variable's holder
 struct Frame {
     end: usize,
     holders: usize,
+    itself: Option<usize>,
 }
 
 // constraint: a class `use` binds the name at `alias`, or the imported name's last segment, to that name, which the
@@ -172,25 +181,28 @@ impl<'s> Emitter<'s> {
             | "include_once_expression"
             | "require_expression"
             | "require_once_expression" => {
+                self.forget(node, None, node.end_byte());
                 self.include(node);
             }
+            // constraint: a `goto` reaches its label past the writes between them, in either direction
+            // (`zend_compile_goto`, `Zend/zend_compile.c`)
+            "named_label_statement" => self.forget(node, None, node.end_byte()),
+            "by_ref" => self.reference(node),
             "assignment_expression" => {
                 self.forget_writes(node);
                 self.hold_created(node);
                 self.closure_binding(node);
             }
             "augmented_assignment_expression"
+            | "global_declaration"
             | "reference_assignment_expression"
+            | "static_variable_declaration"
             | "foreach_statement"
             | "catch_clause"
             | "unset_statement" => self.forget_writes(node),
             "object_creation_expression" => self.object_creation(node),
             "binary_expression" => self.narrow(node),
-            "function_call_expression" => {
-                let (callee, receiver) = call_target(node, self.source);
-                self.callable_argument(&callee, node);
-                self.call(callee, receiver, node);
-            }
+            "function_call_expression" => self.function_call(node),
             "member_call_expression" | "nullsafe_member_call_expression" => {
                 let (callee, receiver) = call_target(node, self.source);
                 let receiver = self.called_class(node).or(receiver);
@@ -573,7 +585,7 @@ impl<'s> Emitter<'s> {
         };
         self.holders.push(Holder {
             variable: target.byte_range(),
-            class,
+            held: Held::InstanceOf(class),
             from: assignment.end_byte(),
             until: branch_end(assignment),
         });
@@ -594,7 +606,7 @@ impl<'s> Emitter<'s> {
         for span in narrowed_spans(test, self.source) {
             self.holders.push(Holder {
                 variable: subject.clone(),
-                class: class.clone(),
+                held: Held::InstanceOf(class.clone()),
                 from: span.start,
                 until: span.end,
             });
@@ -620,6 +632,7 @@ impl<'s> Emitter<'s> {
         self.frames.push(Frame {
             end: function.end_byte(),
             holders: self.holders.len(),
+            itself: None,
         });
     }
 
@@ -633,7 +646,8 @@ impl<'s> Emitter<'s> {
                 .filter(|_| parameter.kind() != "variadic_parameter")
                 .and_then(|declared| self.declared_class(declared));
             if let (Some(variable), Some(class)) = (parameter_variable(parameter), class) {
-                self.holders.push(whole_frame(variable.byte_range(), class));
+                let held = Held::InstanceOf(class);
+                self.holders.push(whole_frame(variable.byte_range(), held));
             }
         }
     }
@@ -660,9 +674,8 @@ impl<'s> Emitter<'s> {
         }
     }
 
-    fn frame_holders(&mut self) -> &mut [Holder] {
-        let frame = self.frames.last().map_or(0, |frame| frame.holders);
-        &mut self.holders[frame..]
+    fn first_holder(&self) -> usize {
+        self.frames.last().map_or(0, |frame| frame.holders)
     }
 
     // constraint: a closure's `use ($v)` copies the value as the closure is created, and a `use (&$v)` shares the
@@ -671,17 +684,29 @@ impl<'s> Emitter<'s> {
     fn closure(&mut self, closure: Node<'_>) {
         let start = closure.start_byte();
         let mut bound = Vec::new();
+        let mut itself = None;
         let clause = named_child_nodes(closure)
             .find(|child| child.kind() == "anonymous_function_use_clause");
         for used in clause.iter().flat_map(|clause| named_child_nodes(*clause)) {
-            if used.kind() == "by_ref" {
-                self.forget_written(used, start);
-            } else if let Some(class) = self.held_class(&self.source[used.byte_range()], start) {
-                let class = class.to_owned();
-                bound.push(whole_frame(used.byte_range(), class));
+            let by_reference = used.kind() == "by_ref";
+            let variable = used.named_child(0).filter(|_| by_reference).unwrap_or(used);
+            let name = &self.source[variable.byte_range()];
+            if by_reference && let Some(own) = self.holder_of_the_closure_around(name) {
+                bound.push(whole_frame(
+                    variable.byte_range(),
+                    self.holders[own].held.clone(),
+                ));
+                itself = Some(own);
+            } else if by_reference {
+                self.share(variable, start);
+            } else if let Some(held) = self.held(name, start) {
+                bound.push(whole_frame(variable.byte_range(), held.clone()));
             }
         }
         self.open_frame(closure);
+        if let Some(frame) = self.frames.last_mut() {
+            frame.itself = itself;
+        }
         self.holders.append(&mut bound);
         self.hold_parameters(closure);
     }
@@ -691,10 +716,10 @@ impl<'s> Emitter<'s> {
     fn arrow_function(&mut self, arrow: Node<'_>) {
         let start = arrow.start_byte();
         let source = self.source;
-        let mut bound: Vec<Holder> = (self.frame_holders().iter())
+        let mut bound: Vec<Holder> = (self.holders[self.first_holder()..].iter())
             .filter(|holder| holder.from <= start && start < holder.until)
             .filter(|holder| source[holder.variable.start] == b'$')
-            .map(|holder| whole_frame(holder.variable.clone(), holder.class.clone()))
+            .map(|holder| whole_frame(holder.variable.clone(), holder.held.clone()))
             .collect();
         self.open_frame(arrow);
         self.holders.append(&mut bound);
@@ -727,15 +752,25 @@ impl<'s> Emitter<'s> {
                     self.forget_written(variable, end);
                 }
             }
-            kind => {
+            "global_declaration" => {
+                for variable in named_child_nodes(node) {
+                    self.share(variable, end);
+                }
+            }
+            "reference_assignment_expression" => {
+                let sides = ["left", "right"].map(|side| node.child_by_field_name(side));
+                for bound in sides.into_iter().flatten() {
+                    self.share(bound, end);
+                }
+            }
+            "static_variable_declaration" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    self.forget_written(name, end);
+                }
+            }
+            _ => {
                 if let Some(target) = node.child_by_field_name("left") {
                     self.forget_written(target, end);
-                }
-                if let Some(aliased) = node
-                    .child_by_field_name("right")
-                    .filter(|_| kind == "reference_assignment_expression")
-                {
-                    self.forget_written(aliased, end);
                 }
             }
         }
@@ -749,7 +784,11 @@ impl<'s> Emitter<'s> {
         let mut next = Some(written);
         while let Some(written) = next.take().or_else(|| waiting.pop()) {
             match written.kind() {
-                "variable_name" => self.forget(&self.source[written.byte_range()], until),
+                "variable_name" => {
+                    self.forget(written, Some(&self.source[written.byte_range()]), until);
+                }
+                // constraint: `$$name = 1` writes the variable that the value of `$name` names
+                "dynamic_variable_name" => self.forget(written, None, until),
                 "member_access_expression" | "scoped_property_access_expression" => {
                     self.forget_field(written, until);
                 }
@@ -764,32 +803,119 @@ impl<'s> Emitter<'s> {
     fn forget_field(&mut self, written: Node<'_>, until: usize) {
         self.field_written(written);
         if let Some((_, name)) = self.own_field(written) {
-            self.forget(name, until);
+            self.forget(written, Some(name), until);
         }
     }
 
     // constraint: PHP runs the assignment a test reads before the test, and the walk meets the test first, so a holder
-    // spelled at the very bytes of the write is that test's and stands
-    fn forget(&mut self, variable: &[u8], until: usize) {
+    // spelled at the very bytes of the write is that test's and stands; a loop's body runs again after its end, so a
+    // write in it comes before each call the walk already met there of a closure assigned before the loop
+    /// Ends at `until` what `variable` holds, or without a `variable` each closure that one of the frame holds, for the
+    /// write at `written`.
+    fn forget(&mut self, written: Node<'_>, variable: Option<&[u8]>, until: usize) {
         let source = self.source;
-        for holder in self.frame_holders() {
+        let itself = self.frames.last().and_then(|frame| frame.itself);
+        let first = self.first_holder();
+        let names = |holder: &Holder| {
             let held = &source[holder.variable.clone()];
-            if held == variable && !ptr::eq(held, variable) {
-                holder.until = holder.until.min(until);
+            variable.map_or_else(
+                || matches!(holder.held, Held::Closure(_)),
+                |variable| held == variable && !ptr::eq(held, variable),
+            )
+        };
+        for holder in self.holders[first..]
+            .iter_mut()
+            .filter(|holder| names(holder))
+        {
+            holder.until = holder.until.min(until);
+            if let Held::Closure(closure) = holder.held
+                && let Some(start) = outermost_loop(written, holder.from)
+            {
+                self.raw
+                    .local_calls
+                    .retain(|call| call.local != closure || call.line < start);
             }
+        }
+        if let Some(outer) = itself.map(|own| &mut self.holders[own])
+            && names(outer)
+        {
+            outer.until = outer.from;
         }
     }
 
-    // constraint: the class a variable of the frame holds at a byte of the source; the holder's own span settles which,
-    // as a write ends one where the next starts
-    fn held_class(&self, variable: &[u8], at: usize) -> Option<&str> {
-        let frame = self.frames.last().map_or(0, |frame| frame.holders);
-        let holder = self.holders[frame..].iter().rfind(|holder| {
+    // constraint: the grammar has one node for `&$v` in an array, a list, a `foreach`, a `use` and a promoted
+    // parameter; a `use` binds in the frame around its closure, which `closure` reads, and a parameter starts with its
+    // class
+    fn reference(&mut self, reference: Node<'_>) {
+        let binds_a_frame = reference.parent().is_some_and(|parent| {
+            matches!(
+                parent.kind(),
+                "anonymous_function_use_clause" | "property_promotion_parameter"
+            )
+        });
+        if let Some(variable) = reference.named_child(0).filter(|_| !binds_a_frame) {
+            self.share(variable, reference.end_byte());
+        }
+    }
+
+    // constraint: a variable bound by reference can be written through its other names for as long as the function runs
+    fn share(&mut self, bound: Node<'_>, until: usize) {
+        self.forget_written(bound, until);
+        if bound.kind() == "variable_name" {
+            self.holders
+                .push(whole_frame(bound.byte_range(), Held::Shared));
+        }
+    }
+
+    // constraint: what a variable of the frame holds at a byte of the source; the holder's own span settles which, as a
+    // write ends one where the next starts
+    fn held(&self, variable: &[u8], at: usize) -> Option<&Held> {
+        let holder = self.holders[self.first_holder()..].iter().rfind(|holder| {
             holder.from <= at
                 && at < holder.until
                 && self.source[holder.variable.clone()] == *variable
         })?;
-        Some(&holder.class)
+        Some(&holder.held)
+    }
+
+    fn held_class(&self, variable: &[u8], at: usize) -> Option<&str> {
+        match self.held(variable, at)? {
+            Held::InstanceOf(class) => Some(class),
+            Held::Closure(_) | Held::Shared => None,
+        }
+    }
+
+    /// The holder that the closure about to open was assigned to, where its variable is spelled `variable`.
+    fn holder_of_the_closure_around(&self, variable: &[u8]) -> Option<usize> {
+        let open = self.scopes.last()?.id;
+        let own = (self.holders.iter())
+            .rposition(|holder| matches!(holder.held, Held::Closure(closure) if closure == open))?;
+        (own >= self.first_holder() && self.source[self.holders[own].variable.clone()] == *variable)
+            .then_some(own)
+    }
+
+    // constraint: `$f()` calls the value of `$f` and no function of its name (`ZEND_INIT_DYNAMIC_CALL`,
+    // `Zend/zend_vm_def.h`), `$f(...)` makes a callable of it and runs nothing (`ZEND_CALLABLE_CONVERT`), and
+    // `extract($values)` writes the variables the keys of `$values` name
+    fn function_call(&mut self, call: Node<'_>) {
+        let (callee, receiver) = call_target(call, self.source);
+        self.callable_argument(&callee, call);
+        if callee.eq_ignore_ascii_case("extract") {
+            self.forget(call, None, call.end_byte());
+        }
+        let value = call.child_by_field_name("function").map(assigned_value);
+        if let Some(variable) = value.filter(|value| value.kind() == "variable_name")
+            && let Some(&Held::Closure(closure)) =
+                self.held(&self.source[variable.byte_range()], variable.start_byte())
+            && !makes_a_callable(call)
+        {
+            self.raw.local_calls.push(LocalCall::new(
+                self.scopes.last().map_or(FILE_SCOPE, |scope| scope.id),
+                closure,
+                line(call.start_position().row),
+            ));
+        }
+        self.call(callee, receiver, call);
     }
 
     // constraint: a call on a `new` or on a variable that holds a class is a call on that class, so its receiver is the
@@ -1199,6 +1325,18 @@ impl<'s> Emitter<'s> {
         symbol.signature = signature_from(node.start_byte(), closure, self.source);
         let id = self.open_scope(symbol, closure.end_byte());
         self.raw.local_symbols.push(id);
+        let shared = self.holders[self.first_holder()..].iter().any(|holder| {
+            matches!(holder.held, Held::Shared)
+                && self.source[holder.variable.clone()] == self.source[variable.byte_range()]
+        });
+        if !shared {
+            self.holders.push(Holder {
+                variable: variable.byte_range(),
+                held: Held::Closure(id),
+                from: node.end_byte(),
+                until: branch_end(node),
+            });
+        }
     }
 
     // constraint: `new self`, `new static` and `new parent` name no class; the grammar parses `static` as a plain name;
@@ -1349,6 +1487,13 @@ fn call_target(node: Node<'_>, source: &[u8]) -> (String, Option<String>) {
     (text(name, source), receiver)
 }
 
+fn makes_a_callable(call: Node<'_>) -> bool {
+    call.child_by_field_name("arguments")
+        .is_some_and(|arguments| {
+            named_child_nodes(arguments).any(|argument| argument.kind() == "variadic_placeholder")
+        })
+}
+
 // constraint: braces around a member's name hold an expression (`property_name` and `member_name`,
 // `Zend/zend_language_parser.y`), and the grammar writes a constant there as the `name` a spelled member has; the
 // member is the constant's value, which the walk does not hold. The braces are the access's own tokens
@@ -1358,10 +1503,10 @@ fn in_braces(access: Node<'_>) -> bool {
 
 // constraint: a variable a function starts with, a parameter or what a closure binds, holds its class through the
 // function, whose frame ends it
-const fn whole_frame(variable: Range<usize>, class: String) -> Holder {
+const fn whole_frame(variable: Range<usize>, held: Held) -> Holder {
     Holder {
         variable,
-        class,
+        held,
         from: 0,
         until: usize::MAX,
     }
@@ -1523,6 +1668,28 @@ fn branch_end(assignment: Node<'_>) -> usize {
         }
     }
     usize::MAX
+}
+
+/// The line of the outermost loop around `node` in its function that starts at `from` or past it.
+fn outermost_loop(node: Node<'_>, from: usize) -> Option<u32> {
+    let mut outermost = None;
+    let mut ancestor = node.parent();
+    while let Some(current) = ancestor {
+        match current.kind() {
+            "while_statement" | "do_statement" | "for_statement" | "foreach_statement"
+                if current.start_byte() >= from =>
+            {
+                outermost = Some(line(current.start_position().row));
+            }
+            "function_definition"
+            | "method_declaration"
+            | "anonymous_function"
+            | "arrow_function" => break,
+            _ => {}
+        }
+        ancestor = current.parent();
+    }
+    outermost
 }
 
 // constraint: an assignment's value is the value assigned, whatever its target does with it: each `ZEND_ASSIGN*`

@@ -36,7 +36,11 @@
 //! after `use App\Model as Eloquent;`. `new self`, `new static` and `new parent`, in any case, call nothing. A closure
 //! assigned to a variable, `$f = function () {}`, makes the calls
 //! in its body and is local, so no call and no callable string of its name binds it; a closure passed as an argument
-//! leaves them to the callable around it. A call before the file's first symbol records nothing.
+//! leaves them to the callable around it. A call `$f()` is a local call of the closure that its function assigned to
+//! `$f`, or that a closure around it took from there by value, with `use ($f)` or as an arrow function does, up to the
+//! next write that the walk reads, and records nothing for any other value. Two writes stay unseen, and past them the
+//! call can name a closure that does not run: a function writes the `$f` it takes by reference, or a closure that takes
+//! its own variable by reference runs after a later write of it. A call before the file's first symbol records nothing.
 //!
 //! A callable named by a string or an array is a use of what it names. A string in the callable argument of a builtin
 //! that takes one, `array_map('trim', $x)` or `usort($a, 'cmp')`, or of a hook function, `add_action('init', 'boot')`,
