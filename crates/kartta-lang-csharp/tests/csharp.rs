@@ -470,6 +470,46 @@ fn a_method_its_type_overloads_keeps_the_type_of_each_parameter() {
 }
 
 #[test]
+fn a_constructor_beside_another_keeps_the_type_of_each_parameter_and_a_construction_those_of_its_arguments()
+ {
+    let raw = extract(
+        r#"class Host(string name)
+{
+    static Host() { }
+    public Host(int id) : this("id" + id) { }
+}
+class Alone(string name) { }
+class Below(string name) : Host(name)
+{
+    void Run() { new Host(1); }
+}
+class Under : Host
+{
+    Under(int id) : base(id) { }
+}
+"#,
+    );
+    let taken: Vec<(&str, &str)> = (raw.symbols.iter())
+        .filter_map(|symbol| Some((&*symbol.qualified_name, symbol.parameter_types.as_deref()?)))
+        .collect();
+    let passed: Vec<Option<&str>> = (raw.calls.iter())
+        .filter(|call| call.callee == "Host")
+        .map(|call| call.argument_types.as_deref())
+        .collect();
+
+    assert_eq!(taken, [("Host", "String"), ("Host.Host", "Int32")]);
+    assert_eq!(
+        passed,
+        [
+            Some("String"),
+            Some("String"),
+            Some("Int32=127"),
+            Some("Int32"),
+        ]
+    );
+}
+
+#[test]
 fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
     let raw = extract(SAMPLE);
     let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();

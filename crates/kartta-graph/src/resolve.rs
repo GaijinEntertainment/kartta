@@ -1443,17 +1443,18 @@ impl<'g> Cascade<'g> {
 
     // constraint: a construction runs the constructor of its class that overload resolution picks among those its
     // arguments apply to, C# standard `expressions.md`:3169, javac `Resolve.java`:2929 and Kotlin specification
-    // `overload-resolution.md`:114 and :389, by the arguments' types, which no call records, so several that take the
-    // call's count of arguments tie as overloads do; a Kotlin or C# primary constructor is one of them, Kotlin
-    // specification `declarations.md`:181 and C# standard `classes.md`:6054, and no symbol of its own
+    // `overload-resolution.md`:114 and :389, by the arguments' types, so where those a call records select none,
+    // several that take its count of arguments tie as overloads do; a Kotlin or C# primary constructor is one of them,
+    // Kotlin specification `declarations.md`:181 and C# standard `classes.md`:6054, and no symbol of its own
     // constraint: a container runs the constructor with the most parameters it can satisfy, which no call writes,
     // Microsoft.Extensions.DependencyInjection `CallSiteFactory.cs`:560-626 at v10.0.1, so every constructor ties
     // shortcut: a primary constructor whose one parameter is an array of any count reads as none, the default counts;
     // the measured trees declare 3 such, none in a class with another constructor
-    /// The constructors a construction of `bound`, a class or a struct, runs: those of the class that take the call's
-    /// count of arguments, or every one where a container makes the call, at the tier that bound the class, or at the
-    /// include tier at most where several do, its primary constructor among them, which the class stands for. A
-    /// construction passes no object, whatever receiver spells the class.
+    /// The constructors a construction of `bound`, a class or a struct, runs: the one of the class that the types of
+    /// the call's arguments select, else those that take its count of arguments, or every one where a container makes
+    /// the call, at the tier that bound the class, or at the include tier at most where several do, its primary
+    /// constructor among them, which the class stands for. A construction passes no object, whatever receiver spells
+    /// the class.
     fn constructors_run(&self, call: &Call, (class, confidence): Bound) -> (Vec<SymbolAt>, u8) {
         let symbol = self.graph.sym(class);
         if !matches!(symbol.kind, SymbolKind::Class | SymbolKind::Struct) {
@@ -1474,12 +1475,17 @@ impl<'g> Cascade<'g> {
         let counts = (symbol.fewest_arguments(), symbol.most_arguments);
         let primary = counts != (0, u8::MAX)
             && (call.made_by_a_container || (counts.0..=counts.1).contains(&call.arguments));
-        let tier = if run.len() + usize::from(primary) > 1 {
-            confidence.min(confidence::INCLUDE)
-        } else {
-            confidence
-        };
-        (run, tier)
+        if run.len() + usize::from(primary) < 2 {
+            return (run, confidence);
+        }
+        let every = run.iter().copied().chain(primary.then_some(class));
+        if !call.made_by_a_container
+            && let Some(selected) = self.selected_overload(call, every)
+        {
+            let selected = Some(selected).filter(|&at| at != class);
+            return (selected.into_iter().collect(), confidence);
+        }
+        (run, confidence.min(confidence::INCLUDE))
     }
 
     // constraint: where includes paste text in place, a translation unit holds one definition of a callable, so a

@@ -355,8 +355,9 @@ pub struct Symbol {
     pub fewest_arguments: u8,
     /// The type of each parameter, where the language records them; `None` elsewhere: of a function that no class owns,
     /// as [`parse_parameters`](crate::scalar::parse_parameters) reads them, or, under
-    /// [`Conventions::argument_conversions`](crate::Conventions::argument_conversions), of a method its type overloads,
-    /// as [`Overload`](crate::arguments::Overload) reads them.
+    /// [`Conventions::argument_conversions`](crate::Conventions::argument_conversions), of a method or a constructor
+    /// its type overloads, and on a type of its primary constructor where it declares others, as
+    /// [`Overload`](crate::arguments::Overload) reads them.
     pub parameter_types: Option<String>,
 }
 

@@ -73,7 +73,10 @@
 //! reads the type of an inherited member and of a member of a typed value through the members it holds. An argument of
 //! no known type, or of one the graph cannot tell to convert, rules no overload out, and a constant that may be zero
 //! rules out no enumeration. Where the arguments leave several and none is better than each other, where they leave
-//! none, and where one names its parameter, the call binds the first overload that takes its count, as likely.
+//! none, and where one names its parameter, the call binds the first overload that takes its count, as likely. A
+//! construction that names its type reaches, beside its class, the constructor that the types of its arguments select
+//! in the same way, none where that is the class's primary constructor, and where they select none each that takes its
+//! count of arguments, as likely where several do.
 //!
 //! A call bound to a method reaches each method of a class below that overrides or implements it, one whose parameters
 //! take the same types, a name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, taking any

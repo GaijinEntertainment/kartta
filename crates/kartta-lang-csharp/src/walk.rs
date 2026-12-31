@@ -443,7 +443,7 @@ impl<'s, 't> Walk<'s, 't> {
             qualified,
             name,
             this,
-            overloaded: overloaded_names(node, self.source),
+            overloaded: overloaded_names(node, parameters.is_some(), self.source),
             base,
             members_public: kind == SymbolKind::Interface,
             parameters: Vec::new(),
@@ -491,11 +491,9 @@ impl<'s, 't> Walk<'s, 't> {
             });
         let extended = this_type.and_then(|ty| self.extended_class(node, ty));
         self.open_variables(node);
-        let is_overloaded = (node.child_by_field_name("name")).is_some_and(|name| {
-            (self.types.last())
-                .is_some_and(|owner| owner.overloaded.contains(&self.source[name.byte_range()]))
-        });
-        if let Some(parameters) = parameters.filter(|_| is_overloaded) {
+        if let Some(parameters) =
+            parameters.filter(|_| is_overloadable(node) && self.is_overloaded(node))
+        {
             symbol.parameter_types = Some(self.parameter_types(node, parameters));
         }
         let id = self.raw.push_symbol(symbol);
@@ -648,6 +646,14 @@ impl<'s, 't> Walk<'s, 't> {
         self.open_site(node, id);
     }
 
+    /// Whether the innermost open type declares several methods, or several constructors, of the name `node` declares.
+    fn is_overloaded(&self, node: Node<'_>) -> bool {
+        (node.child_by_field_name("name")).is_some_and(|name| {
+            (self.types.last())
+                .is_some_and(|owner| owner.overloaded.contains(&self.source[name.byte_range()]))
+        })
+    }
+
     // constraint: a primary constructor's parameters are in scope throughout its type's body, where the type's members
     // shadow them, C# standard `classes.md`:6106-6114, so a member reads one through the type it declares as it reads
     // a field, and a member of its name declared after it takes its place; a record's positional parameters are its
@@ -660,6 +666,10 @@ impl<'s, 't> Walk<'s, 't> {
         let Some(owner) = self.types.last() else {
             return;
         };
+        if self.is_overloaded(node) {
+            let types = self.parameter_types(node, parameters);
+            self.raw.symbols[owner.id.0 as usize].parameter_types = Some(types);
+        }
         let record = node.kind() == "record_declaration";
         let declared = record || has_modifier(node, "partial");
         let (qualifier, owner_name) = (
@@ -794,17 +804,35 @@ fn constructed_by_itself(name: &str, variables: &[(usize, String)]) -> String {
         .map_or_else(|| name.to_owned(), |list| format!("{name}<{list}>"))
 }
 
-/// The names of which the body of the type `node` declares several methods.
-fn overloaded_names<'s>(node: Node<'_>, source: &'s [u8]) -> HashSet<&'s [u8]> {
+/// The names of which the type `node` declares several methods, or several constructors, a primary one among them where
+/// `has_a_primary` holds.
+fn overloaded_names<'s>(
+    node: Node<'_>,
+    has_a_primary: bool,
+    source: &'s [u8],
+) -> HashSet<&'s [u8]> {
     let mut seen = HashSet::new();
-    named_child_nodes(node)
+    let methods = named_child_nodes(node)
         .filter(|part| part.kind() == "declaration_list")
         .flat_map(named_child_nodes)
-        .filter(|member| member.kind() == "method_declaration")
-        .filter_map(|method| method.child_by_field_name("name"))
+        .filter(|member| is_overloadable(*member));
+    (has_a_primary.then_some(node).into_iter())
+        .chain(methods)
+        .filter_map(|declared| declared.child_by_field_name("name"))
         .map(|name| &source[name.byte_range()])
         .filter(|name| !seen.insert(*name))
         .collect()
+}
+
+// constraint: a construction runs an instance constructor, C# standard `expressions.md` 12.8.17.2, and a static one
+// runs once for its type, `classes.md` 15.12
+/// Whether `member` is a method or a constructor that the types of a call's arguments can select.
+fn is_overloadable(member: Node<'_>) -> bool {
+    match member.kind() {
+        "method_declaration" => true,
+        "constructor_declaration" => !has_modifier(member, "static"),
+        _ => false,
+    }
 }
 
 // constraint: interface and enumeration members are public unless an interface member says otherwise, a class or

@@ -102,7 +102,7 @@ pub const PACKAGE: u8 = 75;
 /// takes none, at that tier, or the first of several here, and a call that passes an extension method's value as an
 /// argument binds here the first definition beside it that extends no type: `Sync.Run(make)` binds `Run(Func<Task<T>>
 /// make)` beside `Run(this Task<T> task)`. A construction there reaches here each constructor of its class that takes
-/// its count of arguments, where several do.
+/// its count of arguments, where several do and the types of its arguments select none.
 ///
 /// Under [`ScalarOverloads::Exact`](kartta_lang::ScalarOverloads::Exact), a bare call that the tiers above leave
 /// ambiguous binds here the one free function of its name, of the files its file reaches and the namespaces it looks

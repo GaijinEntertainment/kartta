@@ -136,9 +136,9 @@ impl<'t> Walk<'_, 't> {
         };
         let simple = self.names.type_named(&name);
         let simple = super::last_name(&simple).to_owned();
-        let mut call = CallRef::new(self.site(), simple, None, line(ty.start_position().row));
-        call.arguments = argument_count(node.child_by_field_name("arguments"));
+        let call = CallRef::new(self.site(), simple, None, line(ty.start_position().row));
         self.raw.calls.push(call);
+        self.pass(None, node.child_by_field_name("arguments"));
     }
 
     // constraint: `base(...)` runs a constructor of the class the caller's class derives from, and `this(...)` another
@@ -163,8 +163,9 @@ impl<'t> Walk<'_, 't> {
             line(node.start_position().row),
         );
         // constraint: the graph counts the object of a call with a receiver among its arguments, `base` or `this` here
-        call.arguments = argument_count(arguments).saturating_add(1);
+        call.arguments = 1;
         self.raw.calls.push(call);
+        self.pass(None, arguments);
     }
 
     // constraint: a base class written with arguments in a type with a primary constructor runs that class's
@@ -177,10 +178,9 @@ impl<'t> Walk<'_, 't> {
                 && let Some((ty, base)) = previous.and_then(|ty| Some((ty, self.type_written(ty)?)))
             {
                 let callee = super::last_name(&self.names.type_named(&base)).to_owned();
-                let mut call =
-                    CallRef::new(self.site(), callee, None, line(ty.start_position().row));
-                call.arguments = argument_count(Some(part));
+                let call = CallRef::new(self.site(), callee, None, line(ty.start_position().row));
                 self.raw.calls.push(call);
+                self.pass(None, Some(part));
             }
             previous = Some(part);
         }
@@ -855,17 +855,6 @@ fn initialized_by<'t>(node: Node<'t>, parent: Node<'t>) -> Option<Node<'t>> {
 
 fn starts_upper(name: &str) -> bool {
     name.starts_with(|first: char| first.is_uppercase())
-}
-
-fn argument_count(arguments: Option<Node<'_>>) -> u8 {
-    arguments.map_or(0, |arguments| {
-        u8::try_from(
-            named_child_nodes(arguments)
-                .filter(|argument| argument.kind() == "argument")
-                .count(),
-        )
-        .unwrap_or(u8::MAX)
-    })
 }
 
 /// The outermost node of the type that `node`, an identifier, is part of where it is written as a type, its generic
