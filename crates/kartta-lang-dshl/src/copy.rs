@@ -3,22 +3,28 @@
 
 use std::ops::Range;
 
-/// A constant buffer the copy took out of its text: its members stay, as the globals HLSL makes of them.
+use kartta_lang::SymbolKind;
+
+/// A declaration that the C++ extraction makes no symbol of.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Buffer {
-    /// The span of the buffer's name in the file.
+pub(crate) struct Declaration {
+    /// A namespace for a constant buffer, which the copy takes out of its text: its members stay, as the globals HLSL
+    /// makes of them. A macro for a `#define` with a parameter list.
+    pub(crate) kind: SymbolKind,
+    /// The span of its name in the file.
     pub(crate) name: Range<usize>,
-    /// The span of its head, from its keyword up to its opening brace.
+    /// The span of its head, from its keyword up to a buffer's opening brace, or from the `#` past a macro's
+    /// parameters.
     pub(crate) head: Range<usize>,
-    /// Where the buffer ends, past its closing brace.
+    /// Where it ends, past a buffer's closing brace or a macro's last line.
     pub(crate) end: usize,
 }
 
-/// The C++ copy of HLSL text, and the constant buffers it took out.
+/// The C++ copy of HLSL text, and the declarations the C++ extraction makes no symbol of, in the order of their heads.
 #[derive(Debug)]
 pub(crate) struct Copy {
     pub(crate) text: Vec<u8>,
-    pub(crate) buffers: Vec<Buffer>,
+    pub(crate) declarations: Vec<Declaration>,
 }
 
 // constraint: each word is an HLSL keyword (DXC `TokenKinds.def:484-518`) that qualifies the declaration after it, and
@@ -81,12 +87,12 @@ pub(crate) fn copy(source: &[u8], blocks: Option<&[Range<usize>]>) -> Copy {
         struct_head: false,
         case_label: false,
         braces: Vec::new(),
-        buffers: Vec::new(),
+        declarations: Vec::new(),
     };
     rewriter.run();
     Copy {
         text: rewriter.text,
-        buffers: rewriter.buffers,
+        declarations: rewriter.declarations,
     }
 }
 
@@ -109,7 +115,7 @@ struct Rewriter {
     struct_head: bool,
     case_label: bool,
     braces: Vec<Option<usize>>,
-    buffers: Vec<Buffer>,
+    declarations: Vec<Declaration>,
 }
 
 const fn is_word_start(byte: u8) -> bool {
@@ -175,6 +181,28 @@ impl Rewriter {
         self.skip_directive();
         if dshl {
             self.dshl_directive(start..self.at, name);
+        } else {
+            self.define(start..self.at);
+        }
+    }
+
+    // constraint: a parenthesis right after the name of a `#define` opens its parameter list, and one after a blank
+    // opens the text of a macro with no parameter list (DXC `Lex/PPDirectives.cpp:2123-2130`)
+    fn define(&mut self, line: Range<usize>) {
+        let keyword = self.past_spaces(line.start + 1);
+        let keyword_end = self.past_word(keyword);
+        let name = self.past_spaces(keyword_end);
+        let name_end = self.past_word(name);
+        if &self.text[keyword..keyword_end] != b"define" || name == name_end {
+            return;
+        }
+        if let Some(parameters_end) = self.past_parens(name_end) {
+            self.declarations.push(Declaration {
+                kind: SymbolKind::Macro,
+                name: name..name_end,
+                head: line.start..parameters_end,
+                end: line.end,
+            });
         }
     }
 
@@ -373,12 +401,13 @@ impl Rewriter {
             return;
         };
         self.blank(start..open + 1);
-        self.buffers.push(Buffer {
+        self.declarations.push(Declaration {
+            kind: SymbolKind::Namespace,
             name: name..name_end,
             head: start..open,
             end: open + 1,
         });
-        self.braces.push(Some(self.buffers.len() - 1));
+        self.braces.push(Some(self.declarations.len() - 1));
         self.at = open + 1;
         self.token(Prev::Punct(b'{'));
     }
@@ -392,7 +421,7 @@ impl Rewriter {
         };
         self.blank(brace..end);
         self.at = end;
-        self.buffers[buffer].end = end;
+        self.declarations[buffer].end = end;
     }
 
     fn punct(&mut self, byte: u8) {
@@ -549,8 +578,9 @@ mod tests {
             "                            \n \n  float4 tint;\n  \nfloat4 after;\n"
         );
         assert_eq!(
-            copy.buffers,
-            [Buffer {
+            copy.declarations,
+            [Declaration {
+                kind: SymbolKind::Namespace,
                 name: 8..13,
                 head: 0..29,
                 end: 48,

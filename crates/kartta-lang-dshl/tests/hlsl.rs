@@ -155,6 +155,47 @@ fn a_constant_buffer_is_a_namespace_whose_members_stay_globals() {
 }
 
 #[test]
+fn a_define_is_a_macro_only_where_it_takes_arguments_and_hlsl_defines_no_such_name() {
+    let source = concat!(
+        "#ifndef GUARD\n#define GUARD\n#define PI 3.14\n#define SPACED (PI)\n",
+        "// #define commented(a) a\n/*\n#define hidden(a) a\n*/\nstring s = \"\\\n#define quoted(a) a\";\n",
+        "#define tex2D(a, uv) 1\n#define SampleLevel(...) 1\n#define none() 1\n#  define  one( a ) a\n",
+        "#define two(a, b) \\\n  (a + b)\n#define trace(text, ...) f(text)\n",
+        "#if one(1)\n#endif\n#endif\n",
+    );
+    let macros = |raw: &RawExtraction| -> Vec<(String, u32, u32)> {
+        raw.symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::Macro)
+            .map(|symbol| {
+                assert!(symbol.exported, "{}", symbol.name);
+                (symbol.name.clone(), symbol.line, symbol.end_line)
+            })
+            .collect()
+    };
+    let expected = |shift: u32| {
+        [
+            ("none", 13, 13),
+            ("one", 14, 14),
+            ("two", 15, 16),
+            ("trace", 17, 17),
+        ]
+        .map(|(name, line, end)| (name.to_owned(), line + shift, end + shift))
+    };
+
+    let raw = hlsl(source);
+    assert_eq!(macros(&raw), expected(0));
+    let signatures: Vec<Option<&str>> = (raw.symbols.iter())
+        .filter(|symbol| symbol.name == "two")
+        .map(|symbol| symbol.signature.as_deref())
+        .collect();
+    assert_eq!(signatures, [Some("#define two(a, b)")]);
+
+    let block = format!("shader s\n{{\n  hlsl {{\n{source}  }}\n}}\n");
+    assert_eq!(macros(&Dshl::new().extract(block.as_bytes())), expected(3));
+}
+
+#[test]
 fn an_include_is_a_directive_of_its_spelling() {
     let raw = hlsl("#include \"common.hlsli\"\n#include <lights/tiled.hlsli>\n");
     let specs: Vec<(&str, u32)> = raw

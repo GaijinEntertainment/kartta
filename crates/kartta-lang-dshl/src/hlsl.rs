@@ -9,7 +9,7 @@ use crate::resolve::HLSL_INCLUDE;
 /// The extraction of the HLSL text of `source`, all of it, or the spans `blocks` names alone, as the C++ extraction
 /// reads its copy.
 pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtraction {
-    let Copy { text, buffers } = copy::copy(source, blocks);
+    let Copy { text, declarations } = copy::copy(source, blocks);
     let mut raw = Cpp::new().extract(&text);
     drop(text);
     for directive in &mut raw.directives {
@@ -23,7 +23,7 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
                 .truncate(without_own_arguments(&call.callee).len());
             !names_a_builtin(call.callee.trim_start_matches("::"))
         }
-        Some("") => OBJECT_METHODS.binary_search(&call.callee.as_str()).is_err(),
+        Some("") => !names_an_object_method(&call.callee),
         Some(receiver) => !names_an_object_type(receiver),
     });
 
@@ -39,17 +39,26 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
         symbol.exported |= !local;
     }
 
-    for buffer in buffers {
-        let name = String::from_utf8_lossy(&source[buffer.name]).into_owned();
-        let mut symbol = Symbol::new(
-            name,
-            SymbolKind::Namespace,
-            line_of(source, buffer.head.start),
-            line_of(source, buffer.end.saturating_sub(1)),
-        );
+    let mut line = 1;
+    let mut counted = 0;
+    for declaration in declarations {
+        let start = declaration.head.start;
+        line += newlines(&source[counted..start]);
+        counted = start;
+        let name = String::from_utf8_lossy(&source[declaration.name]).into_owned();
+        // constraint: no call of a function or a method that HLSL defines is recorded, so a macro of its name,
+        // `tex2D(a, uv)`, would only take the member calls on a value whose type the graph does not hold
+        if declaration.kind == SymbolKind::Macro
+            && (names_a_builtin(&name) || names_an_object_method(&name))
+        {
+            continue;
+        }
+
+        let end_line = line + newlines(&source[start..declaration.end]);
+        let mut symbol = Symbol::new(name, declaration.kind, line, end_line);
         symbol.exported = true;
-        symbol.signature =
-            Some(String::from_utf8_lossy(source[buffer.head].trim_ascii()).into_owned());
+        let head = String::from_utf8_lossy(source[declaration.head].trim_ascii()).into_owned();
+        symbol.signature = Some(head);
         raw.push_symbol(symbol);
     }
     raw
@@ -85,6 +94,10 @@ fn names_a_numeric_type(name: &str) -> bool {
         Some((rows, columns)) => dimension(rows) && dimension(columns),
     };
     (shaped && SCALARS.contains(&scalar)) || matches!(name, "vector" | "matrix")
+}
+
+fn names_an_object_method(name: &str) -> bool {
+    OBJECT_METHODS.binary_search(&name).is_ok()
 }
 
 fn names_an_object_type(receiver: &str) -> bool {
@@ -193,11 +206,9 @@ const OBJECT_TYPES: [&str; 58] = [
     "vk::SampledTexture2DMSArray", "vk::SampledTexture3D", "vk::SampledTextureCUBE", "vk::SampledTextureCUBEArray",
 ];
 
-fn line_of(source: &[u8], at: usize) -> u32 {
-    let lines = source[..at.min(source.len())]
-        .split(|&byte| byte == b'\n')
-        .count();
-    u32::try_from(lines).unwrap_or(u32::MAX)
+fn newlines(text: &[u8]) -> u32 {
+    let lines = text.split(|&byte| byte == b'\n').count();
+    u32::try_from(lines - 1).unwrap_or(u32::MAX)
 }
 
 /// Appends `hlsl`'s records to `raw`, each of its symbol ids moved past `raw`'s symbols; its directives are left

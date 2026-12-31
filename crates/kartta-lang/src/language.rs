@@ -1471,7 +1471,8 @@ pub enum ValueUses {
     /// the one variable of the name those files hold, its own included, where they hold one: an enum there names the
     /// ranges of the variable of its name. A use all that leaves unbound binds the one file that declares the name, of
     /// all the files that compile in a script with the use's file: those that share a file no file includes with it. Of
-    /// several, the one that shares the most leading directories with the use's file, at least two, binds.
+    /// several, the one that shares the most leading directories with the use's file, at least two, binds. A macro
+    /// takes no use at any step, since its name alone does not invoke it.
     ImportedThenReached,
     /// As [`Imported`](Self::Imported), else in [`Conventions::module_seen_everywhere`], else in the one definition
     /// that the files including the use's file bind the name to that way, the file itself first, else in the one those

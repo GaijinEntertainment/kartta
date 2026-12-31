@@ -641,7 +641,13 @@ impl<'g> Cascade<'g> {
     ) -> Option<SymbolAt> {
         match pick {
             Pick::FreeTarget(call) => self.free_target(call, candidates),
-            Pick::PackageLevel => candidates.find(|&at| self.is_package_level(at)),
+            // constraint: a use writes no parenthesis after the name, and without one the name of a shader's macro
+            // invokes nothing (DXC `Lex/Preprocessor.cpp:659`)
+            Pick::PackageLevel => candidates.find(|&at| {
+                self.is_package_level(at)
+                    && (self.conventions.value_uses != ValueUses::ImportedThenReached
+                        || self.graph.sym(at).kind != SymbolKind::Macro)
+            }),
             Pick::Type => candidates.find(|&at| self.graph.sym(at).kind.is_type()),
         }
     }
