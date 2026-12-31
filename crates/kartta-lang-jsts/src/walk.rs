@@ -23,7 +23,7 @@ pub(crate) use self::exports::{
 use self::exports::{binds_a_require, writes_an_export};
 use self::literals::Literals;
 use self::locals::Locals;
-use self::uses::{constructed_type, names_a_value};
+use self::uses::{constructed_type, constructor_of, named_from, names_a_value};
 use crate::flavor::Flavor;
 use crate::syntax::{
     BLOCK_STATEMENTS, child_nodes, declaration_start_line, declarator_kind, declared_var, end_line,
@@ -166,11 +166,12 @@ struct TypeScope<'s> {
 }
 
 /// The fields a class declares.
+#[derive(Default)]
 struct Fields<'s> {
-    /// What each field with an annotation holds, by its side and its name.
+    /// What each field holds where its annotation or, with none, its initializer says it, by its side and its name.
     held: HashMap<(Side, &'s [u8]), Held>,
-    /// Where the `this` of the member the walk is in is of the class, and the side it stands for there; `None` before
-    /// the first member and in one that has a `this` of its own.
+    /// Where the `this` of the member the walk entered last is of the class, and the side it stands for there; `None`
+    /// before the first member and in one that has a `this` of its own.
     this: Option<(Range<usize>, Side)>,
 }
 
@@ -588,6 +589,7 @@ impl<'s> Emitter<'s> {
         if let Some(id) = id {
             self.scopes.push(Scope::spanning(node, node, id, Some(id)));
         }
+        self.declare_fields(node);
     }
 
     fn class_expression(&mut self, class: Node<'_>) {
@@ -597,20 +599,21 @@ impl<'s> Emitter<'s> {
         }
         let Some(written) = bound_class_name(class, self.source) else {
             self.push_type_scope(class);
+            self.declare_fields(class);
             return;
         };
         let name = own_name.map_or(written, |name| text(name, self.source));
         let mut symbol = self.unowned(name.clone(), SymbolKind::Class, class);
         symbol.parents = parents(class, self.source);
         let id = self.raw.push_symbol(symbol);
-        let fields = self.fields_of(class);
         self.types.push(TypeScope {
             end: class.end_byte(),
             owner: Some(name),
-            fields,
+            fields: None,
         });
         self.scopes
             .push(Scope::spanning(class, class, id, Some(id)));
+        self.declare_fields(class);
     }
 
     // constraint: a function declared inside a function body is a local of its scope, before its declaration too,
@@ -1119,46 +1122,87 @@ impl<'s> Emitter<'s> {
                 })
             },
         );
-        let fields = self.fields_of(node);
         self.types.push(TypeScope {
             end: node.end_byte(),
             owner,
-            fields,
+            fields: None,
         });
     }
 
     // constraint: a constructor's parameter with an accessibility modifier, `readonly` or `override` declares a
-    // property of the class (binder.ts:3703-3706, types.ts:896)
-    fn fields_of(&mut self, declaration: Node<'_>) -> Option<Fields<'s>> {
-        let body =
-            (declaration.child_by_field_name("body")).filter(|body| body.kind() == "class_body")?;
-        let mut held = HashMap::new();
-        for member in named_child_nodes(body) {
-            match member.kind() {
-                "public_field_definition" => self.declare_field(&mut held, member),
-                "method_definition" if self.is_constructor(member) => {
-                    let parameters = member.child_by_field_name("parameters");
-                    (parameters.into_iter().flat_map(parameters_of))
-                        .filter(|&parameter| declares_a_property(parameter))
-                        .for_each(|parameter| self.declare_field(&mut held, parameter));
-                }
-                _ => {}
+    // property of the class (binder.ts:3703-3706, types.ts:896), and its default reads the parameters before it. A
+    // field's initializer reads those properties and the fields above it, by the `this` of its side
+    fn declare_fields(&mut self, class: Node<'_>) {
+        let Some(body) =
+            (class.child_by_field_name("body")).filter(|body| body.kind() == "class_body")
+        else {
+            return;
+        };
+        if let Some(scope) = self.types.last_mut() {
+            scope.fields = Some(Fields::default());
+        }
+        for method in named_child_nodes(body) {
+            if method.kind() != "method_definition" || !self.is_constructor(method) {
+                continue;
+            }
+            let mut properties = (method.child_by_field_name("parameters").into_iter())
+                .flat_map(parameters_of)
+                .filter(|&parameter| declares_a_property(parameter))
+                .peekable();
+            if properties.peek().is_some() {
+                self.declare_parameters(method);
+                properties.for_each(|parameter| self.declare_field(parameter));
+                self.close_scopes(method.end_byte());
             }
         }
-        Some(Fields { held, this: None })
+        for member in named_child_nodes(body) {
+            if matches!(
+                member.kind(),
+                "field_definition" | "public_field_definition"
+            ) {
+                self.declare_field(member);
+            }
+        }
     }
 
-    fn declare_field(
-        &mut self,
-        fields: &mut HashMap<(Side, &'s [u8]), Held>,
-        declaration: Node<'_>,
-    ) {
+    // constraint: a field holds the type its annotation spells, and that of its initializer only without one
+    // (checker.ts:11844, getTypeForVariableLikeDeclaration). A `new` stands as an annotation of its class, since a path
+    // that reaches no type of the graph binds by the name of the method alone
+    fn declare_field(&mut self, declaration: Node<'_>) {
+        let held = if declaration.child_by_field_name("type").is_some() {
+            self.annotated(declaration)
+        } else if let Some(constructor) = constructor_of(declaration) {
+            self.constructed_by(constructor)
+        } else {
+            self.enter_member(declaration, false);
+            self.held_by(declaration)
+        };
         let source = self.source;
-        if let (Some(name), Some(held)) = (field_name(declaration), self.annotated(declaration))
+        if let (Some(name), Some(held)) = (field_name(declaration), held)
             && let Ok(name) = std::str::from_utf8(&source[name.byte_range()])
+            && let Some(fields) = self
+                .types
+                .last_mut()
+                .and_then(|scope| scope.fields.as_mut())
         {
-            fields.insert((side_of(declaration), trim_quotes(name).as_bytes()), held);
+            (fields.held).insert((side_of(declaration), trim_quotes(name).as_bytes()), held);
         }
+    }
+
+    // constraint: a name the file neither declares nor imports is a global's, whatever class of the name another module
+    // exports, and one it declares as a value names no class the walk can tell
+    /// What a field holds that a `new` on `constructor` initializes: no type of the tree where the file shows none.
+    fn constructed_by(&mut self, constructor: Node<'_>) -> Option<Held> {
+        let first = &self.source[named_from(constructor)?.byte_range()];
+        let names_a_class = matches!(
+            self.binding(first),
+            Some(Binding::Type | Binding::Definition | Binding::Namespace)
+        );
+        Some(if names_a_class {
+            Held::Type((constructor.start_byte(), constructor.end_byte()))
+        } else {
+            self.held_through("|".to_owned())
+        })
     }
 
     // constraint: `this` is the class in a static member and its instance in any other, past the member's name, as its

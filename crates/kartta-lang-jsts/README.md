@@ -71,9 +71,11 @@ A `!` asserts nothing of the type, so `p!` names what `p` names, and `opened()!`
 A call on a field of `this`, `this.shape.area()`, names the types a parameter with the field's annotation names. The
 class around the call declares the field, above the call or below it: a static property for a call in a static member,
 and any other property or a parameter property of the constructor for a call in any other member. A field without an
-annotation, one declared under a computed name and one a base class declares name no type. A function that declares its
-own `this` reads no field, nor does a function expression a field holds. A call in a class's `extends` clause, in a
-member's decorator or in a member's computed name reads no field of that class.
+annotation has a type where a `new` of a named class that the file declares or imports initializes it,
+`shape = new Shape()`, or a call whose function has a return annotation; any other initializer gives no type. A field
+declared under a computed name and one a base class declares name no type. A function that declares its own `this` reads
+no field, nor does a function expression a field holds. A call in a class's `extends` clause, in a member's decorator or
+in a member's computed name reads no field of that class.
 
 A call on a value that names no type can mean the definition of its name in the file, or one the repository does not
 hold: `$(el).contents()` beside a `contents` method. So it binds the file's definition as likely, or

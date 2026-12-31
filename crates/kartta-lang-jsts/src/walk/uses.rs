@@ -259,11 +259,22 @@ fn literal_type(object: Node<'_>) -> Option<Span> {
 }
 
 pub(super) fn constructed_type(declarator: Node<'_>) -> Option<Span> {
-    let constructor = declarator
-        .child_by_field_name("value")
+    annotated_type(constructor_of(declarator)?)
+}
+
+/// What the `new` that initializes a declaration is written on.
+pub(super) fn constructor_of(declaration: Node<'_>) -> Option<Node<'_>> {
+    (declaration.child_by_field_name("value"))
         .filter(|value| value.kind() == "new_expression")?
-        .child_by_field_name("constructor")?;
-    annotated_type(constructor)
+        .child_by_field_name("constructor")
+}
+
+/// The first name of a name, qualified or not: `ns` of `ns.Shape`.
+pub(super) fn named_from(mut path: Node<'_>) -> Option<Node<'_>> {
+    while path.kind() == "member_expression" {
+        path = path.child_by_field_name("object")?;
+    }
+    (path.kind() == "identifier").then_some(path)
 }
 
 // constraint: a type names an owner only where it is one name, qualified or not, its type arguments aside

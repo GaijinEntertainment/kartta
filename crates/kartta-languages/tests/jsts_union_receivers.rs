@@ -187,10 +187,96 @@ fn a_call_on_a_field_of_this_binds_as_one_on_a_parameter_of_its_annotation() {
 }
 
 #[test]
-fn a_call_on_a_field_without_an_annotation_binds_by_the_name_of_the_method_alone() {
-    for field in reached_through_a_field("p = find('')", "this.p.getUri(true)") {
-        assert_eq!(field, [Err(Miss::Ambiguous)]);
+fn a_call_on_a_field_without_an_annotation_binds_as_one_on_a_parameter_of_its_initializer_s_type() {
+    for (initializer, annotation) in [
+        ("find('')", "Project"),
+        ("new Project()", "Project"),
+        ("new Issue()", "Issue"),
+        ("new Remote()", "Remote"),
+        ("new Map()", "Map"),
+    ] {
+        let parameter = reached_through(&format!("p: {annotation}"), "p.getUri(true)");
+        for field in reached_through_a_field(&format!("p = {initializer}"), "this.p.getUri(true)") {
+            assert_eq!(field, parameter, "{initializer}");
+        }
     }
+    for (outside, miss) in [
+        ("p = new Remote()", Miss::ExternalImport),
+        ("p = new Map()", Miss::NotAdmitted),
+    ] {
+        for field in reached_through_a_field(outside, "this.p.getUri(true)") {
+            assert_eq!(field, [Err(miss)], "{outside}");
+        }
+    }
+}
+
+#[test]
+fn a_field_a_call_initializes_has_a_type_only_from_the_function_s_return_annotation() {
+    for (returned, bound) in [
+        (": Project", project()),
+        (
+            "",
+            vec![Ok(("Issue.getUri".to_owned(), confidence::UNIQUE))],
+        ),
+    ] {
+        let source = format!(
+            "function made(){returned} {{\n  return new Project();\n}}\n\nexport class Panel {{\n  \
+             private p = made();\n  f(): string {{\n    return this.p.getUri(true);\n  }}\n}}\n"
+        );
+        assert_eq!(reached_from(&source), bound, "{returned}");
+    }
+}
+
+#[test]
+fn a_field_a_global_class_constructs_reaches_no_namesake_another_module_exports() {
+    let (_tree, engine) = build(&[
+        (
+            "decoy.ts",
+            "export class Map {\n  getUri(short: boolean): string {\n    return '';\n  }\n}\n",
+        ),
+        (
+            "caller.ts",
+            "export class Panel {\n  p = new Map<string, string>();\n  \
+             f(): string {\n    return this.p.getUri(true);\n  }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(reached(&engine, "f"), [Err(Miss::NotAdmitted)]);
+}
+
+#[test]
+fn a_method_reaches_the_class_a_field_constructs_and_not_itself() {
+    let (_tree, engine) = build(&[
+        (
+            "shape.ts",
+            "export class Shape {\n  area(): number { return 1; }\n}\n",
+        ),
+        (
+            "panel.ts",
+            "import { Shape } from \"./shape\";\nexport class Panel {\n  private shape = new Shape();\n  \
+             area(): number { return this.shape.area(); }\n  \
+             local(): number { const shape = new Shape(); return shape.area(); }\n}\n",
+        ),
+    ]);
+    let (_, graph) = engine
+        .graph_of("panel.ts")
+        .expect("a language claims the file");
+    let sites = graph.call_sites("panel.ts").expect("the file is held");
+    let bound: Vec<(&str, &str, u8)> = (sites.iter())
+        .filter(|site| site.callee == "area")
+        .filter_map(|site| {
+            let (method, confidence) = site.binding.ok()?;
+            Some((site.caller.name, method.qualified_name, confidence))
+        })
+        .collect();
+
+    assert_eq!(
+        bound,
+        [
+            ("area", "Shape.area", confidence::RECEIVER),
+            ("local", "Shape.area", confidence::RECEIVER),
+        ]
+    );
 }
 
 #[test]
@@ -409,6 +495,7 @@ fn a_call_on_a_value_of_a_type_two_files_declare_reaches_the_one_the_caller_impo
             "function f(p?: Project | string): string {\n  return p.getUri(true);\n}",
             "function f(): string {\n  const p: Project = read();\n  return p.getUri(true);\n}",
             "class Panel {\n  p: Project;\n  f(): string {\n    return this.p.getUri(true);\n  }\n}",
+            "class Panel {\n  p = new Project();\n  f(): string {\n    return this.p.getUri(true);\n  }\n}",
         ] {
             let caller = format!("import {{ Project }} from './{module}.js';\n\nexport {body}\n");
             let (_tree, engine) = build(&[

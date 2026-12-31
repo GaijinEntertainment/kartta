@@ -1088,7 +1088,8 @@ fn a_call_on_a_name_asserted_not_null_records_the_receiver_of_the_name() {
 fn a_call_on_a_field_of_this_names_the_types_its_annotation_names() {
     let extraction = extracted(
         "src/panel.ts",
-        r"export class Panel<T> {
+        r"import { Shape } from './shape';
+export class Panel<T> {
   above() { this.shape.a(); }
   private readonly shape: Shape = new Circle();
   static shared: Shape;
@@ -1137,7 +1138,7 @@ fn a_call_on_a_field_of_this_names_the_types_its_annotation_names() {
         ("k", "|"),
         ("l", ""),
         ("m", ""),
-        ("n", ""),
+        ("n", "| Shape"),
         ("o", ""),
         ("p", "Shape::next()"),
         ("q", "Shape::next()"),
@@ -1152,10 +1153,116 @@ fn a_call_on_a_field_of_this_names_the_types_its_annotation_names() {
 }
 
 #[test]
+fn a_field_without_an_annotation_holds_what_its_initializer_gives() {
+    let class = r"import { Shape, Task, Size } from './shapes';
+import * as ns from './shapes';
+const picked = pick();
+class Panel {
+  shape = new Shape();
+  static shape = new Task();
+  opened = opened();
+  grown = this.shape.grown();
+  static grown = this.shape.grown();
+  inner = this.held.inner();
+  named = new ns.Shape();
+  literal = { area() {} };
+  global = new Map();
+  computed = new (shapes())();
+  picked = new picked();
+  constructor(held, opened) { this.shape.a(); }
+  instance() {
+    this.shape.b(); this.opened.c(); this.grown.d(); this.inner.e(); this.named.f(); this.literal.g();
+    this.global.k(); this.computed.l(); this.picked.m();
+  }
+  static side() { this.shape.h(); this.grown.i(); this.opened.j(); }
+}
+";
+    let typed = class.replace(
+        "held, opened",
+        "private held: Shape, opened: () => Shape, readonly size = new Size(), readonly from = held.from(), \
+         readonly made = opened()",
+    );
+    let owned =
+        |(callee, receiver): (&str, Option<&str>)| (callee.to_owned(), receiver.map(str::to_owned));
+    let receivers = |path: &str, source: &str| -> Vec<(String, Option<String>)> {
+        (calls(&extracted(path, source)).into_iter())
+            .filter(|(callee, _)| callee.len() == 1)
+            .map(owned)
+            .collect()
+    };
+    let expected = |inner| {
+        [
+            ("a", "| Shape"),
+            ("b", "| Shape"),
+            ("c", "opened()"),
+            ("d", "Shape::grown()"),
+            ("e", inner),
+            ("f", "| ns.Shape"),
+            ("g", ""),
+            ("k", "|"),
+            ("l", ""),
+            ("m", "|"),
+            ("h", "| Task"),
+            ("i", "Task::grown()"),
+            ("j", ""),
+        ]
+        .map(|(callee, receiver)| owned((callee, Some(receiver))))
+    };
+
+    assert_eq!(receivers("src/panel.js", class), expected(""));
+    let assigned = class.replace("class Panel", "exports.Panel = class");
+    assert_eq!(receivers("src/panel.js", &assigned), expected(""));
+    let returned = format!(
+        "{}}}\n",
+        class.replace("class Panel", "function made() {\n  return class")
+    );
+    assert_eq!(receivers("src/panel.js", &returned), expected(""));
+    assert_eq!(
+        receivers("src/panel.ts", &typed),
+        expected("Shape::inner()")
+    );
+    let defaults = typed.replace(
+        "this.shape.a();",
+        "this.size.a(); this.from.b(); this.made.c();",
+    );
+    assert_eq!(
+        receivers("src/panel.ts", &defaults)[..3],
+        [("a", "| Size"), ("b", "Shape::from()"), ("c", "")]
+            .map(|(callee, receiver)| owned((callee, Some(receiver))))
+    );
+}
+
+#[test]
+fn a_field_with_an_annotation_holds_the_type_it_spells_whatever_its_initializer() {
+    for (annotation, receiver) in [
+        ("Shape", "| Shape"),
+        ("Shape | undefined", "| Shape"),
+        ("Shape | Task", "| Shape | Task"),
+        ("string", "|"),
+        ("any", ""),
+        ("Readonly<Shape>", ""),
+    ] {
+        for value in ["new Circle()", "opened()"] {
+            for declared in [
+                format!("shape: {annotation} = {value};"),
+                format!("constructor(readonly shape: {annotation} = {value}) {{}}"),
+            ] {
+                let source =
+                    format!("class Panel {{\n  {declared}\n  run() {{ this.shape.area(); }}\n}}\n");
+                let extraction = extracted("src/panel.ts", &source);
+                let area = (calls(&extraction).into_iter()).find(|&(callee, _)| callee == "area");
+                assert_eq!(area, Some(("area", Some(receiver))), "{declared}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_call_on_a_field_of_this_reads_the_class_whose_instance_this_is() {
     let extraction = extracted(
         "src/panel.ts",
-        r"export class Panel {
+        r"import { Task } from './task';
+export class Panel {
   shape: Shape;
   both: Shape;
   static both: Task;
@@ -1216,7 +1323,7 @@ function free() { this.shape.m(); }
             ("y", "| Task"),
             ("q", ""),
             ("r", "| Task"),
-            ("s", ""),
+            ("s", "| Task"),
             ("t", ""),
             ("u", "| Shape"),
             ("v", "| Task"),
