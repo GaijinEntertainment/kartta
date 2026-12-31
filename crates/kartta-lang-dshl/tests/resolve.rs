@@ -1,6 +1,6 @@
-//! How a DSHL extraction resolves against the repository: the file each `include` names, by the nearest path that
-//! ends in its spelling, the file beside the including file first for an HLSL `#include`, and an import where none
-//! does.
+//! How a DSHL extraction resolves against the repository: the file each `include` names, by the build configurations
+//! that search a directory above the including file, else by the nearest path that ends in its spelling, the file
+//! beside the including file first for an HLSL `#include`, and an import where none does.
 
 use kartta_lang::{Extraction, Language, MemoryRepository};
 use kartta_lang_dshl::Dshl;
@@ -148,6 +148,226 @@ fn a_file_including_itself_adds_no_include() {
 
     assert_eq!(includes(&extraction), Vec::<&str>::new());
     assert_eq!(imports(&extraction), Vec::<&str>::new());
+}
+
+const SAMPLES: [(&str, &str); 6] = [
+    ("common/shaders/clouds.dshl", ""),
+    ("common/shaders/fog.dshl", ""),
+    ("samples/sky/shaders/source/clouds.dshl", ""),
+    ("samples/sky/shaders/source/sun.dshl", ""),
+    ("samples/gi/shaders/source/shadow.dshl", ""),
+    ("samples/gi/shaders/source/deep/probe.dshl", ""),
+];
+
+fn taken_with(configurations: &[(&str, &str)], source: &str, path: &str) -> Option<String> {
+    let dshl = Dshl::new();
+    let tree = MemoryRepository::new(SAMPLES.iter().chain(configurations).copied());
+    let extraction = (dshl.resolver(&tree)).resolve(dshl.extract(source.as_bytes()), path, &tree);
+
+    (extraction.includes.first()).map(|include| include.target.clone())
+}
+
+const CLOUDS: &str = "include \"clouds.dshl\"\n";
+const SHADOW: &str = "samples/gi/shaders/source/shadow.dshl";
+const COMMON: Option<&str> = Some("common/shaders/clouds.dshl");
+const SKY: Option<&str> = Some("samples/sky/shaders/source/clouds.dshl");
+
+#[test]
+fn the_directories_a_configuration_states_find_an_include_before_nearness() {
+    let stated = "incDir:t=\"./source\"\nincDir:t=\"../../../common/shaders\"\n";
+    for (name, content) in [
+        ("include_dirs.blk", stated.to_owned()),
+        ("quoted.blk", stated.replace("incDir", "\"incDir\"")),
+        ("bare.blk", stated.replace('"', "")),
+        ("windows.BLK", stated.replace('/', "\\")),
+        (
+            "source.blk",
+            "source{\n  includePath:t=\"../../../common/shaders\"\n}\n".to_owned(),
+        ),
+        (
+            "mounted.blk",
+            "mountPoint:t=\"..\"\nincDir:t=\"../../common/shaders\"\n".to_owned(),
+        ),
+    ] {
+        let path = format!("samples/gi/shaders/{name}");
+        assert_eq!(
+            taken_with(&[(&path, &content)], CLOUDS, SHADOW).as_deref(),
+            COMMON,
+            "{name}"
+        );
+    }
+    assert_eq!(taken_with(&[], CLOUDS, SHADOW).as_deref(), SKY);
+
+    let hlsl = "shader s { hlsl(ps) {\n#include \"clouds.dshl\"\n} }\n";
+    assert_eq!(
+        taken_with(&[("samples/gi/shaders/a.blk", stated)], hlsl, SHADOW).as_deref(),
+        COMMON,
+        "an HLSL include with no file beside its includer"
+    );
+    assert_eq!(taken_with(&[], hlsl, SHADOW).as_deref(), SKY);
+}
+
+#[test]
+fn a_directory_no_configuration_states_where_the_compiler_reads_it_leaves_nearness() {
+    for content in [
+        "//incDir:t=\"../../../common/shaders\"\n",
+        "/* incDir:t=\"../../../common/shaders\" */\n",
+        "note:t=\"incDir:t=../../../common/shaders\"\n",
+        "Compile{ incDir:t=\"../../../common/shaders\"; }\n",
+        "source{ incDir:t=\"../../../common/shaders\"; }\n",
+        "includePath:t=\"../../../common/shaders\"\n",
+        "source{ source{ includePath:t=\"../../../common/shaders\"; } }\n",
+        "source{ mountPoint:t=\"..\"; }\nincDir:t=\"../../common/shaders\"\n",
+        "incDir:t=\"../../../missing\"\n",
+        "include \"missing.blk\"\n",
+        "include \"dirs.blk\"\n",
+        "incDir:i=1\n",
+    ] {
+        assert_eq!(
+            taken_with(&[("samples/gi/shaders/dirs.blk", content)], CLOUDS, SHADOW).as_deref(),
+            SKY,
+            "{content}"
+        );
+    }
+}
+
+#[test]
+fn a_configuration_states_its_directories_from_its_own_place_through_the_files_it_includes() {
+    let configurations = [
+        (
+            "samples/gi/shaders/shaders_dx11.blk",
+            "include \"../../../common/build/dirs.blk\"\nsource{ include common_list.blk\n}\n",
+        ),
+        (
+            "samples/gi/shaders/common_list.blk",
+            "includePath:t=\"../../../common/shaders\"\n",
+        ),
+        (
+            "common/build/dirs.blk",
+            "incDir:t=\"../../sky/shaders/source\"\n",
+        ),
+    ];
+
+    assert_eq!(taken_with(&configurations, CLOUDS, SHADOW).as_deref(), SKY);
+    assert_eq!(
+        taken_with(&configurations[..2], CLOUDS, SHADOW).as_deref(),
+        COMMON
+    );
+}
+
+#[test]
+fn the_first_directory_that_holds_the_spelling_finds_the_include() {
+    let common = "incDir:t=\"../../../common/shaders\"\n";
+    let sky = "incDir:t=\"../../sky/shaders/source\"\n";
+    for (content, taken) in [
+        ([common, sky].concat(), COMMON),
+        ([sky, common].concat(), SKY),
+        (
+            [
+                "source{ includePath:t=\"../../../common/shaders\"; }\n",
+                sky,
+            ]
+            .concat(),
+            SKY,
+        ),
+    ] {
+        assert_eq!(
+            taken_with(&[("samples/gi/shaders/a.blk", &content)], CLOUDS, SHADOW).as_deref(),
+            taken,
+            "{content}"
+        );
+    }
+}
+
+#[test]
+fn a_spelling_with_directories_is_looked_up_below_each_directory() {
+    let found = taken_with(
+        &[
+            ("samples/gi/shaders/a.blk", "incDir:t=\"../../../common\"\n"),
+            ("samples/shaders/clouds.dshl", ""),
+        ],
+        "include \"shaders/clouds.dshl\"\n",
+        SHADOW,
+    );
+
+    assert_eq!(found.as_deref(), COMMON);
+}
+
+#[test]
+fn configurations_that_find_different_copies_leave_an_include_to_the_nearest_copy_one_of_them_finds()
+ {
+    let own_first = "incDir:t=\"./source\"\nincDir:t=\"../../../common/shaders\"\n";
+    let gi = ("samples/gi/shaders/a.blk", own_first);
+    let gi_copy = ("samples/gi/shaders/source/clouds.dshl", "");
+    let sky = ("samples/sky/shaders/a.blk", own_first);
+    let library = ("common/shaders/a.blk", "incDir:t=\".\"\n");
+    let shared = "common/shaders/fog.dshl";
+
+    assert_eq!(
+        taken_with(&[gi_copy, gi, sky, library], CLOUDS, shared).as_deref(),
+        COMMON,
+        "the library finds the nearest"
+    );
+    assert_eq!(
+        taken_with(&[gi_copy, gi, sky], CLOUDS, shared),
+        None,
+        "each sample finds its own copy"
+    );
+    assert_eq!(
+        taken_with(&[gi_copy, gi], CLOUDS, shared).as_deref(),
+        Some(gi_copy.0),
+        "one sample alone finds its own copy"
+    );
+}
+
+#[test]
+fn a_configuration_that_finds_no_file_has_no_say_in_an_include() {
+    let configurations = [
+        ("samples/gi/shaders/a.blk", "incDir:t=\"./source\"\n"),
+        (
+            "samples/gi/shaders/b.blk",
+            "incDir:t=\"../../../common/shaders\"\n",
+        ),
+    ];
+
+    assert_eq!(
+        taken_with(&configurations, CLOUDS, SHADOW).as_deref(),
+        COMMON
+    );
+}
+
+#[test]
+fn a_configuration_that_searches_no_directory_above_a_file_has_no_say_in_its_includes() {
+    let common = "incDir:t=\"../../../common/shaders\"\n";
+
+    assert_eq!(
+        taken_with(&[("samples/sky/shaders/a.blk", common)], CLOUDS, SHADOW).as_deref(),
+        SKY
+    );
+    assert_eq!(
+        taken_with(&[("samples/gi/shaders/a.blk", common)], CLOUDS, SHADOW).as_deref(),
+        COMMON
+    );
+}
+
+#[test]
+fn an_include_no_stated_directory_holds_takes_the_file_beside_its_includer() {
+    let copies = [
+        ("samples/gi/shaders/source/deep/noise.dshl", ""),
+        ("samples/gi/shaders/source/deep/inner/noise.dshl", ""),
+        ("samples/gi/shaders/a.blk", "incDir:t=\"./source\"\n"),
+    ];
+    let including = "samples/gi/shaders/source/deep/probe.dshl";
+
+    assert_eq!(
+        taken_with(&copies, "include \"noise.dshl\"\n", including).as_deref(),
+        Some("samples/gi/shaders/source/deep/noise.dshl")
+    );
+    assert_eq!(
+        taken_with(&copies[..2], "include \"noise.dshl\"\n", including),
+        None,
+        "without a configuration the two copies are equally near"
+    );
 }
 
 #[test]

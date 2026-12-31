@@ -293,7 +293,7 @@ lost, and what would reopen it.
 - [3.144 Record no Quirrel call through a parameter or a local](/design-docs/adr/3.144-quirrel-value-calls.md)
 - [3.145 List the methods the game engine binds on Quirrel's native values](/design-docs/adr/3.145-quirrel-runtime-methods.md)
 - [3.146 Read the BLK mount table from the files that state it by name](/design-docs/adr/3.146-blk-mount-table.md)
-- [3.147 Resolve a DSHL include to the nearest file of its spelling](/design-docs/adr/3.147-dshl-include-lookup.md)
+- [3.147 Resolve a DSHL include to the nearest file of its spelling that a build configuration finds](/design-docs/adr/3.147-dshl-include-lookup.md)
 - [3.150 Resolve a Go import to the package the go command builds](/design-docs/adr/3.150-go-import-resolution.md)
 - [3.155 Own a PHP member by its type's bare name](/design-docs/adr/3.155-php-member-owners.md)
 - [3.156 Name a PHP anonymous class by the names that lead to it](/design-docs/adr/3.156-php-anonymous-classes.md)
