@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use kartta_lang::tree::{line, named_child_nodes, preorder, signature_from, text};
 use kartta_lang::{
-    Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags,
-    SymbolId, SymbolKind, UseRef,
+    Access, Banner, CallRef, FILE_SCOPE, LocalCall, RawDirective, RawExtraction, Receiver, Symbol,
+    SymbolFlags, SymbolId, SymbolKind, UseRef,
 };
 use tree_sitter::{Node, Tree};
 
@@ -41,9 +41,12 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
 }
 
 struct Scope<'a> {
+    body_start: usize,
     end: usize,
     id: SymbolId,
     locals: HashMap<&'a [u8], Local>,
+    member_name: Option<&'a [u8]>,
+    has_owner_as_this: bool,
 }
 
 // constraint: a parameter or a local holds a value under a name of its own, and a call of it calls whatever the value
@@ -210,8 +213,41 @@ impl<'a> Emitter<'a> {
                     self.push_value_use(name, true);
                 }
             }
+            "field_access_expression" => self.own_slot_use(parent, field, child),
             _ => {}
         }
+    }
+
+    // constraint: `this` is a parameter of every function, and only a call through the container that holds the
+    // function gives it that container (`CodeGenVisitor::compileFunc`, `visitCallExpr`); `<-` and `delete` on an
+    // instance throw unless its class takes them itself (`SQVM::NewSlot`, `SQVM::DeleteSlot`)
+    fn own_slot_use(&mut self, parent: &str, field: Option<&str>, slot: Node<'_>) {
+        if !(self.scope_running(slot)).is_some_and(|scope| scope.has_owner_as_this)
+            || slot.child_by_field_name("receiver").map(|r| r.kind()) != Some("this")
+        {
+            return;
+        }
+        let access = match (parent, field) {
+            ("call_expression", Some("callee")) | ("newslot_expression", Some("left")) => return,
+            ("unary_expression", _) if is_deleted(slot) => return,
+            ("assignment_expression", Some("left")) => Access::Write,
+            ("compound_assignment_expression", Some("left")) | ("increment_expression", _) => {
+                Access::Update
+            }
+            _ => Access::Read,
+        };
+        let Some(name) = (slot.child_by_field_name("field")).filter(|name| !name.is_missing())
+        else {
+            return;
+        };
+        let mut used = UseRef::new(
+            self.site(),
+            text(name, self.source),
+            Receiver::Own,
+            start_line(name),
+        );
+        used.access = access;
+        self.raw.uses.push(used);
     }
 
     // constraint: Squirrel's `class C extends B` is no Quirrel, whose grammar reads `extends` there as a name inside an
@@ -229,10 +265,15 @@ impl<'a> Emitter<'a> {
             return;
         }
 
+        let receiver = if !from_root && self.names_the_running_member(name) {
+            Receiver::Own
+        } else {
+            Receiver::Bare
+        };
         self.raw.uses.push(UseRef::new(
             self.site(),
             text(name, self.source),
-            Receiver::Bare,
+            receiver,
             start_line(name),
         ));
     }
@@ -457,11 +498,39 @@ impl<'a> Emitter<'a> {
         self.scopes.last().map_or(FILE_SCOPE, |scope| scope.id)
     }
 
+    // constraint: a default argument runs in the function around the one that declares it
+    // (`CodeGenVisitor::compileFunc`)
+    fn scope_running(&self, node: Node<'_>) -> Option<&Scope<'a>> {
+        (self.scopes.last()).filter(|scope| scope.body_start <= node.start_byte())
+    }
+
+    // constraint: a function reads its own name as itself where no local has it, and a function inside it does not
+    // (`CodeGenVisitor::visitId`)
+    fn names_the_running_member(&self, name: Node<'_>) -> bool {
+        let spelled = &self.source[name.byte_range()];
+        self.scope_running(name).is_some_and(|scope| {
+            scope.member_name == Some(spelled) && !scope.locals.contains_key(spelled)
+        })
+    }
+
+    // constraint: a function value with no symbol of its own shares the id of the function around it
     fn open_scope(&mut self, callable: Node<'_>, id: SymbolId) {
+        let is_a_member = (self.raw.symbols.get(id.0 as usize))
+            .is_some_and(|symbol| symbol.owner.is_some() && id != self.site());
+        let takes_the_member_s_this = (self.scope_running(callable))
+            .is_some_and(|around| around.has_owner_as_this)
+            && is_bound_to_this(callable, self.source);
+        let member_name = (callable.child_by_field_name("name"))
+            .filter(|_| is_a_member)
+            .map(|name| &self.source[name.byte_range()]);
         self.scopes.push(Scope {
+            body_start: (callable.child_by_field_name("body"))
+                .map_or_else(|| callable.end_byte(), |body| body.start_byte()),
             end: callable.end_byte(),
             id,
             locals: declared_names(callable, self.source),
+            member_name,
+            has_owner_as_this: is_a_member || takes_the_member_s_this,
         });
     }
 
@@ -541,6 +610,11 @@ impl<'a> Emitter<'a> {
             self.exports.call(callee, self.source);
         }
         match callee.kind() {
+            "identifier" if self.names_the_running_member(callee) => {
+                let member = self.site();
+                let call = LocalCall::new(member, member, start_line(node));
+                self.raw.local_calls.push(call);
+            }
             "identifier" => self.bare_call(node, text(callee, self.source)),
             "root_table_access" => {
                 if let Some(name) = field_text(callee, "name", self.source) {
@@ -660,6 +734,22 @@ fn is_value_position(parent: &str, field: Option<&str>) -> bool {
         | "type_annotation" => false,
         _ => !matches!(field, Some("name" | "key" | "alias" | "index")),
     }
+}
+
+fn is_bound_to_this(callable: Node<'_>, source: &[u8]) -> bool {
+    std::iter::successors(callable.parent(), Node::parent)
+        .find(|around| around.kind() != "parenthesized_expression")
+        .filter(|access| field_text(*access, "field", source).as_deref() == Some("bindenv"))
+        .and_then(|bindenv| bindenv.parent())
+        .and_then(|call| call.child_by_field_name("arguments"))
+        .and_then(|arguments| arguments.named_child(0))
+        .is_some_and(|environment| environment.kind() == "this")
+}
+
+fn is_deleted(operand: Node<'_>) -> bool {
+    (operand.parent())
+        .and_then(|unary| unary.child_by_field_name("operator"))
+        .is_some_and(|operator| operator.kind() == "delete")
 }
 
 // constraint: a parameter, or a local a body declares anywhere, hides its name in the whole body, as no use before a

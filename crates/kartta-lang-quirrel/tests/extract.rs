@@ -126,10 +126,10 @@ fn quirrel_claims_files_with_the_nut_extension_in_any_case() {
 }
 
 #[test]
-fn a_bare_call_in_a_member_reaches_the_class_first() {
+fn a_bare_name_in_a_member_reaches_no_member() {
     let conventions = Quirrel::new().conventions();
     let mut expected = Conventions::default();
-    expected.own_members = OwnMembers::First;
+    expected.own_members = OwnMembers::Unreached;
     expected.runtime_methods = conventions.runtime_methods;
     expected.unrecorded_definitions = conventions.unrecorded_definitions;
     expected.included_runtime_members = IncludedRuntimeMembers::SpelledOrOwn;
@@ -318,6 +318,57 @@ subscribe(\"ready\", ::handler)
             ("handler", FILE_SCOPE, 7),
         ]
     );
+}
+
+/// The names and accesses of the uses through `this` in `source`.
+fn own_uses(source: &str) -> Vec<(String, Access)> {
+    (extract(source).uses.into_iter())
+        .filter(|used| used.receiver == Receiver::Own)
+        .map(|used| (used.name, used.access))
+        .collect()
+}
+
+#[test]
+fn a_slot_of_this_is_a_use_with_the_access_its_expression_makes() {
+    for (written, access) in [
+        ("this.x = 1", Some(Access::Write)),
+        ("this.x += 1", Some(Access::Update)),
+        ("this.x++", Some(Access::Update)),
+        ("--this.x", Some(Access::Update)),
+        ("return this.x", Some(Access::Read)),
+        ("return this?.x", Some(Access::Read)),
+        ("return -this.x", Some(Access::Read)),
+        ("this.x.f()", Some(Access::Read)),
+        ("this.x.y = 1", Some(Access::Read)),
+        ("this.x[0] <- 1", Some(Access::Read)),
+        ("delete this.x.y", Some(Access::Read)),
+        ("this.x <- 1", None),
+        ("delete this.x", None),
+        ("this.x()", None),
+        ("this[k]", None),
+        ("other.x = 1", None),
+    ] {
+        let expected = Vec::from_iter(access.map(|access| ("x".to_owned(), access)));
+        for source in [
+            format!("class C {{\n  function f(k, other) {{ {written} }}\n}}\n"),
+            format!("let t = {{\n  function f(k, other) {{ {written} }}\n}}\n"),
+        ] {
+            assert_eq!(own_uses(&source), expected, "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_slot_of_this_in_a_function_of_no_class_and_no_module_table_is_no_use() {
+    for source in [
+        "print(this.x)\n",
+        "function f() { return this.x }\n",
+        "let f = @() this.x\n",
+        "let t = {\n  f = @() this.x\n}\n",
+        "run(class {\n  function f() { return this.x }\n})\n",
+    ] {
+        assert_eq!(own_uses(source), [], "{source}");
+    }
 }
 
 #[test]

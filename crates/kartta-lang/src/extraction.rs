@@ -21,7 +21,7 @@ pub struct RawExtraction {
     pub folded_declarations: Vec<FoldedDeclaration>,
     /// The calls in the file, unresolved, except those in `local_calls`.
     pub calls: Vec<CallRef>,
-    /// Calls the language's own scoping binds to a symbol in `local_symbols`.
+    /// Calls the language's own scoping binds to a symbol in `local_symbols`, or to their own caller.
     pub local_calls: Vec<LocalCall>,
     /// Uses of a name outside a call, unresolved; empty for a language that records none.
     pub uses: Vec<UseRef>,
@@ -149,7 +149,7 @@ pub struct Extraction {
     pub folded_declarations: Vec<FoldedDeclaration>,
     /// The calls in the file, unresolved, except those in `local_calls`.
     pub calls: Vec<CallRef>,
-    /// Calls the language's own scoping binds to a symbol in `local_symbols`.
+    /// Calls the language's own scoping binds to a symbol in `local_symbols`, or to their own caller.
     pub local_calls: Vec<LocalCall>,
     /// Uses of a name outside a call, unresolved.
     pub uses: Vec<UseRef>,
@@ -341,13 +341,13 @@ impl CallRef {
     }
 }
 
-/// A call the language's own scoping binds to a local symbol in scope.
+/// A call the language's own scoping binds to a local symbol in scope, or to its own caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct LocalCall {
     /// The symbol whose body makes the call, or [`FILE_SCOPE`](crate::FILE_SCOPE) at file scope.
     pub site_of: SymbolId,
-    /// The called local, a symbol in the extraction's `local_symbols`.
+    /// The called local, a symbol in the extraction's `local_symbols`, or `site_of` itself.
     pub local: SymbolId,
     /// The one-based line of the call, as [`CallRef::line`] says.
     pub line: u32,

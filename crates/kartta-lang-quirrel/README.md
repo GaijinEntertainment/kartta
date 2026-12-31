@@ -44,7 +44,16 @@ function of the repository.
 
 A name read where no call takes it, `subscribe("evt", onEvent)` or `{ onClick = handler }`, and that no parameter or
 local of an enclosing function declares, is a use of it. It binds a definition of its own file only: the graph does not
-keep the module that a `from` import or a destructured `require` takes a name from.
+keep the module that a `from` import or a destructured `require` takes a name from. A bare read or call reaches no
+member but the one whose own body holds it: `down(n - 1)` in the method `down` calls that method.
+
+A `this.total` that no call takes, in a member of a class or of a module's table, reads, writes or updates the field
+`total`. In a table that is the table's own slot. In a class it is the field the class declares, else the one the
+nearest class above it declares; a method assigned to a class outside its body, `Counter.reset <- function() {}`,
+reaches no field of a class above. In a function value inside a member `this` is what the caller hands over, so only
+one written `.bindenv(this)` reaches the field. `.bindenv(this)` on a function value with a name of its own,
+`function cb() {}`, binds nothing. `this.total <- 1`, `delete this.total`, a `this.total` in a default argument and a
+field used through any other value, `counter.total`, record nothing.
 
 ## Resolution
 

@@ -590,7 +590,8 @@ The fields of [`Stats`](#stats), and:
 - `kinds` (object, always): The definitions of each [`SymbolKind`](#symbolkind), keyed by its label, leaving out every
   kind the graph holds none of.
 - `calls` (integer, always): The calls written by name inside a definition.
-- `local_calls` (integer, always): The calls of a definition local to the caller's body.
+- `local_calls` (integer, always): The calls that a language's scoping binds to a definition local to the caller's body,
+  or to the caller itself.
 - `uses` (integer, always): The uses of a name outside a call inside a definition: the four counts below together.
 - `reads` (integer, always): The uses that read the value their name binds.
 - `writes` (integer, always): The uses that assign or delete the value without reading it.
