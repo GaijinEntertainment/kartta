@@ -1633,6 +1633,111 @@ export class Store {
     );
 }
 
+/// The symbol `shape` that `class` declares.
+fn declared_shape(class: &str) -> kartta_lang::Symbol {
+    symbol(&extracted("src/panel.ts", class), "shape").clone()
+}
+
+#[test]
+fn a_constructor_s_parameter_property_is_the_field_its_modifiers_declare_in_the_class_body() {
+    for written in [
+        "readonly shape: Shape",
+        "private shape: Shape",
+        "protected shape?: Shape | undefined",
+        "public shape = new Shape()",
+        "override shape: Shape",
+        "private readonly shape: () => Shape",
+        "private readonly shape = (by: number, at?: number): Shape => open()",
+        "@Inject(Shape)\n  private readonly shape: Shape",
+    ] {
+        let member = declared_shape(&format!("export class Panel {{\n\n  {written}\n}}\n"));
+        let parameter = declared_shape(&format!(
+            "export class Panel {{\n  constructor(\n  {written}\n  ) {{}}\n}}\n"
+        ));
+
+        assert_eq!(parameter, member, "{written}");
+        assert_eq!(parameter.qualified_name, "Panel.shape", "{written}");
+        assert_eq!(parameter.line, 3, "{written}");
+        assert_eq!(
+            parameter.exported,
+            !written.contains("private"),
+            "{written}"
+        );
+    }
+
+    let function = declared_shape(
+        "export class Panel { constructor(private shape = (by: number, at?: number) => by) {} }\n",
+    );
+    assert_eq!((function.fewest_arguments, function.most_arguments), (1, 2));
+}
+
+#[test]
+fn only_a_parameter_a_constructor_declares_with_a_modifier_is_a_field() {
+    let extraction = extracted(
+        "src/panel.ts",
+        r"export class Panel extends Base {
+  declare kept: Shape;
+  constructor(shape: Shape);
+  constructor(shape: Shape, size?: number);
+  constructor(private shape: Shape, wrong = () => 1, readonly { x }: Point, @Inject(Log) log: Log) {
+    super();
+    function inner(wrong = () => 1) {}
+    const Local = class { constructor(readonly nested: Shape) {} };
+  }
+  resize(private wrong = () => 1) {}
+}
+const literal = { constructor(private wrong = () => 1) {} };
+export default class { constructor(readonly named: Shape) {} }
+",
+    );
+
+    let fields: Vec<&str> = (extraction.symbols.iter())
+        .filter(|symbol| symbol.kind == SymbolKind::Field)
+        .map(|symbol| symbol.qualified_name.as_str())
+        .collect();
+    assert_eq!(
+        fields,
+        ["Panel.kept", "Panel.shape", "Local.nested", "default.named"]
+    );
+    assert!((extraction.symbols.iter()).all(|symbol| symbol.name != "wrong"));
+}
+
+#[test]
+fn a_function_a_parameter_property_defaults_to_makes_its_calls_as_the_field() {
+    let extraction = extracted(
+        "src/panel.ts",
+        r"export class Panel {
+  constructor(
+    private readonly shape: Shape,
+    private readonly arrow = () => { a(); this.shape.b(); this.c(); },
+    private readonly expression = function () { d(); this.shape.e(); },
+    plain = () => { f(); },
+  ) {
+    g(); this.shape.h();
+  }
+}
+",
+    );
+
+    let called: Vec<(&str, &str, Option<&str>)> = (attributed(&extraction).into_iter())
+        .zip(calls(&extraction))
+        .map(|((caller, callee), (_, receiver))| (caller, callee, receiver))
+        .collect();
+    assert_eq!(
+        called,
+        [
+            ("arrow", "a", None),
+            ("arrow", "b", Some("| Shape")),
+            ("arrow", "c", Some("Panel")),
+            ("expression", "d", None),
+            ("expression", "e", Some("")),
+            ("constructor", "f", None),
+            ("constructor", "g", None),
+            ("constructor", "h", Some("| Shape")),
+        ]
+    );
+}
+
 #[test]
 fn jsx_component_tags_become_call_edges() {
     let extraction = extracted(
