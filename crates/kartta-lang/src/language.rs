@@ -979,7 +979,9 @@ pub enum MemberCalls {
     /// takes a member alone, unless that file is generated, whose names say nothing of a type.
     NearbyFreeFunctionsUnlessTyped,
     /// Nothing: a Go member call calls a method or a field of its value and reaches a package's function only through
-    /// the import of the package, which binds before any tier that takes a member.
+    /// the import of the package, which binds before any tier that takes a member, and a PHP one looks its method up in
+    /// the class of its value or the class it names. Yet a function of the name, one local to a body included, counts
+    /// against the one callable of the name, so the call binds no lone member by its name alone beside it.
     Members,
     /// As [`MemberCalls::Members`], and where no member of the value's type answers the call, a function the type is
     /// extended by: one whose first entry of [`Symbol::parents`](crate::Symbol::parents) names the type it extends,

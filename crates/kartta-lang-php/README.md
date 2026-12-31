@@ -22,7 +22,10 @@ exported unless it is `private`.
 
 A call records its receiver. For a member call that is the variable, or the anonymous class the caller assigned to that
 variable. For a static call it is the scope, by the name PHP compiles a qualified one to. Where the receiver is an
-expression, the call records the empty receiver.
+expression, the call records the empty receiver. A member or a static call binds a member and never a free function.
+
+A closure assigned to a variable makes the calls in its body. PHP finds it through the variable alone, so no call and no
+callable string of its name binds it, and `$f()` is no recorded call.
 
 A static call's scope that names one class ends in `::`, `Logger::` for `Logger::log()` and `self::` for `self::log()`,
 so `self::log()` differs from a call on a value typed `self`. A value's type, `static`, `parent` and a trait's `self`
