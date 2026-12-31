@@ -4,7 +4,7 @@ use tree_sitter::Node;
 use super::calls::names_a_class;
 use super::context::literal_annotation;
 use super::{Binding, Emitter, Held, Span};
-use crate::syntax::{called_on, start_line};
+use crate::syntax::{start_line, uncommented_children, unwrapped};
 
 impl Emitter<'_> {
     // constraint: a member called or constructed is a call site already, and a JSX element's name is a call
@@ -12,9 +12,10 @@ impl Emitter<'_> {
         if caller == FILE_SCOPE || is_callee(member) {
             return;
         }
-        let (Some(object), Some(property)) =
-            (called_on(member), member.child_by_field_name("property"))
-        else {
+        let (Some(object), Some(property)) = (
+            member.child_by_field_name("object").map(unwrapped),
+            member.child_by_field_name("property"),
+        ) else {
             return;
         };
         if !matches!(
@@ -25,8 +26,7 @@ impl Emitter<'_> {
         }
         let receiver = match object.kind() {
             "this" => self.this_receiver(),
-            "identifier" => Receiver::Path(self.named_owner(object)),
-            _ => Receiver::Path(String::new()),
+            _ => Receiver::Path(self.value_owner(object).unwrap_or_default()),
         };
         let access = access_of(member);
         if let Some(literal) = self.literal_held_by(object) {
@@ -101,6 +101,23 @@ impl Emitter<'_> {
             Some(_) if in_its_own_member => Receiver::Own,
             Some(owner) => Receiver::Path(owner),
             None => Receiver::Path(String::new()),
+        }
+    }
+
+    // constraint: TypeScript gives a cast the type it names, whatever the value's own (checker.ts:38110,
+    // checkAssertionWorker), and a field of `this` the type a call on it is looked up in
+    /// The owner of a member read or written on `value`.
+    fn value_owner(&self, value: Node<'_>) -> Option<String> {
+        match value.kind() {
+            "identifier" => Some(self.named_owner(value)),
+            "member_expression" => {
+                (self.held_by_a_field(value)).filter(|held| !held.contains("()"))
+            }
+            "as_expression" => self.spelled_union(uncommented_children(value).nth(1)?),
+            "type_assertion" => {
+                self.spelled_union(uncommented_children(value.named_child(0)?).next()?)
+            }
+            _ => None,
         }
     }
 
