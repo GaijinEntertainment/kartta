@@ -48,7 +48,7 @@
 //!   ([ADR 3.112](/design-docs/adr/3.112-file-scope-names.md)); past the first level, the level's line counts them
 //!   too, first where the level holds no caller, and an answer that lists one there ends saying once that file-level
 //!   code has no caller, so a walk ends at its file. What the symbol's language records nowhere, a type's
-//!   uses as one or a kind of value's reads and writes, is said, and that it misses some uses of a shader field. A
+//!   uses as one or a kind of value's reads and writes, is said, and that it misses some uses of a field. A
 //!   type's section counts the impls that give it to types its implementors leave out, blanket impls and impls for
 //!   types outside the graph, and a file's the impls that give its traits to types outside the graph. A file's or a
 //!   span's section says what its language counts as including a file
