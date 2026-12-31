@@ -5,7 +5,8 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::HashSet;
 use kartta_lang::{
-    FILE_SCOPE, IncludeReach, MemberCalls, NamespaceTypes, ReceiverMembers, Receivers, SymbolKind,
+    Accessor, FILE_SCOPE, IncludeReach, MemberCalls, NamespaceTypes, ReceiverMembers, Receivers,
+    SymbolKind,
 };
 
 use crate::candidates::{Candidates, INDEXED_FROM};
@@ -126,6 +127,11 @@ impl<'g> Cascade<'g> {
         if self.conventions.base_receivers.contains(&spelled) {
             return Some(self.base_member(site, name));
         }
+        if self.conventions.receivers == Receivers::ReturnPaths
+            && let Some((owner, field)) = spelled.rsplit_once("::.")
+        {
+            return self.member_through_a_field(site, (owner, field), name);
+        }
         if spelled.starts_with('|') {
             return self.member_of_a_union(site, path, name);
         }
@@ -159,6 +165,26 @@ impl<'g> Cascade<'g> {
             return Some(self.owner_member(site, owned, name));
         }
         self.included_owner_member(site, owned, name)
+    }
+
+    /// The member of the type that the field `field` of `owner` holds, which the file that declares the field names, or
+    /// `None` where the path reaches no field of a known type.
+    fn member_through_a_field(
+        &self,
+        site: SymbolAt,
+        (owner, field): (&str, &str),
+        name: Str,
+    ) -> Option<Result<Bound, UseMiss>> {
+        let strings = &self.graph.strings;
+        let (mut at, _) = self
+            .path_member(site, strings.get(owner)?, strings.get(field)?)?
+            .ok()?;
+        if self.graph.sym(at).kind != SymbolKind::Field {
+            at = self.graph.accessor_of(at, Accessor::Getter)?;
+        }
+        let held = (self.graph.file(at.file).value_types(at.index))
+            .filter(|&held| !strings.resolve(held).starts_with('?'))?;
+        self.member_of_a_union(SymbolAt::new(at.file, FILE_SCOPE.0), held, name)
     }
 
     // constraint: TypeScript looks a property of a union up in each of its types

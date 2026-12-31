@@ -65,7 +65,7 @@ fn a_member_use_names_its_class_through_this_an_annotation_or_a_constructor() {
             ("grow", "LIMIT", Receiver::Bare, Access::Read, 15),
             ("grow", "timeout", path("Config"), Access::Write, 16),
             ("grow", "size", path("Pool"), Access::Read, 17),
-            ("grow", "timeout", path(""), Access::Read, 17),
+            ("grow", "timeout", path("Pool::.cfg"), Access::Read, 17),
             ("grow", "cfg", path("Pool"), Access::Read, 17),
         ]
     );

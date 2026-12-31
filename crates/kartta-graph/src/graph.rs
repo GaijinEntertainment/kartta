@@ -1234,6 +1234,16 @@ impl Graph {
         }
     }
 
+    /// Interns what the graph looks the owner of a use up by: the path up to the field it ends at, `Holder` of
+    /// `Holder::.sure`, and the types of a union.
+    fn intern_owner_of_a_use(&mut self, path: &str) {
+        let owner = path.rsplit_once("::.").map_or(path, |(owner, _)| {
+            self.strings.intern(owner);
+            owner
+        });
+        self.intern_types_of_a_union(owner);
+    }
+
     fn store_callables(&mut self, extraction: &Extraction) -> Box<[StoredCallable]> {
         let mut callables: Vec<StoredCallable> = extraction
             .callables
@@ -1368,7 +1378,7 @@ impl Graph {
                     }
                     Receiver::Own => UseReceiver::Own,
                     Receiver::Path(path) => {
-                        self.intern_types_of_a_union(path);
+                        self.intern_owner_of_a_use(path);
                         UseReceiver::Path((!path.is_empty()).then(|| self.strings.intern(path)))
                     }
                     _ => UseReceiver::Path(None),

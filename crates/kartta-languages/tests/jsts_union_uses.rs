@@ -8,6 +8,7 @@
 )]
 
 use std::fs;
+use std::time::Duration;
 
 use kartta::{Access, BuildOptions, Engine, Selector, SiteQuery, confidence};
 use tempfile::TempDir;
@@ -24,12 +25,18 @@ fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
     for (path, source) in files {
         fs::write(tree.path().join(path), source).expect("the file is written");
     }
+    let engine = engine_of(&tree);
+    (tree, engine)
+}
+
+fn engine_of(tree: &TempDir) -> Engine {
+    let mut options = BuildOptions::default();
+    options.stamps = true;
     let languages = kartta_languages::select(["typescript", "tsx", "javascript"])
         .expect("the languages are known");
-    let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
-        .expect("the tree builds");
+    let outcome = Engine::build(tree.path(), &options, languages, None).expect("the tree builds");
     assert!(outcome.errors.is_empty());
-    (tree, outcome.engine)
+    outcome.engine
 }
 
 /// The functions that use the member `name` of `path`, each with how it does and the confidence.
@@ -321,4 +328,101 @@ fn a_property_on_the_result_of_a_call_binds_the_member_of_the_type_the_call_retu
     );
     assert_eq!(users(&engine, "shapes.ts", "Square.sides"), []);
     assert_eq!(users(&engine, "user.ts", "Shape.sides"), []);
+}
+
+#[test]
+fn a_property_on_a_field_of_a_value_binds_the_member_of_the_type_of_the_field() {
+    let holders = "import { Shape as Renamed, Shape, Square } from './shapes';\nimport { find } from './makers';\n\n\
+         export class Base {\n  above: Shape = new Shape();\n}\n\n\
+         export class Holder<T> extends Base {\n  sure: Shape = new Shape();\n  either: Renamed | null = null;\n  \
+         made = new Shape();\n  found = find('');\n  both!: Shape | Square;\n  untyped;\n  text = '';\n  \
+         generic!: T;\n  handler = () => this.sure;\n\n  \
+         constructor(readonly kept: Shape) {}\n\n  \
+         get current(): Shape { return this.sure; }\n  \
+         set settable(value: Square) {}\n  \
+         get settable(): Shape { return this.sure; }\n  \
+         set written(value: Shape) {}\n  \
+         get later(): Promise<Shape | null> { return Promise.resolve(this.sure); }\n  \
+         give(): Shape { return this.sure; }\n  \
+         inherited() { return this.above.sides; }\n}\n\n\
+         export interface Held {\n  shape?: Shape;\n  text: string;\n  literal: { sides: number };\n}\n\n\
+         export function open(): Holder<Shape> {\n  return new Holder(new Shape());\n}\n";
+    let user = "import { Held, Holder, open } from './holders';\n\n\
+         class Shape {\n  sides = 0;\n}\n\n\
+         export function path(holder: Holder<Shape>) { return holder.sure.sides; }\n\
+         export function write(holder: Holder<Shape>) { holder.sure.sides = 5; }\n\
+         export function optional(held?: Held | null) { return held?.shape?.sides; }\n\
+         export function union(holder: Holder<Shape>) { return holder.either!.sides; }\n\
+         export function constructed() {\n  const holder = new Holder(new Shape());\n  return holder.made.sides;\n}\n\
+         export function getter(holder: Holder<Shape>) { return holder.current.sides; }\n\
+         export function setterFirst(holder: Holder<Shape>) { return holder.settable.sides; }\n\
+         export function kept(holder: Holder<Shape>) { return holder.kept.sides; }\n\
+         export function above(holder: Holder<Shape>) { return holder.above.sides; }\n\
+         export function local() {\n  const holder = open();\n  return holder.sure.sides;\n}\n\
+         export function direct() { return open().sure.sides; }\n\
+         export function cast(p: unknown) { return (p as Holder<Shape>).sure.sides; }\n\
+         export function none(holder: Holder<Shape>, held: Held) {\n  \
+         return [holder.both.sides, holder.untyped.sides, holder.text.sides, holder.generic.sides,\n    \
+         holder.handler.sides, holder.written.sides, holder.missing.sides, holder.found.sides,\n    \
+         holder.give.sides, holder.later.sides, held.text.sides, held.literal.sides];\n}\n";
+    let (_tree, engine) = build(&[
+        ("shapes.ts", NAMESAKES),
+        ("makers.ts", MAKERS),
+        ("holders.ts", holders),
+        ("user.ts", user),
+    ]);
+
+    assert_eq!(
+        users(&engine, "shapes.ts", "Shape.sides"),
+        [
+            ("inherited", Access::Read, confidence::RECEIVER),
+            ("path", Access::Read, confidence::RECEIVER),
+            ("write", Access::Write, confidence::RECEIVER),
+            ("optional", Access::Read, confidence::RECEIVER),
+            ("union", Access::Read, confidence::RECEIVER),
+            ("constructed", Access::Read, confidence::RECEIVER),
+            ("getter", Access::Read, confidence::RECEIVER),
+            ("setterFirst", Access::Read, confidence::RECEIVER),
+            ("kept", Access::Read, confidence::RECEIVER),
+            ("above", Access::Read, confidence::RECEIVER),
+            ("local", Access::Read, confidence::RECEIVER),
+            ("direct", Access::Read, confidence::RECEIVER),
+            ("cast", Access::Read, confidence::RECEIVER),
+        ]
+    );
+    assert_eq!(users(&engine, "shapes.ts", "Square.sides"), []);
+    assert_eq!(users(&engine, "user.ts", "Shape.sides"), []);
+}
+
+#[test]
+fn an_edit_of_the_file_that_declares_a_field_or_a_function_moves_the_uses_through_it() {
+    let declared = |ty: &str| {
+        format!(
+            "import {{ Shape, Square }} from './shapes';\n\nexport class Holder {{\n  sure!: {ty};\n}}\n\n\
+             export function find(): {ty} {{\n  return new {ty}();\n}}\n"
+        )
+    };
+    let user = "import { find, Holder } from './holders';\n\n\
+         export function path(holder: Holder) { return holder.sure.sides; }\n\
+         export function local() {\n  const found = find();\n  return found.sides;\n}\n";
+    let (tree, _) = build(&[
+        ("shapes.ts", NAMESAKES),
+        ("holders.ts", &declared("Shape")),
+        ("user.ts", user),
+    ]);
+    // constraint: a refresh trusts a stamp only once its file last changed over two seconds before the walk began
+    std::thread::sleep(Duration::from_millis(2100));
+    let mut engine = engine_of(&tree);
+    let both = [
+        ("path", Access::Read, confidence::RECEIVER),
+        ("local", Access::Read, confidence::RECEIVER),
+    ];
+    assert_eq!(users(&engine, "shapes.ts", "Shape.sides"), both);
+
+    fs::write(tree.path().join("holders.ts"), declared("Square")).expect("the file is written");
+    let refresh = (engine.refresh_paths(["holders.ts"], None)).expect("the refresh completes");
+
+    assert_eq!(refresh.errors().count(), 0);
+    assert_eq!(users(&engine, "shapes.ts", "Shape.sides"), []);
+    assert_eq!(users(&engine, "shapes.ts", "Square.sides"), both);
 }

@@ -170,7 +170,7 @@ impl Emitter<'_> {
         })
     }
 
-    fn held_receiver(&self, held: Held) -> String {
+    pub(super) fn held_receiver(&self, held: Held) -> String {
         match held {
             Held::Type((start, end)) => {
                 format!("| {}", String::from_utf8_lossy(&self.source[start..end]))

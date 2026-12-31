@@ -887,8 +887,9 @@ pub enum Receivers {
     /// binds as a receiver of that union does, its names read in the file of the definition that returns it. A chain
     /// goes on past it only where it names one type and no `?`.
     ///
-    /// A use's [`Receiver::Path`](crate::Receiver::Path) spells such a chain or such a union too. It binds a member of
-    /// the type the path reaches, and nothing where it reaches none.
+    /// A use's [`Receiver::Path`](crate::Receiver::Path) spells such a chain or such a union too, and can end at a
+    /// field of the owner that either reaches, `T::.f`, for the type that the field or the getter `f` holds. It binds a
+    /// member of the type the path reaches, and nothing where it reaches none.
     ///
     /// A receiver that starts with `..` spells a value whose type the calling file shows to lie outside the tree,
     /// `..Vec` with the type's name, or `..` alone where the file spells none. A path that starts at a type,
