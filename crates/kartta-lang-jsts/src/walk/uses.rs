@@ -110,8 +110,9 @@ impl Emitter<'_> {
     fn value_owner(&self, value: Node<'_>) -> Option<String> {
         match value.kind() {
             "identifier" => Some(self.named_owner(value)),
-            "member_expression" => {
-                (self.held_by_a_field(value)).filter(|held| !held.contains("()"))
+            "member_expression" => self.held_by_a_field(value),
+            "call_expression" | "await_expression" if !self.file_is_generated => {
+                self.returned_path(value)
             }
             "as_expression" => self.spelled_union(uncommented_children(value).nth(1)?),
             "type_assertion" => {
@@ -121,8 +122,9 @@ impl Emitter<'_> {
         }
     }
 
-    // constraint: a value the file declares names the type its declaration spells, or the types of its union, or none;
-    // any other name, a class, an import or a global, keeps its name, as a call's receiver does
+    // constraint: a value the file declares names the type its declaration spells, the types of its union, the path of
+    // the call that initializes it, or none; any other name, a class, an import or a global, keeps its name, as the
+    // receiver of a call does
     fn named_owner(&self, object: Node<'_>) -> String {
         let name = &self.source[object.byte_range()];
         match self.binding(name) {
@@ -133,10 +135,7 @@ impl Emitter<'_> {
                 | Binding::Parameter(held),
             ) => match held {
                 Some(Held::Type(typed) | Held::Constructed(typed)) => self.spelled(*typed),
-                Some(Held::Receiver(receiver)) => Some(&self.receivers[*receiver])
-                    .filter(|spelled| spelled.starts_with("| "))
-                    .cloned()
-                    .unwrap_or_default(),
+                Some(Held::Receiver(receiver)) => self.receivers[*receiver].clone(),
                 Some(Held::Literal(_)) | None => String::new(),
             },
             Some(Binding::Type | Binding::Definition | Binding::Namespace | Binding::Script(_))

@@ -265,3 +265,60 @@ fn a_property_on_a_cast_binds_the_member_of_the_type_the_cast_names() {
     );
     assert_eq!(users(&engine, "shapes.ts", "Square.sides"), []);
 }
+
+/// The functions that give a value of one of [`NAMESAKES`], in a file whose reader imports none of the types.
+const MAKERS: &str = "import { Shape as Renamed, Shape, Square } from './shapes';\nimport { Remote } from 'remote';\n\n\
+     export function find(id: string): Shape {\n  return new Shape();\n}\n\n\
+     export async function load(): Promise<Shape> {\n  return new Shape();\n}\n\n\
+     export function maybe(): Shape | undefined {\n  return undefined;\n}\n\n\
+     export function renamed(): Renamed {\n  return new Shape();\n}\n\n\
+     export function either(): Shape | Square {\n  return new Shape();\n}\n\n\
+     export function untyped() {\n  return new Shape();\n}\n\n\
+     export function text(): string {\n  return '';\n}\n\n\
+     export function remote(): Remote {\n  return new Remote();\n}\n\n\
+     export class Store {\n  child(): Shape {\n    return new Shape();\n  }\n}\n\n\
+     export function open(): Store {\n  return new Store();\n}\n";
+
+#[test]
+fn a_property_on_the_result_of_a_call_binds_the_member_of_the_type_the_call_returns() {
+    let user = "import { either, find, load, maybe, open, remote, renamed, Store, text, untyped } from './makers';\n\n\
+         class Shape {\n  sides = 0;\n}\n\n\
+         export function use(id: string) {\n  const found = find(id);\n  return found.sides;\n}\n\
+         export function write(id: string) {\n  const found = find(id);\n  found.sides = 5;\n}\n\
+         export async function awaited() {\n  const found = await load();\n  return found.sides;\n}\n\
+         export function asserted(id: string) {\n  const found = find(id)!;\n  return found.sides;\n}\n\
+         export function chained() {\n  const found = open().child();\n  return found.sides;\n}\n\
+         export function optional() {\n  const found = maybe();\n  return found?.sides;\n}\n\
+         export function aliased() {\n  const found = renamed();\n  return found.sides;\n}\n\
+         export function direct(id: string) {\n  return find(id).sides;\n}\n\
+         export async function parentheses() {\n  return (await load()).sides;\n}\n\
+         export function method(store: Store) {\n  const found = store.child();\n  return found.sides;\n}\n\
+         export class Kept {\n  held = open().child();\n\n  field() {\n    return this.held.sides;\n  }\n}\n\
+         export function none(find: () => Shape) {\n  const promised = load();\n  const both = either();\n  \
+         const inferred = untyped();\n  const word = text();\n  const outside = remote();\n  const local = find();\n  \
+         return [promised.sides, both.sides, inferred.sides, word.sides, outside.sides, local.sides];\n}\n";
+    let (_tree, engine) = build(&[
+        ("shapes.ts", NAMESAKES),
+        ("makers.ts", MAKERS),
+        ("user.ts", user),
+    ]);
+
+    assert_eq!(
+        users(&engine, "shapes.ts", "Shape.sides"),
+        [
+            ("use", Access::Read, confidence::RECEIVER),
+            ("write", Access::Write, confidence::RECEIVER),
+            ("awaited", Access::Read, confidence::RECEIVER),
+            ("asserted", Access::Read, confidence::RECEIVER),
+            ("chained", Access::Read, confidence::RECEIVER),
+            ("optional", Access::Read, confidence::RECEIVER),
+            ("aliased", Access::Read, confidence::RECEIVER),
+            ("direct", Access::Read, confidence::RECEIVER),
+            ("parentheses", Access::Read, confidence::RECEIVER),
+            ("method", Access::Read, confidence::RECEIVER),
+            ("field", Access::Read, confidence::RECEIVER),
+        ]
+    );
+    assert_eq!(users(&engine, "shapes.ts", "Square.sides"), []);
+    assert_eq!(users(&engine, "user.ts", "Shape.sides"), []);
+}
