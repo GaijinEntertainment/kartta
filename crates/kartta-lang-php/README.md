@@ -25,7 +25,10 @@ variable. For a static call it is the scope, by the name PHP compiles a qualifie
 expression, the call records the empty receiver. A member or a static call binds a member and never a free function.
 
 A closure assigned to a variable makes the calls in its body. PHP finds it through the variable alone, so no call and no
-callable string of its name binds it, and `$f()` is no recorded call.
+callable string of its name binds it. `$f()` calls the closure that its function assigned to `$f`, or that a closure
+around it took from there by value, up to the next write that the walk reads, and is no recorded call for any other
+value. Two writes stay unseen, and past them the call can name a closure that does not run: a function writes the `$f`
+it takes by reference, or a closure that takes its own variable by reference runs after a later write of it.
 
 A static call's scope that names one class ends in `::`, `Logger::` for `Logger::log()` and `self::` for `self::log()`,
 so `self::log()` differs from a call on a value typed `self`. A value's type, `static`, `parent` and a trait's `self`

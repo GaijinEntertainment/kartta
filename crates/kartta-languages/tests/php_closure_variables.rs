@@ -1,5 +1,5 @@
 //! What a PHP call binds where a closure that a variable holds, or a free function, has its name: a bare call the
-//! function alone, and a call through a value or a class a member alone.
+//! function alone, a call through a value or a class a member alone, and a call of the variable the closure.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -54,6 +54,7 @@ function around($x) {
     return $check('b');
 }
 $top = function () {};
+$top();
 function sibling($x) { $x->check('a'); check('a'); $x->top(); top(); array_map('App\top', []); }
 ";
 
@@ -101,8 +102,29 @@ fn no_php_call_binds_a_closure_a_variable_of_another_file_holds() {
             (22, r"App\helper".to_owned()),
         ]
     );
-    assert_eq!(used(&engine, "Held.php", "expects"), [0; 0]);
+    assert_eq!(used(&engine, "Held.php", "expects"), [6]);
     assert_eq!(used(&engine, "calls.php", r"App\helper"), [21, 22]);
+}
+
+#[test]
+fn a_php_closure_has_the_callers_that_call_the_variable_holding_it() {
+    let engine = build(&[(
+        "app.php",
+        r"<?php
+function named($m) { return $m; }
+function outer() {
+    $f = fn ($m) => $m;
+    $f('a');
+    $h = fn ($x) => $f('b');
+    return $h('c') . named('a');
+}
+function given(callable $f) { return $f('d'); }
+",
+    )]);
+
+    assert_eq!(used(&engine, "app.php", "f"), [5, 6]);
+    assert_eq!(used(&engine, "app.php", "h"), [7]);
+    assert_eq!(used(&engine, "app.php", "named"), [7]);
 }
 
 #[test]
@@ -129,11 +151,10 @@ fn a_php_member_call_counts_a_closure_against_the_one_method_of_its_name() {
 }
 
 #[test]
-fn no_php_call_binds_a_closure_a_variable_of_its_own_file_holds() {
+fn a_php_closure_is_bound_by_the_call_of_its_variable_and_by_no_call_of_its_name() {
     let engine = build(&[("beside.php", BESIDE)]);
 
-    assert_eq!(bound(&engine, "beside.php"), []);
-    for name in ["check", "top"] {
-        assert_eq!(used(&engine, "beside.php", name), [0; 0], "{name}");
-    }
+    assert_eq!(bound(&engine, "beside.php"), [(9, "check".to_owned())]);
+    assert_eq!(used(&engine, "beside.php", "check"), [9]);
+    assert_eq!(used(&engine, "beside.php", "top"), [0; 0]);
 }
