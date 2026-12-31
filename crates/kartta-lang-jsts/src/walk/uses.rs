@@ -1,3 +1,4 @@
+use kartta_lang::tree::text;
 use kartta_lang::{Access, FILE_SCOPE, Receiver, SymbolId, UseRef};
 use tree_sitter::Node;
 
@@ -110,7 +111,9 @@ impl Emitter<'_> {
     fn value_owner(&self, value: Node<'_>) -> Option<String> {
         match value.kind() {
             "identifier" => Some(self.named_owner(value)),
-            "member_expression" => self.held_by_a_field(value),
+            "member_expression" => {
+                (self.held_by_a_field(value)).or_else(|| self.path_of_a_field(value))
+            }
             "call_expression" | "await_expression" if !self.file_is_generated => {
                 self.returned_path(value)
             }
@@ -120,6 +123,20 @@ impl Emitter<'_> {
             }
             _ => None,
         }
+    }
+
+    /// The path of `field`, a field of a value the file knows the owner of, for the graph to follow to the type that
+    /// the field holds: `Holder::.shape` for `p.shape`. A field of a field spells none, so that each member of a chain
+    /// reads a bounded part of it.
+    fn path_of_a_field(&self, field: Node<'_>) -> Option<String> {
+        let object = unwrapped(field.child_by_field_name("object")?);
+        let owner = match object.kind() {
+            "member_expression" => None,
+            "this" => self.this_class(),
+            _ => self.value_owner(object),
+        }?;
+        let name = field.child_by_field_name("property")?;
+        (!owner.is_empty()).then(|| format!("{owner}::.{}", text(name, self.source)))
     }
 
     // constraint: a value the file declares names the type its declaration spells, the types of its union, the path of

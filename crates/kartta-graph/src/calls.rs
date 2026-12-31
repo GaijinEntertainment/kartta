@@ -767,7 +767,7 @@ impl Graph {
         let mut walk = calls.walk(WalkState::new(root, limits), Calls::callers_of);
         let expanded = calls.expanded.take().unwrap_or_default();
         walk.value_reads = calls.value_reads(root, limits.min_confidence);
-        walk.accessor = calls.accessor(root).any();
+        walk.accessor = self.accessor(root).any();
         let listed = (expanded.into_iter())
             .filter(|&(at, _)| calls.cascade.is_call_target(self.sym(at)))
             .flat_map(|(at, depth)| {
@@ -1028,6 +1028,44 @@ impl Graph {
         let mut calls = Calls::new(self);
         calls.shared = true;
         Queries { calls }
+    }
+
+    // constraint: a class's `get` and `set` of one name make one property (ecma262 spec.html:24581-24609), which
+    // TypeScript binds as one symbol (binder.ts:2988, :2990)
+    /// The `wanted` accessor of the property the accessor at `at` belongs to: `at` itself, or the accessor of its name
+    /// that its owner declares beside it in its file.
+    pub(crate) fn accessor_of(&self, at: SymbolAt, wanted: Accessor) -> Option<SymbolAt> {
+        let symbol = self.sym(at);
+        let beside = self.in_file(self.named(symbol.name), at.file);
+        std::iter::once(at)
+            .chain(beside.iter().copied())
+            .find(|&other| {
+                self.sym(other).owner == symbol.owner && self.accessor(other).has(wanted)
+            })
+    }
+
+    /// Which accessors the symbol at `at` is, by the words its signature writes right before its name or for the
+    /// accessors with a body after its name, as [`kartta_lang::Conventions::accessor_words`] names them, or
+    /// by the decorator it opens with, as [`kartta_lang::Conventions::accessor_decorators`] does; none for any other
+    /// symbol.
+    fn accessor(&self, at: SymbolAt) -> Accessors {
+        let symbol = self.sym(at);
+        let (conventions, strings) = (&self.conventions, &self.strings);
+        let Some(head) = symbol.signature else {
+            return Accessors::default();
+        };
+        let by_words = (conventions.accessor_words).map(|words| {
+            if words.0.ends_with('(') {
+                accessors_opened(strings.resolve(head), words)
+            } else {
+                accessors_in(strings.resolve(head), strings.resolve(symbol.name), words)
+            }
+        });
+        let by_decorator = (conventions.accessor_decorators)
+            .map(|decorators| accessor_decorated(strings.resolve(head), decorators));
+        (by_words.filter(|found| found.any()))
+            .or(by_decorator)
+            .unwrap_or_default()
     }
 }
 
@@ -1722,7 +1760,7 @@ impl<'g> Calls<'g> {
         let name = symbol.name;
         self.resolve_callers(name);
         let accessors = dispatch::is_a_property(&self.graph.conventions, symbol)
-            .then(|| self.accessor(target).within(parts));
+            .then(|| self.graph.accessor(target).within(parts));
         if let Some(accessors) = accessors {
             if !accessors.any() {
                 return Vec::new();
@@ -2028,7 +2066,7 @@ impl<'g> Calls<'g> {
         };
         let mut dispatched = self.dispatched_callers(target, parts);
         self.resolve_uses(name);
-        let accessors = self.accessor(target);
+        let accessors = self.graph.accessor(target);
         let uses = (listed(&self.uses, &target).iter())
             .filter(|(_, access)| parts == Parts::ALL || accessors.run_by(*access).meets(parts))
             .map(|&(edge, _)| edge);
@@ -2100,7 +2138,7 @@ impl<'g> Calls<'g> {
     /// line for each way a line reads it; 0 for an accessor and for a symbol of any other kind.
     pub(crate) fn value_reads(&mut self, target: SymbolAt, floor: u8) -> usize {
         let symbol = self.graph.sym(target);
-        if !is_function_value(symbol.kind) || self.accessor(target).any() {
+        if !is_function_value(symbol.kind) || self.graph.accessor(target).any() {
             return 0;
         }
         self.resolve_uses(symbol.name);
@@ -2294,7 +2332,7 @@ impl<'g> Calls<'g> {
     /// Whether the symbol at `at` is a property and each of its accessors too, so its own calls and uses say which of
     /// them holds each: an accessor that is a symbol of its own is a method.
     fn holds_its_accessors(&self, at: SymbolAt) -> bool {
-        is_data_kind(self.graph.sym(at).kind) && self.accessor(at).any()
+        is_data_kind(self.graph.sym(at).kind) && self.graph.accessor(at).any()
     }
 
     /// The part of the code of the symbol at `at` a use runs that runs its `accessor`.
@@ -2415,7 +2453,7 @@ impl<'g> Calls<'g> {
     /// edge; none where no definition of the name is an accessor.
     fn accessor_calls(&mut self, name: Str) -> Vec<(SymbolAt, Edge)> {
         let named = self.graph.named(name);
-        if !named.iter().any(|&at| self.accessor(at).any()) {
+        if !named.iter().any(|&at| self.graph.accessor(at).any()) {
             return Vec::new();
         }
         self.resolve_uses(name);
@@ -2437,7 +2475,7 @@ impl<'g> Calls<'g> {
         for (index, stored) in self.graph.file(body.file).uses.iter().enumerate() {
             if stored.site_of() != body.index
                 || !Parts::of(stored.accessor()).meets(parts)
-                || !(self.graph.named(stored.name).iter()).any(|&at| self.accessor(at).any())
+                || !(self.graph.named(stored.name).iter()).any(|&at| self.graph.accessor(at).any())
             {
                 continue;
             }
@@ -2492,7 +2530,7 @@ impl<'g> Calls<'g> {
         stored: StoredUse,
     ) -> impl Iterator<Item = (SymbolAt, Accessor)> + '_ {
         let access = stored.access();
-        let accessor = self.accessor(used);
+        let accessor = self.graph.accessor(used);
         let on_the_class = matches!(stored.receiver(), UseReceiver::Path(Some(_)));
         let is_accessor = accessor.any() && !(accessor.decorated && on_the_class);
         [
@@ -2501,45 +2539,7 @@ impl<'g> Calls<'g> {
         ]
         .into_iter()
         .filter(move |&(runs, _)| runs && is_accessor)
-        .filter_map(move |(_, wanted)| Some((self.accessor_of(used, wanted)?, wanted)))
-    }
-
-    // constraint: a class's `get` and `set` of one name make one property (ecma262 spec.html:24581-24609), which
-    // TypeScript binds as one symbol (binder.ts:2988, :2990)
-    /// The `wanted` accessor of the property the accessor at `at` belongs to: `at` itself, or the accessor of its name
-    /// that its owner declares beside it in its file.
-    fn accessor_of(&self, at: SymbolAt, wanted: Accessor) -> Option<SymbolAt> {
-        let symbol = self.graph.sym(at);
-        let beside = self.graph.in_file(self.graph.named(symbol.name), at.file);
-        std::iter::once(at)
-            .chain(beside.iter().copied())
-            .find(|&other| {
-                self.graph.sym(other).owner == symbol.owner && self.accessor(other).has(wanted)
-            })
-    }
-
-    /// Which accessors the symbol at `at` is, by the words its signature writes right before its name or for the
-    /// accessors with a body after its name, as [`kartta_lang::Conventions::accessor_words`] names them, or
-    /// by the decorator it opens with, as [`kartta_lang::Conventions::accessor_decorators`] does; none for any other
-    /// symbol.
-    fn accessor(&self, at: SymbolAt) -> Accessors {
-        let symbol = self.graph.sym(at);
-        let (conventions, strings) = (&self.graph.conventions, &self.graph.strings);
-        let Some(head) = symbol.signature else {
-            return Accessors::default();
-        };
-        let by_words = (conventions.accessor_words).map(|words| {
-            if words.0.ends_with('(') {
-                accessors_opened(strings.resolve(head), words)
-            } else {
-                accessors_in(strings.resolve(head), strings.resolve(symbol.name), words)
-            }
-        });
-        let by_decorator = (conventions.accessor_decorators)
-            .map(|decorators| accessor_decorated(strings.resolve(head), decorators));
-        (by_words.filter(|found| found.any()))
-            .or(by_decorator)
-            .unwrap_or_default()
+        .filter_map(move |(_, wanted)| Some((self.graph.accessor_of(used, wanted)?, wanted)))
     }
 
     fn call_sites(&self, body: SymbolAt) -> impl Iterator<Item = Site> + 'g {
@@ -2690,7 +2690,7 @@ impl<'g> Calls<'g> {
             let runs =
                 (self.implementations[&parent].iter()).filter_map(|(method, dispatching)| {
                     let parts =
-                        access.map_or(edge.parts, |access| self.accessor(*method).run_by(access));
+                        access.map_or(edge.parts, |access| graph.accessor(*method).run_by(access));
                     let runs = *method != body
                         && !parts.is_empty()
                         && dispatching.may_run(
@@ -2758,7 +2758,7 @@ impl<'g> Calls<'g> {
         // accessor that a decorator makes is a method, not a property, and its uses reach it as calls
         let may_run = self.graph.conventions.accessor_words.is_some()
             && (self.shared || self.wanted == Wanted::Callables)
-            && (self.graph.named(name).iter()).any(|&at| self.accessor(at).any());
+            && (self.graph.named(name).iter()).any(|&at| self.graph.accessor(at).any());
         for site in renamings.iter().flat_map(|&alias| self.graph.uses(alias)) {
             let stored = self.graph.file(site.file).uses[site.index as usize];
             let at = SymbolAt::new(site.file, stored.site_of());

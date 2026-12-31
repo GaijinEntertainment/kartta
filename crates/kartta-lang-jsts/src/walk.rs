@@ -1000,8 +1000,10 @@ impl<'s> Emitter<'s> {
         symbol.exported = is_member_exported(node, self.source);
         symbol.signature =
             function.and_then(|function| signature_from(node.start_byte(), function, self.source));
-        symbol.value_types =
-            function.map_or_else(Vec::new, |function| self.returned_type(function));
+        symbol.value_types = function.map_or_else(
+            || self.held_types(node),
+            |function| self.returned_type(function),
+        );
         if node.child_by_field_name("type").is_none() {
             let itself = held.filter(|(value, function)| value == function);
             self.count_parameters(&mut symbol, itself.and(function));
@@ -1009,14 +1011,28 @@ impl<'s> Emitter<'s> {
         Some(self.raw.push_symbol(symbol))
     }
 
+    /// The value type of the field `declaration` declares in a class: the types a call on the field of `this` records,
+    /// and none for the path of a call that initializes it.
+    fn held_types(&self, declaration: Node<'_>) -> Vec<String> {
+        (self.types.last().and_then(|scope| scope.fields.as_ref()))
+            .zip(field_name(declaration))
+            .and_then(|(fields, name)| {
+                let name = std::str::from_utf8(&self.source[name.byte_range()]).ok()?;
+                let field = (side_of(declaration), trim_quotes(name).as_bytes());
+                fields.held.get(&field)
+            })
+            .map(|&held| self.held_receiver(held))
+            .filter(|held| held.starts_with("| "))
+            .into_iter()
+            .collect()
+    }
+
     fn property_signature(&mut self, node: Node<'_>) {
         let Some(name) = node.child_by_field_name("name") else {
             return;
         };
-        let is_callable = node
-            .child_by_field_name("type")
-            .is_some_and(is_function_type);
-        let kind = if is_callable {
+        let annotation = node.child_by_field_name("type");
+        let kind = if annotation.is_some_and(is_function_type) {
             SymbolKind::Method
         } else {
             SymbolKind::Field
@@ -1025,7 +1041,12 @@ impl<'s> Emitter<'s> {
         let mut symbol = self.member(text(name, self.source), kind, node);
         symbol.exported = is_member_exported(node, self.source);
         symbol.signature = signature(node, self.source);
-        let function_type = (node.child_by_field_name("type"))
+        symbol.value_types = annotation
+            .and_then(|annotation| self.spelled_union(annotation))
+            .filter(|union| union != "|")
+            .into_iter()
+            .collect();
+        let function_type = annotation
             .and_then(|annotation| annotation.named_child(0))
             .filter(|written| written.kind() == "function_type");
         self.count_parameters(&mut symbol, function_type);
