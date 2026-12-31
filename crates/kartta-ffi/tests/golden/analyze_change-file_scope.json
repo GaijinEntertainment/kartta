@@ -1,0 +1,64 @@
+{
+  "answer": {
+    "ok": {
+      "changed_files": 1,
+      "changed_symbols": 1,
+      "declined": [],
+      "directory_regions": 0,
+      "footprint": 0,
+      "footprint_files": 0,
+      "hotspots": [],
+      "missing_regions": 0,
+      "regions_outside_symbols": 0,
+      "seeds": [
+        {
+          "band": "low",
+          "below_confidence": 0,
+          "caller_count": 0,
+          "consumer_dirs": [],
+          "consumers": [],
+          "file_scope": [
+            {
+              "confidence": 80,
+              "depth": 1,
+              "file": "cpp/start.cpp",
+              "line": 3
+            }
+          ],
+          "reach": 0,
+          "symbol": {
+            "end_line": 7,
+            "exported": true,
+            "file": "cpp/start.cpp",
+            "kind": "func",
+            "line": 5,
+            "name": "begin_area",
+            "qualified_name": "begin_area",
+            "signature": "double begin_area()"
+          },
+          "truncated": false,
+          "turned_away": 0,
+          "unexpanded": 0
+        }
+      ],
+      "special_regions": 0,
+      "symlink_regions": 0,
+      "total_hotspots": 0,
+      "transitive_sum": 0,
+      "truncated_seeds": 0,
+      "unclaimed_regions": 0,
+      "unheld_regions": 0
+    }
+  },
+  "method": "analyze_change",
+  "params": {
+    "depth": 1,
+    "regions": [
+      {
+        "end_line": 7,
+        "file": "cpp/start.cpp",
+        "start_line": 5
+      }
+    ]
+  }
+}

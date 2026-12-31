@@ -7,6 +7,8 @@ import {expect, onTestFinished, test} from 'vite-plus/test';
 
 import {Kartta, KarttaError, type Methods} from '../src/kartta.ts';
 import analyzeChangeConsumerDirs from '#golden/analyze_change-consumer_dirs.json' with {type: 'json'};
+import analyzeChangeFileScope from '#golden/analyze_change-file_scope.json' with {type: 'json'};
+import analyzeChangeFileScopeBelow from '#golden/analyze_change-file_scope_below_confidence.json' with {type: 'json'};
 import analyzeChangeHotspots from '#golden/analyze_change-hotspots.json' with {type: 'json'};
 import analyzeChangeLimits from '#golden/analyze_change-limits.json' with {type: 'json'};
 import analyzeChangeTypeUses from '#golden/analyze_change-type_uses.json' with {type: 'json'};
@@ -151,6 +153,8 @@ type Goldens = typeof goldens;
 /** The goldens of each further request that answers, by file name: the method, then what the request pins. */
 const laterGoldens = {
 	'analyze_change-consumer_dirs': analyzeChangeConsumerDirs,
+	'analyze_change-file_scope': analyzeChangeFileScope,
+	'analyze_change-file_scope_below_confidence': analyzeChangeFileScopeBelow,
 	'analyze_change-hotspots': analyzeChangeHotspots,
 	'analyze_change-limits': analyzeChangeLimits,
 	'analyze_change-type_uses': analyzeChangeTypeUses,

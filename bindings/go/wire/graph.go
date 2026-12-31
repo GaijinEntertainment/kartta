@@ -936,7 +936,7 @@ type SegmentSymbol struct {
 	// FileScope lists the files whose top level calls or uses its name and sees it, at the confidence floor or above,
 	// as References.FileScope lists them: neither Callers nor Blast holds them.
 	FileScope []FileScope `json:"file_scope,omitempty"`
-	// FileScopeBelowConfidence counts the files of FileScope the confidence floor left out. Absent when 0.
+	// FileScopeBelowConfidence counts the files that the confidence floor left out of FileScope. Absent when 0.
 	FileScopeBelowConfidence int `json:"file_scope_below_confidence,omitempty"`
 }
 
@@ -1064,9 +1064,14 @@ type Seed struct {
 	ValueReads int `json:"value_reads,omitempty"`
 	// TypeUses counts, for a type, the uses of it inside definitions that are no call, as SegmentSymbol.TypeUses counts
 	// them: neither CallerCount nor Reach counts them, nor does Band grade them. A use in code at the top level of a
-	// file is not among them, and no field of the seed holds it. Absent when 0, which does not show that nothing uses
-	// the type in a graph whose stats carry TypeUsesUnrecorded: it records no use of a type where code names it as one.
+	// file is not among them: FileScope holds its file. Absent when 0, which does not show that nothing uses the type
+	// in a graph whose stats carry TypeUsesUnrecorded: it records no use of a type where code names it as one.
 	TypeUses int `json:"type_uses,omitempty"`
+	// FileScope lists the files whose top level calls or uses its name and sees it, at the confidence floor or above,
+	// as References.FileScope lists them: neither CallerCount nor Reach counts them, nor does Band grade them.
+	FileScope []FileScope `json:"file_scope,omitempty"`
+	// FileScopeBelowConfidence counts the files that the confidence floor left out of FileScope. Absent when 0.
+	FileScopeBelowConfidence int `json:"file_scope_below_confidence,omitempty"`
 }
 
 // DirCount counts the direct callers one directory holds.
