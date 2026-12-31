@@ -35,8 +35,18 @@
 //! handler`, and that no parameter or local of an enclosing function declares, is a bare use of it; so is a root-table
 //! `::name` read the same way. A name being declared, a slot's key, a member's field, an assignment's target and the
 //! receiver of a member access are not. A bare use binds the definition of its name its own file declares outside every
-//! owner and body, a field of the enclosing class first: a `from` import or a destructured `require` names the module
-//! a name comes from, which the graph does not keep, so a name another module exports binds nothing.
+//! owner and body: a `from` import or a destructured `require` names the module a name comes from, which the graph does
+//! not keep, so a name another module exports binds nothing. A bare read or call reaches no member but the one whose
+//! own body holds it: `down(n - 1)` in the method `down` calls that method.
+//!
+//! A `this.slot` that no call takes is a use of the slot in a member of a named class or of such a table, and in a
+//! function value written `.bindenv(this)` in one: a write as the left side of `=`, an update under `+=` or `++`, else
+//! a read, as in `this.slot.f()`. In a table it binds the table's own slot. In a class it binds the member the class
+//! around it holds, else the one the nearest class above it holds; in a method assigned to a class outside its body it
+//! binds a member that class holds in the file, and none of a class above. `.bindenv(this)` on a function value with a
+//! name of its own, `function cb() {}`, binds nothing. A `this.slot <-`, a `delete this.slot` and a `this.slot` in a
+//! default argument record nothing, and neither does one in any other function, where `this` is whatever the caller
+//! hands over.
 //!
 //! A `this.f()` starts at the class around the caller, and a call on a name of a class at that class. A member the
 //! class does not hold binds where the nearest class above it holds one, since a class copies its base's members and
@@ -130,7 +140,7 @@ const DOC_COMMENTS: DocComments =
 
 const CONVENTIONS: Conventions = {
     let mut conventions = Conventions::DEFAULT;
-    conventions.own_members = OwnMembers::First;
+    conventions.own_members = OwnMembers::Unreached;
     conventions.runtime_methods = runtime::METHODS;
     conventions.included_runtime_members = IncludedRuntimeMembers::SpelledOrOwn;
     conventions.untyped_owners = UntypedOwners::Tables;

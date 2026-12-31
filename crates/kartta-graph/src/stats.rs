@@ -16,7 +16,8 @@ pub struct Stats {
     pub kinds: Vec<(SymbolKind, usize)>,
     /// The calls written by name inside a definition, which a query resolves by the name.
     pub calls: usize,
-    /// The calls of a definition local to the caller's body, which bind it without a lookup.
+    /// The calls that a language's scoping binds to a definition local to the caller's body, or to the caller itself,
+    /// so that they need no lookup.
     pub local_calls: usize,
     /// The uses of a name outside a call inside a definition: the reads, writes, updates and uses as a type together.
     pub uses: usize,

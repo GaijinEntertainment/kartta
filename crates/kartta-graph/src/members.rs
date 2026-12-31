@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use foldhash::fast::FixedState;
 use hashbrown::HashSet;
-use kartta_lang::{IncludeReach, MemberCalls, NamespaceTypes, Receivers, SymbolKind};
+use kartta_lang::{
+    IncludeReach, MemberCalls, NamespaceTypes, ReceiverMembers, Receivers, SymbolKind,
+};
 
 use crate::candidates::{Candidates, INDEXED_FROM};
 use crate::confidence;
@@ -71,10 +73,22 @@ impl<'g> Cascade<'g> {
                 .unwrap_or(Err(UseMiss::Elsewhere));
         }
         let owner = owner.ok_or(UseMiss::Ambiguous)?;
-        if let Some(at) = self.member_in(site.file, (owner, false), name) {
+        // constraint: a script declares classes of one name in several of its functions, and a Quirrel instance holds
+        // the slots of its own class body and of its bases alone (`SQClass::SQClass`, `squirrel/sqclass.cpp`)
+        let class_body = (self.conventions.receiver_members
+            == ReceiverMembers::InheritedUpToFields)
+            .then(|| self.class_around(site, owner))
+            .flatten();
+        let own = class_body.map_or_else(
+            || self.member_in(site.file, (owner, false), name),
+            |class| self.declared_by(class, name),
+        );
+        if let Some(at) = own {
             return Ok((at, confidence::RECEIVER));
         }
-        let class = self.class_around(site, owner).ok_or(UseMiss::Ambiguous)?;
+        let class = class_body
+            .or_else(|| self.class_around(site, owner))
+            .ok_or(UseMiss::Ambiguous)?;
         self.inherited_member(class, name)
     }
 

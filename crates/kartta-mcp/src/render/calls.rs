@@ -53,8 +53,9 @@ const PARTIAL_DATA_ACCESS: &[(&str, &str)] = &[
     ),
     (
         "quirrel",
-        "a field is recorded only where a method of its owner names it bare, so its uses through this.x or a value's \
-         x are missing from this answer",
+        "a field is recorded only where a method of its owner or of a class below it, or an unnamed function value \
+         there with .bindenv(this), names it this.x, so its uses on another value, v.x, in any other function value, \
+         by a computed key and as a call, this.x(), are missing from this answer",
     ),
 ];
 
