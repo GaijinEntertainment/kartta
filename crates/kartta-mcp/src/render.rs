@@ -15,8 +15,8 @@ use std::path::Path;
 
 use kartta::confidence::Certainty;
 use kartta::{
-    Conventions, Definition, Engine, EngineChange, Entry, EntryKind, Graph, Region, Resolution,
-    Selector, SymbolFlags, SymbolKind, Symlink, TypeUses, UnmatchedKind,
+    Conventions, Definition, Engine, EngineChange, Entry, EntryKind, FileScope, Graph, Region,
+    Resolution, Selector, SymbolFlags, SymbolKind, Symlink, TypeUses, UnmatchedKind,
 };
 
 pub(crate) use self::calls::{
@@ -553,6 +553,45 @@ pub(crate) fn misses_some_uses(family: &str, kind: SymbolKind) -> bool {
 /// Whether a symbol of `kind` is a type and `conventions` record no use of one.
 pub(crate) fn records_no_type_use(conventions: &Conventions, kind: SymbolKind) -> bool {
     conventions.type_uses == TypeUses::Nowhere && kind.is_type()
+}
+
+/// The `files` whose top level an impact answer says uses `definition`. A field or an enum variant has none: its name
+/// alone finds them, mostly for another member of the name. A definition's own file is none where it is listed with a
+/// line of the definition: a callback named after the call that takes it starts on the line of that call.
+pub(crate) fn top_level_users<'g>(
+    definition: &Definition<'_>,
+    files: &[FileScope<'g>],
+) -> Vec<FileScope<'g>> {
+    if matches!(definition.kind, SymbolKind::Field | SymbolKind::EnumVariant) {
+        return Vec::new();
+    }
+    let own = definition.line..=definition.end_line.max(definition.line);
+    (files.iter().copied())
+        .filter(|used| used.file != definition.file || !own.contains(&used.line))
+        .collect()
+}
+
+/// How the top level of `files` uses a symbol, in the words of the confidence class of the file bound most weakly, so
+/// that a list claims no more than its weakest file.
+pub(crate) fn uses_it(files: &[FileScope<'_>]) -> &'static str {
+    let weakest = files.iter().map(|file| file.confidence).min();
+    match weakest.map(Certainty::of) {
+        None | Some(Certainty::Certain) => "uses it",
+        Some(Certainty::Likely) => "likely uses it",
+        Some(Certainty::Guess) => "may use it",
+    }
+}
+
+/// The one or two `files` whose top level uses a symbol, each with its line; `None` for another count.
+pub(crate) fn one_or_two(files: &[FileScope<'_>]) -> Option<String> {
+    match files {
+        [one] => Some(format!("{}:{}", one.file, one.line)),
+        [one, two] => Some(format!(
+            "{}:{} and {}:{}",
+            one.file, one.line, two.file, two.line
+        )),
+        _ => None,
+    }
 }
 
 /// The uses of a symbol of `kind` that the graph of `family` under `conventions` leaves out of a count of its sites:

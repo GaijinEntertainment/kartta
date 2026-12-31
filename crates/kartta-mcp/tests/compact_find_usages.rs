@@ -1604,6 +1604,65 @@ fn a_span_counts_the_uses_of_a_type_that_the_reach_of_its_edit_leaves_out() {
 }
 
 #[test]
+fn a_span_names_the_files_whose_file_level_code_uses_a_definition() {
+    let tree = tree(&[
+        (
+            "a.py",
+            "def boot():\n    return 1\n\n\ndef quiet():\n    return 2\n\n\ndef shared():\n    return 3\n\n\n\
+             class Kit:\n    def run(self):\n        return 4\n\n\nboot()\n",
+        ),
+        (
+            "b.py",
+            "from a import Kit, boot, shared\n\nboot()\nshared()\nKit().run()\n\n\ndef hold():\n    return [shared]\n",
+        ),
+        ("c.py", "from a import shared\n\nshared()\n"),
+        ("d.py", "from a import shared\n\nshared()\n"),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "a.py:1-15"}));
+    let exact = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "a.py:1-15", "exact": true}),
+    );
+
+    let head = |name: &str, lines: &str| {
+        format!(
+            "\n-- a.{name} a.py:{lines}: 0 direct callers; a change reaches 0 within 3 calls in 3 other files"
+        )
+    };
+    let beside = |used: &str| format!("\nfile-level code of {used}, which the reach leaves out");
+    assert!(
+        answer.contains(&format!(
+            "{}{}{}{}\n1 read of it as a value, through which code may call it; file-level code of 3 files likely \
+             uses it, which the reach leaves out; find_usages of a.shared@a.py:9 lists them{}{}{}{}\n",
+            head("boot (function)", "1-2"),
+            beside("a.py:18 and b.py:3 likely uses it"),
+            head("quiet (function)", "5-6"),
+            head("shared (function)", "9-10"),
+            head("Kit (class)", "13-15"),
+            beside("b.py:5 likely uses it"),
+            head("Kit.run (method)", "14-15"),
+            beside("b.py:5 may use it"),
+        )),
+        "{answer}"
+    );
+    assert!(
+        exact.contains("\nexact left out 6 uses bound loosely; ")
+            && exact.contains(&beside("a.py:18 uses it"))
+            && exact.matches("file-level code of").count() == 1,
+        "{exact}"
+    );
+
+    let listed = usages(&mut client, tree.path(), &json!({"of": "a.shared@a.py:9"}));
+    assert!(
+        listed.contains("\nfile-level code of 3 files uses it:\n"),
+        "the call the line names lists the files: {listed}"
+    );
+}
+
+#[test]
 fn a_file_lists_the_reads_of_its_types_as_a_value_beside_their_uses_as_a_type() {
     let tree = tree(&[
         (

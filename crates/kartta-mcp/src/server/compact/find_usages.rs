@@ -33,7 +33,7 @@
 //!   whose top level uses one of its definitions follow the files that use them, each once with its first such line; a
 //!   file whose top level names only a member of one is counted, not listed: of 30 such files sampled, at most 2 used
 //!   the file (#1965). A span asks the segment analysis `impact_of_edit` asks, every call kept where that tool keeps
-//!   50.
+//!   50, and a line under a definition says which uses its reach leaves out, those in file-level code among them.
 //! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, its
 //!   file-level users counted after them, or `file-level code of <n> files; no bound use inside a definition` where it
 //!   has those alone, or `no bound use` where it has neither, then a
@@ -97,7 +97,7 @@ use serde_json::json;
 use super::{Arguments, echoed, from_root, loaded_upfront, push_unrecorded_definitions, schema};
 use crate::languages::CATALOG;
 use crate::render::{
-    UnrecordedDefinitions, misses_some_uses, records_no_type_use, unrecorded_uses,
+    UnrecordedDefinitions, misses_some_uses, records_no_type_use, top_level_users, unrecorded_uses,
 };
 use crate::server::{Misses, Server, selected};
 use crate::state::Indexed;
@@ -147,7 +147,7 @@ impl Server {
     #[tool(
         name = "find_usages",
         description = "Find every place that calls, reads, writes, implements or imports a symbol or a file, with \
-                       its line where recorded, in place of a text search; several subjects in one call.",
+                       its line where recorded, in place of a text search; several in one call.",
         input_schema = schema(
             vec![
                 (
@@ -155,12 +155,13 @@ impl Server {
                     json!({
                         "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                         "description": "A name or Owner.name, alone or as Name@path[:line]; a file path, users \
-                                        of all it defines; path:10-40, what an edit there reaches."
+                                        of all it defines; path:10-40, what its edit reaches, but not \
+                                        file-level users of callers."
                     })
                 ),
                 (
                     "depth",
-                    json!({"type": "integer", "description": "Caller levels: 1 by default, up to 3."})
+                    json!({"type": "integer", "description": "Caller levels, 1 (default) to 3."})
                 ),
                 (
                     "language",
@@ -472,7 +473,7 @@ pub(super) struct SpanReach<'g> {
     pub(super) includers: Option<&'static str>,
     /// What the file's language leaves out of the uses of a type, where the span overlaps one.
     pub(super) unrecorded: Option<&'static str>,
-    /// The direct callers and users `exact` left out.
+    /// The direct callers and users, and the files whose top level uses a definition, `exact` left out.
     pub(super) loose: usize,
 }
 
@@ -492,6 +493,7 @@ pub(super) struct Reached<'g> {
     pub(super) ambiguous_other_arity: usize,
     pub(super) value_reads: usize,
     pub(super) type_uses: usize,
+    pub(super) file_scope: Vec<FileScope<'g>>,
 }
 
 /// The selector that picks `definition` alone: its qualified name, its file and its line.
@@ -816,12 +818,8 @@ impl<'g> Ask<'g, '_> {
                         || Section::Said(render::graphless(engine, file)),
                         |segment| {
                             let mut users = file_users(graph, family, file, segment);
-                            users.loose = below(&mut users.rows, self.floor);
-                            let listed = users.top_level.len();
-                            users
-                                .top_level
-                                .retain(|scope| scope.confidence >= self.floor);
-                            users.loose += listed - users.top_level.len();
+                            users.loose = below(&mut users.rows, self.floor, |row| row.confidence)
+                                + below(&mut users.top_level, self.floor, |scope| scope.confidence);
                             users.depth = self.depth;
                             Section::File(Box::new(users))
                         },
@@ -858,7 +856,10 @@ impl<'g> Ask<'g, '_> {
                 let mut symbols: Vec<Reached<'_>> =
                     segment.symbols.into_iter().map(reached).collect();
                 let loose = (symbols.iter_mut())
-                    .map(|symbol| below(&mut symbol.rows, self.floor))
+                    .map(|symbol| {
+                        below(&mut symbol.rows, self.floor, |row| row.confidence)
+                            + below(&mut symbol.file_scope, self.floor, |scope| scope.confidence)
+                    })
                     .sum();
                 Section::Span(SpanReach {
                     file,
@@ -1124,11 +1125,11 @@ fn unrecorded_kinds(
     unrecorded
 }
 
-/// Drops the `rows` bound below `floor` and counts them.
-fn below(rows: &mut Vec<Row<'_>>, floor: u8) -> usize {
-    let before = rows.len();
-    rows.retain(|row| row.confidence >= floor);
-    before - rows.len()
+/// Drops the `uses` bound below `floor`, as `confidence` reads each, and counts them.
+fn below<T>(uses: &mut Vec<T>, floor: u8, confidence: impl Fn(&T) -> u8) -> usize {
+    let before = uses.len();
+    uses.retain(|one| confidence(one) >= floor);
+    before - uses.len()
 }
 
 /// Drops the rows and the first level's file-level users bound below `floor`, and counts them with what `walk`, asked
@@ -1148,7 +1149,8 @@ fn left_out_below<'g>(
         .filter(|scope| scope.depth == 1)
         .map(|scope| scope.file)
         .collect();
-    let mut left_out = walk.map_or(0, |walk| walk.below_confidence) + below(rows, floor);
+    let mut left_out =
+        walk.map_or(0, |walk| walk.below_confidence) + below(rows, floor, |row| row.confidence);
     top_level.retain(|scope| {
         let kept = scope.confidence >= floor;
         left_out += usize::from(!kept && (walk.is_none() || walked.contains(scope.file)));
@@ -1243,6 +1245,7 @@ fn reached(symbol: kartta::SegmentSymbol<'_>) -> Reached<'_> {
         ambiguous_other_arity: symbol.ambiguous_other_arity,
         value_reads: symbol.value_reads,
         type_uses: symbol.type_uses,
+        file_scope: top_level_users(&symbol.definition, &symbol.file_scope),
     }
 }
 

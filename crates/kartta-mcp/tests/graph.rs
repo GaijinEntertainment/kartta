@@ -4303,6 +4303,220 @@ fn the_impact_tools_count_the_uses_of_a_type_that_its_reach_leaves_out_and_grade
     }
 }
 
+/// The answers to `calls` over definitions that the top level of a file uses, of the same file or of another, alone or
+/// beside a use in a definition.
+fn answers_over_top_level_uses(calls: &[(&str, Value)]) -> Vec<String> {
+    answers_over(
+        &[
+            (
+                "a.py",
+                "def boot():\n    return 1\n\n\ndef quiet():\n    return 2\n\n\ndef shared():\n    return 3\n\n\n\
+                 LIMIT = 4\n\n\nclass Kit:\n    def run(self):\n        return 5\n\n\ndef own():\n    return 6\n\n\n\
+                 own()\n",
+            ),
+            (
+                "b.py",
+                "from a import LIMIT, Kit, boot, shared\n\nboot()\nboot()\nprint(LIMIT)\nKit().run()\nshared()\n\n\n\
+                 def hold():\n    return [shared, shared()]\n",
+            ),
+            (
+                "c.py",
+                "from a import Kit, shared\n\nshared()\nKit()\n\n\ndef take(kit: Kit):\n    pass\n",
+            ),
+            ("d.py", "from a import shared\n\nshared()\n"),
+            ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+            (
+                "s.go",
+                "package app\n\ntype Lone struct {\n\tSize int\n}\n\nvar _ = Lone{Size: 1}\n",
+            ),
+            ("t.ts", "export class Top {}\n"),
+            (
+                "u.ts",
+                "import { Top } from \"./t\";\n\nexport const vals = [Top];\n",
+            ),
+        ],
+        calls,
+    )
+}
+
+#[test]
+fn the_impact_tools_name_the_files_whose_top_level_uses_a_symbol_and_grade_no_such_reach() {
+    let subjects = [
+        ("a.py", 1),
+        ("a.py", 5),
+        ("a.py", 9),
+        ("a.py", 13),
+        ("a.py", 16),
+        ("a.py", 21),
+        ("s.go", 3),
+        ("t.ts", 1),
+    ];
+    let edits = subjects.map(|(file, line)| {
+        (
+            "impact_of_edit",
+            json!({"file": file, "start_line": line, "end_line": line}),
+        )
+    });
+    let changes = subjects.map(|(file, line)| {
+        (
+            "impact_of_change",
+            json!({"regions": [{"file": file, "start_line": line, "end_line": line}]}),
+        )
+    });
+
+    for (noun, file, answers) in [
+        ("symbol", "this file", answers_over_top_level_uses(&edits)),
+        ("seed", "its file", answers_over_top_level_uses(&changes)),
+    ] {
+        let beside = |answer: &str, line: &str| {
+            assert!(
+                answer.contains(&format!("\n{line}\n</{noun}>")),
+                "{line}: {answer}"
+            );
+            assert!(!answer.contains("reach_band"), "{answer}");
+        };
+        beside(
+            &answers[0],
+            "reach=0 counts definitions alone - the top level of b.py:3 likely uses it",
+        );
+        assert!(
+            answers[1].contains("reach_band=\"low\"") && !answers[1].contains("top level"),
+            "a function that nothing uses reads as before: {}",
+            answers[1]
+        );
+        beside(
+            &answers[2],
+            &format!(
+                "reach=1 counts callers alone - find_references of this {noun} with path_prefix {file} and line 9 \
+                 lists 1 recorded use of it as a value, through which code may call it, and 3 files whose top level \
+                 likely uses it"
+            ),
+        );
+        beside(
+            &answers[3],
+            "reach=0 counts definitions alone - the top level of b.py:5 likely uses it",
+        );
+        beside(
+            &answers[4],
+            &format!(
+                "reach=0 counts callers alone - find_references of this {noun} with path_prefix {file} and line 16 \
+                 finds 1 recorded use of it beside calls, outside its own lines, and 2 files whose top level \
+                 likely uses it"
+            ),
+        );
+        beside(
+            &answers[5],
+            "reach=0 counts definitions alone - the top level of a.py:25 uses it",
+        );
+        beside(
+            &answers[6],
+            "reach=0 counts definitions alone - the top level of s.go:7 uses it",
+        );
+        beside(
+            &answers[7],
+            "reach=0 counts definitions alone - the top level of u.ts:3 likely uses it",
+        );
+    }
+}
+
+#[test]
+fn the_impact_tools_name_a_file_whose_top_level_spells_a_method_s_name_as_one_that_may_use_it() {
+    let answers = answers_over_top_level_uses(&[
+        (
+            "impact_of_edit",
+            json!({"file": "a.py", "start_line": 17, "end_line": 17}),
+        ),
+        (
+            "impact_of_edit",
+            json!({"file": "s.go", "start_line": 4, "end_line": 4}),
+        ),
+        (
+            "find_references",
+            json!({"name": "Size", "path_prefix": "s.go", "line": 4}),
+        ),
+    ]);
+
+    assert!(
+        answers[0].contains(
+            "\nreach=0 counts definitions alone - the top level of b.py:6 may use it\n</symbol>"
+        ),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[2].contains(r#"file_scope="1""#)
+            && answers[1].contains(
+                r#"kind="field" lines="4" callers="0" callees="0" reach="0" reach_files="0" reach_band="low"/>"#,
+            ),
+        "a field keeps its band, since its name alone finds such a file: {}",
+        answers[1]
+    );
+}
+
+#[test]
+fn the_impact_tools_name_no_top_level_use_on_a_symbol_s_own_lines() {
+    let answers = answers_over(
+        &[(
+            "a.spec.ts",
+            "beforeEach(() => {\n  reset();\n});\n\nfunction reset() {}\n",
+        )],
+        &[
+            (
+                "find_references",
+                json!({"name": "beforeEach", "path_prefix": "a.spec.ts"}),
+            ),
+            (
+                "impact_of_edit",
+                json!({"file": "a.spec.ts", "start_line": 1, "end_line": 1}),
+            ),
+        ],
+    );
+
+    assert!(answers[0].contains(r#"file_scope="1""#), "{}", answers[0]);
+    assert!(
+        answers[1].contains(r#"<symbol name="beforeEach""#)
+            && answers[1].contains("reach_band=\"low\"")
+            && !answers[1].contains("top level"),
+        "the call on its line takes the function and does not use it: {}",
+        answers[1]
+    );
+}
+
+#[test]
+fn the_impact_tools_count_the_files_whose_top_level_uses_a_symbol_where_naming_them_is_longer() {
+    let long = format!("{}/use.py", "d".repeat(100));
+    let used = "from a import many, one, two\n\none()\ntwo()\nmany()\n";
+    let answers = answers_over(
+        &[
+            (
+                "a.py",
+                "def one():\n    pass\n\n\ndef two():\n    pass\n\n\ndef many():\n    pass\n",
+            ),
+            (&long, used),
+            ("b.py", "from a import many, two\n\ntwo()\nmany()\n"),
+            ("c.py", "from a import many\n\nmany()\n"),
+        ],
+        &[(
+            "impact_of_edit",
+            json!({"file": "a.py", "start_line": 1, "end_line": 10}),
+        )],
+    );
+
+    let listed = |line: u32, files: &str| {
+        format!(
+            "\nreach=0 counts definitions alone - find_references of this symbol with path_prefix this file and line \
+             {line} lists {files} whose top level likely uses it\n"
+        )
+    };
+    for line in [
+        listed(1, "1 file"),
+        listed(5, "2 files"),
+        listed(9, "3 files"),
+    ] {
+        assert!(answers[0].contains(&line), "{line}: {}", answers[0]);
+    }
+}
+
 #[test]
 fn the_impact_tools_say_once_that_a_graph_records_no_use_of_a_type() {
     let answers = answers_over_named_types(&[
@@ -9015,12 +9229,11 @@ fn find_unused_lists_what_nothing_reaches_and_counts_what_it_did_not_judge() {
 
 #[test]
 fn a_quirrel_function_its_file_keeps_private_ranks_high_from_a_wider_reach_than_one_it_hands_out() {
-    let mut script = String::from("function hidden() {}\nfunction shown() {}\n");
+    let mut script = String::from("function hidden() {}\n::shown <- function() {}\n");
     for at in 0..20 {
         writeln!(script, "function user{at}() {{ hidden(); shown() }}")
             .expect("a string takes the text");
     }
-    script.push_str("return { shown }\n");
     let edit_of = |line: u32| {
         let edit = json!({"file": "hud.nut", "start_line": line, "end_line": line});
         ("impact_of_edit", edit)

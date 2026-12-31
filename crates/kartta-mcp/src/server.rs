@@ -1687,13 +1687,13 @@ impl Server {
     #[tool(
         annotations(read_only_hint = true),
         description = "Assess what editing a span of one file reaches: \"what breaks if I touch these lines?\" for a \
-                       diff hunk under review or an edit you are about to make. For one named function use \
-                       find_callers, for a whole file find_importers, for a diff of several hunks impact_of_change. It \
-                       answers one <symbol> per definition overlapping the span, widest reach first, each with its \
-                       direct callers and callees, or a field's or a value's users, and reach= the symbols that \
-                       depend on it within 3 hops, graded in reach_band from low to critical unless it leaves out \
-                       uses of a type; then the file's includes and includers. A span of file-scope code alone \
-                       (imports, comments) answers zero symbols, which does not make the edit safe."
+                       hunk under review or an edit you plan. For one named function use find_callers, for a whole \
+                       file find_importers, for a diff of several hunks impact_of_change. It answers one <symbol> per \
+                       definition overlapping the span, widest reach first, each with its direct callers and callees, \
+                       or a field's or value's users, and reach= the symbols that depend on it within 3 hops, graded \
+                       in reach_band low to critical unless it leaves out type or top level uses. The file's includes \
+                       and includers follow. Top level code that uses a caller goes unreported. A span of top level \
+                       code alone answers no symbol, which does not make the edit safe."
     )]
     async fn impact_of_edit(
         &self,
@@ -1731,17 +1731,17 @@ impl Server {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Assess what a whole change reaches - a diff of several hunks across files and languages: \
-                       the symbols it touches, how far each spreads through its callers, or a field's or a value's \
-                       users, and where those spreads meet. Use it to review a diff or plan a multi-file edit; for \
-                       one span with its callees and includes, use impact_of_edit. Pass the change as regions, a \
-                       unified diff, or both. It answers the footprint, every symbol the changed symbols' callers \
-                       reach within 3 hops; <seeds>, the changed symbols widest reach first, each with its direct \
-                       callers and its reach_band from low to critical unless it leaves out uses of a type; and \
-                       <hotspots>, the symbols two or more of them reach. A change that overlaps no symbol answers \
-                       changed_symbols=0 with a note, and regions in files no graph holds are counted by why. Callers \
-                       through dynamic dispatch, function values and code outside the repository are not seen, so a \
-                       small footprint does not prove it safe."
+        description = "Assess what a whole change reaches - a diff under review or a planned edit across files and \
+                       languages: the symbols it touches, how far each spreads through its callers, or a field's or \
+                       value's users, and where those spreads meet. For one span with its callees and includes, \
+                       use impact_of_edit. Pass regions, a unified diff, or both. It answers the footprint, every \
+                       symbol the changed symbols' callers reach within 3 hops; <seeds>, the changed symbols widest \
+                       reach first, each with its direct callers and its reach_band low to critical unless it leaves \
+                       out type or top level uses; and <hotspots>, the symbols two or more of them reach. A change \
+                       that overlaps no symbol answers changed_symbols=0, and regions in files no graph holds are \
+                       counted by why. Callers through dynamic dispatch, function values and code outside the \
+                       repository are not seen, nor is top level code that uses a caller, so a small footprint does \
+                       not prove it safe."
     )]
     async fn impact_of_change(
         &self,
