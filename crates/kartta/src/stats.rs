@@ -9,7 +9,7 @@ pub struct LanguageFiles<'e> {
     pub name: &'e str,
     /// The family whose graph holds its files.
     pub family: &'e str,
-    /// The files it was the first language to claim, of those the ignore rules kept.
+    /// The files it was the first language to claim, of those the index holds.
     pub claimed: usize,
     /// The claimed files the walk read as text. The others are binary, by their extension or their content, or could
     /// not be read and are listed in [`EngineOutcome::errors`](crate::EngineOutcome::errors).

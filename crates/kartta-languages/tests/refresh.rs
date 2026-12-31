@@ -9,6 +9,7 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -207,6 +208,62 @@ fn an_engine_refreshed_after_edits_answers_as_a_build_of_the_edited_tree() {
         (2, 2),
         "gone.cpp and old.cpp leave"
     );
+}
+
+/// Runs git in `root` under no configuration but the repository's own.
+fn git(root: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    let output = command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
+#[test]
+fn a_file_git_comes_to_track_in_an_ignored_directory_joins_the_graph_and_leaves_it_again() {
+    let tree = settled_tree_with(&[
+        (".gitignore", "generated/\n"),
+        (
+            "generated/rates.py",
+            "def lookup_rate(code):\n    return code\n",
+        ),
+        (
+            "app/price.py",
+            "from generated.rates import lookup_rate\n\n\n\
+             def total_price(code, count):\n    return lookup_rate(code) * count\n",
+        ),
+    ]);
+    git(tree.path(), &["init", "-q"]);
+    let mut followed = build(tree.path(), true);
+    let callers = |engine: &Engine| {
+        let (_, graph) = engine.graph_of("app/price.py").expect("a Python graph");
+        format!("{:#?}", graph.callers("lookup_rate", Limits::new(1)))
+    };
+    let untracked = callers(&followed);
+    assert!(!untracked.contains("total_price"), "{untracked}");
+
+    git(tree.path(), &["add", "-f", "generated/rates.py"]);
+    let whole = refreshed(followed.refresh(None));
+    let fresh = callers(&build(tree.path(), false));
+
+    assert!(fresh.contains("total_price"), "{fresh}");
+    assert_eq!(callers(&followed), fresh);
+    assert_eq!(whole.index.added, ["generated/rates.py"]);
+
+    git(tree.path(), &["rm", "-q", "--cached", "generated/rates.py"]);
+    let named = refreshed(followed.refresh_paths(["generated/rates.py"], None));
+
+    assert_eq!(callers(&followed), untracked);
+    assert_eq!(named.dropped, 1);
 }
 
 #[test]

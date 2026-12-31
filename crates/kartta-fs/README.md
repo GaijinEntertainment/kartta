@@ -85,8 +85,8 @@ the tree (`$GIT_DIR/info/exclude`, `core.excludesFile`, the XDG fallback) are ma
 up: the same tree then indexes differently on a laptop and in CI. That is git's behaviour and sometimes what a caller
 wants, but never something to switch on by accident, which is why it is an enumerated field rather than a flag.
 
-The guarantee is over the tree on disk, never over a commit: a build reads the working tree and not git's index, so two
-checkouts of one commit index differently whenever their untracked, unignored content differs.
+The guarantee is over the tree on disk and the files git tracks in it, never over a commit: a build reads the working
+tree, so two checkouts of one commit index differently whenever their untracked, unignored content differs.
 
 An ignore file that is a symlink pointing out of the tree is refused and reported rather than followed. Otherwise a
 repository could decide its own index from bytes that do not travel with it, which is the machine-dependence the in-tree
@@ -96,9 +96,17 @@ Matching is delegated to [`gix-ignore`](https://crates.io/crates/gix-ignore), wh
 base-relative pattern lists. Git's dialect is a compatibility surface: a divergence is a silently wrong index rather
 than a crash, so it is not reimplemented.
 
-What is modelled is git's ignore rules, not git's index. A file git already tracks stays tracked once a rule would hide
-it, and such a file is not indexed here. `git check-ignore --no-index` is the command that agrees with this crate, and
-`git ls-files` is the one that does not.
+A regular file that the root's repository tracks is indexed whatever a rule says about its path, because git goes on
+tracking a file added with `git add -f` or matched by a later rule. The build reads the list from the checkout's index
+file itself, without running `git`, once a rule hides the first entry. It enters an ignored directory only where such a
+file is on disk below it, or where a missing permission hides whether one is, which the build then reports, and leaves
+everything else in it out. A directory without a repository holds what its rules keep. So does a checkout whose index
+file is damaged, split or sparse, and the build reports `BuildError::Tracked` once a rule hides an entry of it. Where no
+rule does, the build does not read the file and reports nothing.
+
+A refresh reads the list again when the index file changed. `git add -f` and `git rm --cached` change no file of the
+tree, so a `Watcher` names nothing for them: `Index::refresh` takes them in, and so does `Index::refresh_paths` given
+the file.
 
 ## A build reports what it could not read
 
@@ -109,6 +117,7 @@ counts those it turned away. Each surviving kind costs something different:
 
 - An unreadable directory costs its whole subtree, and an entry whose type will not resolve costs that entry.
 - An unreadable `.gitignore` costs its rules, so the index *holds* what that file would have hidden.
+- An unreadable git index file costs the tracked files the ignore rules hide.
 - A name that is not valid UTF-8 costs that entry, and a directory takes its subtree with it.
 - A file a `ContentVisitor` wanted and the build could not read costs the visitor that file's content. The entry stays.
 

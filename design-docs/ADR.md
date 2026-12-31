@@ -119,7 +119,7 @@ lost, and what would reopen it.
 - [1.46 Ask a slow mount about a named refresh's parts side by side](/design-docs/adr/1.46-scoped-refresh-slow-mounts.md)
 - [1.50 Match gitignore rules with gix-ignore](/design-docs/adr/1.50-gitignore-matcher.md)
 - [1.53 Find git's machine-local ignore files through git itself](/design-docs/adr/1.53-machine-local-ignore-files.md)
-- [1.54 Model git's ignore rules, not git's index](/design-docs/adr/1.54-tracked-ignored-files.md)
+- [1.54 Index a file git tracks, whatever an ignore rule says](/design-docs/adr/1.54-tracked-ignored-files.md)
 - [1.55 Exclude from a path query before its limit](/design-docs/adr/1.55-path-query-exclusion.md)
 - [1.56 Count a ranking's matches as it scores them](/design-docs/adr/1.56-ranking-match-count.md)
 - [1.60 Settle a file as binary by its extension, else by a NUL in its first 64 KiB](/design-docs/adr/1.60-binary-file-verdict.md)
