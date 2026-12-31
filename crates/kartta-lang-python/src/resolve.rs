@@ -295,17 +295,18 @@ impl Imports<'_> {
         }
     }
 
-    // constraint: a module is its `.py` file or its package's `__init__.py`, and failing both its stub, `.pyi` or
-    // `__init__.pyi`, which a repository that ships only the types of a module holds
+    // constraint: a module is its package's `__init__.py` or its `.py` file, and failing both its stub, `__init__.pyi`
+    // or `.pyi`, which a repository that ships only the types of a module holds; the path finder takes a package before
+    // a module file of its name (cpython `FileFinder.find_spec`)
     fn probe(&self, module: &str) -> Option<(String, Option<String>)> {
-        for (extension, initializer) in [(".py", "__init__.py"), (".pyi", "__init__.pyi")] {
-            let file = format!("{module}{extension}");
-            if self.repository.contains(&file) {
-                return Some((file, None));
-            }
+        for (initializer, extension) in [("__init__.py", ".py"), ("__init__.pyi", ".pyi")] {
             let init = child(module, initializer);
             if self.repository.contains(&init) {
                 return Some((init, Some(module.to_owned())));
+            }
+            let file = format!("{module}{extension}");
+            if self.repository.contains(&file) {
+                return Some((file, None));
             }
         }
         None

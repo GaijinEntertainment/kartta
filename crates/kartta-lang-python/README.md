@@ -83,9 +83,9 @@ no caller.
 
 ## Resolution
 
-An import that names a module of the repository includes its file, `a/b.py` or `a/b/__init__.py`. An absolute module is
-probed from the repository root, then from each directory around the importing file. A relative one climbs one directory
-for each leading dot after the first.
+An import that names a module of the repository includes its file, `a/b/__init__.py` or else `a/b.py`, or failing both
+its stub, `a/b/__init__.pyi` or `a/b.pyi`. An absolute module is probed from the repository root, then from each
+directory around the importing file. A relative one climbs one directory for each leading dot after the first.
 
 A from-import also includes each imported name that is a submodule of the package, a namespace package without an
 `__init__.py` included. A plain module file has no submodules.

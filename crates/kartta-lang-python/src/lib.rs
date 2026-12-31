@@ -56,8 +56,8 @@
 //!
 //! # Resolution
 //!
-//! An `import` or `from ... import` that names a module of the repository includes its file, `a/b.py` or
-//! `a/b/__init__.py`, or failing both its stub, `a/b.pyi` or `a/b/__init__.pyi`: an absolute module is probed from the
+//! An `import` or `from ... import` that names a module of the repository includes its file, `a/b/__init__.py` or else
+//! `a/b.py`, or failing both its stub, `a/b/__init__.pyi` or `a/b.pyi`: an absolute module is probed from the
 //! repository root and then from each directory around the importing file, nearest first, and a relative one from the
 //! importing file's directory, one level up for each leading dot after the first. A from-import also includes each
 //! imported name that is a submodule of the package, a namespace package without an `__init__.py` included, and probes
