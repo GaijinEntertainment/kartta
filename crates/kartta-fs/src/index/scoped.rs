@@ -23,6 +23,7 @@ use crate::policy::{
 use crate::rules::{DOT_GIT, GITIGNORE, Rules};
 use crate::spelling;
 use crate::stamp::{Seen, Stamp, Stamping, UNTRUSTED};
+use crate::worktree::Checkout;
 
 impl Index {
     /// Walks again only the parts of the tree at these root-relative forward-slash paths and makes this index what
@@ -113,7 +114,7 @@ impl Index {
             pending,
             errors,
             changed,
-            worktrees,
+            checkout,
         } = self.counting_handed(|index, handed| index.plan(&scopes, asked, handed))?;
         let retired = match pending {
             Some((pending, content)) => {
@@ -124,7 +125,7 @@ impl Index {
             }
             None => Vec::new(),
         };
-        self.note_worktrees(&scopes, worktrees);
+        self.note_checkout(&scopes, checkout);
 
         Ok(RefreshOutcome::new(errors, retired, scopes, changed))
     }
@@ -315,7 +316,7 @@ impl Index {
             ran_out_of_ids,
             content,
             targets,
-            worktrees,
+            checkout,
             cache,
         } = policy.into_report();
         handed.counted.set(cache);
@@ -329,7 +330,7 @@ impl Index {
                 pending: None,
                 errors,
                 changed: ChangedFiles::since(self),
-                worktrees,
+                checkout,
             });
         }
 
@@ -365,7 +366,7 @@ impl Index {
             pending: Some((pending, content)),
             errors,
             changed,
-            worktrees,
+            checkout,
         })
     }
 
@@ -429,7 +430,7 @@ struct Planned {
     pending: Option<(Pending, Option<ContentIndexes>)>,
     errors: Vec<BuildError>,
     changed: ChangedFiles,
-    worktrees: Vec<Box<str>>,
+    checkout: Checkout,
 }
 
 struct Found {

@@ -4,6 +4,7 @@ use crate::content_index::ContentIndexStorage;
 use crate::entry::EntryKind;
 use crate::index::{Block, Index};
 use crate::stamp::Stamp;
+use crate::worktree::Checkout;
 
 /// The bytes an index holds, as [`Index::memory`] sums them when asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -53,7 +54,7 @@ impl Index {
             cache_stats: _,
             content,
             pool: _,
-            worktrees,
+            checkout: Checkout { worktrees },
         } = self;
         let path_bytes = |path: &Path| path.as_os_str().len();
         let symlinks: usize = symlink_targets.iter().map(|(_, target)| target.len()).sum();

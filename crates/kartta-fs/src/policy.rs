@@ -20,7 +20,7 @@ use crate::pruned::PrunedNames;
 use crate::rules::{DOT_GIT, GITIGNORE, Rules};
 use crate::stamp::{Seen, Stamp, Stamping, UNTRUSTED};
 use crate::trigram::{self, Trigram, Trigrams};
-use crate::worktree::{enclosing_common_dir, linked_common_dir};
+use crate::worktree::{Checkout, common_dir, enclosing_dot_git, linked_common_dir};
 use crate::{into_inner, lock};
 
 #[derive(Debug)]
@@ -155,7 +155,7 @@ pub(crate) struct Report {
     pub(crate) ran_out_of_ids: bool,
     pub(crate) content: Option<Collected>,
     pub(crate) targets: Vec<Box<str>>,
-    pub(crate) worktrees: Vec<Box<str>>,
+    pub(crate) checkout: Checkout,
     pub(crate) cache: Option<ContentCacheStats>,
 }
 
@@ -211,8 +211,9 @@ impl<'a> Indexing<'a> {
     ) -> Self {
         let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let repository = (ignore_sources != IgnoreSources::None)
-            .then(|| enclosing_common_dir(&canonical_root))
-            .flatten();
+            .then(|| enclosing_dot_git(&canonical_root))
+            .flatten()
+            .and_then(|dot_git| common_dir(&dot_git));
 
         Self {
             ignore_sources,
@@ -249,7 +250,9 @@ impl<'a> Indexing<'a> {
     pub(crate) fn into_report(self) -> Report {
         let mut errors = into_inner(self.errors);
         let targets = into_inner(self.targets);
-        let worktrees = into_inner(self.worktrees);
+        let checkout = Checkout {
+            worktrees: into_inner(self.worktrees),
+        };
         let Some(reading) = self.reading else {
             return Report {
                 errors,
@@ -258,7 +261,7 @@ impl<'a> Indexing<'a> {
                 ran_out_of_ids: false,
                 content: None,
                 targets,
-                worktrees,
+                checkout,
                 cache: None,
             };
         };
@@ -293,7 +296,7 @@ impl<'a> Indexing<'a> {
             ran_out_of_ids: ran_out,
             content,
             targets,
-            worktrees,
+            checkout,
             cache,
         }
     }
