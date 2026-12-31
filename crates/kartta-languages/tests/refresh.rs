@@ -805,6 +805,44 @@ fn a_changed_tsconfig_resolves_the_javascript_family_through_one_resolver_built_
     assert_eq!(answers(&engine), fresh);
 }
 
+#[test]
+fn an_edit_of_any_config_of_an_extends_chain_answers_as_a_build_of_the_edited_tree() {
+    let to = |dir: &str| {
+        format!("{{\"compilerOptions\": {{\"paths\": {{\"@ui/*\": [\"./{dir}/*\"]}}}}}}\n")
+    };
+    let ui = to("web");
+    let tree = settled_tree_with(&[
+        ("web/tsconfig.json", "{\"extends\": \"../steps/middle\"}\n"),
+        (
+            "steps/middle.json",
+            "{\"extends\": [\"../base.json\", \"../later.json\"]}\n",
+        ),
+        ("base.json", &ui),
+        ALIASED[1],
+    ]);
+    let mut engine = build(tree.path(), true);
+    let mut before = answers(&engine);
+
+    for (path, content) in [
+        ("base.json", to("absent")),
+        ("later.json", ui),
+        ("steps/middle.json", "{}\n".to_owned()),
+        (
+            "steps/middle",
+            "{\"extends\": \"../later.json\"}\n".to_owned(),
+        ),
+    ] {
+        write(tree.path(), path, &content);
+        let refresh = refreshed(engine.refresh_paths([path], None));
+        let fresh = answers(&build(tree.path(), false));
+
+        assert_eq!(refresh.reconfigured, ["jsts"], "{path}");
+        assert_ne!(before, fresh, "{path} moves the alias");
+        assert_eq!(answers(&engine), fresh, "{path}");
+        before = fresh;
+    }
+}
+
 /// The repository an engine hands a resolver it builds, counting the `.sqconfig` files read through it.
 struct CountingReads<'r> {
     repository: &'r dyn Repository,

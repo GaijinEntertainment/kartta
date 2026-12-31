@@ -3599,6 +3599,44 @@ fn a_javascript_root_relative_import_binds_through_the_file_a_jsconfig_roots_it_
 }
 
 #[test]
+fn a_typescript_import_binds_through_an_alias_each_form_of_extends_inherits() {
+    let paths = r#"{ "compilerOptions": { "paths": { "@lib/*": ["./lib/*"] } } }"#;
+    let above = r#"{ "compilerOptions": { "paths": { "@lib/*": ["${configDir}/../lib/*"] } } }"#;
+    for (extends, extended, options) in [
+        (r#""../tsconfig.spec.json""#, "tsconfig.json", paths),
+        (
+            r#"["../tsconfig.paths.json"]"#,
+            "tsconfig.paths.json",
+            paths,
+        ),
+        (r#""../base.json""#, "base.json", paths),
+        (r#""../tsconfig.base.json""#, "tsconfig.base.json", above),
+    ] {
+        let config = format!("{{ \"extends\": {extends} }}\n");
+        let tree = tree_of(&[
+            (extended, options),
+            (
+                "tsconfig.spec.json",
+                "{ \"extends\": \"./tsconfig.json\" }\n",
+            ),
+            ("test/tsconfig.json", &config),
+            ("lib/hold.ts", "export function hold() { return 1; }\n"),
+            (
+                "test/a.ts",
+                "import { hold } from \"@lib/hold\";\nexport function use() { return hold(); }\n",
+            ),
+        ]);
+        let engine = build(&tree, &["typescript"]);
+
+        assert_eq!(
+            callees(&engine, "test/a.ts", "use"),
+            (vec![("hold", SymbolKind::Function, "lib/hold.ts")], 0),
+            "{extends}"
+        );
+    }
+}
+
+#[test]
 fn a_javascript_runtime_method_s_call_binds_only_the_imported_member_its_receiver_spells() {
     let tree = tree_of(&[
         ("package.json", "{\"name\":\"app\"}\n"),

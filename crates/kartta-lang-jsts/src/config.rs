@@ -1,11 +1,11 @@
 use std::cmp::Reverse;
 
 use kartta_lang::Repository;
-use kartta_lang::path::{base, dir};
+use kartta_lang::path::dir;
 
 pub(crate) type Aliases<T = String> = Vec<(String, Vec<T>)>;
 
-/// A `paths` target as its config writes it, and the directory it is relative to.
+/// A `paths` target as its config writes it, but for a leading `${configDir}`, and the directory it is relative to.
 #[derive(Debug, PartialEq)]
 pub(crate) struct PathsTarget {
     pub(crate) anchor: String,
@@ -35,16 +35,14 @@ pub(crate) fn named<'r>(
     repository: &'r dyn Repository,
     name: &str,
 ) -> impl Iterator<Item = (String, String)> + 'r {
-    (repository.files_named(name)).filter_map(|path| {
+    let project_own = (repository.files_named(name)).filter(|path| !is_vendored(path));
+    project_own.filter_map(|path| {
         let contents = read(repository, &path)?;
         Some((path, contents))
     })
 }
 
 pub(crate) fn read(repository: &dyn Repository, path: &str) -> Option<String> {
-    if !is_project_config(path) {
-        return None;
-    }
     String::from_utf8(repository.read(path).ok()?).ok()
 }
 
@@ -65,12 +63,4 @@ pub(crate) fn is_vendored(path: &str) -> bool {
         || path.contains("/node_modules/")
         || path.starts_with("vendor/")
         || path.contains("/vendor/")
-}
-
-fn is_project_config(path: &str) -> bool {
-    let name = base(path);
-
-    !is_vendored(path)
-        && (name == "package.json"
-            || ((name.starts_with("tsconfig") || name.starts_with("jsconfig")) && is_json(name)))
 }
