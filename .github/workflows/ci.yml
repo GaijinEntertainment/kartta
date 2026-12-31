@@ -140,7 +140,8 @@ jobs:
 
   # The workspace's tests on each musl target of the support matrix, in the image `go-musl` enters.
   # constraint: a musl target refuses `kartta-node`'s cdylib while `crt-static` is on, so `node-musl` builds that crate
-  # constraint: the image holds no curl, through which the update check's tests reach their stand-in release source
+  # constraint: the image holds no curl, through which the update check's tests reach their stand-in release source, and
+  # no git, with which the tests of kartta-fs and kartta-languages build repositories
   test-musl:
     strategy:
       fail-fast: false
@@ -153,7 +154,7 @@ jobs:
       - run: scripts/retry.sh docker pull --quiet "$RUST_MUSL"
       - run: >-
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_PROFILE_DEV_DEBUG=line-tables-only "$RUST_MUSL"
-          sh -c 'apk add --no-cache curl=8.23.0-r0
+          sh -c 'apk add --no-cache curl=8.23.0-r0 git=2.54.1-r0
           && cargo test --locked --workspace --exclude kartta-node --all-features'
 
   # What a `cargo install` without `--locked` builds: the newest version each requirement allows, a dependency's newest
