@@ -338,8 +338,8 @@ pub struct Conventions {
     /// itself, so the use runs no accessor. `None` where a language writes no such decorators.
     pub accessor_decorators: Option<(&'static [&'static str], &'static str)>,
     /// Which members of the files a file includes a member call of one of the
-    /// [`Conventions::runtime_methods`] binds, and under [`IncludedRuntimeMembers::SpelledOwnOrExported`] any method
-    /// call on a value.
+    /// [`Conventions::runtime_methods`] binds, under [`IncludedRuntimeMembers::SpelledOwnOrExported`] any method call
+    /// on a value too, and under [`IncludedRuntimeMembers::SpelledOwnOrGuessed`] any other call.
     pub included_runtime_members: IncludedRuntimeMembers,
     /// What an owner that no type of its name declares is.
     pub untyped_owners: UntypedOwners,
@@ -1471,6 +1471,15 @@ pub enum IncludedRuntimeMembers {
     /// the value's type. A file whose one member of the name the call turns away leaves the call unbound, as
     /// two files that offer one each do, since the member it keeps elsewhere is a namesake no likelier the callee.
     SpelledOwnOrExported,
+    /// Any member of the name, and one [`IncludedRuntimeMembers::SpelledOrOwn`] turns away only as a guess, where the
+    /// call names a runtime method, or a name that a callable of another qualified name has too: `rows.append(1)` binds
+    /// the `Shelf.append` of an imported module as a guess, since the name does not tell the class from the runtime's
+    /// types or from the other classes that declare it. An overload, or the stub of a source file, has the same
+    /// qualified name and shares nothing. A function outside every owner is such a guess for a call of a shared name
+    /// too, `value.helper()`, unless an import binds the receiver's name, as a module's, or the receiver is empty, as
+    /// for a dotted module's path. Where the caller's own owner declares the name and the receiver is of its type, its
+    /// member binds in place of the guess.
+    SpelledOwnOrGuessed,
 }
 
 /// What an owner that no type of its name declares is.

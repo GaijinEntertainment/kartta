@@ -95,6 +95,12 @@
 //! member that the class around the call declares: `self.io.save()` in `Editor.save` binds no `Editor.save`. A member
 //! of the name that a file the module imports, or a tier past it, offers in its place is a guess.
 //!
+//! A member call on a value of a class nothing tells, `connection.execute()`, binds the member of the name that a file
+//! the module imports declares, as a guess where the name does not tell the class: a method of the runtime's own values
+//! has it, as `rows.append(1)`, or a callable of another qualified name does. A function outside every class is such a
+//! guess too, `value.helper()`, unless an import binds the receiver's name. Where the call is on `self`, `cls` or
+//! `other` and the class around it declares the name, it binds that class's member instead.
+//!
 //! A member call on a name that holds what a call of a class returned, `srv = web.Server()`, binds the member that
 //! class holds, else the one the nearest class above it does, and where none does no method of another class. An
 //! instance answers a name from its class and that class's bases, and calling a class makes an instance of it unless
@@ -147,9 +153,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Conventions, DocComments, Implements, Language, ModuleMembers, NamedMemberCalls,
-    NestedFunctions, OwnMembers, RawExtraction, ReceiverMembers, Receivers, Repository, Resolver,
-    SameMethod, UnlistedReceivers, ValueUses,
+    Conventions, DocComments, Implements, IncludedRuntimeMembers, Language, ModuleMembers,
+    NamedMemberCalls, NestedFunctions, OwnMembers, RawExtraction, ReceiverMembers, Receivers,
+    Repository, Resolver, SameMethod, UnlistedReceivers, ValueUses,
 };
 
 use crate::resolve::Modules;
@@ -184,6 +190,7 @@ const CONVENTIONS: Conventions = {
     conventions.own_members = OwnMembers::Unreached;
     conventions.owner_chain_separator = Some(".");
     conventions.runtime_methods = runtime::METHODS;
+    conventions.included_runtime_members = IncludedRuntimeMembers::SpelledOwnOrGuessed;
     conventions.value_uses = ValueUses::Imported;
     conventions.own_type_receivers = Some(OWN_TYPE_RECEIVERS);
     conventions.nested_functions = NestedFunctions::InTheMethod;

@@ -80,6 +80,13 @@ pub const PACKAGE: u8 = 75;
 /// A method call binds at [`FIRST_PARTY`] too where another file the caller includes directly offers a type of the
 /// name, which it cannot call: `hasher.hash()` binds the one `hash` member beside `eastl::hash` as a guess.
 ///
+/// Under [`IncludedRuntimeMembers::SpelledOwnOrGuessed`](kartta_lang::IncludedRuntimeMembers::SpelledOwnOrGuessed), a
+/// call of a name the language's runtime gives its values, or that callables of several qualified names share, binds a
+/// member at [`FIRST_PARTY`] where neither its receiver nor its caller's owner reaches the member's owner:
+/// `rows.append(1)` binds the `Shelf.append` of an imported module as a guess. So it binds a function outside every
+/// owner, `value.helper()`, where it names its receiver and no import binds that name. A member of the caller's own
+/// owner, `self.append(1)` in a class that declares it, binds at [`SAME_FILE`] in place of that guess.
+///
 /// A bare use under [`ValueUses::Expanded`](kartta_lang::ValueUses::Expanded) that its file and includes leave open
 /// binds here the definition of
 /// [`Conventions::module_seen_everywhere`](kartta_lang::Conventions::module_seen_everywhere), unless
