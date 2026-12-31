@@ -545,9 +545,9 @@ pub(crate) fn unrecorded_definition_lines<'a>(
 }
 
 /// Whether the graph of `family` misses uses of a symbol of `kind` that no count of an answer holds, though it records
-/// others: a shader field's.
+/// others: a shader field's or a Quirrel field's.
 pub(crate) fn misses_some_uses(family: &str, kind: SymbolKind) -> bool {
-    family == "dshl" && kind == SymbolKind::Field
+    matches!(family, "dshl" | "quirrel") && kind == SymbolKind::Field
 }
 
 /// The uses of a symbol of `kind` that the graph of `family` under `conventions` leaves out of a count of its sites:
