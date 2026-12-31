@@ -63,20 +63,31 @@
 //! one its using directives include: `s.Twice()` binds `Twice(this string s)`, and `s.StartsWith(p)` binds no
 //! method of the repository. An extension method called through its class, `Strings.Twice(s)`, or bare in it, takes
 //! its `this` parameter's value as an argument, and a method of its name beside it that extends no type and takes the
-//! call binds ahead of it. A call bound to a method reaches each method of a class below
-//! that overrides or implements it, one whose parameters take the same types, a name that reads as a type parameter of
-//! the base, `T` or `T` and a word, `TKey`, taking any type. Of an interface's methods, a method implements one only
-//! where it is `public` or an explicit implementation, the latter one of the interface it names alone, which no bare
-//! name binds. A call written on a value of a generic type declared
-//! with its type arguments, `IBox<Item>`, reaches no method of a class whose base types give that type another
-//! argument: at a type parameter declared `out`, a type of the repository that is not the receiver's argument or below
-//! it, at one declared `in`, one that the receiver's argument is not and is not below, and at any other, another type;
-//! a nullable value type's argument reads as its underlying type, `bool?` as `Boolean`. The signature of a type writes,
-//! in its base list, the type a using alias of its own file stands for in the alias's place. A call of a local, of a
-//! field or a property of a type around the call, which holds a delegate, or of a local function, and `nameof`, record
-//! no call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the type it stands
-//! for; only the receiver of a use keeps the namespaces and the types that qualify it, which tell the class from its
-//! namesakes.
+//! call binds ahead of it.
+//!
+//! A call that several overloads of a method in one declaration of its type take by its count of arguments binds the
+//! one that the types of its arguments select: the only one that no argument rules out, else the one better than each
+//! other. The file states the type of a literal, a creation, a cast, `typeof`, `nameof`, `this`, a comparison, a string
+//! concatenation or a negation of values whose types keywords name, and a local, a parameter, a field or a property
+//! declared with its type; of a lambda it states the count of its parameters and whether it gives a value. The graph
+//! reads the type of an inherited member and of a member of a typed value through the members it holds. An argument of
+//! no known type, or of one the graph cannot tell to convert, rules no overload out, and a constant that may be zero
+//! rules out no enumeration. Where the arguments leave several and none is better than each other, where they leave
+//! none, and where one names its parameter, the call binds the first overload that takes its count, as likely.
+//!
+//! A call bound to a method reaches each method of a class below that overrides or implements it, one whose parameters
+//! take the same types, a name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, taking any
+//! type. Of an interface's methods, a method implements one only where it is `public` or an explicit implementation,
+//! the latter one of the interface it names alone, which no bare name binds. A call written on a value of a generic
+//! type declared with its type arguments, `IBox<Item>`, reaches no method of a class whose base types give that type
+//! another argument: at a type parameter declared `out`, a type of the repository that is not the receiver's argument
+//! or below it, at one declared `in`, one that the receiver's argument is not and is not below, and at any other,
+//! another type; a nullable value type's argument reads as its underlying type, `bool?` as `Boolean`. The signature of
+//! a type writes, in its base list, the type a using alias of its own file stands for in the alias's place. A call of a
+//! local, of a field or a property of a type around the call, which holds a delegate, or of a local function, and
+//! `nameof`, record no call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the
+//! type it stands for; only the receiver of a use keeps the namespaces and the types that qualify it, which tell the
+//! class from its namesakes.
 //!
 //! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
 //! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,
@@ -111,15 +122,17 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments, ExplicitMember,
-    ExtensionCallers, Implements, ImplementsMember, InheritedMembers, Language, LibraryTypes,
-    MemberCalls, NamespaceTypes, OwnMembers, RawExtraction, ReceiverMembers, Receivers, Repository,
-    Resolver, SameMethod, Twins, TypeArguments, TypeParts, UntypedMembers,
+    ArgumentConversions, BareReceivers, CallsOnValues, Conventions, DeclaredTypes, DocComments,
+    ExplicitMember, ExtensionCallers, Implements, ImplementsMember, InheritedMembers, Language,
+    LibraryTypes, MemberCalls, NamespaceTypes, OwnMembers, RawExtraction, ReceiverMembers,
+    Receivers, Repository, Resolver, SameMethod, SymbolKind, Twins, TypeArguments, TypeParts,
+    UntypedMembers,
 };
 
 use crate::resolve::Namespaces;
 
 mod arguments;
+mod conversions;
 mod library;
 mod overrides;
 mod resolve;
@@ -140,7 +153,17 @@ const CONVENTIONS: Conventions = {
     // constraint: a lookup of a method on a value or a type finds the methods its type declares and inherits, those of
     // `object` among them, C# standard `expressions.md` 12.5.1, and an extension method takes a value that converts to
     // its `this` parameter's type, 12.8.10.3; the .NET library declares its types outside every repository
-    conventions.library_types = Some(LibraryTypes::new("Object", library::LIBRARY_TYPES));
+    // constraint: a struct derives from `System.ValueType` and an enumeration from `System.Enum`, C# standard
+    // `structs.md` 16.4.3 and `enums.md` 20.1, and no class names those, `System.Array` or `System.Delegate` as its
+    // base, `classes.md` 15.2.4.2
+    conventions.library_types = Some(
+        LibraryTypes::new("Object", library::LIBRARY_TYPES)
+            .with_implied(&[
+                (SymbolKind::Struct, "ValueType"),
+                (SymbolKind::Enum, "Enum"),
+            ])
+            .with_never_a_base(&["Array", "Delegate", "Enum", "ValueType"]),
+    );
     // constraint: the class of a value the extraction cannot name, a call's result or a library's object, is most
     // often declared far from the call, so the nearest namesake of its method is most often not the one it runs
     conventions.calls_on_values = CallsOnValues::NoNearestGuess;
@@ -170,6 +193,14 @@ const CONVENTIONS: Conventions = {
     // constraint: overload resolution keeps the applicable candidates and picks the best by the conversions of the
     // arguments' types, C# standard `expressions.md` 12.6.4
     conventions.twins = Twins::Overloads;
+    // constraint: an overload is applicable where each argument converts to its parameter with no cast, by a standard
+    // conversion or by one a type declares, C# standard `expressions.md` 12.6.4.2 and `conversions.md` 10.2
+    conventions.argument_conversions = Some(ArgumentConversions::new(
+        conversions::conversion,
+        conversions::converts_to,
+        conversions::member_type,
+        conversions::is_preferred,
+    ));
     // constraint: a property referenced in an expression invokes its get accessor, and as an assignment's target its
     // set or init accessor, C# standard `classes.md`:3787, :3818 and :3872, which Roslyn lowers to a call of the
     // accessor (`MakePropertyGetAccess`, `LocalRewriter_PropertyAccess.cs`:68, `MakePropertyAssignment`,

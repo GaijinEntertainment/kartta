@@ -55,6 +55,32 @@ that class: `s.Twice()` binds `Twice(this string s)`, and `s.StartsWith(p)` bind
 class is a .NET library type the crate lists, an extension of a type it converts to answers too. An extension method
 called through its class, `Strings.Twice(s)`, binds too, and takes its `this` parameter's value as an argument.
 
+A call that several overloads of a method in one declaration of its type take by its count of arguments binds the one
+that the types of its arguments select, as the implicit conversions of C# tell. The file states the type of a literal, a
+creation, a cast, `typeof`, `nameof`, `this`, a comparison, a string concatenation or a negation of values whose types
+keywords name, and a local, a parameter, a field or a property declared with its type; of a lambda it states the count
+of its parameters and whether it gives a value. The graph reads the type of an inherited member and of a member of a
+typed value through the members it holds. An argument of no known type, or of one the graph cannot tell to convert,
+rules no overload out, and a constant that may be zero rules out no enumeration. Where the arguments leave several and
+none is better than each other, where they leave none, and where one names its parameter, the call binds the first
+overload that takes its count, as likely.
+
+The comparison leaves out some rules of the language, so a call can bind the wrong method with no mark:
+
+- An overload that stands in a branch of an `#if` which the build leaves out counts as any other
+  ([#2606](https://github.com/GaijinEntertainment/kartta/issues/2606)).
+- The constraint `new()` rules no overload out ([#2607](https://github.com/GaijinEntertainment/kartta/issues/2607)).
+- Of a class in several parts, the overloads of one part are compared
+  ([#2584](https://github.com/GaijinEntertainment/kartta/issues/2584)).
+- A method that the caller cannot call counts as any other
+  ([#2579](https://github.com/GaijinEntertainment/kartta/issues/2579)).
+- `Span<T>` ranks level with `ReadOnlySpan<T>`, and an overload that is not generic ranks ahead of one that needs no
+  default ([#2577](https://github.com/GaijinEntertainment/kartta/issues/2577)).
+- A call on another value can bind a method of the caller's own file
+  ([#2583](https://github.com/GaijinEntertainment/kartta/issues/2583)).
+- A member that does not take the arguments stands ahead of the extension that runs
+  ([#2581](https://github.com/GaijinEntertainment/kartta/issues/2581)).
+
 A call bound to a method reaches each method of a class below that overrides or implements it. That is a method whose
 parameters take the same types. A name that reads as a type parameter of the base, `T` or `T` and a word, `TKey`, takes
 any type. A method implements an interface's only where it is `public` or an explicit implementation, the latter of the

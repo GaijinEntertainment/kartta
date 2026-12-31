@@ -381,6 +381,95 @@ fn a_type_counts_the_arguments_its_primary_constructor_takes() {
 }
 
 #[test]
+fn a_call_keeps_the_type_of_each_argument_the_file_states() {
+    let raw = extract(
+        r#"using Names = System.Collections.Generic.List<string>;
+class Service<TItem>
+{
+    Names names;
+    Item Owned { get; }
+    void Run(int? count, Fx.Item item, TItem own)
+    {
+        Take(1, 300L, 0x10u, 1.5f, "s", $"{count}", 'c', true, null);
+        Take(count, item, own, names, Owned, Inherited, item.Size, Color.Red);
+        Take(new Map<int, Item[]>(), (Item)Make(), typeof(int), nameof(Run), this, new { A = 1 });
+        Take(ref count, out Item made, "s" + 1 + 2, 1 > 2, -1, int.MaxValue);
+        Take(x => x, (a, b) => { }, async () => { return 1; }, () => Make());
+        Take<string, TItem>(Make());
+        Take(Make());
+        Take(count: 1);
+        var local = new Item();
+        var text = "s";
+        Take(local, text, true ? 1 : 2);
+        const int most = 1;
+        Take(most, Least, (int)Make(), default(long), -most, int.Parse, string.Empty);
+    }
+    const int Least = 0;
+}
+"#,
+    );
+    let passed: Vec<Option<&str>> = (raw.calls.iter())
+        .filter(|call| call.callee == "Take")
+        .map(|call| call.argument_types.as_deref())
+        .collect();
+
+    assert_eq!(
+        passed,
+        [
+            Some("Int32=127;Int64=?;UInt32=?;Single=?;String;String=$;Char;Boolean;#null"),
+            Some(
+                "Int32?;Item;$TItem;List`1<String>;Item;Service`1<$TItem>.Inherited;Item.Size;\
+                 Color.Red"
+            ),
+            Some("Map`2<Int32,Item[]>;Item;Type;String;Service`1<$TItem>;new"),
+            Some("ref Int32?;out Item;String;Boolean;Int32=-127;Int32=?"),
+            Some("#1v;#2s;#0av;#0"),
+            Some("String;$TItem|?"),
+            None,
+            Some(":"),
+            Some("Item;String;Int32=?"),
+            Some("Int32=?;Int32=?;Int32=?;Int64=?;Int32=-?;?;String"),
+        ]
+    );
+}
+
+#[test]
+fn a_method_its_type_overloads_keeps_the_type_of_each_parameter() {
+    let raw = extract(
+        r"class Service<TItem>
+{
+    void Take(int count, string name = null) { }
+    void Take<T, TKey>(T it, List<TKey> keys, TItem own) where T : class, IItem where TKey : struct { }
+    void Take(this Item item, ref int a, out Fx.Item b, in long c, ref readonly byte d) { }
+    protected override void Take(params string[] all) { }
+    void Take(params IEnumerable<int> all) { }
+    void Take(params int[][,] all) { }
+    void Take() { }
+    void Alone(int count) { }
+}
+",
+    );
+    let taken: Vec<Option<&str>> = (raw.symbols.iter())
+        .filter(|symbol| symbol.kind == SymbolKind::Method)
+        .map(|symbol| symbol.parameter_types.as_deref())
+        .collect();
+
+    assert_eq!(
+        taken,
+        [
+            Some("Int32;=String"),
+            Some("T:class&IItem;TKey:struct|$T;List`1<$TKey>;$TItem"),
+            Some(".Item;ref Int32;out Item;in Int64;in Byte"),
+            Some("^*String"),
+            Some("*?"),
+            Some("*Int32[,]"),
+            Some(""),
+            None,
+        ]
+    );
+}
+
+#[test]
 fn a_declaration_keeps_its_text_up_to_its_body_as_its_signature() {
     let raw = extract(SAMPLE);
     let signature = |qualified| symbol(&raw.symbols, qualified).signature.as_deref();

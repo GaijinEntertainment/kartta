@@ -284,6 +284,49 @@ fn a_call_on_a_value_of_a_sub_interface_reaches_only_the_classes_that_implement_
 }
 
 #[test]
+fn a_call_binds_the_overload_that_a_literal_s_type_selects_as_certain() {
+    let answers = answers(
+        &[(
+            "A.cs",
+            concat!(
+                "namespace Fx;\n",
+                "public class A\n{\n",
+                "    public void M(string s) { }\n",
+                "    public void M(int x) { }\n",
+                "    public void Run() { M(1); }\n",
+                "    public void N(int x) { }\n",
+                "    public void Ctl() { N(1); }\n",
+                "}\n",
+            ),
+        )],
+        &[
+            ("find_callees", json!({"name": "Fx.A.Run"})),
+            ("find_callees", json!({"name": "Fx.A.Ctl"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="Fx.A.Run" total="1">"#,
+                r#"<match lang="csharp" of="Run" qn="Fx.A.Run" loc="A.cs:6" total="1" unexpanded="1">"#,
+                r#"<ref name="M" qn="Fx.A.M" loc="A.cs:5" role="consumer" hops="1" at="6"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="Fx.A.Ctl" total="1">"#,
+                r#"<match lang="csharp" of="Ctl" qn="Fx.A.Ctl" loc="A.cs:8" total="1" unexpanded="1">"#,
+                r#"<ref name="N" qn="Fx.A.N" loc="A.cs:7" role="consumer" hops="1" at="8"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely_and_one_its_count_picks_as_certain()
  {
     let answers = answers(
@@ -295,7 +338,7 @@ fn a_call_two_overloads_take_by_its_argument_count_binds_the_first_as_likely_and
                 "    public void F(string s) { }\n",
                 "    public void G(int a) { }\n",
                 "    public void G(int a, int b) { }\n",
-                "    public void ByType() { F(\"s\"); }\n",
+                "    public void ByType(string[] all) { F(all[0]); }\n",
                 "    public void ByCount() { G(1, 2); }\n",
                 "}\n",
             ),

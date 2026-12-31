@@ -45,7 +45,7 @@ pub(crate) fn are_written_alike(member: &str, other: &str) -> bool {
 
 /// Whether the declaration `signature` spells carries the modifier `modifier`, a word of its head after its
 /// attributes and before its parameter list or, for a property, before its accessors.
-fn is_declared(signature: &str, modifier: &str) -> bool {
+pub(crate) fn is_declared(signature: &str, modifier: &str) -> bool {
     declared_head(signature).is_some_and(|declared| word_at(declared, modifier).is_some())
 }
 
@@ -69,6 +69,18 @@ fn declared_head(signature: &str) -> Option<&str> {
 fn property_type(signature: &str) -> Option<&str> {
     let head = property_head(without_attributes(signature))
         .filter(|_| !is_declared(signature, "event"))?;
+    type_before_name(head)
+}
+
+/// The type of the field, the property or the event `signature` spells.
+pub(crate) fn type_declared(signature: &str) -> Option<&str> {
+    let head = without_attributes(signature);
+    let head = property_head(head).unwrap_or_else(|| head.split('=').next().unwrap_or(head));
+    type_before_name(head)
+}
+
+/// The type a declaration `head` writes before its name.
+fn type_before_name(head: &str) -> Option<&str> {
     let words = split_top_level(head, char::is_whitespace).filter(|word| !word.is_empty());
     let (ty, _name) = words.fold((None, None), |(_, last), word| (last, Some(word)));
     ty
