@@ -676,9 +676,10 @@ pub enum MemberExtensions {
     /// Those that a value in scope where the call is written declares or inherits: an instance of a class around the
     /// caller, where [`MemberScopes`] says that one is in scope, the companion object of such a class, or the value
     /// the caller extends. One that [`MemberScopes`] says is private binds only in the code of its class. A member
-    /// qualified through a scope inside its class is one of the companion object. A call
+    /// qualified through a scope inside its class is one of the companion object. After these come those that the
+    /// call's file imports by their qualified names. A call
     /// [on a value no definition shows](crate::CallRef::on_an_unseen_value) binds by its name one of its own file, or
-    /// an exported one, too, and any call one its file imports by its qualified name.
+    /// an exported one, too.
     OfReceiversInScope(MemberScopes),
 }
 

@@ -89,8 +89,9 @@ impl Cascade<'_> {
     /// file sees or the graph holds, and where no extension of that class answers, binds as a value of no named type.
     /// Under [`MemberExtensions::OfReceiversInScope`] a member extension of the value's type that a value in scope
     /// offers comes ahead of these, and ahead of `by_name`, what the call binds by its name below
-    /// [`confidence::RECEIVER`], at [`confidence::SAME_FILE`]. One of another type, or of any on a value of no named
-    /// type, comes ahead of `by_name` and behind an extension of the value's type, at [`confidence::INCLUDE`].
+    /// [`confidence::RECEIVER`], at [`confidence::SAME_FILE`], and one the file imports by its path next, at
+    /// [`confidence::INCLUDE`]. One of another type, or of any on a value of no named type, comes ahead of `by_name`
+    /// and behind an extension of the value's type, at [`confidence::INCLUDE`].
     /// Under [`MemberCalls::MembersOrTypedExtensions`] a method whose first parent names the type it extends is one of
     /// them too, a receiver names its value's type as the file writes it, and a value whose type the extraction cannot
     /// name, or one no extension of its type answers, binds none. Where [`kartta_lang::Conventions::library_types`]
@@ -295,7 +296,7 @@ impl Cascade<'_> {
     // extensions of each implicit receiver, the innermost first, and then in the scopes of the file,
     // `FirTowerResolveTask.kt`:358-396 (`runResolverForExpressionReceiver`) of Kotlin 2.4.21
     /// What `call` binds of the `members` whose `of_the_value` is `of_the_value`: one the innermost value in scope to
-    /// offer one offers.
+    /// offer one offers, else one that the call's file imports.
     fn member_extension(
         &self,
         call: &Call,
@@ -323,7 +324,9 @@ impl Cascade<'_> {
                 nested = class;
             }
         }
-        None
+        let imported = members.filter(|member| self.imports_a_member(call.file, member.at));
+        let (at, tie) = self.lowest(call.file, imported)?;
+        tie.bound(at, confidence::INCLUDE)
     }
 
     /// The one member extension of the value's type that `call` reaches where it may run on a value no definition
