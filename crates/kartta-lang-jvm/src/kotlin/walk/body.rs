@@ -85,7 +85,8 @@ impl Walk<'_> {
                 let spelled = if names_itself && object.start_byte() < self.unseen_until {
                     Spelled::Value
                 } else {
-                    self.spelled(object)
+                    self.path_before(callee)
+                        .map_or_else(|| self.spelled(object), Spelled::Path)
                 };
                 self.push_call(call, Some(spelled));
             }
@@ -274,6 +275,30 @@ impl Walk<'_> {
             None if starts_upper(name) => Spelled::Named(name.to_owned()),
             None => Spelled::Field(name.to_owned()),
         }
+    }
+
+    /// The names in lower case that `callee` writes before the function it names, `fx.model` for `fx.model.open`, where
+    /// the first is no local, so a package may be named by them.
+    fn path_before(&self, callee: Node<'_>) -> Option<String> {
+        let object = operand(callee)?;
+        let mut first = object;
+        while first.kind() == "navigation_expression" {
+            first = operand(first)?;
+        }
+        let is_lower = |name: &String| !starts_upper(name);
+        let first_name = (first.kind() == "identifier")
+            .then(|| identifier(first, self.source))
+            .filter(is_lower)
+            .filter(|name| !self.locals.contains_key(name))?;
+        let mut names = Vec::new();
+        let mut at = object;
+        while at != first {
+            names.push(Some(identifier(last_identifier(at)?, self.source)).filter(is_lower)?);
+            at = operand(at)?;
+        }
+        names.push(first_name);
+        names.reverse();
+        Some(names.join("."))
     }
 
     fn access_spelled(&self, access: Node<'_>) -> Spelled {
@@ -650,7 +675,9 @@ impl Walk<'_> {
     /// types around its site where a property of theirs spells it.
     pub(super) fn defer(&mut self, at: usize, is_use: bool, spelled: Spelled) {
         let owners = match spelled {
-            Spelled::Field(_) | Spelled::SuperField(_) | Spelled::Named(_) => self.owners(),
+            Spelled::Field(_) | Spelled::SuperField(_) | Spelled::Named(_) | Spelled::Path(_) => {
+                self.owners()
+            }
             _ => Vec::new(),
         };
         self.pending.push((at, is_use, owners, spelled));

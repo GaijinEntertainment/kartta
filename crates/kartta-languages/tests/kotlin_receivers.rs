@@ -1,6 +1,6 @@
 //! What the receiver of a Kotlin call names: `this` with a label and in an extension is the value the label or the
-//! extension names, and a value of a type parameter is one of the parameter's bound, so the call binds as one on a
-//! value of that type.
+//! extension names, a value of a type parameter is one of the parameter's bound, and a package gives the functions of
+//! its top level.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -9,7 +9,7 @@
 
 use std::fs;
 
-use kartta::{Access, BuildOptions, Engine, Limits, SiteQuery};
+use kartta::{Access, BuildOptions, Engine, Limits, Miss, SiteQuery};
 use tempfile::TempDir;
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -44,8 +44,8 @@ fn callees(engine: &Engine, caller: &str) -> Vec<(String, u32, u8)> {
         .collect()
 }
 
-/// Asserts that the one call of the function `caller` is of `function` and binds no definition.
-fn assert_binds_nothing(engine: &Engine, caller: &str, function: &str) {
+/// Asserts that the one call of the function `caller` is of `function` and binds no definition, and gives the reason.
+fn assert_binds_nothing(engine: &Engine, caller: &str, function: &str) -> Miss {
     assert_eq!(callees(engine, caller), [], "{caller}");
     let (_, graph) = engine.graphs().next().expect("the files build one graph");
     let walk = graph
@@ -53,6 +53,7 @@ fn assert_binds_nothing(engine: &Engine, caller: &str, function: &str) {
         .expect("the name is defined");
     let unbound: Vec<_> = walk.unbound.iter().map(|call| call.callee).collect();
     assert_eq!(unbound, [function], "{caller}");
+    walk.unbound[0].miss
 }
 
 /// Asserts that each caller calls what its control does, and that the control calls the definition on its line alone.
@@ -403,4 +404,307 @@ fn a_value_of_a_type_parameter_binds_as_one_of_its_bound() {
             .collect();
         assert_eq!(lines, [89, 93, 97], "{cast}");
     }
+}
+
+const PACKAGES: [(&str, &str); 22] = [
+    (
+        "fx/a.kt",
+        r"package fx.model
+
+class Mine {
+  fun open(): Boolean = false
+
+  fun String.ready(): Boolean = false
+
+  fun inside(): Boolean = fx.model.ready()
+}
+
+fun open(): Boolean = true
+
+fun ready(): Boolean = true
+
+fun String.shown(): Boolean = true
+
+fun chosen(first: Int): Int = first
+
+fun chosen(first: Int, second: Int): Int = second
+
+class V {
+  fun plain(): Boolean = fx.model.open()
+
+  fun negated(): Boolean = !fx. /* the package */ model.open()
+
+  fun alone(): Boolean = fx.model.ready()
+
+  fun counted(): Int = fx.model.chosen(1, 2)
+
+  fun extended(): Boolean = fx.model.shown()
+
+  fun built(): Mine = fx.model.Mine()
+
+  fun controlBare(): Boolean = open()
+
+  fun controlReady(): Boolean = ready()
+
+  fun controlChosen(): Int = chosen(1, 2)
+}
+",
+    ),
+    (
+        "p/b.kt",
+        r"package p
+
+class Own {
+  fun go(): Boolean = false
+}
+
+fun go(): Boolean = true
+
+fun oneName(): Boolean = p.go()
+
+fun controlOneName(): Boolean = go()
+
+fun local(p: Own): Boolean = p.go()
+
+fun controlLocal(own: Own): Boolean = own.go()
+
+class Holder(val p: Own) {
+  fun property(): Boolean = p.go()
+}
+",
+    ),
+    (
+        "q/c.kt",
+        r"package q
+
+import fx.model.ready
+import p.Own
+
+class Namesake {
+  fun max(first: Int, second: Int): Int = first
+}
+
+fun otherPackage(): Boolean = fx.model.ready()
+
+fun outside(): Int = kotlin.math.max(1, 2)
+
+fun oneImported(own: Own): Boolean = p.go()
+
+fun controlImported(): Boolean = ready()
+",
+    ),
+    (
+        "one/src/fx/twin/h.kt",
+        "package fx.twin\n\ninternal fun open(): Boolean = true\n\nfun inOne(): Boolean = fx.twin.open()\n",
+    ),
+    (
+        "two/src/fx/twin/i.kt",
+        "package fx.twin\n\n\ninternal fun open(): Boolean = false\n\nfun inTwo(): Boolean = fx.twin.open()\n",
+    ),
+    (
+        "other/j.kt",
+        r"package other
+
+import fx.model.ready
+import p.Own
+
+val p: Own = Own()
+
+fun topLevel(): Boolean = p.go()
+
+fun neither(): Boolean = fx.twin.open()
+",
+    ),
+    (
+        "other/d.kt",
+        "package fx.other\n\nfun ready(): Boolean = false\n",
+    ),
+    (
+        "fx/over.kt",
+        r"package fx.model
+
+fun over(first: Int): Int = first
+
+fun over(): Int = 0
+
+fun counted(first: Int): Int = first
+
+fun none(): Int = fx.model.over()
+
+fun tooFew(): Int = fx.model.counted()
+",
+    ),
+    (
+        "p/private.kt",
+        "package p\n\nprivate fun go(): Boolean = false\n\nprivate fun hidden(): Boolean = false\n",
+    ),
+    (
+        "q/hidden.kt",
+        "package q\n\nimport p.Own\n\nfun hidden(): Boolean = p.hidden()\n",
+    ),
+    (
+        "imported/a.kt",
+        "package imported\n\nimport fx.model.ready\nimport names.fx\n\nfun byName() = fx.model.open()\n",
+    ),
+    (
+        "imported/b.kt",
+        "package imported\n\nimport fx.model.ready\nimport names.g as fx\n\nfun byAlias() = fx.model.open()\n",
+    ),
+    (
+        "imported/c.kt",
+        r"package imported
+
+import names.fx.*
+import names.fx as g
+import fx.model.ready
+
+fun starred() = fx.model.open()
+",
+    ),
+    (
+        "data/a.kt",
+        "package data\n\nclass Row\n\nfun go(): Int = 1\n",
+    ),
+    (
+        "t/a.kt",
+        r"package t
+
+import p.Own
+
+val data: Own = Own()
+
+open class Base {
+  val data: Own = Own()
+}
+",
+    ),
+    (
+        "t/b.kt",
+        r"package t
+
+import data.Row
+
+fun topLevelOfThePackage() = data.go()
+",
+    ),
+    (
+        "u/a.kt",
+        r"package u
+
+import data.Row
+import t.Base
+
+class Below : Base() {
+  fun inherited() = data.go()
+
+  inner class Inner {
+    fun ofTheClassAround() = data.go()
+  }
+
+  class Nested {
+    fun ofThePackage() = data.go()
+  }
+}
+
+fun outside() = data.go()
+",
+    ),
+    (
+        "v/a.kt",
+        r"package v
+
+import p.Own
+
+private val p: Own = Own()
+
+fun besideIt() = p.oneName()
+",
+    ),
+    (
+        "v/b.kt",
+        "package v\n\nimport p.Own\n\nfun inASibling() = p.oneName()\n",
+    ),
+    (
+        "src/main/kotlin/w/a.kt",
+        "package w\n\nimport data.Row\n\nfun inProduction() = data.go()\n",
+    ),
+    (
+        "src/test/kotlin/w/HeldTest.kt",
+        "package w\n\nimport p.Own\n\nval data: Own = Own()\n",
+    ),
+    (
+        "src/test/kotlin/w/UseTest.kt",
+        "package w\n\nimport data.Row\n\nfun inATest() = data.go()\n",
+    ),
+];
+
+#[test]
+fn a_call_written_with_a_package_binds_a_top_level_function_of_that_package_alone() {
+    let (_tree, engine) = build(&PACKAGES);
+    let bound = |caller: &str| {
+        (callees(&engine, caller).into_iter())
+            .map(|(name, line, _)| (name, line))
+            .collect::<Vec<_>>()
+    };
+    let certain = |caller: &str| {
+        callees(&engine, caller)
+            .iter()
+            .all(|&(.., tier)| tier == 85)
+    };
+
+    for (caller, control, line) in [
+        ("fx.model.V.plain", "fx.model.V.controlBare", 11),
+        ("fx.model.V.negated", "fx.model.V.controlBare", 11),
+        ("fx.model.V.alone", "fx.model.V.controlReady", 13),
+        ("fx.model.Mine.inside", "fx.model.V.controlReady", 13),
+        ("fx.model.V.counted", "fx.model.V.controlChosen", 19),
+        ("p.oneName", "p.controlOneName", 7),
+        ("p.local", "p.controlLocal", 4),
+        ("p.Holder.property", "p.controlLocal", 4),
+        ("q.otherPackage", "q.controlImported", 13),
+        ("q.oneImported", "p.controlOneName", 7),
+    ] {
+        let control = bound(control);
+        assert_eq!(
+            control.iter().map(|&(_, line)| line).collect::<Vec<_>>(),
+            [line],
+            "the control of {caller}"
+        );
+        assert_eq!(bound(caller), control, "{caller}");
+        assert!(certain(caller), "{caller}");
+    }
+    assert_eq!(bound("fx.model.V.built"), [("fx.model.Mine".to_owned(), 3)]);
+    for (caller, name, line) in [
+        ("fx.twin.inOne", "fx.twin.open", 3),
+        ("fx.twin.inTwo", "fx.twin.open", 4),
+        ("fx.model.none", "fx.model.over", 5),
+        ("imported.starred", "fx.model.open", 11),
+        ("u.outside", "data.go", 5),
+        ("u.Below.inherited", "p.Own.go", 4),
+        ("u.Below.Inner.ofTheClassAround", "p.Own.go", 4),
+        ("u.Below.Nested.ofThePackage", "data.go", 5),
+        ("v.inASibling", "p.oneName", 9),
+        ("w.inProduction", "data.go", 5),
+    ] {
+        assert_eq!(bound(caller), [(name.to_owned(), line)], "{caller}");
+        assert!(certain(caller), "{caller}");
+    }
+    for (caller, function) in [
+        ("fx.model.V.extended", "shown"),
+        ("fx.model.tooFew", "counted"),
+        ("q.outside", "max"),
+        ("q.hidden", "hidden"),
+        ("other.topLevel", "go"),
+        ("t.topLevelOfThePackage", "go"),
+        ("v.besideIt", "oneName"),
+        ("w.inATest", "go"),
+        ("imported.byName", "open"),
+        ("imported.byAlias", "open"),
+    ] {
+        assert_binds_nothing(&engine, caller, function);
+    }
+    assert_eq!(
+        assert_binds_nothing(&engine, "other.neither", "open"),
+        Miss::Ambiguous
+    );
 }

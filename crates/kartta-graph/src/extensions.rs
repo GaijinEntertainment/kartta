@@ -114,7 +114,8 @@ impl Cascade<'_> {
             return None;
         }
         let receiver = self.graph.strings.resolve(call.receiver?);
-        if self.conventions.base_receivers.contains(&receiver) {
+        if self.conventions.base_receivers.contains(&receiver) || self.package_named(call).is_some()
+        {
             return None;
         }
         let receiving = self.receiving(call, receiver, typed);
@@ -239,15 +240,19 @@ impl Cascade<'_> {
     // `FirVisibilityChecker.kt`:319-392 (`canSeePrivateMemberOf`) of Kotlin 2.4.21
     /// Whether the member extension at `at` is private to a class that is not around the caller of `call`.
     fn is_private_elsewhere(&self, call: &Call, at: SymbolAt) -> bool {
-        let MemberExtensions::OfReceiversInScope(scopes) = self.conventions.member_extensions
-        else {
-            return false;
-        };
-        (scopes.is_private)(self.signature(at)) && {
+        self.is_private(at) && {
             let class = self.type_around(at);
             !(self.receivers_in_scope(call.caller_at()))
                 .any(|value| matches!(value, InScope::Around(around) if around == class))
         }
+    }
+
+    /// Whether the definition at `at` is private under [`MemberExtensions::OfReceiversInScope`].
+    pub(crate) fn is_private(&self, at: SymbolAt) -> bool {
+        matches!(
+            self.conventions.member_extensions,
+            MemberExtensions::OfReceiversInScope(scopes) if (scopes.is_private)(self.signature(at))
+        )
     }
 
     fn signature(&self, at: SymbolAt) -> &str {
@@ -365,14 +370,14 @@ impl Cascade<'_> {
                 .is_some_and(|types| self.lead_to(types, &[member.class]) == Some(true))
     }
 
-    /// Whether the code of the class `nested` has an instance in scope of `around`, the class around it.
-    fn has_an_instance_of(&self, around: SymbolAt, nested: SymbolAt) -> bool {
-        match self.conventions.member_extensions {
-            MemberExtensions::OfReceiversInScope(scopes) => {
-                (scopes.has_the_outer_instance)(self.signature(nested), self.signature(around))
-            }
-            _ => true,
-        }
+    /// Whether the code of the class `nested` has an instance in scope of `around`, the class around it, as
+    /// [`MemberExtensions::OfReceiversInScope`] says; never under another convention.
+    pub(crate) fn has_an_instance_of(&self, around: SymbolAt, nested: SymbolAt) -> bool {
+        matches!(
+            self.conventions.member_extensions,
+            MemberExtensions::OfReceiversInScope(scopes)
+                if (scopes.has_the_outer_instance)(self.signature(nested), self.signature(around))
+        )
     }
 
     /// The one of `offered` that a class below those of the others declares, else the one `file` sees nearest, and what

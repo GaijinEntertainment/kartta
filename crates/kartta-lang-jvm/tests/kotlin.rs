@@ -929,6 +929,31 @@ fn a_labeled_this_is_the_nearest_value_of_its_label() {
 }
 
 #[test]
+fn a_path_in_lower_case_names_a_package_where_nothing_in_scope_has_its_first_name() {
+    for (member, receiver) in [
+        ("fun f() = fx.model.isOn()", ".fx.model."),
+        ("fun f() = !fx . model /* note */ .isOn()", ".fx.model."),
+        ("fun f() = fx.isOn()", ".fx."),
+        ("fun f() = kotlin.math.isOn()", ".kotlin.math."),
+        ("fun f() = kotlin.isOn()", ".kotlin."),
+        ("fun f(fx: User) = fx.isOn()", ".fx.model.User"),
+        ("fun f(fx: User) = fx.model.isOn()", ""),
+        ("val fx = held\nfun f() = fx.model.isOn()", ""),
+        ("val fx: User = held\nfun f() = fx.isOn()", ".fx.model.User"),
+        ("fun f() = model.isOn()", "->model"),
+        ("fun f() = other.model.isOn()", ""),
+        ("fun f() = fx.model.count!!.isOn()", ""),
+    ] {
+        let raw = chained(member);
+        let written = (raw.calls.iter())
+            .find(|call| call.callee == "isOn")
+            .and_then(|call| call.receiver.as_deref());
+
+        assert_eq!(written, Some(receiver), "{member}");
+    }
+}
+
+#[test]
 fn the_value_a_prefix_operator_gives_has_no_type_the_walk_names() {
     for value in [
         "!user",

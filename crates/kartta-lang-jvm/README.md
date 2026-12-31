@@ -111,6 +111,11 @@ receiver type, is a value of the type it extends. So a call, a read or a write o
 type. A value of a type parameter binds by its first bound alone, by `Any` where it has none, and a bound that names
 another type parameter is followed.
 
+A call written with its package, `fx.util.twice(a)`, binds a function at the top level of that package alone. The names
+before the function are a package's where the file's package, an import or the standard library is that package or
+directly under it. For several names it is enough that one of these starts with the first. No local, property or import
+may have the first name.
+
 ## Resolution
 
 An import of a type includes the file that declares it. That file is the first of these:
