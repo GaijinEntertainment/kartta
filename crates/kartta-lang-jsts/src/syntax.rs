@@ -233,11 +233,16 @@ pub(crate) fn unwrapped(mut expression: Node<'_>) -> Node<'_> {
     while matches!(
         expression.kind(),
         "parenthesized_expression" | "non_null_expression"
-    ) && let Some(inner) = expression.named_child(0)
+    ) && let Some(inner) = uncommented_children(expression).next()
     {
         expression = inner;
     }
     expression
+}
+
+/// The named children of `node` without the comments between them.
+pub(crate) fn uncommented_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    named_child_nodes(node).filter(|child| child.kind() != "comment")
 }
 
 /// The name a call spells and its receiver, with the node that writes the name; the name is empty where it calls none.

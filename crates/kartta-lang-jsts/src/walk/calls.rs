@@ -181,14 +181,19 @@ impl Emitter<'_> {
         }
     }
 
-    /// The receiver of a call on a field of `this`, where `this` is of a class and the innermost class around declares
-    /// the field, on the side `this` stands for, and says what it holds.
     fn field_receiver(&self, call: Node<'_>) -> Option<String> {
-        let field = (call.child_by_field_name("function"))
+        (call.child_by_field_name("function"))
             .filter(|function| function.kind() == "member_expression")
             .and_then(called_on)
-            .filter(|object| object.kind() == "member_expression")?;
-        if field.child_by_field_name("object")?.kind() != "this" {
+            .and_then(|object| self.held_by_a_field(object))
+    }
+
+    /// The receiver of a call on `field`, a field of `this`, where `this` is of a class and the innermost class around
+    /// declares the field, on the side `this` stands for, and says what it holds.
+    pub(super) fn held_by_a_field(&self, field: Node<'_>) -> Option<String> {
+        if field.kind() != "member_expression"
+            || field.child_by_field_name("object")?.kind() != "this"
+        {
             return None;
         }
         let fields = (self.types.iter().rev()).find_map(|scope| scope.fields.as_ref())?;
@@ -197,7 +202,7 @@ impl Emitter<'_> {
         let has_a_this_of_its_own = |scope: &Scope| {
             scope.this_of.is_none() && reads_the_class.contains(&scope.function_start)
         };
-        if !reads_the_class.contains(&call.start_byte())
+        if !reads_the_class.contains(&field.start_byte())
             || self.scopes.last().is_some_and(has_a_this_of_its_own)
         {
             return None;

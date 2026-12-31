@@ -1,5 +1,6 @@
-//! What a TypeScript property read or written on a value a union annotates binds: the member of the one type of the
-//! union that has it, and none where several do or where the graph holds no type of the union.
+//! What a TypeScript property read or written on a value binds: the member of the type the value's annotation, its
+//! field's or its cast names, or of the one type of a union that has it, and none where several do or where the graph
+//! holds no type of the union.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -175,4 +176,92 @@ fn a_property_on_a_union_of_no_type_that_has_it_binds_nothing() {
     ] {
         assert_eq!(bound_on(annotation), None, "{annotation}");
     }
+}
+
+/// Two types that each have `sides`, so that the name alone tells no owner.
+const NAMESAKES: &str = "export class Shape {\n  sides = 4;\n\n  area(): number {\n    return 1;\n  }\n}\n\n\
+     export class Square {\n  sides = 4;\n  edge = 1;\n}\n";
+
+#[test]
+fn a_property_on_a_field_of_this_binds_the_member_of_the_type_of_the_field() {
+    let user = "import { Shape, Square, Shape as Renamed } from './shapes';\n\n\
+         export class Holder<T> {\n  sure: Shape = new Shape();\n  shape?: Shape;\n  either: Shape | null = null;\n  \
+         made = new Shape();\n  renamed!: Renamed;\n  both!: Shape | Square;\n  untyped;\n  text = '';\n  \
+         generic!: T;\n  static sure: Square;\n\n  \
+         read() { return this.sure.sides; }\n  \
+         optional() { return this.shape?.sides; }\n  \
+         union() { return this.either?.sides; }\n  \
+         asserted() { return (this.shape!).sides; }\n  \
+         write() { this.sure.sides = 5; }\n  \
+         update() { this.sure.sides++; }\n  \
+         constructed() { return this.made.sides; }\n  \
+         imported() { return this.renamed.sides; }\n  \
+         ambiguous() { return this.both.sides; }\n  \
+         unknown() { return [this.untyped.sides, this.text.sides, this.generic.sides, this.missing.sides]; }\n  \
+         rebound() { return function () { return this.sure.sides; }; }\n  \
+         static side() { return this.sure.sides; }\n}\n\n\
+         export class Kept {\n  constructor(private readonly kept: Shape) {}\n\n  \
+         parameter() { return this.kept.sides; }\n}\n\n\
+         export class Below extends Holder<Shape> {\n  sure: Square;\n\n  \
+         again() { return this.sure.sides; }\n}\n";
+    let (_tree, engine) = build(&[("shapes.ts", NAMESAKES), ("user.ts", user)]);
+
+    assert_eq!(
+        users(&engine, "shapes.ts", "Shape.sides"),
+        [
+            ("read", Access::Read, confidence::RECEIVER),
+            ("optional", Access::Read, confidence::RECEIVER),
+            ("union", Access::Read, confidence::RECEIVER),
+            ("asserted", Access::Read, confidence::RECEIVER),
+            ("write", Access::Write, confidence::RECEIVER),
+            ("update", Access::Update, confidence::RECEIVER),
+            ("constructed", Access::Read, confidence::RECEIVER),
+            ("imported", Access::Read, confidence::RECEIVER),
+            ("parameter", Access::Read, confidence::RECEIVER),
+        ]
+    );
+    assert_eq!(
+        users(&engine, "shapes.ts", "Square.sides"),
+        [
+            ("side", Access::Read, confidence::RECEIVER),
+            ("again", Access::Read, confidence::RECEIVER),
+        ]
+    );
+}
+
+#[test]
+fn a_property_on_a_cast_binds_the_member_of_the_type_the_cast_names() {
+    let user = "import { Shape, Square } from './shapes';\n\n\
+         export function cast(p: unknown) { return (p as Shape).sides; }\n\
+         export function angle(p: unknown) { return (<Shape>p).sides; }\n\
+         export function castWrite(p: unknown) { (p as Shape).sides = 5; }\n\
+         export function castUnion(p: unknown) { return (p as Shape | undefined)?.sides; }\n\
+         export function parentheses(p: Shape) { return (p).sides; }\n\
+         export function twice(p: Square) { return (p as unknown as Shape)!.sides; }\n\
+         export function noted(p: unknown) { return (p /* one */ as /* two */ Shape).sides; }\n\
+         export function angleNoted(p: unknown) { return (</* one */ Shape>p).sides; }\n\
+         export function parenthesesNoted(p: Shape) { return (/* one */ p).sides; }\n\
+         export function control(p: Shape) { return p.sides; }\n\
+         export function several(p: unknown) { return (p as Shape | Square).sides; }\n\
+         export function erased(p: Shape) {\n  \
+         return [(p as any).sides, (p as unknown).sides, (p as { sides: number }).sides, (p as const).sides];\n}\n\
+         export function generic<T>(p: Shape) { return (p as T).sides; }\n";
+    let (_tree, engine) = build(&[("shapes.ts", NAMESAKES), ("user.ts", user)]);
+
+    assert_eq!(
+        users(&engine, "shapes.ts", "Shape.sides"),
+        [
+            ("cast", Access::Read, confidence::RECEIVER),
+            ("angle", Access::Read, confidence::RECEIVER),
+            ("castWrite", Access::Write, confidence::RECEIVER),
+            ("castUnion", Access::Read, confidence::RECEIVER),
+            ("parentheses", Access::Read, confidence::RECEIVER),
+            ("twice", Access::Read, confidence::RECEIVER),
+            ("noted", Access::Read, confidence::RECEIVER),
+            ("angleNoted", Access::Read, confidence::RECEIVER),
+            ("parenthesesNoted", Access::Read, confidence::RECEIVER),
+            ("control", Access::Read, confidence::RECEIVER),
+        ]
+    );
+    assert_eq!(users(&engine, "shapes.ts", "Square.sides"), []);
 }
