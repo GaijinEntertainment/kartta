@@ -482,9 +482,15 @@ fn an_absolute_module_resolves_to_its_file_or_its_package() {
         b"import app.pkg\n",
         "main.py",
     );
+    let both = includes(
+        &["main.py", "app/pkg.py", "app/pkg/__init__.py"],
+        b"import app.pkg\n",
+        "main.py",
+    );
 
     assert_eq!(module, ["app/config.py"]);
     assert_eq!(package, ["app/pkg/__init__.py"]);
+    assert_eq!(both, ["app/pkg/__init__.py"]);
 }
 
 #[test]
