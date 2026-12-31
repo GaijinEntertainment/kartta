@@ -212,8 +212,8 @@ fn glob_answers_a_section_per_pattern_for_a_glob_a_name_and_a_directory() {
          == pkg/\npkg/service.go\n\n\
          == .\nREADME.md\ncmd/ (2 entries)\ngo.mod\npkg/ (1 entry)\n\n\
          == src/[\ninvalid glob \"src/[\": unclosed character class; missing ']'\n\n\
-         == gone/\nnothing is indexed at \"gone\" - the index holds no ignored path, nor one made since it last read \
-         the tree; no indexed path is near it"
+         == gone/\nnothing is indexed at \"gone\" - the index holds no ignored path unless git tracks it, nor one \
+         made since it last read the tree; no indexed path is near it"
     );
 }
 

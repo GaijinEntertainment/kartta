@@ -725,7 +725,7 @@ fn kept_under<T>(
 impl Server {
     #[tool(
         annotations(idempotent_hint = true),
-        description = "Build the code index of a repository root: every file its ignore rules keep, for the file \
+        description = "Build the code index of a repository root: every unignored or tracked file, for the file \
                        tools, and a code graph per language of its symbols, calls, uses and includes. Call it when \
                        index_stats shows no index of the root; every other tool errors on a root without one. A build \
                        at 2 threads takes about a minute on 170,000 files; one not done after 30 s answers \
