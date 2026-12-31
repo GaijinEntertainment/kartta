@@ -1690,10 +1690,10 @@ impl Server {
                        diff hunk under review or an edit you are about to make. For one named function use \
                        find_callers, for a whole file find_importers, for a diff of several hunks impact_of_change. It \
                        answers one <symbol> per definition overlapping the span, widest reach first, each with its \
-                       direct callers and callees, or a field's or a value's users, and reach= the symbols across \
-                       files that depend on it within 3 hops, graded in reach_band from low to critical; then the \
-                       file's includes and includers. A span of file-scope code alone (imports, comments) answers zero \
-                       symbols: nothing is defined there, which does not make the edit safe."
+                       direct callers and callees, or a field's or a value's users, and reach= the symbols that \
+                       depend on it within 3 hops, graded in reach_band from low to critical unless it leaves out \
+                       uses of a type; then the file's includes and includers. A span of file-scope code alone \
+                       (imports, comments) answers zero symbols, which does not make the edit safe."
     )]
     async fn impact_of_edit(
         &self,
@@ -1713,30 +1713,35 @@ impl Server {
             let claimed = indexed.engine.graph_of(file);
             let segment = claimed
                 .and_then(|(_, graph)| graph.analyze_segment(file, start_line..=end_line, query));
+            let recorded = claimed.map(|(family, graph)| (family, graph.conventions()));
             let graphless = Graphless::of(&indexed.engine, file, claimed.map(|(family, _)| family));
             let ask = EditAsk {
                 file,
                 lines: (start_line, end_line),
                 listed: p.limit.map_or(IMPACT_LISTED, NonZeroUsize::get),
             };
-            Ok(render::impact(&ask, graphless, segment.as_ref()))
+            Ok(render::impact(
+                &ask,
+                graphless,
+                recorded.zip(segment.as_ref()),
+            ))
         })
         .await
     }
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Assess what a whole change reaches - a diff of several hunks across files and languages in one \
-                       call: the symbols it touches, how far each spreads through its callers, or a field's or a \
-                       value's users, and where those spreads meet. Use it to review a diff or plan a multi-file edit; \
-                       for one span with its callees and includes, use impact_of_edit. Pass the change as regions, as \
-                       a unified diff, or both. It answers the footprint, every symbol the changed symbols' callers \
-                       reach within 3 hops; <seeds>, the changed symbols widest reach first, each with its reach_band \
-                       from low to critical and its direct callers; and <hotspots>, the symbols two or more changed \
-                       symbols reach. A change that overlaps no symbol answers changed_symbols=0 with a note, and \
-                       regions in files no graph holds are counted by why. Callers through dynamic dispatch, function \
-                       values and code outside the repository are not seen, so a small footprint is no proof the \
-                       change is safe."
+        description = "Assess what a whole change reaches - a diff of several hunks across files and languages: \
+                       the symbols it touches, how far each spreads through its callers, or a field's or a value's \
+                       users, and where those spreads meet. Use it to review a diff or plan a multi-file edit; for \
+                       one span with its callees and includes, use impact_of_edit. Pass the change as regions, a \
+                       unified diff, or both. It answers the footprint, every symbol the changed symbols' callers \
+                       reach within 3 hops; <seeds>, the changed symbols widest reach first, each with its direct \
+                       callers and its reach_band from low to critical unless it leaves out uses of a type; and \
+                       <hotspots>, the symbols two or more of them reach. A change that overlaps no symbol answers \
+                       changed_symbols=0 with a note, and regions in files no graph holds are counted by why. Callers \
+                       through dynamic dispatch, function values and code outside the repository are not seen, so a \
+                       small footprint does not prove it safe."
     )]
     async fn impact_of_change(
         &self,
@@ -1762,7 +1767,12 @@ impl Server {
                 .with_hotspot_limit(limit);
             let change = indexed.engine.analyze_change(&regions, query);
             let unbuilt = Unbuilt::of(&indexed.engine, &regions, &change);
-            Ok(render::change(regions.len(), &change, &unbuilt, limit))
+            Ok(render::change(
+                regions.len(),
+                (&indexed.engine, &change),
+                &unbuilt,
+                limit,
+            ))
         })
         .await
     }

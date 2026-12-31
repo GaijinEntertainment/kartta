@@ -192,6 +192,13 @@ pub struct SegmentSymbol<'g> {
     /// or above, as [`Walk::value_reads`](crate::Walk::value_reads) counts them: code may call it through any of
     /// them, and the blast does not follow them. 0 for a symbol of any other kind.
     pub value_reads: usize,
+    /// For a type, the recorded uses of it inside definitions that are no call and stand outside its own lines, at the
+    /// confidence floor or above, one a line for each way a line uses it: a change to the type reaches them too, and
+    /// the blast does not count them. A use in code at the top level of a file is not among them: `file_scope` holds
+    /// its file. A language that records no use where code names a type as one
+    /// ([`TypeUses::Nowhere`](kartta_lang::TypeUses::Nowhere)) leaves its reads as a value alone to count. 0 for a
+    /// symbol of any other kind.
+    pub type_uses: usize,
     /// The files whose top level, outside every definition, calls or uses its name and sees it, at the confidence floor
     /// or above, as [`References::file_scope`](crate::References::file_scope) lists them: neither the direct calls nor
     /// the blast hold them.
@@ -370,6 +377,7 @@ impl<'g> Analysis<'g> {
         let unresolved = self.calls.unresolved() - unresolved_before;
         let blast = self.blast(at, includers, dependents_of);
         let value_reads = self.calls.value_reads(root, floor);
+        let type_uses = self.calls.type_uses(root, floor);
         let ambiguous = self.calls.ambiguous_calls(root);
         let (file_scope, file_scope_below_confidence) =
             self.graph.file_scope_of(&self.calls, root, floor);
@@ -386,6 +394,7 @@ impl<'g> Analysis<'g> {
             unresolved,
             blast,
             value_reads,
+            type_uses,
             file_scope,
             file_scope_below_confidence,
         }

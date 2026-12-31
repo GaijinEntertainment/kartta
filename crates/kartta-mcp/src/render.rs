@@ -550,13 +550,18 @@ pub(crate) fn misses_some_uses(family: &str, kind: SymbolKind) -> bool {
     matches!(family, "dshl" | "quirrel") && kind == SymbolKind::Field
 }
 
+/// Whether a symbol of `kind` is a type and `conventions` record no use of one.
+pub(crate) fn records_no_type_use(conventions: &Conventions, kind: SymbolKind) -> bool {
+    conventions.type_uses == TypeUses::Nowhere && kind.is_type()
+}
+
 /// The uses of a symbol of `kind` that the graph of `family` under `conventions` leaves out of a count of its sites:
 /// its uses as a type, its reads and writes, or some of its uses.
 pub(crate) fn unrecorded_uses(
     (family, conventions): (&str, &Conventions),
     kind: SymbolKind,
 ) -> Option<&'static str> {
-    if conventions.type_uses == TypeUses::Nowhere && kind.is_type() {
+    if records_no_type_use(conventions, kind) {
         return Some("uses as a type");
     }
     if misses_some_uses(family, kind) {

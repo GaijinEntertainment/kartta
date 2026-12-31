@@ -85,8 +85,8 @@ use std::path::Path;
 
 use kartta::{
     Access, Ambiguous, Definition, FileScope, Graph, Limits, Queries, References, SegmentQuery,
-    Selector, SiteQuery, SymbolKind, TypeUses, Walk, ask_reading, confidence, is_parent,
-    is_referent, namesakes,
+    Selector, SiteQuery, SymbolKind, Walk, ask_reading, confidence, is_parent, is_referent,
+    namesakes,
 };
 use rmcp::model::JsonObject;
 use rmcp::{tool, tool_router};
@@ -94,7 +94,9 @@ use serde_json::json;
 
 use super::{Arguments, echoed, from_root, loaded_upfront, push_unrecorded_definitions, schema};
 use crate::languages::CATALOG;
-use crate::render::{UnrecordedDefinitions, misses_some_uses, unrecorded_uses};
+use crate::render::{
+    UnrecordedDefinitions, misses_some_uses, records_no_type_use, unrecorded_uses,
+};
 use crate::server::{Misses, Server, selected};
 use crate::state::Indexed;
 
@@ -466,6 +468,8 @@ pub(super) struct SpanReach<'g> {
     pub(super) included_by: Vec<&'g str>,
     /// What the file's language counts as including a file ([ADR 4.68](/design-docs/adr/4.68-importer-counts.md)).
     pub(super) includers: Option<&'static str>,
+    /// What the file's language leaves out of the uses of a type, where the span overlaps one.
+    pub(super) unrecorded: Option<&'static str>,
     /// The direct callers and users `exact` left out.
     pub(super) loose: usize,
 }
@@ -485,6 +489,7 @@ pub(super) struct Reached<'g> {
     pub(super) not_included: usize,
     pub(super) ambiguous_other_arity: usize,
     pub(super) value_reads: usize,
+    pub(super) type_uses: usize,
 }
 
 /// The selector that picks `definition` alone: its qualified name, its file and its line.
@@ -838,12 +843,16 @@ impl<'g> Ask<'g, '_> {
             let segment = CATALOG
                 .selects(self.languages, family)
                 .then(|| graph.analyze_segment(file, lines.0..=lines.1, query));
-            (family, graph.conventions().includers, segment)
+            (family, graph, segment)
         });
         let section = match selected {
             None | Some((_, _, Some(None))) => Section::Said(render::graphless(engine, file)),
             Some((family, _, None)) => Section::Said(left_out_by_language(file, family)),
-            Some((family, includers, Some(Some(segment)))) => {
+            Some((family, graph, Some(Some(segment)))) => {
+                let unrecorded = (segment.symbols.iter())
+                    .map(|symbol| symbol.definition.kind)
+                    .find(|kind| kind.is_type())
+                    .and_then(|kind| unrecorded((family, graph), kind));
                 let mut symbols: Vec<Reached<'_>> =
                     segment.symbols.into_iter().map(reached).collect();
                 let loose = (symbols.iter_mut())
@@ -855,7 +864,8 @@ impl<'g> Ask<'g, '_> {
                     lines,
                     symbols,
                     included_by: segment.included_by,
-                    includers,
+                    includers: graph.conventions().includers,
+                    unrecorded,
                     loose,
                 })
             }
@@ -880,7 +890,7 @@ fn left_out_by_language(file: &str, family: &str) -> String {
 /// a kind it misses some of.
 fn unrecorded((family, graph): (&str, &Graph), kind: SymbolKind) -> Option<&'static str> {
     let conventions = graph.conventions();
-    if kind.is_type() && conventions.type_uses == TypeUses::Nowhere {
+    if records_no_type_use(conventions, kind) {
         return Some(
             "no use of a type where code names it as one, as a declaration, a signature or an import, so grep finds \
              those",
@@ -1039,7 +1049,7 @@ fn file_users<'g>(
         if symbol.ambiguous_other_arity > 0 {
             ambiguous_other_arity.push((definition.name, symbol.ambiguous_other_arity));
         }
-        let access = if definition.kind.is_type() {
+        let access = if symbol.type_uses > 0 {
             Some(Access::Type)
         } else {
             (symbol.value_reads > 0).then_some(Access::Read)
@@ -1227,6 +1237,7 @@ fn reached(symbol: kartta::SegmentSymbol<'_>) -> Reached<'_> {
         not_included: symbol.not_included,
         ambiguous_other_arity: symbol.ambiguous_other_arity,
         value_reads: symbol.value_reads,
+        type_uses: symbol.type_uses,
     }
 }
 

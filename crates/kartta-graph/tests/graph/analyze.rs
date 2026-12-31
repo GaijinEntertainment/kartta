@@ -8,8 +8,8 @@ use kartta_graph::{
     SegmentQuery,
 };
 use kartta_lang::{
-    Access, Callable, CallableRole, Conventions, Extraction, FILE_SCOPE, IncludeRef, Receiver,
-    Symbol, SymbolFlags, SymbolId, SymbolKind, UseRef, ValueUses,
+    Access, Callable, CallableRole, Conventions, Extraction, FILE_SCOPE, IncludeRef, OwnMembers,
+    Receiver, Symbol, SymbolFlags, SymbolId, SymbolKind, TypeUses, UseRef, ValueUses,
 };
 
 struct File {
@@ -513,6 +513,52 @@ fn a_function_counts_its_reads_as_a_value_whether_or_not_a_caller_reaches_it() {
             .value_reads,
         0,
         "no read passes a floor above every tier"
+    );
+}
+
+#[test]
+fn a_type_counts_its_recorded_uses_outside_its_own_lines_in_every_language() {
+    let counted = |type_uses: TypeUses, floor: u8| {
+        let mut lib = File::new("x/node.go");
+        (lib.extraction.symbols).push(Symbol::new("Node", SymbolKind::Struct, 1, 4));
+        lib = lib
+            .function("grow", (6, 8))
+            .uses(0, "Node", (2, Access::Type))
+            .uses(1, "Node", (6, Access::Type))
+            .uses(1, "Node", (7, Access::Read));
+        let main =
+            File::new("x/main.go")
+                .function("main", (1, 4))
+                .uses(0, "Node", (2, Access::Type));
+        let mut conventions = Conventions::default();
+        conventions.own_members = OwnMembers::Unreached;
+        conventions.directory_packages = true;
+        conventions.type_uses = type_uses;
+        let graph = crate::graph_of(conventions, &[lib.extraction, main.extraction]);
+        let limits = Limits::new(3).with_min_confidence(floor);
+        let segment = graph
+            .analyze_segment("x/node.go", 1..=8, limits)
+            .expect("held");
+        let change = graph.analyze_change(&[Region::new("x/node.go", 1..=8)], limits);
+        let seed = (change.seeds.iter())
+            .find(|seed| seed.symbol.name == "Node")
+            .expect("the change holds it");
+        assert_eq!(segment.symbols[1].type_uses, 0, "grow is no type");
+        [segment.symbols[0].type_uses, seed.type_uses]
+    };
+
+    for type_uses in [TypeUses::Nowhere, TypeUses::Partial, TypeUses::Every] {
+        assert_eq!(
+            counted(type_uses, 0),
+            [3, 3],
+            "the use on line 2 of the struct itself is part of the edit, and line 2 of another file is not: \
+             {type_uses:?}"
+        );
+    }
+    assert_eq!(
+        counted(TypeUses::Partial, 100),
+        [0, 0],
+        "no use passes a floor above every tier"
     );
 }
 

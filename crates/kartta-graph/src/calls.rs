@@ -2109,6 +2109,22 @@ impl<'g> Calls<'g> {
             .count()
     }
 
+    /// The recorded uses of a type inside definitions that are no call and stand outside the type's own lines, at
+    /// `floor` or above, one a line for each way a line uses it, and none in code at the top level of a file; 0 for a
+    /// symbol of any other kind.
+    pub(crate) fn type_uses(&mut self, target: SymbolAt, floor: u8) -> usize {
+        let symbol = self.graph.sym(target);
+        if !symbol.kind.is_type() {
+            return 0;
+        }
+        let own = symbol.line..=symbol.end_line.max(symbol.line);
+        self.resolve_uses(symbol.name);
+        (listed(&self.uses, &target).iter())
+            .filter(|(edge, _)| edge.confidence >= floor)
+            .filter(|(edge, _)| edge.far.file != target.file || !own.contains(&edge.line))
+            .count()
+    }
+
     pub(crate) fn caller_edges(&mut self, target: SymbolAt) -> &[Edge] {
         self.resolve_callers(self.graph.sym(target).name);
         self.resolved_callers(target)

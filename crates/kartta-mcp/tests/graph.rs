@@ -4186,6 +4186,225 @@ fn the_impact_tools_name_the_recorded_uses_of_a_function_as_a_value_beside_its_r
     );
 }
 
+/// The answers to `calls` over types that code names without a call, in Go, Python and C#, and a type of Rust, whose
+/// graph records no use of one.
+fn answers_over_named_types(calls: &[(&str, Value)]) -> Vec<String> {
+    answers_over(
+        &[
+            ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+            (
+                "x/a.go",
+                "package x\n\ntype Conf struct{ Limit int }\n\nfunc take(c Conf) int { return c.Limit }\n\n\
+                 func run(c Conf) int { return take(c) }\n\nfunc made() Conf { return Conf{Limit: 1} }\n",
+            ),
+            (
+                "x/b.go",
+                "package x\n\ntype Node struct {\n\tNext *Node\n}\n\ntype Name = string\n\n\
+                 func say(n Name) {}\n",
+            ),
+            (
+                "m.py",
+                "class Made:\n    pass\n\n\ndef build():\n    made: Made = Made()\n    return made\n",
+            ),
+            (
+                "Kind.cs",
+                "enum Kind { A }\n\nclass Reader { bool Is(Kind kind) { return true; } }\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub struct Held;\n\npub struct Other;\n\npub fn take(held: Held) {}\n",
+            ),
+        ],
+        calls,
+    )
+}
+
+#[test]
+fn the_impact_tools_count_the_uses_of_a_type_that_its_reach_leaves_out_and_grade_no_such_reach() {
+    let edit = |file: &str, line: u32| {
+        (
+            "impact_of_edit",
+            json!({"file": file, "start_line": line, "end_line": line}),
+        )
+    };
+    let answers = answers_over_named_types(&[
+        edit("x/a.go", 3),
+        (
+            "impact_of_change",
+            json!({"regions": [{"file": "x/a.go", "start_line": 3, "end_line": 3}]}),
+        ),
+        edit("x/b.go", 3),
+        edit("x/b.go", 7),
+        edit("m.py", 1),
+        edit("Kind.cs", 1),
+    ]);
+
+    let beside = |reach: usize, noun: &str, file: &str, line: u32, uses: &str| {
+        format!(
+            "reach={reach} counts callers alone - find_references of this {noun} with path_prefix {file} and line \
+             {line} finds {uses} of it beside calls, outside its own lines"
+        )
+    };
+    assert_eq!(
+        answers[0],
+        lines(&[
+            r#"<impact of="x/a.go" start_line="3" end_line="3" total="2">"#,
+            concat!(
+                r#"<symbol name="Conf" qn="x.Conf" kind="struct" lines="3" callers="0" callees="0" reach="0" "#,
+                r#"reach_files="0">"#,
+            ),
+            &beside(0, "symbol", "this file", 3, "3 recorded uses"),
+            "</symbol>",
+            concat!(
+                r#"<symbol name="Limit" qn="x.Conf.Limit" kind="field" lines="3" callers="0" users="2" callees="0" "#,
+                r#"reach="3" reach_files="0" reach_band="low">"#,
+            ),
+            r#"<users total="2">"#,
+            r#"<ref name="take" qn="x.take" loc="x/a.go:5" role="consumer" at="5"/>"#,
+            r#"<ref name="made" qn="x.made" loc="x/a.go:9" role="consumer" at="9"/>"#,
+            "</users>",
+            "</symbol>",
+            r#"<includes total="0"/>"#,
+            r#"<included-by total="0"/>"#,
+            "</impact>",
+        ]),
+        "a field keeps its users and its band"
+    );
+    assert!(
+        answers[1].contains(&format!(
+            "loc=\"x/a.go:3\" callers=\"0\" reach=\"0\">\n{}\n</seed>",
+            beside(0, "seed", "its file", 3, "3 recorded uses")
+        )),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[2].contains(r#"reach="0" reach_files="0" reach_band="low"/>"#),
+        "a type that its own lines alone name has no use that an edit of it reaches: {}",
+        answers[2]
+    );
+    for (answer, line, reach, name) in [
+        (&answers[3], 7, 0, "an alias"),
+        (&answers[4], 1, 1, "a class that a call constructs"),
+        (&answers[5], 1, 0, "an enum"),
+    ] {
+        assert!(
+            answer.contains(&beside(
+                reach,
+                "symbol",
+                "this file",
+                line,
+                "1 recorded use"
+            )),
+            "{name}: {answer}"
+        );
+        let (tag, _) = answer.split_once("counts callers alone").expect("counted");
+        assert!(!tag.contains("reach_band"), "{name}: {answer}");
+    }
+}
+
+#[test]
+fn the_impact_tools_say_once_that_a_graph_records_no_use_of_a_type() {
+    let answers = answers_over_named_types(&[
+        (
+            "impact_of_edit",
+            json!({"file": "src/lib.rs", "start_line": 1, "end_line": 5}),
+        ),
+        (
+            "impact_of_change",
+            json!({"regions": [
+                {"file": "src/lib.rs", "start_line": 1, "end_line": 5},
+                {"file": "x/a.go", "start_line": 5, "end_line": 5},
+            ]}),
+        ),
+        (
+            "impact_of_edit",
+            json!({"file": "src/lib.rs", "start_line": 5, "end_line": 5}),
+        ),
+    ]);
+
+    let statement = "the rust graph records no use of a type where code names it as one, such as a declaration, a \
+                     signature, a generic argument or an import, so no reach here counts one; grep finds where code \
+                     names a type";
+    assert!(
+        answers[0].contains(&format!("\n{statement}\n<includes ")),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains(&format!("\n{statement}\n</seeds>")),
+        "{}",
+        answers[1]
+    );
+    for (answer, graded) in [(&answers[0], 1), (&answers[1], 2)] {
+        assert_eq!(answer.matches(statement).count(), 1, "{answer}");
+        assert_eq!(
+            answer.matches("reach_band").count(),
+            graded,
+            "the functions alone take a band: {answer}"
+        );
+    }
+    assert!(!answers[2].contains(statement), "{}", answers[2]);
+}
+
+#[test]
+fn a_type_counts_its_reads_as_a_value_beside_the_note_that_its_graph_records_no_use_of_a_type() {
+    let change = |file: &str| {
+        (
+            "impact_of_change",
+            json!({"regions": [{"file": file, "start_line": 1, "end_line": 1}]}),
+        )
+    };
+    let edit = |file: &str, line: u32| {
+        (
+            "impact_of_edit",
+            json!({"file": file, "start_line": line, "end_line": line}),
+        )
+    };
+    let answers = answers_over(
+        &[
+            ("a.ts", "export class Conf { x = 1; }\n"),
+            (
+                "b.ts",
+                "import { Conf } from \"./a\";\nexport function reg() { return [Conf]; }\n",
+            ),
+            (
+                "src/lib.rs",
+                "pub struct Unit;\n\npub struct Pair(pub u8);\n\npub fn units() -> [Unit; 1] {\n    [Unit]\n}\n\n\
+                 pub fn pairs(of: Vec<u8>) -> Vec<Pair> {\n    of.into_iter().map(Pair).collect()\n}\n",
+            ),
+        ],
+        &[
+            edit("a.ts", 1),
+            edit("src/lib.rs", 1),
+            edit("src/lib.rs", 3),
+            change("a.ts"),
+            change("src/lib.rs"),
+        ],
+    );
+
+    for (answer, family, header) in [
+        (&answers[0], "jsts", "<symbol name=\"Conf\""),
+        (&answers[1], "rust", "<symbol name=\"Unit\""),
+        (&answers[2], "rust", "<symbol name=\"Pair\""),
+        (&answers[3], "jsts", "<seed name=\"Conf\""),
+        (&answers[4], "rust", "<seed name=\"Unit\""),
+    ] {
+        let graded = (answer.lines())
+            .find(|line| line.starts_with(header))
+            .map(|line| line.contains("reach_band"));
+        assert_eq!(graded, Some(false), "{header}: {answer}");
+        assert!(
+            answer.contains(" finds 1 recorded use of it beside calls, outside its own lines"),
+            "{answer}"
+        );
+        assert!(
+            answer.contains(&format!("\nthe {family} graph records no use of a type")),
+            "{answer}"
+        );
+    }
+}
+
 #[test]
 fn find_references_says_that_no_use_of_a_function_s_local_type_is_recorded() {
     let answers = answers_over(
@@ -7663,8 +7882,13 @@ fn the_impact_tools_reach_the_symbols_that_read_or_write_a_field() {
             r#"<impact of="wire/errors.go" start_line="4" end_line="4" total="2">"#,
             concat!(
                 r#"<symbol name="Error" qn="wire.Error" kind="struct" lines="3-5" callers="0" callees="0" "#,
-                r#"reach="0" reach_files="0" reach_band="low"/>"#,
+                r#"reach="0" reach_files="0">"#,
             ),
+            concat!(
+                "reach=0 counts callers alone - find_references of this symbol with path_prefix this file and line 3 ",
+                "finds 3 recorded uses of it beside calls, outside its own lines",
+            ),
+            "</symbol>",
             concat!(
                 r#"<symbol name="Code" qn="wire.Error.Code" kind="field" lines="4" callers="0" users="3" "#,
                 r#"callees="0" reach="4" reach_files="1" reach_band="low">"#,
@@ -7695,8 +7919,13 @@ fn the_impact_tools_reach_the_symbols_that_read_or_write_a_field() {
             "</seed>",
             concat!(
                 r#"<seed name="Error" qn="wire.Error" kind="struct" loc="wire/errors.go:3-5" callers="0" "#,
-                r#"reach="0" reach_band="low"/>"#,
+                r#"reach="0">"#,
             ),
+            concat!(
+                "reach=0 counts callers alone - find_references of this seed with path_prefix its file and line 3 ",
+                "finds 3 recorded uses of it beside calls, outside its own lines",
+            ),
+            "</seed>",
             "</seeds>",
             "</change>",
         ],

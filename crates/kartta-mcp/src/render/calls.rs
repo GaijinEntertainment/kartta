@@ -1,20 +1,20 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::iter;
 use std::ops::Range;
 
 use kartta::confidence::Certainty;
 use kartta::{
-    Ambiguous, CallPath, Candidate, Conventions, Definition, DirectCalls, EngineChange, FileScope,
-    Hotspot, Reach, Reached, Reference, References, Seed, Segment, SegmentSymbol, Selector,
-    SelfCall, SymbolFlags, SymbolKind, TypeUses, Unbound, Walk,
+    Ambiguous, CallPath, Candidate, Conventions, Definition, DirectCalls, Engine, EngineChange,
+    FileScope, Hotspot, Reach, Reached, Reference, References, Seed, Segment, SegmentSymbol,
+    Selector, SelfCall, SymbolFlags, SymbolKind, Unbound, Walk,
 };
 
 use super::{
     Asked, Graphless, LIMIT_CUT, NameMiss, Unbuilt, candidate, candidates_cut, edge_role,
     empty_languages_note, file_element, fixed_cut, flat, kind, lines, missed, named, noted, qn,
-    role, span, unrecorded_definition_notes, unrecorded_uses, unresolved,
+    records_no_type_use, role, span, unrecorded_definition_notes, unrecorded_uses, unresolved,
 };
 use crate::llmxml::Element;
 
@@ -670,7 +670,7 @@ impl Unrecorded {
         // constraint: a Rust unit or tuple struct is also a value, which no read of a local one binds, and the
         // extraction does not tell it from a braced struct, so a body's struct names both gaps in one statement
         let local_struct = references.local_value && of == SymbolKind::Struct;
-        if conventions.type_uses == TypeUses::Nowhere && of.is_type() && !local_struct {
+        if records_no_type_use(conventions, of) && !local_struct {
             return Some(Self::TypeUses);
         }
         if conventions.unrecorded_data.contains(&of) {
@@ -854,11 +854,11 @@ pub(crate) struct EditAsk<'a> {
 /// and the reach of a change to it, and the files the file includes and is included by. A field, a variable or a
 /// constant lists its users in place of its callers, because its users hold them. Past `listed`, the symbols of widest
 /// reach are listed in source order, and each file list its first in path order. `graphless` says why a file no graph
-/// answers for has none.
+/// answers for has none. A graph that records no use of a type says so once after the symbols it lists a type among.
 pub(crate) fn impact(
     ask: &EditAsk<'_>,
     graphless: Graphless<'_>,
-    segment: Option<&Segment<'_>>,
+    segment: Option<((&str, &Conventions), &Segment<'_>)>,
 ) -> String {
     const NO_SYMBOLS: &str = "no symbols defined in this range - it may cover only file-scope code (imports, \
                               comments); zero symbols is not proof the edit is safe";
@@ -872,7 +872,7 @@ pub(crate) fn impact(
         .attr("of", ask.file)
         .attr("start_line", start_line)
         .attr("end_line", end);
-    let Some(segment) = segment else {
+    let Some(((family, conventions), segment)) = segment else {
         return element.attr("total", 0).inline(&graphless.note());
     };
     let symbols = segment.symbols.len();
@@ -898,10 +898,14 @@ pub(crate) fn impact(
                 .map(|list| list.records.iter().map(String::len)),
             DIRECT_RECORD_BYTES,
         );
+        let unrecorded = (listed.iter())
+            .any(|(symbol, _)| records_no_type_use(conventions, symbol.definition.kind))
+            .then(|| unreached_types(family));
         listed
             .into_iter()
-            .map(|(symbol, lists)| segment_symbol(symbol, lists, shown))
+            .map(|(symbol, lists)| segment_symbol(symbol, conventions, lists, shown))
             .chain(cut.then(|| LIMIT_CUT.to_owned()))
+            .chain(unrecorded)
             .collect()
     };
     parts.push(file_list("includes", &segment.includes, ask.listed));
@@ -1008,6 +1012,7 @@ pub(super) fn records_shown<L: IntoIterator<Item = usize>>(
 /// list cut to `shown` records.
 fn segment_symbol(
     symbol: &SegmentSymbol<'_>,
+    conventions: &Conventions,
     lists: Vec<DirectList<'_, '_>>,
     shown: usize,
 ) -> String {
@@ -1022,13 +1027,12 @@ fn segment_symbol(
             blast.reach,
         )
     });
-    let held = (symbol.value_reads > 0).then(|| {
-        unwalked_values(
-            &format!("reach={}", blast.reach),
-            picked,
-            symbol.value_reads,
-        )
-    });
+    let held = unwalked_uses(
+        &format!("reach={}", blast.reach),
+        picked,
+        (symbol.value_reads, symbol.type_uses),
+    );
+    let whole = symbol.type_uses == 0 && !records_no_type_use(conventions, definition.kind);
     named("symbol", definition)
         .attr("kind", kind(definition.kind))
         .attr("lines", lines(definition))
@@ -1038,7 +1042,7 @@ fn segment_symbol(
         .attr("callees", symbol.callees.total)
         .attr("reach", blast.reach)
         .attr("reach_files", blast.affected_files)
-        .attr("reach_band", blast.band.label())
+        .optional("reach_band", whole.then(|| blast.band.label()))
         .count("turned_away", blast.turned_away)
         .count("unexpanded", blast.unexpanded)
         .count("unresolved", symbol.unresolved)
@@ -1130,15 +1134,30 @@ fn reach_cut(picked: (&str, &str, u32), whole: u32, users: bool, reach: usize) -
     walk_cut(whole, &rest)
 }
 
-/// The last line of a function's or a method's callers beside the `reads` recorded uses of it as a value, which the
-/// walk does not follow: `counted` names the count of the callers, as `reach=2` does. `picked` names the symbol as a
-/// call picks it, by a noun, its file and its line.
-fn unwalked_values(counted: &str, picked: (&str, &str, u32), reads: usize) -> String {
-    let (noun, file, line) = picked;
+/// The last line of a symbol's callers beside its recorded uses that the walk does not follow, a function's or a
+/// method's `reads` as a value or a type's `uses` that are no call; `None` where it has neither. `counted` names the
+/// count of the callers, as `reach=2` does. `picked` names the symbol as a call picks it, by a noun, its file and its
+/// line.
+fn unwalked_uses(
+    counted: &str,
+    (noun, file, line): (&str, &str, u32),
+    (reads, uses): (usize, usize),
+) -> Option<String> {
+    let held = match (reads, uses) {
+        (0, 0) => return None,
+        (0, 1) => "finds 1 recorded use of it beside calls, outside its own lines".to_owned(),
+        (0, _) => format!("finds {uses} recorded uses of it beside calls, outside its own lines"),
+        _ => format!("lists {}", values_held(reads)),
+    };
+    Some(format!(
+        "{counted} counts callers alone - find_references of this {noun} with path_prefix {file} and line {line} {held}"
+    ))
+}
+
+/// The line that says no reach of an answer counts a use of a type of `family`, whose graph records none.
+fn unreached_types(family: &str) -> String {
     format!(
-        "{counted} counts callers alone - find_references of this {noun} with path_prefix {file} and line {line} lists \
-         {}",
-        values_held(reads)
+        "the {family} {NO_TYPE_USES}, so no reach here counts one; grep finds where code names a type"
     )
 }
 
@@ -1166,11 +1185,12 @@ fn file_list(tag: &'static str, paths: &[&str], listed: usize) -> String {
 
 /// The `impact_of_change` answer: what the change reaches in all, then the changed symbols, widest reach first, and
 /// the symbols where their reaches meet, each list cut to `limit` and saying so in `shown`, and in a last line
-/// when `limit` cut it, then each language that leaves a region's file out of its graph, with its reason, and each
+/// when `limit` cut it, each graph that records no use of a type saying so once after the changed symbols it lists a
+/// type among, then each language that leaves a region's file out of its graph, with its reason, and each
 /// language the build's `languages` filter left out that claims a region's file, as `unbuilt` counts them.
 pub(crate) fn change(
     regions: usize,
-    answer: &EngineChange<'_>,
+    (engine, answer): (&Engine, &EngineChange<'_>),
     unbuilt: &Unbuilt,
     limit: usize,
 ) -> String {
@@ -1225,8 +1245,20 @@ pub(crate) fn change(
         return element.children(iter::once(NO_SYMBOLS.to_owned()).chain(reasons));
     }
     let limit_cut = |total: usize| (total > limit).then(|| LIMIT_CUT.to_owned());
-    let seeds = listed_of("seeds", change.seeds.len(), change.changed_symbols)
-        .children((change.seeds.iter().map(seed)).chain(limit_cut(change.changed_symbols)));
+    let unrecorded_in = |seed: &Seed<'_>| {
+        (seed.symbol.kind.is_type())
+            .then(|| engine.graph_of(seed.symbol.file))
+            .flatten()
+            .filter(|(_, graph)| records_no_type_use(graph.conventions(), seed.symbol.kind))
+            .map(|(family, _)| family)
+    };
+    let families: BTreeSet<&str> = change.seeds.iter().filter_map(unrecorded_in).collect();
+    let seeds = listed_of("seeds", change.seeds.len(), change.changed_symbols).children(
+        (change.seeds.iter())
+            .map(|changed| seed(changed, unrecorded_in(changed).is_none()))
+            .chain(limit_cut(change.changed_symbols))
+            .chain(families.into_iter().map(unreached_types)),
+    );
     let hotspots = (change.total_hotspots > 0).then(|| {
         listed_of("hotspots", change.hotspots.len(), change.total_hotspots)
             .children((change.hotspots.iter().map(hotspot)).chain(limit_cut(change.total_hotspots)))
@@ -1235,8 +1267,9 @@ pub(crate) fn change(
 }
 
 /// A changed symbol: how far a change to it reaches, what its walk left out, and its direct callers, or a field's, a
-/// variable's or a constant's direct users, or their directories when there are many.
-fn seed(seed: &Seed<'_>) -> String {
+/// variable's or a constant's direct users, or their directories when there are many. `recorded` says whether its graph
+/// records the uses of a symbol of its kind.
+fn seed(seed: &Seed<'_>, recorded: bool) -> String {
     let symbol = &seed.symbol;
     let element = named("seed", symbol)
         .optional("role", role(symbol.flags))
@@ -1246,7 +1279,10 @@ fn seed(seed: &Seed<'_>) -> String {
         .count("users", seed.user_count)
         .count("ambiguous", seed.ambiguous)
         .attr("reach", seed.reach)
-        .attr("reach_band", seed.band.label())
+        .optional(
+            "reach_band",
+            (recorded && seed.type_uses == 0).then(|| seed.band.label()),
+        )
         .count("turned_away", seed.turned_away)
         .count("unexpanded", seed.unexpanded);
     let (listed, dirs_tag) = if seed.user_count > 0 {
@@ -1286,8 +1322,11 @@ fn seed(seed: &Seed<'_>) -> String {
     let stopped = seed
         .truncated
         .then(|| reach_cut(picked, seed.whole_depth, seed.user_count > 0, seed.reach));
-    let held = (seed.value_reads > 0)
-        .then(|| unwalked_values(&format!("reach={}", seed.reach), picked, seed.value_reads));
+    let held = unwalked_uses(
+        &format!("reach={}", seed.reach),
+        picked,
+        (seed.value_reads, seed.type_uses),
+    );
     let dirs = (!seed.consumer_dirs.is_empty()).then(|| {
         listed_of(
             dirs_tag,
@@ -1463,8 +1502,8 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
             .close()
     });
     let cut = (kept.len() > listed).then(|| LIMIT_CUT.to_owned());
-    let held = (walk.value_reads > 0)
-        .then(|| unwalked_values("total", ("symbol", "its file", root.line), walk.value_reads));
+    let picked = ("symbol", "its file", root.line);
+    let held = unwalked_uses("total", picked, (walk.value_reads, 0));
     let stopped = stopped_walk(
         walk,
         ("find_callers", "caller"),

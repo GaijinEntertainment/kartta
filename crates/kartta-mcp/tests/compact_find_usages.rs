@@ -1561,6 +1561,49 @@ fn a_type_whose_language_records_no_use_of_a_type_says_so() {
 }
 
 #[test]
+fn a_span_counts_the_uses_of_a_type_that_the_reach_of_its_edit_leaves_out() {
+    let tree = tree(&[
+        ("go.mod", "module example.com/d\n\ngo 1.22\n"),
+        (
+            "a.go",
+            "package d\n\ntype Conf struct{}\n\ntype Spare struct{}\n\nfunc take(c Conf) {}\n\nfunc run(c Conf) {}\n",
+        ),
+        (
+            "src/lib.rs",
+            "pub struct Writer;\npub struct Spare;\n\npub fn make() {}\n\npub fn list() -> [Writer; 1] {\n    \
+             [Writer]\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let go = usages(&mut client, tree.path(), &json!({"of": "a.go:3-5"}));
+    let rust = usages(&mut client, tree.path(), &json!({"of": "src/lib.rs:1-2"}));
+    let function = usages(&mut client, tree.path(), &json!({"of": "src/lib.rs:4-4"}));
+
+    assert!(
+        go.ends_with(
+            "\n-- d.Conf (struct) a.go:3: 0 direct callers; a change reaches 0 within 3 calls in 0 other files\n\
+             2 uses of it beside calls, outside its own lines, which the reach leaves out\n\
+             -- d.Spare (struct) a.go:5: 0 direct callers; a change reaches 0 within 3 calls in 0 other files"
+        ),
+        "{go}"
+    );
+    assert_eq!(
+        rust.matches("\nthe rust graph records no use of a type where code names it as one")
+            .count(),
+        1,
+        "once for both types: {rust}"
+    );
+    assert!(
+        rust.contains(
+            "\n1 use of it beside calls, outside its own lines, which the reach leaves out"
+        ) && rust.contains("\n-- Spare (struct) src/lib.rs:2: "),
+        "{rust}"
+    );
+    assert!(!function.contains("no use of a type"), "{function}");
+}
+
+#[test]
 fn a_rust_trait_counts_the_impls_that_give_it_to_types_outside_the_graph() {
     let tree = tree(&[
         ("Cargo.toml", "[package]\nname = \"app\"\n"),
