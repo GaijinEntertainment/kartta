@@ -65,6 +65,14 @@ rules no overload out, and a constant that may be zero rules out no enumeration.
 none is better than each other, where they leave none, and where one names its parameter, the call binds the first
 overload that takes its count, as likely.
 
+A construction that names its type reaches, beside its class, the constructor that the types of its arguments select in
+the same way. The class stands for its primary constructor. Where the types select none, the construction reaches each
+constructor that takes its count of arguments, as likely where several do. A `new()` that names no type reaches nothing
+([#2587](https://github.com/GaijinEntertainment/kartta/issues/2587)).
+
+A `this(...)` or a `base(...)` reaches the written constructor that the types of its arguments select, and not the
+class. It reaches no primary constructor ([#2585](https://github.com/GaijinEntertainment/kartta/issues/2585)).
+
 The comparison leaves out some rules of the language, so a call can bind the wrong method with no mark:
 
 - An overload that stands in a branch of an `#if` which the build leaves out counts as any other

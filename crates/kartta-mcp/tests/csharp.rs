@@ -955,7 +955,7 @@ const CONSTRUCTIONS: &[(&str, &str)] = &[
             "    public Point(int x) { }\n",
             "}\n\npublic class Maker\n{\n",
             "    public Store Empty() => new Store();\n",
-            "    public Store Sized() => new Store(1);\n",
+            "    public Store Sized(int[] all) => new Store(all.First());\n",
             "    public Point Origin() => new Point();\n",
             "}\n",
         ),
@@ -994,7 +994,10 @@ fn a_construction_reaches_the_constructors_of_its_class_that_take_its_count_of_a
             ]),
             lines(&[
                 r#"<callees of="Fx.Maker.Sized" total="1">"#,
-                r#"<match lang="csharp" of="Sized" qn="Fx.Maker.Sized" loc="Fx/Store.cs:18" total="3" unexpanded="3">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Sized" qn="Fx.Maker.Sized" loc="Fx/Store.cs:18" total="3" "#,
+                    r#"unexpanded="3" unresolved="1">"#,
+                ),
                 r#"<ref name="Store" qn="Fx.Store" loc="Fx/Store.cs:3-8" role="consumer" hops="1" at="18"/>"#,
                 concat!(
                     r#"<ref name="Store" qn="Fx.Store.Store" loc="Fx/Store.cs:6" role="consumer" confidence="likely" "#,
@@ -1004,6 +1007,7 @@ fn a_construction_reaches_the_constructors_of_its_class_that_take_its_count_of_a
                     r#"<ref name="Store" qn="Fx.Store.Store" loc="Fx/Store.cs:7" role="consumer" confidence="likely" "#,
                     r#"hops="1" at="18"/>"#,
                 ),
+                r#"<unresolved name="First" receiver="Array" at="18" miss="undefined"/>"#,
                 "</match>",
                 "</callees>",
             ]),
@@ -1032,6 +1036,64 @@ fn a_construction_reaches_the_constructors_of_its_class_that_take_its_count_of_a
 }
 
 #[test]
+fn a_construction_reaches_the_constructor_that_a_literal_s_type_selects_and_no_other() {
+    let answers = answers(
+        &[(
+            "Program.cs",
+            concat!(
+                "public class Value\n{\n",
+                "    public Value(int number) { }\n",
+                "    public Value(string text) { }\n",
+                "}\npublic class Host(string name)\n{\n",
+                "    public Host(int id) : this(\"id\" + id) { }\n",
+                "}\npublic class Plain\n{\n",
+                "    public Plain(int number) { }\n",
+                "    public Plain(int number, int other) { }\n",
+                "}\npublic static class App\n{\n",
+                "    static void Text() { new Value(\"a\"); }\n",
+                "    static void Primary() { new Host(\"a\"); }\n",
+                "    static void Control() { new Plain(1); }\n",
+                "}\n",
+            ),
+        )],
+        &[
+            ("find_callees", json!({"name": "App.Text"})),
+            ("find_callees", json!({"name": "App.Primary"})),
+            ("find_callees", json!({"name": "App.Control"})),
+        ],
+    );
+
+    assert_eq!(
+        answers,
+        [
+            lines(&[
+                r#"<callees of="App.Text" total="1">"#,
+                r#"<match lang="csharp" of="Text" qn="App.Text" loc="Program.cs:17" total="2" unexpanded="2">"#,
+                r#"<ref name="Value" loc="Program.cs:1-5" role="consumer" hops="1" at="17"/>"#,
+                r#"<ref name="Value" qn="Value.Value" loc="Program.cs:4" role="consumer" hops="1" at="17"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="App.Primary" total="1">"#,
+                r#"<match lang="csharp" of="Primary" qn="App.Primary" loc="Program.cs:18" total="1" unexpanded="1">"#,
+                r#"<ref name="Host" loc="Program.cs:6-9" role="consumer" hops="1" at="18"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+            lines(&[
+                r#"<callees of="App.Control" total="1">"#,
+                r#"<match lang="csharp" of="Control" qn="App.Control" loc="Program.cs:19" total="2" unexpanded="2">"#,
+                r#"<ref name="Plain" loc="Program.cs:10-14" role="consumer" hops="1" at="19"/>"#,
+                r#"<ref name="Plain" qn="Plain.Plain" loc="Program.cs:12" role="consumer" hops="1" at="19"/>"#,
+                "</match>",
+                "</callees>",
+            ]),
+        ]
+    );
+}
+
+#[test]
 fn a_construction_reaches_a_constructor_tied_with_the_primary_one_below_certain() {
     let answers = answers(
         &[(
@@ -1043,7 +1105,7 @@ fn a_construction_reaches_a_constructor_tied_with_the_primary_one_below_certain(
                 "    public Sized(int side) : this(side, side) { }\n",
                 "    public Sized(int a, int b, int c) : this(a, b) { }\n",
                 "}\n\npublic class Maker\n{\n",
-                "    public Copyable Copy() => new Copyable(239);\n",
+                "    public Copyable Copy(int[] all) => new Copyable(all.First());\n",
                 "    public Sized Square() => new Sized(1);\n",
                 "    public Sized Box() => new Sized(1, 2, 3);\n",
                 "}\n",
@@ -1061,12 +1123,16 @@ fn a_construction_reaches_a_constructor_tied_with_the_primary_one_below_certain(
         [
             lines(&[
                 r#"<callees of="Fx.Maker.Copy" total="1">"#,
-                r#"<match lang="csharp" of="Copy" qn="Fx.Maker.Copy" loc="Fx/Store.cs:16" total="2" unexpanded="2">"#,
+                concat!(
+                    r#"<match lang="csharp" of="Copy" qn="Fx.Maker.Copy" loc="Fx/Store.cs:16" total="2" "#,
+                    r#"unexpanded="2" unresolved="1">"#,
+                ),
                 r#"<ref name="Copyable" qn="Fx.Copyable" loc="Fx/Store.cs:3-6" role="consumer" hops="1" at="16"/>"#,
                 concat!(
                     r#"<ref name="Copyable" qn="Fx.Copyable.Copyable" loc="Fx/Store.cs:5" role="consumer" "#,
                     r#"confidence="likely" hops="1" at="16"/>"#,
                 ),
+                r#"<unresolved name="First" receiver="Array" at="16" miss="undefined"/>"#,
                 "</match>",
                 "</callees>",
             ]),

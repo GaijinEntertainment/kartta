@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::{fs, time::Duration};
 
-use kartta::{BuildOptions, Engine, Limits, Selector, confidence};
+use kartta::{BuildOptions, Engine, Limits, Selector, SymbolKind, confidence};
 
 /// The types that the cases name, declared in a file of their own.
 const TYPES: &str = "namespace Fx;
@@ -648,6 +648,87 @@ fn an_overload_that_leaves_no_default_and_takes_its_last_parameter_whole_is_bett
     ]);
 }
 
+/// The line and the confidence of each constructor that the method `caller` reaches, and whether it reaches the class
+/// `class` as certain.
+fn constructed<'c>(
+    engine: &Engine,
+    caller: impl Into<Selector<'c>>,
+    class: &str,
+) -> (Vec<(u32, u8)>, bool) {
+    let (_, graph) = engine.graph_of("Types.cs").expect("C# claims the file");
+    let callees = (graph.callees(caller, Limits::new(1))).expect("the name is defined");
+    let is_the_class = callees.reached.iter().any(|reached| {
+        reached.symbol.qualified_name == class && reached.confidence > confidence::INCLUDE
+    });
+    let constructors = (callees.reached.iter())
+        .filter(|reached| reached.symbol.kind == SymbolKind::Method)
+        .map(|reached| (reached.symbol.line, reached.confidence))
+        .collect();
+    (constructors, is_the_class)
+}
+
+#[test]
+fn a_construction_reaches_the_constructor_that_its_arguments_types_select_and_its_class() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    let source = "namespace Fx;
+class Value {
+    public Value(int number) : this(\"id\" + number) { }
+    public Value(string text) { }
+    static Value() { }
+}
+class Host(string name) {
+    public Host(int id) : this(\"id\" + id) { }
+}
+class Below(string name) : Value(name) { }
+class Under : Value {
+    public Under(string s) : base(1) { }
+}
+class App {
+    void Text() { new Value(\"a\"); }
+    void Number() { new Value(1); }
+    void Unknown() { new Value(Make()); }
+    void Primary() { new Host(\"a\"); }
+    void Declared() { new Host(1); }
+    void Negated(Host h) { new Value(-h); }
+}
+";
+    fs::write(tree.path().join("Types.cs"), source).expect("the file is written");
+    let engine = build(tree.path(), false);
+    let settled = |line| (vec![(line, confidence::SAME_FILE)], true);
+
+    assert_eq!(constructed(&engine, "Fx.App.Text", "Fx.Value"), settled(4));
+    assert_eq!(
+        constructed(&engine, "Fx.App.Number", "Fx.Value"),
+        settled(3)
+    );
+    assert_eq!(
+        constructed(&engine, "Fx.App.Primary", "Fx.Host"),
+        (vec![], true)
+    );
+    assert_eq!(
+        constructed(&engine, "Fx.App.Declared", "Fx.Host"),
+        settled(8)
+    );
+    assert_eq!(
+        constructed(&engine, "Fx.App.Unknown", "Fx.Value"),
+        (
+            vec![(3, confidence::INCLUDE), (4, confidence::INCLUDE)],
+            true
+        )
+    );
+    assert_eq!(
+        constructed(&engine, "Fx.App.Negated", "Fx.Value"),
+        constructed(&engine, "Fx.App.Unknown", "Fx.Value")
+    );
+    assert_eq!(constructed(&engine, "Fx.Below", "Fx.Value"), settled(4));
+    let mut number = Selector::new("Fx.Value.Value", None);
+    number.line = Some(3);
+    let (delegated, _) = constructed(&engine, number, "Fx.Value");
+    assert_eq!(delegated, [(4, confidence::SAME_FILE)]);
+    let (under, _) = constructed(&engine, "Fx.Under.Under", "Fx.Value");
+    assert_eq!(under, [(3, confidence::RECEIVER)]);
+}
+
 #[test]
 fn an_overload_its_class_declares_is_taken_ahead_of_an_override() {
     assert_bound_below(
@@ -721,7 +802,8 @@ fn a_refresh_that_changes_a_type_an_argument_converts_by_answers_as_a_build() {
     let declared = "namespace Fx;\npublic class Shape { }\npublic class Circle : Shape { }\n";
     let changed = "namespace Fx;\npublic class Shape { }\npublic class Circle : Exception { }\n";
     let caller = "namespace Fx;\nclass C {\nvoid M(Exception e) { }\nvoid M(Shape s) { }\n\
-                  void Run(Circle c) { M(c); }\n}\n";
+                  void Run(Circle c) { M(c); }\nvoid Make(Circle c) { new V(c); }\n}\n\
+                  class V {\npublic V(Exception e) { }\npublic V(Shape s) { }\n}\n";
     let tree = tempfile::tempdir().expect("a temporary directory");
     fs::write(tree.path().join("Types.cs"), declared).expect("the file is written");
     fs::write(tree.path().join("C.cs"), caller).expect("the file is written");
@@ -729,6 +811,8 @@ fn a_refresh_that_changes_a_type_an_argument_converts_by_answers_as_a_build() {
     std::thread::sleep(Duration::from_millis(2100));
     let mut engine = build(tree.path(), true);
     assert_eq!(bound(&engine, "Fx.C.Run"), [(4, confidence::SAME_FILE)]);
+    let made = constructed(&engine, "Fx.C.Make", "Fx.V");
+    assert_eq!(made, (vec![(10, confidence::SAME_FILE)], true));
 
     fs::write(tree.path().join("Types.cs"), changed).expect("the file is written");
     engine
@@ -737,5 +821,9 @@ fn a_refresh_that_changes_a_type_an_argument_converts_by_answers_as_a_build() {
 
     let refreshed = bound(&engine, "Fx.C.Run");
     assert_eq!(refreshed, [(3, confidence::SAME_FILE)]);
-    assert_eq!(refreshed, bound(&build(tree.path(), false), "Fx.C.Run"));
+    let rebuilt = build(tree.path(), false);
+    assert_eq!(refreshed, bound(&rebuilt, "Fx.C.Run"));
+    let made = constructed(&engine, "Fx.C.Make", "Fx.V");
+    assert_eq!(made, (vec![(9, confidence::SAME_FILE)], true));
+    assert_eq!(made, constructed(&rebuilt, "Fx.C.Make", "Fx.V"));
 }
