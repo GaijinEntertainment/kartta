@@ -353,9 +353,10 @@ pub struct Symbol {
     /// language counts them; `0` where it does not. A call that counts its arguments and passes fewer
     /// ([`CallRef::arguments`](crate::CallRef)) does not bind the definition.
     pub fewest_arguments: u8,
-    /// The type of each parameter of a function that no class owns, as
-    /// [`parse_parameters`](crate::scalar::parse_parameters) reads them, where the language records them; `None`
-    /// elsewhere.
+    /// The type of each parameter, where the language records them; `None` elsewhere: of a function that no class owns,
+    /// as [`parse_parameters`](crate::scalar::parse_parameters) reads them, or, under
+    /// [`Conventions::argument_conversions`](crate::Conventions::argument_conversions), of a method its type overloads,
+    /// as [`Overload`](crate::arguments::Overload) reads them.
     pub parameter_types: Option<String>,
 }
 

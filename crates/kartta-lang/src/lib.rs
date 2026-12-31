@@ -65,6 +65,7 @@
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+pub mod arguments;
 mod banner;
 mod codec;
 mod doc;
@@ -87,15 +88,15 @@ pub use crate::extraction::{
     UseRef,
 };
 pub use crate::language::{
-    BareExtensions, BareReceivers, BuiltApart, CallsApart, CallsOnValues, Conventions, DataUses,
-    DeclaredTypes, DefaultImports, ExplicitMember, Exports, ExtensionCallers, FreeFunctions,
-    Implements, ImplementsMember, IncludeLookup, IncludeReach, IncludedRuntimeMembers,
-    InheritedMembers, IsBelow, Language, LibraryType, LibraryTypes, LocalFunctions, MemberCalls,
-    MemberExtensions, MemberScopes, ModuleMembers, NamedMemberCalls, NamespaceCalls,
-    NamespaceTypes, NestedFunctions, Overloads, OwnMembers, ParentSpelling, ReceiverMembers,
-    Receivers, Recursion, Repository, Resolver, SameMethod, ScalarOverloads, Twins, TypeArguments,
-    TypeConstructions, TypeParts, TypeUses, UnlistedReceivers, UntypedMembers, UntypedOwners,
-    ValueUses,
+    ArgumentConversions, BareExtensions, BareReceivers, BuiltApart, CallsApart, CallsOnValues,
+    Conventions, DataUses, DeclaredTypes, DefaultImports, ExplicitMember, Exports,
+    ExtensionCallers, FreeFunctions, Implements, ImplementsMember, IncludeLookup, IncludeReach,
+    IncludedRuntimeMembers, InheritedMembers, IsBelow, Language, LibraryType, LibraryTypes,
+    LocalFunctions, MemberCalls, MemberExtensions, MemberScopes, ModuleMembers, NamedMemberCalls,
+    NamespaceCalls, NamespaceTypes, NestedFunctions, Overloads, OwnMembers, ParentSpelling,
+    ReceiverMembers, Receivers, Recursion, Repository, Resolver, SameMethod, ScalarOverloads,
+    Twins, TypeArguments, TypeConstructions, TypeParts, TypeUses, UnlistedReceivers,
+    UntypedMembers, UntypedOwners, ValueUses,
 };
 pub use crate::memory::MemoryRepository;
 pub use crate::symbol::{FILE_SCOPE, Symbol, SymbolFlags, SymbolId, SymbolKind};

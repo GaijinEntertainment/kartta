@@ -3,6 +3,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::{io, iter};
 
+use crate::arguments::Conversion;
 use crate::doc::DocComments;
 use crate::extraction::{Extraction, RawExtraction};
 use crate::path;
@@ -457,8 +458,16 @@ pub struct Conventions {
     pub declared_types: DeclaredTypes,
     /// Whether the types of one qualified name are parts of one type.
     pub type_parts: TypeParts,
-    /// What a bare call that the cascade leaves ambiguous binds by the builtin arithmetic types of its arguments.
+    /// What a bare call that the cascade leaves ambiguous binds by the builtin arithmetic types of its arguments. It
+    /// reads the texts that [`argument_conversions`](Self::argument_conversions) reads in another form, so a language
+    /// sets one of the two at most.
     pub scalar_overloads: ScalarOverloads,
+    /// How the language converts an argument to a parameter's type, by which a call under [`Twins::Overloads`] binds
+    /// the overload its arguments' types select. `None` where the extraction records no such types. Which type is below
+    /// another comes from the graph and [`library_types`](Self::library_types), and where a language names none, a
+    /// conversion that depends on it stays unknown and rules no overload out. No language sets it beside
+    /// [`scalar_overloads`](Self::scalar_overloads), which reads the same texts in another form.
+    pub argument_conversions: Option<ArgumentConversions>,
     /// Which types a call that binds a type constructs.
     pub type_constructions: TypeConstructions,
     /// The extensions, in any letter case, of the sources none of whose calls names a type, C's `c`: C looks a called
@@ -532,6 +541,7 @@ impl Conventions {
         declared_types: DeclaredTypes::Classes,
         type_parts: TypeParts::Apart,
         scalar_overloads: ScalarOverloads::Unread,
+        argument_conversions: None,
         type_constructions: TypeConstructions::AnyType,
         type_free_sources: &[],
     };
@@ -1105,10 +1115,12 @@ pub enum Twins {
     /// The first of them, as an overload or a namesake copy is one definition among others.
     #[default]
     First,
-    /// The first of them that takes the call's count of arguments, at the tier of a call bound through an include at
-    /// most where another of them in its file takes it too: such overloads differ in their parameters' types, which
-    /// pick the one a call runs, as C# and Java pick one, and a call records no argument's type. A language that sets
-    /// it counts the arguments of every call, so a count of `0` passes none. A call bound to a class or a struct, a
+    /// The one of them that the types of the call's arguments select, where
+    /// [`Conventions::argument_conversions`](crate::Conventions::argument_conversions) reads them and they leave one:
+    /// such overloads differ in their parameters' types, which pick the one a call runs, as C# and Java pick one.
+    /// Else the first of them that takes the call's count of arguments, at the tier of a call bound through an include
+    /// at most where another of them in its file takes it too. A language that sets it counts the arguments of every
+    /// call, so a count of `0` passes none. A call bound to a class or a struct, a
     /// construction, reaches too each constructor the class declares that takes the call's count of arguments, at the
     /// call's tier where one does and at that of a call bound through an include at most where several do.
     Overloads,
@@ -1220,6 +1232,11 @@ pub struct LibraryTypes {
     pub top: &'static str,
     /// Each type, in ascending order of [`LibraryType::name`].
     pub types: &'static [LibraryType],
+    /// The library's type that every type of a kind derives from with no declaration that says so, C#'s `ValueType` of
+    /// a struct.
+    pub implied: &'static [(SymbolKind, &'static str)],
+    /// The library's types that no declaration names as its base, C#'s `Array`.
+    pub never_a_base: &'static [&'static str],
 }
 
 /// A type of a language's standard library: the types it inherits the methods of, the other types a value of it
@@ -1242,10 +1259,30 @@ pub struct LibraryType {
 }
 
 impl LibraryTypes {
-    /// The library of the top type `top` and the types `types`, in ascending order of their names.
+    /// The library of the top type `top` and the types `types`, in ascending order of their names, that implies no
+    /// base.
     #[must_use]
     pub const fn new(top: &'static str, types: &'static [LibraryType]) -> Self {
-        Self { top, types }
+        Self {
+            top,
+            types,
+            implied: &[],
+            never_a_base: &[],
+        }
+    }
+
+    /// The library, with the types that every type of a kind derives from.
+    #[must_use]
+    pub const fn with_implied(mut self, implied: &'static [(SymbolKind, &'static str)]) -> Self {
+        self.implied = implied;
+        self
+    }
+
+    /// The library, with the types that no declaration names as its base.
+    #[must_use]
+    pub const fn with_never_a_base(mut self, never_a_base: &'static [&'static str]) -> Self {
+        self.never_a_base = never_a_base;
+        self
     }
 
     /// The type named `name`.
@@ -1296,6 +1333,66 @@ impl Eq for TypeArguments {}
 impl Hash for TypeArguments {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.hash(state);
+    }
+}
+
+/// Says how a language converts an argument to the type of a parameter, both as [`arguments`](crate::arguments) writes
+/// them.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct ArgumentConversions {
+    /// The conversion of a first type, an argument's or a parameter's, to a second. It may ask [`IsBelow`] how two
+    /// types the texts name relate, of which the graph answers `None` where a conversion that one of them declares,
+    /// as [`Self::converts_to`] reads its members, may take a value of the first to the second.
+    pub conversion: fn(&str, &str, &IsBelow<'_>) -> Conversion,
+    /// The last name of the type that a member of a type, of the [signature](crate::Symbol::signature) that follows,
+    /// converts a value to with no cast, the type itself or another; `None` for a member that converts none.
+    pub converts_to: fn(&str) -> Option<String>,
+    /// The type of a value of a first type read for a member, a field or a property of the name and the
+    /// [signature](crate::Symbol::signature) that follow, both types as [`arguments`](crate::arguments) writes one, or
+    /// `None` where the signature does not tell.
+    pub member_type: fn(&str, &str, &str) -> Option<String>,
+    /// Whether the language prefers a parameter of a first type to one of a second for an argument that converts to
+    /// both, where neither type converts to the other, as C# prefers a signed integer to an unsigned one.
+    pub is_preferred: fn(&str, &str) -> bool,
+}
+
+impl ArgumentConversions {
+    /// The conversions `conversion` tells, those that a type's member declares as `converts_to` reads it, the type
+    /// `member_type` reads of a member, and the choice of `is_preferred` between two types.
+    #[must_use]
+    pub const fn new(
+        conversion: fn(&str, &str, &IsBelow<'_>) -> Conversion,
+        converts_to: fn(&str) -> Option<String>,
+        member_type: fn(&str, &str, &str) -> Option<String>,
+        is_preferred: fn(&str, &str) -> bool,
+    ) -> Self {
+        Self {
+            conversion,
+            converts_to,
+            member_type,
+            is_preferred,
+        }
+    }
+}
+
+impl PartialEq for ArgumentConversions {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.conversion, other.conversion)
+            && std::ptr::fn_addr_eq(self.converts_to, other.converts_to)
+            && std::ptr::fn_addr_eq(self.member_type, other.member_type)
+            && std::ptr::fn_addr_eq(self.is_preferred, other.is_preferred)
+    }
+}
+
+impl Eq for ArgumentConversions {}
+
+impl Hash for ArgumentConversions {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.conversion.hash(state);
+        self.converts_to.hash(state);
+        self.member_type.hash(state);
+        self.is_preferred.hash(state);
     }
 }
 
