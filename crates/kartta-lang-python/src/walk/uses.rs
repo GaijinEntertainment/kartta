@@ -154,7 +154,7 @@ impl<'a> Emitter<'a> {
                     let owner = String::from_utf8_lossy(used.name).into_owned();
                     self.push_site(&used, attribute, Receiver::Path(owner));
                 }
-                (None, Some(Binding::Imported)) if used.attribute_object => {}
+                (None, Some(Binding::Imported(_))) if used.attribute_object => {}
                 (None, Some(_)) => self.push_site(&used, used.name, Receiver::Bare),
                 (None, None) => {}
             }

@@ -17,6 +17,11 @@ A symbol is qualified by the module its path names and by the classes around it:
 method of `Service` in `pkg/service.py`, and `pkg.Service` for a class in `pkg/__init__.py`. A decorated definition
 starts at its first decorator. A name that starts with `_` is not exported.
 
+The declarations of a name under `@overload` of `typing` or `typing_extensions` join the last `def` of the name after
+them in the same scope, past one under `if TYPE_CHECKING:` or in an `except` clause where another stands, and a call
+binds that `def`. A later assignment or import of the name is not read. The declarations stay symbols of their own.
+Where no `def` follows, as in a stub or a `Protocol`, a call binds a declaration.
+
 ## Calls and uses
 
 A call records its callee and, for a member call, its receiver: `self.greet()` records `greet` on `self`. A member call

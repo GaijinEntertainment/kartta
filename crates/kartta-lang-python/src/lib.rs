@@ -15,6 +15,12 @@
 //! by the module alone, is no member of a class around that function, and is local to the function's body. A decorated
 //! definition starts at its first decorator. A name that starts with `_` is not exported.
 //!
+//! A declaration that `overload` of `typing` or `typing_extensions` decorates, imported under any name or read from the
+//! module, is a [`Callable`](kartta_lang::Callable) of one key with the last `def` of its name after it in the same
+//! scope, whatever statements stand between them. A `def` under `if TYPE_CHECKING:` or in an `except` clause replaces
+//! none before it, and a property's setter or deleter is none. A later assignment or import of the name, any other
+//! condition and `from typing import *` are not read. A declaration that no such `def` follows is no callable.
+//!
 //! Inside a definition, a class body included, and outside every definition, at file scope, each read, write (`=`) and
 //! update (`+=`) of an attribute or a module-level value is a data site; where the module binds a name is no site of
 //! it. A `del` is a write, as it reads no value. An attribute on a method's first parameter is a member of the class

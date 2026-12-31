@@ -29,10 +29,14 @@ fn accessor(signature: &str) -> Option<&str> {
     decorator.rsplit('.').next()
 }
 
+/// The last name of the decorator that makes the method `signature` heads a property's setter or deleter.
+pub(crate) fn writer(signature: &str) -> Option<&str> {
+    accessor(signature).filter(|last| !GETTERS.contains(last))
+}
+
 /// Whether the method `own` heads may run where a call binds the one `parent` heads, a method of its name in a class
 /// above: a setter stands for a setter alone and a deleter for a deleter, while a getter and a method that is no
 /// accessor stand for each other, since a call of the name, `self.size()`, reads it first.
 pub(crate) fn overrides(own: &str, parent: &str) -> bool {
-    let writer = |signature| accessor(signature).filter(|last| !GETTERS.contains(last));
     writer(own) == writer(parent)
 }

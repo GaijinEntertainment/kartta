@@ -8,8 +8,8 @@
 )]
 
 use kartta_lang::{
-    Access, CallRef, FILE_SCOPE, Language, LocalCall, RawExtraction, Receiver, Registration,
-    Symbol, SymbolId, SymbolKind,
+    Access, CallRef, CallableRole, FILE_SCOPE, Language, LocalCall, RawExtraction, Receiver,
+    Registration, Symbol, SymbolId, SymbolKind,
 };
 use kartta_lang_python::Python;
 
@@ -52,6 +52,260 @@ class Service(Base, mixins.Loggable):
 
 fn extract(source: &[u8]) -> RawExtraction {
     Python::new().extract(source)
+}
+
+/// The line and the role of each callable of `source`.
+fn callables(source: &str) -> Vec<(u32, CallableRole)> {
+    let raw = extract(source.as_bytes());
+    (raw.callables.iter())
+        .map(|callable| {
+            let line = raw.symbols[callable.symbol.0 as usize].line;
+            (line, callable.role)
+        })
+        .collect()
+}
+
+#[test]
+fn an_overload_is_read_through_what_the_file_imports() {
+    let joined = |imports: &str, decorator: &str| {
+        let source = format!("{imports}\n@{decorator}\ndef f(a): ...\ndef f(a):\n    pass\n");
+        extract(source.as_bytes()).callables
+    };
+
+    for (imports, decorator) in [
+        ("from typing import overload", "overload"),
+        ("from typing_extensions import overload as o", "o"),
+        ("import typing", "typing.overload"),
+        ("import typing_extensions as t", "t.overload"),
+        (
+            "try:\n    from typing import overload\nexcept ImportError:\n    from typing_extensions import overload",
+            "overload",
+        ),
+    ] {
+        let callables = joined(imports, decorator);
+        let roles: Vec<CallableRole> = callables.iter().map(|callable| callable.role).collect();
+
+        assert_eq!(
+            roles,
+            [CallableRole::Declaration, CallableRole::Definition],
+            "{imports}: @{decorator}"
+        );
+        assert_eq!(
+            callables[0].key, callables[1].key,
+            "{imports}: @{decorator}"
+        );
+    }
+    for (imports, decorator) in [
+        ("", "overload"),
+        ("from dispatching import overload", "overload"),
+        ("from .typing import overload", "overload"),
+        ("from typing import final as overload", "overload"),
+        ("import typing", "overload"),
+        ("import typing", "typing.final"),
+        ("import dispatching", "dispatching.overload"),
+        ("from typing import overload", "registry.overload"),
+        (
+            "from typing import overload\nfrom dispatching import overload",
+            "overload",
+        ),
+        (
+            "from typing import overload\ndef overload(f): return f",
+            "overload",
+        ),
+        ("from typing import overload\noverload = make()", "overload"),
+        ("import typing\ntyping = load()", "typing.overload"),
+        (
+            "from typing import overload\nfrom typing import final as overload",
+            "overload",
+        ),
+    ] {
+        assert_eq!(joined(imports, decorator), [], "{imports}: @{decorator}");
+    }
+}
+
+#[test]
+fn an_overload_is_read_by_the_binding_in_force_where_the_decorator_stands() {
+    let declared = CallableRole::Declaration;
+    let defined = CallableRole::Definition;
+
+    for bound in ["def overload(f): return f", "from dispatching import *"] {
+        assert_eq!(
+            callables(&format!(
+                "\
+def unrelated():
+    from typing import overload
+    return overload
+{bound}
+@overload
+def f(a): ...
+def f(a): ...
+"
+            )),
+            [],
+            "a function's import binds the name in that function alone: {bound}"
+        );
+    }
+    assert_eq!(
+        callables(
+            "\
+from typing import overload
+def unrelated():
+    from dispatching import overload
+    @overload
+    def f(a): ...
+    def f(a): ...
+class Box:
+    from dispatching import overload
+    @overload
+    def f(self, a): ...
+    def f(self, a): ...
+    def run(self):
+        @overload
+        def g(a): ...
+        def g(a): ...
+def anew():
+    global overload
+    @overload
+    def h(a): ...
+    def h(a): ...
+@overload
+def f(a): ...
+def f(a): ...
+"
+        ),
+        [
+            (13, declared),
+            (15, defined),
+            (18, declared),
+            (20, defined),
+            (21, declared),
+            (23, defined),
+        ],
+        "past an import of another function or of a class body, the module's holds"
+    );
+}
+
+#[test]
+fn a_setter_and_a_deleter_are_no_definition_of_the_getter_s_overloads() {
+    assert_eq!(
+        callables(
+            "\
+from typing import overload
+class Box:
+    @property
+    @overload
+    def size(self) -> int: ...
+    @property
+    def size(self): ...
+    @size.setter
+    def size(self, value): ...
+    @size.deleter
+    def size(self): ...
+"
+        ),
+        [
+            (3, CallableRole::Declaration),
+            (6, CallableRole::Definition)
+        ]
+    );
+}
+
+#[test]
+fn definitions_that_share_a_name_and_declare_no_overload_stay_apart() {
+    assert_eq!(
+        callables(
+            "\
+import functools
+from typing import overload
+class Box:
+    @property
+    def size(self): ...
+    @size.setter
+    def size(self, value): ...
+    @overload
+    def get(self, key): ...
+class Other:
+    def get(self, key): ...
+@functools.singledispatch
+def show(value): ...
+@show.register
+def show(value: int): ...
+@overload
+def alone(value): ...
+def outer():
+    def alone(value): ...
+"
+        ),
+        []
+    );
+}
+
+#[test]
+fn the_declarations_of_a_scope_join_the_definition_that_binds_the_name_last() {
+    let declared = CallableRole::Declaration;
+    let defined = CallableRole::Definition;
+
+    assert_eq!(
+        callables(
+            "\
+from typing import overload
+if TYPE_CHECKING:
+    @overload
+    def f(a): ...
+    x = 1
+    @overload
+    def f(a): ...
+    def f(a): ...
+else:
+    def f(a): ...
+"
+        ),
+        [(3, declared), (6, declared), (10, defined)]
+    );
+    assert_eq!(
+        callables(
+            "\
+from typing import overload
+try:
+    from fast import f
+except ImportError:
+    @overload
+    def f(a): ...
+    def f(a): ...
+"
+        ),
+        [(5, declared), (7, defined)]
+    );
+    assert_eq!(
+        callables(
+            "\
+from typing import overload
+@overload
+def f(a): ...
+def f(a): ...
+@overload
+def f(a): ...
+"
+        ),
+        [(2, declared), (4, defined)],
+        "no `def` follows the last declaration"
+    );
+    for check in ["TYPE_CHECKING", "typing.TYPE_CHECKING"] {
+        assert_eq!(
+            callables(&format!(
+                "\
+from typing import overload
+@overload
+def f(a): ...
+def f(a): ...
+if {check}:
+    def f(a): ...
+"
+            )),
+            [(2, declared), (4, defined)],
+            "{check}"
+        );
+    }
 }
 
 #[test]

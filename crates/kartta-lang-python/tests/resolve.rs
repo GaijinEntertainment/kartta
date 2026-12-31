@@ -47,6 +47,20 @@ fn every_symbol_is_qualified_by_the_module_its_path_names() {
 }
 
 #[test]
+fn an_overload_joins_no_definition_of_another_file() {
+    let source = b"from typing import overload\n@overload\ndef f(a): ...\ndef f(a):\n    pass\n";
+    let keys = |path| -> Vec<String> {
+        (resolve(&MemoryRepository::default(), source, path).callables)
+            .into_iter()
+            .map(|callable| callable.key)
+            .collect()
+    };
+
+    assert_eq!(keys("a/api.py"), ["a/api.py#1", "a/api.py#1"]);
+    assert_eq!(keys("b/api.py"), ["b/api.py#1", "b/api.py#1"]);
+}
+
+#[test]
 fn a_stub_names_the_module_of_its_source() {
     let extraction = resolve(&MemoryRepository::default(), DEFINITION, "pkg/api.pyi");
 
