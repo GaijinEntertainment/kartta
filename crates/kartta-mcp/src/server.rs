@@ -1951,15 +1951,15 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     entry or generated, and an ordinary caller, callee or site as \"consumer\". confidence=\"likely\" (bound \
     through the module layout, to a definition a macro writes, to the first of the overloads its argument \
     count leaves, or by the name alone to its one callable in the tree or in the caller's directory) or \
-    \"guess\" (bound by the name alone otherwise) marks a weakly bound call or use, and an unmarked one is \
-    certain. A name no definition carries answers up to 5 close alternatives (did you mean): those named one \
-    edit from it, which one_edit= counts, or else the best search hits. \
-    at= is the line of a call or a use, in the calling or using symbol's file. through= names the \
+    \"guess\" (bound by the name alone otherwise) marks a call or use that binds weakly, maybe another \
+    symbol, and an unmarked one is certain. A name no definition carries answers up to 5 close alternatives (did \
+    you mean): those named one edit from it, which one_edit= counts, or else the best search hits. \
+    at= is the line of a call or use, in the calling or using file. through= names the \
     interface, trait or base-class member a call binds through (through_outside= a type outside the graph), so \
     another implementation may run, or the Go field it calls. in_closure= marks a site in a closure. \
     passed_over= counts the other symbols a name selects, the first 5 listed as <candidate/> records: pass \
-    one's file as path_prefix and its line as line, or find_call_path's from_ and to_ forms, to pick it. Each \
-    of these counts appears only when it is not zero: unexpanded= the records at the hops limit whose own \
+    one's file as path_prefix and its line as line, or find_call_path's from_ and to_ forms, to pick it. These \
+    counts appear when not zero: unexpanded= the records at the hops limit whose own \
     callers, callees or importers were not followed, turned_away= what a node cap turned away, \
     below_confidence= what min_confidence dropped, ambiguous= the calls or uses of the name that bound no \
     definition and may mean the symbol, the first 20 listed as <ambiguous/> records in find_callers and \

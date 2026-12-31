@@ -313,6 +313,13 @@ fn the_instructions_say_what_binds_a_call_likely_besides_the_module_layout() {
         "by the name alone to its one callable in the tree or in the caller's directory",
     ];
     assert!(told.iter().all(|tier| likely.contains(tier)), "{likely}");
+    assert!(
+        client.instructions.contains(
+            "marks a call or use that binds weakly, maybe another symbol, and an unmarked one is certain"
+        ),
+        "{}",
+        client.instructions
+    );
 }
 
 #[test]

@@ -4105,7 +4105,7 @@ fn find_callers_names_the_recorded_uses_of_a_function_as_a_value() {
                 r#"<callers of="tick" total="1">"#,
                 concat!(
                     r#"<match lang="jsts" of="tick" loc="t.js:1-3" total="0" below_confidence="1">no callers at "#,
-                    r#"this confidence floor - 1 caller binds below it, and min_confidence "any" lists it; "#,
+                    r#"this floor - 1 caller binds weakly, maybe another symbol: try min_confidence "any"; "#,
                     "find_references lists 2 recorded uses of it as a value, through which code may call it</match>",
                 ),
                 "</callers>",
@@ -5030,8 +5030,8 @@ fn find_callers_lists_the_files_whose_top_level_calls_the_function() {
                 r#"<callers of="shared" total="1">"#,
                 concat!(
                     r#"<match lang="bash" of="shared" loc="lib/common.sh:1-3" total="0" "#,
-                    r#"below_confidence="1">no callers at this confidence floor - 1 caller binds below it, and "#,
-                    r#"min_confidence "any" lists it</match>"#,
+                    r#"below_confidence="1">no callers at this floor - 1 caller binds weakly, maybe another "#,
+                    r#"symbol: try min_confidence "any"</match>"#,
                 ),
                 "</callers>",
             ]),
@@ -5641,6 +5641,43 @@ fn find_callers_counts_every_role_and_lists_consumers_and_entries_ahead_of_tests
 }
 
 #[test]
+fn a_caller_below_the_floor_can_call_a_library_s_function_and_the_note_says_so() {
+    let answers = answers_over(
+        &[
+            (
+                "cli.py",
+                "class Cli:\n    def parse_args(self, words):\n        return \"tree\"\n",
+            ),
+            (
+                "use.py",
+                "import argparse\n\n\ndef library():\n    return argparse.ArgumentParser().parse_args([])\n",
+            ),
+        ],
+        &[
+            (
+                "find_callers",
+                json!({"name": "Cli.parse_args", "min_confidence": "certain"}),
+            ),
+            ("find_callers", json!({"name": "Cli.parse_args"})),
+        ],
+    );
+
+    assert!(
+        answers[0].contains(concat!(
+            ">no callers at this floor - 1 caller binds weakly, maybe another symbol: ",
+            "try min_confidence \"any\"</match>"
+        )),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].contains(r#"<ref name="library" qn="use.library""#),
+        "the one caller the note counts calls argparse's parse_args: {}",
+        answers[1]
+    );
+}
+
+#[test]
 fn find_callers_says_how_many_callers_bind_below_the_floor_in_place_of_a_verdict() {
     let answers = answers_over(
         &[
@@ -5661,8 +5698,8 @@ fn find_callers_says_how_many_callers_bind_below_the_floor_in_place_of_a_verdict
             r#"<callers of="helper" total="1">"#,
             concat!(
                 r#"<match lang="go" of="helper" qn="lib.helper" loc="helper.go:3" total="0" "#,
-                r#"below_confidence="2">no callers at this confidence floor - 2 callers bind below it, and "#,
-                r#"min_confidence "any" lists them</match>"#,
+                r#"below_confidence="2">no callers at this floor - 2 callers bind weakly, maybe another "#,
+                r#"symbol: try min_confidence "any"</match>"#,
             ),
             "</callers>",
         ])]
@@ -8160,7 +8197,7 @@ fn find_callees_counts_the_calls_that_bound_nothing_and_the_callees_below_the_fl
                     r#"<match lang="go" of="Run" qn="lib.Run" loc="run.go:5-8" total="0" below_confidence="1" "#,
                     r#"unresolved="1">"#,
                 ),
-                r#"no callees at this confidence floor - 1 callee binds below it, and min_confidence "any" lists it"#,
+                r#"no callees at this floor - 1 callee binds weakly, maybe another symbol: try min_confidence "any""#,
                 r#"<unresolved name="Println" receiver="fmt" at="6" miss="external_import"/>"#,
                 "</match>",
                 "</callees>",
@@ -8485,8 +8522,8 @@ fn find_references_counts_the_sites_below_the_floor_and_names_it_only_where_it_d
                 r#"<references of="helper" total="1">"#,
                 concat!(
                     r#"<match lang="go" of="helper" qn="lib.helper" loc="helper.go:5" kind="function" total="0" "#,
-                    r#"below_confidence="2">no recorded site at this confidence floor - 2 uses bind below it, "#,
-                    r#"and min_confidence "any" lists them</match>"#,
+                    r#"below_confidence="2">no recorded site at this floor - 2 uses bind weakly, maybe another "#,
+                    r#"symbol: try min_confidence "any"</match>"#,
                 ),
                 "</references>",
             ]),
@@ -8494,8 +8531,8 @@ fn find_references_counts_the_sites_below_the_floor_and_names_it_only_where_it_d
                 r#"<references of="limit" total="1">"#,
                 concat!(
                     r#"<match lang="go" of="limit" qn="lib.limit" loc="helper.go:3" kind="variable" total="0" "#,
-                    r#"below_confidence="1">no recorded site at this confidence floor - 1 use binds below it, and "#,
-                    r#"min_confidence "any" without access lists it</match>"#,
+                    r#"below_confidence="1">no recorded site at this floor - 1 use binds weakly, maybe another "#,
+                    r#"symbol: try min_confidence "any" without access</match>"#,
                 ),
                 "</references>",
             ]),
@@ -8587,8 +8624,8 @@ fn find_call_path_counts_the_callers_below_the_floor_that_it_did_not_follow() {
                 concat!(
                     r#"<match lang="go" from="lib.Run" from_loc="run.go:3-5" to="lib.helper" to_loc="helper.go:3" "#,
                     r#"max_hops="8" below_confidence="2" "#,
-                    r#"found="false">no call chain within 8 calls at this confidence floor - 2 callers bind below "#,
-                    r#"it, and min_confidence "any" follows them - every call the graph records within 8 calls of "#,
+                    r#"found="false">no call chain within 8 calls at this floor - 2 callers bind weakly, maybe "#,
+                    r#"another symbol: try min_confidence "any" - every call the graph records within 8 calls of "#,
                     "from binds a definition it holds</match>",
                 ),
                 "</call_path>",
@@ -8598,8 +8635,8 @@ fn find_call_path_counts_the_callers_below_the_floor_that_it_did_not_follow() {
                 concat!(
                     r#"<match lang="go" from="lib.Run" from_loc="run.go:3-5" to="lib.Stop" to_loc="stop.go:3-5" "#,
                     r#"max_hops="8" below_confidence="1" "#,
-                    r#"found="false">no call chain within 8 calls at this confidence floor - 1 caller binds below "#,
-                    r#"it, and min_confidence "any" follows it - every call the graph records within 8 calls of "#,
+                    r#"found="false">no call chain within 8 calls at this floor - 1 caller binds weakly, maybe "#,
+                    r#"another symbol: try min_confidence "any" - every call the graph records within 8 calls of "#,
                     "from binds a definition it holds</match>",
                 ),
                 "</call_path>",
@@ -12048,8 +12085,8 @@ fn find_references_names_the_files_whose_top_level_reads_a_constant_and_sees_it(
                 r#"<references of="LIMIT" total="1">"#,
                 concat!(
                     r#"<match lang="jsts" of="LIMIT" loc="ts/a.ts:1" kind="constant" total="0" "#,
-                    r#"below_confidence="2">no recorded site at this confidence floor - 2 uses bind below it, "#,
-                    r#"and min_confidence "any" lists them</match>"#,
+                    r#"below_confidence="2">no recorded site at this floor - 2 uses bind weakly, maybe another "#,
+                    r#"symbol: try min_confidence "any"</match>"#,
                 ),
                 "</references>",
             ]),

@@ -262,7 +262,6 @@ fn path_miss(
             &none,
             path.below_confidence,
             ("caller binds", "callers bind"),
-            "min_confidence \"any\" follows",
         )
     } else if path.reach.is_none() {
         format!(
@@ -598,17 +597,16 @@ fn reference_match(
     tail.extend(passed_over);
     if references.sites.is_empty() && references.file_scope.is_empty() {
         let text = if references.below_confidence > 0 {
-            let lists = if listed.one_access {
-                "min_confidence \"any\" without access lists"
-            } else {
-                "min_confidence \"any\" lists"
-            };
-            below_the_floor(
+            let note = below_the_floor(
                 "no recorded site",
                 references.below_confidence,
                 ("use binds", "uses bind"),
-                lists,
-            )
+            );
+            if listed.one_access {
+                note + " without access"
+            } else {
+                note
+            }
         } else {
             no_sites(family, unrecorded, member_note)
         };
@@ -1667,7 +1665,6 @@ fn callee_match(family: &str, walk: &Walk<'_>, records: CalleeRecords<'_>, shown
                 none,
                 walk.below_confidence,
                 ("callee binds", "callees bind"),
-                "min_confidence \"any\" lists",
             )
         } else if walk.unbound.is_empty() {
             format!(
@@ -1776,14 +1773,12 @@ fn match_of(family: &str, symbol: &Definition<'_>) -> Element {
 }
 
 /// The note of an answer the confidence floor emptied: `empty` at the floor, then the `dropped` records that bind below
-/// it, as `records` spells one and several, and `retry`, the call that lists or follows them.
-fn below_the_floor(empty: &str, dropped: usize, records: (&str, &str), retry: &str) -> String {
-    let (bind, them) = if dropped == 1 {
-        (records.0, "it")
-    } else {
-        (records.1, "them")
-    };
-    format!("{empty} at this confidence floor - {dropped} {bind} below it, and {retry} {them}")
+/// it, as `one` and `several` spell them, and the floor that keeps them.
+fn below_the_floor(empty: &str, dropped: usize, (one, several): (&str, &str)) -> String {
+    let bind = if dropped == 1 { one } else { several };
+    format!(
+        "{empty} at this floor - {dropped} {bind} weakly, maybe another symbol: try min_confidence \"any\""
+    )
 }
 
 /// The `<self_call>` record of a symbol's call of itself, at the line of the call in the symbol's own file.
@@ -1828,12 +1823,7 @@ fn no_callers(family: &str, walk: &Walk<'_>) -> String {
     let held = (walk.value_reads > 0)
         .then(|| format!("find_references lists {}", values_held(walk.value_reads)));
     if below_confidence > 0 {
-        let floor = below_the_floor(
-            none,
-            below_confidence,
-            ("caller binds", "callers bind"),
-            "min_confidence \"any\" lists",
-        );
+        let floor = below_the_floor(none, below_confidence, ("caller binds", "callers bind"));
         return match held {
             Some(held) => format!("{floor}; {held}"),
             None => floor,
