@@ -152,6 +152,13 @@ pub struct Seed<'g> {
     /// or above, as [`Walk::value_reads`](crate::Walk::value_reads) counts them: code may call it through any of
     /// them, and `reach` does not count them. 0 for a symbol of any other kind.
     pub value_reads: usize,
+    /// For a type, the recorded uses of it inside definitions that are no call and stand outside its own lines, at the
+    /// confidence floor or above, one a line for each way a line uses it: a change to the type reaches them too, and
+    /// `reach` does not count them. A use in code at the top level of a file is not among them, and no field of the
+    /// seed holds it. A language that records no use where code names a type as one
+    /// ([`TypeUses::Nowhere`](kartta_lang::TypeUses::Nowhere)) leaves its reads as a value alone to count. 0 for a
+    /// symbol of any other kind.
+    pub type_uses: usize,
 }
 
 /// What a change reaches: the symbols it touches, the callers they reach together, and where their reaches meet.
@@ -346,6 +353,7 @@ impl<'g> Analysis<'g> {
         };
         let symbol = graph.sym(at);
         let value_reads = self.calls.value_reads(canonical, floor);
+        let type_uses = self.calls.type_uses(canonical, floor);
 
         Seed {
             symbol: graph.definition_at(at),
@@ -362,6 +370,7 @@ impl<'g> Analysis<'g> {
             unexpanded: left_out.unexpanded,
             below_confidence: left_out.below_confidence,
             value_reads,
+            type_uses,
         }
     }
 }

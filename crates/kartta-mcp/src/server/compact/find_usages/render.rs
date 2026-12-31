@@ -12,8 +12,8 @@ use kartta::{
 use kartta_fs::Index;
 
 use super::{
-    FileUsers, ImplementorsLeftOut, Namesakes, REACH_DEPTH, Row, Section, SpanReach, Subject,
-    USE_FILES, Usages, Used, WALKED,
+    FileUsers, ImplementorsLeftOut, Namesakes, REACH_DEPTH, Reached, Row, Section, SpanReach,
+    Subject, USE_FILES, Usages, Used, WALKED,
 };
 use crate::render::{Graphless, SUGGESTIONS, kind, span, why_unbound};
 use crate::server::compact::{counted, echoed, left_out_line};
@@ -887,6 +887,9 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
     if reach.loose > 0 {
         draft.line(loose(reach.loose));
     }
+    if let Some(unrecorded) = reach.unrecorded {
+        draft.line(format!("the {} graph records {unrecorded}", reach.family));
+    }
     if reach.symbols.is_empty() {
         draft.line(NO_DEFINITION.to_owned());
     }
@@ -935,18 +938,30 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
                 counted(symbol.ambiguous_other_arity, "call", "calls")
             ));
         }
-        if symbol.value_reads > 0 {
-            draft.line(format!(
-                "{} of it as a value, through which code may call it",
-                counted(symbol.value_reads, "read", "reads")
-            ));
-        }
+        draft.pieces.extend(unwalked(symbol).map(Piece::Line));
     }
     if !reach.included_by.is_empty() {
         let includers = reach.included_by.iter().map(|file| (*file).to_owned());
         draft.line(format!("imported or included by: {}", named(includers)));
     }
     draft
+}
+
+/// The line that counts the uses of `symbol` that its reach leaves out: a function's or a method's as a value, or a
+/// type's that are no call.
+fn unwalked(symbol: &Reached<'_>) -> Option<String> {
+    if symbol.value_reads > 0 {
+        return Some(format!(
+            "{} of it as a value, through which code may call it",
+            counted(symbol.value_reads, "read", "reads")
+        ));
+    }
+    (symbol.type_uses > 0).then(|| {
+        format!(
+            "{} of it beside calls, outside its own lines, which the reach leaves out",
+            counted(symbol.type_uses, "use", "uses")
+        )
+    })
 }
 
 /// What writes the drafts: the lines of code it has read, the marks it has written, a bit each by its place in
