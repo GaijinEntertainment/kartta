@@ -11,7 +11,7 @@ use kartta_lang::{
 use tree_sitter::{Node, Tree};
 
 use crate::arguments;
-use crate::walk::deferred::{self, Pending};
+use crate::walk::deferred::{self, Pending, Spelled};
 use crate::walk::names::Names;
 use crate::walk::{
     BANNER, PACKAGE_IMPORT, PACKAGE_MEMBER_IMPORT, STATIC_IMPORT, STATIC_MEMBERS_IMPORT,
@@ -37,6 +37,7 @@ pub(crate) fn raw_walk(
         names: Names::default(),
         locals: HashMap::new(),
         scopes: Vec::new(),
+        receivers: Vec::new(),
         pending: Vec::new(),
         parents: Vec::new(),
         unseen_until: 0,
@@ -64,6 +65,10 @@ struct OpenType {
 /// the walk restores as it leaves the scope.
 type Scope = (usize, String, Option<Option<String>>);
 
+/// A receiver in scope: the byte its scope ends at, the label that names it, `None` for what a `this` without a label
+/// names, and what it spells of its type.
+type OpenReceiver = (usize, Option<String>, Spelled);
+
 struct Walk<'s> {
     source: &'s [u8],
     flags: SymbolFlags,
@@ -77,6 +82,8 @@ struct Walk<'s> {
     locals: HashMap<String, Option<String>>,
     /// The locals whose scope is open, innermost last.
     scopes: Vec<Scope>,
+    /// The receivers in scope at the node the walk visits, innermost last.
+    receivers: Vec<OpenReceiver>,
     pending: Vec<Pending>,
     /// The types each type declaration extends or implements, as written, which the walk names once it has seen the
     /// whole file.
@@ -110,13 +117,16 @@ impl Walk<'_> {
                 };
             }
         }
+        while self.receivers.last().is_some_and(|&(end, ..)| end <= start) {
+            self.receivers.pop();
+        }
 
         let kind = node.kind();
         if let Some(end) = self.unseen_receiver(node, kind) {
             self.unseen_until = self.unseen_until.max(end);
         }
 
-        match kind {
+        let goes_on = match kind {
             "package_header" => {
                 self.raw.package = named_child_nodes(node)
                     .find(|part| matches!(part.kind(), "identifier" | "qualified_identifier"))
@@ -149,7 +159,9 @@ impl Walk<'_> {
             }
             _ if self.sites.is_empty() => true,
             _ => self.body_in_closures(node, kind),
-        }
+        };
+        self.open_receivers(node, kind);
+        goes_on
     }
 
     /// Visits `node` inside a symbol's declaration, and marks each call and each use it records that a closure inside
