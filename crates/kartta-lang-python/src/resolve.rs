@@ -188,7 +188,7 @@ impl Imports<'_> {
             };
             files
         };
-        for name in names.iter().filter(|name| name.bound() == name.name) {
+        for name in names {
             if is_defined(&name) || (files.is_empty() && self.binds(name.bound())) {
                 continue;
             }

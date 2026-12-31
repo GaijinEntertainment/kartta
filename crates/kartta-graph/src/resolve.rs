@@ -3425,22 +3425,47 @@ impl<'g> Cascade<'g> {
         let ModuleMembers::Reached(fallback) = self.conventions.module_members else {
             return None;
         };
-        let no_value = |&at: &SymbolAt| !is_value(self.graph.sym(at).kind);
-        let defined_in = |file| (self.top_level_target(call, (file, call.callee))).filter(no_value);
-        if let Some(at) = defined_in(module) {
-            return Some(Ok((at, confidence::IMPORT)));
+        let held = self.module_export(call, module);
+        let miss = match held {
+            Ok(value) if is_value(self.graph.sym(value.0).kind) => {
+                let mut held = *call;
+                held.callee = self.graph.sym(value.0).name;
+                return Some(Ok(self.reached_from(&held, value.0.file).unwrap_or(value)));
+            }
+            Ok(_) => return Some(held),
+            Err(miss) => miss,
+        };
+        if self.answers_by_fallback(module, call.callee, fallback) {
+            return Some(
+                self.reached_from(call, module)
+                    .map_or_else(|| self.resolve_by_name(call), Ok),
+            );
         }
         let by_name = self.resolve_by_name(call);
-        if by_name.is_ok_and(|(at, _)| self.is_an_attribute_of(module, at)) {
-            return Some(by_name);
-        }
-        let includes = self.includes(module);
-        let mut handed_on = (includes.iter()).filter_map(|&file| defined_in(file));
-        Some(match (handed_on.next(), handed_on.next()) {
-            (Some(at), None) => Ok((at, confidence::UNIQUE)),
-            (None, _) if self.answers_by_fallback(module, call.callee, fallback) => by_name,
+        let is_guessed = miss != Miss::ExternalImport
+            && self.imports_of(module, None, call.callee).name_an_item();
+        Some(match by_name {
+            Ok((at, _)) if is_guessed && self.is_in_no_body(at) => {
+                Ok((at, confidence::FIRST_PARTY))
+            }
             _ => by_name.and(Err(Miss::NotExported)),
         })
+    }
+
+    /// The function or the method of the callee's name that code of `module` may give the name without spelling it, as
+    /// `choice = _inst.choice` does: one that the name alone binds and the imports of the module reach, else the one
+    /// at the top level of a file the module imports itself.
+    fn reached_from(&self, call: &Call, module: u32) -> Option<Bound> {
+        let by_name = self.resolve_by_name(call).ok();
+        if let Some(bound) = by_name.filter(|&(at, _)| self.is_an_attribute_of(module, at)) {
+            return Some(bound);
+        }
+        let includes = self.includes(module);
+        let mut defined = (includes.iter())
+            .filter_map(|&file| self.top_level_target(call, (file, call.callee)))
+            .filter(|&at| !is_value(self.graph.sym(at).kind));
+        let at = defined.next()?;
+        (defined.next().is_none()).then_some((at, confidence::UNIQUE))
     }
 
     /// The definition of `name` at the top level of `file` that `call` binds, a value only where no other has the name.
@@ -3485,7 +3510,8 @@ impl<'g> Cascade<'g> {
                 .any(|&at| self.is_in_no_body(at))
                 || self.binding(module, fallback).is_some()
         };
-        let is_held = self.holds_a_value(module, name) || self.binding(module, name).is_some();
+        let is_held = self.holds_a_value(module, name)
+            || !self.imports_of(module, None, name).bound.is_empty();
         !is_held && self.graph.strings.get(fallback).is_some_and(is_open)
     }
 
