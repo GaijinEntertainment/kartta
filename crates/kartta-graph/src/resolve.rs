@@ -20,7 +20,7 @@ use crate::graph::{Graph, QUALIFIER_SEPARATORS, is_call_target_symbol, or_if_non
 use crate::members::DataNamed;
 use crate::resolution::Miss;
 use crate::scope::{Ancestors, OwnerMember, Reach, Scoped, Shape, is_value};
-use crate::stored::{Entry, Site, StoredSymbol, SymbolAt, UseReceiver};
+use crate::stored::{Entry, Site, StoredBinding, StoredSymbol, SymbolAt, UseReceiver};
 use crate::strings::Str;
 use crate::twins::{Twin, heads_a_specialization, kept, names_one_scope, written_scope};
 use crate::typed::{Typed, Value};
@@ -191,6 +191,39 @@ struct Bindings {
     dot_names: Vec<Str>,
     modules: bool,
     required: Vec<(Str, u32)>,
+    /// Under [`ModuleMembers::Reached`], each name an import binds to an item, with the place of the definition whose
+    /// body alone it is bound in, if any.
+    items: Vec<(Option<u32>, Str, Import)>,
+}
+
+/// What an import binds a name to: the item of the name `item` that the module's file `module` holds, or that module
+/// itself where no item is named; code outside the graph where no module is.
+#[derive(Debug, Clone, Copy)]
+struct Import {
+    module: Option<Str>,
+    item: Option<Str>,
+}
+
+/// What the imports of a file bind one name to, and whether in the body of one definition alone.
+#[derive(Debug, Default)]
+struct Imports {
+    bound: Vec<Import>,
+    in_a_body: bool,
+}
+
+impl Import {
+    const fn of(binding: StoredBinding) -> Self {
+        Self {
+            module: binding.target_dir,
+            item: Some(binding.last_segment),
+        }
+    }
+}
+
+impl Imports {
+    fn name_an_item(&self) -> bool {
+        (self.bound.iter()).any(|import| import.module.is_some() && import.item.is_some())
+    }
 }
 
 pub(crate) type Derived<K, V> = RefCell<HashMap<K, V, FixedState>>;
@@ -886,7 +919,7 @@ impl<'g> Cascade<'g> {
         let default = self.graph.strings.get(ImportBinding::DEFAULT_EXPORT);
         for binding in &self.graph.file(file).bindings {
             match binding.alias.map(|alias| self.graph.strings.resolve(alias)) {
-                Some("_") => continue,
+                Some("_") if !self.modules_are_namespaces() => continue,
                 Some(".") => {
                     match binding.target_dir {
                         Some(dir) => bindings.dot_dirs.push(dir),
@@ -895,6 +928,12 @@ impl<'g> Cascade<'g> {
                     continue;
                 }
                 _ => {}
+            }
+            if self.modules_are_namespaces()
+                && let (Some(name), Some(_)) = (binding.alias, binding.target_dir)
+            {
+                bindings.items.push((None, name, Import::of(*binding)));
+                continue;
             }
             // constraint: a default import binds the value its module exports as `default`, never the module, so no
             // member is reached through it
@@ -924,6 +963,12 @@ impl<'g> Cascade<'g> {
             bindings.named.push((name, target, binding.last_segment));
             bindings.modules |= target.is_some_and(|target| self.graph.slot_of(target).is_some());
         }
+        bindings.items.extend(
+            (self.graph.local_bindings(file).iter()).map(|&(scope, binding)| {
+                let name = binding.alias.unwrap_or(binding.last_segment);
+                (Some(scope), name, Import::of(binding))
+            }),
+        );
         bindings.required.extend(
             (self.includes(file).iter()).filter_map(|&slot| Some((self.module_name(slot)?, slot))),
         );
@@ -1001,6 +1046,55 @@ impl<'g> Cascade<'g> {
             .iter()
             .find(|&&(held, _, _)| held == name)
             .map(|&(_, dir, source)| (dir, source))
+    }
+
+    // constraint: Python binds a name an import in a function takes in that function alone, for it and for what is
+    // nested in it (`Doc/reference/executionmodel.rst` of cpython, Resolution of names), and a name of the module for
+    // every other use and for a file that imports it; a module binding beside an item is the submodule that a
+    // from-import takes only where the package holds no attribute of its name (`_PyEval_ImportFrom`,
+    // `Python/ceval.c:3172`)
+    /// What the imports of `file` bind `name` to where the code of `site` reads it, or for another file where no site
+    /// does.
+    fn imports_of(&self, file: u32, site: Option<SymbolAt>, name: Str) -> Imports {
+        let bindings = self.bindings(file);
+        let items_in = |scope: Option<u32>| {
+            (bindings.items.iter())
+                .filter(move |&&(held_in, held, _)| held == name && held_in == scope)
+                .map(|&(_, _, import)| import)
+        };
+        let in_a_body = std::iter::successors(site, |&site| self.local_scope(site))
+            .map(|site| items_in(Some(site.index)).collect())
+            .find(|bound: &Vec<Import>| !bound.is_empty());
+        if let Some(bound) = in_a_body {
+            return Imports {
+                bound,
+                in_a_body: true,
+            };
+        }
+        let mut bound: Vec<Import> = items_in(None).collect();
+        if let Some((module, source)) = self.binding_and_source(file, name)
+            && (bound.is_empty() || module.is_none())
+        {
+            let item = (!self.modules_are_namespaces()).then_some(source);
+            bound.push(Import { module, item });
+        }
+        Imports {
+            bound,
+            in_a_body: false,
+        }
+    }
+
+    /// Whether imports in a body around `site` alone bind `name`, and to code outside the graph.
+    fn a_body_imports_from_outside(&self, site: SymbolAt, name: Str) -> bool {
+        if self.graph.local_bindings(site.file).is_empty() {
+            return false;
+        }
+        let imports = self.imports_of(site.file, Some(site), name);
+        imports.in_a_body && !imports.name_an_item()
+    }
+
+    const fn modules_are_namespaces(&self) -> bool {
+        matches!(self.conventions.module_members, ModuleMembers::Reached(_))
     }
 
     // constraint: an import under a name of its own that names a file names an item that file holds, as a Rust `use …
@@ -1991,7 +2085,11 @@ impl<'g> Cascade<'g> {
             let bound = match self.member_of_an_instance(&call, class) {
                 Some(at) if is_reached => Ok((at, tier)),
                 Some(_) => Err(Miss::NotExported),
-                None if self.may_hold_other_members(&call, class, maker) => return None,
+                None if tier < confidence::UNIQUE
+                    || self.may_hold_other_members(&call, class, maker) =>
+                {
+                    return None;
+                }
                 None => Err(self.unadmitted(&call)),
             };
             Some((self.graph.sym(class).name, bound))
@@ -2004,7 +2102,8 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a class of the name that nearness alone picks may be another than the one the call constructs, so it
-    // tells neither what the instance holds nor what it lacks
+    // tells neither what the instance holds nor what it lacks; one the arms of an import leave open tells, as a guess,
+    // what the instance holds
     /// The class that calling `written` where `call` is made constructs, with the confidence of that call, and whether
     /// the call reaches it: one on a module that does not hold the class its name binds makes an object of another.
     fn class_called(&self, call: &Call, written: &str) -> Option<(Bound, bool)> {
@@ -2037,7 +2136,9 @@ impl<'g> Cascade<'g> {
         } else {
             confidence
         };
-        (self.graph.sym(class).kind == SymbolKind::Class && confidence >= confidence::UNIQUE)
+        let is_told = confidence >= confidence::UNIQUE
+            || (is_reached && confidence == confidence::FIRST_PARTY);
+        (self.graph.sym(class).kind == SymbolKind::Class && is_told)
             .then_some(((class, tier), is_reached))
     }
 
@@ -2627,7 +2728,8 @@ impl<'g> Cascade<'g> {
             return Ok((at, confidence::IMPORT));
         }
         if call.receiver.is_none()
-            && let Some(bound) = self.glob_imported(call)
+            && let Ok(bound) =
+                self.globbed_by_module(call, (call.file, call.callee), &mut Vec::new())
         {
             return Ok(bound);
         }
@@ -3280,8 +3382,11 @@ impl<'g> Cascade<'g> {
         let Some(receiver) = call.receiver else {
             return (self.default_import(call))
                 .map(|default| self.default_export(call, default))
-                .or_else(|| self.imported_module_export(call).map(Ok));
+                .or_else(|| self.imported_name(call));
         };
+        if self.a_body_imports_from_outside(call.caller_at(), receiver) {
+            return Some(Err(Miss::ExternalImport));
+        }
         let Some((binding, source)) = self.module_binding(call.file, receiver) else {
             if let Some(at) =
                 self.required_definition(call.file, (receiver, call.callee), Pick::FreeTarget(call))
@@ -3302,8 +3407,8 @@ impl<'g> Cascade<'g> {
             }));
         };
         if let Some(module) = self.graph.slot_of(target) {
-            return (self.module_export(call, module).map(Ok))
-                .or_else(|| self.attribute_of_a_module(call, module));
+            return (self.attribute_of_a_module(call, module))
+                .or_else(|| self.module_export(call, module).ok().map(Ok));
         }
         Some(
             self.imported(
@@ -3320,7 +3425,9 @@ impl<'g> Cascade<'g> {
         let ModuleMembers::Reached(fallback) = self.conventions.module_members else {
             return None;
         };
-        if let Some(at) = self.top_level_target(call, module) {
+        let no_value = |&at: &SymbolAt| !is_value(self.graph.sym(at).kind);
+        let defined_in = |file| (self.top_level_target(call, (file, call.callee))).filter(no_value);
+        if let Some(at) = defined_in(module) {
             return Some(Ok((at, confidence::IMPORT)));
         }
         let by_name = self.resolve_by_name(call);
@@ -3328,7 +3435,7 @@ impl<'g> Cascade<'g> {
             return Some(by_name);
         }
         let includes = self.includes(module);
-        let mut handed_on = (includes.iter()).filter_map(|&file| self.top_level_target(call, file));
+        let mut handed_on = (includes.iter()).filter_map(|&file| defined_in(file));
         Some(match (handed_on.next(), handed_on.next()) {
             (Some(at), None) => Ok((at, confidence::UNIQUE)),
             (None, _) if self.answers_by_fallback(module, call.callee, fallback) => by_name,
@@ -3336,11 +3443,12 @@ impl<'g> Cascade<'g> {
         })
     }
 
-    /// The definition of the callee's name at the top level of `file`, other than a value, that `call` binds.
-    fn top_level_target(&self, call: &Call, file: u32) -> Option<SymbolAt> {
-        let defined = self.graph.in_file(self.named(call.callee), file);
+    /// The definition of `name` at the top level of `file` that `call` binds, a value only where no other has the name.
+    fn top_level_target(&self, call: &Call, (file, name): (u32, Str)) -> Option<SymbolAt> {
+        let defined = self.graph.in_file(self.named(name), file);
         self.call_targets(call, defined.iter().copied())
-            .find(|&at| self.is_in_no_body(at) && !is_value(self.graph.sym(at).kind))
+            .filter(|&at| self.is_in_no_body(at))
+            .min_by_key(|&at| is_value(self.graph.sym(at).kind))
     }
 
     // constraint: a class nested in another records no owner, so its qualified name alone shows the one around it
@@ -3403,11 +3511,43 @@ impl<'g> Cascade<'g> {
             .ok_or(Miss::NotExported)
     }
 
+    // constraint: the name an import binds holds what the import names, so a namesake elsewhere is a guess where the
+    // graph cannot tell what that is
+    /// What a bare `call` binds where an import of its file names its callee.
+    fn imported_name(&self, call: &Call) -> Option<Result<Bound, Miss>> {
+        let bound = self.imported_module_export(call)?;
+        Some(match bound {
+            Ok(_) | Err(Miss::ExternalImport) => bound,
+            Err(_) => {
+                (self.resolve_by_name(call)).map(|bound| Self::guessed_past(call.file, bound))
+            }
+        })
+    }
+
+    /// `bound` as a guess where another file than `file` holds it.
+    fn guessed_past(file: u32, (at, tier): Bound) -> Bound {
+        if at.file == file {
+            (at, tier)
+        } else {
+            (at, tier.min(confidence::FIRST_PARTY))
+        }
+    }
+
     // constraint: a bare call names an import only where its file imports a module's file, which no Go import does, so
     // the calls of a file without one ask nothing of its bindings
-    fn imported_module_export(&self, call: &Call) -> Option<Bound> {
-        if self.graph.file(call.file).bindings.is_empty() {
+    /// What the import that names the callee of a bare `call` binds it to; `None` where none does, or where the tiers
+    /// below answer it as well: under [`ModuleMembers::Anywhere`] an import that reaches no definition, and an import
+    /// of code outside the graph beside a definition of the caller's own file.
+    fn imported_module_export(&self, call: &Call) -> Option<Result<Bound, Miss>> {
+        if !self.graph.has_bindings(call.file) {
             return None;
+        }
+        if self.modules_are_namespaces() {
+            let imports = self.imports_of(call.file, Some(call.caller_at()), call.callee);
+            if !imports.in_a_body && !imports.name_an_item() {
+                return None;
+            }
+            return Some(self.one_import(call, (call.file, &imports), &mut Vec::new()));
         }
         let bindings = self.bindings(call.file);
         if !bindings.modules {
@@ -3419,7 +3559,57 @@ impl<'g> Cascade<'g> {
             .find(|&&(held, _, _)| held == call.callee)?;
         let module = self.graph.slot_of(target?)?;
         self.module_item(call, (module, source), &mut Vec::new())
+            .ok()
             .or_else(|| self.re_exported_by(call, (module, source)))
+            .map(Ok)
+    }
+
+    // constraint: which arm of a `try` or an `if` runs no syntax shows, so several imports of a name in one scope name
+    // a definition surely only where each leads to it, and code outside the graph only where each leads there; the
+    // first definition beside another, beside code outside the graph, as a C accelerator, or beside a name that cannot
+    // be followed is a guess
+    /// What `imports`, which `importer` holds, all bind their name to.
+    fn one_import(
+        &self,
+        call: &Call,
+        (importer, imports): (u32, &Imports),
+        visited: &mut Vec<(u32, Str)>,
+    ) -> Result<Bound, Miss> {
+        let depth = visited.len();
+        let mut one = None;
+        for &Import { module, item } in &imports.bound {
+            visited.truncate(depth);
+            let reached = match (module.map(|module| self.graph.slot_of(module)), item) {
+                (None, _) => Err(Miss::ExternalImport),
+                (Some(Some(module)), Some(name)) => {
+                    (self.module_item(call, (module, name), visited))
+                        .map(|(at, tier)| (at, tier.min(self.import_tier(importer, module))))
+                }
+                _ => Err(Miss::NotExported),
+            };
+            one = Some(match (one, reached) {
+                (None, _) | (Some(Err(Miss::ExternalImport)), Err(Miss::ExternalImport)) => reached,
+                (Some(Ok((other, held))), Ok((at, tier))) if other == at => {
+                    Ok((at, tier.min(held)))
+                }
+                (Some(Ok((at, _))), _) | (Some(Err(_)), Ok((at, _))) => {
+                    Ok((at, confidence::FIRST_PARTY))
+                }
+                _ => Err(Miss::NotExported),
+            });
+        }
+        one.unwrap_or(Err(Miss::NotExported))
+    }
+
+    // constraint: `sys.path`, which no file shows, decides whether an import reads a module no directory around the
+    // importing file holds, and the resolver includes no such module
+    /// The tier an import of `importer` that names the module `module` binds at, at most.
+    fn import_tier(&self, importer: u32, module: u32) -> u8 {
+        if self.modules_are_namespaces() && !self.includes(importer).contains(&module) {
+            confidence::UNIQUE
+        } else {
+            confidence::IMPORT
+        }
     }
 
     // constraint: a module resolves an export it does not declare through its indirect exports, then its star exports
@@ -3479,7 +3669,7 @@ impl<'g> Cascade<'g> {
             .ok_or(Miss::NotExported)
     }
 
-    fn module_export(&self, call: &Call, module: u32) -> Option<Bound> {
+    fn module_export(&self, call: &Call, module: u32) -> Result<Bound, Miss> {
         self.module_item(call, (module, call.callee), &mut Vec::new())
     }
 
@@ -3496,7 +3686,10 @@ impl<'g> Cascade<'g> {
         call: &Call,
         (module, name): (u32, Str),
         visited: &mut Vec<(u32, Str)>,
-    ) -> Option<Bound> {
+    ) -> Result<Bound, Miss> {
+        if self.modules_are_namespaces() {
+            return self.attribute(call, (module, name), visited);
+        }
         let defined = self.graph.in_file(self.named(name), module);
         let tests_seen = self.graph.flags(call.caller_at()).is_test();
         let in_one_crate = OnceCell::new();
@@ -3515,6 +3708,26 @@ impl<'g> Cascade<'g> {
         };
         (self.graph.sym(at).exported() || self.is_within_module(call.file, module))
             .then_some((at, confidence::IMPORT))
+            .ok_or(Miss::NotExported)
+    }
+
+    // constraint: a module's namespace holds what its code bound last (`Doc/reference/datamodel.rst` of cpython,
+    // Modules), a test definition and one with an underscore among them, and the resolver binds a name to an item only
+    // where no definition of the file holds the name
+    /// The attribute `name` of the module `module`, under [`ModuleMembers::Reached`].
+    fn attribute(
+        &self,
+        call: &Call,
+        (module, name): (u32, Str),
+        visited: &mut Vec<(u32, Str)>,
+    ) -> Result<Bound, Miss> {
+        let own = (self.top_level_target(call, (module, name))).map(|at| (at, confidence::IMPORT));
+        match own {
+            Some(own) if !self.imports_of(module, None, name).name_an_item() => Ok(own),
+            _ => {
+                (self.used_by_module(call, (module, name), visited)).or_else(|miss| own.ok_or(miss))
+            }
+        }
     }
 
     // constraint: a Rust module answers a name it does not define through its `use` of the name, read whether written
@@ -3527,39 +3740,52 @@ impl<'g> Cascade<'g> {
         call: &Call,
         (module, name): (u32, Str),
         visited: &mut Vec<(u32, Str)>,
-    ) -> Option<Bound> {
+    ) -> Result<Bound, Miss> {
         if visited.contains(&(module, name)) {
-            return None;
+            return Err(Miss::NotExported);
         }
         visited.push((module, name));
-        let reached = match self.binding_and_source(module, name) {
-            Some((target, source)) => (target.and_then(|target| self.graph.slot_of(target)))
-                .and_then(|target| self.module_item(call, (target, source), visited)),
-            None => self.globbed_by_module(call, (module, name), visited),
+        let imports = self.imports_of(module, None, name);
+        let reached = if imports.bound.is_empty() {
+            self.globbed_by_module(call, (module, name), visited)
+        } else {
+            self.one_import(call, (module, &imports), visited)
         };
-        reached.or_else(|| self.macro_exported_below(call, (module, name)))
+        reached.or_else(|miss| (self.macro_exported_below(call, (module, name))).ok_or(miss))
     }
 
+    // constraint: a glob of a module's file, a Rust one or a Python wildcard import, binds what that file shows the
+    // call as a named import of it does, below the file's own definitions, which shadow a glob's; two globs that answer
+    // with one item bring that item (rust-reference `src/names/name-resolution.md:195`), and two that differ bring
+    // none; a Python one leaves out a name with an underscore, or each its module's `__all__` does not list, which the
+    // graph does not read (`import_all_from`, `Python/intrinsics.c:38-100` of cpython), so it is less sure than a named
+    // one
+    /// The item `name` that the globs of the file `module` bring.
     fn globbed_by_module(
         &self,
         call: &Call,
         (module, name): (u32, Str),
         visited: &mut Vec<(u32, Str)>,
-    ) -> Option<Bound> {
-        let bindings = self.bindings(module);
-        let mut unique: Option<Bound> = None;
-        for &target in &bindings.dot_dirs {
-            let Some(bound) = (self.graph.slot_of(target))
-                .and_then(|target| self.module_item(call, (target, name), visited))
-            else {
+    ) -> Result<Bound, Miss> {
+        let is_public = !self.graph.strings.resolve(name).starts_with('_');
+        let most = match self.conventions.module_members {
+            ModuleMembers::Reached(_) if !is_public => return Err(Miss::NotExported),
+            ModuleMembers::Reached(_) => confidence::INCLUDE,
+            _ => confidence::IMPORT,
+        };
+        let mut one = Err(Miss::NotExported);
+        for &target in &self.bindings(module).dot_dirs {
+            let Some(target) = self.graph.slot_of(target) else {
                 continue;
             };
-            if unique.is_some_and(|(at, _)| at != bound.0) {
-                return None;
+            match (self.module_item(call, (target, name), visited), one) {
+                (Ok((at, _)), Ok((other, _))) if at != other => return Err(Miss::NotExported),
+                (Ok((at, tier)), _) => one = Ok((at, tier.min(most))),
+                (Err(Miss::ExternalImport), Err(_)) => one = Err(Miss::ExternalImport),
+                (Err(_), _) => {}
             }
-            unique = Some(bound);
         }
-        unique
+        one
     }
 
     fn is_within_module(&self, file: u32, module: u32) -> bool {
@@ -3698,26 +3924,6 @@ impl<'g> Cascade<'g> {
                 return None;
             }
             unique = Some(at);
-        }
-        unique
-    }
-
-    // constraint: a dot import of a module's file, a Rust glob, binds what that file shows the call as a named import
-    // of it does, below the caller's own file, which shadows a glob; two such imports that answer with one item bring
-    // that item (rust-reference `src/names/name-resolution.md:195`), and two that differ leave the call to the tiers
-    // below
-    fn glob_imported(&self, call: &Call) -> Option<Bound> {
-        let mut unique = None;
-        for &target in &self.bindings(call.file).dot_dirs {
-            let Some(bound) =
-                (self.graph.slot_of(target)).and_then(|module| self.module_export(call, module))
-            else {
-                continue;
-            };
-            if unique.is_some_and(|(held, _)| held != bound.0) {
-                return None;
-            }
-            unique = Some(bound);
         }
         unique
     }
@@ -4327,7 +4533,7 @@ impl<'g> Cascade<'g> {
                     // constraint: a qualifier bound to a module's file names what that module shows a call through it
                     if let Some(module) = target.and_then(|target| self.graph.slot_of(target)) {
                         return (self.module_export(&Call::bare(at, site.name), module))
-                            .ok_or(UseMiss::Elsewhere);
+                            .map_err(|_| UseMiss::Elsewhere);
                     }
                     let candidates = self.referenceable(site.name);
                     self.imported(&candidates, (file, target), Pick::PackageLevel)
@@ -4354,9 +4560,15 @@ impl<'g> Cascade<'g> {
     fn value_use(&self, (site, line): (SymbolAt, u32), name: Str) -> Option<Bound> {
         let bare = || self.bare_use((site.file, line), name);
         let imported = || {
-            bare()
-                .or_else(|| self.imported_module_export(&Call::bare(site, name)))
-                .or_else(|| self.imported_value(site, name))
+            bare().or_else(
+                || match self.imported_module_export(&Call::bare(site, name)) {
+                    Some(Ok(bound)) => Some(bound),
+                    Some(Err(Miss::ExternalImport)) => None,
+                    Some(Err(_)) => (self.imported_value(site, name))
+                        .map(|bound| Self::guessed_past(site.file, bound)),
+                    None => self.imported_value(site, name),
+                },
+            )
         };
         match self.conventions.value_uses {
             ValueUses::Imported => imported(),
@@ -4388,7 +4600,8 @@ impl<'g> Cascade<'g> {
     fn used_through_imports(&self, site: SymbolAt, name: Str) -> Option<Bound> {
         let call = Call::bare(site, name);
         self.imported_module_export(&call)
-            .or_else(|| self.glob_imported(&call))
+            .and_then(Result::ok)
+            .or_else(|| (self.globbed_by_module(&call, (site.file, name), &mut Vec::new())).ok())
     }
 
     fn implicit_value(&self, name: Str) -> Option<Bound> {

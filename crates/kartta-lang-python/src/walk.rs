@@ -19,17 +19,21 @@ use crate::banner::is_generated_source;
 use crate::runtime::BUILTINS;
 
 /// A from-import: its names are the imported names, then for each in turn the alias it is bound under, or an empty
-/// string where it is bound under its own name.
+/// string where it is bound under its own name, then for each in turn the place of the definition whose body alone it
+/// is bound in, or an empty string where the module holds it.
 pub(crate) const IMPORT_FORM: u32 = 0;
 pub(crate) const FUTURE_FORM: u32 = 1;
-/// A plain import of one module: its one name is the alias the module is bound under, and it has none where the import
-/// binds the module's first segment.
+/// A plain import of one module: its names are the alias the module is bound under, or an empty string where the import
+/// binds the module's first segment, and the place of the definition whose body alone binds it, or an empty string
+/// where the module of the file does.
 pub(crate) const MODULE_FORM: u32 = 2;
 /// The names that an import of the file binds and that the file binds to something else too, the last directive.
 pub(crate) const REBOUND_FORM: u32 = 3;
 /// Code that can give the module of the file a name nothing in the file spells: its `spec` is the module's name where
 /// the code looks that module up in `sys.modules`, and empty where the module is the file's own.
 pub(crate) const OPEN_FORM: u32 = 4;
+/// A from-import in an arm of an `if` or a `try`, with the names of [`IMPORT_FORM`].
+pub(crate) const CONDITIONAL_IMPORT_FORM: u32 = 5;
 
 const IDENTIFIER: &str = "identifier";
 const MODULE: &str = "module";
@@ -137,6 +141,11 @@ struct Frame<'a> {
 impl Frame<'_> {
     fn holds(&self, at: usize) -> bool {
         !self.outside.contains(&at)
+    }
+
+    fn defines(&self, name: &[u8]) -> bool {
+        (self.bindings.iter())
+            .any(|&(bound, binding)| bound == name && matches!(binding, Binding::Definition(_)))
     }
 }
 
@@ -285,12 +294,13 @@ impl<'a> Emitter<'a> {
                 self.assignment(node);
             }
             "import_statement" => {
-                self.bind_imported(node);
+                self.bind_imported(node, is_conditional(node));
                 self.import(node);
             }
             "import_from_statement" => {
-                self.bind_imported(node);
-                self.import_from(node);
+                let is_conditional = is_conditional(node);
+                self.bind_imported(node, is_conditional);
+                self.import_from(node, is_conditional);
             }
             "future_import_statement" => self.future_import(node),
             _ => {}
@@ -330,7 +340,8 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    // constraint: a definition in a class body at module level is no local, so a call of it there stays a call
+    // constraint: a definition in a class body at module level is no local, so a call of it there stays a call, unless
+    // an import has the name and would take the call
     // constraint: the graph binds a recorded call by its name, so a call of a value is not recorded, or it would bind
     // a definition the value only shares a name with
     fn close(
@@ -362,7 +373,9 @@ impl<'a> Emitter<'a> {
                 .map(|&(_, binding)| binding)
                 .max_by_key(|binding| binding.strength());
             match binding {
-                Some(Binding::Definition(local)) if binds_locals => {
+                Some(Binding::Definition(local))
+                    if binds_locals || self.imported.contains_key(call.callee) =>
+                {
                     let mut local_call = LocalCall::new(call.site_of, local, call.line);
                     local_call.in_closure = call.in_closure;
                     self.raw.local_calls.push(local_call);
@@ -453,10 +466,20 @@ impl<'a> Emitter<'a> {
             .find(|frame| frame.kind != FrameKind::Class && frame.holds(at))
     }
 
+    // constraint: a definition takes the name from an import that its body runs before it
     fn define(&mut self, node: Node<'_>, id: SymbolId) {
-        if let Some(name) = node.child_by_field_name("name") {
-            self.bind(name, Binding::Definition(id));
+        let Some(name) = node.child_by_field_name("name") else {
+            return;
+        };
+        let defined = &self.source[name.byte_range()];
+        if self.imported.contains_key(defined)
+            && let Some(frame) = self.frames.last_mut()
+        {
+            (frame.bindings).retain(|&(bound, binding)| {
+                bound != defined || !matches!(binding, Binding::Imported(_))
+            });
         }
+        self.bind(name, Binding::Definition(id));
     }
 
     // constraint: `overload` returns a function that only raises (`Lib/typing.py`:2707-2744 of cpython), so a `def`
@@ -609,7 +632,8 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn bind_imported(&mut self, node: Node<'_>) {
+    // constraint: an import that may not run leaves the name to a definition of the same body
+    fn bind_imported(&mut self, node: Node<'_>, is_conditional: bool) {
         let source = self.source;
         let module =
             (node.child_by_field_name("module_name")).map(|from| &source[from.byte_range()]);
@@ -628,7 +652,10 @@ impl<'a> Emitter<'a> {
             };
             let name = &source[bound.byte_range()];
             let origin = (module, &source[written.byte_range()]);
-            self.bind(bound, Binding::Imported(ImportedName::of(origin)));
+            let frame = self.frames.last().filter(|_| is_conditional);
+            if !frame.is_some_and(|frame| frame.defines(name)) {
+                self.bind(bound, Binding::Imported(ImportedName::of(origin)));
+            }
             if *self.imported.entry(name).or_insert(origin) != origin {
                 self.rebound.insert(name);
             }
@@ -1040,16 +1067,23 @@ impl<'a> Emitter<'a> {
             let Some(module) = imported_name(child, self.source) else {
                 continue;
             };
+            let alias = alias(child, self.source).unwrap_or_default();
+            let bound = if alias.is_empty() {
+                module.split('.').next().unwrap_or(&module)
+            } else {
+                &alias
+            };
+            let scope = self.body_around(bound);
             let mut directive =
                 RawDirective::new(MODULE_FORM, module, line(node.start_position().row));
-            directive.names.extend(alias(child, self.source));
+            directive.names = vec![alias, scope];
             self.raw.directives.push(directive);
         }
     }
 
     // constraint: a wildcard import leaves the names empty, which the resolver reads as the module alone, as it reads
     // a from-import that names nothing
-    fn import_from(&mut self, node: Node<'_>) {
+    fn import_from(&mut self, node: Node<'_>, is_conditional: bool) {
         let Some(module) = node.child_by_field_name("module_name") else {
             return;
         };
@@ -1058,19 +1092,41 @@ impl<'a> Emitter<'a> {
             .children_by_field_name("name", &mut cursor)
             .filter_map(|name| imported_name(name, self.source))
             .collect();
-        let aliases = node
+        let aliases: Vec<String> = node
             .children_by_field_name("name", &mut cursor)
             .filter(|name| matches!(name.kind(), "dotted_name" | "aliased_import"))
-            .map(|name| alias(name, self.source).unwrap_or_default());
+            .map(|name| alias(name, self.source).unwrap_or_default())
+            .collect();
+        let scopes: Vec<String> = (names.iter().zip(&aliases))
+            .map(|(name, alias)| if alias.is_empty() { name } else { alias })
+            .map(|bound| self.body_around(bound))
+            .collect();
         names.extend(aliases);
+        names.extend(scopes);
 
+        let form = if is_conditional {
+            CONDITIONAL_IMPORT_FORM
+        } else {
+            IMPORT_FORM
+        };
         let mut directive = RawDirective::new(
-            IMPORT_FORM,
+            form,
             text(module, self.source),
             line(node.start_position().row),
         );
         directive.names = names;
         self.raw.directives.push(directive);
+    }
+
+    /// The place of the definition whose body binds `name` where the walk stands, or an empty string where the module
+    /// does.
+    fn body_around(&self, name: &str) -> String {
+        let is_the_module_s = |&(bound, binding): &(&[u8], Binding<'_>)| {
+            bound == name.as_bytes() && matches!(binding, Binding::Module)
+        };
+        (self.frames.last())
+            .filter(|frame| !frame.bindings.iter().any(is_the_module_s))
+            .map_or_else(String::new, |frame| frame.caller.0.to_string())
     }
 
     fn open_module(&mut self, node: Node<'_>, module: String) {
@@ -1248,6 +1304,14 @@ fn may_not_run(function: Node<'_>, source: &[u8]) -> bool {
             around.kind() == "except_clause"
                 || (around.parent()).is_some_and(|branch| checks_types(branch, around))
         })
+}
+
+/// Whether `import` sits in an arm of an `if` or a `try` of the body that holds it, a `finally` aside.
+fn is_conditional(import: Node<'_>) -> bool {
+    let is_branch = |node: Node<'_>| matches!(node.kind(), "if_statement" | "try_statement");
+    iter::successors(import.parent(), Node::parent)
+        .take_while(|around| !matches!(around.kind(), FUNCTION_DEFINITION | CLASS_DEFINITION))
+        .any(|around| around.kind() != "finally_clause" && around.parent().is_some_and(is_branch))
 }
 
 fn is_special(name: &str) -> bool {

@@ -84,11 +84,12 @@ fn module(path: &str, package: &str, dependencies: &Arc<str>) -> Extraction {
         "Conn".to_owned(),
         "./conn".to_owned(),
     ))];
-    extraction.bindings = vec![ImportBinding::new(
-        None,
-        Some("net".to_owned()),
-        "net".to_owned(),
-    )];
+    let mut local = ImportBinding::new(None, Some("io".to_owned()), "io".to_owned());
+    local.scope = Some(SymbolId(1));
+    extraction.bindings = vec![
+        ImportBinding::new(None, Some("net".to_owned()), "net".to_owned()),
+        local,
+    ];
     extraction.package = Some(package.to_owned());
     extraction.dependencies = Some(Arc::clone(dependencies));
     extraction.assertions = vec![ImplementsAssertion::new(

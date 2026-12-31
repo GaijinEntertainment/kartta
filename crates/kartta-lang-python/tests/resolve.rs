@@ -187,13 +187,209 @@ fn an_absolute_import_of_a_module_the_repository_does_not_hold_binds_its_names_o
             (Some("T"), "util"),
         ]
     );
-    let inside: Vec<&str> = (extraction.bindings.iter())
+    let modules: Vec<&str> = (extraction.bindings.iter())
+        .filter(|binding| binding.alias.is_none())
         .filter_map(|binding| binding.target_dir.as_deref())
         .collect();
-    assert_eq!(inside, ["app/__init__.py"]);
+    assert_eq!(modules, ["app/__init__.py"]);
 }
 
-/// Each name the file `pkg/service.py` holding `source` binds, with the file it binds the name to.
+/// The definition whose body alone binds a name, the name, the module it is taken from and its name there.
+type Item = (Option<u32>, String, Option<String>, String);
+
+/// Each name the from-imports of the file `pkg/service.py` holding `source` take, in a repository of `files`.
+fn items(files: &[&str], source: &str) -> Vec<Item> {
+    let files = MemoryRepository::of_paths(files.iter().copied().chain(["pkg/service.py"]));
+    let extraction = resolve(&files, source.as_bytes(), "pkg/service.py");
+    (extraction.bindings.into_iter())
+        .filter_map(|binding| {
+            let scope = binding.scope.map(|scope| scope.0);
+            Some((
+                scope,
+                binding.alias?,
+                binding.target_dir,
+                binding.last_segment,
+            ))
+        })
+        .collect()
+}
+
+fn item(scope: Option<u32>, name: &str, module: &str) -> Item {
+    (
+        scope,
+        name.to_owned(),
+        Some(module.to_owned()),
+        name.to_owned(),
+    )
+}
+
+#[test]
+fn a_from_import_binds_each_name_to_the_item_of_the_module_it_takes_it_from() {
+    let files = [
+        "app/__init__.py",
+        "app/config.py",
+        "lib/tool.py",
+        "one/kit/__init__.py",
+        "one/kit/part.py",
+        "two/kit/__init__.py",
+        "two/kit/part.py",
+        "space/near.py",
+    ];
+    for (source, bound) in [
+        (
+            "from app import make, config\n",
+            vec![
+                item(None, "make", "app/__init__.py"),
+                item(None, "config", "app/__init__.py"),
+            ],
+        ),
+        (
+            "from app.config import read\n",
+            vec![item(None, "read", "app/config.py")],
+        ),
+        (
+            "from ..app import make\n",
+            vec![item(None, "make", "app/__init__.py")],
+        ),
+        (
+            "from tool import run\n",
+            vec![item(None, "run", "lib/tool.py")],
+        ),
+        (
+            "from kit.part import run\n",
+            vec![
+                item(None, "run", "one/kit/part.py"),
+                item(None, "run", "two/kit/part.py"),
+            ],
+        ),
+        (
+            "from ._native import run\n",
+            vec![item(None, "run", "._native")],
+        ),
+        (
+            "from space import near, far\n",
+            vec![item(None, "far", "space")],
+        ),
+        (
+            "from app.config import *\n",
+            vec![(
+                None,
+                ".".to_owned(),
+                Some("app/config.py".to_owned()),
+                String::new(),
+            )],
+        ),
+        ("from outside import *\n", vec![]),
+    ] {
+        assert_eq!(items(&files, source), bound, "{source}");
+    }
+}
+
+#[test]
+fn a_name_a_body_imports_is_bound_in_that_body_and_an_outside_one_for_the_file_too() {
+    let files = ["app/__init__.py"];
+    let outside = |scope| (scope, "far".to_owned(), None, "outside".to_owned());
+
+    assert_eq!(
+        items(
+            &files,
+            "class Holder:\n    from app import held\n\ndef run():\n    from app import make\n    \
+             from outside import far\n",
+        ),
+        [
+            item(Some(0), "held", "app/__init__.py"),
+            item(Some(1), "make", "app/__init__.py"),
+            outside(Some(1)),
+            outside(None),
+        ]
+    );
+    assert_eq!(
+        items(
+            &files,
+            "from app import far\n\ndef run():\n    from outside import far\n"
+        ),
+        [item(None, "far", "app/__init__.py"), outside(Some(0))],
+        "the module holds the name for the rest of the file"
+    );
+}
+
+#[test]
+fn a_definition_of_the_body_that_imports_holds_the_name_after_the_import_or_beside_one_that_may_not_run()
+ {
+    let files = ["app/__init__.py"];
+    let imported = [item(None, "make", "app/__init__.py")];
+    let native = [item(None, "make", "._native")];
+    let in_a_function = [item(Some(0), "make", "app/__init__.py")];
+    for (source, bound) in [
+        (
+            "from app import make\n\ndef make():\n    pass\n",
+            [].as_slice(),
+        ),
+        ("from app import make\n\nclass make:\n    pass\n", &[]),
+        (
+            "def make():\n    pass\n\nfrom ._native import make\n",
+            &native,
+        ),
+        (
+            "def make():\n    pass\n\ntry:\n    from ._native import make\nexcept ImportError:\n    pass\n",
+            &[],
+        ),
+        (
+            "def make():\n    pass\n\nif CHECKS:\n    from app import make\n",
+            &[],
+        ),
+        (
+            "if POSIX:\n    def make():\n        pass\nelse:\n    from app import make\n",
+            &[],
+        ),
+        (
+            "def make():\n    pass\n\ntry:\n    start()\nfinally:\n    from app import make\n",
+            &imported,
+        ),
+        (
+            "try:\n    import fast\nexcept ImportError:\n    from app import make\n\ndef make():\n    pass\n",
+            &[],
+        ),
+        (
+            "try:\n    from outside import make\nexcept ImportError:\n    def make():\n        pass\n",
+            &[],
+        ),
+        ("def make():\n    pass\n\nfrom app import make\n", &imported),
+        ("from app import make\n\nmake = wrap(make)\n", &imported),
+        (
+            "from app import make\n\nclass Near:\n    def make(self):\n        pass\n",
+            &imported,
+        ),
+        (
+            "from app import make\n\ndef near():\n    def make():\n        pass\n",
+            &imported,
+        ),
+        (
+            "def near():\n    from app import make\n\n    def make():\n        pass\n",
+            &[],
+        ),
+        (
+            "def near():\n    def make():\n        pass\n\n    if CHECKS:\n        from app import make\n",
+            &[],
+        ),
+        (
+            "def near():\n    def make():\n        pass\n\n    from app import make\n",
+            &in_a_function,
+        ),
+        (
+            "def near():\n    from app import make\n\ndef make():\n    pass\n",
+            &in_a_function,
+        ),
+        (
+            "class Near:\n    from app import make\n\n    def make(self):\n        pass\n",
+            &[],
+        ),
+    ] {
+        assert_eq!(items(&files, source), bound, "{source}");
+    }
+}
+
+/// Each name the file `pkg/service.py` holding `source` binds to a module, with the file of the module.
 fn bound_modules(source: &[u8]) -> Vec<(String, Option<String>)> {
     bound_modules_among(
         &[
@@ -212,10 +408,8 @@ fn bound_modules_among(files: &[&str], source: &[u8]) -> Vec<(String, Option<Str
     let files = MemoryRepository::of_paths(files.iter().copied().chain(["pkg/service.py"]));
     let extraction = resolve(&files, source, "pkg/service.py");
     (extraction.bindings.into_iter())
-        .map(|binding| {
-            assert_eq!(binding.alias, None);
-            (binding.last_segment, binding.target_dir)
-        })
+        .filter(|binding| binding.alias.is_none())
+        .map(|binding| (binding.last_segment, binding.target_dir))
         .collect()
 }
 

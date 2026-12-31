@@ -705,7 +705,7 @@ impl Cascade<'_> {
 
     /// The function around a symbol local to a body: the nearest one before it in its file that spans it, else its
     /// holder; `None` for a symbol no body holds.
-    fn local_scope(&self, local: SymbolAt) -> Option<SymbolAt> {
+    pub(crate) fn local_scope(&self, local: SymbolAt) -> Option<SymbolAt> {
         let holder = self.holder(local)?;
         let around = (holder.index..local.index)
             .rev()

@@ -589,8 +589,10 @@ impl ImportRef {
 #[non_exhaustive]
 pub struct ImportBinding {
     /// The name as the import writes it — an alias, `.` for an import into the file's own scope, `_` for one that binds
-    /// nothing — or `None` when the import binds the module's own name. An alias on a module that is one file names an
-    /// item of it, so the module bound under another name takes `None` here and that name as its `last_segment`.
+    /// nothing — or `None` when the import binds the module's own name. Where the language's
+    /// [`ModuleMembers`](crate::ModuleMembers) are `Reached`, `_` is a name like any other. An alias on a module that
+    /// is one file names an item of it, so the module bound under another name takes `None` here and that name as its
+    /// `last_segment`.
     pub alias: Option<String>,
     /// The imported module's root-relative directory, or its file where a module is one file, as a Rust module is, or
     /// `None` when it lies outside the repository. A call through a file binds what that file exports at its top
@@ -607,6 +609,9 @@ pub struct ImportBinding {
     /// [`NamespaceTypes`](crate::NamespaceTypes) are `Enclosing`, the namespace whose declaration holds the import,
     /// empty where none does.
     pub last_segment: String,
+    /// The definition in whose body alone the import binds the name, as a Python import in a function's body does, or
+    /// `None` where it binds the name in the whole file.
+    pub scope: Option<SymbolId>,
 }
 
 impl ImportBinding {
@@ -628,6 +633,7 @@ impl ImportBinding {
             alias,
             target_dir,
             last_segment,
+            scope: None,
         }
     }
 }
@@ -897,7 +903,7 @@ pub struct FoldedDeclaration {
 /// ```
 ///
 /// ```compile_fail,E0639
-/// let _ = kartta_lang::ImportBinding { alias: None, target_dir: None, last_segment: String::new() };
+/// let _ = kartta_lang::ImportBinding { alias: None, target_dir: None, last_segment: String::new(), scope: None };
 /// ```
 ///
 /// ```compile_fail,E0639

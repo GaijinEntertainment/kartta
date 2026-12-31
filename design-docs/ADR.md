@@ -365,6 +365,7 @@ lost, and what would reopen it.
 - [3.289 Name the class around a TypeScript or JavaScript method as the receiver of a call on `this`](/design-docs/adr/3.289-jsts-this-receivers.md)
 - [3.291 Record the HLSL calls that a shader's own functions answer, and bind each by the lookup DXC makes](/design-docs/adr/3.291-hlsl-calls.md)
 - [3.292 Type a C# call's receiver by what its own file writes, and bind a call on an untyped value by its name alone](/design-docs/adr/3.292-csharp-receiver-types.md)
+- [3.294 Follow a name a Python import takes to the definition it leads to](/design-docs/adr/3.294-python-imported-names.md)
 
 ## crates/kartta-languages
 

@@ -1713,10 +1713,13 @@ fn a_file_lists_the_reads_of_its_types_as_a_value_beside_their_uses_as_a_type() 
     );
     assert!(!jsts.contains("with no use listed"), "{jsts}");
     let uses = "\nn.py\n\
-                \x20 4: def take(made: Made):  [type use of Made in n.take] ~import\n\
-                \x20 9: return [Made]  [read of Made in n.kinds] ~import\n\
-                \x20 12: def both(made: Made = Made):  [type use of Made in n.both] ~import\n~import";
-    assert!(python.contains(uses), "each line once: {python}");
+                \x20 4: def take(made: Made):  [type use of Made in n.take]\n\
+                \x20 9: return [Made]  [read of Made in n.kinds]\n\
+                \x20 12: def both(made: Made = Made):  [type use of Made in n.both]";
+    assert!(
+        python.contains(uses) && !python.contains("~import"),
+        "each line once: {python}"
+    );
 }
 
 #[test]

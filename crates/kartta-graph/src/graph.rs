@@ -7,8 +7,9 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar;
 use kartta_lang::{
-    Conventions, DeclaredTypes, Extraction, IncludeReach, NamedMemberCalls, ParentSpelling,
-    Receiver, Receivers, Symbol, SymbolFlags, SymbolId, SymbolKind, path,
+    Conventions, DeclaredTypes, Extraction, ImportBinding, IncludeReach, ModuleMembers,
+    NamedMemberCalls, ParentSpelling, Receiver, Receivers, Symbol, SymbolFlags, SymbolId,
+    SymbolKind, path,
 };
 
 use crate::order::PathOrder;
@@ -64,6 +65,8 @@ pub struct Graph {
     // constraint: by slot and apart from `StoredFile`, as only a Python file that registers a class with an ABC holds
     // one, and few of those
     registrations: HashMap<u32, Box<[StoredRegistration]>, FixedState>,
+    // constraint: by slot and apart from `StoredFile`, as only a Python file with an import in a body holds one
+    local_bindings: HashMap<u32, Box<[LocalBinding]>, FixedState>,
     // constraint: by slot and apart from `StoredFile`, as only a C++ file that names its library's namespace in a
     // `using` holds one, and few of those
     library_uses: HashMap<u32, Box<[HeldLibraryUse]>, FixedState>,
@@ -76,6 +79,9 @@ type BuiltWith = (Arc<str>, Box<[Str]>);
 
 /// A spelling a bare name takes through the library namespace, with the line of its `using` and the last line it holds.
 pub(crate) type HeldLibraryUse = (Str, u32, u32);
+
+/// A binding an import makes in the body of one definition alone, with that definition's place in its file.
+pub(crate) type LocalBinding = (u32, StoredBinding);
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Rename {
@@ -311,6 +317,7 @@ impl Graph {
             blanket_impls,
             outside_type_impls,
             registrations,
+            local_bindings,
             library_uses,
             task_terms,
             symbols: _,
@@ -347,22 +354,11 @@ impl Graph {
             + lists(named_at_file_scope)
             + build_constraints.allocation_size()
             + exports_only.allocation_size()
-            + blanket_impls.allocation_size()
-            + (blanket_impls.values())
-                .map(|held| size_of_val(&**held))
-                .sum::<usize>()
-            + outside_type_impls.allocation_size()
-            + (outside_type_impls.values())
-                .map(|held| size_of_val(&**held))
-                .sum::<usize>()
-            + registrations.allocation_size()
-            + (registrations.values())
-                .map(|held| size_of_val(&**held))
-                .sum::<usize>()
-            + library_uses.allocation_size()
-            + (library_uses.values())
-                .map(|held| size_of_val(&**held))
-                .sum::<usize>()
+            + boxes(blanket_impls)
+            + boxes(outside_type_impls)
+            + boxes(registrations)
+            + boxes(local_bindings)
+            + boxes(library_uses)
             + task_terms.allocated_bytes()
     }
 
@@ -427,6 +423,7 @@ impl Graph {
             let held = self.store_registrations(extraction);
             self.registrations.insert(slot, held);
         }
+        self.hold_local_bindings(slot, extraction);
         if !extraction.library_uses.is_empty() {
             let held = (extraction.library_uses.iter())
                 .map(|used| {
@@ -1420,21 +1417,42 @@ impl Graph {
     }
 
     fn store_bindings(&mut self, extraction: &Extraction) -> Box<[StoredBinding]> {
-        extraction
-            .bindings
-            .iter()
-            .map(|binding| StoredBinding {
-                alias: binding
-                    .alias
-                    .as_deref()
-                    .map(|alias| self.strings.intern(alias)),
-                target_dir: binding
-                    .target_dir
-                    .as_deref()
-                    .map(|dir| self.strings.intern(dir)),
-                last_segment: self.strings.intern(&binding.last_segment),
-            })
+        (extraction.bindings.iter())
+            .filter(|binding| binding.scope.is_none())
+            .map(|binding| self.store_binding(binding))
             .collect()
+    }
+
+    fn hold_local_bindings(&mut self, slot: u32, extraction: &Extraction) {
+        let held: Box<[LocalBinding]> = (extraction.bindings.iter())
+            .filter_map(|binding| Some((binding.scope?.0, self.store_binding(binding))))
+            .collect();
+        if !held.is_empty() {
+            self.local_bindings.insert(slot, held);
+        }
+    }
+
+    fn store_binding(&mut self, binding: &ImportBinding) -> StoredBinding {
+        StoredBinding {
+            alias: binding
+                .alias
+                .as_deref()
+                .map(|alias| self.strings.intern(alias)),
+            target_dir: binding
+                .target_dir
+                .as_deref()
+                .map(|dir| self.strings.intern(dir)),
+            last_segment: self.strings.intern(&binding.last_segment),
+        }
+    }
+
+    pub(crate) fn local_bindings(&self, slot: u32) -> &[LocalBinding] {
+        self.local_bindings.get(&slot).map_or(&[], |held| &held[..])
+    }
+
+    /// Whether an import of the file at `slot` binds a name, in the file or in a body of it.
+    pub(crate) fn has_bindings(&self, slot: u32) -> bool {
+        !self.file(slot).bindings.is_empty() || self.local_bindings.contains_key(&slot)
     }
 
     fn index(&mut self, slot: u32) {
@@ -1476,16 +1494,16 @@ impl Graph {
                 renames.push(rename);
             }
         }
-        for at in 0..self.file(slot).bindings.len() {
-            let binding = self.file(slot).bindings[at];
-            if let Some(local_name) = self.renamed_item(binding) {
-                let rename = Rename {
-                    file: slot,
-                    local_name,
-                };
-                let renames = self.renamed_from.entry(binding.last_segment).or_default();
-                renames.push(rename);
-            }
+        let local = self.local_bindings(slot).iter().map(|&(_, held)| held);
+        let renamed: Vec<(Str, Str)> = (self.file(slot).bindings.iter().copied().chain(local))
+            .filter_map(|binding| Some((binding.last_segment, self.renamed_item(binding)?)))
+            .collect();
+        for (source_name, local_name) in renamed {
+            let rename = Rename {
+                file: slot,
+                local_name,
+            };
+            (self.renamed_from.entry(source_name).or_default()).push(rename);
         }
         self.index_sites(slot);
         for key in self.parent_keys_of(slot) {
@@ -1505,13 +1523,19 @@ impl Graph {
     }
 
     // constraint: a binding names an item under a name of its own only where its target is a module's file, as a Rust
-    // `use … as` is; a directory package's alias renames a package, and `.` and `_` bind no name
+    // `use … as` is; a directory package's alias renames a package, `.` binds no name, and `_` one in Python alone
     fn renamed_item(&self, binding: StoredBinding) -> Option<Str> {
         let alias = binding.alias?;
+        let binds_a_name = match self.strings.resolve(alias) {
+            "." => false,
+            "_" => matches!(self.conventions.module_members, ModuleMembers::Reached(_)),
+            _ => true,
+        };
         (binding.target_dir.is_some()
+            && alias != binding.last_segment
             && !self.conventions.directory_packages
-            && !matches!(self.strings.resolve(alias), "." | "_"))
-        .then_some(alias)
+            && binds_a_name)
+            .then_some(alias)
     }
 
     fn index_sites(&mut self, slot: u32) {
@@ -1580,6 +1604,7 @@ impl Graph {
         self.blanket_impls.remove(&slot);
         self.outside_type_impls.remove(&slot);
         self.registrations.remove(&slot);
+        let local_bindings = self.local_bindings.remove(&slot).unwrap_or_default();
         self.library_uses.remove(&slot);
         for key in parent_keys {
             unlist(&mut self.parented, key, |&held| held != slot);
@@ -1604,10 +1629,8 @@ impl Graph {
                 rename.file != slot
             });
         }
-        let renamed = file
-            .bindings
-            .iter()
-            .filter(|binding| binding.alias.is_some());
+        let local = local_bindings.iter().map(|(_, binding)| binding);
+        let renamed = (file.bindings.iter().chain(local)).filter(|binding| binding.alias.is_some());
         for name in distinct(renamed.map(|binding| binding.last_segment)) {
             unlist(&mut self.renamed_from, name, |rename| rename.file != slot);
         }
@@ -1707,6 +1730,13 @@ fn qualified_tail(written: &str) -> Option<&str> {
     let trimmed = written.trim_end_matches(QUALIFIER_SEPARATORS);
     let last = last_segment(trimmed);
     (!last.is_empty() && last.len() < trimmed.len()).then(|| &written[trimmed.len() - last.len()..])
+}
+
+fn boxes<T>(table: &HashMap<u32, Box<[T]>, FixedState>) -> usize {
+    table.allocation_size()
+        + (table.values())
+            .map(|held| size_of_val(&**held))
+            .sum::<usize>()
 }
 
 fn lists<K: Eq + Hash, T>(table: &HashMap<K, Vec<T>, FixedState>) -> usize {
