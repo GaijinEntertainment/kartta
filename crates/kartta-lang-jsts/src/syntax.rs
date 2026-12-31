@@ -228,6 +228,18 @@ pub(crate) fn called_on(member: Node<'_>) -> Option<Node<'_>> {
     Some(object)
 }
 
+/// The expression whose value `expression` gives, out of the parentheses around it and past each `!` after it.
+pub(crate) fn unwrapped(mut expression: Node<'_>) -> Node<'_> {
+    while matches!(
+        expression.kind(),
+        "parenthesized_expression" | "non_null_expression"
+    ) && let Some(inner) = expression.named_child(0)
+    {
+        expression = inner;
+    }
+    expression
+}
+
 /// The name a call spells and its receiver, with the node that writes the name; the name is empty where it calls none.
 pub(crate) fn call_target<'t>(call: Node<'t>, source: &[u8]) -> (String, Option<String>, Node<'t>) {
     let Some(function) = call.child_by_field_name("function") else {
