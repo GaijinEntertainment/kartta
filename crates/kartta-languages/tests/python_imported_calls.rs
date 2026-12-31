@@ -1,5 +1,6 @@
-//! What a bare Python call of a name that a from-import takes binds: the definition the import names, through each
-//! module that hands the name on, and no namesake above a guess where the name cannot be followed to one.
+//! What a Python call through a name that a from-import takes binds, a bare one, one on a module that took the name and
+//! one on what the name makes: the definition the import names, through each module that hands the name on, and no
+//! namesake above a guess where the name cannot be followed to one.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -399,20 +400,23 @@ fn a_call_on_what_a_class_two_arms_leave_open_makes_binds_its_member_as_a_guess(
     ];
     let source =
         "from kit import Box\nimport far, kit\n\n\ndef run():\n    made = Box()\n    made.open()\n";
-    assert_eq!(
-        callees(&files, source),
-        [
-            ("slow.Box".to_owned(), 15),
-            ("slow.Box.open".to_owned(), 15)
-        ]
-    );
-    let by_name = callees(&files, &source.replace("made.open", "made.close"));
-    assert!(
-        by_name
-            .iter()
-            .any(|(callee, _)| callee == "far.Crate.close"),
-        "a class that may be another one shows no member to be missing: {by_name:?}"
-    );
+    for source in [source.to_owned(), source.replace("= Box", "= kit.Box")] {
+        assert_eq!(
+            callees(&files, &source),
+            [
+                ("slow.Box".to_owned(), 15),
+                ("slow.Box.open".to_owned(), 15)
+            ],
+            "{source}"
+        );
+        let by_name = callees(&files, &source.replace("made.open", "made.close"));
+        assert!(
+            by_name
+                .iter()
+                .any(|(callee, _)| callee == "far.Crate.close"),
+            "a class that may be another one shows no member to be missing: {by_name:?}"
+        );
+    }
 }
 
 #[test]
@@ -500,6 +504,205 @@ fn a_module_past_the_import_s_probe_gives_a_name_only_where_it_defines_it() {
         ),
         bound("far.other", 15)
     );
+}
+
+const RENAMED: [(&str, &str); 3] = [
+    (
+        "shapes.py",
+        "def work():\n    pass\n\n\nclass Box:\n    def __init__(self):\n        pass\n\n    def open(self):\n        \
+         pass\n\n    def close(self):\n        pass\n",
+    ),
+    (
+        "kit/__init__.py",
+        "from shapes import work as go, Box as Crate\nfrom shapes import work as _start\n",
+    ),
+    (
+        "far.py",
+        "def start():\n    pass\n\n\ndef go():\n    pass\n\n\nclass Chest:\n    def open(self):\n        pass\n",
+    ),
+];
+
+#[test]
+fn a_call_of_a_renamed_name_binds_the_definition_the_import_names() {
+    for (source, callee, confidence) in [
+        (
+            "from shapes import work as start\n\n\ndef run():\n    start()\n",
+            "shapes.work",
+            95,
+        ),
+        (
+            "from shapes import Box as Chest\n\n\ndef run():\n    Chest()\n",
+            "shapes.Box",
+            95,
+        ),
+        (
+            "from kit import go as start\n\n\ndef run():\n    start()\n",
+            "shapes.work",
+            95,
+        ),
+        (
+            "def run():\n    from kit import go\n    go()\n",
+            "shapes.work",
+            95,
+        ),
+        (
+            "import kit\n\n\ndef run():\n    kit.go()\n",
+            "shapes.work",
+            95,
+        ),
+        (
+            "from kit import *\n\n\ndef run():\n    go()\n",
+            "shapes.work",
+            70,
+        ),
+    ] {
+        assert_eq!(
+            callees(&RENAMED, source),
+            bound(callee, confidence),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn the_callers_of_a_definition_hold_the_calls_under_each_name_an_import_gives_it() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    let app = "from kit import go\nfrom shapes import work as start\n\n\ndef near():\n    start()\n\n\ndef far():\n    \
+               go()\n\n\ndef inside():\n    from shapes import work as begin\n    begin()\n";
+    for file in RENAMED.into_iter().chain([("app.py", app)]) {
+        write(tree.path(), file);
+    }
+    let engine = build(tree.path());
+    let (_, graph) = engine
+        .graph_of("shapes.py")
+        .expect("Python claims the file");
+
+    let walk = graph
+        .callers("shapes.work", Limits::new(1))
+        .expect("the name is defined");
+    let mut callers: Vec<&str> = (walk.reached.iter())
+        .map(|reached| reached.symbol.name)
+        .collect();
+    callers.sort_unstable();
+
+    assert_eq!(callers, ["far", "inside", "near"]);
+}
+
+#[test]
+fn a_call_on_what_a_renamed_class_makes_binds_the_member_of_that_class() {
+    for (imports, made) in [
+        ("from shapes import Box as Chest\n", "Chest()"),
+        ("from kit import Crate\n", "Crate()"),
+        ("import kit\n", "kit.Crate()"),
+    ] {
+        let source = format!("{imports}\n\ndef run():\n    made = {made}\n    made.open()\n");
+
+        assert_eq!(
+            callees(&RENAMED, &source),
+            [
+                ("shapes.Box".to_owned(), 95),
+                ("shapes.Box.open".to_owned(), 85)
+            ],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_call_by_a_second_name_of_a_value_binds_what_the_value_s_own_name_stands_for() {
+    let api = ("api.py", "from impl import choice as public\n");
+    let kit = ("kit.py", "def choice(items):\n    return items[0]\n");
+    let other = (
+        "other.py",
+        "def public(items):\n    return 3\n\n\ndef helper():\n    return 1\n",
+    );
+    for (imports, value, callee, confidence) in [
+        ("import kit\n", "kit.choice", "kit.choice", 60),
+        ("", "build()", "impl.choice", 95),
+    ] {
+        let source = format!("{imports}from other import helper\n\nchoice = {value}\n");
+
+        assert_eq!(
+            callees(
+                &[api, kit, other, ("impl.py", &source)],
+                "import api\n\n\ndef run():\n    api.public([1])\n"
+            ),
+            bound(callee, confidence),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_module_binds_the_name_the_module_takes_and_no_other_of_a_file_it_imports() {
+    let first = (
+        "first.py",
+        "def work():\n    pass\n\n\ndef helper():\n    pass\n",
+    );
+    let second = (
+        "second.py",
+        "def work():\n    pass\n\n\ndef helper():\n    pass\n",
+    );
+    let through =
+        |module: &str, source: &str| callees(&[("mod.py", module), first, second], source);
+    let go = "import mod\n\n\ndef run():\n    mod.work()\n";
+    let takes_both = "from first import work\nfrom second import helper\n";
+
+    assert_eq!(through(takes_both, go), bound("first.work", 95));
+    let beside = format!("from second import helper\n{go}");
+    assert_eq!(through(takes_both, &beside), bound("first.work", 95));
+    assert_eq!(
+        through("from first import *\n", go),
+        bound("first.work", 70)
+    );
+    assert_eq!(through("from first import helper\n", go), vec![]);
+    assert_eq!(through("import first\n", go), vec![]);
+    assert_eq!(through("from outside import work\n", go), vec![]);
+    let either =
+        "try:\n    from first import work\nexcept ImportError:\n    from second import work\n";
+    assert_eq!(through(either, go), bound("first.work", 15));
+}
+
+#[test]
+fn a_name_several_packages_hand_on_binds_the_definition_the_last_one_takes() {
+    let files = [
+        ("db/__init__.py", "from .ops import *\n"),
+        (
+            "db/ops/__init__.py",
+            "from .models import Create, Delete as Drop\n",
+        ),
+        (
+            "db/ops/models.py",
+            "class Create:\n    pass\n\n\nclass Delete:\n    pass\n",
+        ),
+        (
+            "db/far.py",
+            "class Create:\n    pass\n\n\nclass Drop:\n    pass\n",
+        ),
+    ];
+    for (source, callee, confidence) in [
+        (
+            "from db import ops\n\n\ndef run():\n    ops.Create()\n",
+            "db.ops.models.Create",
+            95,
+        ),
+        (
+            "import db\n\n\ndef run():\n    db.Create()\n",
+            "db.ops.models.Create",
+            70,
+        ),
+        (
+            "import db\n\n\ndef run():\n    db.Drop()\n",
+            "db.ops.models.Delete",
+            70,
+        ),
+    ] {
+        assert_eq!(
+            callees(&files, source),
+            bound(callee, confidence),
+            "{source}"
+        );
+    }
 }
 
 #[test]

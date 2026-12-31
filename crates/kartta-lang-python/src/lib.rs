@@ -80,10 +80,11 @@
 //! or where one of several directories that hold its top-level package holds the module.
 //!
 //! An import that names a module of the repository binds the name it writes to the file the probe finds for that
-//! module: `a` to that of `a` for `import a.b`, `c` to that of `a.b` for `import a.b as c`, and `b` to it for
-//! `from a import b`. A namespace package has no file, so its name is bound to none. A call on a bound name binds what
-//! the module holds: a definition at the top level of its file, else one of a file its imports reach, or a member such
-//! a file declares beside a value of the name, `choice = _inst.choice`. A name the module gets from neither binds no
+//! module: `a` to that of `a` for `import a.b`, `c` to that of `a.b` for `import a.b as c`, and `b` to it for `from a
+//! import b`. A namespace package has no file, so its name is bound to none. A call on a bound name binds what the
+//! module holds: what an import of its file takes under the name, renamed or not, else a definition at the top level of
+//! the file, and for a value of the name, `choice = _inst.choice`, the definition or the member of that name that a
+//! file its imports reach declares, where one alone may be meant. A name the module gets from neither binds no
 //! definition, since a module answers a name from its namespace alone (the language reference, "Modules"). Two things
 //! leave such a call to that name alone. One is a module that can answer a name its file does not show: it holds a
 //! `__getattr__`, imports one anywhere in its code, writes into `globals()`, or takes its own entry of `sys.modules`.
@@ -91,19 +92,19 @@
 //! a local of a function that calls through it, except where one of the imports is of outside code and so keeps the
 //! name. A name another file sets on the module is not seen.
 //!
-//! A from-import binds each name it takes and does not rename to the module it names, and a bare call of the name binds
-//! the definition the name leads to: one at the top level of the module's file, or, where an import of that file binds
-//! the name there, the one that import leads to in turn, through any number of files. An import binds the attribute the
-//! module has under the name before a submodule of it (the language reference, "The import statement"). A wildcard
-//! import hands on each name of its module but one that starts with `_`, whatever the `__all__` of the module lists. An
-//! import in the body of a function or a class binds the name for that body alone, a `global` declaration aside. A
-//! function or a class that the same body defines under the name after the import is what the name holds there, and so
-//! is one it defines before an import in an arm of an `if` or a `try`, which may not run. Where a name leads to no
-//! definition, as through a module that computes it or through a relative import of a module with no source, a call of
-//! it binds one of that name only as a guess. So does a call where the two arms of a `try` lead to two definitions,
-//! the first of them, or one arm to a definition and the other to outside code or to none that can be followed. Where
-//! such arms leave a class open, so does a call of its member on a value made of it. Where each way leads to outside
-//! code a call binds none.
+//! A from-import binds each name it takes, under its alias where it has one, to the module it names, and a bare call of
+//! the name binds the definition the name leads to: one at the top level of the module's file, or, where an import of
+//! that file binds the name there, the one that import leads to in turn, through any number of files. An import binds
+//! the attribute the module has under the name before a submodule of it (the language reference, "The import
+//! statement"). A wildcard import hands on each name of its module but one that starts with `_`, whatever the `__all__`
+//! of the module lists. An import in the body of a function or a class binds the name for that body alone, a `global`
+//! declaration aside. A function or a class that the same body defines under the name after the import is what the name
+//! holds there, and so is one it defines before an import in an arm of an `if` or a `try`, which may not run. Where a
+//! name leads to no definition, as through a module that computes it or through a relative import of a module with no
+//! source, a call of it binds one of that name only as a guess. So does a call where the two arms of a `try` lead to
+//! two definitions, the first of them, or one arm to a definition and the other to outside code or to none that can be
+//! followed. Where such arms leave a class open, so does a call of its member on a value made of it. Where each way
+//! leads to outside code a call binds none.
 //!
 //! An absolute import of a module that a second directory holds as `a/b.py` binds its name to neither, since
 //! `sys.path`, which no file shows, picks the directory. A module inside a package answers to the package's name first,

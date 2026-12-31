@@ -780,20 +780,18 @@ pub enum ModuleMembers {
     /// What the call's name binds, wherever it is defined.
     #[default]
     Anywhere,
-    /// What the module holds, as a Python module's namespace holds what its code binds and no more: a definition at the
-    /// top level of the module's file, or of a file it reaches through its includes, and a member such a file declares
-    /// beside a value of the name at its top level, as `choice = _inst.choice` does. The module's own
-    /// definition comes first. A definition past the files the module includes itself counts only where the name alone
-    /// binds it, since a module reaches many files that hand it no name.
+    /// What the module holds, as a Python module's namespace holds what its code binds and no more: what an import of
+    /// the module's file takes under the name, which another module can hold so in turn, else a definition at the top
+    /// level of that file, exported or not. A value the file gives the name, as `choice = _inst.choice` does, stands
+    /// for a definition or a member of the name in a file the value's file includes, where one alone may be meant. A
+    /// name an import takes from a module is what the module holds under it too.
+    ///
+    /// Several imports of a name in one scope lead to a definition where each leads to it, and one in a body,
+    /// [`ImportBinding::scope`](crate::ImportBinding::scope), holds for that body alone.
     ///
     /// A module whose file gives the name stated here a value at its top level, by a definition, an assignment or
     /// an import, answers any name, as one with a Python `__getattr__` does, so there a name it does not hold binds
     /// wherever it is defined.
-    ///
-    /// A name an import takes from a module is what the module holds under it: what an import of the module's file
-    /// takes under the name in turn, else a definition at the top level of that file, exported or not. Several imports
-    /// of a name in one scope lead to a definition where each leads to it, and one in a body,
-    /// [`ImportBinding::scope`](crate::ImportBinding::scope), holds for that body alone.
     Reached(&'static str),
 }
 

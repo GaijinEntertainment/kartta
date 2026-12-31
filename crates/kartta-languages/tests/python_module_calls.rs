@@ -135,12 +135,12 @@ fn a_call_on_a_module_binds_what_it_holds_under_a_name_it_does_not_define() {
         (
             "import package\n\ndef run():\n    package.handed()\n",
             "package._parts.handed",
-            60,
+            95,
         ),
         (
             "import package\n\nclass Near:\n    def handed(self):\n        pass\n\ndef run():\n    package.handed()\n",
             "package._parts.handed",
-            60,
+            95,
         ),
         (
             "import package.sub\n\ndef run():\n    package.sub.deep()\n",

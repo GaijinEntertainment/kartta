@@ -5081,11 +5081,18 @@ fn on_a_module(
     let mut conventions = Conventions::default();
     conventions.module_members = module_members;
     conventions.receivers = Receivers::ReturnedInstances("make");
-    conventions.values_are_call_targets = false;
     let held = |owner: &str, name: &str, line| member(owner, name, SymbolKind::Method, line);
     let value = |name: &str, line| Symbol::new(name, SymbolKind::Variable, line, line);
     let module = vec![function("shared", 1), value("apart", 2)];
-    let mut module = crate::including(file("lib/mod.py", module, Vec::new()), &["lib/parts.py"]);
+    let mut module = crate::including(
+        file("lib/mod.py", module, Vec::new()),
+        &["lib/parts.py", "lib/deep.py"],
+    );
+    module.bindings = vec![
+        taken("handed_on", "lib/parts.py"),
+        taken("held", "lib/deep.py"),
+        taken("inner", "lib/deep.py"),
+    ];
     shape(&mut module);
     let mut caller = crate::including(
         file(
@@ -5145,14 +5152,24 @@ fn on_a_module(
     Ok(format!("{}:{}@{confidence}", bound.file, bound.line))
 }
 
+/// The binding a from-import of the file `module` makes of its item `name`.
+fn taken(name: &str, module: &str) -> ImportBinding {
+    ImportBinding::new(
+        Some(name.to_owned()),
+        Some(module.to_owned()),
+        name.to_owned(),
+    )
+}
+
 const fn as_it_is(_: &mut Extraction) {}
 
 fn with_a_fallback(module: &mut Extraction) {
     module.symbols.push(function("fallback", 3));
 }
 
-fn with_a_twin(module: &mut Extraction) {
-    (module.includes).push(IncludeRef::new("lib/twin.py".to_owned()));
+fn with_a_value(module: &mut Extraction) {
+    (module.symbols).push(Symbol::new("handed_on", SymbolKind::Variable, 3, 3));
+    module.bindings.clear();
 }
 
 fn with_an_assigned_fallback(module: &mut Extraction) {
@@ -5170,18 +5187,18 @@ fn a_call_on_a_module_binds_what_the_module_holds_where_the_language_says_so() {
         ("shared", "lib/mod.py:1@95", "the module's own definition"),
         (
             "handed_on",
-            "lib/parts.py:2@60",
-            "the one definition among the files the module includes",
+            "lib/parts.py:2@95",
+            "the definition of the name an import of the module takes",
         ),
         (
-            "from_deep",
-            "lib/deep.py:2@60",
-            "the one definition of the name, in a file the module reaches",
+            "apart",
+            "lib/mod.py:2@95",
+            "the module's own value, with a member of its name in another file",
         ),
         (
             "held",
-            "lib/deep.py:1@60",
-            "a member beside a value of its name",
+            "lib/deep.py:3@95",
+            "the value of the name an import of the module takes, beside a member",
         ),
     ] {
         assert_eq!(
@@ -5199,13 +5216,8 @@ fn a_call_on_a_module_binds_what_the_module_holds_where_the_language_says_so() {
         ),
         (
             "lib",
-            "apart",
-            "the value of the name is in another file than the member",
-        ),
-        (
-            "lib",
-            "inner",
-            "the value of the name is a local of a function",
+            "from_deep",
+            "a file the module includes defines the name, and no import takes it",
         ),
     ] {
         assert_eq!(
@@ -5214,6 +5226,11 @@ fn a_call_on_a_module_binds_what_the_module_holds_where_the_language_says_so() {
             "{reason}"
         );
     }
+    assert_eq!(
+        on_a_module(reached, ("lib", "inner"), as_it_is),
+        Err(Miss::Ambiguous),
+        "the value of the name is a local of a function, and a member shares the name"
+    );
     assert_eq!(
         on_a_module(reached, ("lib", "nowhere"), as_it_is),
         Err(Miss::Undefined),
@@ -5224,16 +5241,20 @@ fn a_call_on_a_module_binds_what_the_module_holds_where_the_language_says_so() {
 #[test]
 fn a_call_on_a_module_binds_by_what_the_module_s_file_holds_of_the_name() {
     type Shape = fn(&mut Extraction);
-    let with_a_value = |module: &mut Extraction| {
-        (module.symbols).push(Symbol::new("handed_on", SymbolKind::Variable, 3, 3));
+    let with_a_value_and_a_twin = |module: &mut Extraction| {
+        with_a_value(module);
+        (module.includes).push(IncludeRef::new("lib/twin.py".to_owned()));
     };
     let with_a_local_fallback = |module: &mut Extraction| {
         with_a_fallback(module);
         module.local_symbols = vec![SymbolId(2)];
     };
-    let with_a_twin_and_a_fallback = |module: &mut Extraction| {
-        with_a_twin(module);
+    let with_an_import_that_leads_nowhere = |module: &mut Extraction| {
         with_a_fallback(module);
+        module.bindings = vec![
+            taken("from_deep", "lib/parts.py"),
+            taken("stranger", "lib/parts.py"),
+        ];
     };
     let with_a_fallback_and_an_import = |module: &mut Extraction| {
         with_a_fallback(module);
@@ -5244,7 +5265,7 @@ fn a_call_on_a_module_binds_by_what_the_module_s_file_holds_of_the_name() {
         (module.symbols).extend([around, derived_in("Around", "Nested", (4, 4), &[])]);
     };
     let unheld = Err(Miss::NotExported);
-    let cases: [(&str, Shape, _, &str); 6] = [
+    let cases: [(&str, Shape, _, &str); 7] = [
         (
             "handed_on",
             with_a_value,
@@ -5259,15 +5280,21 @@ fn a_call_on_a_module_binds_by_what_the_module_s_file_holds_of_the_name() {
         ),
         (
             "handed_on",
-            with_a_twin,
-            unheld.clone(),
-            "two files the module includes define the name",
+            with_a_value_and_a_twin,
+            Ok("lib/mod.py:3@95".to_owned()),
+            "two files the module includes define what its value of the name may be",
         ),
         (
-            "handed_on",
-            with_a_twin_and_a_fallback,
+            "from_deep",
+            with_an_import_that_leads_nowhere,
+            Ok("lib/deep.py:2@15".to_owned()),
+            "an import takes the name from a file that does not hold it",
+        ),
+        (
+            "stranger",
+            with_an_import_that_leads_nowhere,
             unheld.clone(),
-            "the fallback is not asked for a name two files the module includes define",
+            "a member of another class is no name a module holds",
         ),
         (
             "stranger",
@@ -5326,7 +5353,7 @@ fn a_call_on_a_module_binds_by_its_name_where_the_module_answers_any_or_the_lang
             ("lib", "handed_on"),
             with_a_fallback
         ),
-        Ok("lib/parts.py:2@60".to_owned()),
+        Ok("lib/parts.py:2@95".to_owned()),
         "a name the module holds comes before one its fallback may answer"
     );
     assert_eq!(
@@ -5335,7 +5362,7 @@ fn a_call_on_a_module_binds_by_its_name_where_the_module_answers_any_or_the_lang
             ("lib", "apart"),
             with_a_fallback
         ),
-        Err(Miss::NotExported),
+        Ok("lib/mod.py:2@95".to_owned()),
         "the fallback is not asked for a name the module gives a value"
     );
     assert_eq!(
