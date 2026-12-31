@@ -227,6 +227,7 @@ lost, and what would reopen it.
 - [3.284 Bind a TypeScript or JavaScript call on a value of no known type to its file's definition as likely at most](/design-docs/adr/3.284-jsts-calls-on-values.md)
 - [3.285 Bind a Python call on a module to what the module holds](/design-docs/adr/3.285-python-module-calls.md)
 - [3.290 Look a receiver's type up where the language looks its name up](/design-docs/adr/3.290-receiver-type-lookup.md)
+- [3.293 Reach from a PHP call on a type outside the graph the methods of the classes below that type](/design-docs/adr/3.293-calls-on-outside-types.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 - [4.105 Count the C++ calls of a method that no include of their file reaches](/design-docs/adr/4.105-calls-no-include-reaches.md)
 

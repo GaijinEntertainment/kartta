@@ -79,12 +79,59 @@ impl Dispatching {
         let (Some(base), Some(owner)) = (base, lineage.last()) else {
             return true;
         };
-        let named = |class: SymbolAt| (class.file, cascade.graph.sym(class).qualified_name);
-        let mut fixed = (constructed.iter())
-            .filter(|classes| classes.contains(&base) || named(classes[0]) == named(*owner))
-            .peekable();
-        fixed.peek().is_none() || fixed.any(|classes| classes.contains(owner))
+        constructions_admit(cascade.graph, constructed, *owner, |classes| {
+            classes.contains(&base)
+        })
     }
+}
+
+/// Whether a caller that constructs the classes of `constructed`, each first in a list of it and the types above it,
+/// may run a method of `owner` on a value of a type: it constructs neither a class `is_below` finds at or below that
+/// type nor a namesake of `owner` in its file, or `owner` is a class it constructs or sits above one.
+fn constructions_admit(
+    graph: &Graph,
+    constructed: &[Vec<SymbolAt>],
+    owner: SymbolAt,
+    is_below: impl Fn(&[SymbolAt]) -> bool,
+) -> bool {
+    let named = |class: SymbolAt| (class.file, graph.sym(class).qualified_name);
+    let mut fixed = (constructed.iter())
+        .filter(|classes| is_below(classes) || named(classes[0]) == named(owner))
+        .peekable();
+    fixed.peek().is_none() || fixed.any(|classes| classes.contains(&owner))
+}
+
+/// Whether a call from `caller` on a value of `outside`, a type the graph does not hold as
+/// [`Cascade::outside_type`] reads it, may run `method`: a method of a class that writes `outside` as a parent, or
+/// that a type above it writes so. A private method runs from the code of its own class alone. From outside such a
+/// class, the classes the caller constructs narrow it as they do in [`Dispatching::may_run`].
+pub(crate) fn may_run_on_outside(
+    (types, cascade): (&Types<'_>, &Cascade<'_>),
+    (caller, method, outside): (SymbolAt, SymbolAt, Str),
+    constructed: &LazyCell<Rc<[Vec<SymbolAt>]>, impl FnOnce() -> Rc<[Vec<SymbolAt>]>>,
+) -> bool {
+    let graph = cascade.graph;
+    let writes = |ty: SymbolAt| {
+        (graph.file(ty.file).parents_of(ty.index).iter()).any(|parent| parent.written == outside)
+    };
+    let is_below = |class: SymbolAt| {
+        writes(class) || (types.ancestors(class, class.file).iter()).any(|&ty| writes(ty))
+    };
+    let symbol = graph.sym(method);
+    if symbol.kind != SymbolKind::Method {
+        return false;
+    }
+    let Some(owner) = cascade.class_of(method).filter(|&class| is_below(class)) else {
+        return false;
+    };
+    let class = cascade.class_of(caller);
+    if !symbol.exported() && class != Some(owner) {
+        return false;
+    }
+    class.is_some_and(is_below)
+        || constructions_admit(graph, constructed, owner, |classes| {
+            classes.iter().any(|&ty| writes(ty))
+        })
 }
 
 /// The type `call`'s receiver names, as the resolver reads it, where it is the class of `method`, the method the call

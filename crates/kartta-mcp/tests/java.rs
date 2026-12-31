@@ -242,6 +242,38 @@ fn an_imported_type_and_a_field_are_referenced_where_a_body_names_them() {
 }
 
 #[test]
+fn a_call_on_an_interface_outside_the_repository_reaches_no_overload_of_a_class_that_implements_it()
+{
+    let answers = answers(
+        &[(
+            "src/main/java/fx/Pipe.java",
+            concat!(
+                "package fx;\n",
+                "\n",
+                "import java.nio.ByteBuffer;\n",
+                "import java.nio.channels.WritableByteChannel;\n",
+                "\n",
+                "abstract class Buffer implements WritableByteChannel {\n",
+                "    public int write(String text) { return 0; }\n",
+                "    public int write(ByteBuffer source) { return 1; }\n",
+                "}\n",
+                "\n",
+                "class Pipe {\n",
+                "    int drain(WritableByteChannel channel, ByteBuffer bytes) { return channel.write(bytes); }\n",
+                "}\n",
+            ),
+        )],
+        &[("find_callees", json!({"name": "drain"}))],
+    );
+
+    assert!(
+        answers[0].contains(r#" total="0" unresolved="1""#),
+        "{}",
+        answers[0]
+    );
+}
+
+#[test]
 fn a_call_on_a_type_imported_from_outside_the_repository_binds_no_namesake_the_repository_holds() {
     let answers = answers(
         &[

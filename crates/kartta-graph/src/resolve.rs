@@ -8,10 +8,10 @@ use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
     BareReceivers, BuiltApart, CallableRole, CallsApart, CallsOnValues, Conventions, DeclaredTypes,
-    FILE_SCOPE, FreeFunctions, ImportBinding, IncludeLookup, IncludeReach, IncludedRuntimeMembers,
-    InheritedMembers, LocalFunctions, MemberCalls, ModuleMembers, NamespaceCalls, Overloads,
-    OwnMembers, Receivers, Recursion, SymbolFlags, SymbolKind, Twins, TypeConstructions,
-    UntypedMembers, ValueUses, path,
+    FILE_SCOPE, FreeFunctions, Implements, ImportBinding, IncludeLookup, IncludeReach,
+    IncludedRuntimeMembers, InheritedMembers, LocalFunctions, MemberCalls, ModuleMembers,
+    NamespaceCalls, Overloads, OwnMembers, ParentSpelling, Receivers, Recursion, SymbolFlags,
+    SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -2853,6 +2853,34 @@ impl<'g> Cascade<'g> {
                 .iter()
                 .any(|&at| self.graph.sym(at).kind.is_type())
             && self.class_from_the_root(call, receiver).is_none()
+    }
+
+    // constraint: under any reading but `Declared`, the signature of the parent's method decides what a method stands
+    // for, and the graph holds no signature of a method outside it
+    /// The type outside the graph that `call` is made on a value of, spelled as the types of the graph that write it as
+    /// a parent spell it under [`ParentSpelling::FromRoot`], where [`Implements::Declared`] lets a method stand for one
+    /// of that type by its name alone. `None` for a call on the class itself, for a type whose last name no file writes
+    /// as a parent, and where the caller constructs that very type: the value is one of it, and of no type below it.
+    pub(crate) fn outside_type(&self, call: &Call) -> Option<Str> {
+        if self.conventions.parent_spelling != ParentSpelling::FromRoot
+            || self.conventions.implements != Implements::Declared
+            || call.on_a_class
+            || !self.names_a_class_outside_the_graph(call)
+        {
+            return None;
+        }
+        let strings = &self.graph.strings;
+        let written = strings.resolve(call.receiver?);
+        let outside = strings.get(written.strip_prefix(QUALIFIER_SEPARATORS)?)?;
+        let key = self.graph.listing_key(outside)?;
+        let file = self.graph.file(call.file);
+        let constructs_it = || {
+            file.calls[file.calls_by(call.caller)].iter().any(|made| {
+                made.receiver == call.receiver
+                    && self.conventions.constructor == Some(strings.resolve(made.callee))
+            })
+        };
+        (!self.graph.parenting_files(key).is_empty() && !constructs_it()).then_some(outside)
     }
 
     // constraint: a type the graph does not hold, from the standard library, the prelude or a crate outside the tree,

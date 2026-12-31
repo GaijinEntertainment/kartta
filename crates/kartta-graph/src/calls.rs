@@ -110,8 +110,13 @@ pub struct Reached<'g> {
     /// interface in two files. A walk over callees lists such a method after the callees the expanded symbol's calls
     /// bind. In either walk, also the field of function type a Go call calls where it reaches the function only as a
     /// value the caller's package assigns to that field, so it runs whichever function the field holds. `None` for a
-    /// call that binds the reached symbol itself.
+    /// call that binds the reached symbol itself, and for one that goes [`through_outside`](Self::through_outside).
     pub through: Option<Definition<'g>>,
+    /// The type the graph holds no definition of that the call is made on a value of, by its full name, where the call
+    /// binds nothing and reaches the member that runs only because that member's owner, or a type above it, names the
+    /// type as a parent: an interface or a base class of a library outside the tree. The call runs whichever
+    /// implementation the value holds, this one, another implementor's or one outside the tree.
+    pub through_outside: Option<&'g str>,
     /// Whether a closure holds every call between the caller and the callee that the walk took them through: a
     /// function literal, a lambda or a closure in the caller's code, which runs when it is called, and not when the
     /// caller runs, as [`CallRef::in_closure`](kartta_lang::CallRef::in_closure) says, or as
@@ -151,7 +156,8 @@ pub struct Walk<'g> {
     pub below_confidence: usize,
     /// The calls at the symbols a walk over callees expanded that bound no definition the graph holds: calls into
     /// code outside it, and calls the cascade could not tell apart. A construction of a class outside the graph is one
-    /// such call, whatever the language records for its constructor. A walk over callers counts none.
+    /// such call, whatever the language records for its constructor. A call that reaches a method through a type
+    /// outside the graph is none of them. A walk over callers counts none.
     pub unresolved: usize,
     /// The first of the [`unresolved`](Self::unresolved) calls, in the order the walk expanded their callers and each
     /// caller's calls by name before its local calls, at most the limits' [`unbound`](Limits::unbound).
@@ -490,12 +496,21 @@ type CallerEdges = HashMap<(SymbolAt, SymbolAt, Receiver), Edge, FixedState>;
 /// What a use uses, the symbol that holds it, its line and its access.
 type UseSite = (SymbolAt, SymbolAt, u32, Access);
 
+/// What a call reaches a member through where it does not bind that member itself.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Through {
+    /// The member the call binds.
+    Member(SymbolAt),
+    /// The type outside the graph the call is made on a value of, as [`Cascade::outside_type`] spells it.
+    Outside(Str),
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Edge {
     pub(crate) far: SymbolAt,
     pub(crate) confidence: u8,
     pub(crate) line: u32,
-    pub(crate) through: Option<SymbolAt>,
+    pub(crate) through: Option<Through>,
     pub(crate) names_the_member: bool,
     pub(crate) declared: Option<Declared>,
     pub(crate) in_closure: bool,
@@ -554,12 +569,18 @@ impl Edge {
     }
 
     pub(crate) fn reached(self, graph: &Graph, depth: u32) -> Reached<'_> {
+        let (through, through_outside) = match self.through {
+            Some(Through::Member(member)) => (Some(graph.definition_at(member)), None),
+            Some(Through::Outside(outside)) => (None, Some(graph.strings.resolve(outside))),
+            None => (None, None),
+        };
         Reached {
             symbol: graph.definition_at(self.far),
             depth,
             confidence: self.confidence,
             line: self.line,
-            through: self.through.map(|parent| graph.definition_at(parent)),
+            through,
+            through_outside,
             in_closure: self.in_closure,
         }
     }
@@ -1081,6 +1102,8 @@ pub(crate) struct Calls<'g> {
     /// The callers of each callable that one of them calls on several receivers, one edge for each receiver, which
     /// `callers` and `accessor_callers` merge into one for each caller.
     callers_by_receiver: HashMap<SymbolAt, Vec<Edge>, FixedState>,
+    /// The calls of each name that bind nothing and are made on a value of a type outside the graph, each through it.
+    outside_callers: HashMap<Str, Vec<Edge>, FixedState>,
     /// Where the resolutions are [`shared`](Self::shared), the callers of each accessor whose property's uses call it,
     /// those uses' calls with the ones in `callers`: a query that wants callables reads them in place of `callers`, and
     /// one that wants referents counts the uses alone.
@@ -1464,6 +1487,7 @@ impl<'g> Calls<'g> {
             implementations: HashMap::default(),
             callers: HashMap::default(),
             callers_by_receiver: HashMap::default(),
+            outside_callers: HashMap::default(),
             accessor_callers: HashMap::default(),
             called_names: HashSet::default(),
             uncertain: HashMap::default(),
@@ -1690,9 +1714,9 @@ impl<'g> Calls<'g> {
     // value holds, but one from inside the parent's hierarchy on its own value runs only its own class's or a base's
     // own, and one from the method itself is no caller of it
     /// The callers that reach `target` only through a method a parent of its owner declares, each once, at its most
-    /// confident call of the most confident such method, a caller whose call binds `target` itself not among them. A
-    /// property is reached through a parent's by a use whose access runs an accessor it gives a body, and that `parts`
-    /// holds.
+    /// confident call of the most confident such method, a caller whose call binds `target` itself not among them, and
+    /// likewise those that reach it only on a value of a type outside the graph that its owner is below. A property is
+    /// reached through a parent's by a use whose access runs an accessor it gives a body, and that `parts` holds.
     fn dispatched_callers(&mut self, target: SymbolAt, parts: Parts) -> Vec<Edge> {
         let symbol = self.graph.sym(target);
         let name = symbol.name;
@@ -1709,7 +1733,8 @@ impl<'g> Calls<'g> {
         let called = (self.graph.named(name).iter().copied())
             .filter(|&at| (self.running(cascade.canonical(at), accessors).next()).is_some());
         let dispatching = dispatch::parent_methods(&self.types, cascade, target, called);
-        if dispatching.parents.is_empty() {
+        let outside = listed(&self.outside_callers, &name);
+        if dispatching.parents.is_empty() && outside.is_empty() {
             return Vec::new();
         }
         let direct: HashSet<SymbolAt, FixedState> = (self.callers_running(target, parts).iter())
@@ -1720,30 +1745,29 @@ impl<'g> Calls<'g> {
             (self.running(parent, accessors))
                 .filter(|edge| !edge.names_the_member)
                 .map(move |&edge| Edge {
-                    through: Some(parent),
+                    through: Some(Through::Member(parent)),
                     ..edge
                 })
         });
-        for edge in reached {
+        let reads = (&self.types, cascade);
+        let others = (reached.chain(outside.iter().copied()))
+            .filter(|edge| edge.far != target && !direct.contains(&edge.far));
+        for edge in others {
             let constructed = LazyCell::new(|| self.constructed_by(edge.far));
-            if let Some(parent) = edge.through
-                && edge.far != target
-                && !direct.contains(&edge.far)
-                && dispatching.may_run(
-                    (&self.types, cascade),
-                    (edge.far, parent, edge.declared),
-                    &constructed,
-                )
-            {
-                let edge = Edge {
-                    confidence: dispatch::dispatched_confidence(
-                        (&self.types, cascade),
-                        (target, parent),
-                        edge.confidence,
-                    ),
-                    ..edge
-                };
-                keep_stronger(&mut strongest, edge.far, edge);
+            let confidence = match edge.through {
+                Some(Through::Member(parent)) => dispatching
+                    .may_run(reads, (edge.far, parent, edge.declared), &constructed)
+                    .then(|| {
+                        dispatch::dispatched_confidence(reads, (target, parent), edge.confidence)
+                    }),
+                Some(Through::Outside(outside)) => {
+                    dispatch::may_run_on_outside(reads, (edge.far, target, outside), &constructed)
+                        .then_some(edge.confidence)
+                }
+                None => None,
+            };
+            if let Some(confidence) = confidence {
+                keep_stronger(&mut strongest, edge.far, Edge { confidence, ..edge });
             }
         }
         strongest.into_values().collect()
@@ -1793,7 +1817,7 @@ impl<'g> Calls<'g> {
             for edge in reached {
                 let edge = Edge {
                     confidence: edge.confidence.min(field.confidence),
-                    through: Some(field.at),
+                    through: Some(Through::Member(field.at)),
                     ..edge
                 };
                 keep_stronger(&mut strongest, edge.far, edge);
@@ -1915,7 +1939,7 @@ impl<'g> Calls<'g> {
         }
         (held.into_iter())
             .map(|value| Edge {
-                through: field,
+                through: field.map(Through::Member),
                 ..Edge::of_call(value.at, value.confidence.min(confidence::RECEIVER), call)
             })
             .collect()
@@ -2137,6 +2161,7 @@ impl<'g> Calls<'g> {
                 self.ambiguous_sites.entry(name).or_default().push(site);
             }
             let Some((callee, confidence)) = bound else {
+                self.keep_outside_caller(name, site, &call);
                 continue;
             };
             let callable = self.cascade.canonical(callee);
@@ -2172,6 +2197,21 @@ impl<'g> Calls<'g> {
         self.callers.extend(by_callable);
         if self.shared {
             self.resolve_accessor_calls(name, strongest);
+        }
+    }
+
+    /// Keeps `call`, which binds nothing, in `outside_callers` where it is a call of `name` on a value of a type
+    /// outside the graph.
+    fn keep_outside_caller(&mut self, name: Str, site: Site, call: &Call) {
+        if call.callee == name
+            && let Some(outside) = self.cascade.outside_type(call)
+        {
+            let edge = Edge {
+                through: Some(Through::Outside(outside)),
+                parts: self.part_of(site),
+                ..Edge::of_call(call.caller_at(), confidence::RECEIVER, call)
+            };
+            self.outside_callers.entry(name).or_default().push(edge);
         }
     }
 
@@ -2260,17 +2300,19 @@ impl<'g> Calls<'g> {
 
     pub(crate) fn callees_of(&mut self, body: SymbolAt, parts: Parts) -> Vec<Edge> {
         let uses = self.accessor_uses(body, parts);
-        let mut edges = self.bound_callees((body, parts), &uses);
+        let mut edges = self.bound_callees((body, parts), &uses, None);
         merge_receivers(&mut edges);
         edges
     }
 
     /// The callees the calls `parts` of `body`'s code holds and its `uses`, as [`Calls::accessor_uses`] lists them,
-    /// bind, in path order, one edge for each receiver.
+    /// bind, in path order, one edge for each receiver. The methods a call that binds nothing reaches through a type
+    /// outside the graph go to `outside`; without one, such a call is counted unbound, as one that reaches none is.
     fn bound_callees(
         &mut self,
         (body, parts): (SymbolAt, Parts),
         uses: &[(Edge, StoredUse)],
+        mut outside: Option<&mut Vec<Edge>>,
     ) -> Vec<Edge> {
         let mut strongest: HashMap<(SymbolAt, Receiver), Edge, FixedState> = HashMap::default();
         for site in self.call_sites(body) {
@@ -2281,6 +2323,13 @@ impl<'g> Calls<'g> {
             let (callee, confidence) = match self.cascade.resolve_call(&call) {
                 Ok(Some(bound)) => bound,
                 Ok(None) => continue,
+                Err(_)
+                    if outside
+                        .as_deref_mut()
+                        .is_some_and(|reached| self.reach_through_outside(&call, reached)) =>
+                {
+                    continue;
+                }
                 Err(miss) => {
                     (self.through_a_field(site, &call, miss).into_iter())
                         .map(|edge| ((edge.far, edge.receiver()), edge))
@@ -2323,6 +2372,27 @@ impl<'g> Calls<'g> {
         let mut edges: Vec<Edge> = strongest.into_values().collect();
         self.sort(&mut edges);
         edges
+    }
+
+    /// Adds to `reached` the methods that `call`, which binds nothing, may run on a value of a type outside the graph,
+    /// the caller itself not among them, and says whether there is one.
+    fn reach_through_outside(&self, call: &Call, reached: &mut Vec<Edge>) -> bool {
+        let Some(outside) = self.cascade.outside_type(call) else {
+            return false;
+        };
+        let caller = call.caller_at();
+        let constructed = LazyCell::new(|| self.constructed_by(caller));
+        let reads = (&self.types, &self.cascade);
+        let before = reached.len();
+        let runs = (self.graph.named(call.callee).iter().copied()).filter(|&method| {
+            method != caller
+                && dispatch::may_run_on_outside(reads, (caller, method, outside), &constructed)
+        });
+        reached.extend(runs.map(|method| Edge {
+            through: Some(Through::Outside(outside)),
+            ..Edge::of_call(method, confidence::RECEIVER, call)
+        }));
+        reached.len() > before
     }
 
     /// The calls of the accessors named `name` that member uses make, each the accessor a use runs with the user's
@@ -2566,8 +2636,9 @@ impl<'g> Calls<'g> {
 
     fn walked_callees(&mut self, body: SymbolAt, parts: Parts) -> Cow<'_, [Edge]> {
         let uses = self.accessor_uses(body, parts);
-        let mut edges = self.bound_callees((body, parts), &uses);
-        let dispatched = self.dispatched_callees(body, &edges, &uses);
+        let mut outside = Vec::new();
+        let mut edges = self.bound_callees((body, parts), &uses, Some(&mut outside));
+        let dispatched = self.dispatched_callees(body, (&edges, outside), &uses);
         merge_receivers(&mut edges);
         edges.extend(dispatched);
         Cow::Owned(edges)
@@ -2575,13 +2646,14 @@ impl<'g> Calls<'g> {
 
     // constraint: the callers walk reads the same relation from the other end, in dispatched_callers
     /// The methods `body` reaches only through a method a parent of their owner declares that one of its `direct`
-    /// callees is, and the properties it reaches only through one that one of its `uses` binds, each once, at the most
-    /// confident such call, `body` itself not among them, in path order. A walk takes a method `direct` also holds as
-    /// the callee its own call binds, since it takes that edge first.
+    /// callees is, the properties it reaches only through one that one of its `uses` binds, and the `outside` methods
+    /// it reaches through a type outside the graph, each once, at the most confident such call, `body` itself not among
+    /// them, in path order. A walk takes a method `direct` also holds as the callee its own call binds, since it takes
+    /// that edge first.
     fn dispatched_callees(
         &mut self,
         body: SymbolAt,
-        direct: &[Edge],
+        (direct, outside): (&[Edge], Vec<Edge>),
         uses: &[(Edge, StoredUse)],
     ) -> Vec<Edge> {
         let graph = self.graph;
@@ -2623,13 +2695,16 @@ impl<'g> Calls<'g> {
                     method,
                     Edge {
                         far: method,
-                        through: Some(parent),
+                        through: Some(Through::Member(parent)),
                         confidence,
                         parts,
                         ..*edge
                     },
                 );
             }
+        }
+        for edge in outside {
+            keep_stronger(&mut strongest, edge.far, edge);
         }
         let mut edges: Vec<Edge> = strongest.into_values().collect();
         self.sort(&mut edges);
@@ -3097,11 +3172,7 @@ impl PathSearch {
         {
             hops.push(Reached {
                 symbol: graph.definition_at(at),
-                depth: narrow(hops.len()),
-                confidence: edge.confidence,
-                line: edge.line,
-                through: edge.through.map(|parent| graph.definition_at(parent)),
-                in_closure: edge.in_closure,
+                ..edge.reached(graph, narrow(hops.len()))
             });
             step = self.steps.get(nearer);
         }

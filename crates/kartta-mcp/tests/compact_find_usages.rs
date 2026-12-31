@@ -284,6 +284,30 @@ fn a_method_lists_the_methods_that_override_it_with_how_far_below_their_types_li
 }
 
 #[test]
+fn a_method_lists_the_calls_made_on_a_type_outside_the_graph_its_class_implements() {
+    let tree = tree(&[(
+        "app.php",
+        "<?php\nuse Psr\\Log\\LoggerInterface;\nclass FileLogger implements LoggerInterface {\n    \
+         function error() {}\n}\nfunction run(LoggerInterface $log) { $log->error(); }\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let named = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": "FileLogger::error"}),
+    );
+
+    assert_eq!(
+        named,
+        "== FileLogger::error (php method) app.php:4: 1 call in 1 file\n\
+         app.php\n\
+         \x20 6: function run(LoggerInterface $log) { $log->error(); }  \
+         [call through outside type Psr\\Log\\LoggerInterface in run]"
+    );
+}
+
+#[test]
 fn a_csharp_property_lists_the_uses_that_reach_it_through_the_property_it_implements() {
     let tree = tree(&[
         (

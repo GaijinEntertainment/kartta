@@ -401,6 +401,8 @@ pub(super) struct Row<'g> {
 pub(super) enum Used<'g> {
     /// Calls it, or reaches it through the method, the property or the field it names.
     Call(Option<Definition<'g>>),
+    /// Calls a method on a value of the named type, which the graph does not hold and the subject's type is below.
+    CallOnOutside(&'g str),
     /// Touches it outside a call.
     Access(Access),
     /// Calls or touches it; the engine does not say which.
@@ -1136,13 +1138,21 @@ fn left_out_below<'g>(
     left_out
 }
 
+/// How a caller a walk reached uses the walk's root.
+const fn called<'g>(reached: &kartta::Reached<'g>) -> Used<'g> {
+    match reached.through_outside {
+        Some(outside) => Used::CallOnOutside(outside),
+        None => Used::Call(reached.through),
+    }
+}
+
 /// A caller a walk reached, as a row of its call.
 const fn caller<'g>(reached: &kartta::Reached<'g>) -> Row<'g> {
     Row {
         file: reached.symbol.file,
         line: reached.line,
         depth: reached.depth,
-        used: Used::Call(reached.through),
+        used: called(reached),
         holder: reached.symbol,
         target: None,
         confidence: reached.confidence,
@@ -1193,7 +1203,7 @@ fn direct<'s, 'g>(
         used: if values && caller.through.is_none() {
             Used::Use
         } else {
-            Used::Call(caller.through)
+            called(caller)
         },
         holder: caller.symbol,
         target,

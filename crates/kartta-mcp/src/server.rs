@@ -1861,20 +1861,19 @@ impl Server {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Trace what a function or method calls, forward from it - the forward half of find_callers: \
-                       \"what does X depend on, what runs when it runs?\" without reading every body it calls. It \
-                       answers per language a <match> with its callees as <ref/> records nearest first. unresolved= \
-                       counts the calls in the bodies walked that bound no definition the graph holds, and the first \
-                       50 follow as <unresolved/> records, each with the callee as written, receiver=, the \
-                       receiver as the graph spells it, often its type (T for Go's t.M() on a t T), empty when \
-                       unknown, and a miss=: \
-                       external_import, a package outside the tree; not_exported; undefined, a builtin or code outside \
-                       the graph; not_admitted, a definition the call cannot bind; ambiguous; or past_bound. A call \
-                       bound to an interface, trait or base-class method goes on to the methods of its name that \
-                       implement it, only those of the class its receiver is typed as and below where that is a \
-                       subclass, each with a through= naming that method, unless the call names the member that \
-                       runs, as parent::f() and Base::f() do. A call through a function value binds only where the \
-                       graph can name its target, so a callee missing here can still run."
+        description = "Trace what a function or method calls - the forward half of find_callers: \"what does X depend \
+                       on, what runs when it runs?\" without reading each body. It answers per language a <match> with \
+                       its callees as <ref/>, nearest first. unresolved= counts calls in bodies walked that bound no \
+                       definition the graph holds. A call that reaches a method through a type outside the graph is \
+                       none of them. The first 50 follow as <unresolved/> records with the callee as written, \
+                       receiver=, the receiver as the graph spells it, often its type (T for Go's t.M() on a t T), \
+                       empty when unknown, and a miss=: external_import, a package outside the tree; not_exported; \
+                       undefined, a builtin or outside code; not_admitted, a definition the call cannot bind; \
+                       ambiguous; or past_bound. A call bound to an interface, trait or base-class method goes on to \
+                       the methods of its name that implement it, only those of the class its receiver is typed as and \
+                       below where that is a subclass, each with through= that method, unless the call names the \
+                       member that runs, as parent::f() and Base::f() do. A call through a function value binds only \
+                       where the graph names its target, so one missing here can still run."
     )]
     async fn find_callees(
         &self,
@@ -1944,8 +1943,8 @@ const INSTRUCTIONS: &str = "kartta answers structural questions about a code rep
     certain. A name no definition carries answers up to 5 close alternatives (did you mean): those named one \
     edit from it, which one_edit= counts, or else the best search hits. \
     at= is the line of a call or a use, in the calling or using symbol's file. through= names the \
-    interface, trait or base-class member a call binds through, so another implementation may run, or the Go \
-    field of function type it calls, which holds the function. in_closure= marks a site in a closure. \
+    interface, trait or base-class member a call binds through (through_outside= a type outside the graph), so \
+    another implementation may run, or the Go field it calls. in_closure= marks a site in a closure. \
     passed_over= counts the other symbols a name selects, the first 5 listed as <candidate/> records: pass \
     one's file as path_prefix and its line as line, or find_call_path's from_ and to_ forms, to pick it. Each \
     of these counts appears only when it is not zero: unexpanded= the records at the hops limit whose own \

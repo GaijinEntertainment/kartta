@@ -489,7 +489,7 @@ fn symbol_head(usages: &Usages<'_>) -> String {
     let mut files: Vec<&str> = Vec::new();
     for row in usages.rows.iter().filter(|row| row.depth == 1) {
         let at = match row.used {
-            Used::Call(_) => 0,
+            Used::Call(_) | Used::CallOnOutside(_) => 0,
             Used::Access(Access::Read) | Used::Use => 1,
             Used::Access(Access::Write) => 2,
             Used::Access(Access::Update) => 3,
@@ -1066,6 +1066,7 @@ impl Writer<'_> {
         let mut what = match row.used {
             Used::Call(None) => "call".to_owned(),
             Used::Call(Some(through)) => format!("call through {}", through.qualified_name),
+            Used::CallOnOutside(outside) => format!("call through outside type {outside}"),
             Used::Access(Access::Type) => "type use".to_owned(),
             Used::Access(access) => access.label().to_owned(),
             Used::Use => "use".to_owned(),

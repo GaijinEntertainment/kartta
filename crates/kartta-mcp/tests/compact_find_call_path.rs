@@ -79,6 +79,32 @@ fn a_chain_lists_each_hop_with_its_calling_line_and_the_definitions_passed_over(
 }
 
 #[test]
+fn a_hop_names_the_type_outside_the_graph_its_call_is_made_on() {
+    let tree = common::tree(&[(
+        "app.php",
+        "<?php\nuse Psr\\Log\\LoggerInterface;\nclass FileLogger implements LoggerInterface {\n    \
+         function error() {}\n}\nfunction run(LoggerInterface $log) { $log->error(); }\n",
+    )]);
+    let mut client = Client::serving(Some("compact"), &[tree.path()]);
+
+    let answer = path_of(
+        &mut client,
+        tree.path(),
+        &json!({"from": "run", "to": "FileLogger::error"}),
+    );
+
+    assert_eq!(
+        answer,
+        "reached in 1 call:\napp.php:6 run\n\
+         \x20 6 [through outside type Psr\\Log\\LoggerInterface]: function run(LoggerInterface $log) \
+         { $log->error(); }\n\
+         app.php:4 FileLogger::error\n\
+         marks: through outside type = the call is made on a value of the named type, which the graph does not hold, \
+         so another implementation may run"
+    );
+}
+
+#[test]
 fn a_hop_marks_a_call_bound_through_an_interface_or_loosely_and_the_legend_names_each_mark_once() {
     let tree = services();
     let mut client = Client::serving(Some("compact"), &[tree.path()]);
