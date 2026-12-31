@@ -70,7 +70,7 @@
 //! is held empty.
 //!
 //! That reset applies to a nested repository the walk reaches. An outer rule that hides the directory itself hides
-//! everything under it, nested repository or not, because an ignored directory is never descended — which is git's own
+//! everything under it, nested repository or not, but for the files the root's repository tracks — which is git's own
 //! answer, as `git status` on a tree whose `.gitignore` names the directory will confirm.
 //!
 //! [`BuildOptions::pruned_names`] names what else is never indexed and never descended: the clutter an editor or the
@@ -82,12 +82,18 @@
 //! `.gitignore` files only, which is the level at which the same tree indexes identically wherever it sits. Sources
 //! outside the tree are machine-local, so honouring one gives that up; [`IgnoreSources`] carries the full reasoning.
 //!
-//! What is modelled is git's **ignore rules**, not git's index. A file git already tracks stays tracked even once a
-//! rule would hide it, and such a file is not indexed here — within one repository, `git check-ignore --no-index` is
-//! the command that agrees with this crate, where `git ls-files` is the one that does not. Run from a superproject, git
-//! reports a submodule's files ignored by the superproject's rules, which this crate resets at the submodule's `.git`.
-//! Reading the git index to re-include those files would mean a real git repository and a large dependency tree for a
-//! case that only arises when a rule is added after a file, so a build reports what the rules say and nothing else.
+//! A regular file git tracks is indexed whatever a rule says about its path, as git goes on tracking it: a file added
+//! with `git add -f`, or one a later rule came to match. The files are those the repository of the root tracks, by the
+//! index file of the checkout the root is in, which a build reads itself, running no `git`, once a rule hides the first
+//! entry. An ignored directory is entered only where such a file is on disk below it, or where a missing permission
+//! hides whether one is, which the build then reports, and everything else in it stays out, a nested checkout included.
+//! A symlink a rule hides stays out, tracked or not, and so does a file only a nested repository tracks. Run from a
+//! superproject, git reports a submodule's files ignored by the superproject's rules, which this crate resets at the
+//! submodule's `.git`.
+//!
+//! A directory without a repository holds what its rules keep. So does a checkout whose index file is damaged, split or
+//! sparse, and once a rule hides an entry of it, [`BuildError::Tracked`] says that the tracked files the rules hide are
+//! missing. Where no rule hides an entry, the index file is not read and nothing is reported.
 //!
 //! # Symlinks
 //!
@@ -181,6 +187,7 @@ mod rules;
 mod scan;
 mod spelling;
 mod stamp;
+mod tracked;
 mod trigram;
 #[cfg(feature = "watch")]
 mod watch;

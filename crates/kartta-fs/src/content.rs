@@ -60,7 +60,7 @@ use crate::cache::SharedCache;
 pub trait ContentVisitor: Sync {
     /// Whether to read the regular file at `path`, a root-relative forward-slash path as the index spells it.
     ///
-    /// Asked once per file the ignore rules kept. A file it turns down is not read for the visitor at all — with one
+    /// Asked once per file the index holds. A file it turns down is not read for the visitor at all — with one
     /// exception the build cannot skip: a `.gitignore` the ignore rules need is read for those rules whatever this
     /// answers, and when this wants it, the visitor is handed that same read rather than a second one.
     fn wants(&self, path: &str) -> bool;

@@ -315,7 +315,7 @@ export type StoppedBuild = {
 export type LanguageFiles = {
 	name: string;
 	family: string;
-	/** The files the language was the first to claim, of those the ignore rules kept. */
+	/** The files the language was the first to claim, of those the index holds. */
 	claimed: number;
 	/** The claimed files read as text. */
 	read: number;
@@ -450,15 +450,16 @@ export type BuildErrors = {
 /** One failure a build collected. */
 export type BuildFailure = {
 	/**
-	 * `walk`, `ignore`, `name`, `read`, `content_index` or `cache`; a failure of any other kind stops the call and
-	 * answers its code.
+	 * `walk`, `ignore`, `tracked`, `name`, `read`, `content_index` or `cache`; a failure of any other kind stops
+	 * the call and answers its code.
 	 */
 	kind: string;
 	/** The path that failed, as the system spells it. One in the tree starts with the root as `open` was given it. */
 	path?: string;
 	/**
 	 * That path relative to the root, which `refresh`'s `paths` takes. Empty for the root itself; absent for a path
-	 * outside the tree, such as a cache directory.
+	 * outside the tree, such as a cache directory. The file of a `tracked` failure, such as `.git/index`, is one a
+	 * refresh of `paths` skips: only a refresh of the whole tree ends that failure.
 	 */
 	file?: string;
 	message: string;

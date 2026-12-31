@@ -33,6 +33,7 @@ use crate::policy::{
 use crate::pruned::PrunedNames;
 use crate::requirement::Requirement;
 use crate::stamp::{Stamp, Stamping, UNTRUSTED};
+use crate::tracked::Tracked;
 use crate::worktree::Checkout;
 
 mod changed;
@@ -46,7 +47,8 @@ pub use memory::IndexMemory;
 
 pub(crate) use refresh::Previous;
 
-/// A snapshot of a directory tree: every entry the ignore rules kept, in the order a depth-first descent finds them.
+/// A snapshot of a directory tree: every entry the ignore rules kept and every regular file git tracks, in the order a
+/// depth-first descent finds them.
 ///
 /// Build one with [`Index::build`] and query it as often as you like. The structure is fixed at the moment of the
 /// walk — which entries exist, what each one is, where a symlink points — and [`Index::refresh`] walks the tree again
@@ -162,7 +164,9 @@ impl Index {
     ///
     /// The walk applies the rules the index was built with: the same root, ignore sources and binary extensions, a
     /// content index kept the same way, stamps or none, on the same threads. So a file added, removed or changed since,
-    /// and a change to a `.gitignore`, all show once this returns.
+    /// a change to a `.gitignore`, and a file an ignore rule hides that git came to track or no longer tracks, all show
+    /// once this returns. The list of the files git tracks is read again where one stat of git's index file differs
+    /// from the stamp the list was read under, or where the list was read within two seconds after that file changed.
     ///
     /// What it reads depends on [`BuildOptions::stamps`]. Without stamps, every file the visitor wants and every file
     /// the content index reads is read again, which costs what the build did. With them, a file whose size and change
@@ -281,6 +285,7 @@ impl Index {
             handed: Some(handed),
             pool: self.pool.clone(),
             previous: previous.as_ref(),
+            tracked: self.checkout.tracked.clone(),
         };
         let outcome = Self::walk_and_build(&self.root, &options, walking)?;
         let retired = previous.as_ref().map_or_else(
@@ -302,6 +307,7 @@ impl Index {
             handed: None,
             pool: options.threads.map(thread_pool).transpose()?,
             previous: None,
+            tracked: None,
         };
         let outcome = Self::walk_and_build(root, options, walking);
         release_freed_memory();
@@ -325,6 +331,7 @@ impl Index {
             handed,
             pool,
             previous,
+            tracked,
         } = walking;
         let numbering = Numbering {
             first_id: first_content_id,
@@ -332,7 +339,7 @@ impl Index {
             stamps: options.stamps.then(Stamping::starting_now),
             previous,
         };
-        let policy = indexing(root, options, visitor, numbering)?.descending(descending);
+        let policy = indexing(root, options, visitor, numbering)?.given(descending, tracked);
         let mut walk_options = WalkOptions::default();
         walk_options.cancel_token = cancel.cloned();
         walk_options.listed_stats = policy.may_carry();
@@ -882,11 +889,21 @@ impl Index {
     }
 
     pub(crate) fn note_checkout(&mut self, walked: &[String], found: Checkout) {
-        let worktrees = &mut self.checkout.worktrees;
-        worktrees.retain(|path| !walked.iter().any(|part| scoped::holds(part, path)));
-        worktrees.extend(found.worktrees);
-        worktrees.sort_unstable_by(|left, right| tree_order(left, right));
-        worktrees.dedup();
+        let Checkout {
+            worktrees,
+            ignored_dirs,
+            tracked,
+        } = &mut self.checkout;
+        for (held, found) in [
+            (worktrees, found.worktrees),
+            (ignored_dirs, found.ignored_dirs),
+        ] {
+            held.retain(|path| !walked.iter().any(|part| scoped::holds(part, path)));
+            held.extend(found);
+            held.sort_unstable_by(|left, right| tree_order(left, right));
+            held.dedup();
+        }
+        *tracked = found.tracked;
     }
 
     pub(crate) const fn inspection(&self) -> &Inspection {
@@ -941,8 +958,8 @@ impl Index {
 
     /// The entry at this root-relative forward-slash path, or `None` if nothing was indexed there.
     ///
-    /// `None` does not mean the path does not exist: an ignored file, a file under a pruned name, a file below an
-    /// unreadable directory and a file created after the walk all answer the same way.
+    /// `None` does not mean the path does not exist: an ignored file git does not track, a file under a pruned name, a
+    /// file below an unreadable directory and a file created after the walk all answer the same way.
     #[must_use]
     pub fn entry(&self, path: &str) -> Option<Entry<'_>> {
         Some(self.entry_with(self.position(path)?, path.into()))
@@ -1296,6 +1313,7 @@ struct Walking<'a> {
     handed: Option<&'a Handed>,
     pool: Option<Arc<ThreadPool>>,
     previous: Option<&'a Previous<'a>>,
+    tracked: Option<Arc<Tracked>>,
 }
 
 struct Finished {
@@ -1673,6 +1691,7 @@ pub struct BuildOutcome {
     /// - [`BuildError::Walk`] — the entry or the whole subtree it names is missing.
     /// - [`BuildError::Ignore`] — the rules went unread, so the index *holds* whatever that file would have hidden.
     ///   The only kind that makes an index wrong by addition, and the only one no later check can catch.
+    /// - [`BuildError::Tracked`] — the files git tracks although an ignore rule hides them are missing.
     /// - [`BuildError::Name`] — the entry is missing, and a directory takes its subtree with it.
     /// - [`BuildError::Read`] — the entry is indexed, and neither the [`ContentVisitor`] nor the content index holds
     ///   its content.
@@ -1712,13 +1731,13 @@ pub struct RefreshOutcome {
     /// to see that a few changed paths cost a walk of a large directory, or of the whole tree.
     pub walked: Vec<String>,
     /// The regular files the index holds now and did not hold before, in [`Index::entries`] order: files created,
-    /// and paths that held another kind of entry or that the ignore rules hid. Only the walked parts are compared, so
-    /// a [`Index::refresh`] pays one pass over the paths before and after it, and a [`Index::refresh_paths`] a pass
-    /// over the parts it walked.
+    /// and paths that held another kind of entry or that the ignore rules hid and git did not track. Only the walked
+    /// parts are compared, so a [`Index::refresh`] pays one pass over the paths before and after it, and a
+    /// [`Index::refresh_paths`] a pass over the parts it walked.
     pub added: Vec<String>,
     /// The regular files the index held before and does not hold now, in the order the index held them: files
-    /// deleted, replaced by another kind of entry, or hidden by the ignore rules. A file whose content changed is in
-    /// neither list; [`RefreshOutcome::retired`] names its old id.
+    /// deleted, replaced by another kind of entry, or hidden by the ignore rules and not tracked by git. A file whose
+    /// content changed is in neither list; [`RefreshOutcome::retired`] names its old id.
     pub removed: Vec<String>,
     retired: Vec<Range<u32>>,
     /// The directories the index held before and does not hold now, in [`Index::entries`] order, none below another.

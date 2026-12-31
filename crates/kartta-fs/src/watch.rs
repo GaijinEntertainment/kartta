@@ -54,12 +54,16 @@ const REPORTED: Duration = Duration::from_millis(50);
 /// of [`Index::refresh_paths_watched`], which takes in each directory made later. A directory named `.git` or in
 /// [`BuildOptions::pruned_names`](crate::BuildOptions::pruned_names) is never watched, nor is a directory below one
 /// the index holds empty as a worktree ([`Index::pruned_worktrees`]), and one the ignore rules the
-/// walk reads hide is not watched until a `.gitignore` edit shows it and the refresh that takes it in watches it; one
-/// an edit hides loses its watches, and those of every directory below it, to the refresh that drops it from the
-/// index. On macOS the root is watched through `FSEvents` and on Windows through `ReadDirectoryChangesW`, both of
-/// which cover the whole tree, ignored and pruned parts included; a refresh of an ignored or pruned path changes
-/// nothing and costs no pass over the index, except that a changed `.gitignore` whose own name is pruned re-walks the
-/// directory whose rules it holds; a `.gitignore` inside a pruned directory changes nothing.
+/// walk reads hide, with no file git tracks below it, is not watched until a `.gitignore` edit shows it and the refresh
+/// that takes it in watches it; one an edit hides loses its watches, and those of every directory below it, to the
+/// refresh that drops it from the index. On macOS the root is watched through `FSEvents` and on Windows through
+/// `ReadDirectoryChangesW`, both of which cover the whole tree, ignored and pruned parts included; a refresh of an
+/// ignored or pruned path changes nothing and costs no pass over the index, except that a changed `.gitignore` whose
+/// own name is pruned re-walks the directory whose rules it holds, and that a path below an ignored directory the index
+/// holds for a file git tracks re-walks that directory; a `.gitignore` inside a pruned directory changes nothing.
+///
+/// What git tracks can change with no change in the tree, as after `git add -f` or `git rm --cached`, and no batch
+/// names that: [`Index::refresh`] takes it in, and so does a refresh of the file's path.
 ///
 /// A change made before the watcher starts is not reported, but on macOS and Windows one made moments before can
 /// still arrive; refreshing its path changes nothing when the index already holds the change, as for one the walk

@@ -40,6 +40,8 @@ impl Index {
     ///   a new directory walks the new directory;
     /// - while ignore rules apply, to the directory that holds it, for a `.gitignore` and for a `.git` below the root:
     ///   their rules govern everything below that directory;
+    /// - to the topmost directory an ignore rule hides that the index holds for a tracked file below it, for a path
+    ///   below that directory: what git tracks there decides whether the index holds it;
     /// - to the whole tree, when it widens to the root, which makes this [`Index::refresh`].
     ///
     /// The parts are taken in the index's tree order, and a part below another is dropped, as [`Index::parts_of`]
@@ -72,8 +74,8 @@ impl Index {
     /// it reads is indexed in a segment of the content index of its own. Unlike [`Index::refresh`], this changes the
     /// index in place: every entry outside the walked parts moves once, so a call costs one pass over the index's
     /// per-entry arrays whatever the number of paths, and the old and new arrays are held at once while it runs. A call
-    /// whose parts are neither indexed nor on disk, such as ignored paths and files already gone again, changes nothing
-    /// and makes no such pass.
+    /// whose parts are neither indexed nor on disk, such as ignored paths git does not track and files already gone
+    /// again, changes nothing and makes no such pass.
     ///
     /// # Errors
     ///
@@ -233,6 +235,9 @@ impl Index {
             }
             scope.truncate(parent.len());
         }
+        if let Some(ignored) = self.ignored_dir_above(&scope) {
+            scope.truncate(ignored.len());
+        }
 
         let at = scope.bytes().filter(|&byte| byte == b'/').count();
         if scope.is_empty() || at < names_on_disk {
@@ -243,6 +248,16 @@ impl Index {
         };
         parts[at] = &name;
         self.scope_of(&parts.join("/"), lookups, at + 1)
+    }
+
+    // constraint: what an ignored directory holds depends on what git tracks anywhere below it, and the directory
+    // itself goes with its last tracked file
+    fn ignored_dir_above(&self, path: &str) -> Option<&str> {
+        path.match_indices('/').find_map(|(at, _)| {
+            let ignored_dirs = &self.checkout.ignored_dirs;
+            let found = ignored_dirs.binary_search_by(|dir| tree_order(dir, &path[..at]));
+            found.ok().map(|found| &*ignored_dirs[found])
+        })
     }
 
     fn respelling(&self, scope: &str, lookups: &mut Lookups) -> Option<String> {
@@ -300,7 +315,7 @@ impl Index {
         let mut rewalk = Rewalk {
             index: self,
             policy: indexing(&self.root, &options, asked.visitor, numbering)?
-                .descending(asked.descending),
+                .given(asked.descending, self.checkout.tracked.clone()),
             cancel: asked.cancel,
             errors: Vec::new(),
         };
@@ -605,7 +620,8 @@ impl Rewalk<'_, '_> {
         }
         let native_path = self.index.root.join(scope);
         let is_dir = metadata.is_dir();
-        if rules.ignores(scope, is_dir) {
+        let kind = EntryKind::from(metadata.file_type());
+        if rules.ignores(scope, is_dir) && !self.policy.tracks(scope, kind) {
             return Ok(Part::Found(Found::GONE));
         }
         if self.policy.reads()

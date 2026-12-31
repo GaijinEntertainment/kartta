@@ -3,8 +3,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::rules::DOT_GIT;
+use crate::tracked::Tracked;
 
 const GITFILE_PREFIX: &str = "gitdir: ";
 const COMMONDIR: &str = "commondir";
@@ -14,6 +16,10 @@ const COMMONDIR: &str = "commondir";
 pub(crate) struct Checkout {
     /// The linked worktrees of the root's repository the index holds empty.
     pub(crate) worktrees: Vec<Box<str>>,
+    /// The directories an ignore rule hides that the index holds for the tracked files below them.
+    pub(crate) ignored_dirs: Vec<Box<str>>,
+    /// The files git tracks, once a walk met an entry a rule hides.
+    pub(crate) tracked: Option<Arc<Tracked>>,
 }
 
 /// The `.git` of the repository `dir` belongs to: the nearest one, in `dir` or a directory above it on `dir`'s
@@ -50,13 +56,9 @@ const fn device(_dir: &Path) -> Option<u64> {
 }
 
 /// The git directory of the checkout whose `.git` is `dot_git`: that directory itself, or the one its gitfile names.
-/// `None` where `dot_git` is neither a directory nor a gitfile.
-fn git_dir(dot_git: &Path) -> Option<PathBuf> {
-    gitfile_target(dot_git).or_else(|| {
-        fs::symlink_metadata(dot_git)
-            .is_ok_and(|metadata| metadata.is_dir())
-            .then(|| dot_git.to_path_buf())
-    })
+/// `None` where `dot_git` is neither a directory, itself or through a link, nor a gitfile.
+pub(crate) fn git_dir(dot_git: &Path) -> Option<PathBuf> {
+    gitfile_target(dot_git).or_else(|| dot_git.is_dir().then(|| dot_git.to_path_buf()))
 }
 
 /// The common git directory of the repository whose checkout's `.git` is `dot_git`, canonical: its git directory,

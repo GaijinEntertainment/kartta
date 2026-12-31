@@ -18,20 +18,20 @@ use crate::pruned::PrunedNames;
 ///
 /// # Reproducibility is the line the ladder draws
 ///
-/// Everything up to and including [`IgnoreSources::InTree`] is content of the tree itself, so **the same tree indexes
-/// identically wherever it sits**. Every source above it — `$GIT_DIR/info/exclude`, `core.excludesFile`, the XDG
-/// fallback — is machine-local, so honouring one makes that stop being true: the same tree indexes differently on a
-/// laptop and in CI.
+/// Everything up to and including [`IgnoreSources::InTree`] is content of the tree itself, so **the same tree, with the
+/// same files tracked by git, indexes identically wherever it sits**. Every source above it — `$GIT_DIR/info/exclude`,
+/// `core.excludesFile`, the XDG fallback — is machine-local, so honouring one makes that stop being true: the same tree
+/// indexes differently on a laptop and in CI.
 ///
 /// An ignore file that is a symlink out of the tree is refused rather than followed, and reported, so no rule can
 /// enter this level from bytes the tree does not carry. A symlink to a target *inside* the tree is followed, as git
 /// follows it.
 ///
-/// Two limits on "identically". The guarantee is over the tree on disk, never over a commit: a build reads the working
-/// tree and not git's index, so two checkouts of one commit differ wherever their untracked, unignored content does.
-/// And it holds across machines that agree on filename case — a control file spelled `.GITIGNORE` governs a subtree on
-/// a case-insensitive Windows filesystem and is an ordinary file on unix, which is git's own behaviour and so is this
-/// crate's.
+/// Two limits on "identically". The guarantee is over the tree on disk and what git tracks in it, never over a commit:
+/// a build reads the working tree, so two checkouts of one commit differ wherever their untracked, unignored content
+/// does, and a copy of a checkout without its `.git` lacks the tracked files the rules hide. And it holds across
+/// machines that agree on filename case — a control file spelled `.GITIGNORE` governs a subtree on a case-insensitive
+/// Windows filesystem and is an ordinary file on unix, which is git's own behaviour and so is this crate's.
 ///
 /// A cache keyed on an index must therefore cover the active source set *and* the content of every source outside the
 /// tree. An index built under one set and served under another is a wrong answer that nothing else will catch.
@@ -43,8 +43,9 @@ pub enum IgnoreSources {
     /// `.git` itself is still skipped — that is a repository boundary rather than an ignore rule — and so is every
     /// name in [`BuildOptions::pruned_names`], which the walk prunes before any rule is consulted.
     None,
-    /// The `.gitignore` files found inside the tree, and nothing else. The same tree indexes identically on any
-    /// machine.
+    /// The `.gitignore` files found inside the tree, and nothing else. A regular file the rules hide is indexed all the
+    /// same where git tracks it in the root's repository. The same tree with the same files tracked indexes identically
+    /// on any machine.
     #[default]
     InTree,
 }
@@ -219,6 +220,21 @@ pub enum BuildError {
         /// The underlying failure.
         source: io::Error,
     },
+    /// The files git tracks could not be listed, so those an ignore rule hides are not indexed.
+    ///
+    /// The index file of the root's checkout is damaged, or is a split or a sparse one, which this crate does not read.
+    /// The rest of the index is what a directory without a repository gives. A build in which no rule hides an entry
+    /// does not read the file and reports nothing.
+    #[error(
+        "cannot list the files git tracks from {}: {source}; the index lacks those an ignore rule hides",
+        native_path.display()
+    )]
+    Tracked {
+        /// The index file that could not be read.
+        native_path: PathBuf,
+        /// The underlying failure.
+        source: io::Error,
+    },
     /// An entry's name is not valid UTF-8, so it was not indexed. A directory takes its subtree with it.
     ///
     /// Such a name has no faithful path: it decodes to replacement characters, which two different names can share, so
@@ -319,14 +335,16 @@ pub enum BuildError {
 }
 
 impl BuildError {
-    /// The word for the failure in an answer: `walk`, `thread_pool`, `ignore`, `name`, `read`, `content_index`,
-    /// `cancelled`, `content_ids_exhausted`, `misspelled`, `watch_without_stamps`, `refresh_without_stamps` or `cache`.
+    /// The word for the failure in an answer: `walk`, `thread_pool`, `ignore`, `tracked`, `name`, `read`,
+    /// `content_index`, `cancelled`, `content_ids_exhausted`, `misspelled`, `watch_without_stamps`,
+    /// `refresh_without_stamps` or `cache`.
     #[must_use]
     pub const fn label(&self) -> &'static str {
         match self {
             Self::Walk(_) => "walk",
             Self::ThreadPool { .. } => "thread_pool",
             Self::Ignore { .. } => "ignore",
+            Self::Tracked { .. } => "tracked",
             Self::Name { .. } => "name",
             Self::Read { .. } => "read",
             Self::ContentIndex { .. } => "content_index",
@@ -354,6 +372,7 @@ impl BuildError {
         match self {
             Self::Walk(source) => source.native_path(),
             Self::Ignore { native_path, .. }
+            | Self::Tracked { native_path, .. }
             | Self::Name { native_path }
             | Self::Read { native_path, .. }
             | Self::ContentIndex { native_path, .. }
@@ -383,6 +402,7 @@ impl BuildError {
             Self::Stopped(_) => 10,
             Self::WatchWithoutStamps => 11,
             Self::RefreshWithoutStamps => 12,
+            Self::Tracked { .. } => 13,
         }
     }
 }

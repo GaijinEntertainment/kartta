@@ -563,7 +563,7 @@ since the counts follow the sizes the platform gives the engine's types and the 
 
 - `name` (string, always): The language.
 - `family` (string, always): The family whose graph holds it.
-- `claimed` (integer, always): The files the language was the first to claim, of those the ignore rules kept.
+- `claimed` (integer, always): The files the language was the first to claim, of those the index holds.
 - `read` (integer, always): The claimed files read as text.
 - `cached` (integer, always): The read files whose extraction the content cache answered.
 - `held` (integer, always): The read files the family's graph holds.
@@ -648,8 +648,9 @@ The failures a build or a refresh collected rather than stopped on.
 - `path` (string, optional): The path that failed, where one did, as the system spells it. One in the tree starts with
   the root as `open` was given it.
 - `file` (string, optional): That path relative to the root, which `paths` of [`RefreshParams`](#refreshparams) takes.
-  Empty for the root itself; absent for a path outside the tree, such as a cache directory. A name that is not UTF-8
-  reads with replacement characters here as in `path`, so `file` does not name it to a refresh.
+  Empty for the root itself; absent for a path outside the tree, such as a cache directory. The file of a `tracked`
+  failure, such as `.git/index`, is one a refresh of `paths` skips: only a refresh of the whole tree ends that failure.
+  A name that is not UTF-8 reads with replacement characters here as in `path`, so `file` does not name it to a refresh.
 - `message` (string, always): Why.
 
 ### WatchView
@@ -1468,6 +1469,8 @@ Each value is the engine's label. From `cancelled` on, a failure stops the call,
 
 - `walk`: The walk failed, for one directory or entry.
 - `ignore`: A `.gitignore` exists but could not be read, so the index holds every entry it would have hidden.
+- `tracked`: Git's index file could not be read, so the tracked files an ignore rule hides are not indexed. Once the
+  file can be read, only a refresh of the whole tree ends the failure.
 - `name`: An entry's name is not valid UTF-8, so it was not indexed, and a directory takes its subtree with it.
 - `read`: A file could not be read, so its content is missing; the entry is still indexed.
 - `cache`: The content cache failed.

@@ -239,7 +239,7 @@ impl Engine {
     ///
     /// A file goes to the first of `languages` that claims it, and each family's graph resolves calls under the
     /// [conventions](Language::conventions) of the first of its languages. A claimed file goes into a graph only when
-    /// the walk reads it for a [`kartta_fs::ContentVisitor`]: a regular file the ignore rules keep and that is text by
+    /// the walk reads it for a [`kartta_fs::ContentVisitor`]: a regular file the index holds and that is text by
     /// the rule [`kartta_fs::Index::is_binary`] applies. The walk reads each such file once and extracts it there; a
     /// file a [resolver](Language::resolver) asks the [`Repository`](kartta_lang::Repository) for, such as a
     /// `go.mod`, is read when the resolver asks.
@@ -759,7 +759,7 @@ impl Engine {
     /// content index as [`Index::memory`] sums them, each family's graph as [`Graph::allocated_bytes`] does, and what
     /// an engine built with [stamps](BuildOptions::stamps) keeps to follow its tree. The cost is one pass over every
     /// file each graph holds and every list of its tables, over every file the engine follows, and over the index's
-    /// symlinks, worktrees and content index segments.
+    /// symlinks, worktrees, ignored directories held for a tracked file and content index segments.
     #[must_use]
     pub fn memory(&self) -> EngineMemory<'_> {
         EngineMemory {

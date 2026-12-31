@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::io::{Read, Seek};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{fs, io};
 
 use kartta_cache::{ContentHash, ContentHasher};
@@ -19,6 +20,7 @@ use crate::open::{Symlinks, open_regular};
 use crate::pruned::PrunedNames;
 use crate::rules::{DOT_GIT, GITIGNORE, Rules};
 use crate::stamp::{Seen, Stamp, Stamping, UNTRUSTED};
+use crate::tracked::Tracked;
 use crate::trigram::{self, Trigram, Trigrams};
 use crate::worktree::{Checkout, common_dir, enclosing_dot_git, linked_common_dir};
 use crate::{into_inner, lock};
@@ -64,8 +66,12 @@ pub(crate) struct Indexing<'a> {
     ignore_sources: IgnoreSources,
     pruned_names: &'a PrunedNames,
     canonical_root: PathBuf,
+    dot_git: Option<PathBuf>,
     repository: Option<PathBuf>,
     worktrees: Mutex<Vec<Box<str>>>,
+    ignored_dirs: Mutex<HashSet<Box<str>>>,
+    held_tracked: Option<Arc<Tracked>>,
+    tracked: OnceLock<Option<Arc<Tracked>>>,
     // constraint: `Policy::enter` and `Policy::visit` return no `Result`, so a failure that costs the build information
     // collects here
     errors: Mutex<Vec<BuildError>>,
@@ -210,17 +216,21 @@ impl<'a> Indexing<'a> {
         reading: Option<Reading<'a>>,
     ) -> Self {
         let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let repository = (ignore_sources != IgnoreSources::None)
+        let dot_git = (ignore_sources != IgnoreSources::None)
             .then(|| enclosing_dot_git(&canonical_root))
-            .flatten()
-            .and_then(|dot_git| common_dir(&dot_git));
+            .flatten();
+        let repository = dot_git.as_deref().and_then(common_dir);
 
         Self {
             ignore_sources,
             pruned_names,
             canonical_root,
+            dot_git,
             repository,
             worktrees: Mutex::new(Vec::new()),
+            ignored_dirs: Mutex::new(HashSet::new()),
+            held_tracked: None,
+            tracked: OnceLock::new(),
             errors: Mutex::new(Vec::new()),
             reading,
             descending: None,
@@ -228,8 +238,18 @@ impl<'a> Indexing<'a> {
         }
     }
 
-    pub(crate) fn descending(self, descending: Option<Descending<'a>>) -> Self {
-        Self { descending, ..self }
+    /// This policy with the hook its walk calls on each directory it enters, and the files git tracks as the index a
+    /// refresh walks for holds them.
+    pub(crate) fn given(
+        self,
+        descending: Option<Descending<'a>>,
+        held_tracked: Option<Arc<Tracked>>,
+    ) -> Self {
+        Self {
+            held_tracked,
+            descending,
+            ..self
+        }
     }
 
     pub(crate) fn descend(&self, native_dir: &Path) {
@@ -252,6 +272,8 @@ impl<'a> Indexing<'a> {
         let targets = into_inner(self.targets);
         let checkout = Checkout {
             worktrees: into_inner(self.worktrees),
+            ignored_dirs: into_inner(self.ignored_dirs).into_iter().collect(),
+            tracked: self.tracked.into_inner().unwrap_or(self.held_tracked),
         };
         let Some(reading) = self.reading else {
             return Report {
@@ -317,6 +339,28 @@ impl<'a> Indexing<'a> {
         pruned
     }
 
+    /// Whether the index holds an entry of this kind at `path` although an ignore rule hides it: a file git tracks, or
+    /// a directory that leads to one.
+    pub(crate) fn tracks(&self, path: &str, kind: EntryKind) -> bool {
+        let tracked = self.tracked.get_or_init(|| self.read_tracked());
+        let holds = (tracked.as_ref()).is_some_and(|tracked| tracked.holds(path, kind));
+        if holds && kind == EntryKind::Dir {
+            lock(&self.ignored_dirs).insert(path.into());
+        }
+        holds
+    }
+
+    fn read_tracked(&self) -> Option<Arc<Tracked>> {
+        let dot_git = self.dot_git.as_deref()?;
+        match Tracked::read(dot_git, &self.canonical_root, self.held_tracked.as_ref()) {
+            Ok(tracked) => tracked,
+            Err(error) => {
+                self.record(error);
+                None
+            }
+        }
+    }
+
     fn read_ignore_file(&self, native_path: &Path) -> io::Result<IgnoreFile> {
         let via_symlink = fs::symlink_metadata(native_path)?.is_symlink();
         if via_symlink && !self.leads_into_tree(native_path)? {
@@ -352,7 +396,10 @@ impl<'a> Indexing<'a> {
             return IgnoreFileRead::Read(None);
         }
         let path = child_path(dir.path(), name);
-        if read.via_symlink || self.pruned_names.matches(name) || rules.ignores(&path, false) {
+        let left_out = read.via_symlink
+            || self.pruned_names.matches(name)
+            || (rules.ignores(&path, false) && !self.tracks(&path, EntryKind::File));
+        if left_out {
             return IgnoreFileRead::Read(None);
         }
 
@@ -932,6 +979,7 @@ pub(crate) struct DirState {
     rules: Rules,
     ignore_file: IgnoreFileRead,
     worktree: bool,
+    ignored: bool,
 }
 
 impl DirState {
@@ -940,6 +988,7 @@ impl DirState {
             rules,
             ignore_file: IgnoreFileRead::Unread,
             worktree: false,
+            ignored: false,
         }
     }
 }
@@ -970,11 +1019,18 @@ impl Policy for Indexing<'_> {
             };
         }
 
-        let mut state = DirState {
-            rules: inherited_across_repository_boundary(dot_git.is_some(), &parent_state.rules),
-            ignore_file: IgnoreFileRead::Unread,
-            worktree: false,
-        };
+        // constraint: git hides everything untracked below an ignored directory, whatever a rule in it says
+        if lock(&self.ignored_dirs).contains(dir.path()) {
+            return DirState {
+                ignored: true,
+                ..DirState::default()
+            };
+        }
+
+        let mut state = DirState::below(inherited_across_repository_boundary(
+            dot_git.is_some(),
+            &parent_state.rules,
+        ));
 
         if let Some(name) = listed_control_name(dir, GITIGNORE) {
             state.ignore_file = self.apply_ignore_file(dir, name, &mut state.rules);
@@ -994,7 +1050,8 @@ impl Policy for Indexing<'_> {
             return Visit::Skip;
         }
 
-        if state.rules.ignores(entry.path(), kind == EntryKind::Dir) {
+        let ignored = state.ignored || state.rules.ignores(entry.path(), kind == EntryKind::Dir);
+        if ignored && !self.tracks(entry.path(), kind) {
             return Visit::Skip;
         }
 

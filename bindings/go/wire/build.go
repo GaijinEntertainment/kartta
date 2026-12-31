@@ -199,7 +199,7 @@ type StoppedBuild struct {
 type LanguageFiles struct {
 	Name   string `json:"name"`
 	Family string `json:"family"`
-	// Claimed counts the files the language was the first to claim, of those the ignore rules kept.
+	// Claimed counts the files the language was the first to claim, of those the index holds.
 	Claimed int `json:"claimed"`
 	// Read counts the claimed files read as text.
 	Read int `json:"read"`
@@ -283,13 +283,14 @@ type BuildErrors struct {
 
 // BuildFailure is one failure a build collected.
 type BuildFailure struct {
-	// Kind is walk, ignore, name, read, content_index or cache; a failure of any other kind stops the call and answers
-	// its code.
+	// Kind is walk, ignore, tracked, name, read, content_index or cache; a failure of any other kind stops the call and
+	// answers its code.
 	Kind string `json:"kind"`
 	// Path is the path that failed, as the system spells it. One in the tree starts with the root as Open was given it.
 	Path string `json:"path,omitempty"`
 	// File is Path relative to the root, which RefreshParams.Paths takes. It is empty for the root itself and for a path
-	// outside the tree, such as a cache directory, which Path tells apart.
+	// outside the tree, such as a cache directory, which Path tells apart. The File of a tracked failure, such as
+	// .git/index, is one a refresh of Paths skips: only a refresh of the whole tree ends that failure.
 	File    string `json:"file,omitempty"`
 	Message string `json:"message"`
 }
