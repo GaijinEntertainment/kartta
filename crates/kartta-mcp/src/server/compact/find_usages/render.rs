@@ -15,7 +15,7 @@ use super::{
     FileUsers, ImplementorsLeftOut, Namesakes, REACH_DEPTH, Reached, Row, Section, SpanReach,
     Subject, USE_FILES, Usages, Used, WALKED,
 };
-use crate::render::{Graphless, SUGGESTIONS, kind, span, why_unbound};
+use crate::render::{Graphless, SUGGESTIONS, kind, one_or_two, span, uses_it, why_unbound};
 use crate::server::compact::{counted, echoed, left_out_line};
 
 /// How many bytes an answer holds before its sections are cut: a client moves a tool result past 50,000 characters out
@@ -938,7 +938,9 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
                 counted(symbol.ambiguous_other_arity, "call", "calls")
             ));
         }
-        draft.pieces.extend(unwalked(symbol).map(Piece::Line));
+        draft
+            .pieces
+            .extend(unwalked(symbol, reach.file).map(Piece::Line));
     }
     if !reach.included_by.is_empty() {
         let includers = reach.included_by.iter().map(|file| (*file).to_owned());
@@ -947,21 +949,45 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
     draft
 }
 
-/// The line that counts the uses of `symbol` that its reach leaves out: a function's or a method's as a value, or a
-/// type's that are no call.
-fn unwalked(symbol: &Reached<'_>) -> Option<String> {
-    if symbol.value_reads > 0 {
-        return Some(format!(
+/// The line that counts the uses of `symbol`, which `file` defines, that its reach leaves out: a function's or a
+/// method's as a value or a type's that are no call, and those in file-level code, which it names by file and line for
+/// one or two files where that is no longer than their count and the call that lists them.
+fn unwalked(symbol: &Reached<'_>, file: &str) -> Option<String> {
+    let held = if symbol.value_reads > 0 {
+        Some(format!(
             "{} of it as a value, through which code may call it",
             counted(symbol.value_reads, "read", "reads")
-        ));
-    }
-    (symbol.type_uses > 0).then(|| {
-        format!(
-            "{} of it beside calls, outside its own lines, which the reach leaves out",
-            counted(symbol.type_uses, "use", "uses")
-        )
-    })
+        ))
+    } else {
+        (symbol.type_uses > 0).then(|| {
+            format!(
+                "{} of it beside calls, outside its own lines, which the reach leaves out",
+                counted(symbol.type_uses, "use", "uses")
+            )
+        })
+    };
+    let files = &symbol.file_scope;
+    let top_level = (!files.is_empty()).then(|| {
+        let used = |by: &str| {
+            format!(
+                "file-level code of {by} {}, which the reach leaves out",
+                uses_it(files)
+            )
+        };
+        let listed = format!(
+            "{}; find_usages of {}@{file}:{} lists {}",
+            used(&counted(files.len(), "file", "files")),
+            symbol.definition.qualified_name,
+            symbol.definition.line,
+            if files.len() == 1 { "it" } else { "them" }
+        );
+        one_or_two(files)
+            .map(|named| used(&named))
+            .filter(|named| named.len() <= listed.len())
+            .unwrap_or(listed)
+    });
+    let said: Vec<String> = held.into_iter().chain(top_level).collect();
+    (!said.is_empty()).then(|| said.join("; "))
 }
 
 /// What writes the drafts: the lines of code it has read, the marks it has written, a bit each by its place in

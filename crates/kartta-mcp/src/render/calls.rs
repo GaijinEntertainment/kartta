@@ -13,8 +13,9 @@ use kartta::{
 
 use super::{
     Asked, Graphless, LIMIT_CUT, NameMiss, Unbuilt, candidate, candidates_cut, edge_role,
-    empty_languages_note, file_element, fixed_cut, flat, kind, lines, missed, named, noted, qn,
-    records_no_type_use, role, span, unrecorded_definition_notes, unrecorded_uses, unresolved,
+    empty_languages_note, file_element, fixed_cut, flat, kind, lines, missed, named, noted,
+    one_or_two, qn, records_no_type_use, role, span, top_level_users, unrecorded_definition_notes,
+    unrecorded_uses, unresolved, uses_it,
 };
 use crate::llmxml::Element;
 
@@ -1025,12 +1026,16 @@ fn segment_symbol(
             blast.reach,
         )
     });
+    let files = top_level_users(definition, &symbol.file_scope);
     let held = unwalked_uses(
         &format!("reach={}", blast.reach),
         picked,
         (symbol.value_reads, symbol.type_uses),
+        &files,
     );
-    let whole = symbol.type_uses == 0 && !records_no_type_use(conventions, definition.kind);
+    let whole = symbol.type_uses == 0
+        && files.is_empty()
+        && !records_no_type_use(conventions, definition.kind);
     named("symbol", definition)
         .attr("kind", kind(definition.kind))
         .attr("lines", lines(definition))
@@ -1132,24 +1137,52 @@ fn reach_cut(picked: (&str, &str, u32), whole: u32, users: bool, reach: usize) -
     walk_cut(whole, &rest)
 }
 
-/// The last line of a symbol's callers beside its recorded uses that the walk does not follow, a function's or a
-/// method's `reads` as a value or a type's `uses` that are no call; `None` where it has neither. `counted` names the
-/// count of the callers, as `reach=2` does. `picked` names the symbol as a call picks it, by a noun, its file and its
-/// line.
+/// The last line of a symbol's callers beside its uses that the walk does not follow: a function's or a method's
+/// recorded `reads` as a value or a type's recorded `uses` that are no call, and the `files` whose top level uses it;
+/// `None` where it has none. One or two such files alone are named with their lines where that is no longer.
+/// `counted` names the count of the callers, as `reach=2` does. `picked` names the symbol as a call picks it, by a
+/// noun, its file and its line.
 fn unwalked_uses(
     counted: &str,
     (noun, file, line): (&str, &str, u32),
     (reads, uses): (usize, usize),
+    files: &[FileScope<'_>],
 ) -> Option<String> {
+    let find = || format!("find_references of this {noun} with path_prefix {file} and line {line}");
     let held = match (reads, uses) {
-        (0, 0) => return None,
-        (0, 1) => "finds 1 recorded use of it beside calls, outside its own lines".to_owned(),
-        (0, _) => format!("finds {uses} recorded uses of it beside calls, outside its own lines"),
-        _ => format!("lists {}", values_held(reads)),
+        (0, 0) => None,
+        (0, 1) => Some("finds 1 recorded use of it beside calls, outside its own lines".to_owned()),
+        (0, _) => Some(format!(
+            "finds {uses} recorded uses of it beside calls, outside its own lines"
+        )),
+        _ => Some(format!("lists {}", values_held(reads))),
     };
-    Some(format!(
-        "{counted} counts callers alone - find_references of this {noun} with path_prefix {file} and line {line} {held}"
-    ))
+    let top_level = match files.len() {
+        0 => None,
+        1 => Some(format!("1 file whose top level {}", uses_it(files))),
+        count => Some(format!("{count} files whose top level {}", uses_it(files))),
+    };
+    match (held, top_level) {
+        (None, None) => None,
+        (Some(held), None) => Some(format!(
+            "{counted} counts callers alone - {} {held}",
+            find()
+        )),
+        (Some(held), Some(top_level)) => Some(format!(
+            "{counted} counts callers alone - {} {held}, and {top_level}",
+            find()
+        )),
+        (None, Some(top_level)) => {
+            let listed = format!("{} lists {top_level}", find());
+            let named = one_or_two(files)
+                .map(|files_at| format!("the top level of {files_at} {}", uses_it(files)))
+                .filter(|named| named.len() <= listed.len());
+            Some(format!(
+                "{counted} counts definitions alone - {}",
+                named.unwrap_or(listed)
+            ))
+        }
+    }
 }
 
 /// The line that says no reach of an answer counts a use of a type of `family`, whose graph records none.
@@ -1269,6 +1302,7 @@ pub(crate) fn change(
 /// records the uses of a symbol of its kind.
 fn seed(seed: &Seed<'_>, recorded: bool) -> String {
     let symbol = &seed.symbol;
+    let files = top_level_users(symbol, &seed.file_scope);
     let element = named("seed", symbol)
         .optional("role", role(symbol.flags))
         .attr("kind", kind(symbol.kind))
@@ -1279,7 +1313,7 @@ fn seed(seed: &Seed<'_>, recorded: bool) -> String {
         .attr("reach", seed.reach)
         .optional(
             "reach_band",
-            (recorded && seed.type_uses == 0).then(|| seed.band.label()),
+            (recorded && seed.type_uses == 0 && files.is_empty()).then(|| seed.band.label()),
         )
         .count("turned_away", seed.turned_away)
         .count("unexpanded", seed.unexpanded);
@@ -1324,6 +1358,7 @@ fn seed(seed: &Seed<'_>, recorded: bool) -> String {
         &format!("reach={}", seed.reach),
         picked,
         (seed.value_reads, seed.type_uses),
+        &files,
     );
     let dirs = (!seed.consumer_dirs.is_empty()).then(|| {
         listed_of(
@@ -1501,7 +1536,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
     });
     let cut = (kept.len() > listed).then(|| LIMIT_CUT.to_owned());
     let picked = ("symbol", "its file", root.line);
-    let held = unwalked_uses("total", picked, (walk.value_reads, 0));
+    let held = unwalked_uses("total", picked, (walk.value_reads, 0), &[]);
     let stopped = stopped_walk(
         walk,
         ("find_callers", "caller"),

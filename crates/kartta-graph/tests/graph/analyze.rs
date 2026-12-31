@@ -419,6 +419,35 @@ fn each_symbol_lists_the_files_whose_top_level_names_it_and_sees_it() {
 }
 
 #[test]
+fn a_seed_lists_the_files_whose_top_level_names_it_as_its_segment_does() {
+    let graph = graph_reading_included_values(vec![
+        File::new("lib/limits.h").function("clamp", (3, 5)),
+        File::new("app/boot.c")
+            .includes("lib/limits.h")
+            .function("run", (1, 3))
+            .calls(0, "clamp", 2)
+            .calls(FILE_SCOPE.0, "clamp", 6),
+        File::new("tools/other.c").calls(FILE_SCOPE.0, "clamp", 2),
+    ]);
+    let region = [Region::new("lib/limits.h", 1..=5)];
+
+    for (floor, listed) in [(0, 1), (75, 0)] {
+        let limits = Limits::new(3).with_min_confidence(floor);
+        let segment = (graph.analyze_segment("lib/limits.h", 1..=5, limits)).expect("held");
+        let change = graph.analyze_change(&region, limits);
+        let (symbol, seed) = (&segment.symbols[0], &change.seeds[0]);
+
+        assert_eq!(seed.file_scope, symbol.file_scope);
+        assert_eq!(seed.file_scope.len(), listed, "at a floor of {floor}");
+        assert_eq!(seed.file_scope_below_confidence, 1 - listed);
+        assert_eq!(
+            seed.reach, listed,
+            "the call in run alone, not the one below it"
+        );
+    }
+}
+
+#[test]
 fn a_seed_of_a_constant_lists_its_users_and_reaches_their_callers() {
     let graph = limit_read_and_written();
 
