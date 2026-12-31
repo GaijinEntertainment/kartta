@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use kartta_lang::{Access, RawExtraction, Receiver, SymbolId, SymbolKind};
+use tree_sitter::Node;
 
 use super::last_name;
 
@@ -28,35 +29,35 @@ pub(crate) type Pending = (usize, bool, Vec<SymbolId>, Spelled);
 
 /// What a using alias stands for.
 #[derive(Clone)]
-struct Alias {
+pub(super) struct Alias {
     /// The type or the namespace the directive names, as written, or what that name stands for where it is an alias.
-    target: String,
-    /// The class a value of that type is of, qualified as written and followed by its last name's type arguments.
-    class: String,
+    pub(super) target: String,
+    /// The class a value of that type is of, qualified as written and followed by its last name's type arguments, or
+    /// `target` where a receiver names none.
+    pub(super) class: String,
+    /// The type, as [`crate::arguments::whole`] writes it.
+    pub(super) ty: String,
 }
 
 /// The names a C# file gives types and their members, which its calls and uses are read through once the walk has
 /// seen the whole file.
 #[derive(Default)]
-pub(crate) struct Names {
+pub(crate) struct Names<'t> {
     /// What each alias of a using directive stands for, by the alias.
     aliases: HashMap<String, Alias>,
-    /// The type each field and property is declared as, as written, by its own name, by the qualified name of its
-    /// type.
-    fields: HashMap<String, HashMap<String, String>>,
+    /// The type each field and property is declared as, as written and as its node, by its own name, by the qualified
+    /// name of its type.
+    fields: HashMap<String, HashMap<String, (String, Node<'t>)>>,
 }
 
-impl Names {
+impl<'t> Names<'t> {
     // constraint: a using alias is in scope in the directives of the namespaces inside its own, C# standard
     // `namespaces.md` 14.6.2, which the walk reaches after it
-    /// Takes the using alias `alias` for the type or namespace `target`, as written, a value of which is of the class
-    /// `class`, `None` where it is of none a receiver names; for what `target` stands for where it is an alias itself.
-    pub(crate) fn alias(&mut self, alias: &str, target: &str, class: Option<String>) {
-        let read = (self.aliases.get(target).cloned()).unwrap_or_else(|| Alias {
-            target: target.to_owned(),
-            class: class.unwrap_or_else(|| target.to_owned()),
-        });
-        self.aliases.insert(alias.to_owned(), read);
+    /// Takes the using alias `alias` for what its directive writes, or for what the target of that stands for where it
+    /// is an alias itself.
+    pub(super) fn alias(&mut self, alias: String, written: Alias) {
+        let read = (self.aliases.get(&written.target).cloned()).unwrap_or(written);
+        self.aliases.insert(alias, read);
     }
 
     pub(crate) fn has_aliases(&self) -> bool {
@@ -68,16 +69,34 @@ impl Names {
         self.aliases.get(alias).map(|alias| alias.target.as_str())
     }
 
-    pub(crate) fn declare_field(&mut self, owner: &str, name: &str, written: &str) {
+    /// The type the using alias `alias` stands for, as [`crate::arguments::whole`] writes it.
+    pub(crate) fn aliased_type(&self, alias: &str) -> Option<&str> {
+        self.aliases.get(alias).map(|alias| alias.ty.as_str())
+    }
+
+    pub(crate) fn declare_field(
+        &mut self,
+        owner: &str,
+        name: &str,
+        (written, ty): (&str, Node<'t>),
+    ) {
         self.fields
             .entry(owner.to_owned())
             .or_default()
-            .insert(name.to_owned(), written.to_owned());
+            .insert(name.to_owned(), (written.to_owned(), ty));
+    }
+
+    /// The node of the type the type `owner` declares its field or property `name` as.
+    pub(crate) fn member_type(&self, owner: &str, name: &str) -> Option<Node<'t>> {
+        self.fields.get(owner)?.get(name).map(|&(_, ty)| ty)
     }
 
     /// The type the type `owner` declares its field or property `name` as.
     fn declared_field(&self, owner: &str, name: &str) -> Option<&str> {
-        self.fields.get(owner)?.get(name).map(String::as_str)
+        self.fields
+            .get(owner)?
+            .get(name)
+            .map(|(written, _)| written.as_str())
     }
 
     // constraint: a using alias stands for the type or the namespace it names, C# standard `namespaces.md` 14.6.2
@@ -121,7 +140,7 @@ impl Names {
 /// What a file declares, read once the walk has seen all of it.
 struct Declared<'w> {
     raw: &'w RawExtraction,
-    names: &'w Names,
+    names: &'w Names<'w>,
 }
 
 impl Declared<'_> {
@@ -174,7 +193,7 @@ impl Declared<'_> {
 /// uses whose receiver waits.
 pub(crate) fn finish(
     mut raw: RawExtraction,
-    names: &Names,
+    names: &Names<'_>,
     parents: Vec<(SymbolId, Vec<String>)>,
     pending: Vec<Pending>,
 ) -> RawExtraction {
@@ -240,7 +259,7 @@ fn without_arguments(written: &str) -> &str {
 }
 
 /// Whether a type around the symbol `qualified` declares a field or a property `name`.
-fn names_a_member_around(names: &Names, qualified: &str, name: &str) -> bool {
+fn names_a_member_around(names: &Names<'_>, qualified: &str, name: &str) -> bool {
     let mut owner = qualified;
     while let Some((around, _)) = owner.rsplit_once('.') {
         if names.declared_field(around, name).is_some() {

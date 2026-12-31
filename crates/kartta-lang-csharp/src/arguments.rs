@@ -3,11 +3,13 @@
 use std::borrow::Cow;
 
 use kartta_lang::IsBelow;
-use kartta_lang::tree::{named_child_nodes, preorder, uncommented};
+use kartta_lang::arguments::UNKNOWN;
+use kartta_lang::tree::{named_child_nodes, preorder, text, uncommented};
 use tree_sitter::Node;
 
-use crate::overrides::{is_type_parameter, tokens, top_level, without_type_arguments};
+use crate::overrides::{is_type_parameter, system_type, tokens, top_level, without_type_arguments};
 use crate::walk::names::Names;
+use crate::walk::{name_text, with_arity};
 
 /// The declarations that may declare type parameters a type written inside them names.
 const DECLARES_TYPE_PARAMETERS: &[&str] = &[
@@ -29,7 +31,7 @@ const DECLARES_A_TYPE: &[&str] = &["class", "struct", "interface", "record", "en
 /// where it is an array, a tuple, a pointer or a function pointer, and a type parameter of a declaration around `node`
 /// is written `?` wherever it stands, `<List<?>>`; a name `names` reads as a using alias is read as the type it stands
 /// for. `None` for a type that writes no arguments, or none but `?`.
-pub(crate) fn written(node: Node<'_>, source: &[u8], names: &Names) -> Option<String> {
+pub(crate) fn written(node: Node<'_>, source: &[u8], names: &Names<'_>) -> Option<String> {
     let arguments = match node.kind() {
         "generic_name" => {
             named_child_nodes(node).find(|part| part.kind() == "type_argument_list")?
@@ -70,8 +72,122 @@ pub(crate) fn written(node: Node<'_>, source: &[u8], names: &Names) -> Option<St
     known.then_some(spelled)
 }
 
+/// The type `node` writes, as [`kartta_lang::arguments`] writes one: by the name the graph holds each of its types
+/// under, a predefined type's keyword read as its `System` type and a using alias as what it stands for, with its type
+/// arguments, its array ranks and its `?`, and a name `is_variable` takes as a type parameter; [`UNKNOWN`] for `var`.
+pub(crate) fn whole(
+    node: Node<'_>,
+    source: &[u8],
+    names: &Names<'_>,
+    is_variable: &dyn Fn(&str) -> bool,
+) -> String {
+    let mut writer = Writer {
+        source,
+        names,
+        is_variable,
+        written: String::new(),
+    };
+    writer.ty(node);
+    writer.written
+}
+
+struct Writer<'w> {
+    source: &'w [u8],
+    names: &'w Names<'w>,
+    is_variable: &'w dyn Fn(&str) -> bool,
+    written: String,
+}
+
+impl Writer<'_> {
+    fn ty(&mut self, node: Node<'_>) {
+        match node.kind() {
+            "predefined_type" => self.written += system_type(&text(node, self.source)),
+            "identifier" => {
+                let name = name_text(node, self.source);
+                if (self.is_variable)(&name) {
+                    self.written.push('$');
+                    self.written += &name;
+                } else {
+                    self.written += self.names.aliased_type(&name).unwrap_or(&name);
+                }
+            }
+            "generic_name" => {
+                let mut parts = named_child_nodes(node);
+                let name = parts.find(|part| part.kind() == "identifier");
+                let arguments = parts.find(|part| part.kind() == "type_argument_list");
+                let name = name.map_or_else(String::new, |name| name_text(name, self.source));
+                // constraint: `T?` is shorthand for `System.Nullable<T>`, C# standard `types.md` 8.3.12
+                let underlying = arguments.filter(|_| name == "Nullable");
+                if let Some(ty) = underlying.and_then(|arguments| arguments.named_child(0)) {
+                    self.ty(ty);
+                    self.written.push('?');
+                    return;
+                }
+                self.written += &with_arity(name, arguments);
+                if let Some(arguments) = arguments {
+                    self.list(arguments, ['<', '>']);
+                }
+            }
+            "array_type" => self.array(node),
+            "nullable_type" => {
+                self.field(node, "type");
+                self.written.push('?');
+            }
+            "pointer_type" => {
+                self.field(node, "type");
+                self.written.push('*');
+            }
+            "qualified_name" | "alias_qualified_name" => self.field(node, "name"),
+            "ref_type" | "scoped_type" | "tuple_element" => self.field(node, "type"),
+            "tuple_type" => self.list(node, ['(', ')']),
+            _ => self.written += UNKNOWN,
+        }
+    }
+
+    fn field(&mut self, node: Node<'_>, field: &str) {
+        match node.child_by_field_name(field) {
+            Some(ty) => self.ty(ty),
+            None => self.written += UNKNOWN,
+        }
+    }
+
+    fn list(&mut self, node: Node<'_>, [open, close]: [char; 2]) {
+        self.written.push(open);
+        for (at, part) in named_child_nodes(node).enumerate() {
+            if at > 0 {
+                self.written.push(',');
+            }
+            self.ty(part);
+        }
+        self.written.push(close);
+    }
+
+    // constraint: the first of several rank specifiers is the outermost array's, C# standard `arrays.md` 17.2.1, and
+    // the text of a type writes it last
+    fn array(&mut self, node: Node<'_>) {
+        let mut ranks = String::new();
+        let mut of = Some(node);
+        while let Some(array) = of.filter(|of| of.kind() == "array_type") {
+            let rank = (array.child_by_field_name("rank")).map(|rank| text(rank, self.source));
+            ranks.push('[');
+            ranks.extend(
+                rank.iter()
+                    .flat_map(|rank| rank.chars())
+                    .filter(|&c| c == ','),
+            );
+            ranks.push(']');
+            of = array.child_by_field_name("type");
+        }
+        match of {
+            Some(ty) => self.ty(ty),
+            None => self.written += UNKNOWN,
+        }
+        self.written += &ranks;
+    }
+}
+
 /// The names of the type parameters that the declarations around `node` declare.
-fn type_parameters_around<'s>(node: Node<'_>, source: &'s [u8]) -> Vec<&'s [u8]> {
+pub(crate) fn type_parameters_around<'s>(node: Node<'_>, source: &'s [u8]) -> Vec<&'s [u8]> {
     std::iter::successors(node.parent(), Node::parent)
         .filter(|at| DECLARES_TYPE_PARAMETERS.contains(&at.kind()))
         .flat_map(|at| named_child_nodes(at).filter(|part| part.kind() == "type_parameter_list"))
@@ -87,7 +203,7 @@ fn type_parameters_around<'s>(node: Node<'_>, source: &'s [u8]) -> Vec<&'s [u8]>
 /// The text of `node`, a type or the base types of a declaration, without its comments and with the type it stands for
 /// in the place of each name that `names` reads as a using alias; `None` where it holds no such name. A qualified
 /// name stays as written, since the comparison of two types reads its last name alone.
-pub(crate) fn unaliased(node: Node<'_>, source: &[u8], names: &Names) -> Option<String> {
+pub(crate) fn unaliased(node: Node<'_>, source: &[u8], names: &Names<'_>) -> Option<String> {
     if !names.has_aliases() {
         return None;
     }

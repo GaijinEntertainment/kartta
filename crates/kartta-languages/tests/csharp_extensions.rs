@@ -296,7 +296,7 @@ fn a_call_through_the_class_binds_a_method_that_extends_no_type_ahead_of_an_exte
         })
         .collect();
 
-    assert_eq!(bound, [("Fx.Sync.Run", 7, confidence::INCLUDE)]);
+    assert_eq!(bound, [("Fx.Sync.Run", 7, confidence::RECEIVER)]);
 }
 
 #[test]
@@ -445,7 +445,7 @@ fn a_call_binds_the_extension_method_of_the_value_s_own_type_ahead_of_one_of_a_t
         [bound("Fx.L.OnTheOwnType"), bound("Fx.L.OnAConvertedType")],
         [
             vec![("Fx.Seq.Pick", 21, confidence::INCLUDE)],
-            vec![("Fx.Seq.Pick", 19, confidence::INCLUDE)],
+            vec![("Fx.Seq.Pick", 19, confidence::SAME_FILE)],
         ]
     );
 }

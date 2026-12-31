@@ -14,10 +14,12 @@ use tree_sitter::{Node, Tree};
 
 use crate::arguments;
 use crate::overrides::is_name_char;
-use crate::walk::names::{Names, Pending};
+use crate::walk::names::{Alias, Names, Pending};
+use crate::walk::passed::{PendingArguments, Stated};
 
 mod body;
 pub(crate) mod names;
+mod passed;
 
 /// `using a.b;`, its specifier the namespace's name and its one name the namespace whose declaration holds it, where
 /// one does.
@@ -41,10 +43,12 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtrac
         closures: Closures::default(),
         names: Names::default(),
         locals: HashMap::new(),
+        variables: Vec::new(),
         scopes: Vec::new(),
         narrowed: Vec::new(),
         chained: HashSet::new(),
         pending: Vec::new(),
+        pending_arguments: Vec::new(),
         declarators: Vec::new(),
         parents: Vec::new(),
         raw: RawExtraction::default(),
@@ -52,6 +56,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtrac
         accessors: Vec::new(),
     };
     preorder(tree.root_node(), |node| walk.visit(node));
+    passed::finish(&mut walk.raw, &walk.names, source, walk.pending_arguments);
     names::finish(walk.raw, &walk.names, walk.parents, walk.pending)
 }
 
@@ -60,50 +65,65 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], generated: bool) -> RawExtrac
 type OpenNamespace = (usize, String);
 
 /// A type declaration whose body is open at the node the walk visits.
-struct OpenType {
+struct OpenType<'s, 't> {
     id: SymbolId,
     start: usize,
     end: usize,
     qualified: String,
     name: String,
+    /// The type of its `this`, as [`arguments::whole`] writes it.
+    this: String,
+    /// The names of which its body declares several methods.
+    overloaded: HashSet<&'s [u8]>,
     /// The simple name of the class it derives from, the first type its base list names.
     base: Option<String>,
     members_public: bool,
     /// Its primary constructor's parameters, each with the type it declares where the walk can name it.
-    parameters: Vec<(String, Option<String>)>,
+    parameters: Vec<(String, Local<'t>)>,
     /// Whether it is a record, whose primary constructor's parameters are its properties too.
     record: bool,
 }
 
+/// A local, a parameter or a member the walk knows the type of.
+#[derive(Clone, Default)]
+struct Local<'t> {
+    /// The class a value of it is of, as a receiver names it, where the walk can name it.
+    class: Option<String>,
+    stated: Stated<'t>,
+}
+
 /// A local whose scope is open: the byte its scope ends at, its name, and what the name was bound to before, which
 /// the walk restores as it leaves the scope.
-type Scope = (usize, String, Option<Option<String>>);
+type Scope<'t> = (usize, String, Option<Local<'t>>);
 
 /// A simple name a type test narrows, or a local that writes its type and is set to `this` narrows for its calls: the
 /// bytes it holds over, the name, the type it narrows the name to, and the count of scopes open at the test or the
 /// declaration, past which a local of the name shadows it.
 type Narrowed = (Range<usize>, String, String, usize);
 
-struct Walk<'s> {
+struct Walk<'s, 't> {
     source: &'s [u8],
     flags: SymbolFlags,
     namespaces: Vec<OpenNamespace>,
-    types: Vec<OpenType>,
+    types: Vec<OpenType<'s, 't>>,
     /// The symbols whose declaration is open at the node the walk visits, with the byte each ends at.
     sites: Vec<(Range<usize>, SymbolId)>,
     closures: Closures,
-    names: Names,
+    names: Names<'t>,
     /// The locals and parameters in scope at the node the walk visits, with the type each is declared as where the
     /// walk can name it.
-    locals: HashMap<String, Option<String>>,
+    locals: HashMap<String, Local<'t>>,
+    /// The type parameters in scope at the node the walk visits, by the byte the scope of each ends at.
+    variables: Vec<(usize, String)>,
     /// The locals whose scope is open, innermost last.
-    scopes: Vec<Scope>,
+    scopes: Vec<Scope<'t>>,
     /// The simple names a type test or a local's `this` initializer narrows for calls, innermost last.
     narrowed: Vec<Narrowed>,
     /// The `&&` expressions inside a chain whose type tests the walk read at the chain's head, by their node ids, until
     /// the walk reaches each.
     chained: HashSet<usize>,
     pending: Vec<Pending>,
+    pending_arguments: Vec<PendingArguments>,
     /// The fields of the field declaration the walk is in whose declarators it has not reached yet, by the byte each
     /// declarator starts at.
     declarators: Vec<(usize, SymbolId)>,
@@ -117,11 +137,14 @@ struct Walk<'s> {
     accessors: Vec<(Range<usize>, Accessor)>,
 }
 
-impl Walk<'_> {
-    fn visit(&mut self, node: Node<'_>) -> bool {
+impl<'s, 't> Walk<'s, 't> {
+    fn visit(&mut self, node: Node<'t>) -> bool {
         let start = node.start_byte();
         while self.types.last().is_some_and(|open| open.end <= start) {
             self.types.pop();
+        }
+        while self.variables.last().is_some_and(|&(end, _)| end <= start) {
+            self.variables.pop();
         }
         while self.namespaces.last().is_some_and(|&(end, _)| end <= start) {
             self.namespaces.pop();
@@ -195,7 +218,7 @@ impl Walk<'_> {
 
     /// Visits `node` inside a symbol's declaration, and marks each call and each use it records that a closure inside
     /// that declaration holds, or a body of an accessor of the property it declares.
-    fn body_in_closures(&mut self, node: Node<'_>) -> bool {
+    fn body_in_closures(&mut self, node: Node<'t>) -> bool {
         let (calls, uses) = (self.raw.calls.len(), self.raw.uses.len());
         let goes_on = self.body(node);
         let holder_start = self.sites.last().map_or(0, |(span, _)| span.start);
@@ -292,8 +315,12 @@ impl Walk<'_> {
         spec.retain(|c| !c.is_whitespace());
         let (form, names) = if let Some(alias) = alias {
             let alias = name_text(alias, self.source);
-            let class = self.value_type(target);
-            self.names.alias(&alias, &spec, class);
+            let written = Alias {
+                target: spec.clone(),
+                class: self.value_type(target).unwrap_or_else(|| spec.clone()),
+                ty: arguments::whole(target, self.source, &self.names, &|_| false),
+            };
+            self.names.alias(alias.clone(), written);
             (ALIAS_USING, vec![alias])
         } else {
             let is_static = child_nodes(node).any(|part| part.kind() == "static");
@@ -314,7 +341,7 @@ impl Walk<'_> {
 
     /// The type whose body declares `node` as a member, or `None` for a declaration inside a body of code, which
     /// makes no symbol.
-    fn owner_of(&self, node: Node<'_>) -> Option<&OpenType> {
+    fn owner_of(&self, node: Node<'_>) -> Option<&OpenType<'s, 't>> {
         let body = node.parent()?;
         if !matches!(
             body.kind(),
@@ -339,7 +366,7 @@ impl Walk<'_> {
         })
     }
 
-    fn type_declaration(&mut self, node: Node<'_>) {
+    fn type_declaration(&mut self, node: Node<'t>) {
         let top_level = Self::in_namespace(node);
         if !top_level && self.owner_of(node).is_none() {
             return;
@@ -390,6 +417,8 @@ impl Walk<'_> {
         }
         let id = self.raw.push_symbol(symbol);
         self.open_site(node, id);
+        let around = self.variables.len();
+        self.open_variables(node);
 
         if node.kind() == "delegate_declaration" {
             return;
@@ -406,12 +435,15 @@ impl Walk<'_> {
         if !parents.is_empty() {
             self.parents.push((id, parents));
         }
+        let this = constructed_by_itself(&name, &self.variables[around..]);
         self.types.push(OpenType {
             id,
             start: node.start_byte(),
             end: node.end_byte(),
             qualified,
             name,
+            this,
+            overloaded: overloaded_names(node, self.source),
             base,
             members_public: kind == SymbolKind::Interface,
             parameters: Vec::new(),
@@ -422,7 +454,7 @@ impl Walk<'_> {
 
     // constraint: a constructor is named as its class, and a finalizer as its class after a `~`, C# standard
     // `classes.md` 15.11 and 15.13; an operator is named by the operator it declares, an indexer `this`
-    fn method(&mut self, node: Node<'_>) {
+    fn method(&mut self, node: Node<'t>) {
         let Some(owner) = self.owner_of(node) else {
             return;
         };
@@ -458,6 +490,14 @@ impl Walk<'_> {
                 parameter_counts(parameters, this_type.is_some())
             });
         let extended = this_type.and_then(|ty| self.extended_class(node, ty));
+        self.open_variables(node);
+        let is_overloaded = (node.child_by_field_name("name")).is_some_and(|name| {
+            (self.types.last())
+                .is_some_and(|owner| owner.overloaded.contains(&self.source[name.byte_range()]))
+        });
+        if let Some(parameters) = parameters.filter(|_| is_overloaded) {
+            symbol.parameter_types = Some(self.parameter_types(node, parameters));
+        }
         let id = self.raw.push_symbol(symbol);
         if let Some(extended) = extended {
             self.parents.push((id, vec![extended]));
@@ -494,7 +534,7 @@ impl Walk<'_> {
         }
     }
 
-    fn property(&mut self, node: Node<'_>) {
+    fn property(&mut self, node: Node<'t>) {
         let Some(owner) = self.owner_of(node) else {
             return;
         };
@@ -506,11 +546,10 @@ impl Walk<'_> {
         };
         let (type_name, owner_name) = (owner.qualified.clone(), owner.name.clone());
         let exported = member_exported(node, owner);
-        if let Some(written) = node
-            .child_by_field_name("type")
-            .and_then(|ty| self.value_type(ty))
+        if let Some(ty) = node.child_by_field_name("type")
+            && let Some(written) = self.value_type(ty)
         {
-            self.names.declare_field(&type_name, &name, &written);
+            (self.names).declare_field(&type_name, &name, (&written, ty));
         }
         let mut symbol = self.symbol(node, &name, SymbolKind::Field);
         symbol.qualified_name = format!("{type_name}.{name}");
@@ -536,9 +575,8 @@ impl Walk<'_> {
     // member of its name, C# standard `classes.md`:6114; outside a record the parameter is no member, so a read of its
     // name there records no use
     /// The type the primary constructor of the innermost type declares its parameter `name` as, where the byte `at` is
-    /// in a member initializer of that type and the type's constructor declares one; `Some(None)` where the walk cannot
-    /// name its type.
-    fn initializer_parameter(&self, at: usize, name: &str) -> Option<&Option<String>> {
+    /// in a member initializer of that type and the type's constructor declares one.
+    fn initializer_parameter(&self, at: usize, name: &str) -> Option<&Local<'t>> {
         if !self.initializer.contains(&at) {
             return None;
         }
@@ -548,7 +586,7 @@ impl Walk<'_> {
             .find_map(|(parameter, written)| (parameter == name).then_some(written))
     }
 
-    fn fields(&mut self, node: Node<'_>) {
+    fn fields(&mut self, node: Node<'t>) {
         let Some(owner) = self.owner_of(node) else {
             return;
         };
@@ -565,7 +603,7 @@ impl Walk<'_> {
         let declared = declared.as_deref().unwrap_or_default();
         let written = declaration
             .child_by_field_name("type")
-            .and_then(|ty| self.value_type(ty));
+            .and_then(|ty| Some((self.value_type(ty)?, ty)));
         for declarator in
             named_child_nodes(declaration).filter(|part| part.kind() == "variable_declarator")
         {
@@ -579,8 +617,8 @@ impl Walk<'_> {
             symbol.exported = exported;
             let as_written = String::from_utf8_lossy(&self.source[name_node.byte_range()]);
             symbol.signature = Some(format!("{declared} {as_written}"));
-            if let Some(written) = &written {
-                self.names.declare_field(&qualifier, &name, written);
+            if let Some((written, ty)) = &written {
+                (self.names).declare_field(&qualifier, &name, (written, *ty));
             }
             let id = self.raw.push_symbol(symbol);
             if self.declarators.is_empty() {
@@ -615,7 +653,7 @@ impl Walk<'_> {
     // a field, and a member of its name declared after it takes its place; a record's positional parameters are its
     // public properties too, Roslyn `SynthesizedRecordPropertySymbol.cs`:32; a partial type's body is that of every
     // part, `classes.md`:991, so another part reads its parameters through a private field the walk declares for each
-    fn primary_parameters(&mut self, node: Node<'_>, parameters: Option<Node<'_>>) {
+    fn primary_parameters(&mut self, node: Node<'t>, parameters: Option<Node<'t>>) {
         let Some(parameters) = parameters else {
             return;
         };
@@ -635,14 +673,12 @@ impl Walk<'_> {
             else {
                 continue;
             };
-            let written = parameter
-                .child_by_field_name("type")
-                .and_then(|ty| self.value_type(ty));
-            if let Some(written) = &written {
-                self.names.declare_field(&qualifier, &name, written);
+            let local = self.declared_as(parameter.child_by_field_name("type"));
+            if let (Some(written), Stated::Type(ty)) = (&local.class, &local.stated) {
+                (self.names).declare_field(&qualifier, &name, (written, *ty));
             }
             if let Some(open) = self.types.last_mut() {
-                open.parameters.push((name.clone(), written));
+                open.parameters.push((name.clone(), local));
             }
             if !declared {
                 continue;
@@ -750,11 +786,32 @@ fn accessor_bodies(property: Node<'_>) -> impl Iterator<Item = (Range<usize>, Ac
         .chain(expression)
 }
 
+/// The type of `this` in the type `name`, which declares the type parameters `variables`, as [`arguments::whole`]
+/// writes it.
+fn constructed_by_itself(name: &str, variables: &[(usize, String)]) -> String {
+    let variables = variables.iter().map(|(_, variable)| format!("${variable}"));
+    (variables.reduce(|list, variable| list + "," + &variable))
+        .map_or_else(|| name.to_owned(), |list| format!("{name}<{list}>"))
+}
+
+/// The names of which the body of the type `node` declares several methods.
+fn overloaded_names<'s>(node: Node<'_>, source: &'s [u8]) -> HashSet<&'s [u8]> {
+    let mut seen = HashSet::new();
+    named_child_nodes(node)
+        .filter(|part| part.kind() == "declaration_list")
+        .flat_map(named_child_nodes)
+        .filter(|member| member.kind() == "method_declaration")
+        .filter_map(|method| method.child_by_field_name("name"))
+        .map(|name| &source[name.byte_range()])
+        .filter(|name| !seen.insert(*name))
+        .collect()
+}
+
 // constraint: interface and enumeration members are public unless an interface member says otherwise, a class or
 // struct member defaults to private, C# standard `basic-concepts.md`:359-364, and a member is visible outside its
 // assembly only when it is public, protected or protected internal; an explicit interface implementation is reached
 // through its interface
-fn member_exported(node: Node<'_>, owner: &OpenType) -> bool {
+fn member_exported(node: Node<'_>, owner: &OpenType<'_, '_>) -> bool {
     if owner.members_public {
         return !has_modifier(node, "private");
     }
@@ -785,7 +842,7 @@ const NAMES_KEEPING_PREFIX: &[&str] = &["_", "this", "base", "nameof"];
 
 // constraint: the prefix `@` of an identifier is no part of it, C# standard `lexical-structure.md`:544
 /// The name `node` writes, without the prefix `@` of each of its identifiers, `Fx.class` for `Fx.@class`.
-fn name_text(node: Node<'_>, source: &[u8]) -> String {
+pub(crate) fn name_text(node: Node<'_>, source: &[u8]) -> String {
     let written = text(node, source);
     if !written.contains('@') {
         return written;

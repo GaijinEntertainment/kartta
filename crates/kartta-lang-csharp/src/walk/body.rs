@@ -5,14 +5,15 @@ use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
 use super::names::Spelled;
-use super::{Walk, name_text};
+use super::passed::Stated;
+use super::{Local, Walk, name_text};
 use crate::arguments;
 use crate::overrides::system_type;
 
-impl Walk<'_> {
+impl<'t> Walk<'_, 't> {
     /// Records what `node`, inside a symbol's declaration, calls, uses or declares as a local; whether the walk goes on
     /// into its children.
-    pub(super) fn body(&mut self, node: Node<'_>) -> bool {
+    pub(super) fn body(&mut self, node: Node<'t>) -> bool {
         match node.kind() {
             "invocation_expression" => self.invocation(node),
             "object_creation_expression" => self.creation(node),
@@ -26,11 +27,14 @@ impl Walk<'_> {
             | "declaration_expression"
             | "declaration_pattern"
             | "foreach_statement" => self.local_declared(node),
-            "implicit_parameter" => self.bind_local(node, name_text(node, self.source), None),
+            "implicit_parameter" => {
+                self.bind_local(node, name_text(node, self.source), Local::default());
+            }
             "local_function_statement" => {
                 if let (Some(name), Some(scope)) = (node.child_by_field_name("name"), node.parent())
                 {
-                    self.bind_local(scope, name_text(name, self.source), None);
+                    self.open_variables(node);
+                    self.bind_local(scope, name_text(name, self.source), Local::default());
                 }
             }
             "member_access_expression" => self.member_access(node),
@@ -82,8 +86,8 @@ impl Walk<'_> {
         self.registration(named, &name, node.child_by_field_name("arguments"));
         let mut call = CallRef::new(self.site(), name, None, line(named.start_position().row));
         call.calls_a_method = true;
-        call.arguments = argument_count(node.child_by_field_name("arguments"));
         self.push_call(call, spelled);
+        self.pass(Some(named), node.child_by_field_name("arguments"));
     }
 
     // constraint: Microsoft.Extensions.DependencyInjection constructs the implementation type a registration names
@@ -228,28 +232,33 @@ impl Walk<'_> {
     // `ServiceProviderServiceExtensions.cs`:21 and :61 at v10.0.1
     /// The type the expression `node` writes for its own value: the class an object creation names, the type a cast or
     /// an `as` expression converts to, and the type argument of a `GetService<T>` or `GetRequiredService<T>` call.
-    fn expression_type(&self, node: Node<'_>) -> Option<String> {
+    pub(super) fn expression_type_node<'n>(&self, node: Node<'n>) -> Option<Node<'n>> {
         match node.kind() {
             "parenthesized_expression" => named_child_nodes(node)
                 .next()
-                .and_then(|inner| self.expression_type(inner)),
-            "object_creation_expression" => node
-                .child_by_field_name("type")
-                .and_then(|ty| self.type_written(ty)),
-            "cast_expression" => node
-                .child_by_field_name("type")
-                .and_then(|ty| self.value_type(ty)),
-            "as_expression" => node
-                .child_by_field_name("right")
-                .and_then(|ty| self.value_type(ty)),
+                .and_then(|inner| self.expression_type_node(inner)),
+            "object_creation_expression" | "cast_expression" => node.child_by_field_name("type"),
+            "as_expression" => node.child_by_field_name("right"),
             "invocation_expression" => self.service_located(node),
             _ => None,
         }
     }
 
+    /// The class the type [`Self::expression_type_node`] finds names.
+    fn expression_type(&self, node: Node<'_>) -> Option<String> {
+        let ty = self.expression_type_node(node)?;
+        let is_created =
+            (ty.parent()).is_some_and(|parent| parent.kind() == "object_creation_expression");
+        if is_created {
+            self.type_written(ty)
+        } else {
+            self.value_type(ty)
+        }
+    }
+
     /// The service type a `provider.GetService<T>()` or `provider.GetRequiredService<T>()` call written as `call` asks
     /// for.
-    fn service_located(&self, call: Node<'_>) -> Option<String> {
+    fn service_located<'n>(&self, call: Node<'n>) -> Option<Node<'n>> {
         let method = call
             .child_by_field_name("function")
             .filter(|function| function.kind() == "member_access_expression")?
@@ -261,11 +270,7 @@ impl Walk<'_> {
         }
         let mut arguments = named_child_nodes(parts.next()?);
         let service = arguments.next()?;
-        arguments
-            .next()
-            .is_none()
-            .then(|| self.value_type(service))
-            .flatten()
+        arguments.next().is_none().then_some(service)
     }
 
     fn identifier_spelled(&self, at: usize, name: &str) -> Spelled {
@@ -274,8 +279,7 @@ impl Walk<'_> {
             .get(name)
             .or_else(|| self.initializer_parameter(at, name))
         {
-            Some(Some(ty)) => Spelled::Type(ty.clone()),
-            Some(None) => Spelled::Value,
+            Some(local) => (local.class.clone()).map_or(Spelled::Value, Spelled::Type),
             None if starts_upper(name) => Spelled::Named(name.to_owned()),
             None => Spelled::Field(name.to_owned()),
         }
@@ -487,7 +491,7 @@ impl Walk<'_> {
         self.push_use(site, access, None);
     }
 
-    fn locals_declared(&mut self, node: Node<'_>) {
+    fn locals_declared(&mut self, node: Node<'t>) {
         if node.parent().is_some_and(|parent| {
             matches!(
                 parent.kind(),
@@ -496,9 +500,7 @@ impl Walk<'_> {
         }) {
             return;
         }
-        let written = node
-            .child_by_field_name("type")
-            .and_then(|ty| self.value_type(ty));
+        let written = self.declared_as(node.child_by_field_name("type"));
         for declarator in
             named_child_nodes(node).filter(|part| part.kind() == "variable_declarator")
         {
@@ -515,11 +517,16 @@ impl Walk<'_> {
             let own = (child_nodes(declarator).any(|value| value.kind() == "this"))
                 .then(|| self.types.last().map(|open| open.name.clone()))
                 .flatten();
-            let ty = (written.clone()).or_else(|| own.clone()).or_else(|| {
+            let class = (written.class.clone()).or_else(|| own.clone()).or_else(|| {
                 named_child_nodes(declarator).find_map(|value| self.expression_type(value))
             });
-            self.bind_local(node, name.clone(), ty);
-            if written.is_some()
+            let stated = match &written.stated {
+                Stated::Nothing => (named_child_nodes(declarator).nth(1))
+                    .map_or(Stated::Nothing, |value| self.initialized(value)),
+                stated => stated.clone(),
+            };
+            self.bind_local(node, name.clone(), Local { class, stated });
+            if written.class.is_some()
                 && let Some(own) = own
             {
                 let end = self.scopes.last().map_or(usize::MAX, |(end, ..)| *end);
@@ -601,7 +608,7 @@ impl Walk<'_> {
         }
     }
 
-    fn local_declared(&mut self, node: Node<'_>) {
+    fn local_declared(&mut self, node: Node<'t>) {
         let name = match node.kind() {
             "foreach_statement" => node.child_by_field_name("left"),
             _ => node.child_by_field_name("name"),
@@ -609,16 +616,22 @@ impl Walk<'_> {
         let Some(name) = name.filter(|name| name.kind() == "identifier") else {
             return;
         };
-        let ty = node
-            .child_by_field_name("type")
-            .and_then(|ty| self.value_type(ty));
-        self.bind_local(node, name_text(name, self.source), ty);
+        let local = self.declared_as(node.child_by_field_name("type"));
+        self.bind_local(node, name_text(name, self.source), local);
+    }
+
+    /// A local, or a member, declared with the type `ty`, which states none where it is `var`.
+    pub(super) fn declared_as(&self, ty: Option<Node<'t>>) -> Local<'t> {
+        (ty.filter(|ty| ty.kind() != "implicit_type")).map_or_else(Local::default, |ty| Local {
+            class: self.value_type(ty),
+            stated: Stated::Type(ty),
+        })
     }
 
     // constraint: a local's scope is the block, the statement or the lambda that declares it, a parameter's the
     // member, the local function or the lambda it belongs to, C# standard `basic-concepts.md` 7.7.1
     /// Binds the local `name` that `node` declares, to the end of its scope.
-    pub(super) fn bind_local(&mut self, node: Node<'_>, name: String, ty: Option<String>) {
+    pub(super) fn bind_local(&mut self, node: Node<'_>, name: String, local: Local<'t>) {
         let mut scope = Some(node);
         while let Some(at) = scope
             && !matches!(
@@ -646,7 +659,7 @@ impl Walk<'_> {
             scope = at.parent();
         }
         let end = scope.map_or(usize::MAX, |scope| scope.end_byte());
-        let outer = self.locals.insert(name.clone(), ty);
+        let outer = self.locals.insert(name.clone(), local);
         self.scopes.push((end, name, outer));
     }
 
