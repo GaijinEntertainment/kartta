@@ -305,6 +305,14 @@ fn a_call_on_the_result_of_a_function_that_returns_a_union_binds_the_method_of_i
             "const found = await load();\n  return found ? found.area() : 0;",
             "Shape.area",
         ),
+        ("return find()!.area();", "Shape.area"),
+        ("return (find()!).area();", "Shape.area"),
+        ("return (await load())!.area();", "Shape.area"),
+        (
+            "const found = find()!;\n  return found.area();",
+            "Shape.area",
+        ),
+        ("return finder()!.next()!.area();", "Shape.area"),
         ("return mixed(1).area();", "Shape.area"),
         ("return finder()?.next()?.area();", "Shape.area"),
         ("return panel()?.area();", "Board.area"),
@@ -323,6 +331,7 @@ fn a_call_on_an_awaited_union_binds_where_no_other_annotation_spells_the_union()
                 export async function load(): Promise<Shape | null> {}\n";
     for body in [
         "return (await load())?.area();",
+        "return (await load())!.area();",
         "const found = await load();\n  return found?.area();",
     ] {
         assert_eq!(

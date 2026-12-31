@@ -64,7 +64,7 @@ because a value's name names no type. These values are the exceptions and name t
   repository holds none of those types, a call on the variable binds nothing; a single type the repository holds keeps
   every tier.
 
-A `!` after the name asserts nothing of the type, so `p!` names what `p` names.
+A `!` asserts nothing of the type, so `p!` names what `p` names, and `opened()!` what `opened()` names.
 
 A call on a field of `this`, `this.shape.area()`, names the types a parameter with the field's annotation names. The
 class around the call declares the field, above the call or below it: a static property for a call in a static member,

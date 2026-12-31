@@ -8,7 +8,7 @@ use super::exports::marks_commonjs;
 use super::{Binding, Emitter, Held, Scope, arguments};
 use crate::syntax::{
     call_target, called_on, first_string_argument, function_value, named_child_nodes, start_line,
-    trim_quotes, unquote,
+    trim_quotes, unquote, unwrapped,
 };
 
 const TEST_REGISTRARS: [&str; 11] = [
@@ -216,10 +216,10 @@ impl Emitter<'_> {
     /// none, nor does a bare call of a value or a parameter, or a chain of more than [`PATH_CALLS`] calls.
     pub(super) fn returned_path(&self, value: Node<'_>) -> Option<String> {
         let mut outer_calls = Vec::new();
-        let mut next = value;
+        let mut next = unwrapped(value);
         loop {
             let (call, awaited) = match next.kind() {
-                "await_expression" => (next.named_child(0)?, "?"),
+                "await_expression" => (unwrapped(next.named_child(0)?), "?"),
                 _ => (next, ""),
             };
             if call.kind() != "call_expression" || outer_calls.len() == PATH_CALLS {
@@ -405,15 +405,13 @@ pub(super) const fn names_a_class(kind: SymbolKind) -> bool {
     )
 }
 
-/// The call a member call is written on, awaited or not: `opened()` in `opened().build()`, and `await opened()` in
+/// The call a member call is written on, awaited or not: `opened()` in `opened()!.build()`, and `await opened()` in
 /// `(await opened()).build()`.
 fn called_object(call: Node<'_>) -> Option<Node<'_>> {
-    let mut object = (call.child_by_field_name("function"))
+    let object = (call.child_by_field_name("function"))
         .filter(|function| function.kind() == "member_expression")?
         .child_by_field_name("object")?;
-    while object.kind() == "parenthesized_expression" {
-        object = object.named_child(0)?;
-    }
+    let object = unwrapped(object);
     matches!(object.kind(), "call_expression" | "await_expression").then_some(object)
 }
 

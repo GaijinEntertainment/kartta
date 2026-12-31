@@ -1456,6 +1456,11 @@ fn a_call_on_a_call_s_result_records_the_path_of_the_calls_it_is_written_on() {
          \x20   (await connect()).child().l();\n\
          \x20   function local(): Kartta {\n      return value;\n    }\n    local().m();\n\
          \x20   new Kartta().k();\n\
+         \x20   opened()!.n();\n\
+         \x20   (await connect())!.child()!.o();\n\
+         \x20   const sure = opened()!;\n    sure.p();\n\
+         \x20   (opened()!).q();\n\
+         \x20   const awaited = (await connect()!)!;\n    awaited.r();\n\
          \x20 }\n\
          }\n",
     );
@@ -1481,6 +1486,11 @@ fn a_call_on_a_call_s_result_records_the_path_of_the_calls_it_is_written_on() {
     assert_eq!(receiver_of("k"), Some(""));
     assert_eq!(receiver_of("l"), Some("connect()?::child()"));
     assert_eq!(receiver_of("m"), Some(""));
+    assert_eq!(receiver_of("n"), Some("opened()"));
+    assert_eq!(receiver_of("o"), Some("connect()?::child()"));
+    assert_eq!(receiver_of("p"), Some("opened()"));
+    assert_eq!(receiver_of("q"), Some("opened()"));
+    assert_eq!(receiver_of("r"), Some("connect()?"));
 
     let generated = extracted(
         "src/g.ts",
