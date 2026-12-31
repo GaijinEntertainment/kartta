@@ -52,6 +52,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         module_targets: HashSet::new(),
         module_uses: Vec::new(),
         imported: HashMap::new(),
+        hidden_bases: Vec::new(),
         rebound: HashSet::new(),
         overloads: BTreeMap::new(),
         builtin_calls: Vec::new(),
@@ -70,6 +71,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     emitter.close_frames(usize::MAX);
     emitter.record_module_uses();
     emitter.drop_builtin_calls();
+    emitter.drop_hidden_bases();
     emitter.record_rebound_imports();
     emitter.record_overloads();
 
@@ -115,6 +117,13 @@ struct BareCall<'a> {
     in_closure: bool,
 }
 
+/// A base `class` writes as a bare name, waiting for the scope that binds the name.
+struct BaseName<'a> {
+    class: SymbolId,
+    name: &'a [u8],
+    at: usize,
+}
+
 /// A member call on a name, `call` its place among the file's calls, waiting for the scope that binds the name.
 struct NamedCall<'a> {
     call: usize,
@@ -136,6 +145,7 @@ struct Frame<'a> {
     calls: Vec<BareCall<'a>>,
     named_calls: Vec<NamedCall<'a>>,
     uses: Vec<NameUse<'a>>,
+    bases: Vec<BaseName<'a>>,
 }
 
 impl Frame<'_> {
@@ -217,6 +227,8 @@ struct Emitter<'a> {
     module_uses: Vec<NameUse<'a>>,
     /// Each name an import binds, with the module and the name it writes first.
     imported: HashMap<&'a [u8], Origin<'a>>,
+    /// The bases that a function or a class body around the class binds to a value.
+    hidden_bases: Vec<BaseName<'a>>,
     /// The names bound apart from one import: by imports of several things, by the module to an import and to something
     /// else, or, where a member call is made on the name, by a scope to something else.
     rebound: HashSet<&'a [u8]>,
@@ -253,6 +265,7 @@ impl<'a> Emitter<'a> {
                 let id = self.class(node);
                 if let Some(id) = id {
                     self.define(node, id);
+                    self.await_bases(node, id);
                     // constraint: a decorator is evaluated in the scope around the class, as its bases are
                     // (`Doc/reference/compound_stmts.rst:1261, 1468` of cpython), so the registration is that scope's
                     self.decorator_registrations(node, caller);
@@ -326,7 +339,26 @@ impl<'a> Emitter<'a> {
             calls: Vec::new(),
             named_calls: Vec::new(),
             uses: Vec::new(),
+            bases: Vec::new(),
         });
+    }
+
+    /// Leaves each bare base that `node`, the statement of `class`, writes to the scope that binds its name.
+    fn await_bases(&mut self, node: Node<'_>, class: SymbolId) {
+        let Some(bases) = node.child_by_field_name("superclasses") else {
+            return;
+        };
+        let at = bases.start_byte();
+        let Some(frame) = self.frames.iter().rposition(|frame| frame.holds(at)) else {
+            return;
+        };
+        let names = (written_bases(bases)).filter(|base| base.kind() == IDENTIFIER);
+        let source = self.source;
+        self.frames[frame].bases.extend(names.map(|base| BaseName {
+            class,
+            name: &source[base.byte_range()],
+            at,
+        }));
     }
 
     fn close_frames(&mut self, before: usize) {
@@ -354,6 +386,7 @@ impl<'a> Emitter<'a> {
             calls,
             named_calls,
             uses,
+            bases,
             ..
         }: Frame<'a>,
     ) {
@@ -366,13 +399,18 @@ impl<'a> Emitter<'a> {
             uses,
         );
         let binds_locals = kind == FrameKind::Function || self.in_function();
-        for call in calls {
-            let binding = bindings
-                .iter()
-                .filter(|&&(name, _)| name == call.callee)
+        let binding_of = |bound: &[u8]| {
+            (bindings.iter())
+                .filter(|&&(name, _)| name == bound)
                 .map(|&(_, binding)| binding)
-                .max_by_key(|binding| binding.strength());
-            match binding {
+                .max_by_key(|binding| binding.strength())
+        };
+        for base in bases {
+            let binding = binding_of(base.name);
+            self.settle_base(base, binding);
+        }
+        for call in calls {
+            match binding_of(call.callee) {
                 Some(Binding::Definition(local))
                     if binds_locals || self.imported.contains_key(call.callee) =>
                 {
@@ -402,6 +440,18 @@ impl<'a> Emitter<'a> {
             if bindings.iter().any(binds) {
                 self.rebound.insert(name);
             }
+        }
+    }
+
+    fn settle_base(&mut self, base: BaseName<'a>, binding: Option<Binding<'_>>) {
+        match binding {
+            Some(Binding::Value | Binding::Returned(_)) => self.hidden_bases.push(base),
+            Some(Binding::Enclosing) | None => {
+                if let Some(outer) = self.scope_frame(base.at) {
+                    outer.bases.push(base);
+                }
+            }
+            Some(Binding::Definition(_) | Binding::Imported(_) | Binding::Module) => {}
         }
     }
 
@@ -521,6 +571,13 @@ impl<'a> Emitter<'a> {
 
     // constraint: a decorator runs where the walk meets it, so of the bindings of its name the last one before it holds
     fn binding_in_force(&self, name: &[u8]) -> Option<Binding<'a>> {
+        (self.binding_in_a_body(name))
+            .filter(|binding| !matches!(binding, Binding::Module))
+            .or_else(|| self.module_names.get(name).copied())
+    }
+
+    /// What the innermost body that binds `name` bound it to last, of the bodies around the walk.
+    fn binding_in_a_body(&self, name: &[u8]) -> Option<Binding<'a>> {
         let innermost = self.frames.len().saturating_sub(1);
         (self.frames.iter().enumerate().rev())
             .filter(|&(at, frame)| at == innermost || frame.kind != FrameKind::Class)
@@ -533,8 +590,6 @@ impl<'a> Emitter<'a> {
             })
             .map(|&(_, binding)| binding)
             .find(|binding| !matches!(binding, Binding::Enclosing))
-            .filter(|binding| !matches!(binding, Binding::Module))
-            .or_else(|| self.module_names.get(name).copied())
     }
 
     fn record_overloads(&mut self) {
@@ -998,8 +1053,8 @@ impl<'a> Emitter<'a> {
                 .child_by_field_name("function")
                 .and_then(|function| registered_with(function, self.source))
         {
-            let registered = text(registered, self.source);
-            (self.raw.registrations).push(Registration::new(site_of, registered, interface, line));
+            let [class, interface] = [registered, interface].map(|name| self.type_name(name));
+            (self.raw.registrations).push(Registration::new(site_of, class, interface, line));
         }
     }
 
@@ -1009,10 +1064,18 @@ impl<'a> Emitter<'a> {
                 && let Some(name) = class.child_by_field_name("name")
             {
                 let line = line(decorator.start_position().row);
-                let registration =
-                    Registration::new(site_of, text(name, self.source), interface, line);
-                self.raw.registrations.push(registration);
+                let class = text(name, self.source);
+                let interface = self.type_name(interface);
+                (self.raw.registrations).push(Registration::new(site_of, class, interface, line));
             }
+        }
+    }
+
+    /// The type `name` writes, or an empty string where a body around it holds a value under the name.
+    fn type_name(&self, name: Node<'_>) -> String {
+        match self.binding_in_a_body(&self.source[name.byte_range()]) {
+            Some(Binding::Value | Binding::Returned(_)) => String::new(),
+            _ => text(name, self.source),
         }
     }
 
@@ -1188,6 +1251,17 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    // constraint: a class evaluates its bases in the scope around it, so one that a function or a class body binds to a
+    // value is not what an import of the file binds
+    fn drop_hidden_bases(&mut self) {
+        for base in &self.hidden_bases {
+            if self.imported.contains_key(base.name) {
+                let parents = &mut self.raw.symbols[base.class.0 as usize].parents;
+                parents.retain(|parent| parent.as_bytes() != base.name);
+            }
+        }
+    }
+
     fn record_rebound_imports(&mut self) {
         let mut names: Vec<String> = (self.rebound.iter())
             .filter(|&name| self.imported.contains_key(name))
@@ -1331,7 +1405,7 @@ fn is_static(function: Node<'_>, source: &[u8]) -> bool {
 }
 
 /// The class `expression` calls `register` of, as written, where that class is a name or a chain of names.
-fn registered_with(expression: Node<'_>, source: &[u8]) -> Option<String> {
+fn registered_with<'n>(expression: Node<'n>, source: &[u8]) -> Option<Node<'n>> {
     if expression.kind() != "attribute" {
         return None;
     }
@@ -1339,10 +1413,7 @@ fn registered_with(expression: Node<'_>, source: &[u8]) -> Option<String> {
     if source.get(attribute.byte_range()) != Some(b"register".as_slice()) {
         return None;
     }
-    let object = expression
-        .child_by_field_name("object")
-        .filter(|object| is_dotted(*object))?;
-    Some(text(object, source))
+    (expression.child_by_field_name("object")).filter(|object| is_dotted(*object))
 }
 
 /// The chain of attributes `node` reads from a name of [`OWN_TYPE_RECEIVERS`], `self.io.raw`, without the space or the
@@ -1475,14 +1546,19 @@ fn superclasses(node: Node<'_>, source: &[u8]) -> Vec<String> {
         return Vec::new();
     };
 
-    child_nodes(arguments)
+    written_bases(arguments)
+        .map(|base| text(base, source))
+        .collect()
+}
+
+/// The names and the chains of names that `bases` writes, that of the value it subscripts for a subscripted one.
+fn written_bases(bases: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    child_nodes(bases)
         .filter_map(|child| match child.kind() {
             "subscript" => child.child_by_field_name("value"),
             _ => Some(child),
         })
         .filter(|base| matches!(base.kind(), IDENTIFIER | "attribute"))
-        .map(|base| text(base, source))
-        .collect()
 }
 
 // constraint: a member call on anything but a name or a field of the caller's own value records the empty receiver, a

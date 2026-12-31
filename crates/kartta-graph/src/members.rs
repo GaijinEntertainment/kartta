@@ -692,7 +692,7 @@ impl<'g> Cascade<'g> {
         let mut searched = HashSet::default();
         searched.insert(ty);
         match self.inherited(ty, name, &mut searched) {
-            Inherited::Member(at) => Ok((at, confidence::SAME_FILE)),
+            Inherited::Member(at) => Ok((at, confidence::SAME_FILE.min(self.member_tier(ty, at)))),
             Inherited::Nothing => Err(UseMiss::Elsewhere),
             Inherited::Unknown => Err(UseMiss::Ambiguous),
         }

@@ -5,9 +5,10 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
-    BareReceivers, CallableRole, CallsOnValues, FreeFunctions, Implements, InheritedMembers,
-    MemberCalls, NamedMemberCalls, NestedFunctions, ParentSpelling, ReceiverMembers, Receivers,
-    SymbolKind, TypeParts, UnlistedReceivers, UntypedOwners, ValueUses, path,
+    BareReceivers, CallableRole, CallsOnValues, FILE_SCOPE, FreeFunctions, Implements,
+    InheritedMembers, MemberCalls, NamedMemberCalls, NestedFunctions, ParentSpelling,
+    ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers, UntypedOwners, ValueUses,
+    path,
 };
 
 use crate::candidates::Candidates;
@@ -630,11 +631,14 @@ impl Cascade<'_> {
         let (mut scope, name) = written
             .strip_prefix(separator)
             .map_or((enclosing, written), |rooted| (None, rooted));
+        if let Some(imported) = self.imported_base(child, name, base_kind) {
+            return imported.ok().map(|owner| (owner, true));
+        }
 
         loop {
             let Some(at) = scope else {
                 return (self.base_named(name, base_kind).map(|owner| (owner, false))).or_else(
-                    || (self.imported_base(child.file, name, base_kind)).map(|owner| (owner, true)),
+                    || (self.reached_base(child.file, name, base_kind)).map(|owner| (owner, true)),
                 );
             };
             if let Some(owner) = self.base_named(&format!("{at}{separator}{name}"), base_kind)
@@ -726,25 +730,73 @@ impl Cascade<'_> {
             && inner_symbol.end_line <= outer_symbol.end_line
     }
 
-    // constraint: a from-import binds the name it takes to the imported module's attribute of that name, so a base no
-    // scope around its class declares starts with the module-level type of that name the file's imports reach, those
-    // it imports itself before those they import in turn; of two such types at one depth neither is known to be the
-    // one bound, and a name an import binds outside the repository names none
-    /// What `written` names where its first name is a type the imports of `file` reach, under a language whose modules
-    /// import the names they use.
+    // constraint: a from-import binds the name it takes to the imported module's attribute of that name, so a base
+    // whose first name an import binds starts with the definition that name leads to through the file's imports,
+    // and a name that leads outside the repository names none
+    /// What `written`, a base `child` writes, names where an import binds its first name around `child`: a definition
+    /// of a kind `base_kind` admits, or a miss. `None` where no import the graph can follow does.
     fn imported_base(
+        &self,
+        child: SymbolAt,
+        written: &str,
+        base_kind: fn(SymbolKind) -> bool,
+    ) -> Option<Result<Str, Miss>> {
+        let (head, rest) = self.split_base(written)?;
+        let found = self.imported_parent(child, head)?;
+        Some(found.and_then(|(at, _)| {
+            let definition = self.graph.sym(at);
+            let owner = if rest.is_none() {
+                base_kind(definition.kind).then_some(definition.qualified_name)
+            } else {
+                self.base_below(definition.qualified_name, rest, base_kind)
+            };
+            owner.ok_or(Miss::Undefined)
+        }))
+    }
+
+    /// What `written`, a base the code of `file` writes, names where its first name is the module-level type of the
+    /// name that the imports of `file` reach, under a language whose modules import the names they use.
+    fn reached_base(
         &self,
         file: u32,
         written: &str,
         base_kind: fn(SymbolKind) -> bool,
     ) -> Option<Str> {
-        let separator = self.conventions.owner_chain_separator?;
         if self.conventions.value_uses != ValueUses::Imported {
             return None;
         }
-        let (head, rest) = written.split_once(separator).unzip();
-        let head = self.graph.strings.get(head.unwrap_or(written))?;
-        if self.binding(file, head) == Some(None) {
+        let (head, rest) = self.split_base(written)?;
+        self.base_below(self.nearest_reached(file, head)?, rest, base_kind)
+    }
+
+    fn split_base<'w>(&self, written: &'w str) -> Option<(Str, Option<&'w str>)> {
+        let (head, rest) = written
+            .split_once(self.conventions.owner_chain_separator?)
+            .unzip();
+        Some((self.graph.strings.get(head.unwrap_or(written))?, rest))
+    }
+
+    fn base_below(
+        &self,
+        owner: Str,
+        rest: Option<&str>,
+        base_kind: fn(SymbolKind) -> bool,
+    ) -> Option<Str> {
+        let separator = self.conventions.owner_chain_separator?;
+        let owner = self.graph.strings.resolve(owner);
+        let Some(rest) = rest else {
+            return self.base_named(owner, base_kind);
+        };
+        self.base_named(&format!("{owner}{separator}{rest}"), base_kind)
+    }
+
+    // constraint: a file reaches the types it imports itself before those they import in turn, and of two such types at
+    // one depth neither is known to be the one bound
+    /// The qualified name of the module-level type `name` that the imports of `file` reach; `None` where one of them
+    /// binds the name outside the repository, or where the runtime answers it.
+    fn nearest_reached(&self, file: u32, name: Str) -> Option<Str> {
+        let separator = self.conventions.owner_chain_separator?;
+        if self.binding(file, name) == Some(None) || self.is_native(name) {
             return None;
         }
         let (includes, closure) = (self.includes(file), self.closure(file));
@@ -762,20 +814,70 @@ impl Cascade<'_> {
                 closure.binary_search(&at.file).is_ok().then_some(1)
             }
         };
-        let named = self.named(head).iter().copied();
+        let named = self.named(name).iter().copied();
         let nearest = named.clone().filter_map(depth).min()?;
         let mut owners = named
             .filter(|&at| depth(at) == Some(nearest))
             .map(|at| self.graph.sym(at).qualified_name);
         let owner = owners.next()?;
-        if !owners.all(|other| other == owner) {
+        owners.all(|other| other == owner).then_some(owner)
+    }
+
+    // constraint: a class body and a function body bind their names ahead of the module (`Doc/reference/
+    // executionmodel.rst` of cpython, Resolution of names), whichever way the module binds them
+    /// What the imports bind `written`, a parent `child` writes, to around `child`, as
+    /// [`reached_through_imports`](Self::reached_through_imports) states, under [`ModuleMembers::Reached`]; `None` too
+    /// where a function or a class around `child` defines the name.
+    pub(crate) fn imported_parent(
+        &self,
+        child: SymbolAt,
+        written: Str,
+    ) -> Option<Result<Bound, Miss>> {
+        if !self.modules_are_namespaces() {
             return None;
         }
-        let owner = self.graph.strings.resolve(owner);
-        let Some(rest) = rest else {
-            return self.base_named(owner, base_kind);
+        let classes = self.classes_around(child);
+        let around = (classes.first().copied())
+            .or_else(|| self.local_scope(child))
+            .unwrap_or_else(|| SymbolAt::new(child.file, FILE_SCOPE.0));
+        let found = self.reached_through_imports(around, written)?;
+        let defines = |&class: &SymbolAt| {
+            self.members_named(class, written)
+                .any(|at| at != child && derives(self.graph.sym(at).kind))
         };
-        self.base_named(&format!("{owner}{separator}{rest}"), base_kind)
+        let is_nearer = !self.imports_in_its_body(around, written)
+            && (classes.iter().any(defines) || self.parent_scope(child, written).is_some());
+        (!is_nearer).then_some(found)
+    }
+
+    /// The classes whose bodies hold the class `child`, the innermost first.
+    fn classes_around(&self, child: SymbolAt) -> Vec<SymbolAt> {
+        let Some(separator) = self.conventions.owner_chain_separator else {
+            return Vec::new();
+        };
+        std::iter::successors(self.graph.enclosing_scope(child, separator), |scope| {
+            scope.rsplit_once(separator).map(|(outer, _)| outer)
+        })
+        .map_while(|scope| {
+            (self.qualified_as(self.graph.strings.get(scope)?))
+                .find(|&at| derives(self.graph.sym(at).kind) && self.encloses(at, child))
+        })
+        .collect()
+    }
+
+    /// The definitions of `name` directly in the body of `class`.
+    fn members_named(&self, class: SymbolAt, name: Str) -> impl Iterator<Item = SymbolAt> + '_ {
+        let around = self.graph.sym(class).qualified_name;
+        let separator = self.conventions.owner_chain_separator.unwrap_or(".");
+        (self
+            .graph
+            .in_file(self.named(name), class.file)
+            .iter()
+            .copied())
+        .filter(move |&at| {
+            self.graph.enclosing_scope(at, separator) == Some(self.graph.strings.resolve(around))
+                && self.encloses(class, at)
+        })
     }
 
     fn base_named(&self, qualified: &str, base_kind: fn(SymbolKind) -> bool) -> Option<Str> {
@@ -2770,12 +2872,46 @@ impl Cascade<'_> {
         self.has_above(class, |ty| ty == above)
     }
 
+    // constraint: the arms of a `try` or an `if` that take a base from two modules leave open which class it is, so a
+    // member only such a base lends is no surer than the base
+    /// The tier of a call on an instance of `class` that binds the member `at`, one `class` holds or a class above it.
+    pub(crate) fn member_tier(&self, class: SymbolAt, at: SymbolAt) -> u8 {
+        let is_settled = |child: SymbolAt, written: Str| {
+            !matches!(
+                self.imported_parent(child, written),
+                Some(Ok((_, confidence::FIRST_PARTY)))
+            )
+        };
+        let only_an_open_base_leads_to = |holder: SymbolAt| {
+            let is_holder = |ty| ty == holder;
+            holder != class
+                && !self.has_above_through(class, is_holder, is_settled)
+                && self.has_above(class, is_holder)
+        };
+        if self.modules_are_namespaces()
+            && self.class_of(at).is_some_and(only_an_open_base_leads_to)
+        {
+            confidence::FIRST_PARTY
+        } else {
+            confidence::RECEIVER
+        }
+    }
+
     /// Whether `matches` holds for a type the member walk reaches above `class`, however far up.
     fn has_above(&self, class: SymbolAt, matches: impl Fn(SymbolAt) -> bool) -> bool {
+        self.has_above_through(class, matches, |_, _| true)
+    }
+
+    fn has_above_through(
+        &self,
+        class: SymbolAt,
+        matches: impl Fn(SymbolAt) -> bool,
+        passes: impl Fn(SymbolAt, Str) -> bool + Copy,
+    ) -> bool {
         let mut walked = vec![class];
         let mut level = vec![class];
         while !level.is_empty() {
-            let mut parents = self.parents_of(&level, |_| true);
+            let mut parents = self.parents_through(&level, |_| true, passes);
             if parents.iter().any(|&ty| matches(ty)) {
                 return true;
             }
@@ -2790,12 +2926,23 @@ impl Cascade<'_> {
 
     /// The types that the types of `level` name as parents, a trait before any other type.
     fn parents_of(&self, level: &[SymbolAt], admitted: fn(SymbolKind) -> bool) -> Vec<SymbolAt> {
+        self.parents_through(level, admitted, |_, _| true)
+    }
+
+    /// As [`parents_of`](Self::parents_of), through the parents alone that `passes` takes, each with its writer.
+    fn parents_through(
+        &self,
+        level: &[SymbolAt],
+        admitted: fn(SymbolKind) -> bool,
+        passes: impl Fn(SymbolAt, Str) -> bool + Copy,
+    ) -> Vec<SymbolAt> {
         let mut parents: Vec<SymbolAt> = level
             .iter()
             .flat_map(|&ty| self.parts(ty))
             .flat_map(|ty| {
                 let parents = self.graph.file(ty.file).parents_of(ty.index).iter();
                 parents
+                    .filter(move |parent| passes(ty, parent.written))
                     .filter_map(move |parent| {
                         Some(DeclaredBase {
                             owner: self.parent_name(ty, parent.written)?,
@@ -2812,9 +2959,12 @@ impl Cascade<'_> {
 
     // constraint: a parent is often a class of another module, which no scope around the child spells, so the walk
     // reads it by its last name, as `Base` for `b.Base`, and the file's imports tell the namesakes of that name apart
-    /// The last name of the parent `ty` writes as `written`, which a type of the graph can hold: `None` where the name
-    /// the parent starts with comes from outside the repository.
+    /// The last name of the parent `ty` writes as `written`, or that of the definition an import binds it to, which a
+    /// type of the graph can hold: `None` where the name the parent starts with comes from outside the repository.
     fn parent_name(&self, ty: SymbolAt, written: Str) -> Option<Str> {
+        if let Some(found) = self.imported_parent(ty, written) {
+            return Some(self.graph.sym(found.ok()?.0).name);
+        }
         let strings = &self.graph.strings;
         let written = strings.resolve(written);
         let head = written
@@ -2904,8 +3054,20 @@ impl Cascade<'_> {
         child: SymbolAt,
         admitted: fn(SymbolKind) -> bool,
     ) -> Vec<SymbolAt> {
+        if let Some(found) = self.imported_parent(child, base.written) {
+            let is_base = |&at: &SymbolAt| {
+                let kind = self.graph.sym(at).kind;
+                at != child && derives(kind) && admitted(kind)
+            };
+            let base = found.ok().map(|(at, _)| at);
+            return base.filter(is_base).into_iter().collect();
+        }
         let in_scope = self.parent_in_scope(child, base.written);
-        let admits = |ty: SymbolAt| admitted(self.graph.sym(ty).kind) && in_scope(ty);
+        let admits = |ty: SymbolAt| {
+            admitted(self.graph.sym(ty).kind)
+                && in_scope(ty)
+                && (ty.file == child.file || !self.is_native(base.written))
+        };
         if base.written_from_root {
             let mut located = self.located_base_types(base, child);
             located.retain(|&ty| admits(ty));

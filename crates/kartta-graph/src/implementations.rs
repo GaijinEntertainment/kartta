@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -11,7 +12,8 @@ use crate::graph::{
     Candidate, Definition, Graph, QUALIFIER_SEPARATORS, Selector, distinct, is_parent,
     last_segment, names_as_parent, narrow,
 };
-use crate::resolve::{Cascade, Derived, derived};
+use crate::resolution::Miss;
+use crate::resolve::{Bound, Cascade, Derived, derived};
 use crate::stored::{Parent, StoredAssertion, StoredImplSite, SymbolAt};
 use crate::strings::Str;
 
@@ -131,22 +133,26 @@ impl Graph {
     /// JavaScript do, the parent is looked up from the scope that encloses the type that names it, inside out, and a
     /// bare one that lookup does not reach names nothing; where a module also imports a name from the module that
     /// exports it, as TypeScript and Python do, the lookup reaches only the types of the naming file and of the files
-    /// it imports, however deep, and a bare parent, or the first name of a qualified one, that no enclosing scope
-    /// declares names the module-level type of its name that the naming file's imports reach, those it imports itself
-    /// before those they import in turn, and nothing where two types of different qualified names tie. A type local
-    /// to a function body, as a Python class defined in a function is, counts
-    /// only for a parent written inside the function around it, and there it, or a function local to that body,
-    /// hides every namesake of an outer scope; where several functions around the parent hold one, the innermost
-    /// decides. Where a language nests scopes, as C++ namespaces do, the same lookup runs out to the
-    /// root, and the innermost scope that holds a type of the parent's spelling decides. A parent written from the
-    /// root, as every parent is under [`ParentSpelling::FromRoot`](kartta_lang::ParentSpelling::FromRoot), names the
-    /// type of exactly that qualified name. Elsewhere, and for a parent those lookups do not reach, it names the type
-    /// of that name nearest the file: in it, then in the files it
-    /// includes, then in its directory, then anywhere, whose qualified name ends with what a qualified parent spells;
-    /// types of the name tied at the nearest of those each count the parent. Where a language implements an interface
-    /// by method sets, as Go does, a type that implements the interface asked about by its methods alone, read as
-    /// [`Graph::callers`] reads such a type, is one parent away from it too, marked [`Implementor::by_method_set`];
-    /// a method an embedded field promotes counts for none. Where a language registers a class as a subclass of a type
+    /// it imports, however deep. In Python, a bare parent, or the first name of a qualified one, names what the
+    /// innermost scope that binds the name binds it to last: a type the scope declares, or what its import of the name
+    /// leads to, the first definition where the arms of a `try` or an `if` lead to several. It names nothing where that
+    /// is code outside the graph or no type, or where a function or a class body around the type binds a name the file
+    /// imports to a value, such as a parameter. Where the graph follows no import of the name, as in TypeScript, a
+    /// parent that no enclosing scope declares names the module-level type of its name that the file's imports reach,
+    /// those it imports itself before those they import in turn, and nothing where two types of different qualified
+    /// names tie. A type local to a function body, as a Python
+    /// class defined in a function is, counts only for a parent written inside the function around it, and there it, or
+    /// a function local to that body, hides every namesake of an outer scope; where several functions around the parent
+    /// hold one, the innermost decides. Where a language nests scopes, as C++ namespaces do, the same lookup runs out
+    /// to the root, and the innermost scope that holds a type of the parent's spelling decides. A parent written from
+    /// the root, as every parent is under [`ParentSpelling::FromRoot`](kartta_lang::ParentSpelling::FromRoot), names
+    /// the type of exactly that qualified name. Elsewhere, and for a parent those lookups do not reach, it names the
+    /// type of that name nearest the file: in it, then in the files it includes, then in its directory, then anywhere,
+    /// whose qualified name ends with what a qualified parent spells; types of the name tied at the nearest of those
+    /// each count the parent. Where a language implements an interface by method sets, as Go does, a type that
+    /// implements the interface asked about by its methods alone, read as [`Graph::callers`] reads such a type, is one
+    /// parent away from it too, marked [`Implementor::by_method_set`]; a method an embedded field promotes counts for
+    /// none. Where a language registers a class as a subclass of a type
     /// that neither declaration names, as Python's `Sized.register(Cls)` does, a class registered with the type asked
     /// about, or with an implementor the query looks for implementors of, read where the registration is written, is
     /// one parent further away where the query finds it no other way, marked [`Implementor::by_registration`]; a type
@@ -412,7 +418,9 @@ impl<'g> Types<'g> {
         let names: HashSet<Str, FixedState> =
             (level.iter()).map(|&ty| self.graph.sym(ty).name).collect();
         for (slot, registration) in registrations {
-            let key = self.graph.listing_key(registration.interface);
+            let site = SymbolAt::new(slot, registration.site_of);
+            let found = (self.cascade).reached_through_imports(site, registration.interface);
+            let key = self.key_of(found, registration.interface);
             if !key.is_some_and(|key| names.contains(&key)) {
                 continue;
             }
@@ -454,7 +462,11 @@ impl<'g> Types<'g> {
                     )
             })
         };
-        if let Some(innermost) = self.cascade.innermost_local_scope_from(site, in_file()) {
+        let is_imported_here =
+            site.is_some_and(|site| self.cascade.imports_in_its_body(site, written));
+        if !is_imported_here
+            && let Some(innermost) = self.cascade.innermost_local_scope_from(site, in_file())
+        {
             return in_file().find(|&at| self.cascade.in_local_scope(Some(innermost), at));
         }
         if name == written {
@@ -468,8 +480,16 @@ impl<'g> Types<'g> {
                 class.is_some()
                     && qualifier.map(|scope| scope.trim_end_matches(QUALIFIER_SEPARATORS)) == class
             };
+            if !is_imported_here && let Some(own) = in_file().find(in_class) {
+                return Some(own);
+            }
+            let site = SymbolAt::new(slot, site_of);
+            if let Some(found) = self.cascade.reached_through_imports(site, written) {
+                let at = found.ok().map(|(at, _)| at);
+                return at.filter(|&at| self.is_type_at(at));
+            }
             let outermost = |at: &SymbolAt| outside_bodies(at) && self.outside_types(*at);
-            if let Some(own) = (in_file().find(in_class)).or_else(|| in_file().find(outermost)) {
+            if let Some(own) = in_file().find(outermost) {
                 return Some(own);
             }
         }
@@ -678,10 +698,30 @@ impl Types<'_> {
     }
 
     fn implementors_among(&self, asked: Namesakes<'_>, found: &mut impl FnMut(SymbolAt, SymbolAt)) {
-        for &slot in self.graph.parenting_files(asked.name) {
+        for &slot in self.files_naming(asked.name).iter() {
             self.declared_in(slot, asked, found);
             self.asserted_in(slot, asked, found);
         }
+    }
+
+    /// The files that write a parent or an assertion's interface under `name`, or, where an import can take it from a
+    /// module, under a name an import gives it, each once.
+    fn files_naming(&self, name: Str) -> Cow<'_, [u32]> {
+        let named = self.graph.parenting_files(name);
+        if !self.cascade.modules_are_namespaces() {
+            return Cow::Borrowed(named);
+        }
+        let renames = self.graph.renamed_in(name);
+        if renames.is_empty() {
+            return Cow::Borrowed(named);
+        }
+        let mut files = named.to_vec();
+        for rename in renames {
+            files.extend_from_slice(self.graph.parenting_files(rename.local_name));
+        }
+        files.sort_unstable();
+        files.dedup();
+        Cow::Owned(files)
     }
 
     fn declared_in(
@@ -693,7 +733,8 @@ impl Types<'_> {
         for parent in &self.graph.file(slot).parents {
             let child = SymbolAt::new(slot, parent.symbol);
             if !is_implementor_kind(self.graph.sym(child).kind)
-                || self.graph.listing_key(parent.written) != Some(asked.name)
+                || (self.graph.listing_key(parent.written) != Some(asked.name)
+                    && self.parent_key(child, parent) != Some(asked.name))
             {
                 continue;
             }
@@ -734,6 +775,7 @@ impl Types<'_> {
             let child = SymbolAt::new(slot, parent.symbol);
             if !is_implementor_kind(self.graph.sym(child).kind)
                 || !asked.is_spelled_by(self.graph, parent.written)
+                || self.parent_key(child, parent) != Some(asked.namesakes.name)
             {
                 continue;
             }
@@ -799,6 +841,20 @@ impl Types<'_> {
             (Some(module), None) => module,
             _ => slot,
         }
+    }
+
+    fn parent_key(&self, child: SymbolAt, parent: &Parent) -> Option<Str> {
+        let found = self.cascade.imported_parent(child, parent.written);
+        self.key_of(found, parent.written)
+    }
+
+    /// The name of the types that `written` can name: that of the definition an import binds it to, which is `found`,
+    /// else its last name.
+    fn key_of(&self, found: Option<Result<Bound, Miss>>, written: Str) -> Option<Str> {
+        found
+            .and_then(Result::ok)
+            .map(|(at, _)| self.graph.sym(at).name)
+            .or_else(|| self.graph.listing_key(written))
     }
 
     fn named_by(&self, child: SymbolAt, parent: &Parent, asked: Namesakes<'_>) -> Vec<SymbolAt> {
@@ -1039,7 +1095,7 @@ impl Types<'_> {
         parents
             .iter()
             .map(|parent| {
-                let Some(name) = self.graph.listing_key(parent.written) else {
+                let Some(name) = self.parent_key(child, parent) else {
                     return (Vec::new(), false);
                 };
                 let types: Vec<SymbolAt> = (self.graph.named(name).iter().copied())

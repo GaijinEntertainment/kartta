@@ -432,7 +432,8 @@ pub struct Conventions {
     /// Where a bare use of a name that its own file does not declare binds.
     pub value_uses: ValueUses,
     /// The names the runtime answers before [`module_seen_everywhere`](Self::module_seen_everywhere) does, in functions
-    /// no file holds: such a use binds nothing past the use's file and includes.
+    /// no file holds: such a use binds nothing past the use's file and includes. A bare parent of such a name that no
+    /// import binds names no type of another file.
     pub native_names: &'static [&'static str],
     /// What a member use on a value of a type the language cannot name binds.
     pub untyped_members: UntypedMembers,

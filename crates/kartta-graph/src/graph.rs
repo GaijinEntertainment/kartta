@@ -743,6 +743,24 @@ impl Graph {
         listed(&self.renamed_from, &source_name)
     }
 
+    /// The renamings that give `name` another name, and those that rename a name they gave, each with the file that
+    /// holds it.
+    pub(crate) fn renamed_in(&self, name: Str) -> Vec<Rename> {
+        let mut renames = Vec::new();
+        let mut sources = vec![name];
+        let mut seen: HashSet<Str, FixedState> = HashSet::default();
+        seen.insert(name);
+        let mut next = 0;
+        while let Some(&source) = sources.get(next) {
+            next += 1;
+            for &rename in self.renamed_from(source) {
+                renames.push(rename);
+                sources.extend(seen.insert(rename.local_name).then_some(rename.local_name));
+            }
+        }
+        renames
+    }
+
     pub(crate) fn slot_of(&self, path: Str) -> Option<u32> {
         self.by_path.get(&path).copied()
     }
