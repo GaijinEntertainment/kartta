@@ -1,7 +1,7 @@
 use std::io;
 
 use crate::language::Repository;
-use crate::path::{base, dir};
+use crate::path::{base, dir, has_extension};
 
 /// A [`Repository`] held in memory, as a test of a language's resolver builds one: files named by root-relative,
 /// forward-slash paths, each with the content a read of it answers.
@@ -96,6 +96,14 @@ impl Repository for MemoryRepository {
         self.matching(move |file| file.eq_ignore_ascii_case(&path))
     }
 
+    fn files_with_extension<'a>(
+        &'a self,
+        extension: &str,
+    ) -> Box<dyn Iterator<Item = String> + 'a> {
+        let extension = extension.to_owned();
+        self.matching(move |file| has_extension(file, &[&extension]))
+    }
+
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         (self.files.iter())
             .find(|(file, _)| file == path)
@@ -142,6 +150,17 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn an_extension_lists_the_files_whose_name_ends_in_it_in_any_case() {
+        let repository =
+            MemoryRepository::of_paths(["a.dshl", "game/B.DSHL", "game/dshl", "c.dshl/d.blk"]);
+
+        assert_eq!(
+            repository.files_with_extension("dshl").collect::<Vec<_>>(),
+            ["a.dshl", "game/B.DSHL"]
+        );
     }
 
     #[test]
