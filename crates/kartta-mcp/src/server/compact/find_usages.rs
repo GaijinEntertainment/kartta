@@ -26,13 +26,14 @@
 //!   they do not run the symbol: a function read as a value, a type named in a signature. A name's queries of one graph
 //!   share what they resolve, so that graph resolves the name once for them all.
 //!   A file asks one segment analysis of all its lines, the callers and users of each definition and its direct
-//!   includers, the references of each type it defines for its uses as a type and of each function or method read as
-//!   a value for those reads, and the implementations of each type others name as a parent; uses inside the file are
-//!   left out. In the [`USE_FILES_FAMILY`] graph, the users of a field, a variable or a constant whose name more than
-//!   [`USE_FILES`] files use go unread, and the section names it with that count of files. The files whose top level
-//!   uses one of its definitions follow the files that use them, each once with its first such line; a file whose top
-//!   level names only a member of one is counted, not listed: of 30 such files sampled, at most 2 used the file
-//!   (#1965). A span asks the segment analysis `impact_of_edit` asks, every call kept where that tool keeps 50.
+//!   includers, the uses outside a call of each type, function or method it defines, as a type or as a value, and the
+//!   implementations of each type others name as a parent; uses inside the file are left out, and a line is listed once
+//!   for each name it uses. In the [`USE_FILES_FAMILY`] graph, the users of a field, a variable or a constant whose
+//!   name more than [`USE_FILES`] files use go unread, and the section names it with that count of files. The files
+//!   whose top level uses one of its definitions follow the files that use them, each once with its first such line; a
+//!   file whose top level names only a member of one is counted, not listed: of 30 such files sampled, at most 2 used
+//!   the file (#1965). A span asks the segment analysis `impact_of_edit` asks, every call kept where that tool keeps
+//!   50.
 //! - **A section** opens `== <qualified name> (<family> <kind>) <file:lines>: <counts by kind> in <n> files`, its
 //!   file-level users counted after them, or `file-level code of <n> files; no bound use inside a definition` where it
 //!   has those alone, or `no bound use` where it has neither, then a
@@ -80,6 +81,7 @@
 
 mod render;
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -790,8 +792,8 @@ impl<'g> Ask<'g, '_> {
         users.len()
     }
 
-    /// The users of every definition `file` holds, from the other files: one analysis of the whole file, and for each
-    /// type it defines, its uses as a type.
+    /// The users of every definition `file` holds, from the other files: one analysis of the whole file, and the uses
+    /// outside a call of each type and each function.
     fn file(&self, asked: &'g Asked, file: &'g str) -> Subject<'g> {
         let engine = &self.indexed.engine;
         let section = match engine.graph_of(file) {
@@ -1014,7 +1016,8 @@ fn overrides<'g>(graph: &'g Graph, symbol: &Definition<'g>) -> (Vec<Row<'g>>, us
 }
 
 /// The users of the definitions `segment` holds, outside `file`: their callers, a value's users, a type's uses as a
-/// type and a parent type's implementors, each once a line.
+/// type or a value, a function's reads as a value and a parent type's implementors. A line is listed once for each name
+/// it uses, as its [`surest_first`] relation.
 fn file_users<'g>(
     graph: &'g Graph,
     family: &'g str,
@@ -1049,13 +1052,8 @@ fn file_users<'g>(
         if symbol.ambiguous_other_arity > 0 {
             ambiguous_other_arity.push((definition.name, symbol.ambiguous_other_arity));
         }
-        let access = if symbol.type_uses > 0 {
-            Some(Access::Type)
-        } else {
-            (symbol.value_reads > 0).then_some(Access::Read)
-        };
-        if let Some(access) = access {
-            rows.extend(uses_as(graph, definition, access).filter(|row| row.file != file));
+        if symbol.type_uses > 0 || symbol.value_reads > 0 {
+            rows.extend(uses(graph, definition).filter(|row| row.file != file));
         }
         let (implementors, left_out) = implementors(graph, definition);
         implementors_unlisted += left_out.past;
@@ -1067,7 +1065,7 @@ fn file_users<'g>(
                 .map(|row| Row { target, ..row }),
         );
     }
-    rows.sort_by_key(|row| (row.file, row.line, row.target));
+    rows.sort_by_key(|row| (row.file, row.line, row.target, surest_first(row)));
     rows.dedup_by_key(|row| (row.file, row.line, row.target));
     top_level.sort_by_key(|scope| (scope.file, scope.line));
     top_level.dedup_by_key(|scope| scope.file);
@@ -1080,7 +1078,7 @@ fn file_users<'g>(
                 .is_err()
         })
         .count();
-    unresolved.sort_unstable_by_key(|&(name, files)| (std::cmp::Reverse(files), name));
+    unresolved.sort_unstable_by_key(|&(name, files)| (Reverse(files), name));
     FileUsers {
         file,
         family,
@@ -1100,6 +1098,17 @@ fn file_users<'g>(
         unresolved,
         depth: 1,
     }
+}
+
+/// The order of the relations one line has to one name: the highest confidence first, and at equal ones a use as a type
+/// after a call or an implementor, and a read last.
+const fn surest_first(row: &Row<'_>) -> (Reverse<u8>, u8) {
+    let rank = match row.used {
+        Used::Access(Access::Type) => 1,
+        Used::Access(_) => 2,
+        _ => 0,
+    };
+    (Reverse(row.confidence), rank)
 }
 
 /// What the language of `graph` leaves out of the uses of the kinds `symbols` define, each once.
@@ -1170,14 +1179,10 @@ const fn caller<'g>(reached: &kartta::Reached<'g>) -> Row<'g> {
     }
 }
 
-/// The uses of `definition` outside a call that touch it as `access` keeps them, a type's uses as one or a function's
-/// reads as a value, as rows of a use of it: the segment analysis lists its callers and a value's users alone.
-fn uses_as<'g>(
-    graph: &'g Graph,
-    definition: &Definition<'g>,
-    access: Access,
-) -> impl Iterator<Item = Row<'g>> {
-    let query = SiteQuery::new(usize::MAX).with_access(access);
+/// The uses of `definition` outside a call that read it as a value or name it as a type, as rows of a use of it: the
+/// segment analysis lists its callers and a value's users alone.
+fn uses<'g>(graph: &'g Graph, definition: &Definition<'g>) -> impl Iterator<Item = Row<'g>> {
+    let query = SiteQuery::new(usize::MAX).with_access(Access::Read);
     let found = graph.references(pinned(definition), query);
     let target = Some(definition.name);
     found

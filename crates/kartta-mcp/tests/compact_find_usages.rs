@@ -1604,6 +1604,111 @@ fn a_span_counts_the_uses_of_a_type_that_the_reach_of_its_edit_leaves_out() {
 }
 
 #[test]
+fn a_file_lists_the_reads_of_its_types_as_a_value_beside_their_uses_as_a_type() {
+    let tree = tree(&[
+        (
+            "a.ts",
+            "export class Conf {\n  size = 1;\n}\n\nexport const LIMIT = 4;\n\nexport function make() {\n  \
+             return 1;\n}\n",
+        ),
+        (
+            "b.ts",
+            "import { Conf } from \"./a\";\n\nexport function reg() {\n  return [Conf];\n}\n",
+        ),
+        (
+            "c.ts",
+            "import { LIMIT } from \"./a\";\n\nexport function cap() {\n  return LIMIT;\n}\n",
+        ),
+        (
+            "d.ts",
+            "import { make } from \"./a\";\n\nexport function list() {\n  return [make];\n}\n",
+        ),
+        (
+            "e.ts",
+            "import { Conf } from \"./a\";\n\nexport function build() {\n  return new Conf();\n}\n",
+        ),
+        ("m.py", "class Made:\n    pass\n"),
+        (
+            "n.py",
+            "from m import Made\n\n\ndef take(made: Made):\n    return made\n\n\ndef kinds():\n    return [Made]\n\n\n\
+             def both(made: Made = Made):\n    return made\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    let jsts = usages(&mut client, tree.path(), &json!({"of": "a.ts"}));
+    let python = usages(&mut client, tree.path(), &json!({"of": "m.py"}));
+
+    assert!(
+        jsts.starts_with("== a.ts (jsts): 4 definitions, used from 4 other files; "),
+        "{jsts}"
+    );
+    assert!(
+        jsts.contains("\nb.ts\n  4: return [Conf];  [read of Conf in reg] ~import\n"),
+        "{jsts}"
+    );
+    assert!(
+        jsts.contains("\ne.ts\n  4: return new Conf();  [call of Conf in build] ~import\n")
+            && jsts.matches("return new Conf();").count() == 1,
+        "a read that constructs the class is its call alone: {jsts}"
+    );
+    assert!(!jsts.contains("with no use listed"), "{jsts}");
+    let uses = "\nn.py\n\
+                \x20 4: def take(made: Made):  [type use of Made in n.take] ~import\n\
+                \x20 9: return [Made]  [read of Made in n.kinds] ~import\n\
+                \x20 12: def both(made: Made = Made):  [type use of Made in n.both] ~import\n~import";
+    assert!(python.contains(uses), "each line once: {python}");
+}
+
+#[test]
+fn a_file_lists_a_line_that_extends_its_type_and_uses_it_too_as_an_implementor() {
+    let tree = tree(&[
+        ("a.ts", "export class Parent {}\n"),
+        (
+            "b.ts",
+            "import { Parent } from \"./a\";\nexport class Child extends Parent {}\n",
+        ),
+        (
+            "c.ts",
+            "import { Parent } from \"./a\";\nexport class Twin extends Parent { twin() { return new Parent(); } }\n",
+        ),
+        ("p/Base.java", "package p;\npublic class Base { }\n"),
+        (
+            "p/Kid.java",
+            "package p;\npublic class Kid extends Base { Base other; }\n",
+        ),
+        (
+            "p/Two.java",
+            "package p;\npublic class Two extends Base {\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+
+    for (file, row) in [
+        (
+            "a.ts",
+            "\nb.ts\n  2: export class Child extends Parent {}  [implementor of Parent]\nc.ts\n  \
+             2: export class Twin extends Parent { twin() { return new Parent(); } }  [implementor of Parent]",
+        ),
+        (
+            "p/Base.java",
+            "\np/Kid.java\n  2: public class Kid extends Base { Base other; }  [implementor of Base]\n\
+             p/Two.java\n  2: public class Two extends Base {  [implementor of Base]",
+        ),
+    ] {
+        for exact in [false, true] {
+            let ask = json!({"of": file, "exact": exact});
+            let answer = usages(&mut client, tree.path(), &ask);
+
+            assert!(
+                answer.contains(row) && !answer.contains("~import"),
+                "exact: {exact}: {answer}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_rust_trait_counts_the_impls_that_give_it_to_types_outside_the_graph() {
     let tree = tree(&[
         ("Cargo.toml", "[package]\nname = \"app\"\n"),
