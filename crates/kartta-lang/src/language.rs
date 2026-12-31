@@ -900,8 +900,16 @@ pub enum Receivers {
     /// type above the caller's class, and a name no type declares leave the empty receiver. Where [`MemberScopes`] says
     /// that the caller's class has an instance in scope of the class around it, the graph then looks from that class.
     ///
+    /// A language may spell two receivers more, as Kotlin does.
+    ///
     /// `.fx.model.`, between two `.`, names the package `fx.model`. The receiver does not count as an argument. The
     /// call binds only a function at the top level of that package.
+    ///
+    /// `.fx.Media::`, which ends in `::`, names the class `fx.Media` itself and not a value of it. A call on it binds
+    /// an extension of the companion object of the class before one of the class. A language under
+    /// [`NamedMemberCalls::OnWrittenClasses`] ends such a receiver in the text that variant names instead, and one that
+    /// sets [`Conventions::class_member_separator`] in that separator. A language that does not tell the class from its
+    /// values writes the class alone.
     InheritedFields,
     /// As [`Receivers::Owners`], where a bare call can also spell the named bodies a library pastes into the scope
     /// around it, which the extraction cannot read from its file: `+` and the bodies' names one a line, nearest first.

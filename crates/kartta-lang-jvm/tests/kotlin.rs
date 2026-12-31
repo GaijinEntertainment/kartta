@@ -751,7 +751,7 @@ fn a_receiver_names_its_type_from_the_root_and_an_upper_case_call_constructs_its
             ("User", None, 10, 0),
             ("save", Some(".fx.model.User"), 13, 1),
             ("save", Some(".fx.model.User"), 14, 1),
-            ("trim", Some(".fx.util.Strings"), 15, 2),
+            ("trim", Some(".fx.util.Strings::"), 15, 2),
             ("join", Some(".fx.util.Strings"), 16, 3),
             ("helper", None, 17, 0),
             ("User", None, 20, 0),
@@ -950,6 +950,27 @@ fn a_path_in_lower_case_names_a_package_where_nothing_in_scope_has_its_first_nam
             .and_then(|call| call.receiver.as_deref());
 
         assert_eq!(written, Some(receiver), "{member}");
+    }
+}
+
+#[test]
+fn the_name_of_a_class_is_told_from_a_value_of_it() {
+    for (chain, receiver) in [
+        ("User.isOn()", ".fx.model.User::"),
+        ("!User /* note */ .isOn()", ".fx.model.User::"),
+        ("fx.other.User.isOn()", ".fx.other.User::"),
+        ("Config.isOn()", ".fx.Config::"),
+        ("User().isOn()", ".fx.model.User"),
+        ("held.isOn()", ".fx.model.User"),
+        ("Held.isOn()", ".fx.model.User"),
+        ("this@App.isOn()", ".fx.App"),
+    ] {
+        let raw = chained(&format!("fun f(Held: User) = {chain}"));
+        let written = (raw.calls.iter())
+            .find(|call| call.callee == "isOn")
+            .and_then(|call| call.receiver.as_deref());
+
+        assert_eq!(written, Some(receiver), "{chain}");
     }
 }
 

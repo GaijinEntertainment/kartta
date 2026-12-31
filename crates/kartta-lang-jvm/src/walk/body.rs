@@ -158,7 +158,7 @@ impl Walk<'_> {
         match self.locals.get(name) {
             Some(Some(ty)) => Spelled::Type(ty.clone()),
             Some(None) => Spelled::Value,
-            None if starts_upper(name) => Spelled::Named(name.to_owned()),
+            None if starts_upper(name) => Spelled::Named(name.to_owned(), Spelled::Type),
             None => Spelled::Field(name.to_owned()),
         }
     }
@@ -564,7 +564,7 @@ impl Walk<'_> {
     /// types around its site where a field of theirs spells it.
     fn defer(&mut self, at: usize, is_use: bool, spelled: Spelled) {
         let owners = match spelled {
-            Spelled::Field(_) | Spelled::SuperField(_) | Spelled::Named(_) => self.owners(),
+            Spelled::Field(_) | Spelled::SuperField(_) | Spelled::Named(..) => self.owners(),
             _ => Vec::new(),
         };
         self.pending.push((at, is_use, owners, spelled));

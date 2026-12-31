@@ -1177,13 +1177,16 @@ impl Graph {
         }
     }
 
-    /// The owner a receiver on a class spells before the language's class member separator, or before the text
-    /// [`NamedMemberCalls::OnWrittenClasses`] names, empty where it names none, and `None` for a receiver on anything
+    /// The owner a receiver on a class spells before the text [`NamedMemberCalls::OnWrittenClasses`] names, else before
+    /// the language's class member separator, else, under [`Receivers::InheritedFields`] in a language that sets no
+    /// such separator, before `::`. Empty where the receiver names no owner, and `None` for a receiver on anything
     /// else.
     pub(crate) fn class_named<'a>(&self, receiver: &'a str) -> Option<&'a str> {
         let ending = match self.conventions.named_member_calls {
             NamedMemberCalls::OnWrittenClasses(ending) => Some(ending),
-            _ => self.conventions.class_member_separator,
+            _ => (self.conventions.class_member_separator).or_else(|| {
+                (self.conventions.receivers == Receivers::InheritedFields).then_some("::")
+            }),
         };
         receiver.strip_suffix(ending?)
     }

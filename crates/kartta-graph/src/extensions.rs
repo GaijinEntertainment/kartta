@@ -47,6 +47,8 @@ enum Receiving<'g> {
     Class(SymbolAt),
     /// A type the graph does not hold, by its last name.
     Named(&'g str),
+    /// The companion object of the class that this receiver names, from the root after a `.`.
+    CompanionOf(&'g str),
 }
 
 /// An extension function that `class` declares as its member.
@@ -85,6 +87,8 @@ impl Cascade<'_> {
     /// includes at [`confidence::INCLUDE`], and nothing where files of that nearness offer several; of several that
     /// one file offers, the first, at [`confidence::INCLUDE`] at most, as a call binds tied overloads. A receiver whose
     /// type the call shows takes one that extends that type or a type above it; any other, one of any type, as a guess.
+    /// A receiver written as the name of a class takes one of the companion object of that class before these, a member
+    /// extension of it first.
     /// A receiver no import roots, `Job` where an on-demand import supplies `Job`, shows the one class of that name its
     /// file sees or the graph holds, and where no extension of that class answers, binds as a value of no named type.
     /// Under [`MemberExtensions::OfReceiversInScope`] a member extension of the value's type that a value in scope
@@ -121,6 +125,16 @@ impl Cascade<'_> {
         let receiving = self.receiving(call, receiver, typed);
         if typed {
             return receiving.and_then(|receiving| self.extension_on(call, Some(receiving), true));
+        }
+        if call.on_a_class {
+            let companion = Some(Receiving::CompanionOf(receiver));
+            let members = self.member_extensions(call, companion);
+            let of_the_companion = self
+                .member_extension(call, &members, true)
+                .or_else(|| self.extension_on(call, companion, false));
+            if of_the_companion.is_some() {
+                return of_the_companion;
+            }
         }
         let members = self.member_extensions(call, receiving);
         if let of_its_type @ Some(_) = self.member_extension(call, &members, true) {
@@ -570,20 +584,35 @@ impl Cascade<'_> {
                     .then_some(0);
             }
         }
-        let extended = last;
         match receiving {
-            Receiving::Named(name) => (name == extended
-                || name.split('`').next() == Some(extended))
-            .then_some(0)
-            .or_else(|| {
-                listed()
-                    .then(|| self.library_converts(name, extended))
-                    .flatten()
-            }),
-            Receiving::Class(class) => (strings.resolve(self.graph.sym(class).name) == extended
+            // constraint: a class declares one companion object, whose members the graph holds as the class's own, so
+            // a type under the class that the graph does not hold is that object, Kotlin specification
+            // `declarations.md`, "Class declaration"
+            Receiving::CompanionOf(class) => (written.rsplit_once('.'))
+                .is_some_and(|(owner, _)| {
+                    class.strip_prefix('.').map_or_else(
+                        || {
+                            (owner.strip_suffix(class))
+                                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+                        },
+                        |rooted| rooted == owner,
+                    )
+                })
+                .then_some(0)
+                .filter(|_| {
+                    !(self.qualified_as(extended)).any(|at| derives(self.graph.sym(at).kind))
+                }),
+            Receiving::Named(name) => (name == last || name.split('`').next() == Some(last))
+                .then_some(0)
+                .or_else(|| {
+                    listed()
+                        .then(|| self.library_converts(name, last))
+                        .flatten()
+                }),
+            Receiving::Class(class) => (strings.resolve(self.graph.sym(class).name) == last
                 || strings
-                    .get(extended)
-                    .is_some_and(|extended| self.has_ancestor(class, extended)))
+                    .get(last)
+                    .is_some_and(|last| self.has_ancestor(class, last)))
             .then_some(0),
         }
     }

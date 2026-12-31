@@ -4,6 +4,9 @@ use super::names::Names;
 use super::{PACKAGE_IMPORT, STATIC_MEMBERS_IMPORT};
 use crate::{IMPORTED_BY_DEFAULT, arguments};
 
+/// What the receiver of a call ends in where the source writes the name of a class, as [`Spelled::Class`] says.
+const CLASS_ENDING: &str = "::";
+
 /// What the expression a call or a field access is written on spells of its type, before the walk has seen the
 /// whole file.
 #[derive(Clone)]
@@ -12,13 +15,15 @@ pub(crate) enum Spelled {
     Super,
     /// A type, as written.
     Type(String),
+    /// The name of a type the source writes for the class itself or its companion object, and not for a value of it.
+    Class(String),
     /// A field of the site's type or of a type around it, by its name.
     Field(String),
     /// A field of the site's type's base, by its name, written on `super`.
     SuperField(String),
     /// A simple name in upper case no local declares: a field of the site's type or of a type around it where one
-    /// declares it, else a type.
-    Named(String),
+    /// declares it, else what the function reads it as.
+    Named(String, fn(String) -> Self),
     /// A constant the type written first declares, by its name.
     Constant(String, String),
     /// The names before the function a call names, of a package or of a property and its members.
@@ -124,14 +129,18 @@ impl Declared<'_> {
             .map_or("", |site| site.qualified_name.as_str());
         match spelled {
             Spelled::Type(written) => Some(self.names.receiver_in(&written, package, scope)),
+            Spelled::Class(written) => {
+                let class = self.names.receiver_in(&written, package, scope);
+                Some(if is_use { class } else { class + CLASS_ENDING })
+            }
             Spelled::Field(name) => self
                 .field_class(&owners, &name)
                 .or_else(|| (!is_use).then(|| format!("->{name}"))),
             // constraint: a constant no type around the site declares is one it inherits, as a lower case field is
-            Spelled::Named(name) => match self.field_class(&owners, &name) {
+            Spelled::Named(name, read_as) => match self.field_class(&owners, &name) {
                 Some(class) => Some(class),
                 None if names_a_constant(&name) => (!is_use).then(|| format!("->{name}")),
-                None => Some(self.names.receiver_in(&name, package, scope)),
+                None => self.receiver((at, is_use, owners, read_as(name))),
             },
             // constraint: `super.f` is the field `f` of the superclass, JLS 15.11.2, which the graph reaches
             // through the fields the site's type inherits unless that type declares a field `f` that hides it
