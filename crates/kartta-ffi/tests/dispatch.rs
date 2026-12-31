@@ -1001,6 +1001,40 @@ fn an_implementations_part_names_the_implementors_its_root_admits_that_never_nam
 }
 
 #[test]
+fn a_caller_that_reaches_a_method_on_a_type_outside_the_graph_names_that_type() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        tree.path().join("app.php"),
+        "<?php\nuse Psr\\Log\\LoggerInterface;\n\
+         class FileLogger implements LoggerInterface { function error() {} }\n\
+         function run(LoggerInterface $log) { $log->error(); }\n\
+         function direct() { (new FileLogger)->error(); $log = new FileLogger; $log->error(); }\n",
+    )
+    .expect("the file");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    let answer = ok(
+        &kartta,
+        "callers",
+        &json!({ "name": "FileLogger::error", "depth": 1 }),
+    );
+
+    let callers: Vec<(&Value, Option<&Value>)> = (answer["matches"][0]["reached"].as_array())
+        .expect("the callers")
+        .iter()
+        .map(|reached| (&reached["symbol"]["name"], reached.get("through_outside")))
+        .collect();
+    assert_eq!(
+        callers,
+        [
+            (&json!("run"), Some(&json!("Psr\\Log\\LoggerInterface"))),
+            (&json!("direct"), None),
+        ]
+    );
+}
+
+#[test]
 fn an_implementations_part_marks_a_registered_class_and_places_the_registrations_of_classes_outside_the_graph()
  {
     let tree = tempfile::tempdir().expect("a temporary directory");

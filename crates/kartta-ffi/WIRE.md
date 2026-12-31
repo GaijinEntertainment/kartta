@@ -827,7 +827,10 @@ A symbol a name also selects that the answer passed over.
   or a base class of the called method's owner declares, so the call runs whichever implementation the value holds. In
   either walk, `through` is also the field of function type a Go call calls, where the call reaches the function only as
   a value the caller's package assigns to that field, so the call runs whichever function the field holds. Absent for a
-  call that binds the reached symbol itself.
+  call that binds the reached symbol itself, and for one that carries `through_outside`.
+- `through_outside` (string, optional): The full name of the type the call is made on a value of, where the graph holds
+  no definition of that type and the call binds nothing: it reaches the called method only because the method's owner,
+  or a type above it, names the type as a parent. The call runs whichever implementation the value holds.
 - `in_closure` (boolean, optional): Present, and true, when a closure in the caller's code holds every call between the
   caller and the symbol that the walk took: a function literal, a lambda or a closure, which runs when it is called and
   not when the caller runs. `line` is then a call inside the closure; where a call outside every closure binds them
@@ -854,7 +857,8 @@ The fields of [`Walk`](#walk), and:
 - `unexpanded` (integer, always): The symbols reached whose own calls were not followed: those at the depth bound, the
   root at a depth of 0, and those the symbol cap left.
 - `below_confidence` (integer, always): The calls under the confidence floor.
-- `unresolved` (integer, always): The calls that bound no symbol the graph holds.
+- `unresolved` (integer, always): The calls that bound no symbol the graph holds. A call that reaches a method through a
+  type outside the graph is none of them.
 - `unbound` (array of [`Unbound`](#unbound), optional): For a walk over callees, the first of the `unresolved` calls,
   in the order the walk expanded their callers and each caller's calls by name before its local calls, at most the
   params' `unbound`. Absent when it lists none.

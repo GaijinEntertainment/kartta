@@ -593,9 +593,15 @@ export type Reached = {
 	 * declares, so the call runs whichever implementation the value holds. In either walk, it is also the field of
 	 * function type a Go call calls where it reaches the function only as a value the caller's package assigns to that
 	 * field, so the call runs whichever function the field holds. Absent for a call that binds the reached symbol
-	 * itself.
+	 * itself, and for one that carries `through_outside`.
 	 */
 	through?: Definition;
+	/**
+	 * The full name of the type the call is made on a value of, where the graph holds no definition of that type and the
+	 * call binds nothing: it reaches the called method only because the method's owner, or a type above it, names the
+	 * type as a parent. The call runs whichever implementation the value holds.
+	 */
+	through_outside?: string;
 	/**
 	 * Present, and true, when a closure in the caller's code holds every call between the caller and the symbol that the
 	 * walk took: a function literal, a lambda or a closure, which runs when it is called and not when the caller runs.
@@ -680,7 +686,10 @@ export type Walk = {
 	unexpanded: number;
 	/** The calls under the confidence floor. */
 	below_confidence: number;
-	/** The calls that bound no symbol the graph holds, a construction of a class outside the graph as one. */
+	/**
+	 * The calls that bound no symbol the graph holds, a construction of a class outside the graph as one. A call that
+	 * reaches a method through a type outside the graph is none of them.
+	 */
 	unresolved: number;
 	/**
 	 * For a walk over callees, the first of the `unresolved` calls, in the order the walk expanded their callers and each

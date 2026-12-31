@@ -128,7 +128,8 @@ type Walk struct {
 	// BelowConfidence counts the calls under the confidence floor.
 	BelowConfidence int `json:"below_confidence"`
 	// Unresolved counts the calls that bound no symbol the graph holds, a
-	// construction of a class outside the graph as one.
+	// construction of a class outside the graph as one. A call that reaches a method through a type outside the graph is
+	// none of them.
 	Unresolved int `json:"unresolved"`
 	// Unbound lists, for a walk over callees, the first of the Unresolved calls, in the order the walk expanded their
 	// callers and each caller's calls by name before its local calls, at most the params' Unbound.
@@ -207,8 +208,12 @@ type Reached struct {
 	// owner declares, so the call runs whichever implementation the value holds. In either walk, it is also the field
 	// of function type a Go call calls where it reaches the function only as a value the caller's package assigns to
 	// that field, so the call runs whichever function the field holds. Nil for a call that binds the reached symbol
-	// itself.
+	// itself, and for one that sets ThroughOutside.
 	Through *Definition `json:"through,omitempty"`
+	// ThroughOutside is the full name of the type the call is made on a value of, where the graph holds no definition
+	// of that type and the call binds nothing: it reaches the called method only because the method's owner, or a type
+	// above it, names the type as a parent. The call runs whichever implementation the value holds. Empty otherwise.
+	ThroughOutside string `json:"through_outside,omitempty"`
 	// InClosure is set when a closure in the caller's code holds every call between the caller and the symbol that the
 	// walk took: a function literal, a lambda or a closure, which runs when it is called and not when the caller runs.
 	// Line is then a call inside the closure; where a call outside every closure binds them too, it is unset and Line
