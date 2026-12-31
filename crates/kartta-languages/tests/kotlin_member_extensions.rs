@@ -193,6 +193,32 @@ class Child : Base() {
 fun Base.outside(text: String): String = text.ext()
 ";
 
+const IMPORTING: &str = r"package q
+
+import p.Holder.Companion.marked
+import p.Tools.cut
+
+fun String.cut(): String = this
+
+class Scissors {
+  fun Int.cut(): Int = this
+
+  fun Int.marked(): Int = this
+}
+
+class Knife {
+  fun String.cut(): String = this
+
+  fun nearer(text: String): String = text.cut()
+}
+
+fun companion(text: String): String = text.marked()
+
+fun unknown(texts: List<String>): String = texts.first().marked()
+
+fun ahead(text: String): String = text.cut()
+";
+
 /// What each of `callers` calls among the definitions of `files`, with the confidence of each.
 fn callees<const N: usize>(files: &[(&str, &str)], callers: [&str; N]) -> [Vec<(String, u8)>; N] {
     let tree = tempfile::tempdir().expect("a temporary directory");
@@ -366,6 +392,25 @@ fn a_call_that_no_value_in_scope_offers_the_extension_binds_it_only_in_a_lambda_
             Vec::new(),
             Vec::new(),
             one("p.Counts.toShort", 60),
+        ]
+    );
+}
+
+#[test]
+fn a_call_binds_the_member_extension_its_file_imports_behind_one_in_scope_and_ahead_of_its_package_s()
+ {
+    let bound = callees(
+        &[("p/Helpers.kt", HELPERS), ("q/Importing.kt", IMPORTING)],
+        ["q.companion", "q.unknown", "q.ahead", "q.Knife.nearer"],
+    );
+
+    assert_eq!(
+        bound,
+        [
+            one("p.Holder.Companion.marked", 70),
+            one("p.Holder.Companion.marked", 70),
+            one("p.Tools.cut", 70),
+            one("q.Knife.cut", 80),
         ]
     );
 }

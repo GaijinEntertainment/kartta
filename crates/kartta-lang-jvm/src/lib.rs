@@ -87,14 +87,16 @@
 //! is the value's or one above it, and one of any type, as a guess, on a value whose type the walk cannot name. An
 //! extension function that a class, an interface or an object declares as its member comes ahead of those, where a
 //! value in scope declares or inherits it: an instance of a class around the call, a companion object of one, or the
-//! value the caller extends. One that no value in scope offers and the call's file does not import binds only where a
-//! value that the walk does not record may be in scope, as in a lambda, an object expression or a declaration local to
-//! a body, and only where it is exported or in the call's own file. One marked `private` answers only a call in the
-//! code of the class that declares it, and a companion object's in the class around it too. A bare call, `shout()`,
-//! binds an extension function only of a type that a class around it, or the type its own function or property extends,
-//! is or derives from, and one of a type no indexed file declares in any class and any extension. It binds one of any
-//! type in a script and where it may run on a value no declaration around it names, as in a lambda, an object
-//! expression or an extension local to a body.
+//! value the caller extends. One that the call's file imports by its path, `import fx.Media.Companion.toMedia`, comes
+//! next. An import that renames it, `import p.Tools.cut as snip`, is not followed: `text.snip()` binds nothing or a
+//! namesake. One that no value in scope offers and the call's file does not import binds only where a value that the
+//! walk does not record may be in scope, as in a lambda, an object expression or a declaration local to a body, and
+//! only where it is exported or in the call's own file. One marked `private` answers only a call in the code of the
+//! class that declares it, and a companion object's in the class around it too. A bare call, `shout()`, binds an
+//! extension function only of a type that a class around it, or the type its own function or property extends, is or
+//! derives from, and one of a type no indexed file declares in any class and any extension. It binds one of any type in
+//! a script and where it may run on a value no declaration around it names, as in a lambda, an object expression or an
+//! extension local to a body.
 //!
 //! # Fingerprint
 //!

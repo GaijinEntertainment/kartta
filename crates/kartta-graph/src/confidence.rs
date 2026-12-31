@@ -69,7 +69,7 @@ pub const SAME_FILE: u8 = 80;
 ///
 /// Under [`kartta_lang::MemberExtensions::OfReceiversInScope`], an extension that a class declares as its member and a
 /// value in scope offers binds at [`SAME_FILE`] where it extends the receiver's type, and at [`INCLUDE`] where it
-/// extends another type or the extraction cannot name the receiver's.
+/// extends another type, the extraction cannot name the receiver's, or the caller's file imports the extension.
 pub const PACKAGE: u8 = 75;
 /// The one file of those the caller's file includes that defines the name binds.
 ///

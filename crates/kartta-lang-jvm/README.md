@@ -93,10 +93,12 @@ any type, as a guess.
 An extension function that a class, an interface or an object declares as its member comes ahead of those, where a value
 in scope declares or inherits it: an instance of a class around the call, which a nested class has of the class around
 it only as an `inner` one, or of an object, a companion object of such a class, or the value that the caller extends.
-One that no value in scope offers and the call's file does not import binds only where a value that the walk does not
-record may be in scope, as in a lambda, an object expression or a declaration local to a body, and only where it is
-exported or in the call's own file. One marked `private` answers only a call in the code of the class that declares it,
-which includes its nested classes and its companion object. A companion object's answers in the class around it too.
+One that the call's file imports by its path, `import fx.Media.Companion.toMedia`, comes next. An import that renames
+it, `import p.Tools.cut as snip`, is not followed: `text.snip()` binds nothing or a namesake. One that no value in scope
+offers and the call's file does not import binds only where a value that the walk does not record may be in scope, as in
+a lambda, an object expression or a declaration local to a body, and only where it is exported or in the call's own
+file. One marked `private` answers only a call in the code of the class that declares it, which includes its nested
+classes and its companion object. A companion object's answers in the class around it too.
 
 A bare Kotlin call, `shout()`, binds an extension function only of a type that a class around it, or the type
 its own function or property extends, is or derives from, and one of a type no indexed file declares in any class and
