@@ -29,7 +29,7 @@ as a Java file's are, and a top-level function or property by its package alone,
 
 A companion object's members are its class's, as code reaches them through the class's name. The members of an
 interface's companion are qualified through the companion as well, `fx.Channel.Factory.BUFFERED`, and so is an extension
-function of any companion, `fx.Media.Companion.toMedia`, which no code reaches through the class's name.
+function that any companion declares, `fx.Media.Companion.toMedia`, as an import names it through the companion.
 
 An object is a class symbol, an enum class an enum and an annotation class an interface. A top-level `const val` is a
 constant, and another top-level property is a variable. A Kotlin declaration is exported unless it is `private` or
@@ -114,7 +114,8 @@ another type parameter is followed.
 A call written with its package, `fx.util.twice(a)`, binds a function at the top level of that package alone. The names
 before the function are a package's where the file's package, an import or the standard library is that package or
 directly under it. For several names it is enough that one of these starts with the first. No local, property or import
-may have the first name.
+may have the first name. A call on the name of a class, `Media.parse(s)`, binds a member of the class's companion object
+first, then an extension function of the companion object, and then one of the class.
 
 ## Resolution
 

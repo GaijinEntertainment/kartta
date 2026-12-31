@@ -1,6 +1,6 @@
 //! What the receiver of a Kotlin call names: `this` with a label and in an extension is the value the label or the
-//! extension names, a value of a type parameter is one of the parameter's bound, and a package gives the functions of
-//! its top level.
+//! extension names, a value of a type parameter is one of the parameter's bound, a package gives the functions of its
+//! top level, and the name of a class is its companion object.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -707,4 +707,214 @@ fn a_call_written_with_a_package_binds_a_top_level_function_of_that_package_alon
         assert_binds_nothing(&engine, "other.neither", "open"),
         Miss::Ambiguous
     );
+}
+
+const COMPANIONS: [(&str, &str); 10] = [
+    (
+        "m/Media.kt",
+        r"package m
+
+class Media {
+  companion object {
+    fun own(): Int = 1
+  }
+
+  class Builder
+}
+
+class Named {
+  companion object Factory
+}
+
+object Single
+",
+    ),
+    (
+        "q/U.kt",
+        r"package q
+
+import m.Media
+import m.Named
+import m.Single
+import lib.Arb
+
+fun Media.Companion.made(): Int = 1
+
+fun Named.Factory.built(): Int = 1
+
+fun Media.parsed(): Int = 2
+
+fun Media.Companion.parsed(): Int = 1
+
+fun Media.Companion.own(): Int = 2
+
+fun Media.Builder.made(): Int = 3
+
+fun Single.alone(): Int = 1
+
+fun Arb.Companion.either(): Int = 1
+
+fun Other.Companion.either(): Int = 1
+
+fun unnamed() = Media.made()
+
+fun negated() = !Media. /* the class */ made()
+
+fun qualified() = m.Media.made()
+
+fun named() = Named.built()
+
+fun twin() = Media.parsed()
+
+fun value(media: Media) = media.parsed()
+
+fun shadowed(Media: Media) = Media.parsed()
+
+fun member() = Media.own()
+
+fun single() = Single.alone()
+
+fun outside() = Arb.either()
+
+fun controlUnnamed() = Media.Companion.made()
+
+fun controlNamed() = Named.Factory.built()
+
+fun Media.Builder.started(): Int = 1
+
+fun ofABuilder() = Media.started()
+
+fun Named.declaredOnTheClass(): Int = 1
+
+fun ofTheClassAlone() = Named.declaredOnTheClass()
+",
+    ),
+    (
+        "r/V.kt",
+        r"package r
+
+import m.*
+import q.made
+
+fun starred() = Media.made()
+",
+    ),
+    (
+        "s/W.kt",
+        r"package s
+
+import m.Media
+
+class Media
+
+fun unseen() = Media.made()
+",
+    ),
+    (
+        "bar/Media.kt",
+        "package bar\n\nclass Media {\n  companion object\n}\n",
+    ),
+    (
+        "foo/bar/Media.kt",
+        "package foo.bar\n\nclass Media {\n  companion object\n}\n",
+    ),
+    (
+        "one/X.kt",
+        r"package one
+
+import bar.Media
+
+fun Media.Companion.drawn(): Int = 1
+
+fun Media.Companion.printed(): Int = 1
+",
+    ),
+    (
+        "two/X.kt",
+        r"package two
+
+import foo.bar.Media
+
+
+fun Media.Companion.drawn(): Int = 2
+",
+    ),
+    (
+        "t/X.kt",
+        r"package t
+
+import one.drawn
+import one.printed
+import two.drawn
+
+fun longer() = foo.bar.Media.drawn()
+
+fun shorter() = bar.Media.drawn()
+
+fun ofTheOther() = foo.bar.Media.printed()
+",
+    ),
+    (
+        "q/Members.kt",
+        r"package q
+
+import m.Media
+
+class OfTheClass {
+  fun Media.made(): Int = 4
+
+  fun topLevel() = Media.made()
+
+  fun value(media: Media) = media.made()
+}
+
+class OfTheCompanion {
+  fun Media.Companion.made(): Int = 5
+
+  fun Media.Companion.own(): Int = 6
+
+  fun member() = Media.made()
+
+  fun ownMember() = Media.own()
+}
+",
+    ),
+];
+
+#[test]
+fn a_call_on_the_name_of_a_class_binds_an_extension_of_its_companion_object() {
+    let (_tree, engine) = build(&COMPANIONS);
+
+    for (caller, name, line, tier) in [
+        ("q.controlUnnamed", "q.made", 8, 80),
+        ("q.controlNamed", "q.built", 10, 80),
+        ("q.unnamed", "q.made", 8, 80),
+        ("q.negated", "q.made", 8, 80),
+        ("q.qualified", "q.made", 8, 80),
+        ("q.named", "q.built", 10, 80),
+        ("q.twin", "q.parsed", 14, 80),
+        ("q.value", "q.parsed", 12, 80),
+        ("q.shadowed", "q.parsed", 12, 80),
+        ("q.member", "m.Media.own", 5, 85),
+        ("q.single", "q.alone", 20, 80),
+        ("q.outside", "q.either", 22, 80),
+        ("q.ofTheClassAlone", "q.declaredOnTheClass", 54, 80),
+        ("r.starred", "q.made", 8, 70),
+        ("t.longer", "two.drawn", 6, 70),
+        ("t.shorter", "one.drawn", 5, 70),
+        ("q.OfTheClass.topLevel", "q.made", 8, 75),
+        ("q.OfTheClass.value", "q.OfTheClass.made", 6, 80),
+        ("q.OfTheCompanion.member", "q.OfTheCompanion.made", 14, 80),
+        ("q.OfTheCompanion.ownMember", "m.Media.own", 5, 85),
+    ] {
+        let target = (name.to_owned(), line, tier);
+        assert_eq!(callees(&engine, caller), [target], "{caller}");
+    }
+    for (caller, function) in [
+        ("s.unseen", "made"),
+        ("q.ofABuilder", "started"),
+        ("t.ofTheOther", "printed"),
+    ] {
+        assert_binds_nothing(&engine, caller, function);
+    }
 }
