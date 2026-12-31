@@ -1,5 +1,6 @@
 //! What the receiver of a Kotlin call names: `this` with a label and in an extension is the value the label or the
-//! extension names, so the call binds as one on a value of that type.
+//! extension names, and a value of a type parameter is one of the parameter's bound, so the call binds as one on a
+//! value of that type.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -65,6 +66,18 @@ fn assert_binds_as(engine: &Engine, cases: &[(&str, &str, u32)]) {
         );
         assert_eq!(callees(engine, caller), control, "{caller}");
     }
+}
+
+/// The definitions whose code touches `field` as `access` says.
+fn users(engine: &Engine, field: &str, access: Access) -> Vec<String> {
+    let (_, graph) = engine.graphs().next().expect("the files build one graph");
+    let references = graph
+        .references(field, SiteQuery::new(usize::MAX))
+        .expect("the name is defined");
+    (references.sites.iter())
+        .filter(|site| site.access == access)
+        .map(|site| site.site_of.qualified_name.to_owned())
+        .collect()
 }
 
 const LABELS: &str = r"package p
@@ -212,16 +225,182 @@ fn this_binds_as_a_value_of_the_type_its_label_or_the_extension_around_it_names(
         assert_binds_nothing(&engine, unknown, "run");
     }
 
-    let (_, graph) = engine.graphs().next().expect("the files build one graph");
-    let writers = |name: &str| {
-        let references = graph
-            .references(name, SiteQuery::new(usize::MAX))
-            .expect("the name is defined");
-        (references.sites.iter())
-            .filter(|site| site.access == Access::Write)
-            .map(|site| site.site_of.qualified_name.to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(writers("p.Thing.count"), ["p.counted"]);
-    assert_eq!(writers("p.Other.count"), Vec::<String>::new());
+    assert_eq!(
+        users(&engine, "p.Thing.count", Access::Write),
+        ["p.counted"]
+    );
+    assert_eq!(
+        users(&engine, "p.Other.count", Access::Write),
+        Vec::<String>::new()
+    );
+}
+
+const BOUNDS: &str = r"package p
+
+open class Segment {
+  fun grab(): Boolean = true
+
+  var held = 0
+}
+
+class S {
+  fun grab(): Boolean = false
+}
+
+interface Node {
+  fun follow(): Int
+}
+
+fun Segment.mark(): Int = 1
+
+fun direct(to: Segment): Boolean = to.grab()
+
+fun directMark(to: Segment): Int = to.mark()
+
+fun <S : Segment> member(to: S): Boolean = to.grab()
+
+fun <S /* the kind */ : /* its bound */ Segment> commented(to: S?): Boolean = !to!!.grab()
+
+fun <S : Segment> extension(to: S): Int = to.mark()
+
+fun <S> constrained(to: S): Boolean where S : Segment, S : Node = to.grab()
+
+fun <S : Segment> local(all: List<S>) {
+  for (one: S in all) {
+    one.grab()
+  }
+}
+
+fun <S : Segment> S.receiver(): Boolean = this.grab()
+
+fun <S : Segment> writes(to: S) {
+  to.held = 1
+}
+
+fun <S : Segment> reads(to: S): Int = to.held
+
+fun <U : Segment, S : U> chained(to: S): Boolean = to.grab()
+
+fun <S : Segment> S.outer(): Int {
+  fun <S : Node> S.inner(): Boolean = this@outer.grab()
+  return 1
+}
+
+fun <C : Crate<String>> argued(crate: C): Int = crate.size()
+
+fun directArgued(crate: Crate<String>): Int = crate.size()
+
+fun <S> unbounded(to: S): Boolean = to.grab()
+
+class Box<T : Segment>(private val kept: T) {
+  fun field(): Boolean = kept.grab()
+
+  fun parameter(to: T): Boolean = to.grab()
+
+  fun <T : Node> hidden(to: T): Boolean = to.grab()
+
+  inner class Lid {
+    fun outer(to: T): Boolean = to.grab()
+  }
+
+  class Nested {
+    fun ofThePackage(to: T): Boolean = to.grab()
+  }
+
+  object Single {
+    fun ofThePackage(to: T): Boolean = to.grab()
+  }
+
+  companion object {
+    fun ofThePackage(to: T): Boolean = to.grab()
+  }
+}
+
+class T {
+  fun grab(): Boolean = false
+}
+
+fun directT(to: T): Boolean = to.grab()
+
+interface Crate<K> {
+  fun size(): Int
+}
+
+class Texts : Crate<String> {
+  override fun size(): Int = 1
+}
+
+class Numbers : Crate<Int> {
+  override fun size(): Int = 2
+}
+
+fun <H : S, S : Segment> later(to: H): Boolean = to.grab()
+
+fun <Z : Y, Y : S, S : Z> cycle(to: Z): Boolean = to.grab()
+
+fun <S : Segment> cast(to: Any): Boolean = (to as S).grab()
+
+fun <S : Segment> castOrNull(to: Any): Boolean? = (to as? S)?.grab()
+
+fun castArgued(crate: Any): Int = (crate as Crate<String>).size()
+
+fun <C : Crate<String>> castToAnArguedBound(crate: Any): Int = (crate as C).size()
+
+class Shelf<T : Segment>(first: T) {
+  private val shelved: T = first
+
+  fun property(): Boolean = shelved.grab()
+}
+";
+
+#[test]
+fn a_value_of_a_type_parameter_binds_as_one_of_its_bound() {
+    let (_tree, engine) = build(&[("p/a.kt", BOUNDS)]);
+
+    let grab = 4;
+    let own_grab = 83;
+    assert_binds_as(
+        &engine,
+        &[
+            ("p.member", "p.direct", grab),
+            ("p.commented", "p.direct", grab),
+            ("p.extension", "p.directMark", 17),
+            ("p.constrained", "p.direct", grab),
+            ("p.local", "p.direct", grab),
+            ("p.receiver", "p.direct", grab),
+            ("p.Box.field", "p.direct", grab),
+            ("p.Shelf.property", "p.direct", grab),
+            ("p.Box.parameter", "p.direct", grab),
+            ("p.Box.Lid.outer", "p.direct", grab),
+            ("p.chained", "p.direct", grab),
+            ("p.outer", "p.direct", grab),
+            ("p.later", "p.direct", grab),
+            ("p.cast", "p.direct", grab),
+            ("p.castOrNull", "p.direct", grab),
+            ("p.Box.Nested.ofThePackage", "p.directT", own_grab),
+            ("p.Box.Single.ofThePackage", "p.directT", own_grab),
+            ("p.Box.ofThePackage", "p.directT", own_grab),
+        ],
+    );
+    for unknown in ["p.unbounded", "p.cycle", "p.Box.hidden"] {
+        assert_binds_nothing(&engine, unknown, "grab");
+    }
+    for (access, user) in [(Access::Write, "p.writes"), (Access::Read, "p.reads")] {
+        assert_eq!(users(&engine, "p.Segment.held", access), [user]);
+    }
+    let one_crate = callees(&engine, "p.directArgued");
+    assert_eq!(callees(&engine, "p.argued"), one_crate);
+    assert_eq!(
+        one_crate,
+        [
+            ("p.Crate.size".to_owned(), 89, 85),
+            ("p.Texts.size".to_owned(), 93, 85)
+        ]
+    );
+    for cast in ["p.castArgued", "p.castToAnArguedBound"] {
+        let lines: Vec<_> = (callees(&engine, cast).into_iter())
+            .map(|(_, line, _)| line)
+            .collect();
+        assert_eq!(lines, [89, 93, 97], "{cast}");
+    }
 }

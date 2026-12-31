@@ -101,7 +101,8 @@
 //! In Kotlin, a `this` with a label is the value of the class, the object, the companion object, the extension or the
 //! anonymous function that the label names. One without a label in an extension, or in an anonymous function with a
 //! receiver type, is a value of the type it extends. So a call, a read or a write on it binds as one on a value of that
-//! type.
+//! type. A value of a type parameter binds by its first bound alone, by `Any` where it has none, and a bound that names
+//! another type parameter is followed.
 //!
 //! # Fingerprint
 //!
