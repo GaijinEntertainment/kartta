@@ -76,8 +76,8 @@ pub(crate) struct StoredFile {
     // constraint: both sorted by caller, in source order within one, so `calls_by` and `local_calls_by` find a body's
     // calls without a scan
     pub(crate) calls: Box<[StoredCall]>,
-    // constraint: the scalar types of the calls and of the free functions that record them, by index, sorted, so a
-    // stored call and a stored symbol keep their sizes
+    // constraint: the types of the arguments and of the parameters of the calls and of the definitions that record
+    // them, by index, sorted, so a stored call and a stored symbol keep their sizes
     pub(crate) argument_types: TypeTexts,
     pub(crate) parameter_types: TypeTexts,
     // constraint: the listing keys of the calls and the names of the uses made at file scope, sorted and once each,

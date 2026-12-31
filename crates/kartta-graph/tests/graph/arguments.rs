@@ -6,8 +6,10 @@ use kartta_graph::confidence::{
     FIRST_PARTY, INCLUDE, PARENT_DIR, RECEIVER, SAME_DIR, SAME_FILE, UNIQUE,
 };
 use kartta_graph::{Graph, Limits};
+use kartta_lang::arguments::Conversion;
 use kartta_lang::{
-    CallRef, CallsApart, Conventions, Extraction, Overloads, Receivers, Symbol, SymbolKind, Twins,
+    ArgumentConversions, CallRef, CallsApart, Conventions, Extraction, IsBelow, LibraryType,
+    LibraryTypes, Overloads, Receivers, Symbol, SymbolKind, Twins,
 };
 
 use crate::{call, file, function, graph, graph_of, including, member_call};
@@ -100,6 +102,91 @@ fn overloads_a_call_s_count_leaves_tied_bind_below_certain_and_one_it_picks_bind
     assert_eq!(callees(&overloaded, "C.by_several"), ["C.cs:27"]);
     assert_eq!(confidences(&overloaded, "C.by_several"), [INCLUDE]);
     assert_eq!(confidences(&first, "C.by_type"), [SAME_FILE]);
+}
+
+fn typed(mut call: CallRef, arguments: u8, types: Option<String>) -> CallRef {
+    call.arguments = arguments;
+    call.argument_types = types;
+    call
+}
+
+const TOP: &[LibraryType] = &[LibraryType::new("Top", &[], &[], &[])];
+
+fn converts(argument: &str, parameter: &str, is_below: &IsBelow<'_>) -> Conversion {
+    if argument == parameter {
+        return Conversion::Identity;
+    }
+    match is_below(argument, parameter) {
+        Some(true) => Conversion::Implicit,
+        Some(false) => Conversion::None,
+        None => Conversion::Unknown,
+    }
+}
+
+#[test]
+fn a_call_binds_the_overload_that_its_arguments_types_select_and_the_first_where_they_leave_several()
+ {
+    let overload = |line, types: &str| {
+        let mut symbol = method("C", "f", line);
+        symbol.parameter_types = Some(types.to_owned());
+        symbol
+    };
+    let mut derived = Symbol::new("Derived", SymbolKind::Class, 2, 2);
+    derived.parents = vec!["Base".to_owned()];
+    let mut extraction = file(
+        "C.cs",
+        vec![
+            Symbol::new("Base", SymbolKind::Class, 1, 1),
+            derived,
+            overload(3, "Other"),
+            overload(5, "Base"),
+            overload(7, "Top"),
+            method("C", "by_derived", 9),
+            method("C", "by_base", 11),
+            method("C", "by_top", 13),
+            method("C", "by_none", 15),
+            method("C", "by_unknown", 17),
+            method("C", "by_an_outsider", 19),
+            Symbol::new("Other", SymbolKind::Class, 21, 21),
+        ],
+    );
+    let types = |text: &str| Some(text.to_owned());
+    extraction.calls = vec![
+        typed(call(5, "f", 9), 1, types("Derived")),
+        typed(call(6, "f", 11), 1, types("Base")),
+        typed(call(7, "f", 13), 1, types("Top")),
+        typed(call(8, "f", 15), 1, None),
+        typed(call(9, "f", 17), 1, types("?")),
+        typed(call(10, "f", 19), 1, types("Outside")),
+    ];
+    let mut conventions = Conventions::default();
+    conventions.twins = Twins::Overloads;
+    conventions.library_types = Some(LibraryTypes::new("Top", TOP));
+    conventions.argument_conversions = Some(ArgumentConversions::new(
+        converts,
+        |_| None,
+        |_, _, _| None,
+        |_, _| false,
+    ));
+
+    let graph = graph_of(conventions, &[extraction]);
+
+    for (caller, line, confidence) in [
+        ("by_derived", 5, SAME_FILE),
+        ("by_base", 5, SAME_FILE),
+        ("by_top", 7, SAME_FILE),
+        ("by_none", 3, INCLUDE),
+        ("by_unknown", 3, INCLUDE),
+        ("by_an_outsider", 3, INCLUDE),
+    ] {
+        let caller = format!("C.{caller}");
+        assert_eq!(
+            callees(&graph, &caller),
+            [format!("C.cs:{line}")],
+            "{caller}"
+        );
+        assert_eq!(confidences(&graph, &caller), [confidence], "{caller}");
+    }
 }
 
 fn unresolved(graph: &Graph, name: &str) -> usize {

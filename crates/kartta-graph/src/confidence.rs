@@ -94,12 +94,15 @@ pub const PACKAGE: u8 = 75;
 /// [`Conventions::native_names`](kartta_lang::Conventions::native_names) holds its name.
 ///
 /// Under [`Twins::Overloads`](kartta_lang::Twins::Overloads), a call a tier above binds here where the file of its
-/// definition holds another definition of that qualified name that takes the call's count of arguments too:
-/// `F("s")` binds `F(int)` here beside `F(string)`. A call of no arguments that such a tier bound to a definition
-/// requiring some binds instead the one of those definitions that takes none, at that tier, or the first of several
-/// here, and a call that passes an extension method's value as an argument binds here the first definition beside it
-/// that extends no type: `Sync.Run(make)` binds `Run(Func<Task<T>> make)` beside `Run(this Task<T> task)`. A
-/// construction there reaches here each constructor of its class that takes its count of arguments, where several do.
+/// definition holds another definition of that qualified name that takes the call's count of arguments too, and the
+/// types of its arguments, under
+/// [`Conventions::argument_conversions`](kartta_lang::Conventions::argument_conversions), select none of them:
+/// `F(all[0])` binds `F(int)` here beside `F(string)`, and `F("s")` binds `F(string)` at the tier above. A call of no
+/// arguments that such a tier bound to a definition requiring some binds instead the one of those definitions that
+/// takes none, at that tier, or the first of several here, and a call that passes an extension method's value as an
+/// argument binds here the first definition beside it that extends no type: `Sync.Run(make)` binds `Run(Func<Task<T>>
+/// make)` beside `Run(this Task<T> task)`. A construction there reaches here each constructor of its class that takes
+/// its count of arguments, where several do.
 ///
 /// Under [`ScalarOverloads::Exact`](kartta_lang::ScalarOverloads::Exact), a bare call that the tiers above leave
 /// ambiguous binds here the one free function of its name, of the files its file reaches and the namespaces it looks

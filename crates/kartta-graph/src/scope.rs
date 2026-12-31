@@ -88,6 +88,10 @@ pub(crate) struct Ancestors {
 }
 
 impl Ancestors {
+    pub(crate) fn owners(&self) -> impl Iterator<Item = Str> {
+        self.owners.iter().copied()
+    }
+
     fn derives_from(&self, owner: Str, base: Str) -> bool {
         let mut walked: HashSet<Str, FixedState> = HashSet::default();
         walked.insert(owner);
@@ -1125,7 +1129,7 @@ impl Cascade<'_> {
         })
     }
 
-    fn owner_ancestors(&self, own: Str) -> Option<Rc<Ancestors>> {
+    pub(crate) fn owner_ancestors(&self, own: Str) -> Option<Rc<Ancestors>> {
         derived(&self.owner_ancestors, own, || {
             match self.conventions.owner_chain_separator {
                 Some(_) => self.chain_ancestors(own),

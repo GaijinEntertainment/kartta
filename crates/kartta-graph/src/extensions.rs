@@ -667,25 +667,21 @@ impl Cascade<'_> {
     /// How many conversions take a value of the library type `name` to the type of the last name `extended`, through
     /// the types it inherits and converts to, as [`kartta_lang::Conventions::library_types`] lists them; `None` where
     /// none do.
-    fn library_converts(&self, name: &str, extended: &str) -> Option<u8> {
+    pub(crate) fn library_converts(&self, name: &str, extended: &str) -> Option<u8> {
         let library = self.conventions.library_types?;
-        let mut layer = vec![name];
-        let mut seen = vec![name];
-        for distance in 1..=u8::MAX {
-            let above: Vec<&str> = (layer.iter())
-                .filter_map(|&held| library.get(held))
-                .flat_map(|ty| ty.inherits.iter().chain(ty.converts_to).copied())
-                .collect();
-            if above.contains(&extended) {
-                return Some(distance);
+        let mut reached = vec![(name, 0_u8)];
+        let mut next = 0;
+        while let Some(&(held, conversions)) = reached.get(next) {
+            next += 1;
+            let conversions = conversions.saturating_add(1);
+            let above = (library.get(held).into_iter())
+                .flat_map(|ty| ty.inherits.iter().chain(ty.converts_to).copied());
+            if above.clone().any(|ty| ty == extended) {
+                return Some(conversions);
             }
-            layer = above
-                .into_iter()
-                .filter(|&ty| !seen.contains(&ty))
-                .collect();
-            seen.extend_from_slice(&layer);
-            if layer.is_empty() {
-                return None;
+            for ty in above {
+                let is_new = reached.iter().all(|&(seen, _)| seen != ty);
+                reached.extend(is_new.then_some((ty, conversions)));
             }
         }
         None

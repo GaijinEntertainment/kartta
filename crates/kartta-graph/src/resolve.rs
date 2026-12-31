@@ -103,9 +103,7 @@ pub(crate) struct Call {
     /// [`kartta_lang::CallRef::on_an_unseen_value`] says.
     pub(crate) on_an_unseen_value: bool,
     pub(crate) arguments: u8,
-    /// The scalar types of the arguments of a bare call or of a call through the library namespace, and the namespaces
-    /// a bare call looks its name up in, as [`ScalarCall`](kartta_lang::scalar::ScalarCall) writes them, where the
-    /// extraction read every argument's type.
+    /// The types of its arguments, as [`kartta_lang::CallRef::argument_types`] says.
     pub(crate) argument_types: Option<Str>,
     pub(crate) local: Option<SymbolAt>,
     pub(crate) line: u32,
@@ -493,7 +491,7 @@ impl<'g> Cascade<'g> {
     // written on, C# standard `classes.md`:3507, so a call written on no value, bare or through a class, which no
     // value of the extension's own class can be (`classes.md`:151), passes that parameter among its arguments
     /// Whether `call` passes the extension method at `at` the parameter a receiver fills as one of its arguments.
-    fn passes_the_extended(&self, call: &Call, at: SymbolAt) -> bool {
+    pub(crate) fn passes_the_extended(&self, call: &Call, at: SymbolAt) -> bool {
         let symbol = self.graph.sym(at);
         matches!(
             self.conventions.member_calls,
@@ -1354,12 +1352,13 @@ impl<'g> Cascade<'g> {
         }
     }
 
-    // constraint: overloads of a name in one file differ in their parameters' types, which pick the one a call runs and
-    // which a call does not record, so the first that takes the call's count is no likelier than another that does; a
-    // count of none passes no argument, so it picks the overload that requires none
-    /// `bound`, or the overload beside it that `call` binds instead, below the tier of a tie where another takes its
-    /// count: the one that requires no argument for a count of none, and a method that extends no type ahead of an
-    /// extension method to which the call passes the extended value as an argument.
+    // constraint: overloads of a name in one file differ in their parameters' types, which pick the one a call runs, so
+    // where the types the call records pick none, the first that takes its count is no likelier than another that does;
+    // a count of none passes no argument, so it picks the overload that requires none
+    /// `bound`, or the overload beside it that `call` binds instead: the one the types of its arguments select, else,
+    /// below the tier of a tie where another takes its count, the one that requires no argument for a count of none,
+    /// and a method that extends no type ahead of an extension method to which the call passes the extended value as an
+    /// argument.
     fn below_a_tied_overload(&self, call: &Call, (at, confidence): Bound) -> Bound {
         if !matches!(self.conventions.twins, Twins::Overloads) {
             return (at, confidence);
@@ -1378,6 +1377,13 @@ impl<'g> Cascade<'g> {
                     <= call.arguments
                 && (call.receiver.is_some() || !self.is_explicit(other))
         });
+        let takes_it = Self::arguments_taken(call.receiver.is_some(), symbol).0 <= call.arguments;
+        let every = (takes_it.then_some(at).into_iter()).chain(taking.clone());
+        if every.clone().nth(1).is_some()
+            && let Some(selected) = self.selected_overload(call, every)
+        {
+            return (selected, confidence);
+        }
         let tied = confidence.min(confidence::INCLUDE);
         if let Some(taking_over) = self.overload_handed_on(call, symbol, taking.clone()) {
             return (taking_over, tied);
@@ -1392,7 +1398,7 @@ impl<'g> Cascade<'g> {
         let Some(first) = taking.next() else {
             return (at, confidence);
         };
-        if Self::arguments_taken(call.receiver.is_some(), symbol).0 <= call.arguments {
+        if takes_it {
             (at, tied)
         } else if taking.next().is_none() {
             (first, confidence)
