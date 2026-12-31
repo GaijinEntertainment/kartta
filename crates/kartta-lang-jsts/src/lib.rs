@@ -117,20 +117,21 @@
 //! # How imports resolve
 //!
 //! The resolver reads every `tsconfig.json`, `jsconfig.json` and `package.json` of the repository, except those under
-//! a `node_modules` or `vendor` directory, when it is built, and a `tsconfig*.json` or `jsconfig*.json` that one of
-//! them extends or references when it compiles that one. A specifier then resolves to a file of the repository:
+//! a `node_modules` or `vendor` directory, when it is built, and the files that a `tsconfig.json` or `jsconfig.json`
+//! extends or references when it compiles that one. A specifier then resolves to a file of the repository:
 //!
 //! - `./m` and `../m` probe the specifier as written, with each script extension, and as a directory with an
 //!   `index` file; a miss retries an ESM `./m.js` as the TypeScript source beside it. `.` and `..` probe the `index`
 //!   file of the directory alone.
 //! - `#m` takes the `imports` of the nearest `package.json` above the importing file.
 //! - Any other specifier takes the `paths` of the nearest `tsconfig.json` or `jsconfig.json` above the importing
-//!   file, the `tsconfig.json` first where a directory holds both, with its `baseUrl` and one `extends` hop applied,
-//!   or those of the sibling configs a solution-style config references. A root-relative `/scripts/m.js` takes the
-//!   `paths` alone, so a `"/*": ["./*"]` pattern roots it at the config's directory, the one a web server serves.
-//!   Failing that, a specifier that names a package of the repository takes its `exports`, its `module` or `main`,
-//!   or the file under its directory. Two packages of one name resolve to the one nearer the importing file, and
-//!   two equally near resolve to neither.
+//!   file, the `tsconfig.json` first where a directory holds both, with its `baseUrl`. It inherits both as the
+//!   compiler does, through any number of `extends` steps and lists, but nothing from an `extends` that names a
+//!   package or an absolute path. A solution-style config takes those of the sibling configs it references. A
+//!   root-relative `/scripts/m.js` takes the `paths` alone, so a `"/*": ["./*"]` pattern roots it at the config's
+//!   directory, the one a web server serves. Failing that, a specifier that names a package of the repository takes
+//!   its `exports`, its `module` or `main`, or the file under its directory. Two packages of one name resolve to the
+//!   one nearer the importing file, and two equally near resolve to neither.
 //! - A specifier with a `?query`, as Vite writes them, resolves without the query when it does not resolve with it.
 //!
 //! A resolved import is an include of its file; one that names no file of the repository, such as an external
