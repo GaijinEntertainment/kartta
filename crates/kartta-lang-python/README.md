@@ -38,6 +38,11 @@ member call of one, `name.strip()` or `path.read_text()`, binds a member of the 
 repository. They list `self`, `cls` and `other` as the receivers of a value of the caller's own type, so a member call
 on another name, `sock.close()` inside a class with a `close`, binds no member of the caller's own class.
 
+A member call on a value of a class nothing tells, `connection.execute()`, binds the member of the name that an imported
+file declares. It is a guess where the name does not tell the class: a method of the runtime's own values has it, as in
+`rows.append(1)`, or a callable of another qualified name does. A function outside every class is a guess in the same
+way, unless an import binds the receiver's name, as it does a module's.
+
 Each read, write and update of an attribute or a module-level value is a data site. That holds inside a definition, a
 class body included, and outside every definition, at file scope. Where the module binds a name is no site of it. A
 `del` counts as a write.

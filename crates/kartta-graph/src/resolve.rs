@@ -2645,12 +2645,15 @@ impl<'g> Cascade<'g> {
             .included(call, candidates, reach)
             .filter(|&at| self.path_names(path, at))
         {
-            let tier = if self.another_include_offers_a_type(call, at) {
-                confidence::FIRST_PARTY
+            let guess = (at, confidence::FIRST_PARTY);
+            return Ok(if self.guesses_the_included_member(call, at, candidates) {
+                self.member_of_the_caller_s_owner(call, candidates)
+                    .unwrap_or(guess)
+            } else if self.another_include_offers_a_type(call, at) {
+                guess
             } else {
-                confidence::INCLUDE
-            };
-            return Ok((at, tier));
+                (at, confidence::INCLUDE)
+            });
         }
         if !call.names_a_runtime_method
             && let Some(at) = self.re_exported(call)
@@ -3756,6 +3759,33 @@ impl<'g> Cascade<'g> {
                     SymbolKind::Interface | SymbolKind::TypeAlias
                 )
             })
+    }
+
+    /// Whether `member`, which an included file offers `call`, answers it only as a guess under
+    /// [`IncludedRuntimeMembers::SpelledOwnOrGuessed`].
+    fn guesses_the_included_member(
+        &self,
+        call: &Call,
+        member: SymbolAt,
+        candidates: &Candidates<'_>,
+    ) -> bool {
+        let is_shared = || {
+            let name = self.graph.sym(member).qualified_name;
+            (candidates.targets.iter()).any(|&at| self.graph.sym(at).qualified_name != name)
+        };
+        // constraint: a value has no function outside every owner as its method, only a module has, and an import binds
+        // a module's name; a dotted module's path is recorded as the empty receiver, as an unnamed value is, so a call
+        // on that one keeps the function, and a class nested in another records no owner, so a class is kept too
+        let is_no_method_of_the_value = || {
+            let symbol = self.graph.sym(member);
+            symbol.owner.is_none()
+                && !symbol.kind.is_type()
+                && (self.named_receiver(call))
+                    .is_some_and(|receiver| self.binding(call.file, receiver).is_none())
+        };
+        self.conventions.included_runtime_members == IncludedRuntimeMembers::SpelledOwnOrGuessed
+            && (call.names_a_runtime_method || is_shared())
+            && (is_no_method_of_the_value() || !self.spelled_or_own(call, member))
     }
 
     // constraint: a daslang call picks its overload by argument types the graph does not read, and what a public

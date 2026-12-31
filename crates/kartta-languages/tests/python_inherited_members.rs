@@ -216,7 +216,7 @@ class Child(db.Base):
             ],
             "child.Child.run"
         ),
-        [("models.Base.inherited".to_owned(), 70)]
+        [("models.Base.inherited".to_owned(), 15)]
     );
 }
 

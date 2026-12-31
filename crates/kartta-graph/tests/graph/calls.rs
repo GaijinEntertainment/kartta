@@ -4791,6 +4791,17 @@ fn a_runtime_method_s_call_binds_an_included_member_its_receiver_spells_or_its_c
         ["ui/settings.nut:2@70"],
         "so does a member of a class that derives from it"
     );
+
+    let guessed = IncludedRuntimeMembers::SpelledOwnOrGuessed;
+    assert_eq!(
+        calling(guessed, function("onSelect", 1), "obj"),
+        ["ui/settings.nut:2@15"],
+        "a value's name reaches the member as a guess where the language keeps one"
+    );
+    assert_eq!(
+        calling(guessed, function("onSelect", 1), "settings"),
+        ["ui/settings.nut:2@70"]
+    );
 }
 
 #[test]
