@@ -33,6 +33,7 @@ use crate::policy::{
 use crate::pruned::PrunedNames;
 use crate::requirement::Requirement;
 use crate::stamp::{Stamp, Stamping, UNTRUSTED};
+use crate::worktree::Checkout;
 
 mod changed;
 mod memory;
@@ -108,7 +109,7 @@ pub struct Index {
     cache_stats: Option<ContentCacheStats>,
     content: ContentIndexes,
     pool: Option<Arc<ThreadPool>>,
-    worktrees: Vec<Box<str>>,
+    checkout: Checkout,
 }
 
 impl Index {
@@ -356,7 +357,7 @@ impl Index {
             ran_out_of_ids,
             content,
             targets,
-            worktrees,
+            checkout,
             cache,
         } = policy.into_report();
         Handed::count(handed, cache);
@@ -375,7 +376,7 @@ impl Index {
             previous,
         };
         let (mut index, carried_text) = Self::from_tree(base, tree, targets, placing);
-        index.note_worktrees(&[String::new()], worktrees);
+        index.note_checkout(&[String::new()], checkout);
         index.cache_stats = cache;
         let stored = content.filter(|_| !cancelled).map(|content| {
             let reads = ReadIds {
@@ -576,7 +577,7 @@ impl Index {
             cache_stats: None,
             content: ContentIndexes::default(),
             pool,
-            worktrees: Vec::new(),
+            checkout: Checkout::default(),
         };
         (index, placed.carried_text)
     }
@@ -877,16 +878,15 @@ impl Index {
     /// [`BuildOptions::ignore_sources`](crate::BuildOptions::ignore_sources) is [`IgnoreSources::None`], nothing is
     /// held empty.
     pub fn pruned_worktrees(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.worktrees.iter().map(AsRef::as_ref)
+        self.checkout.worktrees.iter().map(AsRef::as_ref)
     }
 
-    pub(crate) fn note_worktrees(&mut self, walked: &[String], found: Vec<Box<str>>) {
-        self.worktrees
-            .retain(|path| !walked.iter().any(|part| scoped::holds(part, path)));
-        self.worktrees.extend(found);
-        self.worktrees
-            .sort_unstable_by(|left, right| tree_order(left, right));
-        self.worktrees.dedup();
+    pub(crate) fn note_checkout(&mut self, walked: &[String], found: Checkout) {
+        let worktrees = &mut self.checkout.worktrees;
+        worktrees.retain(|path| !walked.iter().any(|part| scoped::holds(part, path)));
+        worktrees.extend(found.worktrees);
+        worktrees.sort_unstable_by(|left, right| tree_order(left, right));
+        worktrees.dedup();
     }
 
     pub(crate) const fn inspection(&self) -> &Inspection {
@@ -1962,7 +1962,7 @@ mod tests {
             cache_stats: None,
             content: ContentIndexes::default(),
             pool: None,
-            worktrees: Vec::new(),
+            checkout: Checkout::default(),
         }
     }
 

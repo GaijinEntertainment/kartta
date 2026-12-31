@@ -9,17 +9,21 @@ use crate::rules::DOT_GIT;
 const GITFILE_PREFIX: &str = "gitdir: ";
 const COMMONDIR: &str = "commondir";
 
-/// The common git directory, canonical, of the repository `dir` belongs to: that of the nearest `.git`, in `dir` or
-/// a directory above it on `dir`'s filesystem, one `stat` and one `lstat` a directory. `None` where no such
-/// directory holds one.
+/// What a walk learned of the checkout its root is in, which the index keeps.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Checkout {
+    /// The linked worktrees of the root's repository the index holds empty.
+    pub(crate) worktrees: Vec<Box<str>>,
+}
+
+/// The `.git` of the repository `dir` belongs to: the nearest one, in `dir` or a directory above it on `dir`'s
+/// filesystem, one `stat` and one `lstat` a directory. `None` where no such directory holds one.
 // constraint: git's discovery stops at the first directory, going up, whose `.git` is a gitfile or a directory (git
 // v2.56.1 `setup.c:1626-1662`)
-pub(crate) fn enclosing_common_dir(dir: &Path) -> Option<PathBuf> {
-    let dot_git = discovery_dirs(dir)
+pub(crate) fn enclosing_dot_git(dir: &Path) -> Option<PathBuf> {
+    discovery_dirs(dir)
         .map(|dir| dir.join(DOT_GIT))
-        .find(|dot_git| fs::symlink_metadata(dot_git).is_ok())?;
-
-    common_dir(&dot_git)
+        .find(|dot_git| fs::symlink_metadata(dot_git).is_ok())
 }
 
 /// `dir` and the directories above it up to the last on `dir`'s filesystem, where git's discovery stops.
@@ -45,17 +49,21 @@ const fn device(_dir: &Path) -> Option<u64> {
     None
 }
 
-/// The common git directory of the repository whose checkout's `.git` is `dot_git`, canonical: the git directory itself
-/// or the one its gitfile names, unless that holds a `commondir`, whose directory it is then. `None` where `dot_git`
-/// is neither a directory nor a gitfile, or names a path that does not resolve.
-fn common_dir(dot_git: &Path) -> Option<PathBuf> {
-    let git_dir = match gitfile_target(dot_git) {
-        Some(git_dir) => git_dir,
-        None if fs::symlink_metadata(dot_git).is_ok_and(|metadata| metadata.is_dir()) => {
-            dot_git.to_path_buf()
-        }
-        None => return None,
-    };
+/// The git directory of the checkout whose `.git` is `dot_git`: that directory itself, or the one its gitfile names.
+/// `None` where `dot_git` is neither a directory nor a gitfile.
+fn git_dir(dot_git: &Path) -> Option<PathBuf> {
+    gitfile_target(dot_git).or_else(|| {
+        fs::symlink_metadata(dot_git)
+            .is_ok_and(|metadata| metadata.is_dir())
+            .then(|| dot_git.to_path_buf())
+    })
+}
+
+/// The common git directory of the repository whose checkout's `.git` is `dot_git`, canonical: its git directory,
+/// unless that holds a `commondir`, whose directory it is then. `None` where `dot_git` has no git directory, or names
+/// a path that does not resolve.
+pub(crate) fn common_dir(dot_git: &Path) -> Option<PathBuf> {
+    let git_dir = git_dir(dot_git)?;
     let common = trimmed_text(&git_dir.join(COMMONDIR))
         .map_or_else(|| git_dir.clone(), |common| git_dir.join(common));
 
