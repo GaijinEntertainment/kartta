@@ -314,10 +314,7 @@ impl<'s> Emitter<'s> {
                 let id = self.function_declaration(node);
                 self.declare_function(node, id);
             }
-            "method_definition" => {
-                self.declare_parameters(node);
-                self.method_definition(node);
-            }
+            "method_definition" => self.method_definition(node),
             "function_expression" | "generator_function" | "arrow_function" => {
                 self.closures.open(node);
                 self.declare_parameters(node);
@@ -349,6 +346,7 @@ impl<'s> Emitter<'s> {
             }
             "pair" => self.pair_function(node),
             "field_definition" | "public_field_definition" => self.class_field(node),
+            "required_parameter" | "optional_parameter" => self.parameter_property(node),
             "method_signature" => {
                 let id = self.named_symbol(
                     node,
@@ -776,6 +774,7 @@ impl<'s> Emitter<'s> {
     }
 
     fn method_definition(&mut self, node: Node<'_>) {
+        self.declare_parameters(node);
         let (kind, exported) = if self.enclosing_type().is_some() {
             (SymbolKind::Method, is_member_exported(node, self.source))
         } else {
@@ -941,18 +940,53 @@ impl<'s> Emitter<'s> {
     }
 
     fn class_field(&mut self, node: Node<'_>) {
-        let Some(name) = member_name(node) else {
+        let function = self.function_held_by(node);
+        let Some(id) = self.field_symbol(node, function) else {
             return;
         };
-        let name = text(name, self.source);
-        if name.is_empty() {
+        let has_own_this =
+            function.is_some_and(|(_, function)| function.kind() != "arrow_function");
+        self.enter_member(node, has_own_this);
+        if let Some((value, function)) = function {
+            self.scopes
+                .push(Scope::spanning(value, function, id, Some(id)));
+        }
+    }
+
+    // constraint: the property is a member of the class, whose name the constructor's barrier hides, and a function
+    // expression it defaults to has a `this` of its own
+    fn parameter_property(&mut self, parameter: Node<'_>) {
+        if !self.is_a_parameter_property(parameter) {
             return;
         }
+        let function = self.function_held_by(parameter);
+        let barrier = self.types.pop();
+        let declared = self.field_symbol(parameter, function);
+        self.types.extend(barrier);
+        if let (Some(id), Some((value, function))) = (declared, function) {
+            let this_of = (function.kind() == "arrow_function").then_some(id);
+            self.scopes
+                .push(Scope::spanning(value, function, id, this_of));
+        }
+    }
 
-        let value = node.child_by_field_name("value");
-        let function = value.and_then(|value| function_value(value, self.source));
-        let has_own_this = function.is_some_and(|function| function.kind() != "arrow_function");
-        self.enter_member(node, has_own_this);
+    /// The value that initializes `field` and the function in it, where it holds one.
+    fn function_held_by<'t>(&self, field: Node<'t>) -> Option<(Node<'t>, Node<'t>)> {
+        let value = field.child_by_field_name("value")?;
+        Some((value, function_value(value, self.source)?))
+    }
+
+    fn field_symbol(
+        &mut self,
+        node: Node<'_>,
+        held: Option<(Node<'_>, Node<'_>)>,
+    ) -> Option<SymbolId> {
+        let name = text(field_name(node)?, self.source);
+        if name.is_empty() {
+            return None;
+        }
+
+        let function = held.map(|(_, function)| function);
         let kind = if function.is_some() {
             SymbolKind::Method
         } else {
@@ -966,14 +1000,10 @@ impl<'s> Emitter<'s> {
         symbol.value_types =
             function.map_or_else(Vec::new, |function| self.returned_type(function));
         if node.child_by_field_name("type").is_none() {
-            self.count_parameters(&mut symbol, value.filter(|&value| Some(value) == function));
+            let itself = held.filter(|(value, function)| value == function);
+            self.count_parameters(&mut symbol, itself.and(function));
         }
-        let id = self.raw.push_symbol(symbol);
-
-        if let (Some(value), Some(function)) = (value, function) {
-            self.scopes
-                .push(Scope::spanning(value, function, id, Some(id)));
-        }
+        Some(self.raw.push_symbol(symbol))
     }
 
     fn property_signature(&mut self, node: Node<'_>) {
@@ -1123,9 +1153,8 @@ impl<'s> Emitter<'s> {
         fields: &mut HashMap<(Side, &'s [u8]), Held>,
         declaration: Node<'_>,
     ) {
-        let name = member_name(declaration).or_else(|| parameter_name(declaration));
         let source = self.source;
-        if let (Some(name), Some(held)) = (name, self.annotated(declaration))
+        if let (Some(name), Some(held)) = (field_name(declaration), self.annotated(declaration))
             && let Ok(name) = std::str::from_utf8(&source[name.byte_range()])
         {
             fields.insert((side_of(declaration), trim_quotes(name).as_bytes()), held);
@@ -1146,6 +1175,17 @@ impl<'s> Emitter<'s> {
                 member_name(member).map_or_else(|| member.start_byte(), |name| name.end_byte());
             fields.this = (!has_own_this).then(|| (start..member.end_byte(), side_of(member)));
         }
+    }
+
+    fn is_a_parameter_property(&self, parameter: Node<'_>) -> bool {
+        declares_a_property(parameter)
+            && (parameter.parent())
+                .and_then(|parameters| parameters.parent())
+                .filter(|&method| {
+                    method.kind() == "method_definition" && self.is_constructor(method)
+                })
+                .and_then(|constructor| constructor.parent())
+                .is_some_and(|body| body.kind() == "class_body")
     }
 
     fn is_constructor(&self, method: Node<'_>) -> bool {
@@ -1218,6 +1258,11 @@ fn declares_its_this(function: Node<'_>) -> bool {
         .and_then(|parameters| parameters_of(parameters).next())
         .and_then(|first| first.child_by_field_name("pattern"))
         .is_some_and(|pattern| pattern.kind() == "this")
+}
+
+/// The name a member of a class body or a constructor's parameter declares a field by.
+fn field_name(declaration: Node<'_>) -> Option<Node<'_>> {
+    member_name(declaration).or_else(|| parameter_name(declaration))
 }
 
 fn declares_a_property(parameter: Node<'_>) -> bool {

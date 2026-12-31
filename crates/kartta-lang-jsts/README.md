@@ -14,7 +14,9 @@ template calls is in use. A `v-for` alias or a slot's parameter that shadows suc
 ## What a file extracts to
 
 A file yields its functions, classes, interfaces, type aliases, enums and namespaces. Each member is qualified by the
-chain of names around it, a variable or a constant a namespace declares included.
+chain of names around it, a variable or a constant a namespace declares included. A parameter that a class's constructor
+declares with `public`, `private`, `protected`, `readonly` or `override` is a field of the class, as one the class's
+body declares is.
 
 A function bound to a name owns the calls in its body: an arrow in a `const`, a function wrapped in `memo` or
 `useCallback`, an object property, a class field. So does a `describe`, `it` or `test` registration, named by its

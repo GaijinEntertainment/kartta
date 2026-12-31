@@ -72,6 +72,29 @@ fn a_member_use_names_its_class_through_this_an_annotation_or_a_constructor() {
 }
 
 #[test]
+fn a_bare_name_in_a_constructor_is_its_parameter_and_not_the_field_it_declares() {
+    let extraction = extracted(
+        "src/panel.ts",
+        r"const size = 1;
+export class Panel {
+  constructor(private size: number, private readonly read = () => this.size) {
+    log(size);
+    this.size = size;
+  }
+}
+",
+    );
+
+    assert_eq!(
+        uses(&extraction),
+        [
+            ("read", "size", Receiver::Own, Access::Read, 3),
+            ("constructor", "size", Receiver::Own, Access::Write, 5),
+        ]
+    );
+}
+
+#[test]
 fn a_member_use_names_the_type_a_parameter_s_context_spells() {
     let extraction = extracted(
         "src/replay.ts",

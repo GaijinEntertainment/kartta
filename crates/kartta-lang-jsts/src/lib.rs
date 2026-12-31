@@ -22,7 +22,10 @@
 //!   binds it, as JavaScript names it: `default` for an anonymous `export default class`, `Box` for
 //!   `const Box = class {}`, `A.Box` inside `namespace A`, and flat, as an object key is, `Box` for `ns.Box = class {}`
 //!   and `{ Box: class {} }`; the methods of one that nothing names are free functions. A type alias owns the members
-//!   its type spells, as an interface does: `open` in `type Api = { open(): void }` is `Api.open`.
+//!   its type spells, as an interface does: `open` in `type Api = { open(): void }` is `Api.open`. A parameter that
+//!   a class's constructor declares with `public`, `private`, `protected`, `readonly` or `override` is a field of the
+//!   class too, as one the class's body declares: `shape` in `constructor(private shape: Shape) {}`. In the constructor
+//!   the bare name is the parameter.
 //! - A function bound to a name is a function that owns the calls in its body: `const f = () => {}`, a function
 //!   wrapped in `memo`, `forwardRef`, `useCallback`, `observer` or `debounce`, one a `useMemo` callback returns as its
 //!   body, `useMemo(() => (page) => {})`, an object property
