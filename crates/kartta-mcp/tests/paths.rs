@@ -145,7 +145,7 @@ const FIX: &str =
     "pass the path from the repository root, with / between names, as find_files prints it";
 
 /// What the error for a path nothing is indexed at says the index does not hold.
-const UNHELD: &str = "the index holds no ignored path, nor one made since it last read the tree";
+const UNHELD: &str = "the index holds no ignored path unless git tracks it, nor one made since it last read the tree";
 
 fn spelled(arguments: &str, path: &str) -> Value {
     let quoted = serde_json::to_string(path).expect("a path writes as JSON");
@@ -267,6 +267,7 @@ fn a_path_nothing_is_indexed_at_is_a_tool_error_naming_the_nearest_held_paths() 
         "impact_of_edit",
         &json!({"file": "zzz.qq", "start_line": 1}),
     );
+    let pruned = client.call("file_outline", &json!({"file": ".vscode/settings.json"}));
     let prefix = client.call("find_unused", &json!({"path_prefix": "pkgs/"}));
     let dir = client.call("list_dir", &json!({"path": "cmd/ap"}));
     let shallow_dir = client.call("list_dir", &json!({"path": "cm"}));
@@ -290,6 +291,12 @@ fn a_path_nothing_is_indexed_at_is_a_tool_error_naming_the_nearest_held_paths() 
         (
             &far,
             format!("nothing is indexed at \"zzz.qq\" - {UNHELD}; no indexed path is near it"),
+        ),
+        (
+            &pruned,
+            "nothing is indexed at \".vscode/settings.json\" - the index leaves out everything under .vscode; no \
+             indexed path is near it"
+                .to_owned(),
         ),
         (
             &prefix,

@@ -375,8 +375,8 @@ fn an_end_that_selects_no_function_names_what_its_name_names_instead() {
     );
     assert_eq!(
         unheld,
-        "to Greet: no indexed path starts with \"gone/x.go\" - the index holds no ignored path, nor one made since it \
-         last read the tree; no indexed path is near it"
+        "to Greet: no indexed path starts with \"gone/x.go\" - the index holds no ignored path unless git \
+         tracks it, nor one made since it last read the tree; no indexed path is near it"
     );
 }
 

@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::path::MAIN_SEPARATOR;
 
-use kartta_fs::{EntryKind, Index, ListOptions, PathFault};
+use kartta_fs::{EntryKind, Index, ListError, ListOptions, PathFault};
 
 use crate::ToolSet;
 use crate::llmxml::List;
@@ -109,8 +109,8 @@ pub(crate) fn held_prefix<'p>(
 }
 
 /// The tool error for `path`, which the index does not hold as `wanted` asks: what is wrong with its spelling, with the
-/// tool of `set` that prints a path as the index spells it, or that nothing is indexed there, and the paths of that
-/// kind the index holds nearest to it.
+/// tool of `set` that prints a path as the index spells it, or that nothing is indexed there and why, and the paths of
+/// that kind the index holds nearest to it.
 pub(crate) fn unheld(index: &Index, path: &str, wanted: Wanted, set: ToolSet) -> String {
     let fault = PathFault::of(path).map_or_else(
         || {
@@ -119,7 +119,15 @@ pub(crate) fn unheld(index: &Index, path: &str, wanted: Wanted, set: ToolSet) ->
             } else {
                 format!("nothing is indexed at {path:?}")
             };
-            format!("{missed} - the index holds no ignored path, nor one made since it last read the tree")
+            match index.list(path, &ListOptions::default()) {
+                Err(ListError::Pruned { name, .. }) => {
+                    format!("{missed} - the index leaves out everything under {name}")
+                }
+                _ => format!(
+                    "{missed} - the index holds no ignored path unless git tracks it, nor one made since it last \
+                     read the tree"
+                ),
+            }
         },
         |fault| {
             format!(
