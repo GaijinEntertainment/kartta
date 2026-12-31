@@ -35,8 +35,8 @@
 //! of a `use` calls `__construct` with the class's name from the root as its receiver, `\App\Model` for `new Eloquent`
 //! after `use App\Model as Eloquent;`. `new self`, `new static` and `new parent`, in any case, call nothing. A closure
 //! assigned to a variable, `$f = function () {}`, makes the calls
-//! in its body; a closure passed as an argument leaves them to the callable around it. A call before the file's first
-//! symbol records nothing.
+//! in its body and is local, so no call and no callable string of its name binds it; a closure passed as an argument
+//! leaves them to the callable around it. A call before the file's first symbol records nothing.
 //!
 //! A callable named by a string or an array is a use of what it names. A string in the callable argument of a builtin
 //! that takes one, `array_map('trim', $x)` or `usort($a, 'cmp')`, or of a hook function, `add_action('init', 'boot')`,
@@ -86,9 +86,9 @@
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    BareReceivers, BlockComment, Conventions, DocComments, Language, NamedMemberCalls, OwnMembers,
-    ParentSpelling, RawExtraction, ReceiverMembers, Receivers, Repository, Resolver, SymbolKind,
-    TypeUses,
+    BareReceivers, BlockComment, Conventions, DocComments, Language, MemberCalls, NamedMemberCalls,
+    OwnMembers, ParentSpelling, RawExtraction, ReceiverMembers, Receivers, Repository, Resolver,
+    SymbolKind, TypeUses,
 };
 
 use crate::resolve::Autoload;
@@ -121,6 +121,7 @@ const CONVENTIONS: Conventions = {
     // constraint: PHP looks a call's name up in a function table, never among constants; a closure a constant holds
     // is called as `(C::F)()`, whose callee is no name
     conventions.values_are_call_targets = false;
+    conventions.member_calls = MemberCalls::Members;
     conventions.type_uses = TypeUses::Nowhere;
     conventions.unrecorded_data = &[SymbolKind::Field, SymbolKind::Constant];
     conventions.bare_receivers = BareReceivers::Classes(&["parent", "self", "static"]);

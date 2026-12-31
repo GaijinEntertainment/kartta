@@ -2779,30 +2779,36 @@ impl<'g> Cascade<'g> {
     // constraint: a variable or a constant a body declares, and a function one declares where values carry it out of
     // the body, is no candidate of a bare call outside that body, yet where values are call targets it shows that a
     // call of its name may call a value the graph does not follow, so it keeps a callable from being the one of its
-    // name wherever it would count as a candidate; a call apart or a method call calls no value
+    // name wherever it would count as a candidate; a call apart or a method call calls no value. A member call counts
+    // the free functions of its name against the one callable of the name, and so it counts a body's function where it
+    // takes a member alone
     pub(crate) fn bodies_values<'c>(
         &'c self,
         call: &Call,
         candidates: &'c Candidates<'_>,
     ) -> impl Iterator<Item = SymbolAt> + 'c {
         let indexed = candidates.holds_locals_apart();
-        let held_apart =
-            if !self.conventions.values_are_call_targets || call.binds_apart || call.calls_a_method
-            {
-                &[][..]
-            } else if indexed {
-                &candidates.locals[..]
-            } else {
-                candidates.named
-            };
-        let escape = matches!(
-            self.conventions.local_functions,
-            LocalFunctions::CarriedByValues
-        ) && !self.reaches_escaped_locals(call);
+        let counts_functions =
+            call.receiver.is_some() && self.conventions.member_calls == MemberCalls::Members;
+        let calls_no_value =
+            !self.conventions.values_are_call_targets || call.binds_apart || call.calls_a_method;
+        let held_apart = if calls_no_value && !counts_functions {
+            &[][..]
+        } else if indexed {
+            &candidates.locals[..]
+        } else {
+            candidates.named
+        };
+        let counts_functions = counts_functions
+            || matches!(
+                self.conventions.local_functions,
+                LocalFunctions::CarriedByValues
+            ) && !self.reaches_escaped_locals(call);
         held_apart.iter().copied().filter(move |&at| {
             let symbol = self.graph.sym(at);
             symbol.owner.is_none()
-                && (is_value(symbol.kind) || (escape && symbol.kind == SymbolKind::Function))
+                && (is_value(symbol.kind)
+                    || (counts_functions && symbol.kind == SymbolKind::Function))
                 && (indexed || self.holder(at).is_some())
         })
     }

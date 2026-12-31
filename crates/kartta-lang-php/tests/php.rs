@@ -561,6 +561,7 @@ $top = fn($x) => topcall($x);
     assert_eq!(f.kind, SymbolKind::Function);
     assert!(!f.exported);
     assert_eq!(f.signature.as_deref(), Some("$f = function ()"));
+    assert_eq!(raw.local_symbols, [bound, id_of(&raw.symbols, "top")]);
     assert_eq!(call(&raw.calls, "bar").site_of, bound);
     assert_eq!(call(&raw.calls, "after_close").site_of, method);
     assert_eq!(call(&raw.calls, "inner").site_of, method);

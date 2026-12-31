@@ -352,9 +352,10 @@ impl<'s> Emitter<'s> {
         self.raw.push_symbol(symbol)
     }
 
-    fn open_scope(&mut self, symbol: Symbol, end: usize) {
+    fn open_scope(&mut self, symbol: Symbol, end: usize) -> SymbolId {
         let id = self.push(symbol);
         self.scopes.push(Scope { end, id });
+        id
     }
 
     fn qualify(&self, name: &str) -> String {
@@ -1167,8 +1168,9 @@ impl<'s> Emitter<'s> {
         ));
     }
 
-    // constraint: only a closure assigned to a plain variable is a callable, named by the variable and local to its
-    // file; a closure passed as an argument opens no scope, so the calls in its body are calls of the enclosing
+    // constraint: only a closure assigned to a plain variable is a callable, named by the variable, and a local one: a
+    // bare name is looked up in the function table (`ZEND_INIT_FCALL_BY_NAME`, `Zend/zend_vm_def.h`), where no closure
+    // stands; a closure passed as an argument opens no scope, so the calls in its body are calls of the enclosing
     // callable
     fn closure_binding(&mut self, node: Node<'_>) {
         let Some(variable) = node
@@ -1195,7 +1197,8 @@ impl<'s> Emitter<'s> {
             line(node.end_position().row),
         );
         symbol.signature = signature_from(node.start_byte(), closure, self.source);
-        self.open_scope(symbol, closure.end_byte());
+        let id = self.open_scope(symbol, closure.end_byte());
+        self.raw.local_symbols.push(id);
     }
 
     // constraint: `new self`, `new static` and `new parent` name no class; the grammar parses `static` as a plain name;
