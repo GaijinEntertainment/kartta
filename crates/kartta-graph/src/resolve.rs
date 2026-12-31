@@ -1084,6 +1084,14 @@ impl<'g> Cascade<'g> {
         }
     }
 
+    /// Whether an import in the body of `site` itself binds `name` to an item.
+    pub(crate) fn imports_in_its_body(&self, site: SymbolAt, name: Str) -> bool {
+        let is_one = |&(scope, bound, _): &(Option<u32>, Str, Import)| {
+            scope == Some(site.index) && bound == name
+        };
+        self.graph.has_bindings(site.file) && self.bindings(site.file).items.iter().any(is_one)
+    }
+
     /// Whether imports in a body around `site` alone bind `name`, and to code outside the graph.
     fn a_body_imports_from_outside(&self, site: SymbolAt, name: Str) -> bool {
         if self.graph.local_bindings(site.file).is_empty() {
@@ -1093,7 +1101,7 @@ impl<'g> Cascade<'g> {
         imports.in_a_body && !imports.name_an_item()
     }
 
-    const fn modules_are_namespaces(&self) -> bool {
+    pub(crate) const fn modules_are_namespaces(&self) -> bool {
         matches!(self.conventions.module_members, ModuleMembers::Reached(_))
     }
 
@@ -2083,7 +2091,7 @@ impl<'g> Cascade<'g> {
         let called = self.class_called(&call, made_by);
         let bound = called.and_then(|((class, tier), is_reached)| {
             let bound = match self.member_of_an_instance(&call, class) {
-                Some(at) if is_reached => Ok((at, tier)),
+                Some(at) if is_reached => Ok((at, tier.min(self.member_tier(class, at)))),
                 Some(_) => Err(Miss::NotExported),
                 None if tier < confidence::UNIQUE
                     || self.may_hold_other_members(&call, class, maker) =>
@@ -3016,7 +3024,13 @@ impl<'g> Cascade<'g> {
             return Some(if self.graph.sym(at).kind == SymbolKind::Field {
                 Err(Miss::NotAdmitted)
             } else {
-                Ok((at, confidence::RECEIVER))
+                let class = (self.named_receiver(call))
+                    .filter(|_| self.modules_are_namespaces())
+                    .and_then(|receiver| self.receiver_class(call, receiver));
+                Ok((
+                    at,
+                    class.map_or(confidence::RECEIVER, |class| self.member_tier(class, at)),
+                ))
             });
         }
         (call.receiver_type == ReceiverType::Outside
@@ -4609,25 +4623,50 @@ impl<'g> Cascade<'g> {
                 }
             }
             ValueUses::Expanded => imported().or_else(|| {
-                let written = self.graph.strings.resolve(name);
-                if self.conventions.native_names.contains(&written) {
+                if self.is_native(name) {
                     return None;
                 }
                 self.implicit_value(name)
                     .or_else(|| self.expanded_value((site, line), name))
             }),
             ValueUses::Included => self.included_value(site.file, name),
-            _ => bare().or_else(|| self.used_through_imports(site, name)),
+            _ => bare().or_else(|| {
+                self.reached_through_imports(site, name)
+                    .and_then(Result::ok)
+            }),
         }
+    }
+
+    pub(crate) fn is_native(&self, name: Str) -> bool {
+        let name = self.graph.strings.resolve(name);
+        self.conventions.native_names.contains(&name)
     }
 
     // constraint: a bare use names what a bare call of the name names through its file's imports of a module's file,
     // a named import before a glob, below the file's own definitions, which shadow both
-    fn used_through_imports(&self, site: SymbolAt, name: Str) -> Option<Bound> {
+    /// The definition that the imports of a file bind `name` to where the code of `site` reads it, or the miss of a
+    /// name that leads outside the graph, or that a named import the graph cannot follow takes where a glob offers
+    /// another definition; `None` where no import binds the name or the graph cannot follow it.
+    pub(crate) fn reached_through_imports(
+        &self,
+        site: SymbolAt,
+        name: Str,
+    ) -> Option<Result<Bound, Miss>> {
         let call = Call::bare(site, name);
-        self.imported_module_export(&call)
-            .and_then(Result::ok)
-            .or_else(|| (self.globbed_by_module(&call, (site.file, name), &mut Vec::new())).ok())
+        match self.imported_module_export(&call) {
+            settled @ Some(Ok(_) | Err(Miss::ExternalImport)) => settled,
+            unsettled => {
+                let globbed = self
+                    .globbed_by_module(&call, (site.file, name), &mut Vec::new())
+                    .ok()?;
+                let is_imported = unsettled.is_some() || self.binding(site.file, name).is_some();
+                Some(if is_imported {
+                    Err(Miss::NotExported)
+                } else {
+                    Ok(globbed)
+                })
+            }
+        }
     }
 
     fn implicit_value(&self, name: Str) -> Option<Bound> {

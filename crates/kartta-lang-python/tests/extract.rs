@@ -1330,6 +1330,32 @@ def build():
 }
 
 #[test]
+fn a_registration_names_no_type_by_a_name_a_body_around_it_binds_to_a_value() {
+    let raw = extract(
+        br"from shapes import Sized, Plain
+
+def setup(Sized, others):
+    Sized.register(Local)
+    for Plain in others:
+        def late():
+            Base.register(Plain)
+
+def build():
+    from shapes import Plain
+    Sized.register(Plain)
+",
+    );
+
+    let registered: Vec<(&str, &str)> = (raw.registrations.iter())
+        .map(|it| (it.type_name.as_str(), it.interface.as_str()))
+        .collect();
+    assert_eq!(
+        registered,
+        [("Local", ""), ("", "Base"), ("Plain", "Sized")]
+    );
+}
+
+#[test]
 fn a_subscripted_base_is_the_parent_its_value_names() {
     let raw = extract(
         b"class Box(Base[int], typing.Generic[T], metaclass=Meta):\n    pass\n\n\

@@ -44,7 +44,8 @@
 //!
 //! A call `Base.register(Cls)` of one argument, and a decorator `@Base.register` over `class Cls`, where `Base` and
 //! `Cls` are each a name or a chain of names, also record a registration of `Cls` with `Base`, attributed as a call
-//! there is. A call is attributed to the function around it, and a call in a class body outside every method, a
+//! there is, and with an empty name for one that a function or a class body around it binds to a value. A call is
+//! attributed to the function around it, and a call in a class body outside every method, a
 //! lambda's, a comprehension's and a method decorator's included, or in the class's bases, to the class; a class with
 //! no name, which only a broken parse leaves, keeps the caller around it. A name in the bases is looked up in the scope
 //! around the class, where Python evaluates them. A call in a default argument, `def f(x=make()):`, is attributed to
@@ -103,8 +104,8 @@
 //! name leads to no definition, as through a module that computes it or through a relative import of a module with no
 //! source, a call of it binds one of that name only as a guess. So does a call where the two arms of a `try` lead to
 //! two definitions, the first of them, or one arm to a definition and the other to outside code or to none that can be
-//! followed. Where such arms leave a class open, so does a call of its member on a value made of it. Where each way
-//! leads to outside code a call binds none.
+//! followed. Where such arms leave a class open, so does a call of its member on a value made of it, or of a member
+//! that only it lends as a base. Where each way leads to outside code a call binds none.
 //!
 //! An absolute import of a module that a second directory holds as `a/b.py` binds its name to neither, since
 //! `sys.path`, which no file shows, picks the directory. A module inside a package answers to the package's name first,
@@ -114,7 +115,11 @@
 //! A member call on `self`, `cls` or `other`, or on a class the module defines or imports, binds the member the nearest
 //! class above that class holds, where the class holds none itself. A parent is read by the last name its base writes,
 //! that of the value a subscripted base subscripts, `Base` for `Base[int]`, among the classes of the module and of the
-//! files its imports reach, unless the name the base starts with comes from outside the repository.
+//! files its imports reach, unless the name the base starts with comes from outside the repository. A bare base that a
+//! from-import binds is the class the name leads to, unless a class body or a function around the class binds the name,
+//! or a class its scope defines holds the name. Where such a body binds an imported name to a value, a
+//! parameter or an assignment, it is no parent there, and a builtin's name that no import binds is no class of another
+//! module.
 //!
 //! A member call on an attribute of `self`, `cls` or `other` asks the object the attribute holds, so it binds no
 //! member that the class around the call declares: `self.io.save()` in `Editor.save` binds no `Editor.save`. A member
@@ -217,6 +222,7 @@ const CONVENTIONS: Conventions = {
     conventions.runtime_methods = runtime::METHODS;
     conventions.included_runtime_members = IncludedRuntimeMembers::SpelledOwnOrGuessed;
     conventions.value_uses = ValueUses::Imported;
+    conventions.native_names = runtime::BUILTINS;
     conventions.own_type_receivers = Some(OWN_TYPE_RECEIVERS);
     conventions.nested_functions = NestedFunctions::InTheMethod;
     conventions.unlisted_receivers = UnlistedReceivers::NoOwnMemberOnFields;

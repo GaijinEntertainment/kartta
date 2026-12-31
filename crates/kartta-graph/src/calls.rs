@@ -1660,24 +1660,6 @@ impl<'g> Calls<'g> {
             .collect()
     }
 
-    /// The renamings that give `name` another name, and those that rename a name they gave, each with the file that
-    /// holds it.
-    fn renamed_in(&self, name: Str) -> Vec<Rename> {
-        let mut renames = Vec::new();
-        let mut sources = vec![name];
-        let mut seen: HashSet<Str, FixedState> = HashSet::default();
-        seen.insert(name);
-        let mut next = 0;
-        while let Some(&source) = sources.get(next) {
-            next += 1;
-            for &rename in self.graph.renamed_from(source) {
-                renames.push(rename);
-                sources.extend(seen.insert(rename.local_name).then_some(rename.local_name));
-            }
-        }
-        renames
-    }
-
     /// Whether `call` may mean a definition of `name`: it spells `name`'s own key, or a name one of `renames` its file
     /// holds gives `name`.
     fn spells(&self, name: Str, renames: &[Rename], call: &Call) -> bool {
@@ -1689,7 +1671,7 @@ impl<'g> Calls<'g> {
     }
 
     fn sites_of_name(&self, name: Str) -> Vec<Site> {
-        self.sites_spelled(name, &self.renamed_in(name))
+        self.sites_spelled(name, &self.graph.renamed_in(name))
     }
 
     /// The call sites of `name`, and of each name `renames` gives it.
@@ -2177,7 +2159,7 @@ impl<'g> Calls<'g> {
             return;
         }
         let mut strongest: CallerEdges = HashMap::default();
-        let renames = self.renamed_in(name);
+        let renames = self.graph.renamed_in(name);
         for site in self.sites_spelled(name, &renames) {
             let call = self.cascade.call(site);
             let Some(resolved) = self.cascade.resolve_call(&call).transpose() else {
@@ -2753,7 +2735,7 @@ impl<'g> Calls<'g> {
         let mut among_members = false;
         let judges_data = self.graph.conventions.data_uses == DataUses::Every;
         let mut unbound_files: Vec<u32> = Vec::new();
-        let renamings = Self::renamings(name, &self.renamed_in(name));
+        let renamings = Self::renamings(name, &self.graph.renamed_in(name));
         // constraint: a lone query of referents dispatches no use, and queries that share what they resolve may; an
         // accessor that a decorator makes is a method, not a property, and its uses reach it as calls
         let may_run = self.graph.conventions.accessor_words.is_some()
