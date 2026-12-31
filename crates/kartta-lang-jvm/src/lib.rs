@@ -98,6 +98,11 @@
 //! a script and where it may run on a value no declaration around it names, as in a lambda, an object expression or an
 //! extension local to a body.
 //!
+//! In Kotlin, a `this` with a label is the value of the class, the object, the companion object, the extension or the
+//! anonymous function that the label names. One without a label in an extension, or in an anonymous function with a
+//! receiver type, is a value of the type it extends. So a call, a read or a write on it binds as one on a value of that
+//! type.
+//!
 //! # Fingerprint
 //!
 //! [`Java::fingerprint`] identifies this crate's name and version, a digest of its manifest, of the versions its

@@ -5,6 +5,7 @@ use crate::arguments;
 
 /// What the expression a call or a field access is written on spells of its type, before the walk has seen the
 /// whole file.
+#[derive(Clone)]
 pub(crate) enum Spelled {
     This,
     Super,

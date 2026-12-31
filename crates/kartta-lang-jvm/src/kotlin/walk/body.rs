@@ -1,8 +1,10 @@
-use kartta_lang::tree::{child_nodes, line, named_child_nodes};
+use kartta_lang::tree::{child_nodes, line, named_child_nodes, text};
 use kartta_lang::{Access, CallRef, Receiver, UseRef};
 use tree_sitter::Node;
 
-use super::{Walk, declared, declared_name, extended_type, identifier, starts_upper, type_written};
+use super::{
+    OpenType, Walk, declared, declared_name, extended_type, identifier, starts_upper, type_written,
+};
 use crate::walk::deferred::{Spelled, names_a_constant};
 
 impl Walk<'_> {
@@ -76,7 +78,17 @@ impl Walk<'_> {
                     return;
                 }
                 call.calls_a_method = true;
-                let spelled = self.spelled(object);
+                // constraint: a member extension of an implicit receiver comes ahead of a top-level extension,
+                // `FirTowerResolveTask.kt`:358-396 of Kotlin 2.4.21, so `with(raise) { this@bind.bind() }` in an
+                // extension `bind` runs the one the lambda's receiver offers, which the walk does not know
+                let names_itself = object.kind() == "this_expression"
+                    && (object.named_child(0))
+                        .is_some_and(|label| identifier(label, self.source) == call.callee);
+                let spelled = if names_itself && object.start_byte() < self.unseen_until {
+                    Spelled::Value
+                } else {
+                    self.spelled(object)
+                };
                 self.push_call(call, Some(spelled));
             }
             _ => {}
@@ -135,7 +147,7 @@ impl Walk<'_> {
     /// What `object`, the expression a call or a member access is written on, spells of its type.
     fn spelled(&self, object: Node<'_>) -> Spelled {
         match object.kind() {
-            "this_expression" if object.named_child_count() == 0 => Spelled::This,
+            "this_expression" => self.this_spelled(object),
             "super_expression" if object.named_child_count() == 0 => Spelled::Super,
             "identifier" => self.identifier_spelled(&identifier(object, self.source)),
             "navigation_expression" => self.access_spelled(object),
@@ -154,6 +166,86 @@ impl Walk<'_> {
                 operand(object).map_or(Spelled::Value, |inner| self.spelled(inner))
             }
             _ => Spelled::Value,
+        }
+    }
+
+    // constraint: `this` is the innermost receiver in scope and `this@label` the innermost one of that label: the
+    // object of a type by its name, a companion object's by its own, and the value an extension extends by the
+    // extension's name, `ImplicitValueStorage.kt`:99-114 and `BodyResolveContext.kt`:351, :639, :879-881 and :936-952
+    // of Kotlin 2.4.21
+    /// What `this`, with or without a label, spells: the type whose object it names, or the type of the value an
+    /// extension or an anonymous function around it extends; `Value` for the receiver of a lambda and for an object
+    /// that makes no symbol.
+    /// Without a label it is read as if no lambda around it had a receiver.
+    fn this_spelled(&self, this: Node<'_>) -> Spelled {
+        let label = (this.named_child(0)).map(|label| identifier(label, self.source));
+        (self.receivers.iter().rev())
+            .find(|(_, named, _)| *named == label)
+            .map_or_else(
+                || label.map_or(Spelled::This, |_| Spelled::Value),
+                |(.., spelled)| spelled.clone(),
+            )
+    }
+
+    /// Opens the receivers that `node`, of the kind `kind`, brings into scope, after the walk has opened its type.
+    pub(super) fn open_receivers(&mut self, node: Node<'_>, kind: &str) {
+        let typed =
+            |extended| declared(extended, self.source).map_or(Spelled::Value, Spelled::Type);
+        let (label, labeled, unlabeled) = match kind {
+            "lambda_literal" => (label_of(node, self.source), Spelled::Value, None),
+            "anonymous_function" => {
+                let Some(extended) = child_nodes(node)
+                    .find(|part| part.kind() == "function_value_parameters")
+                    .and_then(|parameters| extended_type(node, parameters))
+                else {
+                    return;
+                };
+                let spelled = typed(extended);
+                (label_of(node, self.source), spelled.clone(), Some(spelled))
+            }
+            "function_declaration" | "property_declaration" => {
+                let Some((name, extended)) =
+                    declared_name(node).and_then(|name| Some((name, extended_type(node, name)?)))
+                else {
+                    return;
+                };
+                let named = named_child_nodes(name).next().unwrap_or(name);
+                let spelled = typed(extended);
+                (
+                    Some(identifier(named, self.source)),
+                    spelled.clone(),
+                    Some(spelled),
+                )
+            }
+            "class_declaration" | "object_declaration" => {
+                let name = node.child_by_field_name("name");
+                let open = (self.types.last()).filter(|open| open.start == node.start_byte());
+                (
+                    name.map(|name| identifier(name, self.source)),
+                    object_of(open),
+                    Some(Spelled::This),
+                )
+            }
+            "companion_object" => {
+                let name = node.child_by_field_name("name").map_or_else(
+                    || "Companion".to_owned(),
+                    |name| identifier(name, self.source),
+                );
+                (
+                    Some(name),
+                    object_of(self.owner_of(node)),
+                    Some(Spelled::This),
+                )
+            }
+            "object_literal" => (None, Spelled::Value, Some(Spelled::This)),
+            _ => return,
+        };
+        let end = node.end_byte();
+        if label.is_some() {
+            self.receivers.push((end, label, labeled));
+        }
+        if let Some(spelled) = unlabeled {
+            self.receivers.push((end, None, spelled));
         }
     }
 
@@ -188,7 +280,11 @@ impl Walk<'_> {
         };
         let name = identifier(member, self.source);
         match object.kind() {
-            "this_expression" if object.named_child_count() == 0 => Spelled::Field(name),
+            "this_expression" => match self.this_spelled(object) {
+                Spelled::This => Spelled::Field(name),
+                Spelled::Type(owner) => Spelled::Constant(owner, name),
+                _ => Spelled::Value,
+            },
             "super_expression" if object.named_child_count() == 0 => Spelled::SuperField(name),
             _ => self.type_chain(access).map_or_else(
                 || match self.type_chain(object) {
@@ -240,15 +336,15 @@ impl Walk<'_> {
         let name = identifier(member, self.source);
         let access = access_of(node, self.source);
         let at = line(member.start_position().row);
-        match object.kind() {
-            "this_expression" if object.named_child_count() == 0 => {
+        match self.spelled(object) {
+            Spelled::This => {
                 self.push_use(
                     UseRef::new(self.site(), name, Receiver::Own, at),
                     access,
                     None,
                 );
             }
-            "super_expression" if object.named_child_count() == 0 => {
+            Spelled::Super => {
                 let base = self.types.last().and_then(|open| open.base.clone());
                 let site = UseRef::new(self.site(), name, Receiver::Path(String::new()), at);
                 self.push_use(
@@ -257,8 +353,7 @@ impl Walk<'_> {
                     Some(base.map_or(Spelled::Value, Spelled::Type)),
                 );
             }
-            _ => {
-                let spelled = self.spelled(object);
+            spelled => {
                 let site = UseRef::new(self.site(), name, Receiver::Path(String::new()), at);
                 self.push_use(site, access, Some(spelled));
             }
@@ -594,6 +689,42 @@ fn unprefixed<'s>(chain: Node<'_>, source: &'s [u8]) -> Option<&'s str> {
         first = object;
     }
     std::str::from_utf8(&source[first.start_byte()..chain.end_byte()]).ok()
+}
+
+/// A value of the type `open` declares; `Value` where the declaration makes no symbol.
+fn object_of(open: Option<&OpenType>) -> Spelled {
+    open.map_or(Spelled::Value, |open| Spelled::Type(open.qualified.clone()))
+}
+
+// constraint: a lambda and an anonymous function take the label written before them, else the name of the function they
+// are an argument of, `PsiRawFirBuilder.kt`:2280-2281, :2455, :3492 and :3718 of Kotlin 2.4.21
+/// The label of the lambda or the anonymous function `node`, or `None` where it has none.
+fn label_of(node: Node<'_>, source: &[u8]) -> Option<String> {
+    let mut around = node.parent()?;
+    while matches!(
+        around.kind(),
+        "annotated_lambda"
+            | "labeled_expression"
+            | "parenthesized_expression"
+            | "value_argument"
+            | "value_arguments"
+    ) {
+        if let Some(label) = child_nodes(around).find(|part| part.kind() == "label") {
+            return Some(text(label, source).trim_end_matches('@').to_owned());
+        }
+        around = around.parent()?;
+    }
+    let mut callee = match around.kind() {
+        "call_expression" => operand(around)?,
+        "binary_expression" => generic_call(around)?.0,
+        "infix_expression" => return Some(identifier(around.named_child(1)?, source)),
+        _ => return None,
+    };
+    while callee.kind() == "call_expression" {
+        callee = operand(callee)?;
+    }
+    let name = last_identifier(callee).unwrap_or(callee);
+    Some(identifier(name, source))
 }
 
 /// The identifier a member access names last, `save` in `user?.save`.

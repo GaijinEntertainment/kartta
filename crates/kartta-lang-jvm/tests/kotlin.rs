@@ -806,6 +806,8 @@ fn a_prefix_operator_leaves_the_receivers_of_the_chain_after_it_as_they_are() {
         "held.isOn()",
         "this.isOn()",
         "this.held.isOn()",
+        "this@App.isOn()",
+        "this@App.held.isOn()",
         "super.isOn()",
         "fx.other.User(held).isOn()",
         "fx.other.User(held)",
@@ -859,6 +861,70 @@ fn a_receiver_is_read_through_the_operators_around_the_first_operand_of_its_chai
             .and_then(|call| call.receiver.as_deref());
 
         assert_eq!(receiver, Some(".fx.model.User"), "{chain}");
+    }
+}
+
+#[test]
+fn a_labeled_this_is_the_nearest_value_of_its_label() {
+    for (member, receiver) in [
+        ("fun f() = this@App.isOn()", ".fx.App"),
+        ("fun f() = this@Other.isOn()", ""),
+        ("fun User.f() = this@f.isOn()", ".fx.model.User"),
+        ("fun User?.f() = this@f?.isOn()", ".fx.model.User"),
+        ("fun User.App() = this@App.isOn()", ".fx.model.User"),
+        ("fun User.f() = this@App.isOn()", ".fx.App"),
+        ("val User.f get() = this@f.isOn()", ".fx.model.User"),
+        (
+            "fun User.f() = held.map { this@f.isOn() }",
+            ".fx.model.User",
+        ),
+        ("fun User.f() = held.f { this@f.isOn() }", ""),
+        ("fun User.f() = f(1) { this@f.isOn() }", ""),
+        ("fun User.f() = held.f(1, { this@f.isOn() })", ""),
+        ("fun User.f() = held f { this@f.isOn() }", ""),
+        ("fun User.f() = f<Int> { this@f.isOn() }", ""),
+        ("fun User.f() = map(f@{ this@f.isOn() })", ""),
+        ("fun User.f() = fun App.() { this.isOn() }", ".fx.App"),
+        (
+            "fun User.f() = map(fun App.() { this@map.isOn() })",
+            ".fx.App",
+        ),
+        (
+            "fun User.f() = map(g@ fun App.() { this@g.isOn() })",
+            ".fx.App",
+        ),
+        (
+            "fun User.f() = map(fun App.() { this@f.isOn() })",
+            ".fx.model.User",
+        ),
+        (
+            "fun User.f() = map(fun() { this.isOn() })",
+            ".fx.model.User",
+        ),
+        ("fun User.f() = fun (() -> Int).() { this.isOn() }", ""),
+        ("fun User.f() = map f@{ this@f.isOn() }", ""),
+        ("fun User.f() = this@f.f()", ".fx.model.User"),
+        ("fun User.f() = with(held) { this@f.f() }", ""),
+        (
+            "fun f() {\nclass App {\nfun g() = this@App.isOn()\n}\n}",
+            "",
+        ),
+        (
+            "companion object {\nfun f() = this@Companion.isOn()\n}",
+            ".fx.App",
+        ),
+        (
+            "companion object Own {\nfun f() = this@Own.isOn()\n}",
+            ".fx.App",
+        ),
+        ("fun (() -> Int).f() = this@f.isOn()", ""),
+    ] {
+        let raw = chained(member);
+        let written = (raw.calls.iter())
+            .rfind(|call| matches!(call.callee.as_str(), "isOn" | "f"))
+            .and_then(|call| call.receiver.as_deref());
+
+        assert_eq!(written, Some(receiver), "{member}");
     }
 }
 
