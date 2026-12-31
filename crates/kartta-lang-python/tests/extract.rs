@@ -1537,18 +1537,23 @@ fn every_import_leaves_one_directive_with_its_names() {
     assert_eq!(
         directives,
         [
-            ("os", vec![]),
-            ("numpy", vec!["np"]),
-            ("collections", vec!["OrderedDict", "defaultdict", "", ""]),
-            (".", vec!["sibling", ""]),
+            ("os", vec!["", ""]),
+            ("numpy", vec!["np", ""]),
+            (
+                "collections",
+                vec!["OrderedDict", "defaultdict", "", "", "", ""]
+            ),
+            (".", vec!["sibling", "", ""]),
         ]
     );
 }
 
 #[test]
-fn an_aliased_name_is_recorded_by_the_name_it_imports_then_the_alias_it_binds() {
-    let raw =
-        extract(b"import a.b as ab, c\nfrom . import sibling, name as aliased\nfrom x import *\n");
+fn a_from_import_records_the_names_it_imports_their_aliases_then_the_bodies_that_bind_them() {
+    let raw = extract(
+        b"import a.b as ab, c\nfrom . import sibling, name as aliased\nfrom x import *\n\
+          def run():\n    global wide\n    from y import wide, near as close\n",
+    );
     let directives: Vec<(&str, Vec<&str>)> = raw
         .directives
         .iter()
@@ -1563,10 +1568,11 @@ fn an_aliased_name_is_recorded_by_the_name_it_imports_then_the_alias_it_binds() 
     assert_eq!(
         directives,
         [
-            ("a.b", vec!["ab"]),
-            ("c", vec![]),
-            (".", vec!["sibling", "name", "", "aliased"]),
-            ("x", vec![])
+            ("a.b", vec!["ab", ""]),
+            ("c", vec!["", ""]),
+            (".", vec!["sibling", "name", "", "aliased", "", ""]),
+            ("x", vec![]),
+            ("y", vec!["wide", "near", "", "close", "", "0"]),
         ]
     );
 }

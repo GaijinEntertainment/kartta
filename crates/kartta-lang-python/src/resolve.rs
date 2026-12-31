@@ -1,14 +1,17 @@
 use std::borrow::Cow;
-use std::iter;
+use std::collections::HashMap;
+use std::{iter, slice};
 
 use kartta_lang::path::{base, child, dir, has_component, join, sole};
 use kartta_lang::{
     Extraction, ImportBinding, ImportRef, IncludeRef, RawDirective, RawExtraction, Repository,
-    Resolver, SymbolFlags,
+    Resolver, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
 
 use crate::MODULE_FALLBACK;
-use crate::walk::{FUTURE_FORM, IMPORT_FORM, MODULE_FORM, OPEN_FORM, REBOUND_FORM};
+use crate::walk::{
+    CONDITIONAL_IMPORT_FORM, FUTURE_FORM, IMPORT_FORM, MODULE_FORM, OPEN_FORM, REBOUND_FORM,
+};
 
 pub(crate) struct Modules;
 
@@ -37,6 +40,7 @@ impl Resolver for Modules {
             includes: Vec::new(),
             bindings: Vec::new(),
             rebound: rebound.map_or_else(Vec::new, |directive| directive.names),
+            defined: last_definitions(&extraction.symbols),
         };
         for mut directive in directives {
             if directive.form == OPEN_FORM {
@@ -44,25 +48,29 @@ impl Resolver for Modules {
                 continue;
             }
             let found = imports.includes.len();
+            let taken = taken(&directive);
             let imported = match directive.form {
-                IMPORT_FORM => directive.names.len() / 2,
-                MODULE_FORM => 0,
-                _ => directive.names.len(),
+                FUTURE_FORM => directive.names.len(),
+                _ => taken.len(),
             };
-            if directive.form != FUTURE_FORM {
-                imports.resolve(&directive, imported);
-            }
+            let file = if directive.form == FUTURE_FORM {
+                None
+            } else {
+                imports.resolve(&directive, &taken)
+            };
             let is_inside = imports.includes.len() > found;
-            if is_inside
-                && bound_names(&directive.names, imported).any(|name| name == MODULE_FALLBACK)
-            {
+            if is_inside && taken.iter().any(|name| name.bound() == MODULE_FALLBACK) {
                 imports.open("", &module);
+            }
+            match directive.form {
+                IMPORT_FORM | CONDITIONAL_IMPORT_FORM => {
+                    imports.take(&directive, &taken, (file, is_inside));
+                }
+                MODULE_FORM if !is_inside => imports.bind_module_outside(&directive),
+                _ => {}
             }
             if is_inside {
                 continue;
-            }
-            if directive.form != FUTURE_FORM {
-                imports.bind_outside(&directive, imported);
             }
             directive.names.truncate(imported);
             extraction.imports.push(ImportRef::new(
@@ -71,6 +79,7 @@ impl Resolver for Modules {
                 directive.line,
             ));
         }
+        imports.bind_local_names_outside();
         extraction.includes = imports.includes;
         extraction.bindings = imports.bindings;
 
@@ -85,33 +94,127 @@ struct Imports<'a> {
     bindings: Vec<ImportBinding>,
     /// The names an import of the file binds that the file binds to something else too.
     rebound: Vec<String>,
+    /// The line of the last function or class of each name in the body of each definition, or of the module for `None`.
+    defined: HashMap<(Option<SymbolId>, &'a str), u32>,
 }
 
-/// The names a from-import writes, each with the alias it is bound under, empty where it is bound under its own name.
-type Names<'n> = (&'n [String], &'n [String]);
+/// A name a from-import takes from a module.
+struct Taken<'n> {
+    name: &'n str,
+    /// The name it is bound under where that is another one, else empty.
+    alias: &'n str,
+    /// The definition whose body alone it is bound in, or `None` where the module holds it.
+    scope: Option<SymbolId>,
+}
+
+impl<'n> Taken<'n> {
+    const fn bound(&self) -> &'n str {
+        if self.alias.is_empty() {
+            self.name
+        } else {
+            self.alias
+        }
+    }
+
+    fn binding(&self, module: Option<String>, item: &str) -> ImportBinding {
+        let mut binding =
+            ImportBinding::new(Some(self.bound().to_owned()), module, item.to_owned());
+        binding.scope = self.scope;
+        binding
+    }
+}
 
 impl Imports<'_> {
     // constraint: a from-import without names and a wildcard one resolve like a plain import, to the module alone
-    fn resolve(&mut self, directive: &RawDirective, imported: usize) {
+    /// Includes what `directive` imports, and answers the file of the module it names, where the repository has one.
+    fn resolve(&mut self, directive: &RawDirective, names: &[Taken<'_>]) -> Option<String> {
         let spec = directive.spec.as_str();
-        let names = directive.names.split_at(imported);
         if spec.starts_with('.') {
-            self.relative(spec, names);
-            return;
+            return self.relative(spec, names);
         }
         let module = dotted_path(spec);
         if module.is_empty() {
-            return;
+            return None;
         }
         let found = self.absolute(&module);
         if directive.form == MODULE_FORM {
-            self.bind_imported_module(&module, directive.names.first());
+            self.bind_imported_module(&module, module_alias(directive));
+            return None;
+        }
+        match &found {
+            Some((_, Some(package))) => self.submodules(package, Some(&module), names),
+            Some((_, None)) => {}
+            None => self.namespace(&module, names),
+        }
+        found.map(|(file, _)| file)
+    }
+
+    // constraint: a from-import binds each name to the attribute the module has under it, and only where it has none to
+    // the submodule of that name (`_PyEval_ImportFrom`, `Python/ceval.c:3167-3196` of cpython), so a name binds an
+    // item of the module's file beside the submodule it may be; a function or a class that the same body defines under
+    // the name after the import is what the name holds, and one it defines before is the stand-in for an import that
+    // may not run; a module no file is known to be keeps the name it is written with, which no file has, so the name
+    // leads nowhere
+    /// Binds the `names` that `directive` takes, the file of its module being `file` where the repository has one, and
+    /// `is_inside` where it has the module or a submodule taken from it.
+    fn take(
+        &mut self,
+        directive: &RawDirective,
+        names: &[Taken<'_>],
+        (file, is_inside): (Option<String>, bool),
+    ) {
+        if names.is_empty() {
+            let wildcard = file
+                .map(|file| ImportBinding::new(Some(".".to_owned()), Some(file), String::new()));
+            self.bindings.extend(wildcard);
             return;
         }
-        match found {
-            Found::Package(package) => self.submodules(&package, Some(&module), names),
-            Found::Module => {}
-            Found::Nowhere => self.namespace(&module, names),
+        let defined = &self.defined;
+        let is_conditional = directive.form == CONDITIONAL_IMPORT_FORM;
+        let is_defined = |name: &&Taken<'_>| {
+            (defined.get(&(name.scope, name.bound())))
+                .is_some_and(|&line| is_conditional || line > directive.line)
+        };
+        let files = if file.is_some() || is_inside || directive.spec.starts_with('.') {
+            file.into_iter().collect()
+        } else {
+            let module = dotted_path(&directive.spec);
+            let roots = self.package_roots(top_level(&module));
+            let Some(files) = self.unreached(&module, &roots, names) else {
+                let outside = names.iter().filter(|name| !is_defined(name));
+                let outside = outside.map(|name| name.binding(None, base(&module)));
+                self.bindings.extend(outside);
+                return;
+            };
+            files
+        };
+        for name in names.iter().filter(|name| name.bound() == name.name) {
+            if is_defined(&name) || (files.is_empty() && self.binds(name.bound())) {
+                continue;
+            }
+            let files = if files.is_empty() {
+                slice::from_ref(&directive.spec)
+            } else {
+                &files
+            };
+            let items = (files.iter()).map(|file| name.binding(Some(file.clone()), name.name));
+            self.bindings.extend(items);
+        }
+    }
+
+    // constraint: a member call reads its receiver through the names of the file, whichever body binds them
+    /// Binds each name that only imports in bodies bind to code outside the repository, for the whole file too.
+    fn bind_local_names_outside(&mut self) {
+        let outside =
+            |binding: &&ImportBinding| binding.scope.is_some() && binding.target_dir.is_none();
+        let local: Vec<ImportBinding> = self.bindings.iter().filter(outside).cloned().collect();
+        for mut binding in local {
+            let is_bound = (self.bindings.iter())
+                .any(|other| other.scope.is_none() && bound_name(other) == bound_name(&binding));
+            if !is_bound {
+                binding.scope = None;
+                self.bindings.push(binding);
+            }
         }
     }
 
@@ -127,9 +230,11 @@ impl Imports<'_> {
         }
     }
 
+    /// Whether the file binds `name` to a module or to code outside the repository.
     fn binds(&self, name: &str) -> bool {
         (self.bindings.iter())
-            .any(|binding| binding.alias.as_ref().unwrap_or(&binding.last_segment) == name)
+            .filter(|binding| binding.alias.is_none() || binding.target_dir.is_none())
+            .any(|binding| bound_name(binding) == name)
     }
 
     // constraint: `import a.b` binds `a`, the package around the module it names, and `import a.b as c` binds `a.b`
@@ -161,59 +266,72 @@ impl Imports<'_> {
     // binds `a`, which the repository can hold where it does not hold `a.b`; a module file of the repository that
     // no anchor reaches, or a submodule file of an imported name, is most often reached through a `sys.path` entry,
     // so its import binds nothing, and neither does one of a package that several directories hold
-    fn bind_outside(&mut self, directive: &RawDirective, imported: usize) {
-        let spec = directive.spec.as_str();
-        let module = dotted_path(spec);
-        let names = &directive.names[..imported];
-        if spec.starts_with('.')
-            || module.is_empty()
-            || self.holds_elsewhere(&module)
-            || (names.iter()).any(|name| self.holds_elsewhere(&child(&module, name)))
+    /// The files that may be `module`, which no anchor of the file reaches, and whose top-level package `roots` hold;
+    /// `None` where the module, with the `names` taken from it, is code outside the repository.
+    fn unreached(
+        &self,
+        module: &str,
+        roots: &[String],
+        names: &[Taken<'_>],
+    ) -> Option<Vec<String>> {
+        let mut files = self.files_elsewhere(module);
+        for root in roots {
+            if let Some((file, _)) = self.probe(&child(root, module))
+                && !files.contains(&file)
+            {
+                files.push(file);
+            }
+        }
+        let is_inside = !files.is_empty()
+            || (names.iter())
+                .any(|taken| !self.files_elsewhere(&child(module, taken.name)).is_empty());
+        is_inside.then_some(files)
+    }
+
+    fn bind_module_outside(&mut self, directive: &RawDirective) {
+        let module = dotted_path(&directive.spec);
+        let head = top_level(&module);
+        let roots = self.package_roots(head);
+        if module.is_empty() || self.unreached(&module, &roots, &[]).is_some() {
+            return;
+        }
+        let alias = module_alias(directive).cloned();
+        if alias.is_none()
+            && head.len() < module.len()
+            && (!roots.is_empty() || self.holds(head) || !self.files_elsewhere(head).is_empty())
         {
             return;
         }
-        let head = top_level(&module);
-        let roots = self.package_roots(head);
-        if (roots.iter()).any(|root| self.probe(&child(root, &module)).is_some()) {
-            return;
-        }
-        let last_segment = base(&module);
-        if directive.form == MODULE_FORM {
-            let alias = directive.names.first().cloned();
-            if alias.is_none()
-                && head.len() < module.len()
-                && (!roots.is_empty() || self.holds(head) || self.holds_elsewhere(head))
-            {
-                return;
-            }
-            let last_segment = if alias.is_some() { last_segment } else { head }.to_owned();
-            self.bindings
-                .push(ImportBinding::new(alias, None, last_segment));
-            return;
-        }
-        self.bindings.extend(
-            bound_names(&directive.names, imported)
-                .map(|name| ImportBinding::new(Some(name.clone()), None, last_segment.to_owned())),
-        );
+        let last_segment = if alias.is_some() { base(&module) } else { head }.to_owned();
+        let mut binding = ImportBinding::new(alias, None, last_segment);
+        binding.scope = directive.names.last().and_then(|scope| definition(scope));
+        self.bindings.push(binding);
     }
 
     fn holds(&self, module: &str) -> bool {
         anchors(self.path).any(|anchor| self.probe(&child(anchor, module)).is_some())
     }
 
-    fn holds_elsewhere(&self, module: &str) -> bool {
+    /// The files of the repository that are the module file of `module` under some directory.
+    fn files_elsewhere(&self, module: &str) -> Vec<String> {
         [".py", ".pyi"]
             .into_iter()
-            .any(|extension| self.is_under(&format!("{module}{extension}"), |_| true))
+            .flat_map(|extension| {
+                let file = format!("{module}{extension}");
+                self.under(&file, |_| true).collect::<Vec<_>>()
+            })
+            .collect()
     }
 
-    /// Whether the repository holds `file` under a directory `admits` takes, written with its trailing separator and
-    /// empty at the root.
-    fn is_under(&self, file: &str, admits: impl Fn(&str) -> bool) -> bool {
-        self.repository.files_named(base(file)).any(|found| {
-            (found.strip_suffix(file))
-                .is_some_and(|dir| (dir.is_empty() || dir.ends_with('/')) && admits(dir))
-        })
+    /// The files of the repository that are `file` under a directory `admits` takes, written with its trailing
+    /// separator and empty at the root.
+    fn under(&self, file: &str, admits: impl Fn(&str) -> bool) -> impl Iterator<Item = String> {
+        self.repository
+            .files_named(base(file))
+            .filter(move |found| {
+                (found.strip_suffix(file))
+                    .is_some_and(|dir| (dir.is_empty() || dir.ends_with('/')) && admits(dir))
+            })
     }
 
     // constraint: `sys.path`, which no file shows, picks the directory an absolute import is read from
@@ -226,9 +344,12 @@ impl Imports<'_> {
         let around = path.strip_suffix(module).unwrap_or_default();
         let is_package = |dir: &str| self.repository.contains(&format!("{dir}__init__.py"));
         let is_elsewhere = |extension: &str| {
-            self.is_under(&format!("{module}{extension}"), |other| {
+            let file = format!("{module}{extension}");
+            (self.under(&file, |other| {
                 other != around && (!is_package(other) || is_package(around))
-            })
+            }))
+            .next()
+            .is_some()
         };
         is_elsewhere(".py") || (target.rsplit('.').next() == Some("pyi") && is_elsewhere(".pyi"))
     }
@@ -270,21 +391,18 @@ impl Imports<'_> {
     // constraint: an absolute module is probed from the repository root first, then from each directory around the
     // importing file, nearest first, as a src layout places it; with `app/db.py` and `src/app/db.py` both present,
     // `import app.db` from under `src/` takes the root one
-    fn absolute(&mut self, module: &str) -> Found {
+    fn absolute(&mut self, module: &str) -> Option<(String, Option<String>)> {
         let found =
-            (self.search_path(module)).find_map(|anchor| self.probe(&child(&anchor, module)));
-        let Some((target, package)) = found else {
-            return Found::Nowhere;
-        };
-        self.includes.push(IncludeRef::new(target));
-        package.map_or(Found::Module, Found::Package)
+            (self.search_path(module)).find_map(|anchor| self.probe(&child(&anchor, module)))?;
+        self.includes.push(IncludeRef::new(found.0.clone()));
+        Some(found)
     }
 
     // constraint: a module found nowhere may be a namespace package, a directory without an `__init__.py`; its names
     // are probed under the anchors in the order a module is, and the first anchor that holds one of them is the
     // package, so a portion of it under a later anchor is not merged
-    fn namespace(&mut self, module: &str, names: Names<'_>) {
-        if names.0.is_empty() {
+    fn namespace(&mut self, module: &str, names: &[Taken<'_>]) {
+        if names.is_empty() {
             return;
         }
         for anchor in anchors(self.path) {
@@ -299,28 +417,27 @@ impl Imports<'_> {
     // constraint: a relative import climbs one directory per leading dot after the first, and the module it names is a
     // dependency whether or not its names are submodules; its names are probed as submodules unless it is a plain
     // module file, because a directory without an `__init__.py` is still a namespace package
-    fn relative(&mut self, spec: &str, names: Names<'_>) {
+    fn relative(&mut self, spec: &str, names: &[Taken<'_>]) -> Option<String> {
         let dots = spec.bytes().take_while(|&byte| byte == b'.').count();
-        let Some(climbed) = join(dir(self.path), &"../".repeat(dots - 1)) else {
-            return;
-        };
+        let climbed = join(dir(self.path), &"../".repeat(dots - 1))?;
         let package = child(&climbed, &dotted_path(&spec[dots..]));
 
-        let mut plain_module = false;
-        if let Some((target, as_package)) = self.probe(&package) {
-            plain_module = as_package.is_none();
-            self.includes.push(IncludeRef::new(target));
+        let found = self.probe(&package);
+        if let Some((target, _)) = &found {
+            self.includes.push(IncludeRef::new(target.clone()));
         }
-        if !plain_module {
+        if !matches!(found, Some((_, None))) {
             self.submodules(&package, None, names);
         }
+        found.map(|(file, _)| file)
     }
 
     // constraint: an imported name that is no file under the package is a symbol of it and adds no include
     /// Includes each of the names that is a module of `package`, which an absolute import writes as `written`, and
     /// binds it.
-    fn submodules(&mut self, package: &str, written: Option<&str>, (names, aliases): Names<'_>) {
-        for (name, alias) in names.iter().zip(aliases) {
+    fn submodules(&mut self, package: &str, written: Option<&str>, names: &[Taken<'_>]) {
+        for taken in names {
+            let name = taken.name;
             let path = child(package, name);
             let Some((target, _)) = self.probe(&path) else {
                 continue;
@@ -328,8 +445,7 @@ impl Imports<'_> {
             self.includes.push(IncludeRef::new(target.clone()));
             let is_contested = |written| self.is_contested(&child(written, name), &path, &target);
             if !written.is_some_and(is_contested) {
-                let bound = Some(alias).filter(|alias| !alias.is_empty());
-                self.bind_module(bound.unwrap_or(name), target);
+                self.bind_module(taken.bound(), target);
             }
         }
     }
@@ -352,16 +468,51 @@ impl Imports<'_> {
     }
 }
 
-/// The names a from-import binds, each the alias or, without one, the name it writes among its first `imported`.
-fn bound_names(names: &[String], imported: usize) -> impl Iterator<Item = &String> {
-    let (names, aliases) = names.split_at(imported);
-    (names.iter().zip(aliases)).map(|(name, alias)| if alias.is_empty() { name } else { alias })
+/// The names `directive` takes, none where it is no from-import.
+fn taken(directive: &RawDirective) -> Vec<Taken<'_>> {
+    if !matches!(directive.form, IMPORT_FORM | CONDITIONAL_IMPORT_FORM) {
+        return Vec::new();
+    }
+    let (names, bound) = directive.names.split_at(directive.names.len() / 3);
+    let (aliases, scopes) = bound.split_at(names.len());
+    (names.iter().zip(aliases).zip(scopes))
+        .map(|((name, alias), scope)| Taken {
+            name,
+            alias,
+            scope: definition(scope),
+        })
+        .collect()
 }
 
-enum Found {
-    Module,
-    Package(String),
-    Nowhere,
+/// The alias the plain import `directive` binds its module under.
+fn module_alias(directive: &RawDirective) -> Option<&String> {
+    directive.names.first().filter(|alias| !alias.is_empty())
+}
+
+/// The definition at `place`, as the walk writes it, or `None` for an empty string.
+fn definition(place: &str) -> Option<SymbolId> {
+    place.parse().ok().map(SymbolId)
+}
+
+fn bound_name(binding: &ImportBinding) -> &String {
+    binding.alias.as_ref().unwrap_or(&binding.last_segment)
+}
+
+/// The line of the last function or class of each name in the body of each definition, or of the module for `None`,
+/// `symbols` being those of a file as the walk met them.
+fn last_definitions(symbols: &[Symbol]) -> HashMap<(Option<SymbolId>, &str), u32> {
+    let mut around: Vec<(SymbolId, u32)> = Vec::new();
+    let mut last = HashMap::new();
+    for (id, symbol) in (0..).map(SymbolId).zip(symbols) {
+        if matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Field) {
+            continue;
+        }
+        while (around.pop_if(|&mut (_, end)| end < symbol.line)).is_some() {}
+        let scope = around.last().map(|&(scope, _)| scope);
+        last.insert((scope, symbol.name.as_str()), symbol.line);
+        around.push((id, symbol.end_line));
+    }
+    last
 }
 
 const INITIALIZERS: [&str; 2] = ["__init__.py", "__init__.pyi"];

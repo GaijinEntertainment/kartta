@@ -773,7 +773,7 @@ pub enum ReceiverMembers {
 }
 
 /// What a member call on a name an [`ImportBinding`](crate::ImportBinding) gives a module's file binds past what that
-/// file exports.
+/// file exports, and what a name such a binding takes from a module's file leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum ModuleMembers {
@@ -789,6 +789,11 @@ pub enum ModuleMembers {
     /// A module whose file gives the name stated here a value at its top level, by a definition, an assignment or
     /// an import, answers any name, as one with a Python `__getattr__` does, so there a name it does not hold binds
     /// wherever it is defined.
+    ///
+    /// A name an import takes from a module is what the module holds under it: what an import of the module's file
+    /// takes under the name in turn, else a definition at the top level of that file, exported or not. Several imports
+    /// of a name in one scope lead to a definition where each leads to it, and one in a body,
+    /// [`ImportBinding::scope`](crate::ImportBinding::scope), holds for that body alone.
     Reached(&'static str),
 }
 

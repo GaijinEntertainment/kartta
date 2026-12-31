@@ -15,7 +15,9 @@
 /// through others, and a test definition only to test code that shares an include root with the file. A dot import
 /// binds where one dot import answers the name. A receiver that names the module an included file declares binds that
 /// file's definition of the name. Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a receiver an
-/// import binds to a module's file binds the definition of the name at the top level of that file.
+/// import binds to a module's file binds the definition of the name at the top level of that file, and a bare call of a
+/// name an import takes from a module binds the definition the name leads to, in the module's file or, through the
+/// imports of that file in turn, in another.
 pub const IMPORT: u8 = 95;
 /// A callee or a namespace's value written qualified binds the symbol of that qualified name.
 pub const QUALIFIED: u8 = 90;
@@ -108,6 +110,10 @@ pub const PACKAGE: u8 = 75;
 /// A C++ callee written through a scope with template arguments, `Box<int>::make(1)`, binds here at most the member of
 /// the class those arguments pick where that class holds another member of the name, an overload the call may run
 /// instead.
+///
+/// Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a bare call of a name that a dot import, a
+/// Python `import *`, brings the caller's file or a module on the way binds the definition the name leads to here at
+/// most, since the module may keep the name from such an import.
 pub const INCLUDE: u8 = 70;
 /// A re-export chain from an included file binds the definition it renames.
 pub const RE_EXPORT: u8 = 65;
@@ -142,7 +148,8 @@ pub const RE_EXPORT: u8 = 65;
 ///
 /// Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a call on a module binds here the one
 /// top-level definition of the name among the files the module's file includes, where the name binds nothing else the
-/// module holds.
+/// module holds, and a bare call of a name an import takes from a file its own file does not include, which only may be
+/// the module, binds the definition the name leads to here at most.
 pub const UNIQUE: u8 = 60;
 /// A definition a macro invocation writes binds at a tier this high at most, and none below [`SAME_DIR`].
 ///
@@ -177,6 +184,10 @@ pub const PARENT_DIR: u8 = 30;
 /// at most where the class reaches that parent only through a base no scope around its writer declares, which only the
 /// names the writer's file imports name: `self.readable()` in `a.Dispatcher.run` reaches `Chat.readable` as a guess
 /// under `from a import Dispatcher` and `class Chat(Dispatcher)`.
+///
+/// Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a bare call or use of a name an import takes
+/// from a module binds a definition of the name in another file here at most where the graph cannot follow the name, or
+/// where another import of the name in the same scope leads outside the graph.
 pub const FIRST_PARTY: u8 = 15;
 
 /// How sure an answer reads a call or a use bound at a confidence.
