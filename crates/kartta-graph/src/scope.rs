@@ -2018,6 +2018,66 @@ impl Cascade<'_> {
             })
     }
 
+    /// The package the receiver of `call` names, `fx.model` for `.fx.model.`, under [`Receivers::InheritedFields`].
+    pub(crate) fn package_named(&self, call: &Call) -> Option<&str> {
+        if self.conventions.receivers != Receivers::InheritedFields {
+            return None;
+        }
+        let receiver = self.graph.strings.resolve(call.receiver?);
+        receiver.strip_prefix('.')?.strip_suffix('.')
+    }
+
+    // constraint: a call that names a package runs a top-level function of that package alone, Kotlin specification
+    // `overload-resolution.md`:164-184, and an extension only on a value
+    /// The function at the top level of `package` that `call` runs: one of the caller's file or directory where several
+    /// files declare it.
+    pub(crate) fn function_of(&self, package: &str, call: &Call) -> Result<Bound, Miss> {
+        let strings = &self.graph.strings;
+        let hides_it = |(first, _)| self.reads_a_property(call, first);
+        let Some(package) =
+            (strings.get(package)).filter(|_| !package.split_once('.').is_some_and(hides_it))
+        else {
+            return Err(self.unadmitted(call));
+        };
+        let test = self.graph.flags(call.caller_at()).is_test();
+        let functions = (self.named(call.callee).iter().copied()).filter(|&at| {
+            let symbol = self.graph.sym(at);
+            let file = self.graph.file(at.file);
+            file.package == Some(package)
+                && symbol.kind == SymbolKind::Function
+                && file.parents_of(at.index).is_empty()
+                && (test || !symbol.flags.is_test())
+                && (at.file == call.file || !self.is_private(at))
+                && (symbol.fewest_arguments()..=symbol.most_arguments).contains(&call.arguments)
+        });
+        let at = (self.nearest_of(call, functions.clone())).ok_or_else(|| self.unadmitted(call))?;
+        if self.graph.file(at.file).dir != self.graph.file(call.file).dir
+            && functions.clone().any(|other| other.file != at.file)
+        {
+            return Err(Miss::Ambiguous);
+        }
+        Ok((at, confidence::RECEIVER))
+    }
+
+    /// Whether the code of `call` reads the name `name` as a property: one that its class declares or inherits, or one
+    /// at the top level of its package.
+    pub(crate) fn reads_a_property(&self, call: &Call, name: &str) -> bool {
+        let package = self.graph.file(call.file).package;
+        let test = self.graph.flags(call.caller_at()).is_test();
+        self.inherited_field(call, name).is_some()
+            || (self.graph.strings.get(name)).is_some_and(|name| {
+                self.named(name).iter().any(|&at| {
+                    let file = self.graph.file(at.file);
+                    let symbol = self.graph.sym(at);
+                    file.package == package
+                        && matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Constant)
+                        && (test || !symbol.flags.is_test())
+                        && file.parents_of(at.index).is_empty()
+                        && (at.file == call.file || !self.is_private(at))
+                })
+            })
+    }
+
     fn member_at_a_chain_s_end(
         &self,
         call: &Call,
@@ -2388,17 +2448,25 @@ impl Cascade<'_> {
         None
     }
 
+    /// The field `name` that the code of the caller reads on an instance in scope: of its class, else of the nearest
+    /// class around that.
+    fn inherited_field(&self, call: &Call, name: &str) -> Option<SymbolAt> {
+        let named = self.named(self.graph.strings.get(name)?);
+        std::iter::successors(self.class_of(call.caller_at()), |&class| {
+            (self.type_around(class)).filter(|&around| self.has_an_instance_of(around, class))
+        })
+        .find_map(|class| self.field_of(class, named))
+    }
+
     // constraint: a child reads the table its parents gave it, so the nearest declaration is the property; a parent's
     // private one stays behind in that parent, and the read names no slot of it (`zend_get_property_offset`,
     // `Zend/zend_object_handlers.c`), while a trait's is copied into the class that uses it
     // (`zend_do_traits_property_binding`, `Zend/zend_inheritance.c`), which a trait it uses in turn hands on
     // constraint: a type declared in parts has the members of every part, a private one included, C# standard
     // `classes.md`:991
-    /// The class that the value type of the field `name` names, of the nearest type at or above the caller's class, any
-    /// of its parts among them, that declares one, where the caller's class reads that field.
-    pub(crate) fn class_of_an_inherited_field(&self, call: &Call, name: &str) -> Option<Str> {
-        let named = self.named(self.graph.strings.get(name)?);
-        let class = self.class_of(call.caller_at())?;
+    /// The field among `named` of the nearest type at or above `class`, any of its parts among them, that declares
+    /// one, where `class` reads that field.
+    fn field_of(&self, class: SymbolAt, named: &[SymbolAt]) -> Option<SymbolAt> {
         let mut level: Vec<SymbolAt> = self.parts(class).collect();
         let mut walked: HashSet<SymbolAt, FixedState> = level.iter().copied().collect();
         let mut copied = level.clone();
@@ -2407,15 +2475,19 @@ impl Cascade<'_> {
                 .iter()
                 .find_map(|&ty| Some((ty, self.field_declared_by(ty, named)?)));
             if let Some((ty, field)) = declared {
-                return (self.graph.sym(field).exported() || copied.contains(&ty))
-                    .then(|| self.graph.file(field.file).value_types(field.index))
-                    .flatten();
+                return (self.graph.sym(field).exported() || copied.contains(&ty)).then_some(field);
             }
             copied = self.parents_of(&copied, |kind| kind == SymbolKind::Trait);
             level = self.parents_of(&level, holds_a_body);
             level.retain(|&ty| walked.insert(ty));
         }
         None
+    }
+
+    /// The class that the value type of the field that [`Cascade::inherited_field`] finds names.
+    pub(crate) fn class_of_an_inherited_field(&self, call: &Call, name: &str) -> Option<Str> {
+        let field = self.inherited_field(call, name)?;
+        self.graph.file(field.file).value_types(field.index)
     }
 
     /// The definition of the call's name, nearest the call, that the first of `bodies`, one a line, holding one gives.

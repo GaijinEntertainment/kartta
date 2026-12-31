@@ -726,7 +726,9 @@ pub struct MemberScopes {
     /// Whether the code of the nested type that the first declares has an instance in scope of the type around it,
     /// which the second declares.
     pub has_the_outer_instance: fn(&str, &str) -> bool,
-    /// Whether only the code of its own class, a type nested in it included, sees the member it declares.
+    /// Whether it declares a private definition. The code of the class that declares a private member sees it, the
+    /// types nested in that class included. The code of the file that declares a private definition at the top level
+    /// sees it.
     pub is_private: fn(&str) -> bool,
 }
 
@@ -895,7 +897,11 @@ pub enum Receivers {
     /// `->name`. The graph walks up from the caller's class to the nearest type that declares a field of the name,
     /// a type's traits before the class it extends. Where the caller's class can read that field, its
     /// [value type](crate::Symbol::value_types) is the call's receiver. A field with no value type, one private to a
-    /// type above the caller's class, and a name no type declares leave the empty receiver.
+    /// type above the caller's class, and a name no type declares leave the empty receiver. Where [`MemberScopes`] says
+    /// that the caller's class has an instance in scope of the class around it, the graph then looks from that class.
+    ///
+    /// `.fx.model.`, between two `.`, names the package `fx.model`. The receiver does not count as an argument. The
+    /// call binds only a function at the top level of that package.
     InheritedFields,
     /// As [`Receivers::Owners`], where a bare call can also spell the named bodies a library pastes into the scope
     /// around it, which the extraction cannot read from its file: `+` and the bodies' names one a line, nearest first.

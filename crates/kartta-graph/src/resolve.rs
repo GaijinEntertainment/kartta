@@ -1906,13 +1906,16 @@ impl<'g> Cascade<'g> {
             };
         }
         if reads_fields {
-            let Some(field) = spelled.strip_prefix("->") else {
+            let hidden = (self.package_named(&call))
+                .filter(|name| !name.contains('.') && self.reads_a_property(&call, name));
+            let Some(field) = spelled.strip_prefix("->").or(hidden) else {
                 return call;
             };
             return Call {
                 receiver: self
                     .class_of_an_inherited_field(&call, field)
                     .or(Some(Str::EMPTY)),
+                arguments: call.arguments.saturating_add(u8::from(hidden.is_some())),
                 ..call
             };
         }
@@ -2901,6 +2904,9 @@ impl<'g> Cascade<'g> {
         call: &Call,
         candidates: &Candidates<'_>,
     ) -> Option<Result<Bound, Miss>> {
+        if let Some(package) = self.package_named(call) {
+            return Some(self.function_of(package, call));
+        }
         // constraint: no type of the union declares the member, so an owner of the name that holds one is a namesake
         if !matches!(call.receiver_type, ReceiverType::Undeclaring(_))
             && let Some(at) = self.member_of_the_receiver_s_owner(call, candidates)
@@ -3623,7 +3629,7 @@ impl<'g> Cascade<'g> {
             .then_some((at, confidence::IMPORT))
     }
 
-    fn unadmitted(&self, call: &Call) -> Miss {
+    pub(crate) fn unadmitted(&self, call: &Call) -> Miss {
         if self.named(call.callee).is_empty() && self.qualified(call.callee).is_none() {
             Miss::Undefined
         } else {

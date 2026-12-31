@@ -1,7 +1,8 @@
-use kartta_lang::{RawExtraction, Receiver, SymbolId, SymbolKind};
+use kartta_lang::{RawDirective, RawExtraction, Receiver, SymbolId, SymbolKind};
 
 use super::names::Names;
-use crate::arguments;
+use super::{PACKAGE_IMPORT, STATIC_MEMBERS_IMPORT};
+use crate::{IMPORTED_BY_DEFAULT, arguments};
 
 /// What the expression a call or a field access is written on spells of its type, before the walk has seen the
 /// whole file.
@@ -20,6 +21,8 @@ pub(crate) enum Spelled {
     Named(String),
     /// A constant the type written first declares, by its name.
     Constant(String, String),
+    /// The names before the function a call names, of a package or of a property and its members.
+    Path(String),
     /// A value of a type the walk cannot name.
     Value,
 }
@@ -35,6 +38,50 @@ struct Declared<'w> {
 }
 
 impl Declared<'_> {
+    // constraint: the first name of a path is a property in scope where one has it, else a package,
+    // `FirCallResolver.kt`:459-468 and `QualifiedNameResolution.kt`:166-181 of Kotlin 2.4.21, and an import brings in
+    // no package, Kotlin specification packages.md:32-34
+    /// Whether `path` is read as a package's: the file's package, one of its imports or the standard library is `path`
+    /// or directly under it, or starts with its first name where it has several, and no import brings that name in and
+    /// no property of the file's top level or of `owners` has it.
+    fn is_a_package(&self, path: &str, owners: &[SymbolId]) -> bool {
+        let first = |path: &str| path.find('.').unwrap_or(path.len());
+        let name = &path[..first(path)];
+        let mut known = (self.raw.directives.iter())
+            .map(|directive| directive.spec.as_str())
+            .chain(self.raw.package.as_deref())
+            .chain(IMPORTED_BY_DEFAULT.first().copied());
+        let brings_in = |directive: &RawDirective| {
+            !matches!(directive.form, PACKAGE_IMPORT | STATIC_MEMBERS_IMPORT)
+                && (directive.names.first()).map_or_else(
+                    || directive.spec.rsplit('.').next() == Some(name),
+                    |alias| alias == name,
+                )
+        };
+        let is_in_scope = |property: &str| {
+            let scope = property.rsplit_once('.').map(|(scope, _)| scope);
+            scope == self.raw.package.as_deref()
+                || (owners.iter()).any(|&SymbolId(owner)| {
+                    scope == Some(self.raw.symbols[owner as usize].qualified_name.as_str())
+                })
+        };
+        let opens = |known: &str| {
+            known == path
+                || (known.rsplit_once('.')).is_some_and(|(package, _)| package == path)
+                || (name != path && &known[..first(known)] == name)
+        };
+        known.any(opens)
+            && !self.raw.directives.iter().any(brings_in)
+            && !(self.raw.symbols.iter()).any(|symbol| {
+                symbol.name == name
+                    && matches!(
+                        symbol.kind,
+                        SymbolKind::Field | SymbolKind::Variable | SymbolKind::Constant
+                    )
+                    && is_in_scope(&symbol.qualified_name)
+            })
+    }
+
     /// The type the type `owner` declares its field `name` as, as written.
     fn declared_field(&self, SymbolId(owner): SymbolId, name: &str) -> Option<&str> {
         self.names
@@ -95,7 +142,11 @@ impl Declared<'_> {
                 (!hidden && !is_use).then(|| format!("->{name}"))
             }
             Spelled::Constant(owner, name) => self.constant_class(&owner, &name, scope),
-            Spelled::This | Spelled::Super | Spelled::Value => None,
+            Spelled::Path(path) if self.is_a_package(&path, &owners) => Some(format!(".{path}.")),
+            Spelled::Path(path) if !path.contains('.') => {
+                self.receiver((at, is_use, owners, Spelled::Field(path)))
+            }
+            Spelled::This | Spelled::Super | Spelled::Path(_) | Spelled::Value => None,
         }
     }
 }
@@ -142,7 +193,12 @@ pub(crate) fn finish(
                 .and_then(|receiver| receiver[..arguments::start(receiver)].rsplit('.').next());
             raw.uses[at].receiver = Receiver::Path(owner.unwrap_or_default().to_owned());
         } else {
-            raw.calls[at].receiver = Some(receiver.unwrap_or_default());
+            let receiver = receiver.unwrap_or_default();
+            // constraint: a package is no object, so the call passes the arguments it writes alone
+            if receiver.ends_with('.') {
+                raw.calls[at].arguments = raw.calls[at].arguments.saturating_sub(1);
+            }
+            raw.calls[at].receiver = Some(receiver);
         }
     }
     raw
