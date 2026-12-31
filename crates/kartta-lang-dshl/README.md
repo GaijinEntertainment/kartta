@@ -37,9 +37,10 @@ HLSL writes and C++ does not is blanked and every byte keeps its offset. The cop
 - An attribute such as `[numthreads(8, 8, 1)]`.
 - The head and braces of a `cbuffer` or a `tbuffer`.
 
-In HLSL, a function, a structure and its fields, a global and a `#define` are symbols, as C++ names them. A `cbuffer` is
-a namespace symbol whose members stay globals. Every declaration outside a body is exported, since an include pastes its
-file's text in.
+In HLSL, a function, a structure and its fields and a global are symbols, as C++ names them. A `#define` with a
+parameter list is a macro that a call of its name binds, whatever count of arguments it passes, unless HLSL itself
+defines a function or a method of its name. A `cbuffer` is a namespace symbol whose members stay globals. Every
+declaration outside a body is exported, since an include pastes its file's text in.
 
 ## Calls and uses
 

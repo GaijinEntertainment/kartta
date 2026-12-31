@@ -119,6 +119,50 @@ fn a_read_binds_the_global_an_included_file_declares() {
     assert_eq!(readers, [("main_ps", 2)]);
 }
 
+#[test]
+fn a_read_of_a_name_an_included_file_defines_as_a_macro_binds_nothing() {
+    let (_tree, engine) = build(&[
+        ("units.hlsli", "#define IN(t) t\n"),
+        (
+            "user.hlsl",
+            "#include \"units.hlsli\"\nfloat4 main_ps(VsOut IN HW_POS) : SV_Target { return IN.tc; }\n",
+        ),
+    ]);
+
+    assert_eq!(readers(graph(&engine, "user.hlsl"), "IN"), []);
+}
+
+#[test]
+fn a_read_binds_the_global_an_included_file_declares_past_a_macro_of_its_name() {
+    let common = [
+        "float4 tint;\n",
+        "static const float4 tint = float4(1, 0, 0, 1);\n",
+        "#define tint(x) (x)\nfloat4 tint;\n",
+    ];
+    for common in common {
+        for user in [
+            "#include \"common.hlsli\"\n#define tint(x) (x)\n",
+            "#include \"common.hlsli\"\n#include \"macros.hlsli\"\n",
+        ] {
+            let user = format!("{user}float4 main_ps() : SV_Target {{ return tint; }}\n");
+            let (_tree, engine) = build(&[
+                ("common.hlsli", common),
+                ("macros.hlsli", "#define tint(x) (x)\n"),
+                ("user.hlsl", &user),
+            ]);
+
+            assert_eq!(
+                readers(
+                    graph(&engine, "user.hlsl"),
+                    Selector::new("tint", Some("common.hlsli"))
+                ),
+                [("main_ps", confidence::INCLUDE)],
+                "{common}{user}"
+            );
+        }
+    }
+}
+
 const RAY: &str = "struct RayState {\n  float3 origin;\n  float3 go();\n};\n";
 
 const TRACE: &str = "#include \"ray.hlsli\"\nstruct Trace {\n  RayState state;\n};\n";
@@ -414,6 +458,35 @@ fn a_call_of_an_intrinsic_binds_no_namesake_a_file_declares() {
     ]);
 
     assert_eq!(callers(graph(&engine, "user.hlsl"), "saturate"), []);
+}
+
+const WATER_PS: &str = "include \"shader_global.dshl\"\n\nshader water\n{\n  hlsl(ps) {\n    \
+                        float4 water_ps() : SV_Target { return to_linear(float4(1, 0, 0, 1)); }\n  }\n}\n";
+
+#[test]
+fn a_call_binds_the_macro_or_the_function_its_own_game_defines_the_name_as() {
+    let as_function = "hlsl {\n  float4 to_linear(float4 c) { return c * c; }\n}\n";
+    let as_macro = "hlsl {\n  #define to_linear(a) a\n}\n";
+    let (_tree, engine) = build(&[
+        ("game_a/shaders/shader_global.dshl", as_function),
+        ("game_a/shaders/water.dshl", WATER_PS),
+        ("game_b/shaders/shader_global.dshl", as_macro),
+        ("game_b/shaders/water.dshl", WATER_PS),
+    ]);
+    let graph = graph(&engine, "game_b/shaders/water.dshl");
+
+    for game in ["game_a/shaders", "game_b/shaders"] {
+        let water = format!("{game}/water.dshl");
+        let bound: Vec<(&str, u32)> = graph
+            .callees(Selector::new("water_ps", Some(&water)), Limits::new(1))
+            .expect("the name is defined")
+            .reached
+            .iter()
+            .map(|reached| (reached.symbol.file, reached.symbol.line))
+            .collect();
+        let global = format!("{game}/shader_global.dshl");
+        assert_eq!(bound, [(global.as_str(), 2)]);
+    }
 }
 
 const PORT: &str = "#define vec3 float3\n#define mix lerp\n";

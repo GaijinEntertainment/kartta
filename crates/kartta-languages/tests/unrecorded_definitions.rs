@@ -321,11 +321,13 @@ const CASES: &[Case] = &[
     },
     Case {
         language: "dshl",
-        source: "hlsl {\n  #define MAX_ROWS 5\n  enum Mode { MODE_A };\n  struct Shape { float a; };\n}\n\
+        source: "hlsl {\n  #define MAX_ROWS 5\n  #define SQUARE(x) x\n  enum Mode { MODE_A };\n\
+                 \x20 struct Shape { float a; };\n}\n\
                  macro BLOCK_MACRO(x)\nendmacro\nfloat4 row_height;\ninterval quality : low < 1, high;\n\
                  shader simple { cull_mode = none; }\n",
         left_out: &["MAX_ROWS", "MODE_A"],
         recorded: &[
+            "SQUARE",
             "Mode",
             "Shape",
             "a",
@@ -337,11 +339,12 @@ const CASES: &[Case] = &[
     },
     Case {
         language: "hlsl",
-        source: "#define MAX_ROWS 5\nenum Mode { MODE_A };\n\
+        source: "#define MAX_ROWS 5\n#define SQUARE(x) x\nenum Mode { MODE_A };\n\
                  namespace shapes { float in_namespace() { return 1; } }\ncbuffer PerFrame { float4 tint; }\n\
                  float row_height;\nstruct Shape { float4 pos; };\nfloat draw() { return 1; }\n",
         left_out: &["MAX_ROWS", "MODE_A", "shapes"],
         recorded: &[
+            "SQUARE",
             "Mode",
             "in_namespace",
             "PerFrame",

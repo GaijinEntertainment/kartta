@@ -45,14 +45,15 @@
 //! directives, but for a `##if` and its branches, which it writes as `#if 1` so that each branch stays apart.
 //!
 //! What the C++ extraction finds is a symbol, as C++'s rules name it: a function, a structure and its fields, a
-//! global, a `#define`. A `cbuffer` or a `tbuffer` is a namespace symbol of its name whose members stay globals. Every
-//! declaration outside a body is exported, `static` included, since an include pastes its file's text in. A call
-//! spelled by one of HLSL's own scalar, vector or matrix types, `float4(...)`, or by one of its intrinsic functions,
-//! `saturate(...)`, is not recorded: the compiler defines them, and a namesake a file declares is most often a
-//! stand-in for the compiler's. Neither is a member call on a parameter or a local declared as an HLSL object type,
-//! `Texture2D t` and then `t.SampleLevel(...)`, nor a call of an object's method, `SampleLevel` or `Load`, on a value
-//! whose type the file does not name, as a global's. A call written from the root, `::f(x)`, binds only a function
-//! that no namespace and no structure holds.
+//! global. A `#define` with a parameter list is a macro that a call of its name binds, whatever count of arguments it
+//! passes, unless HLSL itself defines a function or a method of its name. A `cbuffer` or a `tbuffer` is a namespace
+//! symbol of its name whose members stay globals. Every declaration outside a body is exported, `static` included,
+//! since an include pastes its file's text in. A call spelled by one of HLSL's own scalar, vector or matrix types,
+//! `float4(...)`, or by one of its intrinsic functions, `saturate(...)`, is not recorded: the compiler defines them,
+//! and a namesake a file declares is most often a stand-in for the compiler's. Neither is a member call on a parameter
+//! or a local declared as an HLSL object type, `Texture2D t` and then `t.SampleLevel(...)`, nor a call of an object's
+//! method, `SampleLevel` or `Load`, on a value whose type the file does not name, as a global's. A call written from
+//! the root, `::f(x)`, binds only a function that no namespace and no structure holds.
 //!
 //! # Generated code
 //!
@@ -162,7 +163,8 @@ const CONVENTIONS: Conventions = {
     conventions.foreign_includers = Some(
         "the files whose include, or #include inside an hlsl block, names this file, listed with lang=\"dshl\"",
     );
-    conventions.unrecorded_definitions = Some("#define macro, enumerator or namespace");
+    conventions.unrecorded_definitions =
+        Some("#define without parameters, enumerator or namespace");
     conventions
 };
 
