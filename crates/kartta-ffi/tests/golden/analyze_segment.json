@@ -92,6 +92,7 @@
             "name": "conn",
             "qualified_name": "main.conn"
           },
+          "type_uses": 2,
           "unresolved": 0
         },
         {

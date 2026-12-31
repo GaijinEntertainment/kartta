@@ -63,7 +63,8 @@
           },
           "truncated": false,
           "turned_away": 0,
-          "unexpanded": 0
+          "unexpanded": 0,
+          "value_reads": 1
         },
         {
           "ambiguous": 1,

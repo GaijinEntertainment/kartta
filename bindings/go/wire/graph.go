@@ -926,6 +926,13 @@ type SegmentSymbol struct {
 	// confidence floor or above, once for each line and each way that line reads it: code may call it through any of
 	// them, and neither Callers nor Blast follows them. Absent when 0.
 	ValueReads int `json:"value_reads,omitempty"`
+	// TypeUses counts, for a type, the recorded uses of it inside definitions that are no call and stand outside its
+	// own lines, at the confidence floor or above, once for each line and each way that line uses it: a change to the
+	// type reaches them too, and neither Callers nor Blast counts them, its Band included. A use in code at the top
+	// level of a file is not among them: FileScope holds its file. Absent when 0 and for any other kind. A graph whose
+	// stats carry TypeUsesUnrecorded records no use of a type where code names it as one, so there the count holds its
+	// reads as a value alone, and 0 does not show that nothing uses it.
+	TypeUses int `json:"type_uses,omitempty"`
 	// FileScope lists the files whose top level calls or uses its name and sees it, at the confidence floor or above,
 	// as References.FileScope lists them: neither Callers nor Blast holds them.
 	FileScope []FileScope `json:"file_scope,omitempty"`
@@ -1052,6 +1059,14 @@ type Seed struct {
 	TurnedAway      int        `json:"turned_away"`
 	Unexpanded      int        `json:"unexpanded"`
 	BelowConfidence int        `json:"below_confidence"`
+	// ValueReads counts, for a function or a method, the uses that read it as a value, as SegmentSymbol.ValueReads
+	// counts them: neither CallerCount nor Reach counts them. Absent when 0.
+	ValueReads int `json:"value_reads,omitempty"`
+	// TypeUses counts, for a type, the uses of it inside definitions that are no call, as SegmentSymbol.TypeUses counts
+	// them: neither CallerCount nor Reach counts them, nor does Band grade them. A use in code at the top level of a
+	// file is not among them, and no field of the seed holds it. Absent when 0, which does not show that nothing uses
+	// the type in a graph whose stats carry TypeUsesUnrecorded: it records no use of a type where code names it as one.
+	TypeUses int `json:"type_uses,omitempty"`
 }
 
 // DirCount counts the direct callers one directory holds.

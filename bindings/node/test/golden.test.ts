@@ -9,6 +9,7 @@ import {Kartta, KarttaError, type Methods} from '../src/kartta.ts';
 import analyzeChangeConsumerDirs from '#golden/analyze_change-consumer_dirs.json' with {type: 'json'};
 import analyzeChangeHotspots from '#golden/analyze_change-hotspots.json' with {type: 'json'};
 import analyzeChangeLimits from '#golden/analyze_change-limits.json' with {type: 'json'};
+import analyzeChangeTypeUses from '#golden/analyze_change-type_uses.json' with {type: 'json'};
 import analyzeChangeUnheld from '#golden/analyze_change-unheld.json' with {type: 'json'};
 import analyzeChangeUsers from '#golden/analyze_change-users.json' with {type: 'json'};
 import analyzeChange from '#golden/analyze_change.json' with {type: 'json'};
@@ -19,6 +20,7 @@ import analyzeSegmentDirectory from '#golden/analyze_segment-directory.json' wit
 import analyzeSegmentFileScope from '#golden/analyze_segment-file_scope.json' with {type: 'json'};
 import analyzeSegmentFileScopeBelow from '#golden/analyze_segment-file_scope_below_confidence.json' with {type: 'json'};
 import analyzeSegmentMissing from '#golden/analyze_segment-missing.json' with {type: 'json'};
+import analyzeSegmentTypeUses from '#golden/analyze_segment-type_uses.json' with {type: 'json'};
 import analyzeSegmentUsers from '#golden/analyze_segment-users.json' with {type: 'json'};
 import analyzeSegmentValueReads from '#golden/analyze_segment-value_reads.json' with {type: 'json'};
 import analyzeSegment from '#golden/analyze_segment.json' with {type: 'json'};
@@ -151,6 +153,7 @@ const laterGoldens = {
 	'analyze_change-consumer_dirs': analyzeChangeConsumerDirs,
 	'analyze_change-hotspots': analyzeChangeHotspots,
 	'analyze_change-limits': analyzeChangeLimits,
+	'analyze_change-type_uses': analyzeChangeTypeUses,
 	'analyze_change-unheld': analyzeChangeUnheld,
 	'analyze_change-users': analyzeChangeUsers,
 	'analyze_segment-bounds': analyzeSegmentBounds,
@@ -160,6 +163,7 @@ const laterGoldens = {
 	'analyze_segment-file_scope': analyzeSegmentFileScope,
 	'analyze_segment-file_scope_below_confidence': analyzeSegmentFileScopeBelow,
 	'analyze_segment-missing': analyzeSegmentMissing,
+	'analyze_segment-type_uses': analyzeSegmentTypeUses,
 	'analyze_segment-users': analyzeSegmentUsers,
 	'analyze_segment-value_reads': analyzeSegmentValueReads,
 	'build-every_option': buildEveryOption,

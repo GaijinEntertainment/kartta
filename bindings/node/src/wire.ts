@@ -1372,6 +1372,15 @@ export type SegmentSymbol = {
 	 */
 	value_reads?: number;
 	/**
+	 * For a type, the recorded uses of it inside definitions that are no call and stand outside its own lines, at the
+	 * confidence floor or above, once for each line and each way that line uses it: a change to the type reaches them
+	 * too, and neither `callers` nor `blast` counts them, its `band` included; absent when none and for any other kind.
+	 * A use in code at the top level of a file is not among them: `file_scope` holds its file. A graph whose stats carry
+	 * `type_uses_unrecorded` records no use of a type where code names it as one, so there the count holds its reads as
+	 * a value alone, and 0 does not show that nothing uses it.
+	 */
+	type_uses?: number;
+	/**
 	 * The files whose top level calls or uses its name and sees it, at the confidence floor or above, as
 	 * {@link References}' `file_scope` lists them: neither `callers` nor `blast` holds them; absent when none.
 	 */
@@ -1508,6 +1517,19 @@ export type Seed = {
 	turned_away: number;
 	unexpanded: number;
 	below_confidence: number;
+	/**
+	 * For a function or a method, the uses that read it as a value, as {@link SegmentSymbol}'s `value_reads` counts them:
+	 * neither `caller_count` nor `reach` counts them; absent when none.
+	 */
+	value_reads?: number;
+	/**
+	 * For a type, the uses of it inside definitions that are no call, as {@link SegmentSymbol}'s `type_uses` counts
+	 * them: neither `caller_count` nor `reach` counts them, nor does `band` grade them; absent when none, which does not
+	 * show that nothing uses the type in a graph whose stats carry `type_uses_unrecorded`: it records no use of a type
+	 * where code names it as one. A use in code at the top level of a file is not among them, and no field of the seed
+	 * holds it.
+	 */
+	type_uses?: number;
 };
 
 /** The params of `list`. */
