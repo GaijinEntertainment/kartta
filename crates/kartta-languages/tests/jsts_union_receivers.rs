@@ -397,6 +397,47 @@ fn a_call_on_a_value_of_a_type_an_import_renames_reaches_the_type_it_imports() {
 }
 
 #[test]
+fn a_call_on_a_value_of_a_type_two_files_declare_reaches_the_one_the_caller_imports() {
+    let second = PROJECT.replace("getUri(short: boolean)", "\n  getUri(short: boolean)");
+    for (module, declaring) in [
+        ("first", "first.ts"),
+        ("second", "second.ts"),
+        ("index", "second.ts"),
+    ] {
+        for body in [
+            "function f(p: Project): string {\n  return p.getUri(true);\n}",
+            "function f(p?: Project | string): string {\n  return p.getUri(true);\n}",
+            "function f(): string {\n  const p: Project = read();\n  return p.getUri(true);\n}",
+            "class Panel {\n  p: Project;\n  f(): string {\n    return this.p.getUri(true);\n  }\n}",
+        ] {
+            let caller = format!("import {{ Project }} from './{module}.js';\n\nexport {body}\n");
+            let (_tree, engine) = build(&[
+                ("first.ts", PROJECT),
+                ("second.ts", &second),
+                ("index.ts", "export { Project } from './second.js';\n"),
+                ("caller.ts", &caller),
+            ]);
+            let (_, graph) = engine
+                .graph_of("caller.ts")
+                .expect("a language claims the file");
+            let bound: Vec<(&str, u8)> = (graph.call_sites("caller.ts"))
+                .expect("the file is held")
+                .iter()
+                .filter(|site| site.callee == "getUri")
+                .filter_map(|site| site.binding.ok())
+                .map(|(method, confidence)| (method.file, confidence))
+                .collect();
+
+            assert_eq!(
+                bound,
+                [(declaring, confidence::RECEIVER)],
+                "{module} {body}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_call_on_a_union_of_two_types_of_one_name_is_ambiguous_among_both() {
     let board =
         "export class Board {\n  getUri(short: boolean): string {\n    return '';\n  }\n}\n";

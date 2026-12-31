@@ -83,8 +83,6 @@ pub(crate) struct Call {
     /// The file whose imports the receiver's name is read through: the call's own, or, for the type a path of calls or
     /// a field gives, the one that declares the method or the field.
     pub(crate) receiver_file: u32,
-    /// Whether the receiver is a union that a path of calls gives, and not one that annotates a value of the file.
-    pub(crate) is_a_returned_union: bool,
     /// The receiver as written, under [`DeclaredTypes::Nominal`] where it ends in the type arguments of its type, which
     /// `receiver` leaves out.
     pub(crate) type_arguments: Option<Str>,
@@ -124,7 +122,6 @@ impl Call {
             receiver: None,
             on_an_instance: None,
             receiver_file: site.file,
-            is_a_returned_union: false,
             type_arguments: None,
             written_from_root: false,
             names_a_runtime_method: false,
@@ -296,7 +293,6 @@ impl<'g> Cascade<'g> {
                     receiver,
                     on_an_instance: None,
                     receiver_file: site.file,
-                    is_a_returned_union: false,
                     type_arguments,
                     written_from_root: call.is_written_from_root(),
                     names_a_runtime_method: call.receiver.is_some()
@@ -328,7 +324,6 @@ impl<'g> Cascade<'g> {
                     receiver: None,
                     on_an_instance: None,
                     receiver_file: site.file,
-                    is_a_returned_union: false,
                     type_arguments: None,
                     written_from_root: false,
                     names_a_runtime_method: false,
@@ -1938,7 +1933,6 @@ impl<'g> Cascade<'g> {
             let on_the_result = Call {
                 receiver: Some(union),
                 receiver_file: file,
-                is_a_returned_union: true,
                 ..call
             };
             return self.on_a_union(on_the_result, union);
@@ -2081,8 +2075,9 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: an import names the type of one file, and the owner tier, which reads a name alone, takes a namesake
-    // nearer to the caller, one of its file first, so a type an import names is looked up in the file it reaches; so is
-    // each type of a returned union in what the file of the function reaches, and the tier answers where that is none
+    // nearer to the caller, one of its file first, so a type an import names is looked up in the file it reaches, and
+    // any other in what the file that spells the union reaches; the tier answers for one the caller's file spells
+    // where that is none
     /// The types of `union` the graph can hold, as [`held_types`](Self::held_types) names them, each with the member of
     /// the call's name it declares.
     fn members_on(
@@ -2097,14 +2092,11 @@ impl<'g> Cascade<'g> {
                 ..call
             };
             let candidates = self.candidates(&on_the_type);
-            let of_the_owner = || self.member_of_the_receiver_s_owner(&on_the_type, &candidates);
-            let member = if file == call.file && !call.is_a_returned_union {
-                of_the_owner()
-            } else {
-                let types = self.types_reached(spelled_in, (name, file));
-                self.member_of_a_type(&on_the_type, &types, &candidates)
-                    .or_else(|| (file == call.file).then(of_the_owner)?)
-            };
+            let types = self.types_reached(spelled_in, (name, file));
+            let member = (self.member_of_a_type(&on_the_type, &types, &candidates)).or_else(|| {
+                (file == call.file)
+                    .then(|| self.member_of_the_receiver_s_owner(&on_the_type, &candidates))?
+            });
             (name, member)
         })
     }
