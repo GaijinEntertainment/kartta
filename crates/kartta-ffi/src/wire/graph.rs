@@ -205,6 +205,8 @@ struct ReachedDef<'g> {
     line: u32,
     #[serde(serialize_with = "present", skip_serializing_if = "Option::is_none")]
     through: Option<Definition<'g>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    through_outside: Option<&'g str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     in_closure: bool,
 }
