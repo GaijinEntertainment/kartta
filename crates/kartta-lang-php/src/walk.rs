@@ -1208,7 +1208,8 @@ impl<'s> Emitter<'s> {
         if let Some(class) = named_child_nodes(node).find(|child| child.kind() == "anonymous_class")
         {
             let name = self.anonymous_class(node, class);
-            self.call(name, None, node);
+            let class = format!("\\{}", self.qualify(&name));
+            self.call(name, Some(class), node);
             return;
         }
         let Some(created) = named_child_nodes(node).find(|child| NAMES.contains(&child.kind()))

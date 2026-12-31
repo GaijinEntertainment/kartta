@@ -914,7 +914,7 @@ fn an_anonymous_class_is_constructed_by_the_callable_that_creates_it() {
     );
 
     let construction = call(&raw.calls, "{make}");
-    assert_eq!(construction.receiver, None);
+    assert_eq!(construction.receiver.as_deref(), Some(r"\{make}"));
     assert_eq!(construction.site_of, id_of(&raw.symbols, "Factory::make"));
 }
 

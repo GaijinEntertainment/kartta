@@ -299,7 +299,7 @@ fn a_variable_an_anonymous_class_holds_binds_what_the_class_inherits() {
         callees(VALUE_OF_A_CLASS, "App\\Runner::start"),
         [
             ("App\\Base::run".to_owned(), 85),
-            ("App\\{start·task}".to_owned(), 80)
+            ("App\\{start·task}".to_owned(), 85)
         ]
     );
 }
