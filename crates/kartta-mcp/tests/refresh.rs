@@ -18,9 +18,9 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
-use common::{Client, go_module, rooted, tree};
+use common::{Answer, COMPACT_UNFOLLOWED, Client, UNFOLLOWED, go_module, rooted, tree};
 
 // constraint: fseventsd hands a change over only after every change the host made before it, minutes late on a
 // busy host, so a test waits for what it expects, and this bound ends only a wait for a change that never comes
@@ -82,6 +82,107 @@ fn an_unwatched_index_takes_in_an_edit_only_through_a_refresh_of_the_tree() {
     assert!(answer.starts_with("<refresh walked=\"tree\""), "{answer}");
     assert!(answer.contains(" extracted=\""), "{answer}");
     assert!(defines(&mut client, "Added"));
+}
+
+/// What a call answers, its text whole, which [`Client::call`] cuts at [`UNFOLLOWED`] and [`COMPACT_UNFOLLOWED`].
+fn whole_answer(client: &mut Client, tool: &str, mut arguments: Value, root: &Path) -> Answer {
+    arguments["root"] = json!(root);
+    let result = client.request("tools/call", &json!({"name": tool, "arguments": arguments}));
+    Answer {
+        text: result["content"][0]["text"]
+            .as_str()
+            .expect("the answer is text")
+            .to_owned(),
+        is_error: result["isError"].as_bool().unwrap_or(false),
+    }
+}
+
+#[test]
+fn only_an_answer_that_can_lack_a_change_says_that_the_index_does_not_follow_the_tree() {
+    let tree = go_module();
+    let root = tree.path();
+    let mut watched = Client::start(&[root]);
+    let mut unwatched = Client::unwatched(&[root]);
+    watched.wait_for_index();
+    unwatched.wait_for_index();
+
+    let name = json!({"name": "New"});
+    for (tool, arguments) in [
+        ("find_files", json!({"pattern": "service"})),
+        ("glob_files", json!({"globs": ["gone.go"]})),
+        ("grep", json!({"patterns": ["gone"]})),
+        ("list_dir", json!({})),
+        ("find_symbols", json!({"query": "gone"})),
+        ("task_files", json!({"task": "greet by name"})),
+        ("read_definitions", json!({"names": ["New"]})),
+        ("find_implementations", json!({"name": "Service"})),
+        ("find_importers", json!({"file": "pkg/service.go"})),
+        ("file_outline", json!({"file": "gone.go"})),
+        ("find_call_path", json!({"from": "main", "to": "Greet"})),
+        ("find_references", name.clone()),
+        ("find_unused", json!({})),
+        ("find_callers", name.clone()),
+        ("find_callees", name),
+    ] {
+        let followed = whole_answer(&mut watched, tool, arguments.clone(), root);
+        let unfollowed = whole_answer(&mut unwatched, tool, arguments, root);
+
+        assert!(!followed.text.contains(UNFOLLOWED), "{tool}: {followed:?}");
+        assert_eq!(
+            unfollowed.text,
+            format!("{}{UNFOLLOWED}", followed.text),
+            "{tool}"
+        );
+        assert_eq!(unfollowed.is_error, followed.is_error, "{tool}");
+    }
+    for tool in ["index_root", "index_stats", "refresh"] {
+        let answer = whole_answer(&mut unwatched, tool, json!({}), root).text;
+
+        assert!(!answer.contains(UNFOLLOWED), "{tool}: {answer}");
+    }
+}
+
+#[test]
+fn a_compact_answer_says_that_the_index_does_not_follow_the_tree_and_names_the_call_that_reads_it()
+{
+    let tree = go_module();
+    let root = tree.path();
+    let mut watched = Client::serving(None, &[root]);
+    let mut command = Client::command(&[root], "off");
+    command.env_remove("KARTTA_TOOLS");
+    let mut unwatched = Client::launch(command);
+
+    for (tool, arguments) in [
+        ("glob", json!({"pattern": "added.go"})),
+        ("grep", json!({"pattern": "Added"})),
+        ("find_usages", json!({"name": "Added"})),
+        ("find_call_path", json!({"from": "main", "to": "Added"})),
+        ("read_definitions", json!({"name": "Added"})),
+    ] {
+        let followed = whole_answer(&mut watched, tool, arguments.clone(), root).text;
+        let answer = whole_answer(&mut unwatched, tool, arguments, root).text;
+
+        assert!(!followed.contains(COMPACT_UNFOLLOWED), "{tool}: {followed}");
+        assert_eq!(answer, format!("{followed}{COMPACT_UNFOLLOWED}"), "{tool}");
+    }
+    add_function(root, "pkg/service.go", "Added");
+    let refreshed = whole_answer(
+        &mut unwatched,
+        "index_stats",
+        json!({"refresh": true}),
+        root,
+    )
+    .text;
+    let found = whole_answer(
+        &mut unwatched,
+        "read_definitions",
+        json!({"name": "Added"}),
+        root,
+    )
+    .text;
+
+    assert!(!refreshed.contains(COMPACT_UNFOLLOWED), "{refreshed}");
+    assert!(found.contains("func Added() {}"), "{found}");
 }
 
 #[test]

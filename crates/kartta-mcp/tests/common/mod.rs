@@ -43,7 +43,17 @@ pub(crate) struct Client {
     pub(crate) instructions: String,
 }
 
-/// What one tool call answered: the text an agent reads, and whether it is a tool error.
+/// The line that ends each answer of the explicit set from an index that does not follow its tree.
+pub(crate) const UNFOLLOWED: &str = "\nthe index does not follow the tree, so what changed since it last read the \
+                                     tree is missing here - call refresh";
+
+/// [`UNFOLLOWED`] as the compact set answers it, which names the call of its own.
+pub(crate) const COMPACT_UNFOLLOWED: &str = "\nthe index does not follow the tree, so what changed since it last \
+                                             read the tree is missing here - call index_stats with root and refresh: \
+                                             true";
+
+/// What one tool call answered: the text an agent reads, up to the line that says that the index does not follow its
+/// tree, and whether it is a tool error.
 #[derive(Debug)]
 pub(crate) struct Answer {
     pub(crate) text: String,
@@ -294,10 +304,14 @@ impl Drop for Client {
 impl Answer {
     /// What the `tools/call` result `result` answered.
     fn of(result: &Value) -> Self {
+        let text = result["content"][0]["text"]
+            .as_str()
+            .expect("the answer is text");
         Self {
-            text: result["content"][0]["text"]
-                .as_str()
-                .expect("the answer is text")
+            text: [UNFOLLOWED, COMPACT_UNFOLLOWED]
+                .iter()
+                .find_map(|line| text.strip_suffix(line))
+                .unwrap_or(text)
                 .to_owned(),
             is_error: result["isError"].as_bool().unwrap_or(false),
         }
