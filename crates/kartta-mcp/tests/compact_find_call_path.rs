@@ -51,6 +51,60 @@ fn path_of(client: &mut Client, root: &std::path::Path, arguments: &Value) -> St
 }
 
 #[test]
+fn an_end_passed_over_on_the_line_of_the_one_searched_says_that_a_path_and_a_line_cannot_pick_it() {
+    let tree = common::tree(&[(
+        "a.js",
+        "function one() { function twin() {} return twin(); } function two() { function twin() {} return twin(); }\n",
+    )]);
+    let mut client = Client::serving(Some("compact"), &[tree.path()]);
+
+    for (end, arguments) in [
+        ("to", json!({"from": "one", "to": "twin"})),
+        ("from", json!({"from": "twin", "to": "one"})),
+    ] {
+        let answer = path_of(&mut client, tree.path(), &arguments);
+
+        assert!(
+            answer.ends_with(&format!(
+                "\n{end} also names 1 definition not searched, none with more callers - pick one as {end}: \
+                 twin@a.js:1\n\
+                 \x20 a.js:1 twin (1 caller)\n\
+                 \x20 a path and a line cannot tell the symbol answered from the candidate that has its qualified name \
+                 and its line"
+            )),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn the_pin_of_a_passed_over_end_picks_it_beside_a_method_of_its_name_on_its_line() {
+    let tree = common::tree(&[(
+        "a.js",
+        "class A { run() {} } class B { run() {} }\nfunction one() {}\n",
+    )]);
+    let mut client = Client::serving(Some("compact"), &[tree.path()]);
+
+    let named = path_of(
+        &mut client,
+        tree.path(),
+        &json!({"from": "one", "to": "run"}),
+    );
+    let (_, rest) = (named.split_once("pick one as to: ")).expect("the answer offers a pin");
+    let pin = rest.lines().next().expect("a pin");
+    let pinned = path_of(&mut client, tree.path(), &json!({"from": "one", "to": pin}));
+
+    assert_eq!(pin, "B.run@a.js:1");
+    assert_eq!(
+        [named.lines().next(), pinned.lines().next()],
+        [
+            Some("no chain within 12 calls from a.js:2 one to a.js:1 A.run"),
+            Some("no chain within 12 calls from a.js:2 one to a.js:1 B.run"),
+        ]
+    );
+}
+
+#[test]
 fn a_chain_lists_each_hop_with_its_calling_line_and_the_definitions_passed_over() {
     let tree = services();
     let mut client = Client::serving(Some("compact"), &[tree.path()]);
@@ -69,10 +123,10 @@ fn a_chain_lists_each_hop_with_its_calling_line_and_the_definitions_passed_over(
          pkg/service.go:17-19 pkg.Use\n  18: g.Greet(\"x\")\n\
          pkg/service.go:4 pkg.Greeter.Greet\n\
          from also names 1 definition not searched, none with more callers - pick one as from: \
-         main@cmd/two/main.go:3\n\
+         main.main@cmd/two/main.go:3\n\
          \x20 cmd/two/main.go:3-5 main.main (0 callers)\n\
          to also names 1 definition not searched, none with more callers - pick one as to: \
-         Greet@pkg/service.go:13\n\
+         pkg.Service.Greet@pkg/service.go:13\n\
          \x20 pkg/service.go:13-15 pkg.Service.Greet (0 callers)\n\
          marks: closure = made inside a closure, which runs when it is called, not when the function runs"
     );

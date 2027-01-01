@@ -20,7 +20,9 @@ use super::{
     FileUsers, ImplementorsLeftOut, Namesakes, REACH_DEPTH, Reached, Row, Section, SpanReach,
     Subject, USE_FILES, Usages, Used, WALKED,
 };
-use crate::render::{Graphless, SUGGESTIONS, kind, one_or_two, span, uses_it, why_unbound};
+use crate::render::{
+    Graphless, SUGGESTIONS, are_twins, kind, one_or_two, span, uses_it, why_unbound,
+};
 use crate::server::compact::{counted, echoed, left_out_line};
 
 /// How many bytes an answer holds before its sections are cut, the line that names its repository among them: a client
@@ -447,27 +449,36 @@ fn drafts<'s, 'g>(subject: &'s Subject<'g>) -> Vec<Draft<'s, 'g>> {
         })
         .collect();
     if let (Some(namesakes), Some(first)) = (&subject.namesakes, drafts.first_mut()) {
-        first.pieces.insert(
-            0,
-            Piece::Line(namesakes_line(namesakes, subject.sections.len())),
-        );
+        first
+            .pieces
+            .insert(0, Piece::Line(namesakes_line(namesakes, &subject.sections)));
     }
     drafts
 }
 
 /// The line that names the definitions a name selects past the `answered` ones, with their counts of sites and the uses
-/// those counts hold none of, to pin one.
-fn namesakes_line(namesakes: &Namesakes<'_>, answered: usize) -> String {
+/// those counts hold none of, to pin one, and says which no pin tells from an answered one.
+fn namesakes_line(namesakes: &Namesakes<'_>, answered: &[Section<'_>]) -> String {
     let mut line = format!(
-        "{} names {} definitions; {answered} answered below",
-        namesakes.name, namesakes.total
+        "{} names {} definitions; {} answered below",
+        namesakes.name,
+        namesakes.total,
+        answered.len()
     );
     if !namesakes.others.is_empty() {
         let others = (namesakes.others.iter()).map(|(definition, sites, unrecorded)| {
             let unrecorded =
                 unrecorded.map_or_else(String::new, |uses| format!(", {uses} unrecorded"));
+            let twin = answered.iter().any(|section| {
+                matches!(section, Section::Symbol(usages) if are_twins(&usages.symbol, definition))
+            });
+            let twin = if twin {
+                " (no pin tells it from the one below on that line)"
+            } else {
+                ""
+            };
             format!(
-                "{} ({}, {}{unrecorded}) {}:{}",
+                "{} ({}, {}{unrecorded}) {}:{}{twin}",
                 definition.qualified_name,
                 kind(definition.kind),
                 counted(*sites, "site", "sites"),

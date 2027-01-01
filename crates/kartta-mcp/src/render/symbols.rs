@@ -11,7 +11,7 @@ use super::calls::{DIRECT_RECORD_BYTES, records_shown};
 use super::{
     Asked, CallersAsk, Graphless, LIMIT_CUT, NameMiss, UnrecordedDefinitions, candidate,
     candidates_cut, empty_languages_note, fixed_cut, flat, kind, line_cut, line_cut_after, lines,
-    missed, named, noted, noting_cut, one_edit, push_cut_end, role, span,
+    missed, named, noted, noting_cut, one_edit, push_cut_end, role, span, twin_line,
     unrecorded_definition_notes, unresolved,
 };
 use crate::llmxml::Element;
@@ -400,8 +400,8 @@ const NONE_UNDER: &str = "no implementor is under types_under - excluded= counts
 /// that implements the type through another, `by="method_set"` one that implements it by its method set alone and
 /// `by="register"` a class a `register` call or decorator registers with it.
 /// Where the name selects several types, a `<root/>` names the one answered for, and `<candidate/>` records the most
-/// implemented of the others. Where a root's language lets a type implement it in a way the answer does not list, the
-/// answer says so.
+/// implemented of the others, with the [`twin_line`] of the root. Where a root's language lets a type implement it in
+/// a way the answer does not list, the answer says so.
 pub(crate) fn implementations(
     ask: &CallersAsk<'_>,
     listed: TypesUnder<'_>,
@@ -461,7 +461,10 @@ pub(crate) fn implementations(
                 "this name",
                 Some(*family),
             );
-            std::iter::once(root).chain(others).chain(cut)
+            std::iter::once(root)
+                .chain(others)
+                .chain(twin_line(&found.root, &found.candidates).map(str::to_owned))
+                .chain(cut)
         })
         .collect();
     let unnamed = unnamed_implementors(found);
@@ -476,8 +479,8 @@ pub(crate) fn implementations(
 /// The `find_implementations` answer for a method: a `<method/>` per method `listed` keeps that overrides or implements
 /// it, nearest first, `depth` marking one whose type lies more than one parent below the method's own. Where the name
 /// selects several methods, a `<root/>` names the one answered for, and `<candidate/>` records the most overridden of
-/// the others. Where `owners`, the implementations of each root's type, leave out a type the answer cannot list, the
-/// answer says its methods are not listed either.
+/// the others, with the [`twin_line`] of the root. Where `owners`, the implementations of each root's type, leave out a
+/// type the answer cannot list, the answer says its methods are not listed either.
 pub(crate) fn overrides(
     ask: &CallersAsk<'_>,
     listed: TypesUnder<'_>,
@@ -527,7 +530,10 @@ pub(crate) fn overrides(
                 "this name",
                 Some(*family),
             );
-            std::iter::once(root).chain(others).chain(cut)
+            std::iter::once(root)
+                .chain(others)
+                .chain(twin_line(&found.root, &found.candidates).map(str::to_owned))
+                .chain(cut)
         })
         .collect();
     let unnamed = unnamed_implementors(owners)

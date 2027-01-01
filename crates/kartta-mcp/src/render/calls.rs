@@ -14,8 +14,8 @@ use kartta::{
 use super::{
     Asked, Graphless, LIMIT_CUT, NameMiss, Unbuilt, candidate, candidates_cut, edge_role,
     empty_languages_note, file_element, fixed_cut, flat, kind, lines, missed, named, noted,
-    one_or_two, qn, records_no_type_use, role, span, top_level_users, unrecorded_definition_notes,
-    unrecorded_uses, unresolved, uses_it,
+    one_or_two, qn, records_no_type_use, role, span, top_level_users, twin_line,
+    unrecorded_definition_notes, unrecorded_uses, unresolved, uses_it,
 };
 use crate::diff::UnmatchedHunks;
 use crate::llmxml::Element;
@@ -77,16 +77,17 @@ pub(crate) struct PathAsk<'a> {
 
 /// The `<candidate>` records of the symbols a name also selects, each with what `ranked` adds of the count it ranked
 /// by, and the line that names the call listing the rest of `family`'s graph when they are fewer than the
-/// `passed_over` symbols.
+/// `passed_over` symbols. Before that line stands the [`twin_line`] of `root`.
 fn candidates(
     candidates: &[Candidate<'_>],
     ranked: impl Fn(Element, &Candidate<'_>) -> Element,
-    passed_over: usize,
+    (root, passed_over): (&Definition<'_>, usize),
     family: &str,
 ) -> Vec<String> {
     candidates
         .iter()
         .map(|listed| ranked(candidate(&listed.symbol), listed).close())
+        .chain(twin_line(root, candidates).map(str::to_owned))
         .chain(candidates_cut(
             passed_over > candidates.len(),
             passed_over + 1,
@@ -203,12 +204,18 @@ fn path_match(ask: &PathAsk<'_>, family: &str, path: &CallPath<'_>) -> String {
         .count("passed_over_to", passed_over_to);
     let (from_candidates, to_candidates) = &path.candidates;
     let ends = [
-        ("from", "the from name", from_candidates, passed_over_from),
-        ("to", "the to name", to_candidates, passed_over_to),
+        (
+            "from",
+            "the from name",
+            &path.from,
+            from_candidates,
+            passed_over_from,
+        ),
+        ("to", "the to name", &path.to, to_candidates, passed_over_to),
     ];
     let passed_over: Vec<String> = ends
         .into_iter()
-        .flat_map(|(end, name, listed, passed_over)| {
+        .flat_map(|(end, name, answered, listed, passed_over)| {
             listed
                 .iter()
                 .map(move |listed| {
@@ -217,6 +224,7 @@ fn path_match(ask: &PathAsk<'_>, family: &str, path: &CallPath<'_>) -> String {
                         .attr("callers", listed.count)
                         .close()
                 })
+                .chain(twin_line(answered, listed).map(str::to_owned))
                 .chain(candidates_cut(
                     passed_over > listed.len(),
                     passed_over + 1,
@@ -592,7 +600,7 @@ fn reference_match(
     let unrecorded = Unrecorded::of(conventions, references);
     let others = &references.candidates;
     let ranked = sites_count(family, conventions);
-    let passed_over = candidates(others, ranked, references.passed_over, family);
+    let passed_over = candidates(others, ranked, (symbol, references.passed_over), family);
     let mut tail = unbound.records(true, REFERENCES_AMBIGUOUS_CUT);
     tail.extend(passed_over);
     if references.sites.is_empty() && references.file_scope.is_empty() {
@@ -1524,7 +1532,7 @@ fn caller_match(ask: &CallersAsk<'_>, family: &str, walk: &Walk<'_>, listed: usi
     tail.extend(candidates(
         &walk.candidates,
         callers_count,
-        walk.passed_over,
+        (root, walk.passed_over),
         family,
     ));
     let itself = walk.self_call.map(self_call);
@@ -1691,7 +1699,12 @@ fn callee_match(family: &str, walk: &Walk<'_>, records: CalleeRecords<'_>, shown
         .count("unresolved", walk.unresolved)
         .count("unresolved_shown", unresolved_shown(walk))
         .count("passed_over", walk.passed_over);
-    let passed_over = candidates(&walk.candidates, callers_count, walk.passed_over, family);
+    let passed_over = candidates(
+        &walk.candidates,
+        callers_count,
+        (root, walk.passed_over),
+        family,
+    );
     let itself = walk.self_call.map(self_call);
     if walk.reached.is_empty() {
         let (none, other) = if itself.is_some() {
