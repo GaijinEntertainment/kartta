@@ -80,10 +80,15 @@ pub(crate) fn has_the_outer_instance(nested: &str, around: &str) -> bool {
         || around.split_whitespace().find(is_a_kind) == Some("object")
 }
 
-/// Whether the function or the property that `signature` declares is marked `private`.
+/// Whether the definition that `signature` declares is marked `private`.
 pub(crate) fn is_private(signature: &str) -> bool {
     (signature.split_whitespace())
-        .take_while(|word| !matches!(*word, "fun" | "val" | "var"))
+        .take_while(|word| {
+            !matches!(
+                *word,
+                "fun" | "val" | "var" | "class" | "interface" | "object" | "typealias"
+            )
+        })
         .any(|word| word == "private")
 }
 

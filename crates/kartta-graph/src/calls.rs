@@ -166,9 +166,11 @@ pub struct Walk<'g> {
     /// none is nearer, made as a call of the root can be made: through a receiver for a member, and for a free
     /// definition bare, or through a receiver where no member of the name is a call target, and passing a count of
     /// arguments the root takes where the call counts them. A call left ambiguous among the types of a union its
-    /// receiver spells counts for the members of those types alone. The [`not_included`](Self::not_included) calls
-    /// count too. Any of them may call the root, and none is among [`reached`](Self::reached). Counted for the root
-    /// alone, so every depth counts the same; a root local to a body counts none, and neither does a walk over callees.
+    /// receiver spells counts for the members of those types alone, and one on a value of a type outside the graph for
+    /// the extension functions of other such types alone where its file sees one. The
+    /// [`not_included`](Self::not_included) calls count too. Any of them may call the root, and none is among
+    /// [`reached`](Self::reached). Counted for the root alone, so every depth counts the same; a root local to a body
+    /// counts none, and neither does a walk over callees.
     pub ambiguous: usize,
     /// Of the [`ambiguous`](Self::ambiguous) calls, those that miss as [`Miss::NotIncluded`]: the root is the one
     /// method of the name, and no include of their file reaches it. Each is on the root's owner or a class below it, or
@@ -1266,9 +1268,12 @@ impl Made {
 
 impl Uncertain {
     /// Adds `call` and gives its place in `ambiguous_by_owner` where it has one.
-    fn add(&mut self, call: &Call, missed: Option<Miss>) -> Option<usize> {
+    fn add(&mut self, cascade: &Cascade<'_>, call: &Call, missed: Option<Miss>) -> Option<usize> {
         let by_owner = (call.receiver_type == ReceiverType::Several
-            || is_a_member_call_not_included(call, missed))
+            || is_a_member_call_not_included(call, missed)
+            || missed == Some(Miss::Ambiguous)
+                && cascade.is_on_an_outside_type(call)
+                && cascade.may_run_an_extension_of_an_outside_type(call))
         .then(|| {
             self.ambiguous_by_owner.push(*call);
             self.ambiguous_by_owner.len() - 1
@@ -1421,12 +1426,15 @@ impl<'g> Calls<'g> {
             .sum();
         let mut by_owner = AmbiguousCalls::default();
         for call in &uncertain.ambiguous_by_owner {
-            if !through_a_receiver || !self.may_run_by_owner(call, root) {
+            if !(bare || through_a_receiver) || !self.may_run_by_owner(call, root) {
                 continue;
             }
             if self.cascade.may_take(root, true, call.arguments) {
                 by_owner.total += 1;
-                by_owner.not_included += usize::from(call.receiver_type != ReceiverType::Several);
+                by_owner.not_included += usize::from(
+                    call.receiver_type != ReceiverType::Several
+                        && !self.cascade.is_on_an_outside_type(call),
+                );
             } else {
                 by_owner.other_arity += 1;
             }
@@ -1446,10 +1454,13 @@ impl<'g> Calls<'g> {
         }
     }
 
-    /// Whether `call`, one [`Uncertain::ambiguous_by_owner`] holds, may run `root` by the owner of `root`.
+    /// Whether `call`, one [`Uncertain::ambiguous_by_owner`] holds, may run `root` by the owner of `root`, or by the
+    /// type `root` extends.
     fn may_run_by_owner(&self, call: &Call, root: SymbolAt) -> bool {
         if call.receiver_type == ReceiverType::Several {
             self.cascade.is_owned_in(*call, root)
+        } else if self.cascade.is_on_an_outside_type(call) {
+            self.cascade.may_extend_an_outside_type(call, root)
         } else {
             self.cascade.may_run_unincluded(call, root)
         }
@@ -1485,10 +1496,10 @@ impl<'g> Calls<'g> {
                 bare && query.keeps(None) && cascade.may_take(root, false, site.arguments)
             }
             Made::ThroughAReceiver => {
-                through_a_receiver
-                    && query.keeps(None)
+                (site.by_owner).map_or(through_a_receiver, |at| {
+                    (bare || through_a_receiver) && self.may_run_by_owner(&by_owner[at], root)
+                }) && query.keeps(None)
                     && cascade.may_take(root, true, site.arguments)
-                    && (site.by_owner).is_none_or(|at| self.may_run_by_owner(&by_owner[at], root))
             }
             Made::Use(access) => uses && query.keeps(Some(access)),
         };
@@ -2206,7 +2217,7 @@ impl<'g> Calls<'g> {
             let by_owner = (uncertain && spelled)
                 .then(|| {
                     let uncertain = self.uncertain.entry(name).or_default();
-                    uncertain.add(&call, missed)
+                    uncertain.add(&self.cascade, &call, missed)
                 })
                 .flatten();
             if lists && spelled {

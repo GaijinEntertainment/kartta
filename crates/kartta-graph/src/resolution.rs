@@ -27,7 +27,8 @@ pub enum Miss {
     /// includes it, reaches that callable. Answers and counts write it as [`NotAdmitted`](Self::NotAdmitted).
     NotIncluded,
     /// Several definitions of the name may be meant, and neither scope nor nearness picks one, or, for a call from
-    /// outside test code, nearness picks a test definition.
+    /// outside test code, nearness picks a test definition, or, on a value of a type outside the graph, the file sees
+    /// an extension function of another such type, which may be above it.
     Ambiguous,
     /// The graph stopped reading the receiver at a bound, so nothing is known of what the call reaches: a cycle of
     /// declarations, which a compiler refuses, or a valid chain longer than the graph follows.

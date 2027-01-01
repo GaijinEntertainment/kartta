@@ -521,7 +521,7 @@ fn a_call_binds_an_imported_extension_of_a_type_above_its_receiver_s_and_on_an_u
                 r#"at="11"/>"#,
             ),
             r#"<ref name="make" qn="q.make" loc="q/use.kt:7" role="consumer" hops="1" at="11"/>"#,
-            r#"<unresolved name="ping" receiver=".q.Long" at="12" miss="not_admitted"/>"#,
+            r#"<unresolved name="ping" receiver=".q.Long" at="12" miss="ambiguous"/>"#,
             "</match>",
             "</callees>",
         ])]
