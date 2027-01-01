@@ -628,6 +628,189 @@ fn a_call_of_an_imported_name_of_a_chained_assignment_binds_the_statement() {
     }
 }
 
+const FIELD: &str = "class Base:\n    def shared(self):\n        pass\n\n\n\
+                     class Field(Base):\n    handler = None\n\n    \
+                     @staticmethod\n    def preprocess(value):\n        pass\n";
+const NAMESAKE: &str = "class Field:\n    @staticmethod\n    def preprocess(value):\n        pass\n\n    \
+                        def shared(self):\n        pass\n\n    def handler(self):\n        pass\n\n    \
+                        def spare(self):\n        pass\n\n\n\
+                        class Other:\n    def spare(self):\n        pass\n";
+
+#[test]
+fn a_call_on_an_imported_class_binds_the_member_of_the_class_the_import_names() {
+    let files = [
+        ("m1.py", NAMESAKE),
+        ("m2.py", FIELD),
+        ("pkg/__init__.py", "from m2 import Field\n"),
+    ];
+    for (source, callees_expected) in [
+        (
+            "from m2 import Field\n\n\ndef run():\n    Field.preprocess(1)\n",
+            bound("m2.Field.preprocess", 85),
+        ),
+        (
+            "from pkg import Field as Renamed\n\n\ndef run():\n    Renamed.preprocess(1)\n",
+            bound("m2.Field.preprocess", 85),
+        ),
+        (
+            "from m1 import Field\n\n\ndef run():\n    from m2 import Field\n    Field.preprocess(1)\n",
+            bound("m2.Field.preprocess", 85),
+        ),
+        (
+            "from m2 import Field\n\n\ndef run():\n    Field.shared(1)\n",
+            bound("m2.Base.shared", 85),
+        ),
+        (
+            "from m1 import Field\n\n\ndef run():\n    Field.shared(1)\n",
+            bound("m1.Field.shared", 85),
+        ),
+        (
+            "from m2 import Field\n\n\ndef run():\n    Field.handler()\n",
+            vec![],
+        ),
+        (
+            "from m2 import Field\n\n\ndef run():\n    Field.spare()\n",
+            vec![],
+        ),
+        (
+            "try:\n    from m2 import Field\nexcept ImportError:\n    from m1 import Field\n\n\n\
+             def run():\n    Field.preprocess(1)\n",
+            bound("m2.Field.preprocess", 15),
+        ),
+    ] {
+        assert_eq!(callees(&files, source), callees_expected, "{source}");
+    }
+}
+
+#[test]
+fn a_call_on_a_class_a_wildcard_import_brings_binds_the_member_of_that_class() {
+    let files = [
+        ("m1.py", NAMESAKE),
+        ("m2.py", FIELD),
+        ("pkg/__init__.py", "from m2 import *\n"),
+    ];
+    for (source, callees_expected) in [
+        (
+            "from m2 import *\n\n\ndef run():\n    Field.preprocess(1)\n",
+            bound("m2.Field.preprocess", 85),
+        ),
+        (
+            "from pkg import *\n\n\ndef run():\n    Field.shared(1)\n",
+            bound("m2.Base.shared", 85),
+        ),
+        (
+            "from m2 import *\nfrom m1 import Field\n\n\ndef run():\n    Field.preprocess(1)\n",
+            bound("m1.Field.preprocess", 85),
+        ),
+        (
+            "from m2 import *\n\n\nclass Field:\n    def preprocess(value):\n        pass\n\n\n\
+             def run():\n    Field.preprocess(1)\n",
+            bound("app.Field.preprocess", 85),
+        ),
+    ] {
+        assert_eq!(callees(&files, source), callees_expected, "{source}");
+    }
+}
+
+#[test]
+fn a_call_on_a_name_a_function_binds_is_none_on_the_class_an_import_binds_to_the_name() {
+    let lib = (
+        "lib.py",
+        "class A:\n    @staticmethod\n    def go():\n        pass\n",
+    );
+    let local = "\n\nclass Local:\n    @staticmethod\n    def go():\n        pass\n\n\n";
+    for (run, callee, confidence) in [
+        (
+            "def run(Alias: Local):\n    Alias.go()\n",
+            "app.Local.go",
+            80,
+        ),
+        (
+            "def run():\n    Alias = Local\n    Alias.go()\n",
+            "app.Local.go",
+            80,
+        ),
+        (
+            "def run(items):\n    return [Alias.go() for Alias in items]\n",
+            "app.Local.go",
+            80,
+        ),
+        ("def run():\n    Alias.go()\n", "lib.A.go", 85),
+        (
+            "def run():\n    from lib import A as Alias\n    Alias.go()\n",
+            "lib.A.go",
+            85,
+        ),
+        (
+            "def run():\n    global Alias\n    Alias.go()\n    Alias = Local\n",
+            "lib.A.go",
+            85,
+        ),
+    ] {
+        let source = format!("from lib import A as Alias{local}{run}");
+
+        assert_eq!(
+            callees(&[lib], &source),
+            bound(callee, confidence),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_name_a_package_holds_a_class_and_a_submodule_under_binds_the_class_first() {
+    let bar = "class bar:\n    @classmethod\n    def make(cls):\n        pass\n\n    @classmethod\n    \
+               def only(cls):\n        pass\n\n\ndef make():\n    pass\n\n\ndef loose():\n    pass\n";
+    let files = [
+        ("pkg/__init__.py", "from .bar import bar\n"),
+        ("pkg/bar.py", bar),
+    ];
+    for (import, callee, callees_expected) in [
+        ("from pkg import bar", "make", bound("pkg.bar.bar.make", 85)),
+        ("from pkg import bar", "only", bound("pkg.bar.bar.only", 85)),
+        ("from pkg import bar", "loose", bound("pkg.bar.loose", 95)),
+        (
+            "from pkg.bar import bar",
+            "make",
+            bound("pkg.bar.bar.make", 85),
+        ),
+    ] {
+        let source = format!("{import}\n\n\ndef run():\n    bar.{callee}()\n");
+
+        assert_eq!(callees(&files, &source), callees_expected, "{source}");
+    }
+}
+
+#[test]
+fn a_package_that_takes_a_name_from_itself_reads_the_submodule() {
+    let bar = "def make():\n    pass\n";
+    for after in [
+        "def bar():\n    pass\n",
+        "class bar:\n    def make(self):\n        pass\n",
+        "from .other import bar\n",
+    ] {
+        let package =
+            format!("from . import bar as _bar\n\n\ndef start():\n    _bar.make()\n\n\n{after}");
+        let tree = tempfile::tempdir().expect("a temporary directory");
+        for file in [
+            ("pkg/__init__.py", package.as_str()),
+            ("pkg/bar.py", bar),
+            (
+                "pkg/other.py",
+                "class bar:\n    def make(self):\n        pass\n",
+            ),
+        ] {
+            write(tree.path(), file);
+        }
+
+        assert_eq!(
+            callees_in(&build(tree.path()), "pkg/__init__.py", "pkg.start"),
+            bound("pkg.bar.make", 95),
+            "{after}"
+        );
+    }
+}
+
 #[test]
 fn a_use_of_a_name_that_held_a_value_before_its_class_lists_under_the_class() {
     let tree = tempfile::tempdir().expect("a temporary directory");

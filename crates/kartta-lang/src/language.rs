@@ -965,7 +965,8 @@ pub enum Receivers {
     /// above it does, or nothing. Any other such receiver reads as the name after the `|`. So does one whose member
     /// neither the class nor one above it holds where the instance may still hold it: one of them holds a member of the
     /// name given here, which can return an instance of another class, names a parent its file sees as something else
-    /// than a class, or goes by the name of another class that holds the member.
+    /// than a class, or goes by the name of another class that holds the member. A receiver with no call before the
+    /// `()`, `()|c`, holds an unknown value that hides what the imports of the file bind the name to.
     ReturnedInstances(&'static str),
 }
 

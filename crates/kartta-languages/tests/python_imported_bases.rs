@@ -363,6 +363,16 @@ fn a_base_an_import_binds_is_never_the_class_a_wildcard_import_beside_it_brings(
 }
 
 #[test]
+fn a_base_the_file_defines_is_never_the_class_a_wildcard_import_brings() {
+    let base = "class Base:\n    pass\n";
+    let child = format!("from w import *\n\n\n{base}\n\nclass Child(Base):\n    pass\n");
+    let (_tree, engine) = build(&[("a.py", &child), ("w.py", base)]);
+
+    assert_eq!(implementors(&engine, "a.Base"), ["a.Child"]);
+    assert_eq!(implementors(&engine, "w.Base"), Vec::<String>::new());
+}
+
+#[test]
 fn a_base_a_scope_around_the_class_binds_to_something_else_is_not_the_imported_one() {
     let base = "class Base:\n    def ping(self):\n        pass\n";
     let kid = "class Child(Base):\n    def run(self):\n        self.ping()\n";

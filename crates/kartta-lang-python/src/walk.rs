@@ -53,6 +53,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
         module_uses: Vec::new(),
         imported: HashMap::new(),
         hidden_bases: Vec::new(),
+        hidden_receivers: Vec::new(),
         rebound: HashSet::new(),
         overloads: BTreeMap::new(),
         builtin_calls: Vec::new(),
@@ -70,6 +71,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     });
     emitter.close_frames(usize::MAX);
     emitter.record_module_uses();
+    emitter.mark_hidden_receivers();
     emitter.drop_builtin_calls();
     emitter.drop_hidden_bases();
     emitter.record_rebound_imports();
@@ -229,6 +231,8 @@ struct Emitter<'a> {
     imported: HashMap<&'a [u8], Origin<'a>>,
     /// The bases that a function or a class body around the class binds to a value.
     hidden_bases: Vec<BaseName<'a>>,
+    /// The member calls on a name that a function or a class body around the call binds, and to no import.
+    hidden_receivers: Vec<NamedCall<'a>>,
     /// The names bound apart from one import: by imports of several things, by the module to an import and to something
     /// else, or, where a member call is made on the name, by a scope to something else.
     rebound: HashSet<&'a [u8]>,
@@ -474,7 +478,11 @@ impl<'a> Emitter<'a> {
             call.returned_by = match bound {
                 Bound::Once(Binding::Returned(callee)) => Some(callee),
                 Bound::Nowhere => None,
-                Bound::Once(_) | Bound::Apart => return,
+                Bound::Once(_) | Bound::Apart if binds_an_import(bindings, call.receiver) => return,
+                Bound::Once(_) | Bound::Apart => {
+                    self.hidden_receivers.push(call);
+                    return;
+                }
             };
         }
         if let Some(callee) = call.returned_by {
@@ -1275,6 +1283,14 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn mark_hidden_receivers(&mut self) {
+        for call in std::mem::take(&mut self.hidden_receivers) {
+            if self.imported.contains_key(call.receiver) {
+                self.record_returned(&call, "");
+            }
+        }
+    }
+
     fn record_rebound_imports(&mut self) {
         let mut names: Vec<String> = (self.rebound.iter())
             .filter(|&name| self.imported.contains_key(name))
@@ -1474,6 +1490,13 @@ fn only_binding<'a>(bindings: &[(&'a [u8], Binding<'a>)], name: &[u8]) -> Bound<
         Binding::Enclosing => Bound::Nowhere,
         _ => Bound::Once(first),
     }
+}
+
+/// Whether the bindings of one scope take `name` from an import or from the module.
+fn binds_an_import(bindings: &[(&[u8], Binding<'_>)], name: &[u8]) -> bool {
+    (bindings.iter()).any(|&(bound, binding)| {
+        bound == name && matches!(binding, Binding::Imported(_) | Binding::Module)
+    })
 }
 
 /// The name or the chain of names `value` calls, where it is a call of one written without a break.
