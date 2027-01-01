@@ -419,6 +419,7 @@ lost, and what would reopen it.
 - [4.102 Wait up to 30 seconds for an index_root build](/design-docs/adr/4.102-mcp-index-root-wait.md)
 - [4.103 Group compact find_usages results by file](/design-docs/adr/4.103-compact-find-usages.md)
 - [4.104 State the kinds of definition a language leaves out of its graph in an outline and a miss](/design-docs/adr/4.104-unrecorded-definitions.md)
+- [4.106 Follow callers of callers in compact find_usages only from a use that runs code](/design-docs/adr/4.106-compact-usages-depth.md)
 
 ## crates/kartta-node
 

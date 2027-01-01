@@ -1,6 +1,7 @@
 //! `find_usages` of the compact set: the places that use a symbol, a file's definitions, or the definitions a span of
 //! lines holds, each with its line where the graph records one, a section per subject. The rules that keep this form
-//! are in [ADR 4.103](/design-docs/adr/4.103-compact-find-usages.md); this documents every case.
+//! are in [ADR 4.103](/design-docs/adr/4.103-compact-find-usages.md), and for `depth` in
+//! [ADR 4.106](/design-docs/adr/4.106-compact-usages-depth.md); this documents every case.
 //!
 //! - **What it reads.** A call answers [`SUBJECTS`] subjects of `of` and names the rest after its sections. Each is
 //!   read in this order: a file the index holds, for the users of all it defines; `path:start-end` or `path:line` of
