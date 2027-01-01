@@ -6,9 +6,9 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
     BareReceivers, CallableRole, CallsOnValues, FILE_SCOPE, FreeFunctions, Implements,
-    InheritedMembers, MemberCalls, NamedMemberCalls, NestedFunctions, ParentSpelling,
-    ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers, UntypedOwners, ValueUses,
-    path,
+    InheritedMembers, MemberCalls, NamedMemberCalls, NamespaceTypes, NestedFunctions,
+    ParentSpelling, ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers,
+    UntypedOwners, ValueUses, path,
 };
 
 use crate::aliases::split_scope;
@@ -2624,18 +2624,24 @@ impl Cascade<'_> {
     // (`zend_do_traits_property_binding`, `Zend/zend_inheritance.c`), which a trait it uses in turn hands on
     // constraint: a type declared in parts has the members of every part, a private one included, C# standard
     // `classes.md`:991
+    // constraint: the graph marks a C# `internal` field as it marks a `private` one, and a subclass of the same project
+    // reads the first
     /// The field among `named` of the nearest type at or above `class`, any of its parts among them, that declares
     /// one, where `class` reads that field.
-    fn field_of(&self, class: SymbolAt, named: &[SymbolAt]) -> Option<SymbolAt> {
-        let mut level: Vec<SymbolAt> = self.parts(class).collect();
+    pub(crate) fn field_of(&self, class: SymbolAt, named: &[SymbolAt]) -> Option<SymbolAt> {
+        let marks_internal_private = self.conventions.namespace_types == NamespaceTypes::Enclosing;
+        let mut level = vec![class];
         let mut walked: HashSet<SymbolAt, FixedState> = level.iter().copied().collect();
         let mut copied = level.clone();
         while !level.is_empty() {
-            let declared = level
-                .iter()
-                .find_map(|&ty| Some((ty, self.field_declared_by(ty, named)?)));
+            let declared = (level.iter())
+                .flat_map(|&ty| self.parts(ty).map(move |part| (ty, part)))
+                .find_map(|(ty, part)| Some((ty, self.field_declared_by(part, named)?)));
             if let Some((ty, field)) = declared {
-                return (self.graph.sym(field).exported() || copied.contains(&ty)).then_some(field);
+                let is_read = marks_internal_private
+                    || self.graph.sym(field).exported()
+                    || copied.contains(&ty);
+                return is_read.then_some(field);
             }
             copied = self.parents_of(&copied, |kind| kind == SymbolKind::Trait);
             level = self.parents_of(&level, holds_a_body);
@@ -2671,7 +2677,7 @@ impl Cascade<'_> {
     }
 
     /// The field among `named` that the body of `ty` declares.
-    pub(crate) fn field_declared_by(&self, ty: SymbolAt, named: &[SymbolAt]) -> Option<SymbolAt> {
+    fn field_declared_by(&self, ty: SymbolAt, named: &[SymbolAt]) -> Option<SymbolAt> {
         let symbol = self.graph.sym(ty);
         let body = self.body(ty);
         (self.graph.in_file(named, ty.file).iter().copied()).find(|&at| {
@@ -2856,6 +2862,28 @@ impl Cascade<'_> {
         })
     }
 
+    // constraint: C# looks a simple name up in the class around it, with what that class inherits, before it reads the
+    // namespace, standard `expressions.md` 12.8.4, and a name alone finds no explicit implementation
+    /// Under [`NamespaceTypes::Enclosing`], the member a bare method call names: the one the caller's class holds in
+    /// any of its parts, else the one the nearest type above it holds.
+    pub(crate) fn member_a_bare_call_names(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'_>,
+    ) -> Option<SymbolAt> {
+        if self.conventions.namespace_types != NamespaceTypes::Enclosing
+            || call.receiver.is_some()
+            || !call.calls_a_method
+        {
+            return None;
+        }
+        let class = self.class_of(call.caller_at())?;
+        (self.parts(class))
+            .find_map(|part| self.held_by(part, candidates))
+            .or_else(|| self.member_above(class, candidates))
+            .filter(|&at| !self.is_explicit(at))
+    }
+
     /// What a call through one of [`kartta_lang::Conventions::base_receivers`] binds: the member of the name that the
     /// first base the caller's class declares holds, else the nearest class above that base, and nothing where the
     /// graph holds neither or a field hides the member. `None` for any other receiver, and for a caller in no class the
@@ -2916,7 +2944,7 @@ impl Cascade<'_> {
         candidates: &Candidates<'_>,
         field: &mut Option<SymbolAt>,
     ) -> Option<SymbolAt> {
-        level.iter().find_map(|&ty| {
+        (level.iter().flat_map(|&ty| self.parts(ty))).find_map(|ty| {
             let held = self.held_by(ty, candidates);
             if held.is_none() {
                 *field = field.or_else(|| self.field_held_by(ty, candidates));

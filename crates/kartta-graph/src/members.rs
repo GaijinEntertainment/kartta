@@ -559,9 +559,8 @@ impl<'g> Cascade<'g> {
         // class, whose members are no members of this one, C# standard `expressions.md` 12.8.4
         if self.conventions.namespace_types == NamespaceTypes::Enclosing
             && let Some(class) = self.class_of(site)
-            && let Some(field) = (self.parts(class))
-                .find_map(|part| self.field_declared_by(part, fields))
-                .filter(|&field| !self.is_explicit(field))
+            && let Some(field) =
+                (self.field_of(class, fields)).filter(|&field| !self.is_explicit(field))
         {
             return Some(Ok((field, confidence::RECEIVER)));
         }

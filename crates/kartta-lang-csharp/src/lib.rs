@@ -94,14 +94,15 @@
 //! `nameof`, record no call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the
 //! type it stands for; only the receiver of a use keeps the namespaces and the types that qualify it, which tell the
 //! class from its namesakes. A base is the type that the innermost namespace or type around the class declares by that
-//! name, or that a using directive brings there.
+//! name, or that a using directive brings there. A bare name binds the member that the class around it declares in any
+//! of its parts, else the one that the nearest base declares, wherever its file sits.
 //!
 //! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
 //! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,
 //! are uses; an attribute names its class with the `Attribute` suffix, and one written `[@Note]` the class `Note`. An
 //! assignment in an object initializer, `new User { Name = n }`, writes the member of the class created. A type whose
 //! name a type around it gives a field or a
-//! property, `Color` beside `public Color Color`, records no use, since the graph would bind the member. A member read
+//! property, `Color` beside `public Color Color`, records no use. A member read
 //! or written on any other value, a lambda's parameter or a call's result among them, binds only the one field or
 //! property of its name its own file declares, as likely where the repository holds no other of the name and else as a
 //! guess.

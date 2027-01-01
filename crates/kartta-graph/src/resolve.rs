@@ -7,11 +7,12 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar::{Parameter, parse_parameters};
 use kartta_lang::{
-    BareReceivers, BuiltApart, CallableRole, CallsApart, CallsOnValues, Conventions, DeclaredTypes,
-    FILE_SCOPE, FreeFunctions, Implements, ImportBinding, IncludeLookup, IncludeReach,
-    IncludedRuntimeMembers, InheritedMembers, LocalFunctions, MemberCalls, ModuleMembers,
-    NamespaceCalls, Overloads, OwnMembers, ParentSpelling, Receivers, Recursion, SymbolFlags,
-    SymbolKind, Twins, TypeConstructions, UntypedMembers, ValueUses, path,
+    Access, BareReceivers, BuiltApart, CallableRole, CallsApart, CallsOnValues, Conventions,
+    DeclaredTypes, FILE_SCOPE, FreeFunctions, Implements, ImportBinding, IncludeLookup,
+    IncludeReach, IncludedRuntimeMembers, InheritedMembers, LocalFunctions, MemberCalls,
+    ModuleMembers, NamespaceCalls, NamespaceTypes, Overloads, OwnMembers, ParentSpelling,
+    Receivers, Recursion, SymbolFlags, SymbolKind, Twins, TypeConstructions, UntypedMembers,
+    ValueUses, path,
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
@@ -3158,6 +3159,9 @@ impl<'g> Cascade<'g> {
         {
             return Ok((at, confidence::SAME_FILE));
         }
+        if let Some(at) = self.member_a_bare_call_names(call, candidates) {
+            return Ok((at, confidence::INCLUDE));
+        }
         if call.receiver.is_none() && self.imports_from_outside(call) {
             return Err(Miss::ExternalImport);
         }
@@ -5018,10 +5022,21 @@ impl<'g> Cascade<'g> {
         let site = self.graph.file(file).uses[index as usize];
         let at = SymbolAt::new(file, site.site_of());
         match site.receiver() {
-            UseReceiver::Bare => self.class_scope_use(at, site.name).unwrap_or_else(|| {
-                self.value_use((at, site.line()), site.name)
-                    .ok_or(UseMiss::Elsewhere)
-            }),
+            UseReceiver::Bare => {
+                // constraint: a C# class can name a member as its type, and where a type stands the name is no member,
+                // C# standard `basic-concepts.md`:1006
+                let is_a_type_alone = site.access() == Access::Type
+                    && self.conventions.namespace_types == NamespaceTypes::Enclosing;
+                let member = if is_a_type_alone {
+                    None
+                } else {
+                    self.class_scope_use(at, site.name)
+                };
+                member.unwrap_or_else(|| {
+                    self.value_use((at, site.line()), site.name)
+                        .ok_or(UseMiss::Elsewhere)
+                })
+            }
             UseReceiver::Qualifier(qualifier) => match self
                 .binding(file, qualifier)
                 .filter(|target| target.is_some() || !self.reads_modules())
