@@ -8678,6 +8678,10 @@ fn find_references_counts_the_sites_below_the_floor_and_names_it_only_where_it_d
             ),
             (
                 "find_references",
+                json!({"name": "limit", "min_confidence": "certain", "access": "read"}),
+            ),
+            (
+                "find_references",
                 json!({"name": "limit", "min_confidence": "certain", "access": "write"}),
             ),
             (
@@ -8704,7 +8708,17 @@ fn find_references_counts_the_sites_below_the_floor_and_names_it_only_where_it_d
                 concat!(
                     r#"<match lang="go" of="limit" qn="lib.limit" loc="helper.go:3" kind="variable" total="0" "#,
                     r#"below_confidence="1">no recorded site at this floor - 1 use binds weakly, maybe another "#,
-                    r#"symbol: try min_confidence "any" without access</match>"#,
+                    r#"symbol: try min_confidence "any"</match>"#,
+                ),
+                "</references>",
+            ]),
+            lines(&[
+                r#"<references of="limit" total="1">"#,
+                concat!(
+                    r#"<match lang="go" of="limit" qn="lib.limit" loc="helper.go:3" kind="variable" total="0">no "#,
+                    "recorded site - resolved calls can omit dynamic or unresolved ones, and uses other than calls ",
+                    "are recorded only where the graph records them, so this does not show that nothing uses the ",
+                    "symbol</match>",
                 ),
                 "</references>",
             ]),

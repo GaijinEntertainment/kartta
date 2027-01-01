@@ -1684,6 +1684,31 @@ fn a_qualifier_no_import_binds_reads_a_member_of_the_package_value_it_names() {
 }
 
 #[test]
+fn a_site_under_the_floor_counts_only_where_the_query_keeps_its_access() {
+    let mut caller = file(
+        "app/main.go",
+        "main",
+        vec![function("main", "Run", 1)],
+        Vec::new(),
+    );
+    caller.uses = vec![accessing("Timeout", "cfg.Config", Access::Read, 2)];
+    let caller = importing(caller, &[("cfg", Some("cfg"))]);
+    let graph = graph(&[config_package(), caller]);
+    let floored = |access| {
+        let query = SiteQuery::new(usize::MAX)
+            .with_min_confidence(u8::MAX)
+            .with_access(access);
+        let found = graph
+            .references("Config.Timeout", query)
+            .expect("the field is selected");
+        (found.total, found.below_confidence, found.holds_no_use())
+    };
+
+    assert_eq!(floored(Access::Write), (0, 0, true));
+    assert_eq!(floored(Access::Read), (0, 1, false));
+}
+
+#[test]
 fn a_field_answers_each_access_counted_the_ones_asked_for_and_the_uses_it_could_not_tell() {
     let mut caller = file(
         "app/main.go",

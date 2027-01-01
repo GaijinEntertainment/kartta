@@ -349,8 +349,6 @@ fn unfollowed_records<'a>(
 /// Which of a symbol's sites a `find_references` call lists.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SiteFilter<'a> {
-    /// Whether the call kept the sites of one access.
-    pub(crate) one_access: bool,
     /// The path prefix of the files whose sites and file-scope users are listed, or `None` for every file.
     pub(crate) under: Option<&'a str>,
 }
@@ -598,19 +596,14 @@ fn reference_match(
     let mut tail = unbound.records(true, REFERENCES_AMBIGUOUS_CUT);
     tail.extend(passed_over);
     if references.sites.is_empty() && references.file_scope.is_empty() {
-        let text = if references.below_confidence > 0 {
-            let note = below_the_floor(
+        let text = if references.holds_no_use() {
+            no_sites(family, unrecorded, member_note)
+        } else {
+            below_the_floor(
                 "no recorded site",
                 references.below_confidence,
                 ("use binds", "uses bind"),
-            );
-            if listed.one_access {
-                note + " without access"
-            } else {
-                note
-            }
-        } else {
-            no_sites(family, unrecorded, member_note)
+            )
         };
         return noted(element, &text, tail);
     }

@@ -385,7 +385,8 @@ pub struct References<'g> {
     pub sites: Vec<Reference<'g>>,
     /// The sites that pass the confidence floor and the access the query keeps, before the limit.
     pub total: usize,
-    /// The sites the confidence floor left out, and the files of [`file_scope`](Self::file_scope) it left out.
+    /// The sites of the access the query keeps that the confidence floor left out, and the files of
+    /// [`file_scope`](Self::file_scope) it left out.
     pub below_confidence: usize,
     /// The sites that pass the confidence floor, of each kind, whatever access the query keeps.
     pub counts: SiteCounts,
@@ -415,6 +416,15 @@ pub struct References<'g> {
     /// sites hold only the calls of it from inside that body, and none of its reads or writes, a function's uses as a
     /// value and a type's uses as a type or a value among them.
     pub local_value: bool,
+}
+
+impl References<'_> {
+    /// Whether the graph holds no site of the access the query keeps and no file whose top level uses the symbol, at
+    /// any confidence. It does not show that nothing uses the symbol: a language records only some uses.
+    #[must_use]
+    pub const fn holds_no_use(&self) -> bool {
+        self.total == 0 && self.below_confidence == 0 && self.file_scope.is_empty()
+    }
 }
 
 /// The shortest chain of calls the graph holds from one symbol to another.
@@ -891,12 +901,13 @@ impl Graph {
         let mut below_confidence = 0;
         let mut counts = SiteCounts::default();
         sites.retain(|&(edge, access)| {
+            let kept = query.keeps(access);
             if edge.confidence < query.min_confidence {
-                below_confidence += 1;
+                below_confidence += usize::from(kept);
                 return false;
             }
             counts.add(access);
-            query.keeps(access)
+            kept
         });
         let total = sites.len();
         let by_file_and_line = |&(edge, access): &(Edge, Option<Access>)| {
