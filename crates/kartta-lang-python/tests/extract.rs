@@ -1484,6 +1484,33 @@ fn a_member_call_on_a_name_bound_to_one_call_records_that_call_before_the_name()
 }
 
 #[test]
+fn a_member_call_on_a_name_that_hides_an_import_records_no_call_before_the_name() {
+    for (source, receiver) in [
+        ("from m import s\ndef f(s):\n    s.go()\n", "()|s"),
+        ("def f(s):\n    s.go()\nfrom m import s\n", "()|s"),
+        (
+            "from m import s\ndef f(s):\n    len(s)\n    s.go()\n",
+            "()|s",
+        ),
+        (
+            "from m import s\ndef f():\n    s = t\n    def g():\n        s.go()\n",
+            "()|s",
+        ),
+        ("from m import s\ndef f(t):\n    s.go()\n", "s"),
+        (
+            "def f():\n    try:\n        from m import s\n    except ImportError:\n        s = None\n    s.go()\n",
+            "s",
+        ),
+        (
+            "from m import s\ndef f():\n    global s\n    s = t\n    s.go()\n",
+            "s",
+        ),
+    ] {
+        assert_eq!(receiver_of_go(source), receiver, "{source}");
+    }
+}
+
+#[test]
 fn a_member_call_on_a_name_no_one_call_binds_records_the_name_alone() {
     for source in [
         "def f(s):\n    s.go()\n",

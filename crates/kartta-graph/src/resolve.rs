@@ -62,8 +62,9 @@ pub(crate) enum ReceiverType {
     Undeclaring(Str),
     /// Several types of the union each declare a member of the call's name.
     Several,
-    /// The receiver is a name the source writes where a class may stand, and the file shows it to be no class or
-    /// namespace the graph holds: a value's, or one from outside the graph.
+    /// The receiver is a name the source writes where a class may stand, and the file shows that no class or namespace
+    /// of that name in the graph declares the member for it: the name is a value's, comes from outside the graph, or
+    /// is one an import binds to a class that holds no such member.
     NoClass,
     /// The caller's file, or the type a path of calls starts at, shows the value to be of a type outside the graph, so
     /// that of the graph's members it has a trait's alone.
@@ -83,8 +84,8 @@ pub(crate) struct Call {
     /// The callee as written where its last name takes template arguments, which `callee` leaves out.
     pub(crate) written_callee: Option<Str>,
     pub(crate) receiver: Option<Str>,
-    /// What the call binds where the receiver is an instance of a class the graph holds, under
-    /// [`Receivers::ReturnedInstances`].
+    /// What the call binds where the receiver is an instance of a class the graph holds, or a name an import binds to
+    /// such a class, under [`Receivers::ReturnedInstances`].
     pub(crate) on_an_instance: Option<Result<Bound, Miss>>,
     /// Where the receiver's name is spelled: at the call, or, for the type a path of calls or a field gives, at the
     /// method or the field that declares it.
@@ -2247,11 +2248,11 @@ impl<'g> Cascade<'g> {
 
     fn with_an_instance(&self, call: Call, maker: &str) -> Call {
         let strings = &self.graph.strings;
-        let Some((made_by, name)) = call
-            .receiver
-            .and_then(|receiver| strings.resolve(receiver).split_once("()|"))
-        else {
+        let Some(receiver) = call.receiver else {
             return call;
+        };
+        let Some((made_by, name)) = strings.resolve(receiver).split_once("()|") else {
+            return self.on_an_imported_class(call, receiver);
         };
         let called = self.class_called(&call, made_by);
         let bound = called.and_then(|((class, tier), is_reached)| {
@@ -2270,6 +2271,39 @@ impl<'g> Cascade<'g> {
         Call {
             receiver: bound.map_or_else(|| strings.get(name), |(class, _)| Some(class)),
             on_an_instance: bound.map(|(_, bound)| bound),
+            ..call
+        }
+    }
+
+    // constraint: a from-import binds a name to the attribute its module has under it, and to a submodule only where it
+    // has none (`_PyEval_ImportFrom`, `Python/ceval.c:3167-3196` of cpython), so a class that a package takes the name
+    // for answers ahead of the module, and no class of the same name elsewhere does
+    /// `call`, where an import binds the name `receiver` it is made on to a class, on that class.
+    fn on_an_imported_class(&self, call: Call, receiver: Str) -> Call {
+        let Some(Ok((class, confidence))) =
+            self.reached_through_imports(call.caller_at(), receiver)
+        else {
+            return call;
+        };
+        if self.graph.sym(class).kind != SymbolKind::Class {
+            return call;
+        }
+        let Some(at) = self.member_of_a_type(&call, &[class], &self.candidates(&call)) else {
+            return Call {
+                receiver_type: ReceiverType::NoClass,
+                ..call
+            };
+        };
+        let bound = if self.graph.sym(at).kind == SymbolKind::Field {
+            Err(Miss::NotAdmitted)
+        } else {
+            Ok((
+                at,
+                member_tier_of(confidence).min(self.member_tier(class, at)),
+            ))
+        };
+        Call {
+            on_an_instance: Some(bound),
             ..call
         }
     }
@@ -2304,15 +2338,10 @@ impl<'g> Cascade<'g> {
             Err(Miss::NotExported) => (self.resolve_by_name(&construction).ok()?, false),
             Err(_) => return None,
         };
-        let tier = if confidence >= confidence::INCLUDE {
-            confidence::RECEIVER
-        } else {
-            confidence
-        };
         let is_told = confidence >= confidence::UNIQUE
             || (is_reached && confidence == confidence::FIRST_PARTY);
         (self.graph.sym(class).kind == SymbolKind::Class && is_told)
-            .then_some(((class, tier), is_reached))
+            .then_some(((class, member_tier_of(confidence)), is_reached))
     }
 
     // constraint: a call on a union the caller narrows runs the member of one of its types, so the one type that
@@ -5181,6 +5210,10 @@ impl<'g> Cascade<'g> {
                 let globbed = self
                     .globbed_by_module(&call, (site.file, name), &mut Vec::new())
                     .ok()?;
+                let own = self.graph.in_file(self.named(name), site.file);
+                if own.iter().any(|&at| self.is_in_no_body(at)) {
+                    return None;
+                }
                 let is_imported = unsettled.is_some() || self.binding(site.file, name).is_some();
                 Some(if is_imported {
                     Err(Miss::NotExported)
@@ -5422,6 +5455,15 @@ impl<'g> Cascade<'g> {
         });
         self.pick(Pick::PackageLevel, in_package)
             .map(|at| (at, confidence::PACKAGE))
+    }
+}
+
+/// The confidence at which a call binds a member of a class that a call of the class binds at `confidence`.
+const fn member_tier_of(confidence: u8) -> u8 {
+    if confidence >= confidence::INCLUDE {
+        confidence::RECEIVER
+    } else {
+        confidence
     }
 }
 

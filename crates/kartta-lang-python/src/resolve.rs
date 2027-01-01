@@ -154,7 +154,8 @@ impl Imports<'_> {
     // item of the module's file beside the submodule it may be; a function or a class that the same body defines under
     // the name after the import is what the name holds, and one it defines before is the stand-in for an import that
     // may not run; a module no file is known to be keeps the name it is written with, which no file has, so the name
-    // leads nowhere
+    // leads nowhere; a package that takes a name from itself holds no attribute of it yet, `from . import array` above
+    // `from .array import array`, so its submodule is what the name takes
     /// Binds the `names` that `directive` takes, the file of its module being `file` where the repository has one, and
     /// `is_inside` where it has the module or a submodule taken from it.
     fn take(
@@ -188,8 +189,9 @@ impl Imports<'_> {
             };
             files
         };
+        let has_no_other_file = files.iter().all(|file| file == self.path);
         for name in names {
-            if is_defined(&name) || (files.is_empty() && self.binds(name.bound())) {
+            if is_defined(&name) || (has_no_other_file && self.binds(name.bound())) {
                 continue;
             }
             let files = if files.is_empty() {

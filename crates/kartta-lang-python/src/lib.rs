@@ -40,7 +40,8 @@
 //! around it binds to calls of one name or chain of names alone, `srv = web.Server()`, records that call before the
 //! name, `web.Server()|srv`, and `{n}()|srv` where such a function defines the class called, `n` its place among the
 //! file's definitions. A name bound any other way too, as by `:=` or `with`, a parameter and a name the module binds
-//! record the name.
+//! record the name, and `()|srv` where a function or a class body around the call binds to something else a name that
+//! an import of the file spells.
 //!
 //! A call `Base.register(Cls)` of one argument, and a decorator `@Base.register` over `class Cls`, where `Base` and
 //! `Cls` are each a name or a chain of names, also record a registration of `Cls` with `Base`, attributed as a call
@@ -118,7 +119,10 @@
 //! from-import binds is the class the name leads to, unless a class body or a function around the class binds the name,
 //! or a class its scope defines holds the name. Where such a body binds an imported name to a value, a
 //! parameter or an assignment, it is no parent there, and a builtin's name that no import binds is no class of another
-//! module.
+//! module. A member call on a name that an import leads to a class, a wildcard one too, `Field.clean()`, binds the
+//! member of that class or of one above it, and of no other class of the name; a member they lack is left to the
+//! submodule of the name, if any, and to the call's name alone, and so is a call on a name that an import spells and a
+//! function or a class body around it binds to something else.
 //!
 //! A member call on an attribute of `self`, `cls` or `other` asks the object the attribute holds, so it binds no
 //! member that the class around the call declares: `self.io.save()` in `Editor.save` binds no `Editor.save`. A member
