@@ -354,6 +354,14 @@ def farthest_caller(text):
     return best
 
 
+def mixed_batches(callables, types, data):
+    """The distinct sampled symbols, kinds mixed, in batches of 10."""
+    mixed = [symbol for triple in zip(callables, types + data + callables, data + types + callables)
+             for symbol in triple]
+    mixed = list({symbol["query"]: symbol for symbol in mixed}.values())
+    return [mixed[at:at + 10] for at in range(0, len(mixed), 10)]
+
+
 def ask_symbols(plan, family, callables, types, data):
     """The symbol tools, over one family's sampled symbols."""
     languages = [family]
@@ -411,13 +419,9 @@ def ask_symbols(plan, family, callables, types, data):
         plan.ask("find_references", {"name": name, "languages": languages, "access": "read"}, parents)
         plan.ask("find_references", {"name": name, "languages": languages, "access": "write"}, parents)
         plan.ask("find_callers", {"name": name, "languages": languages, "hops": 1}, parents)
-    mixed = [symbol for triple in zip(callables, types + data + callables, data + types + callables)
-             for symbol in triple]
-    mixed = list({symbol["query"]: symbol for symbol in mixed}.values())
-    for at in range(0, len(mixed), 10):
-        batch = mixed[at:at + 10]
+    for number, batch in enumerate(mixed_batches(callables, types, data)):
         args = {"names": [symbol["query"] for symbol in batch], "from": batch[0]["file"]}
-        if at // 10 % 3 == 2:
+        if number % 3 == 2:
             args = {"names": [symbol["name"] for symbol in batch], "languages": languages, "limit": 5}
         plan.ask("read_definitions", args, [symbol["parent"] for symbol in batch])
     for at in range(0, len(callables), 5):
