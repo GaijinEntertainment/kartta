@@ -331,7 +331,8 @@ fn a_call_on_a_value_annotated_with_no_type_the_graph_holds_binds_nothing() {
 
 #[test]
 fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may_be_that_type_s() {
-    let issue = Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE));
+    let issue = Ok(("Issue.getUri".to_owned(), confidence::RECEIVER));
+    let in_file = Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE));
     let guessed = Ok(("Issue.getUri".to_owned(), confidence::UNIQUE));
     for (declared, annotation, bound) in [
         (
@@ -345,8 +346,8 @@ fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may
             "Plain",
             Err(Miss::NotAdmitted),
         ),
-        ("class Plain extends Issue {}\n", "Plain", issue.clone()),
-        ("interface Plain extends Issue {}\n", "Plain", issue.clone()),
+        ("class Plain extends Issue {}\n", "Plain", in_file.clone()),
+        ("interface Plain extends Issue {}\n", "Plain", in_file),
         ("type Plain = Issue;\n", "Plain", issue),
         ("", "Readonly<Issue>", guessed.clone()),
         ("", "Partial<Issue>", guessed.clone()),
@@ -416,7 +417,7 @@ fn a_call_on_a_value_of_a_type_the_repository_declares_for_every_file_reaches_it
 
         assert_eq!(
             reached(&engine, "f"),
-            [Ok((format!("{written}.getUri"), confidence::RECEIVER))],
+            [Ok((format!("{written}.getUri"), confidence::UNIQUE))],
             "{written}"
         );
     }
@@ -440,11 +441,11 @@ fn a_call_on_a_union_of_several_types_that_declare_the_method_is_ambiguous_among
 
 #[test]
 fn a_union_s_type_that_declares_no_such_method_reaches_the_file_s_own_only_where_it_inherits_it() {
-    let issue = vec![Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE))];
+    let issue = |confidence| vec![Ok(("Issue.getUri".to_owned(), confidence))];
     for (declared, bound) in [
         ("class Plain {}", vec![Err(Miss::NotAdmitted)]),
-        ("class Plain extends Issue {}", issue.clone()),
-        ("type Plain = Issue;", issue),
+        ("class Plain extends Issue {}", issue(confidence::SAME_FILE)),
+        ("type Plain = Issue;", issue(confidence::RECEIVER)),
     ] {
         for union in ["Plain | null", "Empty | Plain", "Plain | Empty"] {
             let source = format!(
@@ -643,41 +644,38 @@ fn a_call_on_a_union_of_two_types_that_inherit_the_method_lists_for_both_parents
     assert_eq!(ambiguous(&engine, "right.ts", "RightBase.getUri"), [5]);
 }
 
+const PLANE: &str =
+    "export default class Plane {\n  getUri(short: boolean): string {\n    return '';\n  }\n}\n";
+
+/// What `p.getUri(true)` binds in `caller.ts`, below `above`, with `p` of the type `annotation`.
+fn reached_beside_a_plane(above: &str, annotation: &str) -> Vec<Result<(String, u8), Miss>> {
+    let caller = format!(
+        "{above}\nexport function f(p: {annotation}): string {{\n  return p.getUri(true);\n}}\n"
+    );
+    let (_tree, engine) = build(&[
+        ("project.ts", PROJECT),
+        ("plane.ts", PLANE),
+        ("caller.ts", &caller),
+    ]);
+    reached(&engine, "f")
+}
+
 #[test]
-fn a_type_a_default_or_a_namespace_import_names_keeps_the_tiers_past_the_file_and_no_namesake_in_it()
- {
-    let plane = "export default class Plane {\n  getUri(short: boolean): string {\n    return '';\n  }\n}\n";
-    for (import, written) in [
-        ("import Board from './plane.js';", "Board"),
-        ("import * as planes from './plane.js';", "planes.Plane"),
+fn a_type_a_default_or_a_namespace_import_names_is_the_one_of_the_file_it_names() {
+    for (import, annotation) in [
+        ("import Board from './plane.js';\n", "Board"),
+        ("import Board from './plane.js';\n", "Board | null"),
+        ("import * as planes from './plane.js';\n", "planes.Plane"),
+        (
+            "import * as planes from './plane.js';\n",
+            "planes.Plane | null",
+        ),
     ] {
-        for annotation in [written.to_owned(), format!("{written} | null")] {
-            let caller = format!(
-                "{import}\n\nexport function f(p: {annotation}): string {{\n  return p.getUri(true);\n}}\n"
-            );
-            let (_tree, engine) = build(&[
-                ("project.ts", PROJECT),
-                ("plane.ts", plane),
-                ("caller.ts", &caller),
-            ]);
-
+        for above in [import.to_owned(), format!("{import}{ISSUE}")] {
             assert_eq!(
-                reached(&engine, "f"),
-                [Ok(("Plane.getUri".to_owned(), confidence::INCLUDE))],
-                "{annotation}"
-            );
-
-            let beside_a_namesake = caller.replacen("\n\n", &format!("\n\n{ISSUE}"), 1);
-            let (_tree, engine) = build(&[
-                ("project.ts", PROJECT),
-                ("plane.ts", plane),
-                ("caller.ts", &beside_a_namesake),
-            ]);
-
-            assert_eq!(
-                reached(&engine, "f"),
-                [Err(Miss::NotAdmitted)],
-                "{beside_a_namesake}"
+                reached_beside_a_plane(&above, annotation),
+                [Ok(("Plane.getUri".to_owned(), confidence::RECEIVER))],
+                "{above}{annotation}"
             );
         }
     }

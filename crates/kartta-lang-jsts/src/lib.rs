@@ -22,10 +22,11 @@
 //!   binds it, as JavaScript names it: `default` for an anonymous `export default class`, `Box` for
 //!   `const Box = class {}`, `A.Box` inside `namespace A`, and flat, as an object key is, `Box` for `ns.Box = class {}`
 //!   and `{ Box: class {} }`; the methods of one that nothing names are free functions. A type alias owns the members
-//!   its type spells, as an interface does: `open` in `type Api = { open(): void }` is `Api.open`. A parameter that
-//!   a class's constructor declares with `public`, `private`, `protected`, `readonly` or `override` is a field of the
-//!   class too, as one the class's body declares: `shape` in `constructor(private shape: Shape) {}`. In the constructor
-//!   the bare name is the parameter.
+//!   its type spells, as an interface does: `open` in `type Api = { open(): void }` is `Api.open`. One that names
+//!   types, `type Api = Client | Server`, records them, and a call on a value of it is one on a value of those. A
+//!   parameter that a class's constructor declares with `public`, `private`, `protected`, `readonly` or `override` is a
+//!   field of the class too, as one the class's body declares: `shape` in `constructor(private shape: Shape) {}`. In
+//!   the constructor the bare name is the parameter.
 //! - A function bound to a name is a function that owns the calls in its body: `const f = () => {}`, a function
 //!   wrapped in `memo`, `forwardRef`, `useCallback`, `observer` or `debounce`, one a `useMemo` callback returns as its
 //!   body, `useMemo(() => (page) => {})`, an object property
@@ -143,10 +144,16 @@
 //! repository where the specifier resolves to no file, so a member call through it, `<Dialog.Footer>` with `Dialog`
 //! from `@chakra-ui/react`, and a call of the name itself, `useState()` with `useState` from `react`, bind no
 //! definition of the repository outside the caller's file; a specifier that starts with `.`, `/` or `#` names a file
-//! of the repository whether it resolves or not. An import specifier that renames, `import { answer as direct }`, of a
-//! specifier that resolves, binds its local name to that file under the imported name, so a bare call or use of
-//! `direct` binds the file's `answer`, or what the file's re-exports reach, and a member call on `direct` reads
-//! nothing of the file.
+//! of the repository whether it resolves or not. Each name an `import` of a specifier
+//! that resolves binds, `Shape` of `import { Shape }` and `direct` of `import { answer as direct }`, is an import
+//! binding to that file under the imported name, or under `default`, and the name of an `import * as` or an
+//! `import ns = require()` one to the file itself. An `export default` of a name, or of a declaration with one, is a
+//! re-export of it as `default`. So a bare call or use of `direct` binds the file's `answer`, or what the file's
+//! re-exports reach, and a type or a class written `Shape` or `ns.Shape` is the one that file exports. A type that a
+//! file neither declares nor imports, or that the imported file does not show, is a namesake, as likely as the type
+//! meant. One that an import takes under its own name from a package that a `declare module "m"` of the repository
+//! describes is the type declared there, unless the package's name has a scope. A `require` a declarator takes of a
+//! file binds no name to it.
 //!
 //! The resolver keeps only what it derived: the aliases of each `tsconfig.json` and `jsconfig.json`, the `imports` of
 //! each `package.json`, and each package's name, directory, `exports` and entry. A resolver built again over an edit

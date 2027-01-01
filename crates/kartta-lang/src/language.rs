@@ -895,7 +895,15 @@ pub enum Receivers {
     /// declares the name and leaves the call ambiguous among several, reading a member a type inherits as
     /// [`ReceiverMembers`] says. Where none declares it, a `?` leaves the empty receiver. Without one, a union of no
     /// type the graph holds binds no member, and any other binds by the member's name alone, where one of the caller's
-    /// own file answers only if a type above one of the union's types owns it or one of them is an alias.
+    /// own file, or of another type of its first name, answers only if a type above one of the union's types owns it or
+    /// one of them is an alias.
+    ///
+    /// Each name a union spells is the type the file that writes it declares or imports by that name, through the
+    /// re-exports of the imported file, and an alias is the types its [value types](crate::Symbol::value_types) name.
+    /// Else it is one of the name, which binds at `kartta_graph::confidence::UNIQUE` at most. Under
+    /// [`ValueUses::Imported`] a name a call writes as a class's ([`NamedMemberCalls::OnWrittenClasses`]) and the
+    /// class a chain of one call constructs are read the same way, and a chain that a function found at a lower
+    /// confidence starts binds at that confidence at most.
     ///
     /// A value type can spell a union too, after its `?` where a `Promise` holds the value. A chain that ends there
     /// binds as a receiver of that union does, its names read in the file of the definition that returns it. A chain

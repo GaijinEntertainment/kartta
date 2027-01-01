@@ -65,13 +65,16 @@ fn a_name_imported_from_a_package_outside_the_repository_is_bound_outside_it() {
             (Some("Dialog"), None, "react"),
             (Some("F"), None, "react"),
             (Some("path"), None, "node:path"),
+            (Some("Panel"), Some("packages/ui/src/index.ts"), "Panel"),
+            (None, Some("src/dialog.tsx"), "Local"),
             (Some("lazy"), None, "lodash"),
             (Some("readFileSync"), None, "fs"),
             (Some("s"), None, "fs"),
             (Some("mode"), None, "fs"),
             (Some("rest"), None, "fs"),
         ],
-        "a package of the repository, a path that resolves or not, and a require no declarator takes whole bind nothing"
+        "a package of the repository and a path that resolves bind to their file, and a path that resolves to none and \
+         a require no declarator takes whole bind nothing"
     );
 }
 
@@ -106,6 +109,8 @@ fn a_default_import_of_a_file_that_resolves_binds_its_name_to_that_file_s_defaul
         [
             (Some("Box"), Some("src/Box.vue"), "default"),
             (Some("Card"), Some("src/card.ts"), "default"),
+            (Some("Suit"), Some("src/card.ts"), "Suit"),
+            (None, Some("src/card.ts"), "Cards"),
             (Some("React"), None, "react"),
             (Some("useState"), None, "react"),
         ],

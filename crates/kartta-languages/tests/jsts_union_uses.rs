@@ -18,7 +18,8 @@ const SHAPES: &str = "export class Shape {\n  sides = 4;\n}\n\n\
      export class Tile extends Shape {}\n\n\
      export class Kite extends Shape {\n  sides = 3;\n}\n\n\
      export class Circle {\n  sides = 0;\n}\n\n\
-     export namespace geo {\n  export class Point {\n    sides = 1;\n  }\n}\n";
+     export namespace geo {\n  export class Point {\n    sides = 1;\n  }\n\n  \
+     export type Spot = { sides: number };\n}\n";
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
     let tree = tempfile::tempdir().expect("a temporary directory");
@@ -73,6 +74,7 @@ fn bound_on(annotation: &str) -> Option<(&'static str, u8)> {
         ("shapes.ts", "Kite"),
         ("shapes.ts", "Circle"),
         ("shapes.ts", "Point"),
+        ("shapes.ts", "Spot"),
         ("other.ts", "Shape"),
     ]
     .into_iter()
@@ -145,11 +147,24 @@ fn a_property_on_a_union_names_each_type_as_a_property_on_that_type_alone_does()
         ("Tile | null", Some(("Shape", confidence::SAME_FILE))),
         ("geo.Point", Some(("Point", confidence::RECEIVER))),
         ("geo.Point | null", Some(("Point", confidence::RECEIVER))),
+        ("geo.Spot", Some(("Spot", confidence::RECEIVER))),
+        ("geo.Spot | null", Some(("Spot", confidence::RECEIVER))),
         ("Renamed | null", Some(("Shape", confidence::RECEIVER))),
         ("Other | null", Some(("other", confidence::RECEIVER))),
     ] {
         assert_eq!(bound_on(annotation), bound, "{annotation}");
     }
+}
+
+#[test]
+fn a_property_on_a_type_that_no_import_names_binds_the_field_of_a_namesake_as_likely() {
+    let user = "export function read(p: Shape | null): number {\n  return p ? p.sides : 0;\n}\n";
+    let (_tree, engine) = build(&[("shapes.ts", SHAPES), ("user.ts", user)]);
+
+    assert_eq!(
+        users(&engine, "shapes.ts", "Shape.sides"),
+        [("read", Access::Read, confidence::UNIQUE)]
+    );
 }
 
 #[test]

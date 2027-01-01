@@ -618,6 +618,28 @@ fn extracts_symbols_with_kinds_in_preorder() {
 }
 
 #[test]
+fn an_alias_records_the_types_it_names() {
+    let extraction = extracted(
+        "src/aliases.ts",
+        "type One = Kartta;\n\
+         type Taken<T> = ns.Shape<T>;\n\
+         type Several<T> = Kartta | ns.Shape | T | null;\n\
+         type Text = string | undefined;\n\
+         type Held<T> = T;\n\
+         type Written = { area(): number };\n\
+         type Frozen = Readonly<Kartta>;\n",
+    );
+
+    let value_types = |name| symbol(&extraction, name).value_types.as_slice();
+    assert_eq!(value_types("One"), ["| Kartta"]);
+    assert_eq!(value_types("Taken"), ["| ns.Shape"]);
+    assert_eq!(value_types("Several"), ["| Kartta | ns.Shape | ?"]);
+    for name in ["Text", "Held", "Written", "Frozen"] {
+        assert!(value_types(name).is_empty(), "{name}");
+    }
+}
+
+#[test]
 fn interface_members_are_methods_owned_by_the_interface() {
     let extraction = extracted("src/app.ts", SAMPLE_TS);
 

@@ -1,6 +1,6 @@
-//! What a TypeScript bare call of a name a default import binds reaches: the function or the class the imported file
-//! exports as `default` with no name of its own, else that file's own value of the imported name, else nothing, never a
-//! namesake elsewhere in the tree; a member call through the name reaches no top-level namesake of that file.
+//! What a TypeScript bare call of a name a default import binds reaches: what the imported file exports as `default`,
+//! else, where that is an expression, the file's own value of the imported name, else nothing, never a namesake
+//! elsewhere in the tree; a member call through the name reaches no top-level namesake of that file.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -159,9 +159,42 @@ fn a_call_of_a_default_import_binds_its_file_s_value_of_the_name_and_no_type() {
 
     assert_eq!(
         reached(&engine, "src/table.tsx", "render"),
-        [("src/ribbon.tsx", 1, confidence::INCLUDE)]
+        [("src/ribbon.tsx", 1, confidence::IMPORT)]
     );
-    assert_eq!(reached(&engine, "src/table.tsx", "notify"), []);
+    assert_eq!(
+        reached(&engine, "src/table.tsx", "notify"),
+        [("src/message.ts", 5, confidence::IMPORT)]
+    );
+}
+
+#[test]
+fn a_call_of_a_default_import_binds_the_definition_its_file_exports_as_default_by_another_name() {
+    let (_tree, engine) = build(&[
+        (
+            "src/list.ts",
+            "function answer() {\n  return 1\n}\n\nexport { answer as default }\n",
+        ),
+        (
+            "src/declared.ts",
+            "export function other() {\n  return 2\n}\n\nexport default function third() {\n  return 3\n}\n",
+        ),
+        ("src/handed.ts", "export { default } from './declared'\n"),
+        (
+            "src/user.ts",
+            "import named from './list'\nimport other from './declared'\nimport far from './handed'\n\n\
+             export function listed() {\n  return named()\n}\n\n\
+             export function declared() {\n  return other()\n}\n\n\
+             export function handed() {\n  return far()\n}\n",
+        ),
+    ]);
+
+    for (caller, bound) in [
+        ("listed", ("src/list.ts", 1, confidence::IMPORT)),
+        ("declared", ("src/declared.ts", 5, confidence::IMPORT)),
+        ("handed", ("src/declared.ts", 5, confidence::IMPORT)),
+    ] {
+        assert_eq!(reached(&engine, "src/user.ts", caller), [bound], "{caller}");
+    }
 }
 
 #[test]

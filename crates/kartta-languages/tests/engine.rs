@@ -3792,7 +3792,7 @@ fn a_typescript_import_equals_require_binds_its_name_through_the_module_it_names
     assert_eq!(callees(&engine, "src/app.ts", "run"), (vec![], 1));
     assert_eq!(
         reached,
-        [("src/lib.ts", confidence::INCLUDE)],
+        [("src/lib.ts", confidence::IMPORT)],
         "the member call binds through the file the import names, as `import * as lib` does"
     );
     assert_eq!(importers, ["src/app.ts"]);

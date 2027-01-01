@@ -292,7 +292,11 @@ fn literal_type(object: Node<'_>) -> Option<Span> {
 }
 
 pub(super) fn constructed_type(declarator: Node<'_>) -> Option<Span> {
-    annotated_type(constructor_of(declarator)?)
+    let class = constructor_of(declarator)?;
+    if class.kind() == "member_expression" {
+        return named_from(class).map(|_| (class.start_byte(), class.end_byte()));
+    }
+    annotated_type(class)
 }
 
 /// What the `new` that initializes a declaration is written on.

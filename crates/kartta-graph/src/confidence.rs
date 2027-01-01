@@ -14,9 +14,11 @@
 /// export to any call, a definition it does not export to a call from the file or a file it includes, directly or
 /// through others, and a test definition only to test code that shares an include root with the file. A dot import
 /// binds where one dot import answers the name. A receiver that names the module an included file declares binds that
-/// file's definition of the name. Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a receiver an
-/// import binds to a module's file, and a bare call of a name an import takes from one, binds the definition the name
-/// leads to: one at the top level of that file or, through the imports of that file in turn, of another.
+/// file's definition of the name. In a language whose import names an export of a module, as TypeScript's does, such a
+/// call binds that export, through the re-exports of the files on the way. Under
+/// [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a receiver an import binds to a module's file, and
+/// a bare call of a name an import takes from one, binds the definition the name leads to: one at the top level of that
+/// file or, through the imports of that file in turn, of another.
 pub const IMPORT: u8 = 95;
 /// A callee or a namespace's value written qualified binds the symbol of that qualified name.
 pub const QUALIFIED: u8 = 90;
@@ -147,6 +149,10 @@ pub const RE_EXPORT: u8 = 65;
 ///
 /// Under [`Conventions::module_seen_everywhere`](kartta_lang::Conventions::module_seen_everywhere), a call with no
 /// receiver binds here and at the steps below only a definition its file reaches or that module holds.
+///
+/// Under [`Receivers::ReturnPaths`](kartta_lang::Receivers::ReturnPaths) and
+/// [`ValueUses::Imported`](kartta_lang::ValueUses::Imported) together, a call or a use on a type whose name its file
+/// neither declares nor imports binds here a member of a type of that name.
 ///
 /// Under [`ModuleMembers::Reached`](kartta_lang::ModuleMembers::Reached), a call on a module that holds a value under
 /// the name binds here the one top-level definition of the name among the files the value's file includes, and a bare

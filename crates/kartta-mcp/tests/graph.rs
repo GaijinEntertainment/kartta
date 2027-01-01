@@ -2949,7 +2949,7 @@ fn find_references_lists_a_typescript_field_s_sites_and_says_what_an_untyped_acc
                 r#"reads="1">"#,
             ),
             r#"<file path="src/main.ts" total="1">"#,
-            r#"<ref name="cap" lines="7" role="consumer" site="read" at="7" confidence="likely"/>"#,
+            r#"<ref name="cap" lines="7" role="consumer" site="read" at="7"/>"#,
             "</file>",
             "</match>",
             "</references>",
@@ -3436,7 +3436,7 @@ fn find_references_labels_a_member_read_through_a_type_a_read_and_not_a_use_as_a
                     "this answer</note>",
                 ),
                 r#"<file path="card.ts" total="1">"#,
-                r#"<ref name="kind" lines="3-5" role="consumer" site="read" at="4" confidence="likely"/>"#,
+                r#"<ref name="kind" lines="3-5" role="consumer" site="read" at="4"/>"#,
                 "</file>",
                 "</match>",
                 "</references>",
@@ -12311,7 +12311,7 @@ fn find_references_names_the_files_whose_top_level_reads_a_constant_and_sees_it(
             ("ts/a.ts", "export const LIMIT = 3;\n"),
             (
                 "ts/b.ts",
-                "import { LIMIT } from './a';\nconsole.log(LIMIT);\n\nexport function f() {\n  return LIMIT;\n}\n",
+                "const { LIMIT } = require('./a');\nconsole.log(LIMIT);\n\nexport function f() {\n  return LIMIT;\n}\n",
             ),
             ("ts/c.ts", "console.log(LIMIT);\n"),
         ],
@@ -12364,7 +12364,7 @@ fn find_references_names_the_files_whose_top_level_reads_a_constant_and_sees_it(
                 "</references>",
             ]),
         ],
-        "b.ts imports LIMIT and reads it at its top level, which no access filters and the floor counts with f's \
+        "b.ts requires LIMIT and reads it at its top level, which no access filters and the floor counts with f's \
          read; c.ts sees no LIMIT"
     );
 }

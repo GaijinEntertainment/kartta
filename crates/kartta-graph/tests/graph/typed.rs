@@ -26,6 +26,13 @@ fn typed(package: &str, name: &str, kind: SymbolKind, line: u32) -> Symbol {
     symbol
 }
 
+/// A type of a language that qualifies no name by a package.
+fn unqualified(name: &str, kind: SymbolKind, line: u32) -> Symbol {
+    let mut symbol = Symbol::new(name, kind, line, line + 1);
+    symbol.exported = true;
+    symbol
+}
+
 fn member(qualified_owner: &str, name: &str, kind: SymbolKind, line: u32) -> Symbol {
     let (_, owner) = qualified_owner
         .split_once('.')
@@ -1956,9 +1963,9 @@ fn a_union_binds_the_member_of_its_one_type_that_declares_it_and_no_other_of_the
     assert_eq!(
         bound.collect::<Vec<_>>(),
         [
-            (2, "| Missing | Held", "b.Held.drain", 85),
+            (2, "| Missing | Held", "b.Held.drain", 60),
             (7, "| ? | Empty", "a.Local.drain", 80),
-            (10, "| ? | Held", "b.Held.drain", 85),
+            (10, "| ? | Held", "b.Held.drain", 60),
             (11, "| ?", "a.Local.drain", 80),
         ],
         "a type the extraction cannot name leaves the call to the tiers of a value where no other declares the member"
@@ -2027,7 +2034,7 @@ fn a_union_whose_one_name_an_import_of_code_outside_the_graph_binds_misses_by_th
 
 #[test]
 fn a_call_on_several_types_of_a_union_is_ambiguous_for_the_members_of_those_alone() {
-    for (separator, nested, held) in [(None, vec![], vec![3]), (Some("."), vec![8], vec![3, 8])] {
+    for separator in [None, Some(".")] {
         let graph = unions(separator);
         let ambiguous = |name: &str| {
             let references = graph
@@ -2042,8 +2049,8 @@ fn a_call_on_several_types_of_a_union_is_ambiguous_for_the_members_of_those_alon
             (lines, walk.ambiguous_other_arity)
         };
 
-        assert_eq!(ambiguous("Nested.drain"), (nested, 0), "{separator:?}");
-        assert_eq!(ambiguous("Held.drain"), (held, 0), "{separator:?}");
+        assert_eq!(ambiguous("Nested.drain"), (vec![8], 0), "{separator:?}");
+        assert_eq!(ambiguous("Held.drain"), (vec![3, 8], 0), "{separator:?}");
         assert_eq!(ambiguous("Other.drain"), (vec![3], 0), "{separator:?}");
         assert_eq!(ambiguous("Narrow.drain"), (vec![], 1), "{separator:?}");
         assert_eq!(ambiguous("Local.drain"), (vec![], 0), "{separator:?}");
@@ -2081,7 +2088,9 @@ fn a_union_of_two_types_that_imports_rename_from_one_name_looks_each_up_in_its_o
     conventions.receivers = Receivers::ReturnPaths;
     let thing = |path: &str, package: &str, methods: &[&str]| {
         let owner = format!("{package}.Thing");
-        let mut symbols = vec![typed(package, "Thing", SymbolKind::Class, 1)];
+        let mut class = unqualified("Thing", SymbolKind::Class, 1);
+        class.end_line = 9;
+        let mut symbols = vec![class];
         symbols.extend(
             (2..)
                 .zip(methods)
@@ -2150,7 +2159,7 @@ fn a_union_s_one_type_an_import_renames_binds_the_type_it_reaches_beside_a_names
     let thing = |path: &str, package: &str, method: &str| {
         let owner = format!("{package}.Thing");
         let symbols = vec![
-            typed(package, "Thing", SymbolKind::Class, 11),
+            unqualified("Thing", SymbolKind::Class, 11),
             member(&owner, method, SymbolKind::Method, 12),
         ];
         file(path, package, symbols, Vec::new())
@@ -2261,8 +2270,7 @@ fn a_type_of_a_union_is_the_one_the_file_an_import_reaches_exports_under_the_nam
     let mut conventions = Conventions::default();
     conventions.receivers = Receivers::ReturnPaths;
     let holding = |path: &str, package: &str, name: &str| {
-        let mut class = typed(package, name, SymbolKind::Class, 1);
-        name.clone_into(&mut class.qualified_name);
+        let class = unqualified(name, SymbolKind::Class, 1);
         let drain = member(&format!("{package}.{name}"), "drain", SymbolKind::Method, 2);
         file(path, package, vec![class, drain], Vec::new())
     };
@@ -2285,7 +2293,7 @@ fn a_type_of_a_union_is_the_one_the_file_an_import_reaches_exports_under_the_nam
         barrel.re_exports = re_exports;
         for (receiver, bindings) in [
             ("| T", vec![renaming("T", "b/b.ts", "Plan")]),
-            ("| Plan", Vec::new()),
+            ("| Plan", vec![renaming("Plan", "b/b.ts", "Plan")]),
         ] {
             let several = format!("{receiver} | Other");
             let calls = vec![
@@ -2324,7 +2332,7 @@ fn a_union_of_two_default_exports_with_no_name_of_their_own_is_ambiguous_among_b
     conventions.receivers = Receivers::ReturnPaths;
     let exporting = |path: &str, package: &str, name: &str| {
         let symbols = vec![
-            typed(package, name, SymbolKind::Class, 1),
+            unqualified(name, SymbolKind::Class, 1),
             member(&format!("{package}.{name}"), "drain", SymbolKind::Method, 2),
         ];
         file(path, package, symbols, Vec::new())
@@ -2359,7 +2367,7 @@ fn a_union_of_two_default_exports_with_no_name_of_their_own_is_ambiguous_among_b
         [
             Err(Miss::Ambiguous),
             Ok(("x.default.drain", 85)),
-            Ok(("w.Named.drain", 85))
+            Ok(("w.Named.drain", 60))
         ]
     );
     for (path, lines) in [("x/x.ts", vec![2]), ("y/y.ts", vec![2]), ("z/z.ts", vec![])] {
@@ -2375,10 +2383,10 @@ fn a_union_of_two_default_exports_with_no_name_of_their_own_is_ambiguous_among_b
 fn a_call_on_two_types_that_inherit_the_member_is_ambiguous_for_the_members_a_lookup_inherits() {
     let thing = |path: &str, package: &str, name: &str| {
         let base = format!("{name}Base");
-        let mut derived = typed(package, name, SymbolKind::Class, 4);
+        let mut derived = unqualified(name, SymbolKind::Class, 4);
         derived.parents = vec![base.clone()];
         let symbols = vec![
-            typed(package, &base, SymbolKind::Class, 1),
+            unqualified(&base, SymbolKind::Class, 1),
             member(&format!("{package}.{base}"), "drain", SymbolKind::Method, 2),
             derived,
         ];
@@ -2450,7 +2458,7 @@ fn an_alias_of_a_type_s_name_in_a_file_no_import_reaches_admits_no_namesake_besi
         file(
             path,
             package,
-            vec![typed(package, "Plain", kind, 1)],
+            vec![unqualified("Plain", kind, 1)],
             Vec::new(),
         )
     };

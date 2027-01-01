@@ -5,15 +5,14 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::HashSet;
 use kartta_lang::{
-    Accessor, FILE_SCOPE, IncludeReach, MemberCalls, NamespaceTypes, ReceiverMembers, Receivers,
-    SymbolKind,
+    Accessor, IncludeReach, MemberCalls, NamespaceTypes, ReceiverMembers, Receivers, SymbolKind,
 };
 
 use crate::candidates::{Candidates, INDEXED_FROM};
 use crate::confidence;
 use crate::extensions::only;
 use crate::resolve::{
-    Bound, Call, Cascade, THROUGH_INCLUDES_MAX_DEFINITIONS, UseMiss, derived, derives,
+    Bound, Call, Cascade, Meaning, THROUGH_INCLUDES_MAX_DEFINITIONS, UseMiss, derived, derives,
 };
 use crate::scope::{Scoped, Shape, fields_spelled};
 use crate::stored::SymbolAt;
@@ -140,9 +139,9 @@ impl<'g> Cascade<'g> {
         {
             let called = head.rsplit_once("::").unwrap_or(("", head));
             let call = Call::bare(site, name);
-            let (owner, file) = self.returned_owner(&call, (called, site.file), rest)?;
-            let returned_from = SymbolAt::new(file, FILE_SCOPE.0);
-            return self.member_of_a_union(returned_from, owner, name);
+            let (owner, returned_from, most) = self.owner_of_a_path(&call, called, rest)?;
+            let found = self.member_of_a_union(returned_from, owner, name)?;
+            return Some(found.map(|(at, tier)| (at, tier.min(most))));
         }
         if let Some(element) = spelled.strip_suffix("[]")
             && fields_spelled(spelled).is_none()
@@ -176,7 +175,7 @@ impl<'g> Cascade<'g> {
         name: Str,
     ) -> Option<Result<Bound, UseMiss>> {
         let strings = &self.graph.strings;
-        let (mut at, _) = self
+        let (mut at, most) = self
             .path_member(site, strings.get(owner)?, strings.get(field)?)?
             .ok()?;
         if self.graph.sym(at).kind != SymbolKind::Field {
@@ -184,24 +183,30 @@ impl<'g> Cascade<'g> {
         }
         let held = (self.graph.file(at.file).value_types(at.index))
             .filter(|&held| !strings.resolve(held).starts_with('?'))?;
-        self.member_of_a_union(SymbolAt::new(at.file, FILE_SCOPE.0), held, name)
+        let found = self.member_of_a_union(at, held, name)?;
+        let is_likely = most <= confidence::UNIQUE;
+        Some(found.map(|(at, tier)| (at, if is_likely { tier.min(most) } else { tier })))
     }
 
     // constraint: TypeScript looks a property of a union up in each of its types
     // (`src/compiler/checker.ts:15578-15583`, TypeScript 7.0.2), so a use names no one member where the types have
     // different ones
-    /// The member that one type of `union` has, each type looked up from the file that declares it, or `None` where no
-    /// type has one.
+    /// The member that one type of `union` declares or inherits, or `None` where no type has one.
     fn member_of_a_union(
         &self,
         site: SymbolAt,
         union: Str,
         name: Str,
     ) -> Option<Result<Bound, UseMiss>> {
-        self.held_types(site.file, union)
-            .filter_map(|(ty, file)| {
-                let seen_from = self.type_declared_in(file, ty).unwrap_or(site);
-                self.path_member(seen_from, ty, name)
+        self.held_types(site, union, Meaning::Type)
+            .iter()
+            .filter_map(|held| {
+                let declared = held.types.iter().find_map(|&ty| self.declared_by(ty, name));
+                let found = match declared {
+                    Some(at) => Ok((at, confidence::RECEIVER)),
+                    None => self.inherited_member(*held.types.first()?, name),
+                };
+                Some(found.map(|(at, tier)| (at, tier.min(held.tier))))
             })
             .filter(|found| *found != Err(UseMiss::Elsewhere))
             .reduce(|one, other| match (one, other) {

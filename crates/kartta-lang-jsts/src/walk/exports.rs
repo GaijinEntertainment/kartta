@@ -14,9 +14,12 @@ pub(crate) const MODULE_FORM: u32 = 2;
 /// A fact of the whole file, with an empty specifier: `names` holds the index among the file's uses of each use that
 /// binds only where the file is a script.
 pub(crate) const SCRIPT_USES_FORM: u32 = 3;
-/// The specifiers of the import whose directive comes just before, with an empty specifier, that bind a name other
-/// than the one they import: `names` holds each imported name, then the name it binds.
-pub(crate) const RENAMED_IMPORT_FORM: u32 = 4;
+/// The names that the import whose directive comes just before binds past its default name, with an empty specifier:
+/// `names` holds each imported name, or [`EVERY_EXPORT`], then the name it binds.
+pub(crate) const NAMED_IMPORT_FORM: u32 = 4;
+/// What an `import * as` and an `import … = require` take, as [`NAMED_IMPORT_FORM`] writes it, and an `export *`
+/// hands on.
+pub(crate) const EVERY_EXPORT: &str = "*";
 
 /// Records the indices among `raw`'s uses of those that bind only where the file is a script.
 pub(super) fn mark_script_uses(raw: &mut RawExtraction, uses: &[usize]) {
@@ -48,37 +51,43 @@ impl Emitter<'_> {
             directive.form = DEFAULT_IMPORT_FORM;
             directive.names.push(text(default, self.source));
         }
-        let renamed = self.renamed_imports(node);
-        if !renamed.is_empty() {
+        let named = self.named_imports(node);
+        if !named.is_empty() {
             let mut directive =
-                RawDirective::new(RENAMED_IMPORT_FORM, String::new(), start_line(node));
-            directive.names = renamed;
+                RawDirective::new(NAMED_IMPORT_FORM, String::new(), start_line(node));
+            directive.names = named;
             self.raw.directives.push(directive);
         }
     }
 
-    /// Each imported name of `statement`'s specifiers that bind another name, then the name it binds.
-    fn renamed_imports(&self, statement: Node<'_>) -> Vec<String> {
-        let mut renamed = Vec::new();
-        let specifiers = (child_nodes(statement).filter(|clause| clause.kind() == "import_clause"))
-            .flat_map(child_nodes)
-            .filter(|imports| imports.kind() == "named_imports")
-            .flat_map(child_nodes)
-            .filter(|specifier| specifier.kind() == "import_specifier");
-        for specifier in specifiers {
-            let (Some(name), Some(alias)) = (
-                specifier.child_by_field_name("name"),
-                specifier.child_by_field_name("alias"),
-            ) else {
-                continue;
-            };
-            let imported = unquote(text(name, self.source));
-            let local = text(alias, self.source);
-            if imported != local {
-                renamed.extend([imported, local]);
+    /// What `statement` imports under each name it binds past its default name, then that name, as
+    /// [`NAMED_IMPORT_FORM`] holds them.
+    fn named_imports(&self, statement: Node<'_>) -> Vec<String> {
+        let mut named = Vec::new();
+        let imports = child_nodes(statement)
+            .flat_map(|clause| std::iter::once(clause).chain(child_nodes(clause)));
+        for imports in imports {
+            match imports.kind() {
+                "namespace_import" | "import_require_clause" => named.extend(
+                    (named_child_nodes(imports).find(|name| name.kind() == "identifier"))
+                        .into_iter()
+                        .flat_map(|name| [EVERY_EXPORT.to_owned(), text(name, self.source)]),
+                ),
+                "named_imports" => named.extend(
+                    (child_nodes(imports).filter_map(|specifier| self.named_import(specifier)))
+                        .flatten(),
+                ),
+                _ => {}
             }
         }
-        renamed
+        named
+    }
+
+    /// The name that `specifier` imports, then the one it binds.
+    fn named_import(&self, specifier: Node<'_>) -> Option<[String; 2]> {
+        let name = specifier.child_by_field_name("name")?;
+        let local = specifier.child_by_field_name("alias").unwrap_or(name);
+        Some([unquote(text(name, self.source)), text(local, self.source)])
     }
 
     /// Declares the names `binder`, an import or a declarator that [`binds_a_require`], binds until `until`.
@@ -97,7 +106,14 @@ impl Emitter<'_> {
 
     pub(super) fn export_statement(&mut self, node: Node<'_>) {
         self.exported_ids = (
-            node.child_by_field_name("declaration")
+            (node.child_by_field_name("declaration"))
+                .and_then(|declaration| {
+                    if declaration.kind() == "ambient_declaration" {
+                        named_child_nodes(declaration).next()
+                    } else {
+                        Some(declaration)
+                    }
+                })
                 .map(|declaration| declaration.id()),
             node.child_by_field_name("value").map(|value| value.id()),
         );
@@ -108,7 +124,7 @@ impl Emitter<'_> {
                 .chain(handed_out(node))
                 .map(|name| text(name, self.source));
             self.exported_names.extend(local_names);
-            self.renamed_exports(node);
+            self.own_exports(node);
             self.default_export(node);
             return;
         };
@@ -127,7 +143,14 @@ impl Emitter<'_> {
         }
         let names_a_clause = child_nodes(node).any(|clause| clause.kind() == "export_clause");
         if !names_a_clause {
-            let everything = RawReExport::new("*".to_owned(), "*".to_owned(), specifier.clone());
+            let namespace = (child_nodes(node).find(|clause| clause.kind() == "namespace_export"))
+                .and_then(|clause| named_child_nodes(clause).next())
+                .map_or_else(
+                    || EVERY_EXPORT.to_owned(),
+                    |name| unquote(text(name, self.source)),
+                );
+            let everything =
+                RawReExport::new(namespace, EVERY_EXPORT.to_owned(), specifier.clone());
             self.raw.re_exports.push(everything);
         }
 
@@ -154,25 +177,19 @@ impl Emitter<'_> {
         self.raw.directives.push(directive);
     }
 
-    // constraint: an export specifier that renames exports the local binding of its first name under its second
+    // constraint: an export specifier exports the local binding of its first name, under its second where it has one
     // (ECMA-262 ExportEntriesForModule, `spec.html:30144-30155`)
-    fn renamed_exports(&mut self, node: Node<'_>) {
+    fn own_exports(&mut self, node: Node<'_>) {
         for export in export_specifiers(node) {
-            let (Some(name), Some(alias)) = (
-                export.child_by_field_name("name"),
-                export.child_by_field_name("alias"),
-            ) else {
+            let Some(name) = export.child_by_field_name("name") else {
                 continue;
             };
             let source_name = text(name, self.source);
-            let local_name = unquote(text(alias, self.source));
-            if local_name != source_name {
-                (self.raw.re_exports).push(RawReExport::new(
-                    local_name,
-                    source_name,
-                    String::new(),
-                ));
-            }
+            let local_name = (export.child_by_field_name("alias")).map_or_else(
+                || source_name.clone(),
+                |alias| unquote(text(alias, self.source)),
+            );
+            (self.raw.re_exports).push(RawReExport::new(local_name, source_name, String::new()));
         }
     }
 
@@ -186,14 +203,28 @@ impl Emitter<'_> {
             return;
         };
 
+        let named = if target.kind() == "identifier" {
+            Some(target)
+        } else {
+            (target.child_by_field_name("name")).filter(|_| target.kind().ends_with("_declaration"))
+        };
+        if let Some(name) = named {
+            (self.raw.re_exports).push(RawReExport::new(
+                "default".to_owned(),
+                text(name, self.source),
+                String::new(),
+            ));
+            return;
+        }
+
         let anonymous = target.child_by_field_name("name").is_none();
         let kind = match target.kind() {
-            "arrow_function" | "function_expression" | "function" | "generator_function" => {
-                SymbolKind::Function
-            }
-            "function_declaration" | "generator_function_declaration" if anonymous => {
-                SymbolKind::Function
-            }
+            "arrow_function"
+            | "function_expression"
+            | "function"
+            | "generator_function"
+            | "function_declaration"
+            | "generator_function_declaration" => SymbolKind::Function,
             "class" | "class_declaration" if anonymous => SymbolKind::Class,
             _ => return,
         };
