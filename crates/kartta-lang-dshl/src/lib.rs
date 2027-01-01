@@ -50,7 +50,8 @@
 //! file, a call binds the nearest one above it that no `#undef` ends and no branch of a conditional rules out, and
 //! where there is none, what the file includes. Each name that the text of a `#define` passes arguments to is called by
 //! its macro, or from file scope where the `#define` is no macro, and binds as a call in a function of the file does; a
-//! parameter, a name that `##` builds and a member are no such name. A definition below the text answers it where none
+//! parameter, a name that `##` builds and a member are no such name. A `#define` without parameters whose text is one
+//! name gives that name to the calls of its own where it is in force. A definition below the text answers it where none
 //! above it is in force, since the text stands where the macro is used. A `cbuffer` or a `tbuffer` is a namespace
 //! symbol of its name whose members stay globals. Every declaration outside a body is exported, `static` included,
 //! since an include pastes its file's text in. A call spelled by one of HLSL's own scalar, vector or matrix types,

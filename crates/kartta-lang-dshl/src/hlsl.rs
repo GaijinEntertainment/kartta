@@ -3,7 +3,7 @@ use std::ops::{Range, RangeInclusive};
 use kartta_lang::{CallRef, FILE_SCOPE, Language, RawExtraction, Symbol, SymbolId, SymbolKind};
 use kartta_lang_cpp::Cpp;
 
-use crate::copy::{self, Copy};
+use crate::copy::{self, Copy, Directive};
 use crate::in_force;
 use crate::resolve::HLSL_INCLUDE;
 
@@ -83,8 +83,10 @@ pub(crate) fn extract(
     }
 
     let mut line_of = lines(source);
-    let directives = (directives.into_iter()).map(|(at, directive)| (line_of(at), directive));
-    in_force::bind(&mut raw, source, directives, pasted);
+    let directives: Vec<(u32, Directive)> = (directives.into_iter())
+        .map(|(at, directive)| (line_of(at), directive))
+        .collect();
+    in_force::bind(&mut raw, source, &directives, pasted);
     raw
 }
 
@@ -105,7 +107,7 @@ fn without_own_arguments(callee: &str) -> &str {
 // constraint: HLSL's scalar, vector and matrix types (DXC `AST/ASTContextHLSL.cpp:60-66`, `:1600`, `:1626`) and its
 // intrinsic functions (DXC `utils/hct/gen_intrin_main.txt:86-415`) are the compiler's own, so a call spelled by one
 // names nothing a file declares, as a call spelled by a C++ type keyword names nothing
-fn names_a_builtin(callee: &str) -> bool {
+pub(crate) fn names_a_builtin(callee: &str) -> bool {
     INTRINSICS.binary_search(&callee).is_ok() || names_a_numeric_type(callee)
 }
 

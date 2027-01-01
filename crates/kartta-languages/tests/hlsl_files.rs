@@ -259,6 +259,32 @@ fn a_define_without_arguments_calls_from_the_top_level_of_its_file() {
     assert_eq!(files, ["glow.hlsl"]);
 }
 
+#[test]
+fn a_call_through_a_define_of_another_name_binds_what_that_name_means() {
+    let blur = "float BlurPixels(float x) { return x * 5; }\n\
+                float4 blur_ps(float4 pos : SV_Position) : SV_Target { return BlurPixels(pos.x); }\n";
+    let upsample = "#include \"size.hlsl\"\n\
+                    float above(float x) { return size(x); }\n\
+                    float Blur9(float x) { return x * 9; }\n\
+                    #define BlurPixels Blur9\n\
+                    #define size Blur9\n\
+                    float4 main_ps(float4 pos : SV_Position) : SV_Target { return BlurPixels(pos.x); }\n";
+    let (_tree, engine) = build(&[
+        ("other/blur.hlsl", blur),
+        ("size.hlsl", "float size(float x) { return x; }\n"),
+        ("upsample.hlsl", upsample),
+    ]);
+    let graph = graph(&engine, "upsample.hlsl");
+
+    for (caller, callee) in [
+        ("main_ps", ("upsample.hlsl", 3, confidence::SAME_FILE)),
+        ("above", ("size.hlsl", 1, confidence::INCLUDE)),
+        ("blur_ps", ("other/blur.hlsl", 1, confidence::SAME_FILE)),
+    ] {
+        assert_eq!(callees(graph, caller), [callee], "{caller}");
+    }
+}
+
 const RAY: &str = "struct RayState {\n  float3 origin;\n  float3 go();\n};\n";
 
 const TRACE: &str = "#include \"ray.hlsli\"\nstruct Trace {\n  RayState state;\n};\n";

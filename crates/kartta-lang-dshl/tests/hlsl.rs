@@ -394,6 +394,84 @@ fn a_call_in_the_text_of_a_define_stands_on_its_own_line_and_binds_the_definitio
 }
 
 #[test]
+fn a_call_is_recorded_under_the_name_that_a_define_in_force_gives_it() {
+    let (rename, call) = ("#define F G\n", "float f() { return F(1); }\n");
+    for (source, callees) in [
+        (vec![rename, call], vec!["G"]),
+        (vec!["#define F \t G /* g */ // g\r\n", call], vec!["G"]),
+        (vec![call, rename], vec!["F"]),
+        (vec![rename, "#undef F\n", call], vec!["F"]),
+        (
+            vec!["#if A\n", rename, "#else\n", call, "#endif\n"],
+            vec!["F"],
+        ),
+        (
+            vec!["#if A\n", rename, "#else\n#define F H\n#endif\n", call],
+            vec!["H"],
+        ),
+        (vec![rename, "#define G H\n", call], vec!["H"]),
+        (vec![rename, "#define G F\n", call], vec!["F"]),
+        (vec![rename, "#define E F(1)\n"], vec!["G"]),
+        (vec!["#define F saturate\n", call], vec![]),
+        (vec!["#define F\nG\n", call], vec!["F"]),
+        (vec!["#define F 1\n", call], vec!["F"]),
+        (vec!["#define F (G)\n", call], vec!["F"]),
+        (vec!["#define F G::H\n", call], vec!["F"]),
+        (
+            vec![
+                rename,
+                "struct S { float F(float x) { return x; } };\n",
+                "float f(S s) { return s.F(1); }\n",
+            ],
+            vec!["F"],
+        ),
+    ] {
+        let raw = hlsl(&source.concat());
+        let recorded: Vec<&str> = calls(&raw).into_iter().map(|(_, callee)| callee).collect();
+
+        assert_eq!(recorded, callees, "{source:?}");
+        assert!(
+            raw.symbols
+                .iter()
+                .all(|symbol| symbol.kind != SymbolKind::Macro)
+        );
+        assert_eq!(raw.local_calls, [], "{source:?}");
+    }
+}
+
+#[test]
+fn a_call_under_another_name_binds_the_definition_of_that_name_in_force() {
+    let rename = "#define F G\n";
+    let call = "float f() { return F(1); }\n";
+    let taking = "#define G(x) x\n";
+    for (source, lines) in [
+        (vec![taking, rename, call], vec![(3, 1)]),
+        (
+            vec!["float F(float x) { return x; }\n", "#define F F\n", call],
+            vec![(3, 1)],
+        ),
+        (
+            vec![rename, taking, "#define G(x) -x\n", call],
+            vec![(4, 3)],
+        ),
+        (vec![taking, "#undef G\n", rename, call], vec![]),
+        (vec!["#define F(x) x\n", "#undef F\n", rename, call], vec![]),
+        (
+            vec![rename, "#undef F\n", "#define F(x) x\n", call],
+            vec![(4, 3)],
+        ),
+    ] {
+        let source = source.concat();
+        let raw = hlsl(&source);
+
+        assert_eq!(bound(&raw).0, lines, "{source}");
+        if lines.is_empty() {
+            assert_eq!(calls(&raw), [(Some("f"), "G")], "{source}");
+        }
+    }
+}
+
+#[test]
 fn an_include_is_a_directive_of_its_spelling() {
     let raw = hlsl("#include \"common.hlsli\"\n#include <lights/tiled.hlsli>\n");
     let specs: Vec<(&str, u32)> = raw
