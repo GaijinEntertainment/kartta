@@ -24,7 +24,6 @@ import argparse
 import collections
 import ctypes
 import difflib
-import fcntl
 import hashlib
 import json
 import os
@@ -34,6 +33,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -41,6 +41,7 @@ from pathlib import Path
 
 import harnesscfg
 import languages
+from system import locked
 
 
 # Bumped whenever the plan asks something new, so compare warns when it lines up two different plans.
@@ -490,7 +491,7 @@ def ask_below(plan, root, below, parent):
     at the top, never asks. A server with roots holds both and answers each call from the root named last; one
     without replaces its index."""
     sub = str(Path(root, below).resolve())
-    if not sub.startswith(root + "/") or not Path(sub).is_dir():
+    if not sub.startswith(root + os.sep) or not Path(sub).is_dir():
         raise SystemExit(f"--below {below}: not a directory below {root}")
     key, text = plan.ask("index_repo", {"root": sub}, [parent])
     log(f"index_repo of {below}: {text.splitlines()[0][:200] if text else ''}")
@@ -1107,7 +1108,7 @@ def rev(args):
         package, _, example = args.example.partition(":")
         if not package or not example:
             raise SystemExit(f"--example takes CRATE:NAME, as kartta-fs:probe, not {args.example!r}")
-    built_name = f"examples/{example}" if example else "kartta-mcp"
+    built_name = (f"examples/{example}" if example else "kartta-mcp") + sysconfig.get_config_var("EXE")
     target = harnesscfg.cache("targets", sha)
     binary = target / "release" / built_name
     if binary.exists() and not args.force:
@@ -1117,13 +1118,11 @@ def rev(args):
     # constraint: every revision builds into one shared target under a lock, so the dependencies compile once and a
     # revision keeps only its 33 MB binary, where a target of its own took 575 MB
     shared = harnesscfg.cache("targets", "shared")
-    shared.mkdir(parents=True, exist_ok=True)
-    with harnesscfg.cache("targets", ".build.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked(harnesscfg.cache("targets", ".build.lock")):
         if binary.exists() and not args.force:
             print(binary)
             return 0
-        worktree = checkout or Path("/tmp") / f"kartta-parity-{sha}"
+        worktree = checkout or Path(tempfile.gettempdir(), f"kartta-parity-{sha}")
         if checkout is None:
             # a run killed mid-build leaves its worktree, whose files nothing vouches for
             subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)], check=False,

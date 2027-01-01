@@ -56,13 +56,13 @@ if os.environ.get("STAND_IN_LINGERS"):
 """
 
 
-def install(directory, script):
-    """Put the script in the directory as the claude command. Windows starts only an .exe by that bare name and would go
-    on to the installed client, so there the script is appended to the launcher pip makes a console script from."""
+def install(directory, name, script):
+    """Put the script in the directory as the command of that name. Windows starts only an .exe by a bare name and would
+    go on to the installed one, so there the script is appended to the launcher pip makes a console script from."""
     directory.mkdir()
     if os.name != "nt":
-        (directory / "claude").write_text(script)
-        (directory / "claude").chmod(0o755)
+        (directory / name).write_text(script)
+        (directory / name).chmod(0o755)
         return
     pip = next((Path(ensurepip.__file__).parent / "_bundled").glob("pip-*.whl"))
     with zipfile.ZipFile(pip) as wheel:
@@ -70,7 +70,7 @@ def install(directory, script):
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w") as archive:
         archive.writestr("__main__.py", script)
-    (directory / "claude.exe").write_bytes(launcher + f'#!"{sys.executable}"\n'.encode() + packed.getvalue())
+    (directory / f"{name}.exe").write_bytes(launcher + f'#!"{sys.executable}"\n'.encode() + packed.getvalue())
 
 
 class Eval(unittest.TestCase):
@@ -82,7 +82,7 @@ class Eval(unittest.TestCase):
         self.commit({"svc/api/handler.go": "old", "svc/store/store.go": "old", "svc/doc.go": "old"})
         task = self.commit({"svc/api/handler.go": "new", "svc/store/store.go": "new", "svc/doc.go": "new",
                             "svc/added.go": "new"})
-        install(self.root / "bin", STAND_IN)
+        install(self.root / "bin", "claude", STAND_IN)
         (self.root / "log").mkdir()
         (self.root / "config.toml").write_text(
             '[[arms]]\nname = "base"\n[[arms]]\nname = "tool"\nsetup = "echo {root} >> setup.txt"\n'

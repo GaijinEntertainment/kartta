@@ -213,15 +213,16 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   target serves. A variant read from an environment variable needs its own `KARTTA_CACHE_DIR`, because the content cache
   is keyed by the source digest.
 - `rev` resolves the revision in `--repo` (default the configured checkout) to a 12-digit SHA, adds
-  `/tmp/kartta-parity-<sha>`, runs `cargo build --release --locked -p kartta-mcp` there into the shared target under a
-  lock, copies the binary to `targets/<sha>/release/kartta-mcp`, and removes the worktree. A SHA's binary is built once:
-  about 10 s on warm dependencies, 27 s cold. It builds with every core unless `CARGO_BUILD_JOBS` caps it. A binary no
-  `rev` asked for in 48 hours is pruned. A worktree of a unit branch shares the repository's objects, so pass its
-  commit: `harness parity rev $(git -C <worktree> rev-parse HEAD)`. Uncommitted work: pass the checkout's path,
+  `kartta-parity-<sha>` in the system's temporary directory, runs `cargo build --release --locked -p kartta-mcp` there
+  into the shared target under a lock, copies the binary to `targets/<sha>/release/kartta-mcp` (`kartta-mcp.exe` on
+  Windows), and removes the worktree. A SHA's binary is built once: about 10 s on warm dependencies, 27 s cold. It
+  builds with every core unless `CARGO_BUILD_JOBS` caps it. A binary no `rev` asked for in 48 hours is pruned. A
+  worktree of a unit branch shares the repository's objects, so pass its commit:
+  `harness parity rev $(git -C <worktree> rev-parse HEAD)`. Uncommitted work: pass the checkout's path,
   `harness parity rev <worktree>`, which builds it as it stands into the shared target, keyed
-  `targets/<head12>-<digest8>/`. A build made by hand, outside `rev` and `dump one`, takes a `CARGO_TARGET_DIR` of
-  its own per revision: two revisions built by hand into one target reused each other's path-crate artifacts and
-  failed to compile (#1627).
+  `targets/<head12>-<digest8>/`. A build made by hand, outside `rev` and `dump one`, takes a `CARGO_TARGET_DIR` of its
+  own per revision: two revisions built by hand into one target reused each other's path-crate artifacts and failed to
+  compile (#1627).
 - `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off`
   and `KARTTA_UPDATE_CHECK=off`, the default of every server the harness starts, which `audit client --env`,
   `audit agent`'s question file or `--tools`, and an eval arm's `env` can change,

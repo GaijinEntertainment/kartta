@@ -56,14 +56,12 @@ where <out-dir> is absolute and <start> is .parent, or <arm>/<n>.start for an ar
 """
 import argparse
 import collections
-import ctypes
 import fnmatch
 import json
 import os
 import posixpath
 import re
 import shutil
-import signal
 import stat
 import statistics
 import subprocess
@@ -72,6 +70,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import harnesscfg
+import system
 
 ARM_KEYS = {"name", "setup", "instructions", "mcp"}
 GIT = ("git", "-c", "core.longpaths=true")
@@ -288,25 +287,6 @@ def events(path):
     return out
 
 
-def stop_call(agent):
-    """A call that stops the agent and every process it started, those whose own parent has ended included."""
-    if os.name != "nt":
-        return lambda: os.killpg(agent.pid, signal.SIGTERM)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
-    kernel32.AssignProcessToJobObject.argtypes = ctypes.c_void_p, ctypes.c_void_p
-    kernel32.TerminateJobObject.argtypes = ctypes.c_void_p, ctypes.c_uint
-    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
-    job = kernel32.CreateJobObjectW(None, None)
-    if not kernel32.AssignProcessToJobObject(job, int(agent._handle)):
-        raise ctypes.WinError(ctypes.get_last_error())
-
-    def stop():
-        kernel32.TerminateJobObject(job, 1)
-        kernel32.CloseHandle(job)
-    return stop
-
-
 def ask(task, arm, run, out_dir, options):
     if finished(out_dir, task, arm, run):
         return
@@ -331,7 +311,7 @@ def ask(task, arm, run, out_dir, options):
     with path.open("w", encoding="utf-8") as transcript, path.with_suffix(".err").open("w") as errors:
         agent = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=errors, stdin=subprocess.DEVNULL,
                                  encoding="utf-8", start_new_session=True)
-        stop = stop_call(agent)
+        stop = system.stop_call(agent)
         for line in agent.stdout:
             transcript.write(line)
             if '"result"' in line and json.loads(line).get("type") == "result":

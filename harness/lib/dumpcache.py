@@ -75,17 +75,18 @@ unit is gone.
 """
 
 import argparse
-import fcntl
 import hashlib
 import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import time
 from pathlib import Path
 
 import harnesscfg
 from languages import FAMILIES
+from system import locked
 
 EDGES = harnesscfg.ROOT / "crates" / "edges"
 REFRESH = harnesscfg.ROOT / "crates" / "refresh"
@@ -151,19 +152,12 @@ def tree_state(tree):
     return f"files {digest(listing, 16)}\n"
 
 
-def locked(path, operation=fcntl.LOCK_EX):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("w")
-    fcntl.flock(handle, operation)
-    return handle
-
-
 def manifest(checkout):
     bins = "".join(
-        f'[[bin]]\nname = "{name}"\npath = "{source}"\n\n' for name, source in SOURCES.items()
+        f'[[bin]]\nname = "{name}"\npath = "{source.as_posix()}"\n\n' for name, source in SOURCES.items()
     )
     # constraint: a revision that predates a crate has no path to it, so only the bins that use it fail to build there
-    deps = "".join(f'{crate} = {{ path = "{checkout / "crates" / crate}" }}\n' for crate in CRATES
+    deps = "".join(f'{crate} = {{ path = "{(checkout / "crates" / crate).as_posix()}" }}\n' for crate in CRATES
                    if (checkout / "crates" / crate).is_dir())
     return (
         '[package]\nname = "kartta-dumpcache"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
@@ -190,11 +184,11 @@ def prune(now):
     cache, since the entry it would remove may be the one building; the next run prunes."""
     if not CACHE.exists():
         return
-    with (CACHE / ".build.lock").open("w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
+    try:
+        idle = locked(CACHE / ".build.lock", wait=False)
+    except BlockingIOError:
+        return
+    with idle:
         prune_unlocked(now)
 
 
@@ -207,11 +201,11 @@ def prune_unlocked(now, keep_seconds=KEEP_SECONDS, held=frozenset()):
             continue
         if live is None:
             live = live_unit_commits()
-        with (CACHE / f".{entry.name}.lock").open("a") as using:
-            try:
-                fcntl.flock(using, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                continue
+        try:
+            unused = locked(CACHE / f".{entry.name}.lock", wait=False)
+        except BlockingIOError:
+            continue
+        with unused:
             # constraint: a run records its commit under the key's shared lock, so the record is read under this one
             asked = entry / "commits"
             if asked.exists() and not live.isdisjoint(asked.read_text().split()):
@@ -270,7 +264,8 @@ def resolve(rev):
 def binary(key, source_of, bin_name, threads):
     revision = CACHE / key
     source = SOURCES[bin_name].read_text()
-    built = revision / "bin" / f"{bin_name}-{digest(source, 10)}"
+    exe = sysconfig.get_config_var("EXE")
+    built = revision / "bin" / f"{bin_name}-{digest(source, 10)}{exe}"
     if built.exists():
         return built
     with locked(CACHE / ".build.lock"):
@@ -300,7 +295,7 @@ def binary(key, source_of, bin_name, threads):
                      "hold edits until the build ends, then run again")
         built.parent.mkdir(parents=True, exist_ok=True)
         copying = built.with_name(built.name + ".partial")
-        shutil.copy2(CACHE / "target" / "release" / bin_name, copying)
+        shutil.copy2(CACHE / "target" / "release" / f"{bin_name}{exe}", copying)
         copying.rename(built)
         print(f"built {bin_name} at {key} in {time.monotonic() - started:.0f}s", file=sys.stderr)
     report_size()
@@ -375,11 +370,10 @@ def main():
         sys.exit(f"{args.rev} has key {key} now, not {args.expect_key}: it was edited after the run took its key, "
                  "so this call would measure another state; hold edits until the run ends")
     # constraint: a prune passes a key whose lock is held, so the handle stays open until the run exits
-    using_key = locked(CACHE / f".{key}.lock", fcntl.LOCK_SH)  # noqa: F841 - held for its lock, never read
+    using_key = locked(CACHE / f".{key}.lock", shared=True)  # noqa: F841 - held for its lock, never read
     revision = CACHE / key
     revision.mkdir(parents=True, exist_ok=True)
-    with (revision / "commits").open("a+") as record:
-        fcntl.flock(record, fcntl.LOCK_EX)
+    with locked(revision / "commits") as record:
         record.seek(0)
         if commit not in record.read().split():
             record.write(commit + "\n")
@@ -423,7 +417,7 @@ def main():
                 if run.returncode != 0:
                     tail = log_path.read_text(errors="replace").splitlines()[-20:]
                     sys.exit(f"{args.bin} exited {run.returncode}; the last lines of {log_path}:\n" + "\n".join(tail))
-                partial.rename(out)
+                partial.replace(out)
                 recorded.write_text(state)
                 print(f"dumped in {time.monotonic() - started:.0f}s", file=sys.stderr)
     else:

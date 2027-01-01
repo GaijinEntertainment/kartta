@@ -17,8 +17,9 @@ differ, as after a rebase onto a moved `main` compared against the old base: tho
 a DIFF may be theirs and not the change's.
 --plan dumps nothing: it prints the sources that differ, where a side is a commit, a `DUMP` line for each family and
 bin the run would dump, the `SAME by source` lines, and `SAME=N DUMP=M tree=<tree> bin=<bins>` last, and exits 0.
---timeout S stops one side's dump of a family after S seconds, the build of its bin included: the dump is killed with
-every process it started, and the run exits 2 naming the family, the bin and the side.
+--timeout S stops one side's dump of a family after S seconds, the build of its bin included: on macOS and Linux by
+SIGTERM to the dump's process group, on Windows by ending the dump and every process it started. The run then exits 2
+naming the family, the bin and the side.
 
 A family whose dumps build from no source the sides differ in is `SAME by source`, with no dump: when at least one
 side is a commit, and every differing crate is a frontend (`kartta-mcp`, `kartta-ffi`, `kartta-node`) or another
@@ -32,8 +33,8 @@ no source. A change to a shared crate, `kartta-graph` or `kartta-lang` among the
 import argparse
 import contextlib
 import os
+import posixpath
 import re
-import signal
 import subprocess
 import sys
 import tomllib
@@ -41,8 +42,9 @@ from pathlib import Path, PurePosixPath
 
 import dumpcache
 from languages import FAMILIES
+from system import stop_call
 
-DUMPCACHE = [os.environ["HARNESS"], "dump", "one"]
+DUMPCACHE = [sys.executable, os.environ["HARNESS"], "dump", "one"]
 FRONTENDS = {"kartta-mcp", "kartta-ffi", "kartta-node"}
 BINS = ("edges", "sites", "implementors")
 NOT_BUILT = re.compile(r"^crates/[^/]+/(tests|benches|examples)/|\.md$")
@@ -93,7 +95,7 @@ def path_dependencies(side):
                 if isinstance(spec, dict) and spec.get("workspace"):
                     spec, base = workspace.get(name), PurePosixPath()
                 if isinstance(spec, dict) and "path" in spec:
-                    parts = PurePosixPath(os.path.normpath(base / spec["path"])).parts
+                    parts = PurePosixPath(posixpath.normpath(base / spec["path"])).parts
                     if len(parts) == 2 and parts[0] == "crates":
                         graph[crate].add(parts[1])
     return graph
@@ -169,19 +171,20 @@ def dump(rev, side, key, tree, kind, family, threads, timeout):
     languages = ",".join(FAMILIES[family])
     command = [*DUMPCACHE, rev, tree, "--bin", kind, "--language", languages, "--threads", str(threads),
                "--expect-key", key]
-    # constraint: a timeout or an interrupt kills only the process it reaches, so the dump runs in a process group of
-    # its own, which is killed whole with the build or the bin it runs
+    # constraint: a timeout or an interrupt stops only the process it reaches, so the dump runs in a session of its own,
+    # which is stopped whole with the build or the bin it runs
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           start_new_session=True) as running:
+        stop = stop_call(running)
         try:
             output, errors = running.communicate(timeout=timeout)
         except BaseException as stopped:
             with contextlib.suppress(ProcessLookupError):
-                os.killpg(running.pid, signal.SIGKILL)
+                stop()
             if not isinstance(stopped, subprocess.TimeoutExpired):
                 raise
             print(f"FAIL {family:8} {kind:12} side {side}, dump one {rev} --language {languages}, ran past "
-                  f"--timeout {timeout:g}s and was killed with every process it started", file=sys.stderr)
+                  f"--timeout {timeout:g}s and was stopped with the processes it started", file=sys.stderr)
             print(f"--skip {family} leaves the family out", file=sys.stderr)
             sys.exit(2)
     if running.returncode:
