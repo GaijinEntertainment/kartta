@@ -78,7 +78,9 @@
 //! `import numpy as np` and `Field` for `from sphinx.util.docfields import Field`, so a call through such a name or of
 //! it binds no definition of the repository. It binds none where the repository holds the module's own file, `a/b.py`
 //! or `a/b.pyi`, or that of a name the import writes as a submodule, at any depth, as one a `sys.path` entry reaches,
-//! or where one of several directories that hold its top-level package holds the module.
+//! or where one of several directories that hold its top-level package holds the module. A module file with an
+//! `__init__.py` or an `__init__.pyi` in its directory or in one above it counts for no import of its one name, as
+//! such a directory is a `sys.path` entry only where a script makes it one.
 //!
 //! An import that names a module of the repository binds the name it writes to the file the probe finds for that
 //! module: `a` to that of `a` for `import a.b`, `c` to that of `a.b` for `import a.b as c`, and `b` to it for `from a

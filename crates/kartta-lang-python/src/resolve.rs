@@ -312,15 +312,29 @@ impl Imports<'_> {
         anchors(self.path).any(|anchor| self.probe(&child(anchor, module)).is_some())
     }
 
-    /// The files of the repository that are the module file of `module` under some directory.
+    // constraint: neither a package nor a directory below one is on `sys.path` itself, so `functions/datetime.py` is no
+    // `datetime`, but a script puts the directory of a package that holds packages there, so a dotted path that one
+    // holds whole counts
+    /// The files of the repository that are the module file of `module` under some directory, none that a package is
+    /// around where `module` is one name.
     fn files_elsewhere(&self, module: &str) -> Vec<String> {
+        let is_one_name = !module.contains('/');
         [".py", ".pyi"]
             .into_iter()
             .flat_map(|extension| {
                 let file = format!("{module}{extension}");
-                self.under(&file, |_| true).collect::<Vec<_>>()
+                self.under(&file, |dir| {
+                    !(is_one_name && anchors(dir).any(|around| self.is_package(around)))
+                })
+                .collect::<Vec<_>>()
             })
             .collect()
+    }
+
+    /// Whether `dir`, with its trailing separator or without one, is a package.
+    fn is_package(&self, dir: &str) -> bool {
+        let dir = dir.trim_end_matches('/');
+        (INITIALIZERS.iter()).any(|name| self.repository.contains(&child(dir, name)))
     }
 
     /// The files of the repository that are `file` under a directory `admits` takes, written with its trailing
@@ -342,11 +356,10 @@ impl Imports<'_> {
     /// writes it and whose file is `target`, and is as likely to be the one the import reads.
     fn is_contested(&self, module: &str, path: &str, target: &str) -> bool {
         let around = path.strip_suffix(module).unwrap_or_default();
-        let is_package = |dir: &str| self.repository.contains(&format!("{dir}__init__.py"));
         let is_elsewhere = |extension: &str| {
             let file = format!("{module}{extension}");
             (self.under(&file, |other| {
-                other != around && (!is_package(other) || is_package(around))
+                other != around && (!self.is_package(other) || self.is_package(around))
             }))
             .next()
             .is_some()
@@ -374,14 +387,13 @@ impl Imports<'_> {
     /// The directories, at any depth, that hold `package` as a top-level package, by its stub where none holds its
     /// source.
     fn package_roots(&self, package: &str) -> Vec<String> {
-        let is_package = |dir: &str| {
-            (INITIALIZERS.iter()).any(|name| self.repository.contains(&child(dir, name)))
-        };
         (INITIALIZERS.iter())
             .map(|initializer| -> Vec<String> {
                 (self.repository.files_in_dirs_named(package, initializer))
                     .map(|file| dir(dir(&file)).to_owned())
-                    .filter(|root| !has_component(root, &TEST_DIRECTORIES) && !is_package(root))
+                    .filter(|root| {
+                        !has_component(root, &TEST_DIRECTORIES) && !self.is_package(root)
+                    })
                     .collect()
             })
             .find(|roots| !roots.is_empty())

@@ -424,8 +424,11 @@ fn a_name_an_outside_module_gives_binds_no_definition() {
     let files = [
         ("compat.py", "from outside import make\n"),
         ("far/tools.py", "def make():\n    pass\n"),
+        ("far/core/__init__.py", ""),
+        ("far/core/clock.py", "def make():\n    pass\n"),
     ];
     for source in [
+        "from clock import make\n\n\ndef run():\n    make()\n",
         "from compat import make\n\n\ndef run():\n    make()\n",
         "def run():\n    from compat import make\n    make()\n",
         "def run():\n    from outside import make\n    make()\n",
