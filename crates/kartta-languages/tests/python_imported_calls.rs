@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::Path;
 
-use kartta::{BuildOptions, Engine, Limits, SiteQuery};
+use kartta::{BuildOptions, Engine, Limits, SiteQuery, SymbolKind};
 
 fn write(root: &Path, (path, source): (&str, &str)) {
     let path = root.join(path);
@@ -609,6 +609,39 @@ fn a_call_on_what_a_renamed_class_makes_binds_the_member_of_that_class() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn a_call_of_an_imported_name_of_a_chained_assignment_binds_the_statement() {
+    let shapes = "class Dense:\n    pass\n\n\nMutable = Matrix = Dense\nPlain = Dense\n";
+    let files = [
+        ("shapes.py", shapes),
+        ("far.py", "Matrix = None\nPlain = None\n"),
+    ];
+    for name in ["Mutable", "Matrix", "Plain"] {
+        let source = format!("from shapes import {name}\n\n\ndef run():\n    return {name}()\n");
+
+        assert_eq!(
+            callees(&files, &source),
+            bound(&format!("shapes.{name}"), 95)
+        );
+    }
+}
+
+#[test]
+fn a_use_of_a_name_that_held_a_value_before_its_class_lists_under_the_class() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    let app = "Other = Flag = None\n\n\nclass Flag:\n    pass\n\n\ndef run():\n    return [Flag, Other]\n";
+    write(tree.path(), ("app.py", app));
+    let engine = build(tree.path());
+    let (_, graph) = engine.graph_of("app.py").expect("Python claims the file");
+
+    let references = graph
+        .references("app.Flag", SiteQuery::new(usize::MAX))
+        .expect("the name is defined");
+
+    assert_eq!(references.symbol.kind, SymbolKind::Class);
+    assert_eq!(references.total, 1);
 }
 
 #[test]

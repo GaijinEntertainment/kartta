@@ -202,8 +202,6 @@ const CASES: &[Case] = &[
             "comprehended",
             "matched",
             "from_draw",
-            "second",
-            "third",
             "one",
             "two",
             "conditional",
@@ -216,6 +214,8 @@ const CASES: &[Case] = &[
         recorded: &[
             "Marked",
             "first",
+            "second",
+            "third",
             "squares",
             "row_height",
             "Shape",
