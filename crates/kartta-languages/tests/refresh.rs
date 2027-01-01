@@ -658,6 +658,41 @@ fn a_shader_configuration_that_appears_resolves_the_shaders_again() {
 }
 
 #[test]
+fn a_shader_edit_resolves_the_shaders_again_where_a_configuration_compiles_other_files() {
+    let (gi, sky) = ("samples/gi/shaders/a.blk", "samples/sky/shaders/a.blk");
+    let states = |source: &str| {
+        format!(
+            "source{{\n  includePath:t=\"./source\"\n  includePath:t=\"../../gi/shaders/source\"\n  \
+             includePath:t=\"../../../common/shaders\"\n  file:t=\"{source}\"\n}}\n"
+        )
+    };
+    let (shadow, sun) = (states("shadow.dshl"), states("sun.dshl"));
+    let source = "samples/sky/shaders/source/sun.dshl";
+    let plain = "samples/sky/shaders/source/plain.dshl";
+    let tree = shader_tree(&[(gi, &shadow), (sky, &sun), (source, ""), (plain, "")]);
+    let mut engine = build(tree.path(), true);
+
+    for (path, content, reconfigured) in [
+        (source, "include \"plain.dshl\"\n", false),
+        (source, "include \"shadow.dshl\"\n", true),
+        (source, "//\ninclude \"shadow.dshl\"\n", false),
+        (source, "", true),
+        (sky, &shadow, true),
+        (sky, &sun, true),
+    ] {
+        let before = callees_of_shadow(&engine);
+        write(tree.path(), path, content);
+        let refresh = refreshed(engine.refresh_paths([path], None));
+        let fresh = build(tree.path(), false);
+
+        assert_eq!(!refresh.reconfigured.is_empty(), reconfigured, "{content}");
+        assert_eq!(callees_of_shadow(&engine) != before, reconfigured);
+        assert_eq!(callees_of_shadow(&engine), callees_of_shadow(&fresh));
+        assert_eq!(answers(&engine), answers(&fresh));
+    }
+}
+
+#[test]
 fn a_package_json_version_bump_resolves_no_script_again() {
     let package = "{\"name\": \"web\", \"version\": \"1.0.0\", \"exports\": \"./app.ts\"}\n";
     let tree = settled_tree_with(&[("web/package.json", package)]);

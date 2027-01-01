@@ -350,6 +350,135 @@ fn a_configuration_that_searches_no_directory_above_a_file_has_no_say_in_its_inc
     );
 }
 
+const GAME_A: (&str, &str) = (
+    "game_a/build.blk",
+    "source{\n  includePath:t=\"../lib\"\n  file:t=\"../lib/shared.dshl\"\n}\n",
+);
+const GAME_A_COPY: (&str, &str) = ("game_a/clouds.dshl", "");
+const SHARED: &str = "lib/shared.dshl";
+
+fn game_b(source: &str) -> String {
+    format!("source{{\n  includePath:t=\"../lib\"\n  file:t=\"{source}\"\n}}\n")
+}
+
+#[test]
+fn a_configuration_that_does_not_compile_a_file_has_no_say_in_its_includes() {
+    let (own, both) = (game_b("own.dshl"), game_b("../lib/shared.dshl"));
+    let shared = (SHARED, CLOUDS);
+    let files = [GAME_A, GAME_A_COPY, shared, ("game_b/own.dshl", "")];
+    for copy in ["lib/clouds.dshl", "game_b/clouds.dshl"] {
+        let with = |configuration| {
+            let files = [
+                &files[..],
+                &[(copy, ""), ("game_b/build.blk", configuration)],
+            ]
+            .concat();
+            taken_with(&files, CLOUDS, SHARED)
+        };
+        assert_eq!(with(&own).as_deref(), Some(GAME_A_COPY.0), "{copy}");
+        assert_eq!(with("").as_deref(), Some(GAME_A_COPY.0), "{copy}");
+    }
+
+    let both = [
+        &files[..],
+        &[("game_b/clouds.dshl", ""), ("game_b/build.blk", &both)],
+    ]
+    .concat();
+    assert_eq!(
+        taken_with(&both, CLOUDS, SHARED),
+        None,
+        "each game compiles the file with its own copy"
+    );
+}
+
+#[test]
+fn a_configuration_compiles_the_sources_its_source_block_is_left_with() {
+    let listed = "file:t=\"../lib/shared.dshl\"";
+    let searched = "incDir:t=\"../lib\"\n";
+    for (source, compiled) in [
+        (format!("source{{\n  {listed}\n}}\n"), true),
+        ("source{\n  include list.blk\n}\n".to_owned(), true),
+        (
+            format!("source{{\n  {listed}\n}}\n\"@delete:source\"{{}}\nsource{{}}\n"),
+            false,
+        ),
+        (format!("{listed}\n"), false),
+        (format!("Compile{{\n  {listed}\n}}\n"), false),
+    ] {
+        let files = [
+            GAME_A,
+            GAME_A_COPY,
+            (SHARED, CLOUDS),
+            ("game_b/build.blk", &[searched, &source].concat()),
+            ("game_b/list.blk", listed),
+            ("game_b/clouds.dshl", ""),
+        ];
+        assert_eq!(
+            taken_with(&files, CLOUDS, SHARED).as_deref(),
+            (!compiled).then_some(GAME_A_COPY.0),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn an_override_adds_to_the_source_block_and_a_deletion_takes_all_of_it_out() {
+    let other = "lib/other.dshl";
+    let copy = "game_b/clouds.dshl";
+    let taken_by = |including, source: &str| {
+        let files = [
+            GAME_A_COPY,
+            (copy, ""),
+            (SHARED, CLOUDS),
+            (other, CLOUDS),
+            ("game_b/build.blk", source),
+        ];
+        let with_game_a = [&files[..], &[GAME_A]].concat();
+        [&files[..], &with_game_a].map(|files| taken_with(files, CLOUDS, including))
+    };
+    let listing = game_b("../lib/shared.dshl");
+
+    let added = format!("{listing}\"@override:source\"{{ file:t=\"../lib/other.dshl\" }}\n");
+    let found = Some(copy.to_owned());
+    assert_eq!(taken_by(SHARED, &added), [found.clone(), None]);
+    assert_eq!(taken_by(other, &added), [found.clone(), found.clone()]);
+
+    let deleted = format!("{listing}\"@delete:source\"{{}}\nsource{{}}\n");
+    let game_a = Some(GAME_A_COPY.0.to_owned());
+    assert_eq!(taken_by(SHARED, &listing), [found, None]);
+    assert_eq!(taken_by(SHARED, &deleted), [None, game_a]);
+}
+
+#[test]
+fn a_configuration_compiles_what_its_sources_reach_through_its_own_search() {
+    let own = game_b("own.dshl");
+    for (included, compiled) in [
+        ("include \"shared.dshl\"\n", true),
+        ("include_optional \"shared.dshl\"\n", true),
+        ("shader s { hlsl { #include \"shared.dshl\" } }\n", true),
+        ("include \"between.dshl\"\n", true),
+        ("//include \"shared.dshl\"\n", false),
+        ("include \"missing.dshl\"\n", false),
+        ("", false),
+    ] {
+        let files = [
+            GAME_A,
+            GAME_A_COPY,
+            (SHARED, CLOUDS),
+            ("game_b/build.blk", &own),
+            ("game_b/own.dshl", included),
+            ("game_b/clouds.dshl", ""),
+            ("game_b/between.dshl", "#include <shared.dshl>\n"),
+            ("other/between.dshl", ""),
+        ];
+        assert_eq!(
+            taken_with(&files, CLOUDS, SHARED).as_deref(),
+            (!compiled).then_some(GAME_A_COPY.0),
+            "{included}"
+        );
+    }
+}
+
 #[test]
 fn an_include_no_stated_directory_holds_takes_the_file_beside_its_includer() {
     let copies = [

@@ -62,13 +62,14 @@
 //! # Resolution
 //!
 //! The shader compiler looks an `include` up in the directories its build configuration states, then beside the
-//! including file. Which configurations compile a file is the build's, not the repository's, so [`Dshl::resolver`]
-//! matches a spelling against the files whose path ends in it. Of several, the nearest is the one sharing the most
-//! directories with the including file, and none where two share as many. It is the answer where a configuration that
-//! searches a directory above the including file finds it, or where none of them finds a file; else the answer is the
-//! one file that all those that find one find. A configuration is a `.blk` file in a directory above a `.dshl` file
+//! including file. [`Dshl::resolver`] matches a spelling against the files whose path ends in it. Of several, the
+//! nearest is the one sharing the most directories with the including file, and none where two share as many. It is the
+//! answer where a configuration that compiles the including file finds it, or where none of them finds a file; else the
+//! answer is the one file that all those that find one find. Where no configuration compiles the including file, those
+//! that search a directory above it are asked. A configuration is a `.blk` file in a directory above a `.dshl` file
 //! that states an `incDir`, or an `includePath` in its `source` block, itself or through a file it includes. It
-//! searches its own directory and then those, first below its own directory and then below each `mountPoint` it states.
+//! searches its own directory and then those, first below its own directory and then below each `mountPoint` it states,
+//! and compiles each `file` of its `source` block and what such a file includes, directly or in turn.
 //!
 //! A spelling that climbs, `../common.dshl`, is taken relative to the including file. An include that these rules
 //! leave without a file is kept as an import. An HLSL `#include`, of an HLSL file or of an `hlsl { }` block, takes the
