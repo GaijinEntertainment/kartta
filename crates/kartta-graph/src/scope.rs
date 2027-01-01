@@ -16,7 +16,7 @@ use crate::confidence;
 use crate::dispatch::signatures;
 use crate::graph::{QUALIFIER_SEPARATORS, agree, distinct, last_segment, tails};
 use crate::resolution::Miss;
-use crate::resolve::{Bound, Call, Cascade, derived, derives};
+use crate::resolve::{Bound, Call, Cascade, LocalTypes, derived, derives};
 use crate::stored::{Parent, StoredSymbol, SymbolAt, VALUE_TYPE_SEPARATOR};
 use crate::strings::Str;
 use crate::twins::{Twin, holder_depth, kept, names_one_scope, unargued};
@@ -727,7 +727,36 @@ impl Cascade<'_> {
         Some(around.unwrap_or(holder))
     }
 
-    fn encloses(&self, outer: SymbolAt, inner: SymbolAt) -> bool {
+    /// The innermost function whose body declares the type `at`.
+    pub(crate) fn function_around(&self, at: SymbolAt) -> Option<SymbolAt> {
+        let local_types = derived(&self.local_types, at.file, || self.types_in_bodies(at.file));
+        let index = local_types
+            .binary_search_by_key(&at.index, |&(ty, _)| ty)
+            .ok()?;
+        Some(SymbolAt::new(at.file, local_types[index].1))
+    }
+
+    fn types_in_bodies(&self, file: u32) -> LocalTypes {
+        let mut functions: Vec<SymbolAt> = Vec::new();
+        let mut types = Vec::new();
+        for (index, symbol) in (0..).zip(&self.graph.file(file).symbols) {
+            let at = SymbolAt::new(file, index);
+            while functions
+                .pop_if(|around| !self.encloses(*around, at))
+                .is_some()
+            {}
+            if matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method) {
+                functions.push(at);
+            } else if symbol.kind.is_type()
+                && let Some(around) = functions.last()
+            {
+                types.push((index, around.index));
+            }
+        }
+        types.into()
+    }
+
+    pub(crate) fn encloses(&self, outer: SymbolAt, inner: SymbolAt) -> bool {
         let (outer_symbol, inner_symbol) = (self.graph.sym(outer), self.graph.sym(inner));
         outer.file == inner.file
             && outer_symbol.line <= inner_symbol.line
@@ -2117,7 +2146,7 @@ impl Cascade<'_> {
                 // constraint: the type a call returns or a field holds is read through a binding that may be a
                 // namesake's itself, so where its type shows no member, every namesake's stays a candidate
                 let spells_a_type = self.conventions.member_calls == MemberCalls::ModulePaths;
-                (spells_a_type && call.receiver_file != call.file).then(|| {
+                (spells_a_type && call.receiver_site.file != call.file).then(|| {
                     let owned = candidates.with_owner(self.graph, receiver);
                     self.nearest(call, candidates, owned.iter().copied())
                 })?
@@ -2250,7 +2279,7 @@ impl Cascade<'_> {
         candidates: &'o Candidates<'_>,
     ) -> Cow<'o, [SymbolAt]> {
         let imported = (self.conventions.member_calls == MemberCalls::ModulePaths)
-            .then(|| self.imported_type(call.receiver_file, receiver))
+            .then(|| self.imported_type(call.receiver_site.file, receiver))
             .flatten()
             .filter(|&ty| ty.file != call.file && self.graph.sym(ty).kind != SymbolKind::TypeAlias);
         imported.map_or_else(
@@ -2399,22 +2428,24 @@ impl Cascade<'_> {
             && self.base_types(base, ty, |_| true).is_empty()
     }
 
-    /// The member of the name that one of `types`, each named as the receiver of `call`, holds in its file, else,
-    /// under every [`ReceiverMembers`] but `Declared`, the one the nearest type above one of them holds.
+    /// The member of the name that one of `types` holds, else, under every [`ReceiverMembers`] but `Declared`, the one
+    /// the nearest type above one of them holds.
     pub(crate) fn member_of_a_type(
         &self,
         call: &Call,
         types: &[SymbolAt],
         candidates: &Candidates<'_>,
     ) -> Option<SymbolAt> {
-        let owned = candidates.with_owner(self.graph, call.receiver?);
-        let held = (owned.iter().copied()).filter(|at| types.iter().any(|ty| ty.file == at.file));
-        self.nearest(call, candidates, held).or_else(|| {
-            if self.conventions.receiver_members == ReceiverMembers::Declared {
-                return None;
-            }
-            (types.iter()).find_map(|&ty| self.member_above(ty, candidates))
-        })
+        let held: Vec<SymbolAt> = (types.iter())
+            .filter_map(|&ty| self.held_by(ty, candidates))
+            .collect();
+        self.nearest(call, candidates, held.into_iter())
+            .or_else(|| {
+                if self.conventions.receiver_members == ReceiverMembers::Declared {
+                    return None;
+                }
+                (types.iter()).find_map(|&ty| self.member_above(ty, candidates))
+            })
     }
 
     /// The types of the qualified name of `class`, `class` among them, where [`TypeParts::OneType`] makes them parts

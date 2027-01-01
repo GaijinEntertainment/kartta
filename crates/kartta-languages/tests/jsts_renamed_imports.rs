@@ -119,19 +119,19 @@ fn a_call_of_a_renamed_import_binds_through_the_re_exports_of_its_file() {
 
     assert_eq!(
         reached(&engine, "src/user.ts", "viaNamed"),
-        [("src/data.ts", 1, confidence::RE_EXPORT)]
+        [("src/data.ts", 1, confidence::IMPORT)]
     );
     assert_eq!(
         reached(&engine, "src/user.ts", "viaStar"),
-        [("src/data.ts", 1, confidence::RE_EXPORT)]
+        [("src/data.ts", 1, confidence::IMPORT)]
     );
     assert_eq!(
         reached(&engine, "src/user.ts", "viaRenamed"),
-        [("src/data.ts", 1, confidence::RE_EXPORT)]
+        [("src/data.ts", 1, confidence::IMPORT)]
     );
     assert_eq!(
         reached(&engine, "src/user.ts", "viaReply"),
-        [("src/data.ts", 1, confidence::RE_EXPORT)]
+        [("src/data.ts", 1, confidence::IMPORT)]
     );
 }
 
@@ -155,15 +155,15 @@ fn a_call_of_a_name_a_file_exports_under_another_binds_the_definition_it_renames
 
     assert_eq!(
         reached(&engine, "src/user.ts", "viaReply"),
-        [("src/data.ts", 1, confidence::RE_EXPORT)]
+        [("src/data.ts", 1, confidence::IMPORT)]
     );
     assert_eq!(
         reached(&engine, "src/user.ts", "viaAgain"),
-        [("src/data.ts", 1, confidence::RE_EXPORT)]
+        [("src/data.ts", 1, confidence::IMPORT)]
     );
     assert_eq!(
         reached(&engine, "src/user.ts", "viaExtra"),
-        [("src/extra.ts", 1, confidence::RE_EXPORT)]
+        [("src/extra.ts", 1, confidence::IMPORT)]
     );
 }
 
@@ -196,7 +196,10 @@ fn a_member_written_on_a_renamed_import_reaches_no_top_level_namesake_of_its_fil
         ),
     ]);
 
-    assert_eq!(reached(&engine, "src/user.ts", "fetch"), []);
+    assert_eq!(
+        reached(&engine, "src/user.ts", "fetch"),
+        [("src/api.ts", 10, confidence::RECEIVER)]
+    );
     assert_eq!(sites(&engine, "src/api.ts", "limit"), []);
 }
 
@@ -212,4 +215,23 @@ fn a_parameter_that_shadows_a_renamed_import_binds_nothing() {
     ]);
 
     assert_eq!(reached(&engine, "src/user.ts", "shadowed"), []);
+}
+
+#[test]
+fn an_import_reads_what_a_file_exports_by_the_name_and_not_a_class_it_keeps_to_itself() {
+    let (_tree, engine) = build(&[
+        (
+            "src/api.js",
+            "import { user } from './user'\n\nlet instance\nexport { instance as Api }\n\n\
+             class Api {}\n\ninstance = new Api()\nuser()\n",
+        ),
+        (
+            "src/user.js",
+            "import { Api } from './api'\n\nexport function user() {\n  return Api\n}\n",
+        ),
+    ]);
+
+    let read = ("src/user.js", "user", 4, false);
+    assert!(sites(&engine, "src/api.js", "instance").contains(&read));
+    assert!(!sites(&engine, "src/api.js", "Api").contains(&read));
 }

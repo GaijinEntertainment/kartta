@@ -18,7 +18,8 @@ use tree_sitter::{Node, Tree};
 pub(crate) use self::calls::MEMBER_ACCESS;
 use self::context::{literal_annotation, parameter_name, parameters_of, untyped_name};
 pub(crate) use self::exports::{
-    DEFAULT_IMPORT_FORM, MODULE_FORM, RENAMED_IMPORT_FORM, SCRIPT_USES_FORM, mark_module,
+    DEFAULT_IMPORT_FORM, EVERY_EXPORT, MODULE_FORM, NAMED_IMPORT_FORM, SCRIPT_USES_FORM,
+    mark_module,
 };
 use self::exports::{binds_a_require, writes_an_export};
 use self::literals::Literals;
@@ -334,7 +335,7 @@ impl<'s> Emitter<'s> {
             }
             "class" => self.class_expression(node),
             "type_alias_declaration" => {
-                self.type_declaration(node, SymbolKind::TypeAlias, Vec::new());
+                self.type_alias(node);
                 self.push_type_scope(node);
             }
             "enum_declaration" => {
@@ -837,6 +838,17 @@ impl<'s> Emitter<'s> {
             self.scopes.push(Scope::spanning(node, node, caller, None));
         }
         self.push_type_barrier(node);
+    }
+
+    /// Declares an alias, with the types it names as its value type.
+    fn type_alias(&mut self, node: Node<'_>) {
+        let named = (node.child_by_field_name("value"))
+            .and_then(|value| self.spelled_union(value))
+            .filter(|union| union != "|");
+        let alias = self.type_declaration(node, SymbolKind::TypeAlias, Vec::new());
+        if let (Some(alias), Some(named)) = (alias, named) {
+            self.raw.symbols[alias.0 as usize].value_types = vec![named];
+        }
     }
 
     fn type_with_members(&mut self, node: Node<'_>, kind: SymbolKind) {

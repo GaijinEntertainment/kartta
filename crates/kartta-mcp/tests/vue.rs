@@ -48,7 +48,7 @@ fn a_function_of_a_component_script_is_found_at_its_line_and_a_typescript_call_o
         [
             r#"<callees of="tsUser" total="1">"#,
             r#"<match lang="jsts" of="tsUser" loc="use.ts:3" total="1" unexpanded="1">"#,
-            r#"<ref name="vueTwice" loc="Comp.vue:2" role="consumer" confidence="likely" hops="1" at="3"/>"#,
+            r#"<ref name="vueTwice" loc="Comp.vue:2" role="consumer" hops="1" at="3"/>"#,
             "</match>",
             "</callees>",
         ]

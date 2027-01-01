@@ -600,8 +600,8 @@ pub struct ImportBinding {
     /// The name as the import writes it — an alias, `.` for an import into the file's own scope, `_` for one that binds
     /// nothing — or `None` when the import binds the module's own name. Where the language's
     /// [`ModuleMembers`](crate::ModuleMembers) are `Reached`, `_` is a name like any other. An alias on a module that
-    /// is one file names an item of it, so the module bound under another name takes `None` here and that name as its
-    /// `last_segment`.
+    /// is one file names an item of it, under the item's own name too, so the module bound under another name takes
+    /// `None` here and that name as its `last_segment`.
     pub alias: Option<String>,
     /// The imported module's root-relative directory, or its file where a module is one file, as a Rust module is, or
     /// `None` when it lies outside the repository. A call through a file binds what that file exports at its top
@@ -625,9 +625,9 @@ pub struct ImportBinding {
 
 impl ImportBinding {
     /// The `last_segment` of a binding under an alias whose `target_dir` is a file, where the alias names what that
-    /// file's module exports as `default`, as an ECMAScript default import does: a bare call of the alias binds that
-    /// export where the file defines it without a name of its own, else the file's top-level value of the alias's
-    /// name, else nothing, and no member is reached through it.
+    /// file's module exports as `default`, as an ECMAScript default import does: a bare call of the alias binds the
+    /// definition or the re-export of that name, else the file's top-level value of the alias's name, else nothing, and
+    /// no member is reached through it.
     pub const DEFAULT_EXPORT: &str = "default";
 
     /// A binding of the module or type `target_dir` names, under `alias` where the import writes one.

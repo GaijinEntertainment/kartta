@@ -62,12 +62,12 @@ fn a_call_on_a_local_a_call_initializes_binds_no_method_of_a_type_outside_the_gr
 
     assert_eq!(
         reached(&engine, "src/held.ts", "held"),
-        [("src/shape.ts", "digest", confidence::INCLUDE)]
+        [("src/shape.ts", "digest", confidence::IMPORT)]
     );
 }
 
 #[test]
-fn a_call_through_a_returned_type_the_graph_holds_keeps_the_tiers_of_its_name() {
+fn a_call_through_a_returned_alias_binds_the_member_of_the_type_it_names() {
     let (_tree, engine) = build(&[
         ("src/shape.ts", SHAPE),
         (
@@ -82,8 +82,8 @@ fn a_call_through_a_returned_type_the_graph_holds_keeps_the_tiers_of_its_name() 
         assert_eq!(
             reached(&engine, "src/trace.ts", caller),
             [
-                ("src/shape.ts", "area", confidence::INCLUDE),
-                ("src/shape.ts", returning, confidence::INCLUDE),
+                ("src/shape.ts", "area", confidence::RECEIVER),
+                ("src/shape.ts", returning, confidence::IMPORT),
             ]
         );
     }
@@ -123,7 +123,7 @@ fn a_call_on_a_call_s_result_binds_no_method_of_another_type_in_its_file() {
 
     assert_eq!(
         reached(&engine, "src/hex.ts", "hex"),
-        [("src/shape.ts", "digest", confidence::INCLUDE)]
+        [("src/shape.ts", "digest", confidence::IMPORT)]
     );
 }
 
@@ -208,7 +208,7 @@ fn a_call_on_a_call_s_result_binds_the_method_of_the_type_the_call_returns() {
         reached(&engine, "src/measure.ts", "measure"),
         [
             ("src/shape.ts", "area", confidence::RECEIVER),
-            ("src/shape.ts", "made", confidence::INCLUDE),
+            ("src/shape.ts", "made", confidence::IMPORT),
         ]
     );
 }
@@ -239,7 +239,7 @@ fn a_call_on_a_bare_call_s_result_reads_the_type_of_the_export_and_not_of_a_func
         reached(&engine, "src/measure.ts", "measure"),
         [
             ("src/shape.ts", "area", confidence::RECEIVER),
-            ("src/shape.ts", "made", confidence::RE_EXPORT),
+            ("src/shape.ts", "made", confidence::IMPORT),
         ]
     );
 }
@@ -358,7 +358,7 @@ fn a_returned_union_names_the_type_the_function_s_file_reaches_and_no_namesake_o
     assert_eq!(
         reached(&engine, "src/user.ts", "user"),
         [
-            ("src/find.ts", "find", confidence::INCLUDE),
+            ("src/find.ts", "find", confidence::IMPORT),
             ("src/shape.ts", "area", confidence::RECEIVER),
         ]
     );
@@ -477,8 +477,33 @@ fn a_call_on_a_returned_union_binds_a_method_its_type_inherits_from_the_caller_s
     assert_eq!(
         reached(&engine, "src/user.ts", "user"),
         [
-            ("src/open.ts", "open", confidence::INCLUDE),
+            ("src/open.ts", "open", confidence::IMPORT),
             ("src/user.ts", "area", confidence::SAME_FILE),
+        ]
+    );
+}
+
+/// The class `Api` of a file, whose methods bear the names of those of every other such file, beside one `Part`.
+const API: &str = "import { Part } from './part';\n\n\
+     export class Api {\n  part(): Part {\n    return new Part();\n  }\n\n\
+     \x20 run(): number {\n    return 1;\n  }\n}\n\n\
+     export function opened(): Api {\n  return new Api();\n}\n";
+
+#[test]
+fn a_call_on_the_result_of_a_function_the_name_alone_finds_is_as_likely_as_that_function() {
+    let (_tree, engine) = build(&[
+        ("one/api.ts", API),
+        (
+            "app/user.ts",
+            "export function user() {\n  return opened().run();\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        reached(&engine, "app/user.ts", "user"),
+        [
+            ("one/api.ts", "run", confidence::UNIQUE),
+            ("one/api.ts", "opened", confidence::UNIQUE),
         ]
     );
 }

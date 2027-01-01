@@ -94,7 +94,7 @@ fn a_symbol_lists_each_place_that_calls_it_with_its_line_its_holder_and_its_mark
     );
 }
 
-/// A TS/JS tree where a named import picks one of two `helper` definitions, and a call of `once` that no import names
+/// A TS/JS tree where a `require` reaches one of two `helper` definitions, and a call of `once` that no import names
 /// binds its one definition.
 fn imports() -> tempfile::TempDir {
     tree(&[
@@ -112,7 +112,7 @@ fn imports() -> tempfile::TempDir {
         ),
         (
             "main.ts",
-            "import { helper } from './a/util';\n\nexport function run(x: number): number {\n  \
+            "const { helper } = require('./a/util');\n\nexport function run(x: number): number {\n  \
              return helper(x) + once();\n}\n\nexport function twice(x: number): number {\n  \
              return run(run(x));\n}\n",
         ),
@@ -1670,24 +1670,24 @@ fn exact_counts_the_uses_beside_the_calls_of_a_span_as_it_lists_them_by_name() {
             "export class Conf {\n  x = 1;\n}\nexport const LIMIT = 1;\n",
         ),
         (
-            "b.ts",
-            "import { Conf } from \"./a\";\n\nexport function reg() {\n  return [Conf];\n}\n",
+            "b.js",
+            "const { Conf } = require(\"./a\");\n\nexport function reg() {\n  return [Conf];\n}\n",
         ),
         (
             "c.ts",
             "export class Kept {\n  x = 1;\n}\nexport function own() {\n  return [Kept];\n}\n",
         ),
         (
-            "d.ts",
-            "import { Kept } from \"./c\";\n\nexport function far() {\n  return [Kept];\n}\n",
+            "d.js",
+            "const { Kept } = require(\"./c\");\n\nexport function far() {\n  return [Kept];\n}\n",
         ),
         (
             "e.ts",
             "export function once() {\n  return 1;\n}\nexport function near() {\n  return [once];\n}\n",
         ),
         (
-            "f.ts",
-            "import { once } from \"./e\";\n\nexport function off() {\n  return [once];\n}\n",
+            "f.js",
+            "const { once } = require(\"./e\");\n\nexport function off() {\n  return [once];\n}\n",
         ),
     ]);
     let mut client = compact(tree.path());
@@ -1822,11 +1822,11 @@ fn a_file_lists_the_reads_of_its_types_as_a_value_beside_their_uses_as_a_type() 
         "{jsts}"
     );
     assert!(
-        jsts.contains("\nb.ts\n  4: return [Conf];  [read of Conf in reg] ~import\n"),
+        jsts.contains("\nb.ts\n  4: return [Conf];  [read of Conf in reg]\n"),
         "{jsts}"
     );
     assert!(
-        jsts.contains("\ne.ts\n  4: return new Conf();  [call of Conf in build] ~import\n")
+        jsts.contains("\ne.ts\n  4: return new Conf();  [call of Conf in build]")
             && jsts.matches("return new Conf();").count() == 1,
         "a read that constructs the class is its call alone: {jsts}"
     );
@@ -1851,7 +1851,7 @@ fn a_file_lists_a_line_that_extends_its_type_and_uses_it_too_as_an_implementor()
         ),
         (
             "c.ts",
-            "import { Parent } from \"./a\";\nexport class Twin extends Parent { twin() { return new Parent(); } }\n",
+            "import { Parent } from \"./a\";\nexport class Twin extends Parent { twin() { return [Parent]; } }\n",
         ),
         ("p/Base.java", "package p;\npublic class Base { }\n"),
         (
@@ -1869,7 +1869,7 @@ fn a_file_lists_a_line_that_extends_its_type_and_uses_it_too_as_an_implementor()
         (
             "a.ts",
             "\nb.ts\n  2: export class Child extends Parent {}  [implementor of Parent]\nc.ts\n  \
-             2: export class Twin extends Parent { twin() { return new Parent(); } }  [implementor of Parent]",
+             2: export class Twin extends Parent { twin() { return [Parent]; } }  [implementor of Parent]",
         ),
         (
             "p/Base.java",

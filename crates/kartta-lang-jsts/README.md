@@ -27,9 +27,9 @@ A declared class owns the calls of its body outside those functions, in a field'
 block, where `this` names the class. A class expression's body makes them as the name that binds it, `Box` in
 `const Box = class {}`.
 
-A class records the base its `extends` names, in JavaScript as in TypeScript: `Base` for `extends Base` and for
-`extends ns.Base`. An expression that names no class, `mixin(Base)` or `null`, records nothing, and a class expression a
-declarator binds records no base.
+A class records the base its `extends` names as written, in JavaScript as in TypeScript: `Base` for `extends Base` and
+`ns.Base` for `extends ns.Base`. An expression that names no class, `mixin(Base)` or `null`, records nothing, and a
+class expression a declarator binds records no base.
 
 CommonJS export assignments are not modelled.
 
@@ -149,11 +149,20 @@ A re-export names the file its specifier resolves to.
 A name that an `import` of a package outside the repository binds holds that package's code. So a member call through
 it, `<Dialog.Footer>` with `Dialog` from `@chakra-ui/react` or `path.extname()` with `path` from `node:path`, binds no
 definition of the repository outside the caller's file. Neither does a call of the name itself, `useState()` with
-`useState` from `react`. A specifier that starts with `.`, `/` or `#` names a file of the repository whether it resolves
-or not.
+`useState` from `react`. Where the repository holds a `declare module` of that package, a class or a type imported from
+it under its own name is the one declared there, unless the package's name has a scope, as `@scope/api` does. A
+specifier that starts with `.`, `/` or `#` names a file of the repository whether it resolves or not.
 
-A name an import renames, `direct` in `import { answer as direct }`, binds what the file it imports exports as `answer`,
-through that file's re-exports too. A name a file exports under another, `export { answer as reply }`, reaches `answer`.
+A name an import binds, `answer` in `import { answer }` or `direct` in `import { answer as direct }`, binds what the
+file it imports exports as `answer`, through that file's re-exports too. A name a file exports under another,
+`export { answer as reply }`, reaches `answer`.
+
+A default import binds what the file exports as `default`: a definition, or the name that `export default` gives. Where
+the default is an expression, it binds the file's value of the imported name.
+
+A class or a type a file names, `Shape` or `ns.Shape`, is the one the file declares or imports, and an import gives
+only what the imported file exports. An alias is the types it names. Where the file neither declares nor imports the
+name, or the imported file shows no type of it, a type of the name elsewhere answers as likely.
 
 ## Fingerprint
 

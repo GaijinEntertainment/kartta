@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::collections::HashMap;
 
 use kartta_lang::path::{base, has_component};
 use kartta_lang::{
@@ -9,7 +10,9 @@ use kartta_lang::{
 use crate::config::is_vendored;
 use crate::generated::name_marks_generated;
 use crate::modules::{Configs, Modules};
-use crate::walk::{DEFAULT_IMPORT_FORM, MODULE_FORM, RENAMED_IMPORT_FORM, SCRIPT_USES_FORM};
+use crate::walk::{
+    DEFAULT_IMPORT_FORM, EVERY_EXPORT, MODULE_FORM, NAMED_IMPORT_FORM, SCRIPT_USES_FORM,
+};
 
 #[derive(PartialEq)]
 pub(crate) struct JstsResolver {
@@ -41,11 +44,6 @@ impl Resolver for JstsResolver {
             callable.key = format!("{path}#{}", callable.key);
         }
 
-        for re_export in &mut extraction.re_exports {
-            if re_export.source_path.is_empty() {
-                re_export.source_file = Some(path.to_owned());
-            }
-        }
         // constraint: the walk records re-exports in the order of their statements' directives
         let mut re_exports = (extraction.re_exports.iter_mut())
             .filter(|re_export| !re_export.source_path.is_empty())
@@ -61,9 +59,9 @@ impl Resolver for JstsResolver {
                 drop_script_uses(&mut extraction.uses, &directive.names, path);
                 continue;
             }
-            if directive.form == RENAMED_IMPORT_FORM {
+            if directive.form == NAMED_IMPORT_FORM {
                 let imported = (extraction.includes.last()).filter(|_| imports_a_file);
-                bind_renamed(&mut extraction.bindings, directive.names, imported);
+                bind_named(&mut extraction.bindings, directive.names, imported);
                 continue;
             }
             let target = modules.resolve(&directive.spec, path);
@@ -95,6 +93,8 @@ impl Resolver for JstsResolver {
             }
         }
 
+        settle_own_exports(&mut extraction, path);
+
         // constraint: a bundler wraps a generated script's code in a function, as UMD and webpack do, so what the walk
         // reads at its top level is that function's, and the script hands out only what it assigns
         let generated =
@@ -117,9 +117,10 @@ fn bind_default(name: String, target: &str) -> ImportBinding {
 }
 
 // constraint: an import specifier binds its local name to what the module it imports exports under its imported name
-// (ECMA-262 ImportEntries, `spec.html:29797-29803`; TypeScript reads the imported name, `checker.ts:4049-4052`
-// getExternalModuleMember), so a call of the local name binds that export
-fn bind_renamed(
+// (ECMA-262 ImportEntries, `spec.html:29791-29803`; TypeScript reads the imported name, `checker.ts:4049-4052`
+// getExternalModuleMember), so a call of the local name binds that export; a namespace import binds its name to the
+// module itself (`:29775-29780`)
+fn bind_named(
     bindings: &mut Vec<ImportBinding>,
     names: Vec<String>,
     imported: Option<&IncludeRef>,
@@ -129,12 +130,51 @@ fn bind_renamed(
     };
     let mut names = names.into_iter();
     while let (Some(imported), Some(local)) = (names.next(), names.next()) {
+        let (alias, last_segment) = if imported == EVERY_EXPORT {
+            (None, local)
+        } else {
+            (Some(local), imported)
+        };
         bindings.push(ImportBinding::new(
-            Some(local),
+            alias,
             Some(target.to_owned()),
-            imported,
+            last_segment,
         ));
     }
+}
+
+// constraint: an export with no `from` of a name an import binds is a re-export of what that import names, and any
+// other exports a definition of the file (ECMA-262 ParseModule, `spec.html:29016-29023`), which its own name finds
+// without a record
+fn settle_own_exports(extraction: &mut Extraction, path: &str) {
+    if (extraction.re_exports.iter()).all(|re_export| !re_export.source_path.is_empty()) {
+        return;
+    }
+    let imported: HashMap<&str, &ImportBinding> = (extraction.bindings.iter())
+        .map(|binding| {
+            (
+                binding.alias.as_ref().unwrap_or(&binding.last_segment),
+                binding,
+            )
+        })
+        .map(|(name, binding)| (name.as_str(), binding))
+        .collect();
+    extraction.re_exports.retain_mut(|re_export| {
+        if !re_export.source_path.is_empty() {
+            return true;
+        }
+        let Some(binding) = imported.get(re_export.source_name.as_str()) else {
+            re_export.source_file = Some(path.to_owned());
+            return re_export.local_name != re_export.source_name;
+        };
+        re_export.source_file.clone_from(&binding.target_dir);
+        re_export.source_name = if binding.alias.is_some() {
+            binding.last_segment.clone()
+        } else {
+            EVERY_EXPORT.to_owned()
+        };
+        true
+    });
 }
 
 // constraint: a name imported from a module outside the repository holds that module's code, so a member call through
