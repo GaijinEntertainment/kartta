@@ -2717,6 +2717,36 @@ fn a_read_binds_a_type_a_static_using_inside_the_namespace_imports_before_an_enc
 }
 
 #[test]
+fn a_using_of_an_included_file_brings_no_type_nearer() {
+    let base = |namespace: &str| format!("namespace {namespace} {{ public class Base {{ }} }}\n");
+    let (deep, other) = (base("Fx.Deep"), base("Fx.Other"));
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            ("Deep/Base.cs", &deep),
+            ("Other/Base.cs", &other),
+            (
+                "Mid/Step.cs",
+                "using Fx.Deep;\n\nnamespace Fx.Mid { public class Step : Base { } }\n",
+            ),
+            (
+                "App/Use.cs",
+                "using Fx.Mid;\n\nnamespace Fx.App { public class Use : Base { } }\n",
+            ),
+        ],
+        &["Fx.Deep.Base", "Fx.Other.Base"]
+            .map(|name| ("find_implementations", json!({ "name": name }))),
+    );
+
+    assert!(
+        answers.iter().all(|answer| answer.contains("Fx.App.Use")),
+        "{answers:?}"
+    );
+    assert!(answers[0].contains("Fx.Mid.Step"), "{}", answers[0]);
+    assert!(!answers[1].contains("Fx.Mid.Step"), "{}", answers[1]);
+}
+
+#[test]
 fn a_bare_read_binds_the_field_of_its_own_class_and_not_of_an_imported_class_of_that_name() {
     let watch = |namespace: &str, using: &str| {
         format!(

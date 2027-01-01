@@ -802,8 +802,15 @@ impl<'g> Cascade<'g> {
         })
     }
 
+    // constraint: a C# using directive is not transitive, it affects the compilation unit it stands in alone, standard
+    // `basic-concepts.md`:688
     pub(crate) fn closure(&self, file: u32) -> Rc<[u32]> {
         derived(&self.closures, file, || {
+            if self.conventions.namespace_types == NamespaceTypes::Enclosing {
+                let mut reached = [&*self.includes(file), &[file]].concat();
+                reached.sort_unstable();
+                return reached.into();
+            }
             let directory = (self.conventions.include_lookup
                 == IncludeLookup::StartingDirectoryFirst)
                 .then(|| {

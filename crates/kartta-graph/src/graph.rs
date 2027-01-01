@@ -821,8 +821,9 @@ impl Graph {
             .collect()
     }
 
-    /// The file at `path` and every file of this graph that it reaches through includes, in no order. Empty when the
-    /// graph does not hold it.
+    /// The file at `path` and every file of this graph that it reaches through includes, in no order: under
+    /// [`NamespaceTypes::Enclosing`](kartta_lang::NamespaceTypes::Enclosing) those it includes itself, as a C# using
+    /// directive is not transitive. Empty when the graph does not hold it.
     #[must_use]
     pub fn reached_through_includes(&self, path: &str) -> Vec<&str> {
         let Some(from) = (self.strings.get(path)).and_then(|path| self.slot_of(path)) else {
