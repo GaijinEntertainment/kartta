@@ -3,7 +3,7 @@
 
 usage: harness symbols collisions <extract-bin> <root>
 
-One name per line on stdout, with the file count of each side on stderr. A graph dump lists no file-scope call, so
+One name per line on stdout, with the file count of each side on stderr. An `edges` dump lists no file-scope call, so
 these are the names whose find_callers answer a change to what a command binds can move without an `edges` row.
 """
 

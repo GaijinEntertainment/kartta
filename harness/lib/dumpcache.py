@@ -1,9 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Build a harness bin at a revision once, dump a tree with it once, and serve every later ask from the cache.
 
-usage: harness dump one <rev|checkout> <tree-root>
-                         [--bin edges|sites|implementors|includes|extracts|ambiguous|unbound|defs|implementations|calls]
-                         [--language L[,L...]] [--threads N] [--expect-key K]
+usage: harness dump one <rev|checkout> <tree-root> [--bin <a dump bin>] [--language L[,L...]] [--depth N]
+                         [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --bin <any bin> --print-bin [--threads N] [--expect-key K]
        harness dump one <rev|checkout> --print-key
        harness dump one <rev|checkout> --same <rev|checkout>
@@ -38,6 +37,9 @@ The dump bins write a TSV that `harness edges delta` (edges, sites, implementors
             to the dumps above on file, qualified name and start line
   implementations  every type of one language family with implementors or blanket impls, as find_usages lists them:
             the implementors it lists, their total, those by method set alone, and each blanket impl
+  walks     the callers and the callees of every definition of one language family up to --depth calls away, 1 by
+            default, each with the parent's member the call reaches it through, as find_callers and find_callees walk
+            them, and the definitions find_unused finds reached by nothing
 --language takes a family's languages comma-separated, as typescript,tsx,javascript, in any order and keyed sorted;
 extracts reads every language. A dump that holds no row is served with a warning on stderr.
 A dump is cached per tree path, with the tree's state beside it in `<dump>.tree`: a checkout's HEAD, or, for a tree
@@ -109,6 +111,7 @@ SOURCES = {
     "resolver": EDGES / "src" / "resolver.rs",
     "unbound": EDGES / "src" / "unbound.rs",
     "calls": EDGES / "src" / "calls.rs",
+    "walks": EDGES / "src" / "walks.rs",
     "defs": EDGES / "src" / "defs.rs",
     "fingerprints": EDGES / "src" / "fingerprints.rs",
     "implementations": EDGES / "src" / "implementations.rs",
@@ -120,7 +123,7 @@ SOURCES = {
     "refresh": REFRESH / "src" / "main.rs",
 }
 DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous", "unbound", "defs", "implementations",
-         "calls"}
+         "calls", "walks"}
 PER_FAMILY = DUMPS - {"extracts"}
 SHARED = EDGES / "src" / "family.rs"
 # only what the bins build from keys a commit or a checkout, so an ADR or README edit reuses the built bins
@@ -348,6 +351,7 @@ def main():
                         help="the tree to dump, or the name of a configured tree; not given with --print-bin")
     parser.add_argument("--bin", default="edges", choices=sorted(SOURCES))
     parser.add_argument("--language", default="rust", help="a family's languages, comma-separated (default rust)")
+    parser.add_argument("--depth", type=int, default=1, help="how many calls away --bin walks goes (default 1)")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--print-bin", action="store_true", help="build the bin and print its path, dump nothing")
     parser.add_argument("--pin", metavar="WHY", help="keep this key from pruning, with the reason written beside it")
@@ -358,6 +362,8 @@ def main():
     args = parser.parse_args()
     if not (args.print_bin or args.print_key or args.same) and (args.tree is None or args.bin not in DUMPS):
         parser.error(f"a dump needs a tree and one of {sorted(DUMPS)}; for {args.bin} pass --print-bin")
+    if args.depth < 1:
+        parser.error("--depth takes 1 or more")
 
     key, source_of, commit = resolve(args.rev)
     if args.print_key:
@@ -395,8 +401,11 @@ def main():
         os.utime(revision)
         return
     tree = tree_root(args.tree)
-    language = family_languages(args.language) if args.bin in PER_FAMILY else "all"
-    name = f"{args.bin}-{source_digest(args.bin)}-{tree.name}-{digest(str(tree), 8)}-{language.replace(',', '+')}.tsv"
+    given = [family_languages(args.language)] if args.bin in PER_FAMILY else []
+    if args.bin == "walks":
+        given.append(str(args.depth))
+    name = (f"{args.bin}-{source_digest(args.bin)}-{tree.name}-{digest(str(tree), 8)}-"
+            f"{'-'.join(given).replace(',', '+') or 'all'}.tsv")
     out = revision / name
     recorded = revision / f"{name}.tree"
     state = tree_state(tree)
@@ -410,7 +419,7 @@ def main():
             if not is_current():
                 recorded.unlink(missing_ok=True)
                 partial = out.with_suffix(".partial")
-                command = [str(built), str(tree), str(partial)] + ([language] if args.bin in PER_FAMILY else [])
+                command = [str(built), str(tree), str(partial), *given]
                 env = dict(os.environ, RAYON_NUM_THREADS=str(args.threads))
                 started = time.monotonic()
                 log_path = revision / f"{name}.log"
@@ -430,8 +439,8 @@ def main():
     if log.exists():
         sys.stderr.write(log.read_text())
     if out.stat().st_size == 0:
-        print(f"dump one: the {args.bin} dump of {tree} holds 0 rows for --language {language}; a tree with no file "
-              "of those languages dumps none", file=sys.stderr)
+        print(f"dump one: the {args.bin} dump of {tree} holds 0 rows for --language {args.language}; a tree with no "
+              "file of those languages dumps none", file=sys.stderr)
     print(out)
 
 

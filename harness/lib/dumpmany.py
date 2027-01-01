@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Dump every side on every tree with `harness dump one`, one at a time.
 
-usage: harness dump many [--bin B] [--language L] [--threads N] [--skip-same-extracts]
+usage: harness dump many [--bin B] [--language L] [--depth N] [--threads N] [--skip-same-extracts]
                          <side>=<rev|checkout|rev+a.sub[+b.sub...]>... -- <tree>...
 
 Prints one tab-separated `<side> <tree> <dump>` line each, or `<side> <tree> FAILED` and exits 1, and on stderr one line
@@ -60,8 +60,9 @@ def dump_all(args, trees, scratch):
         for name, rev, key in sides:
             print(f"dump many: {name} on {tree}, {kind}, started", file=sys.stderr, flush=True)
             started = time.monotonic()
-            done = subprocess.run([*DUMPCACHE, rev, tree, "--bin", kind, "--language", args.language, "--threads",
-                                   str(args.threads), "--expect-key", key], stdout=subprocess.PIPE, text=True)
+            done = subprocess.run([*DUMPCACHE, rev, tree, "--bin", kind, "--language", args.language, "--depth",
+                                   str(args.depth), "--threads", str(args.threads), "--expect-key", key],
+                                  stdout=subprocess.PIPE, text=True)
             print(f"dump many: {name} on {tree}, {kind}, took {time.monotonic() - started:.0f}s", file=sys.stderr,
                   flush=True)
             if done.returncode:
@@ -88,6 +89,7 @@ def main():
     parser.add_argument("sides", nargs="+", type=side, metavar="SIDE=REV")
     parser.add_argument("--bin", default="edges", choices=sorted(dumpcache.DUMPS))
     parser.add_argument("--language", default="rust")
+    parser.add_argument("--depth", type=int, default=1, help="how many calls away --bin walks goes (default 1)")
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--skip-same-extracts", action="store_true")
     args = parser.parse_args(given[:separator])

@@ -543,6 +543,17 @@ class DumpOne(unittest.TestCase):
                 dumped = Path(done.stdout.splitlines()[-1])
                 self.assertTrue(dumped.is_file() and dumped.suffix == ".tsv", done.stdout)
 
+    def test_the_walks_bin_is_given_its_depth_which_keys_its_dump(self):
+        tree = self.tree("walks")
+        shallow, called = self.dump(tree, "--bin", "walks", "--language", "rust")
+        self.assertEqual(shallow.returncode, 0, shallow.stderr)
+        self.assertEqual(called[2:], ["rust", "1"])
+        deep, called = self.dump(tree, "--bin", "walks", "--language", "rust", "--depth", "3")
+        self.assertEqual(called[2:], ["rust", "3"])
+        self.assertNotEqual(deep.stdout.splitlines()[-1], shallow.stdout.splitlines()[-1])
+        refused, called = self.dump(tree, "--bin", "walks", "--depth", "0")
+        self.assertEqual((refused.returncode, called), (2, None), refused.stderr)
+
     def test_a_family_s_languages_in_any_order_or_repeated_share_one_dump(self):
         tree = self.tree("spelled")
         first, called = self.dump(tree, "--language", "typescript,tsx")
@@ -778,6 +789,11 @@ class FamiliesDumped(unittest.TestCase):
     def test_many_names_the_side_and_tree_whose_dump_failed(self):
         code, rows, err = self.many("--bin", "calls", f"a={self.base}", "--", str(self.tree), STAND_IN_BUILD_FAILS="1")
         self.assertEqual((code, rows), (1, [["a", str(self.tree), "FAILED"]]), err)
+
+    def test_many_gives_the_walks_bin_its_depth(self):
+        code, rows, err = self.many("--bin", "walks", "--depth", "2", f"a={self.base}", "--", str(self.tree))
+        self.assertEqual((code, len(rows)), (0, 1), err)
+        self.assertEqual((self.root / "calls").read_text().splitlines()[-1], "2")
 
     def test_a_plan_names_what_it_would_dump_and_dumps_nothing(self):
         calls = self.root / "plan.calls"
