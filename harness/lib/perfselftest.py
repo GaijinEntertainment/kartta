@@ -4,8 +4,9 @@
 Checks that the servers parity and eval start get KARTTA_UPDATE_CHECK=off, that `parity compare --timing` sums each
 tool's ms and lists the slow calls of two answers files, that `parity diffcall --from` asks again only the calls two
 answers files differ in, that `parity pair` reports each tree it compares, that `parity answers` asks find_callers of a
-body-local function, that `parity call --cost` reads a server's counters before and after the asks of its own session,
-through libproc on macOS, and what `parity perf` does before and around its builds, over throwaway trees under a
+body-local function and, under `--tools compact`, each compact tool, that files of two tool sets are refused, that
+`parity call --cost` reads a server's counters before and after the asks of its own session, through libproc on macOS,
+and what `parity perf` does before and around its builds, over throwaway trees under a
 temporary directory: it refuses a whole volume and a home directory, prints the tree's entry count before the first
 build, a line as each build starts, the first build's time, each build's load averages and its milliseconds from launch
 to the initialize answer, first among the medians, and stops at a build past --limit, naming its side and round; it
@@ -700,15 +701,18 @@ class Perf(unittest.TestCase):
         self.assertEqual((code, builds), (2, []))
         self.assertIn("modes are cold and warm", err)
 
-    def diffcall(self, answers, *argv, files=None):
+    def diffcall(self, answers, *argv, files=None, tools="explicit"):
         """`parity diffcall` over stand-in servers, the binary named a answering `answers[key][0]` and the one named b
         `answers[key][1]`, with `files`, each a list of (key, text) per answers file, written as two answers files of
-        the tree and passed after --from: its exit code, the calls each server was asked and the lines it printed."""
+        the tree that record the set `tools` and passed after --from: its exit code, the calls each server was asked and
+        the lines it printed."""
         asked, self.indexed = collections.defaultdict(list), collections.defaultdict(list)
-        indexed = self.indexed
+        indexed, served = self.indexed, []
+        self.served = served
 
         class Server:
             def __init__(self, command, env):
+                served.append(env["KARTTA_TOOLS"])
                 self.binary = command[0]
                 self.dialect = parity.Dialect({"index_repo": {"properties": {"root": {}}},
                                                "index_stats": {"properties": {"coverage": {}}},
@@ -730,7 +734,7 @@ class Perf(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="diffcall-selftest.") as held:
             paths = []
             for side, calls in enumerate(files or []):
-                lines = [json.dumps({"meta": {"plan": 8, "tree": str(self.tree)}})]
+                lines = [json.dumps({"meta": {"plan": 8, "tree": str(self.tree), "tools": tools}})]
                 for seq, (key, text, *unkeyed) in enumerate(calls):
                     tool, _, raw = key.partition(" ")
                     lines.append(json.dumps({"seq": seq, "key": key, "tool": tool, "args": json.loads(raw),
@@ -768,6 +772,13 @@ class Perf(unittest.TestCase):
         self.assertEqual(lines[-1], "asked again 2 calls that differ between the answers files: 1 differ, 1 agree, "
                                     "0 answered an error; 1 calls only one file holds, not asked")
         self.assertEqual(code, 1)
+
+    def test_diffcall_from_compact_files_asks_that_set_and_prints_the_lines_that_differ(self):
+        moved = self.grep_key("moved")
+        code, asked, lines = self.diffcall({moved: ("same\nold", "same\nnew")}, files=[[(moved, "x")], [(moved, "y")]],
+                                           tools="compact")
+        self.assertEqual((code, self.served), (1, ["compact"] * 2))
+        self.assertEqual(lines[3:-1], ["--- a", "+++ b", "@@ -2 +2 @@", "-old", "+new"])
 
     def test_diffcall_from_sends_each_binary_the_arguments_its_file_kept_out_of_the_key(self):
         capped, sent = self.grep_key("capped"), parity.key_of("grep", {"patterns": ["capped"], "max_results": 0})
@@ -834,23 +845,32 @@ class Perf(unittest.TestCase):
         '<symbol name="case" qn="tests::case" in="tests" kind="function" lines="13-15"/>',
         "</outline>"])
 
-    def answers_callers(self, sample):
-        """`parity answers` over a stand-in server whose one Rust file outlines BODY_LOCAL, sampling `sample`
-        callables: the arguments of every find_callers it asked, and its meta line."""
+    def answers_run(self, sample, tools="explicit", refused=None):
+        """`parity answers` over stand-in servers whose one Rust file outlines BODY_LOCAL, sampling `sample`
+        callables: its meta line and its calls. A server of the compact set answers every call "compact", and one of
+        the explicit set an error to the tool `refused`. `self.left` holds the files the run left, over an earlier
+        run's answers."""
         import languages
         outline = self.BODY_LOCAL
 
         class Server:
             def __init__(self, command, env):
-                self.dialect = parity.Dialect({"index_repo": {}})
+                self.compact = env["KARTTA_TOOLS"] == "compact"
+                self.dialect = parity.Dialect({} if self.compact else {"index_repo": {}})
 
             def call(self, tool, arguments):
+                if self.compact:
+                    return "compact", False
+                if tool == refused:
+                    return "refused", True
                 if tool == "index_repo":
                     return '<index status="ready"/>', False
                 if tool == "index_stats" and arguments.get("coverage"):
                     return '<coverage>\n<language name="rust" files="1"/>\n</coverage>', False
                 if tool == "glob_files" and arguments.get("globs") == languages.globs("rust"):
                     return "src/a.rs", False
+                if tool == "find_callers":
+                    return '<ref name="far" hops="2"/>', False
                 return outline if tool == "file_outline" else "", False
 
             def close(self):
@@ -858,16 +878,88 @@ class Perf(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="answers-selftest.") as held:
             out = Path(held) / "answers.jsonl"
+            out.write_text("earlier")
             args = argparse.Namespace(binary="kartta-mcp", tree=str(self.tree), out=str(out), stride=1, sample=sample,
-                                      threads=1, grep_index=None, cache_dir=None, below=None)
+                                      threads=1, grep_index=None, cache_dir=None, below=None, tools=tools)
             real, parity.Server = parity.Server, Server
             try:
                 with contextlib.redirect_stderr(io.StringIO()):
                     parity.answers(args)
             finally:
                 parity.Server = real
+                self.left = [path.name for path in Path(held).iterdir()]
             records = [json.loads(line) for line in out.read_text().splitlines()]
-        return [record["args"] for record in records if record.get("tool") == "find_callers"], records[0]["meta"]
+        return records[0]["meta"], [record for record in records if "tool" in record]
+
+    def answers_callers(self, sample):
+        """The arguments of every find_callers of an explicit run, and its meta line."""
+        meta, calls = self.answers_run(sample)
+        return [call["args"] for call in calls if call["tool"] == "find_callers"], meta
+
+    def test_answers_asks_each_compact_tool_about_what_the_explicit_tools_pick(self):
+        meta, calls = self.answers_run(7, tools="compact")
+        self.assertEqual(meta["tools"], "compact")
+        self.assertEqual({call["tool"] for call in calls},
+                         {"index_stats", "glob", "grep", "read_definitions", "find_usages", "find_call_path"})
+        self.assertEqual({call["text"] for call in calls}, {"compact"})
+        asked = [(call["tool"], call["args"]) for call in calls]
+        for shape in (("read_definitions", {"names": "src/a.rs"}), ("find_usages", {"of": "src/a.rs"}),
+                      ("find_usages", {"of": "src/a.rs:1-10"}),
+                      ("find_usages", {"of": "m::outer", "language": "rust"}),
+                      ("find_call_path", {"from": "far", "to": "m::outer@src/a.rs:1", "language": "rust"}),
+                      ("find_usages", {"of": parity.MISSING_NAME})):
+            self.assertIn(shape, asked)
+        usages = [args for tool, args in asked if tool == "find_usages"]
+        self.assertTrue(any(isinstance(args["of"], list) for args in usages))
+        self.assertTrue(any(args.get("exact") for args in usages))
+        self.assertTrue(any(args.get("depth", 1) > 1 for args in usages))
+        keys = {call["key"] for call in calls}
+        self.assertEqual([call for call in calls if not keys.issuperset(call["parents"])], [])
+        self.assertEqual(self.answers_run(7)[0]["tools"], "explicit")
+
+    def test_answers_leaves_no_answers_file_where_the_index_or_a_pick_fails(self):
+        for refused in ("index_repo", "file_outline"):
+            with self.assertRaisesRegex(SystemExit, "refused"):
+                self.answers_run(7, tools="compact", refused=refused)
+            self.assertEqual(self.left, ["answers.jsonl.partial"])
+        self.answers_run(7, tools="compact")
+        self.assertEqual(self.left, ["answers.jsonl"])
+
+    def test_a_compact_build_that_fails_or_still_runs_is_read_from_its_plain_line(self):
+        answers = iter([("/r: building, 901 s so far", False), ("/r: failed: no room - a call builds it again", False)])
+        asked = []
+
+        def ask(tool, arguments):
+            asked.append(tool)
+            return next(answers)
+
+        answer, failed = parity.wait_built(ask, "[repository /r]\n/r: building, 900 s so far", False, pause=0)
+        self.assertEqual((asked, failed), (["index_stats"] * 2, True))
+        self.assertIn("no room", answer)
+        built = "[repository /r]\n== .\nsrc/"
+        self.assertEqual(parity.wait_built(ask, built, False), (built, False))
+
+    def test_call_and_diffcall_start_servers_of_the_tool_set_they_are_given(self):
+        for argv in (["call", "a", str(self.tree)], ["diffcall", "a", "b", str(self.tree)]):
+            for flags, served in (([], "explicit"), (["--tools", "compact"], "compact")):
+                with mock.patch.object(sys, "argv", ["parity.py", *argv, "grep", "{}", *flags]), \
+                        mock.patch.object(parity, "Server", side_effect=SystemExit) as server, \
+                        self.assertRaises(SystemExit):
+                    parity.main()
+                self.assertEqual(server.call_args.args[1]["KARTTA_TOOLS"], served, argv)
+
+    def test_compare_and_diffcall_refuse_answers_files_of_two_tool_sets(self):
+        with tempfile.TemporaryDirectory(prefix="sets-selftest.") as held:
+            a, b = str(Path(held) / "a.jsonl"), str(Path(held) / "b.jsonl")
+            Path(a).write_text(json.dumps({"meta": {}}) + "\n")
+            Path(b).write_text(json.dumps({"meta": {"tools": "compact"}}) + "\n")
+            for argv in (["compare", a, b], ["diffcall", "a", "b", str(self.tree), "--from", a, b]):
+                err = io.StringIO()
+                with mock.patch.object(sys, "argv", ["parity.py", *argv]), contextlib.redirect_stderr(err), \
+                        self.assertRaises(SystemExit) as exited:
+                    parity.main()
+                self.assertEqual(exited.exception.code, 2)
+                self.assertIn(f"{a} holds answers of the explicit tool set, {b} of the compact set", err.getvalue())
 
     def test_answers_asks_find_callers_of_a_function_nested_in_a_function(self):
         callers, meta = self.answers_callers(0)
@@ -1045,9 +1137,10 @@ class Replay(unittest.TestCase):
         """`parity replay` of the answers file's find_callers calls, with `sample` as its sample command when given:
         its exit value, its lines, its stderr and the servers it started."""
         clock, started, real = [0.0], [], (replay.parity.Server, replay.time, replay.SAMPLE)
-        self.shown, self.asked = [], []
+        self.shown, self.asked, self.served = [], [], []
 
         def spawn(command, env):
+            self.served.append(env["KARTTA_TOOLS"])
             server = real[0]([sys.executable, str(self.server), *(["fail"] if command[0] == "kartta-bad" else [])], env)
             ask = server.call
 
@@ -1090,6 +1183,15 @@ class Replay(unittest.TestCase):
             "pass 1: calls=4 failed=1 sum_s=2.01 p50=900.0 p90=1100.0 max=1100.0 over_1000ms=1",
         ])
         self.assertEqual(self.shown, [1, 2, 3, 4])
+
+    def test_starts_servers_of_the_tool_set_the_answers_file_records(self):
+        self.replay()
+        self.assertEqual(self.served, ["explicit"])
+        calls = self.answers.read_text().partition("\n")[2]
+        self.answers = self.root / "compact.jsonl"
+        self.answers.write_text(json.dumps({"meta": {"tools": "compact"}}) + "\n" + calls)
+        self.replay("--other", "kartta-b")
+        self.assertEqual(self.served, ["compact"] * 2)
 
     def test_strides_over_the_calls_and_counts_past_the_bound_given(self):
         code, out, err, _ = self.replay("--stride", "3", "--bound", "20", passes=2)
