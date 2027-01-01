@@ -9,8 +9,9 @@ of main between the bases of the sides. Checks which commits of a range `dump bi
 workspace, with a stand-in for the dump, and that it refuses a range whose start is no first-parent ancestor of its end.
 Checks which
 keys `dump prune` removes from a throwaway cache of a throwaway repository, run through the router. Checks what
-`dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
-arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
+`dump one` gives its bin and what it refuses, and what `dump many` prints and skips, run through the router with a
+stand-in cargo whose bins write their arguments. It builds no real bin, and reads neither the machine's configuration
+nor its trees.
 """
 import contextlib
 import json
@@ -735,6 +736,61 @@ class FamiliesDumped(unittest.TestCase):
         done = self.families_of("--bin", "implementors,edges")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(done.stdout.splitlines()[-1], f"SAME=2 DIFF=0 tree={self.tree} bin=implementors,edges")
+
+    def many(self, *args, **env):
+        """The exit code of `dump many`, its rows and its stderr."""
+        done = subprocess.run([*self.families[:-1], "many", *args], capture_output=True, text=True,
+                              env=dict(self.env, **env))
+        return done.returncode, [line.split("\t") for line in done.stdout.splitlines()], done.stderr
+
+    def test_many_prints_the_dump_of_each_side_on_each_tree(self):
+        other = self.root / "many"
+        other.mkdir()
+        code, rows, err = self.many("--bin", "defs", f"a={self.base}", f"b={self.head}", "--", str(self.tree),
+                                    str(other))
+        self.assertEqual(code, 0, err)
+        self.assertEqual([row[:2] for row in rows], [[side, str(tree)] for tree in (self.tree, other) for side in "ab"])
+        self.assertEqual([Path(dump).parent.name for _, _, dump in rows],
+                         [self.key_of(self.base), self.key_of(self.head)] * 2)
+        self.assertTrue(all(Path(dump).read_text() == "caller\tcallee\n" for _, _, dump in rows))
+
+    def test_many_skips_a_tree_only_when_every_side_extracts_it_alike(self):
+        sides = (f"a={self.base}", f"b={self.head}", "--")
+        for rows_of, named in (("1", ["SKIPPED"]), ("self", ["a", "b"])):
+            with self.subTest(rows_of=rows_of):
+                tree = self.root / f"extracted-{rows_of}"
+                tree.mkdir()
+                code, rows, err = self.many("--skip-same-extracts", *sides, str(tree), STAND_IN_ROWS=rows_of)
+                self.assertEqual(code, 0, err)
+                self.assertEqual([row[0] for row in rows], named)
+        code, rows, err = self.many("--skip-same-extracts", f"a={self.base}", "--", str(self.tree))
+        self.assertEqual((code, rows), (2, []), err)
+
+    def test_many_dumps_a_commit_with_substitutions_from_a_worktree_it_removes(self):
+        before = self.git("worktree", "list")
+        for name, found in (("fits", "pub fn changed() {}"), ("stale", "pub fn absent() {}")):
+            (self.root / f"{name}.sub").write_text(f"path: crates/kartta-graph/src/lib.rs\n--- find\n{found}\n"
+                                                   "--- replace\npub fn substituted() {}\n")
+        code, rows, err = self.many(f"a={self.head}+{self.root / 'fits.sub'}", "--", str(self.tree))
+        self.assertEqual(code, 0, err)
+        self.assertRegex(Path(rows[0][2]).parent.name, f"^{self.key_of(self.head)}-[0-9a-f]{{8}}$")
+        code, rows, err = self.many(f"a={self.head}+{self.root / 'stale.sub'}", "--", str(self.tree))
+        self.assertEqual((code, rows), (2, []), err)
+        self.assertIn(f"stale.sub does not apply at {self.head}", err)
+        self.assertEqual(self.git("worktree", "list"), before)
+
+    def test_many_refuses_a_bin_dump_one_does_not_dump_and_a_side_without_a_name_or_a_revision(self):
+        for args, said in ((("--bin", "nothing", f"a={self.base}"), "invalid choice: 'nothing'"),
+                           (("a=",), "a= is not <side>=<rev|checkout>"),
+                           ((f"={self.base}",), f"={self.base} is not <side>=<rev|checkout>")):
+            with self.subTest(args=args):
+                code, rows, err = self.many(*args, "--", str(self.tree))
+                self.assertEqual((code, rows), (2, []), err)
+                self.assertIn(said, err)
+
+    def test_many_names_the_side_and_tree_whose_dump_failed(self):
+        code, rows, err = self.many("--bin", "calls", f"a={self.base}", "--", str(self.tree), STAND_IN_BUILD_FAILS="1")
+        self.assertEqual((code, rows), (1, [["a", str(self.tree), "FAILED"]]), err)
 
     def test_a_plan_names_what_it_would_dump_and_dumps_nothing(self):
         calls = self.root / "plan.calls"

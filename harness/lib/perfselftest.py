@@ -3,13 +3,13 @@
 
 Checks that the servers parity and eval start get KARTTA_UPDATE_CHECK=off, that `parity compare --timing` sums each
 tool's ms and lists the slow calls of two answers files, that `parity diffcall --from` asks again only the calls two
-answers files differ in, that `parity answers` asks find_callers of a body-local function, that `parity call --cost`
-reads a server's counters before and after the asks of its own session, through libproc on macOS, and what
-`parity perf` does before and around its builds, over throwaway trees under a temporary directory: it
-refuses a whole volume and a home directory, prints the tree's entry count before the first build, a line as each build
-starts, the first build's time, each build's load averages and its milliseconds from launch to the initialize answer,
-first among the medians, and stops at a build past --limit, naming its side
-and round; it runs each tree in each of --modes in turn, and refuses every tree when one must not be measured.
+answers files differ in, that `parity pair` reports each tree it compares, that `parity answers` asks find_callers of a
+body-local function, that `parity call --cost` reads a server's counters before and after the asks of its own session,
+through libproc on macOS, and what `parity perf` does before and around its builds, over throwaway trees under a
+temporary directory: it refuses a whole volume and a home directory, prints the tree's entry count before the first
+build, a line as each build starts, the first build's time, each build's load averages and its milliseconds from launch
+to the initialize answer, first among the medians, and stops at a build past --limit, naming its side and round; it
+runs each tree in each of --modes in turn, and refuses every tree when one must not be measured.
 The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
 limit runs against a stand-in server process. Through the router, `parity <command> --help` prints that command's own
 usage, and an action that has a file of its own prints that file's docstring, both without a configuration.
@@ -33,6 +33,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROUTER = Path(__file__).resolve().parent.parent / "harness"
 
@@ -880,6 +881,77 @@ class Perf(unittest.TestCase):
         callers, meta = self.answers_callers(1)
         self.assertIn({"name": "inner1", "languages": ["rust"]}, callers)
         self.assertIn({"name": "inner3", "languages": ["rust"]}, callers)
+
+    def pair(self, answer, *trees, out_dir=None):
+        """`parity pair` of the revisions base and tip over `trees`, with no build and a stand-in server whose index of
+        a tree reads `answer(binary, tree's name)`: its exit code, its lines and its out-dir."""
+        self.threads = threads = []
+
+        class Server:
+            def __init__(self, command, env):
+                threads.append(env["KARTTA_THREADS"])
+                self.binary = command[0]
+                self.dialect = parity.Dialect({"index_repo": {}})
+
+            def call(self, tool, arguments):
+                return answer(self.binary, Path(arguments["root"]).name) if tool == "index_repo" else "", False
+
+            def close(self):
+                return ""
+
+        out_dir = out_dir or Path(self.enterContext(tempfile.TemporaryDirectory(prefix="pair-selftest.")))
+        real, argv = (parity.Server, parity.built), sys.argv
+        parity.Server, parity.built = Server, lambda args: f"{args.rev}-bin"
+        sys.argv = ["parity.py", "pair", "base", "tip", str(out_dir), *trees]
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as end:
+                parity.main()
+        finally:
+            (parity.Server, parity.built), sys.argv = real, argv
+        return end.exception.code, out.getvalue().splitlines(), out_dir
+
+    def test_pair_ends_with_the_verdict_of_each_tree_and_keeps_their_reports(self):
+        code, lines, out_dir = self.pair(lambda binary, tree: f'<index of="{binary if tree == "b" else tree}"/>',
+                                         "t/a", "t/b", "t/c")
+        summary = lines[lines.index("== summary") + 1:]
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(":")[0] for line in summary], ["a", "b", "c"])
+        self.assertEqual([line.split()[-1] for line in summary], ["IDENTICAL", "DIFFERENT", "IDENTICAL"])
+        self.assertIn(" differ=1 ", summary[1])
+        self.assertEqual((out_dir / "summary.txt").read_text().splitlines(), summary)
+        self.assertIn('+<index of="tip-bin"/>', (out_dir / "b-compare.txt").read_text().splitlines())
+        self.assertNotIn('+<index of="tip-bin"/>', lines)
+
+    def test_pair_exits_2_at_an_answers_run_that_fails_and_names_its_tree_and_side(self):
+        code, lines, _ = self.pair(
+            lambda binary, tree: f'<index status="{"failed" if (tree, binary) == ("b", "tip-bin") else "ready"}"/>',
+            "t/a", "t/b", "t/c")
+        self.assertEqual(code, 2)
+        self.assertEqual(lines[-1], "b: the tip answers run failed")
+        self.assertTrue(lines[-2].startswith("a: calls: ") and lines[-2].endswith(" IDENTICAL"), lines)
+
+    def test_pair_exits_2_at_a_compare_that_fails_and_starts_no_other_tree(self):
+        with mock.patch.object(parity, "compare_report", side_effect=ValueError):
+            code, lines, out_dir = self.pair(lambda binary, tree: '<index status="ready"/>', "t/a", "t/b")
+        self.assertEqual((code, lines[-1]), (2, "a: the compare failed"))
+        self.assertEqual(list(out_dir.glob("b-*")), [])
+
+    def test_pair_exits_2_where_a_file_stands_at_its_out_dir(self):
+        taken = self.root / "taken"
+        taken.write_text("")
+        code, lines, _ = self.pair(lambda binary, tree: "", "t/a", out_dir=taken)
+        self.assertEqual((code, lines), (2, []))
+
+    def test_pair_gives_its_servers_two_threads_unless_told_another_count(self):
+        for given, sent in (((), "2"), (("--threads", "0"), "0")):
+            self.pair(lambda binary, tree: '<index status="ready"/>', "t/a", *given)
+            self.assertEqual(self.threads, [sent, sent])
+
+    def test_pair_refuses_two_trees_whose_files_would_share_names(self):
+        code, lines, _ = self.pair(lambda binary, tree: "", "t/a", "u/a")
+        self.assertEqual((code, lines), (2, []))
 
     def test_limit_defaults_to_1800_seconds(self):
         one_build, calls = stand_in()

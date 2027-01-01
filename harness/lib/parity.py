@@ -6,6 +6,7 @@ compare  diff two answers files, by tool, tracing queries one side could not ask
 perf     alternate two binaries building each tree, cold or warm, the first side flipping each round: build seconds,
          peak footprint, resident memory after the build
 rev      build a revision's release kartta-mcp in a detached worktree and print the binary's path
+pair     rev, answers and compare for a base and a tip over several trees
 call     index a tree and print the answers to a few calls, optionally repeated, to chase a difference by hand
 tools    list each MCP tool of a binary with its parameters, as `call` takes them
 diffcall ask two binaries on one tree one call, or each call two answers files differ in (--from), and list the
@@ -37,6 +38,7 @@ import sysconfig
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import harnesscfg
@@ -736,7 +738,7 @@ def compare_report(args, say):
     differ = set(differing(a, b))
     names = [name for group in args.mask for name in group.split(",") if name]
     names += COUNT_ATTRIBUTES if args.mask_counts else []
-    args.mask_text += [pattern for language in args.mask_graph for pattern in graph_masks(language)]
+    args.mask_text = args.mask_text + [pattern for language in args.mask_graph for pattern in graph_masks(language)]
     masked, drop = masker(names, args.mask_text), dropper(args.drop_lines)
     floored = {key for key in differ if args.mask_floor and a[key]["args"].get("min_confidence", "any") != "any"}
     unexplained, drops = set(), collections.defaultdict(lambda: [0, 0, 0])
@@ -1092,7 +1094,8 @@ def checkout_key(checkout):
     return f"{head[:12]}-{hashlib.sha256(changes).hexdigest()[:8]}" if changes else head[:12]
 
 
-def rev(args):
+def built(args):
+    """The path of the revision's binary, built where the cache holds none."""
     repo = Path(args.repo or harnesscfg.kartta())
     given, checkout = Path(args.rev).expanduser(), None
     if given.is_dir():
@@ -1113,15 +1116,13 @@ def rev(args):
     binary = target / "release" / built_name
     if binary.exists() and not args.force:
         os.utime(target)
-        print(binary)
-        return 0
+        return binary
     # constraint: every revision builds into one shared target under a lock, so the dependencies compile once and a
     # revision keeps only its 33 MB binary, where a target of its own took 575 MB
     shared = harnesscfg.cache("targets", "shared")
     with locked(harnesscfg.cache("targets", ".build.lock")):
         if binary.exists() and not args.force:
-            print(binary)
-            return 0
+            return binary
         worktree = checkout or Path(tempfile.gettempdir(), f"kartta-parity-{sha}")
         if checkout is None:
             # a run killed mid-build leaves its worktree, whose files nothing vouches for
@@ -1147,8 +1148,54 @@ def rev(args):
         partial = binary.with_name(binary.name + ".partial")
         shutil.copy2(shared / "release" / built_name, partial)
         partial.replace(binary)
-    print(binary)
-    return 0
+    return binary
+
+
+def rev(args):
+    print(built(args))
+
+
+# --- pair -------------------------------------------------------------------------------------------------------------
+
+
+def pair(args):
+    """`rev`, `answers` and `compare` for a base and a tip over several trees, each file named by the tree's last path
+    component. The last lines, also in summary.txt, hold each tree's call counts and verdict, so a caller that bounds
+    the output with `tail` keeps every tree."""
+    trees = {Path(tree).resolve().name: tree for tree in args.tree}
+    if len(trees) < len(args.tree):
+        print("parity pair: two trees share a last path component, which names their files", file=sys.stderr)
+        return 2
+    out = Path(args.out_dir)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        print(f"parity pair: no directory at {out}: {error}", file=sys.stderr)
+        return 2
+    summary, code, stage = [], 0, "the build"
+    try:
+        binaries = {side: built(argparse.Namespace(rev=revision, repo=None, example=None, force=False,
+                                                   jobs=args.threads))
+                    for side, revision in (("base", args.base), ("tip", args.tip))}
+        for name, tree in trees.items():
+            files = {side: str(out / f"{name}-{side}.jsonl") for side in binaries}
+            for side, binary in binaries.items():
+                stage = f"{name}: the {side} answers run"
+                answers(argparse.Namespace(**(vars(args) | {"binary": str(binary), "tree": tree, "out": files[side]})))
+            stage = f"{name}: the compare"
+            print(f"== {name}", flush=True)
+            report = out / f"{name}-compare.txt"
+            code = max(code, compare(argparse.Namespace(**(vars(args) | {"a": files["base"], "b": files["tip"],
+                                                                        "out": str(report)}))))
+            lines = report.read_text(encoding="utf-8").splitlines()
+            summary.append(f"{name}: {next(line for line in lines if line.startswith('calls: '))} {lines[-1]}")
+    except (Exception, SystemExit):
+        traceback.print_exc()
+        summary.append(f"{stage} failed")
+        code = 2
+    print("== summary", *summary, sep="\n")
+    (out / "summary.txt").write_text("\n".join(summary) + "\n")
+    return code
 
 
 # --- call -------------------------------------------------------------------------------------------------------------
@@ -1365,16 +1412,10 @@ def main():
     parser = argparse.ArgumentParser(prog="parity.py", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    command = commands.add_parser("answers", help="run the query plan against one binary and tree")
-    command.add_argument("binary")
-    command.add_argument("tree")
-    command.add_argument("out")
+    plan = command = argparse.ArgumentParser(add_help=False)
     command.add_argument("--stride", type=int, default=20, help="outline every Kth file of each language (default 20)")
     command.add_argument("--sample", type=int, default=120,
                          help="callables sampled per language; types and data get half each (default 120)")
-    command.add_argument("--threads", type=int,
-                         help="KARTTA_THREADS for the server (default: unset, every core); a run on another count "
-                              "tests that answers do not depend on the thread count")
     command.add_argument("--grep-index", choices=["memory", "file", "mmap"],
                          help="KARTTA_GREP_INDEX for the server (default: none); compare only against a run with the "
                               "same storage, since grep answers then carry ruled_out=")
@@ -1383,9 +1424,14 @@ def main():
     command.add_argument("--below", metavar="REL",
                          help="after the plan, index the tree's directory REL as a root of its own and ask its stats, "
                               "a glob and a listing: how a root below its repository's top is read (default: none)")
-    command = commands.add_parser("compare", help="diff two answers files")
-    command.add_argument("a")
-    command.add_argument("b")
+    command = commands.add_parser("answers", parents=[plan], help="run the query plan against one binary and tree")
+    command.add_argument("binary")
+    command.add_argument("tree")
+    command.add_argument("out")
+    command.add_argument("--threads", type=int,
+                         help="KARTTA_THREADS for the server (default: unset, every core); a run on another count "
+                              "tests that answers do not depend on the thread count")
+    report = command = argparse.ArgumentParser(add_help=False)
     command.add_argument("--show", type=int, default=3, help="differences printed per tool (default 3)")
     command.add_argument("--lines", type=int, default=80,
                          help="diff lines printed per difference, or record lines per tag and kind under --records "
@@ -1417,12 +1463,26 @@ def main():
                               "then counts per tool the lines deleted from each side's differing answers (drop-a, "
                               "drop-b) and the answers that differ under every other mask and compare equal once "
                               "the lines are deleted (drop-only)")
-    command.add_argument("--out", metavar="FILE",
-                         help="write the whole report to FILE, once both answers files are read, and print it "
-                              "without the per-call diffs or records")
     command.add_argument("--records", action="store_true",
                          help="print for each differing call, in place of its diff, the record lines only one side "
                               "holds once masked, grouped by tag and kind as diffcall groups them")
+    command = commands.add_parser("compare", parents=[report], help="diff two answers files")
+    command.add_argument("a")
+    command.add_argument("b")
+    command.add_argument("--out", metavar="FILE",
+                         help="write the whole report to FILE, once both answers files are read, and print it "
+                              "without the per-call diffs or records")
+    command = commands.add_parser("pair", parents=[plan, report],
+                                  help="rev, answers and compare for a base and a tip over several trees",
+                                  epilog="Exit 2 when a build, an answers run or a compare failed, which ends the run, "
+                                         "else 1 when a tree reads DIFFERENT.")
+    command.add_argument("base", help="a revision, as rev takes one")
+    command.add_argument("tip")
+    command.add_argument("out_dir", help="the directory of each tree's <tree>-base.jsonl and <tree>-tip.jsonl, its "
+                                         "whole compare report <tree>-compare.txt, and summary.txt")
+    command.add_argument("tree", nargs="+")
+    command.add_argument("--threads", type=int, default=2,
+                         help="KARTTA_THREADS for both servers, and the cargo jobs of both builds (default 2)")
     command = commands.add_parser("perf", help="alternate two binaries building each tree")
     command.add_argument("binary_a")
     command.add_argument("binary_b")
@@ -1485,7 +1545,7 @@ def main():
                          help="also print a diff of the whole answers, for a note or a text that moved")
     command.add_argument("--threads", type=int, help="KARTTA_THREADS for the servers (default: unset, every core)")
     args = parser.parse_args()
-    handler = {"answers": answers, "compare": compare, "perf": perf, "rev": rev, "call": call,
+    handler = {"answers": answers, "compare": compare, "perf": perf, "rev": rev, "pair": pair, "call": call,
                "tools": tools, "diffcall": diffcall}[args.command]
     sys.exit(handler(args) or 0)
 

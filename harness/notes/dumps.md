@@ -48,7 +48,7 @@
   the run removes as it exits, so a candidate needs no worktree of its own. Its key is a checkout's, HEAD plus the
   changes, so a later run with the same substitutions on the same commit reuses the bins and dumps. A substitution that
   does not apply stops the run with exit 2 before any dump.
-  Build progress is mixed into its output: select the dumps with `rg '^<side> '`, not `tail`.
+  Build progress is mixed into its output: select the dumps with `rg '^<side>\t'`, not `tail`.
 - A script that starts several harness commands and returns before they end may run only the first: await each
   command inside the script that starts it, or give one `dump many` every side and tree.
 - `dump recount <bin> <language> <base> <head> <threads> <tree>...` feeds both sides of each tree to `edges delta`.

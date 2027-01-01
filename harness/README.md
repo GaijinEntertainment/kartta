@@ -354,9 +354,10 @@ harness/
 - zsh expands a word that starts with `=` as a command path: `echo ==== done` fails. Quote it.
 - macOS has no `timeout` and no `fd`: give the caller its own timeout, and use `rg --files` or `find`.
 - zsh applies a history modifier after a variable: `"$SHA:refs/..."` takes `:r`, so write `"${SHA}:refs/..."`.
-- A long command piped to `tail` or `rg` holds its lines until it ends: `mutate`, `gates`, `dump many` and
-  `parity pair` print nothing on stdout until then; `dump many` names each dump on stderr as it starts. Use
-  `rg --line-buffered`, or read the file a command writes.
+- A long command piped to `tail` or `rg` holds its lines until it ends, and `mutate` and `gates` print nothing on
+  stdout until then. `dump many` writes each row as its dump ends, and `parity pair` a line as it has each tree's
+  answers; `dump many` also names each dump on stderr as it starts. Use `rg --line-buffered`, or read the file a
+  command writes.
 - `cc -x c - archive.a` compiles the archive as C, because `-x` holds for every later input: put `-x none` first.
 - A wait of `[ $(rg -c ...) -ge N ]` fails on zero matches, because `rg -c` prints nothing then: write
   `n=$(rg -c ...); [[ ${n:-0} -ge N ]]`.

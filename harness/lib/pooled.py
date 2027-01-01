@@ -5,14 +5,14 @@ covers each tree in proportion to the pairs it moves.
 usage: harness edges pooled <base.tsv>=<head.tsv>[@<root>]... [--show added|removed|moved] [--sample N=30] [--seed S]
            [--tier T[,T...]|T+] [--from-tier T[,T...]|T+] [--target REGEX] [--exclude-path REGEX]... [--source REGEX]
            [--target-decl REGEX] [--owners N] [--out FILE] [--verdicts FILE] [--context BIN]
-       dumps.sh ... <base-side>=<rev> <head-side>=<rev> -- <tree>... | rg '^(base-side|head-side|SKIPPED)\t'
-           | pooled.py --from - ...
+       harness dump many ... <base-side>=<rev> <head-side>=<rev> -- <tree>...
+           | rg '^(base-side|head-side|SKIPPED)\t' | harness edges pooled --from - ...
 
 Each argument pairs two `edges` or `sites` dumps of one tree, with the tree's root after `@` to print each sampled
 pair's source line. Prints the added, removed and moved pools of each tree and of all of them, each through the same
 filters, then N pairs drawn from the union of the --show pools, each tagged
 with its tree and, as delta.py prints it, what its line binds on the other side. --from reads the pairs from the lines
-of a dumps.sh run, a file or `-`, the first side named being the base, and counts its `SKIPPED` rows, the trees
+of a dump many run, a file or `-`, the first side named being the base, and counts its `SKIPPED` rows, the trees
 `--skip-same-extracts` dumped no pair for, as `skipped_trees`. --target keeps the pairs whose target's qualified
 name matches (on an `includes` dump, the included file's path), for a pool one target dominates; --tier keeps the pairs
 at a confidence of the side the pool reads, the base for removed pairs and the head otherwise, and --from-tier those at
@@ -103,7 +103,7 @@ def earlier_verdicts(path):
 
 
 def listed_pairs(listing):
-    """The `<base>=<head>@<root>` pairs of a dumps.sh listing, whose lines are tab-separated `<side> <tree> <dump>`,
+    """The `<base>=<head>@<root>` pairs of a dump many listing, whose lines are tab-separated `<side> <tree> <dump>`,
     and the number of its `SKIPPED` rows, the trees `--skip-same-extracts` dumped no pair for."""
     sides, trees, skipped = [], {}, 0
     with (sys.stdin if listing == "-" else open(listing, encoding="utf-8")) as lines:
@@ -123,7 +123,7 @@ def listed_pairs(listing):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pairs", nargs="*", metavar="BASE=HEAD[@ROOT]")
-    parser.add_argument("--from", dest="listing", metavar="FILE", help="the lines of a dumps.sh run, or - for stdin")
+    parser.add_argument("--from", dest="listing", metavar="FILE", help="the lines of a dump many run, or - for stdin")
     parser.add_argument("--show", default="added", choices=["added", "removed", "moved"])
     parser.add_argument("--sample", type=int, default=30)
     parser.add_argument("--seed", type=int, default=203)
