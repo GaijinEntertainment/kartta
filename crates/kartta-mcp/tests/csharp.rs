@@ -2717,6 +2717,32 @@ fn a_read_binds_a_type_a_static_using_inside_the_namespace_imports_before_an_enc
 }
 
 #[test]
+fn a_bare_read_binds_the_field_of_its_own_class_and_not_of_an_imported_class_of_that_name() {
+    let watch = |namespace: &str, using: &str| {
+        format!(
+            "{using}namespace {namespace};\n\npublic class Watch\n{{\n    private int _count;\n\n    \
+             public int Read() {{ return _count; }}\n}}\n"
+        )
+    };
+    let (model, view) = (
+        watch("Fx.Model", ""),
+        watch("Fx.View", "using Fx.Model;\n\n"),
+    );
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            ("Model/Watch.cs", &model),
+            ("View/Watch.cs", &view),
+        ],
+        &["Fx.Model.Watch._count", "Fx.View.Watch._count"]
+            .map(|name| ("find_references", json!({ "name": name }))),
+    );
+
+    assert!(!answers[0].contains("Fx.View.Watch.Read"), "{answers:?}");
+    assert!(answers[1].contains("Fx.View.Watch.Read"), "{answers:?}");
+}
+
+#[test]
 fn a_property_whose_accessor_has_a_body_and_no_caller_says_no_read_or_write_binds_it() {
     let answers = answers(
         &[(
