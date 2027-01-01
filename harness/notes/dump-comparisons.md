@@ -55,16 +55,19 @@ figure is judged on.
   `right`, `wrong` and `unsettled`, and the share of the right rows among the settled ones, then each reason of the
   unsettled rows with its count, then N wrong rows of each side with what the language names and their source line. Its
   `--help` gives the rules; `/dev/null` as the base judges a whole dump. Each probe reads the sources of the tree alone,
-  so a name that comes from a package the tree does not hold is unsettled in TypeScript. `edges judge-selftest` checks
-  it, and skips a language whose compiler `setup compilers` has not fetched.
+  so a name that comes from a package the tree does not hold is unsettled in TypeScript and C#. `edges judge-selftest`
+  checks it, and skips a language whose compiler `setup compilers` has not fetched.
   - TypeScript and JavaScript: the checker of the pinned TypeScript, one program per nearest `tsconfig.json` or
     `jsconfig.json`. A narrowed value of a union names the members of the arms that are left.
+  - C#: the pinned Roslyn, with every C# file of the tree in one compilation on the reference assemblies of its SDK. It
+    reads no project file, so it parses under the symbols of a current .NET, and a line that `#if` leaves out under them
+    is unsettled. A row bound to a definition that `#if` leaves out is judged by the one that the build holds.
   - Python: the syntax alone, by the interpreter that runs the harness. It settles a name of a scope, of an import or of
     a class on the method resolution order; a member of any other value is unsettled.
   - The cost of a probe, as the lowest and the median seconds of 4 runs in turn and the median peak of the private
-    bytes, on Windows: TypeScript on vscode (11,784 entries, 37,435 rows) 19.8 s, 20.4 s and 3,017 MB; Python on django
-    (10,135 entries, 7,470 rows) 7.1 s, 7.2 s and 473 MB, and on sympy (2,303 entries, 17,764 rows) 17.0 s, 17.1 s and
-    1,209 MB.
+    bytes, on Windows: TypeScript on vscode (11,784 entries, 37,435 rows) 19.8 s, 20.4 s and 3,017 MB; C# on masstransit
+    (6,175 entries, 1,343 rows) 2.4 s, 2.6 s and 407 MB; Python on django (10,135 entries, 7,470 rows) 7.1 s, 7.2 s and
+    473 MB, and on sympy (2,303 entries, 17,764 rows) 17.0 s, 17.1 s and 1,209 MB.
 - `edges between <edges.tsv> [--caller-path RE --callee-path RE --tier T[,T...]|T+ --source RE --root TREE]`: the
   pairs one dump holds between two parts of a tree, with the caller files, a count per confidence and the most-bound
   callees. `--source` keeps the pairs whose call line matches, over the whole dump rather than a delta's pool, and

@@ -178,6 +178,7 @@ def unpack(path, url, sha256, root):
         if got != sha256:
             harnesscfg.fail(f"{url}: sha256 {got}, not the pinned {sha256}; nothing was unpacked")
         subprocess.run(["tar", "-xf", str(archive), "-C", str(part)], check=True)
+        archive.unlink()
         (part / root / ".sha256").write_text(f"{sha256}\n")
         (part / root).rename(path)
     finally:

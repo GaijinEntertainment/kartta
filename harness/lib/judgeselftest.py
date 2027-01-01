@@ -3,8 +3,8 @@
 
 Runs `edges judge` per language over a small tree and two dumps that hold a right, a wrong and an unsettled row of each
 side, as `calls` and `sites` write them, and checks the table, the reasons and the wrong rows it draws. Then it checks
-what each language's probe names for the constructs of the language. TypeScript is skipped, with a line that says why,
-where `harness setup compilers` has not fetched what runs it; Python needs no configuration.
+what each language's probe names for the constructs of the language. TypeScript and C# are skipped, with a line that
+says why, where `harness setup compilers` has not fetched what runs them; Python needs no configuration.
 """
 import subprocess
 import sys
@@ -133,6 +133,58 @@ class TypeScript(Judged):
             lines = self.judge("typescript", [], [row(name, at, line) for line in (6, 7, 8)]).stdout.splitlines()
             self.assertEqual(lines[1], added)
             self.assertIn("app.ts:8 value" if name == "value" else "app.ts:6 other", " ".join(lines[5:]))
+
+
+class CSharp(Judged):
+    @classmethod
+    def setUpClass(cls):
+        skip_unless_fetched("csharp", "dotnet")
+
+    def test_a_row_of_each_side_gets_each_verdict(self):
+        self.write({
+            "tree/Box.cs": "public class Box\n{\n    public Box(int size) { }\n    public Box(string name) { }\n}\n",
+            "tree/Use.cs": "public class Use\n{\n    void Run()\n    {\n" + "        new Box(1);\n" * 6
+                           + "        new Box(Lost.Size);\n" * 3 + "    }\n}\n",
+        })
+        drawn = self.check_each_verdict(
+            "csharp",
+            lambda line, name, at: f"Use.cs\tUse.Run\t3\t{line}\tBox\t<none>\ttrue\tBox.cs\t{name}\t{at}\t85\n",
+            range(5, 11), range(11, 14), ("Box.Box", 3), ("Box.Box", 4), "no one symbol: OverloadResolutionFailure")
+        self.assertEqual(drawn[:3], [
+            "wrong added: 1 of 1, seed 203",
+            "Use.cs:6 Box -> Box.Box @ Box.cs:4; the language names Box.cs:3, Box.cs:1",
+            "    | new Box(1);",
+        ])
+
+    def test_roslyn_names_calls_constructions_and_uses(self):
+        self.write({
+            "tree/Shop.cs": "namespace Shop;\npublic partial class Shelf\n{\n    public int Size { get; set; }\n"
+                            "    public void Put(int item) { }\n    public void Put(string item) { }\n}\n"
+                            "public static class Extensions\n{\n    public static void Fill(this Shelf shelf) { }\n}\n"
+                            "public class Low(int level);\npublic class High\n{\n    public High(int level) { }\n}\n",
+            "tree/Part.cs": "namespace Shop;\npublic partial class Shelf\n{\n    [Obsolete]\n    private int\n"
+                            "        held;\n    int Read() => held;\n}\n",
+            "tree/Use.cs": "using Shop;\npublic class Use : Low\n{\n    Use() : base(1) { }\n    void Run()\n    {\n"
+                           "        Shelf shelf = new();\n        shelf.Put(\"a\");\n        shelf.Fill();\n"
+                           "        shelf.Size = 1;\n        shelf.Gone();\n        new List<Shelf>();\n#if LEFT_OUT\n"
+                           "        shelf.Put(1);\n#endif\n    }\n}\n[Mark]\n"
+                           "public class Top(int level) : High(level);\n"
+                           "public class MarkAttribute : System.Attribute { }\n",
+        })
+        self.check_names("csharp", "Use.cs", {
+            (2, "Low"): ([("Shop.cs", 12)], None),
+            (4, "Low"): ([("Shop.cs", 12)], None),
+            (7, "Shelf"): ([("Shop.cs", 2), ("Part.cs", 2)], None),
+            (8, "Put"): ([("Shop.cs", 6)], None),
+            (9, "Fill"): ([("Shop.cs", 10)], None),
+            (10, "Size"): ([("Shop.cs", 4)], None),
+            (11, "Gone"): ([], "its symbol is not found, as where a package is not installed"),
+            (12, "List"): ([], None),
+            (14, "Put"): ([], "the line writes no name, as under an #if that the build leaves out"),
+            (18, "MarkAttribute"): ([("Use.cs", 20)], None),
+            (19, "High"): ([("Shop.cs", 13), ("Shop.cs", 15)], None),
+        })
+        self.check_names("csharp", "Part.cs", {(7, "held"): ([("Part.cs", 4, 6)], None)})
 
 
 class Python(Judged):
