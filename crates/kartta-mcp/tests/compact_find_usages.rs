@@ -1663,6 +1663,66 @@ fn a_span_counts_the_uses_of_a_type_that_the_reach_of_its_edit_leaves_out() {
 }
 
 #[test]
+fn exact_counts_the_uses_beside_the_calls_of_a_span_as_it_lists_them_by_name() {
+    let tree = tree(&[
+        (
+            "a.ts",
+            "export class Conf {\n  x = 1;\n}\nexport const LIMIT = 1;\n",
+        ),
+        (
+            "b.ts",
+            "import { Conf } from \"./a\";\n\nexport function reg() {\n  return [Conf];\n}\n",
+        ),
+        (
+            "c.ts",
+            "export class Kept {\n  x = 1;\n}\nexport function own() {\n  return [Kept];\n}\n",
+        ),
+        (
+            "d.ts",
+            "import { Kept } from \"./c\";\n\nexport function far() {\n  return [Kept];\n}\n",
+        ),
+        (
+            "e.ts",
+            "export function once() {\n  return 1;\n}\nexport function near() {\n  return [once];\n}\n",
+        ),
+        (
+            "f.ts",
+            "import { once } from \"./e\";\n\nexport function off() {\n  return [once];\n}\n",
+        ),
+    ]);
+    let mut client = compact(tree.path());
+    let left_out = "\nexact left out 1 use bound loosely; a call without it lists every use";
+    let uses = "of it beside calls, outside its own lines, which the reach leaves out";
+    let reads = "of it as a value, through which code may call it";
+
+    for (name, span, kept, every_use, beside) in [
+        ("Conf", "a.ts:1-3", 0, "\n1 use ", uses),
+        ("Kept", "c.ts:1-3", 1, "\n2 uses ", uses),
+        ("once", "e.ts:1-3", 1, "\n2 reads ", reads),
+    ] {
+        let mut ask = |of: &str, exact: bool| {
+            let arguments = json!({"of": of, "exact": exact});
+            usages(&mut client, tree.path(), &arguments)
+        };
+        let (named, spanned, every) = (ask(name, true), ask(span, true), ask(span, false));
+
+        assert!(named.contains(left_out), "{named}");
+        assert_eq!(named.matches("  [read in ").count(), kept, "{named}");
+        assert!(spanned.contains(left_out), "{spanned}");
+        assert_eq!(spanned.matches(beside).count(), kept, "{spanned}");
+        assert_eq!(
+            spanned.matches("\n1 use of it").count() + spanned.matches("\n1 read of it").count(),
+            kept,
+            "{spanned}"
+        );
+        assert!(
+            every.contains(&format!("{every_use}{beside}")) && !every.contains("exact left out"),
+            "{every}"
+        );
+    }
+}
+
+#[test]
 fn a_span_names_the_files_whose_file_level_code_uses_a_definition() {
     let tree = tree(&[
         (

@@ -199,6 +199,9 @@ pub struct SegmentSymbol<'g> {
     /// ([`TypeUses::Nowhere`](kartta_lang::TypeUses::Nowhere)) leaves its reads as a value alone to count. 0 for a
     /// symbol of any other kind.
     pub type_uses: usize,
+    /// Of the uses [`value_reads`](Self::value_reads) or [`type_uses`](Self::type_uses) counts, those bound below
+    /// [`SAME_FILE`](crate::confidence::SAME_FILE), which are not certain.
+    pub loose_uses: usize,
     /// The files whose top level, outside every definition, calls or uses its name and sees it, at the confidence floor
     /// or above, as [`References::file_scope`](crate::References::file_scope) lists them: neither the direct calls nor
     /// the blast hold them.
@@ -376,8 +379,8 @@ impl<'g> Analysis<'g> {
         let outgoing = self.calls.callees_of(root, Parts::ALL);
         let unresolved = self.calls.unresolved() - unresolved_before;
         let blast = self.blast(at, includers, dependents_of);
-        let value_reads = self.calls.value_reads(root, floor);
-        let type_uses = self.calls.type_uses(root, floor);
+        let (value_reads, loose_reads) = self.calls.value_reads(root, floor);
+        let (type_uses, loose_type_uses) = self.calls.type_uses(root, floor);
         let ambiguous = self.calls.ambiguous_calls(root);
         let (file_scope, file_scope_below_confidence) =
             self.graph.file_scope_of(&self.calls, root, floor);
@@ -395,6 +398,7 @@ impl<'g> Analysis<'g> {
             blast,
             value_reads,
             type_uses,
+            loose_uses: loose_reads + loose_type_uses,
             file_scope,
             file_scope_below_confidence,
         }
