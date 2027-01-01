@@ -21,7 +21,7 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::{JsonObject, MetaObject};
 use serde_json::{Value, json};
 
-use super::{GREP_LINE_BYTES, Server, answer_from};
+use super::{GREP_LINE_BYTES, Server, query};
 use crate::languages::CATALOG;
 use crate::paths::GLOB_CHARACTERS;
 use crate::render::{ECHOED_BYTES, UnrecordedDefinitions, echoed, unrecorded_definition_lines};
@@ -61,6 +61,9 @@ pub(super) const BUILD_WAIT: Duration = Duration::from_mins(15);
 const NO_REPOSITORY: &str = "no repository to answer for - the server has no default repository; pass root, the \
                              absolute path of a repository or a git worktree, or launch kartta-mcp in the repository \
                              or with it as its argument";
+
+/// The call that reads the tree of an index again, as a compact answer names it.
+const REREAD: &str = "index_stats with root and refresh: true";
 
 /// What every compact tool's schema says of `root`.
 const ROOT: &str =
@@ -125,7 +128,8 @@ impl Server {
         let (held, dropped) = self.held_or_built(root).await?;
         text.push_str(&match held {
             Ok(served) => {
-                match answer_from(Arc::clone(&served), move |indexed| Ok(answer(indexed))).await {
+                let answer = move |indexed: &Indexed| Ok(answer(indexed));
+                match query(Arc::clone(&served), REREAD, answer).await {
                     Err(error) if served.is_broken() => {
                         index_stats::render::broken(&served, &error)
                     }
@@ -439,6 +443,10 @@ mod tests {
         (server, held)
     }
 
+    /// The line that ends an answer of the unwatched index of a server `holding` built.
+    const UNFOLLOWED: &str = "\nthe index does not follow the tree, so what changed since it last read the tree is \
+                              missing here - call index_stats with root and refresh: true";
+
     /// The line a call ends with when its build dropped `first`, the root `holding` built.
     fn dropping(first: &Path) -> String {
         format!(
@@ -472,7 +480,9 @@ mod tests {
         let dropped = dropping(first.path());
         assert_eq!(
             answer,
-            Ok(format!("[repository {shown}]\n{shown}{dropped}"))
+            Ok(format!(
+                "[repository {shown}]\n{shown}{UNFOLLOWED}{dropped}"
+            ))
         );
     }
 
@@ -498,7 +508,10 @@ mod tests {
 
         assert!(early.is_err(), "the call answered before the build ended");
         let shown = second.path().display();
-        assert_eq!(answer, Ok(format!("[repository {shown}]\n{shown}")));
+        assert_eq!(
+            answer,
+            Ok(format!("[repository {shown}]\n{shown}{UNFOLLOWED}"))
+        );
         assert_eq!(
             launched.await.unwrap(),
             None,

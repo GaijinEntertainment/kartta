@@ -287,7 +287,7 @@ impl Server {
     where
         F: FnOnce(&Indexed) -> Result<String, String> + Send + 'static,
     {
-        answer_from(self.roots.current(root)?, answer).await
+        query(self.roots.current(root)?, "refresh", answer).await
     }
 }
 
@@ -317,6 +317,30 @@ fn drop_null_defaults(value: &mut serde_json::Value) {
         serde_json::Value::Array(items) => items.iter_mut().for_each(drop_null_defaults),
         _ => {}
     }
+}
+
+/// Answers a query as [`answer_from`] does. While the index does not follow its tree, the answer, an error included,
+/// ends with a line that says so and names `reread`, the call that reads the tree again.
+async fn query<F>(served: Arc<Served>, reread: &'static str, answer: F) -> Result<String, String>
+where
+    F: FnOnce(&Indexed) -> Result<String, String> + Send + 'static,
+{
+    answer_from(served, move |indexed| {
+        let answered = answer(indexed);
+        if indexed.watch.off.is_none() {
+            return answered;
+        }
+        let ended = |mut text: String| {
+            text.push_str(
+                "\nthe index does not follow the tree, so what changed since it last read the tree is missing here - \
+                 call ",
+            );
+            text.push_str(reread);
+            text
+        };
+        answered.map(ended).map_err(ended)
+    })
+    .await
 }
 
 /// Answers a query from `served` on a blocking thread, and on the index's own threads.

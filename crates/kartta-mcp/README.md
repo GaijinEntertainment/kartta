@@ -155,6 +155,8 @@ walks the tree, and the index refreshes itself from each change, those made whil
 says whether the index follows the tree, or why not: `KARTTA_WATCH` turned it off, the inotify watch limit is too low
 for the tree's directories, the notifications stopped, or the platform has none.
 
+While the watch is off, each query answer carries, after its text, a line that says so and names the call that reads
+the tree again.
 If the watch is off or misses a change, call `index_stats` with `root` set to the absolute path of one indexed
 repository and `refresh: true`. It walks that repository, then reports its state and the refresh error count. An
 ordinary query or status check does not ask for a refresh. In the explicit set, use `refresh` for the whole tree or for

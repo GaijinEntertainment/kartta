@@ -161,7 +161,12 @@ mod tests {
             .await;
         let listed = server.compact_index_stats(JsonObject::new()).await;
 
-        assert_eq!(answer, Ok(format!("[repository {root}]\n1")));
+        assert!(
+            answer
+                .as_ref()
+                .is_ok_and(|answer| answer.starts_with(&format!("[repository {root}]\n1\n"))),
+            "{answer:?}"
+        );
         assert!(
             listed
                 .as_ref()
