@@ -488,10 +488,45 @@ fn only_a_receiver_written_as_one_class_ends_in_the_scope_operator() {
 }
 
 #[test]
-fn a_qualified_function_call_calls_its_last_segment() {
-    let raw = extract(b"<?php\nfunction caller() {\n    \\strlen(\"x\");\n    App\\Helper\\run();\n    plain();\n}\n");
+fn a_function_call_records_the_full_name_that_its_file_settles() {
+    let raw = extract(
+        br"<?php
+namespace App;
+use Lib\Text as T;
+use function Lib\help;
+use function Lib\{assist as Aid, aide};
+use const Lib\LIMIT;
+function caller() {
+    \strlen('x');
+    Helper\run();
+    t\trim();
+    namespace\own();
+    HELP();
+    aid();
+    aide();
+    limit();
+    plain();
+}
+namespace Other;
+function later() { help(); }
+",
+    );
 
-    assert_eq!(callees(&raw.calls), ["strlen", "run", "plain"]);
+    assert_eq!(
+        callees(&raw.calls),
+        [
+            r"\strlen",
+            r"\App\Helper\run",
+            r"\Lib\Text\trim",
+            r"\App\own",
+            r"\Lib\help",
+            r"\Lib\assist",
+            r"\Lib\aide",
+            "limit",
+            "plain",
+            "help"
+        ]
+    );
 }
 
 #[test]
@@ -511,7 +546,7 @@ include "$base/x.php";
     );
 
     assert_eq!(symbol(&extraction.symbols, "C").parents, ["Base"]);
-    assert_eq!(callees(&extraction.calls), ["X", "__construct", "helper"]);
+    assert_eq!(callees(&extraction.calls), ["X", "__construct", r"\helper"]);
     assert_eq!(includes(&extraction), Vec::<&str>::new());
 }
 

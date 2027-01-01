@@ -111,7 +111,8 @@ pub struct Unbound<'g> {
     pub caller: Definition<'g>,
     /// The one-based line of the call.
     pub line: u32,
-    /// The callee as the call writes it, without the separator that starts a call written from the root.
+    /// The callee as the call writes it, without the separator that starts a call written from the root, or the full
+    /// name from the root where the language's [`FreeFunctions`](kartta_lang::FreeFunctions) reads one.
     pub callee: &'g str,
     /// The receiver the cascade binds the call through, as the extraction spells it under the language's
     /// [`Receivers`](kartta_lang::Receivers) convention: where receivers are
@@ -153,7 +154,8 @@ pub struct CallSite<'g> {
     pub caller: Definition<'g>,
     /// The one-based line of the call.
     pub line: u32,
-    /// The callee as the call writes it, without the separator that starts a call written from the root.
+    /// The callee as the call writes it, without the separator that starts a call written from the root, or the full
+    /// name from the root where the language's [`FreeFunctions`](kartta_lang::FreeFunctions) reads one.
     pub callee: &'g str,
     /// The receiver as the extraction spells it under the language's [`Receivers`](kartta_lang::Receivers)
     /// convention, a path of calls or of fields or a union as written, a receiver on a class without the separator

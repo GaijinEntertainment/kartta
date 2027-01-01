@@ -5,10 +5,10 @@ use std::rc::Rc;
 use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::{
-    BareReceivers, CallableRole, CallsOnValues, FILE_SCOPE, FreeFunctions, Implements,
-    InheritedMembers, MemberCalls, NamedMemberCalls, NamespaceTypes, NestedFunctions,
-    ParentSpelling, ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers,
-    UntypedOwners, ValueUses, path,
+    BareReceivers, CallableRole, CallsOnValues, FILE_SCOPE, Implements, InheritedMembers,
+    MemberCalls, NamedMemberCalls, NamespaceTypes, NestedFunctions, ParentSpelling,
+    ReceiverMembers, Receivers, SymbolKind, TypeParts, UnlistedReceivers, UntypedOwners, ValueUses,
+    path,
 };
 
 use crate::aliases::split_scope;
@@ -1592,10 +1592,8 @@ impl Cascade<'_> {
                 Shape::Inherited(_) => true,
                 _ => false,
             };
-        let names_a_function = self.conventions.free_functions == FreeFunctions::OwnNamespaceFirst
-            && matches!(shape, Shape::Free);
 
-        if lookup_finds_first || names_a_function {
+        if lookup_finds_first {
             self.is_one_counted(shape, first, admitted)
         } else {
             self.is_one_counted(shape, first, candidates)

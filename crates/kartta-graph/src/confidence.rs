@@ -21,6 +21,9 @@
 /// file or, through the imports of that file in turn, of another.
 pub const IMPORT: u8 = 95;
 /// A callee or a namespace's value written qualified binds the symbol of that qualified name.
+///
+/// Under [`FreeFunctions::OwnNamespaceFirst`](kartta_lang::FreeFunctions::OwnNamespaceFirst), a bare call binds here
+/// the one function of its full name in a namespace.
 pub const QUALIFIED: u8 = 90;
 /// A callee written with more scopes or fewer than a qualified name keeps binds by its trailing owner and name.
 ///

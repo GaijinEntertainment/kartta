@@ -42,6 +42,10 @@ A static call's scope written as a bare name other than `self`, `static` and `pa
 a class the graph does not hold, `Mockery::mock()`, binds only through the file's `use` imports and includes, never a
 namesake method found by its name alone. A variable or an expression scope is not read so.
 
+A function call binds a function by its full name, as PHP does. `\App\run()` and a name that a `use function` imports
+mean one function. A plain `run()` means the one of the caller's namespace, or else the one outside every namespace. A
+function of the same last name in another namespace binds no such call.
+
 A callable named by a string or an array is a use of what it names: a string in the callable argument of a builtin or
 a WordPress hook that takes one, `usort($a, 'cmp')` or `add_action('init', 'boot')`, and an array of a class and a
 method, `[$this, 'render']` or `[Cache::class, 'flush']`.

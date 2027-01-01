@@ -1,5 +1,5 @@
-//! What a PHP call by a plain name binds: a function, whatever methods share the name, the one of the caller's own
-//! namespace before the global one.
+//! What a PHP function call binds: the function of the full name that PHP gives the call, whatever methods, classes and
+//! functions of other namespaces share its last segment.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -122,7 +122,7 @@ class Page {
 
     assert_eq!(
         bound(&engine, "app/Page.php"),
-        [(6, "lib/assist.php".to_owned(), r"Lib\assist".to_owned(), 60)]
+        [(6, "lib/assist.php".to_owned(), r"Lib\assist".to_owned(), 90)]
     );
 }
 
@@ -190,11 +190,140 @@ function shown() { return pick(); }
             "<?php\nfunction plain() { return pick(); }\n",
         ),
     ]);
-    let own = |line| (line, "b/own.php".to_owned(), r"App\pick".to_owned(), 60);
+    let own = |line| (line, "b/own.php".to_owned(), r"App\pick".to_owned(), 90);
     let global = |line| (line, "a/global.php".to_owned(), "pick".to_owned(), 60);
 
     assert_eq!(bound(&engine, "d/e/calls.php"), [own(4), own(5), own(7)]);
     assert_eq!(bound(&engine, "d/e/spelled.php"), [own(3)]);
     assert_eq!(bound(&engine, "d/e/other.php"), [global(3)]);
     assert_eq!(bound(&engine, "f/plain.php"), [global(2)]);
+}
+
+#[test]
+fn a_php_call_of_an_imported_or_a_qualified_name_binds_no_namesake() {
+    let caller = r"<?php
+namespace App;
+
+use function Lib\help;
+
+function used() { return help(); }
+function rooted() { return \Lib\help(); }
+function builtin() { return \strlen('abc'); }
+function control() { return assist(); }
+";
+    let engine = build(&[
+        ("app/caller.php", caller),
+        (
+            "app/functions.php",
+            r"<?php
+namespace App;
+
+function help() { return 'App\help'; }
+function strlen($s) { return 'App\strlen'; }
+function assist() { return 'App\assist'; }
+",
+        ),
+        (
+            "lib/functions.php",
+            "<?php\nnamespace Lib;\n\nfunction help() { return 'Lib\\help'; }\n",
+        ),
+    ]);
+    let help = |line| {
+        let file = "lib/functions.php".to_owned();
+        (line, file, r"Lib\help".to_owned(), 90)
+    };
+    let assist = (
+        9,
+        "app/functions.php".to_owned(),
+        r"App\assist".to_owned(),
+        90,
+    );
+
+    assert_eq!(bound(&engine, "app/caller.php"), [help(6), help(7), assist]);
+}
+
+#[test]
+fn a_php_function_of_the_caller_s_namespace_stands_ahead_of_a_global_one_of_its_file() {
+    let caller = "<?php
+namespace { function route() { echo 'global '; } }
+namespace App { function runner() { route(); } runner(); }
+";
+    let engine = build(&[
+        ("a/caller.php", caller),
+        (
+            "b/own.php",
+            "<?php\nnamespace App;\nfunction route() { echo 'own '; }\n",
+        ),
+    ]);
+
+    assert_eq!(
+        bound(&engine, "a/caller.php"),
+        [(3, "b/own.php".to_owned(), r"App\route".to_owned(), 90)]
+    );
+}
+
+#[test]
+fn a_php_call_of_a_name_that_no_function_has_binds_no_namesake() {
+    let engine = build(&[
+        (
+            "log/functions.php",
+            "<?php\nnamespace Illuminate\\Log;\nfunction log($message) {}\n",
+        ),
+        (
+            "jobs/DeleteUser.php",
+            "<?php\nnamespace App\\Jobs;\nclass DeleteUser { function handle($user) { log($user); } }\n",
+        ),
+        ("lib/global.php", "<?php\nfunction gone() {}\n"),
+        (
+            "jobs/rooted.php",
+            "<?php\nnamespace App;\nfunction rooted() { \\Lib\\gone(); }\n",
+        ),
+    ]);
+
+    assert_eq!(bound(&engine, "jobs/DeleteUser.php"), []);
+    assert_eq!(bound(&engine, "jobs/rooted.php"), []);
+}
+
+#[test]
+fn a_php_call_binds_the_nearest_of_several_functions_of_its_full_name() {
+    let pick = "<?php\nnamespace Lib;\nfunction pick() {}\n";
+    let engine = build(&[
+        ("v1/pick.php", pick),
+        ("v2/pick.php", pick),
+        ("v2/near.php", "<?php\nfunction near() { \\Lib\\pick(); }\n"),
+        (
+            "app/far/caller.php",
+            "<?php\nfunction far() { \\Lib\\pick(); }\n",
+        ),
+    ]);
+
+    assert_eq!(
+        bound(&engine, "v2/near.php"),
+        [(2, "v2/pick.php".to_owned(), r"Lib\pick".to_owned(), 50)]
+    );
+    assert_eq!(bound(&engine, "app/far/caller.php"), []);
+}
+
+#[test]
+fn a_php_function_that_a_test_puts_in_a_namespace_binds_the_calls_of_test_code_alone() {
+    let engine = build(&[
+        (
+            "tests/mock.php",
+            "<?php\nnamespace App;\nfunction time() { return 1; }\n",
+        ),
+        (
+            "tests/ClockTest.php",
+            "<?php\nnamespace App;\nfunction checked() { return time(); }\n",
+        ),
+        (
+            "src/Clock.php",
+            "<?php\nnamespace App;\nfunction now() { return time(); }\n",
+        ),
+    ]);
+
+    assert_eq!(
+        bound(&engine, "tests/ClockTest.php"),
+        [(3, "tests/mock.php".to_owned(), r"App\time".to_owned(), 90)]
+    );
+    assert_eq!(bound(&engine, "src/Clock.php"), []);
 }

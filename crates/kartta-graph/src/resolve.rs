@@ -17,7 +17,9 @@ use kartta_lang::{
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
 use crate::confidence;
-use crate::graph::{Graph, QUALIFIER_SEPARATORS, is_call_target_symbol, or_if_none, tails};
+use crate::graph::{
+    Graph, QUALIFIER_SEPARATORS, is_call_target_symbol, last_segment, or_if_none, tails,
+};
 use crate::members::DataNamed;
 use crate::resolution::Miss;
 use crate::scope::{Ancestors, OwnerMember, Reach, Scoped, Shape, is_value};
@@ -391,9 +393,7 @@ impl<'g> Cascade<'g> {
                     sends_a_message: call.sends_a_message(),
                     initializes_by_default: call.initializes_by_default(),
                     made_by_a_container: call.is_made_by_a_container(),
-                    names_no_type: self.graph.names_no_type(site.file)
-                        || (self.conventions.free_functions == FreeFunctions::OwnNamespaceFirst
-                            && receiver.is_none()),
+                    names_no_type: self.graph.names_no_type(site.file),
                     receiver_type: ReceiverType::Unread,
                     in_closure: call.is_in_closure(),
                     on_an_unseen_value: call.is_on_an_unseen_value(),
@@ -600,8 +600,7 @@ impl<'g> Cascade<'g> {
     // constraint: a method call names a member, never a type or the constructor that stands for one; C has no
     // constructor, looks a called name up apart from a tag, and writes a typedef's name in no expression (clang
     // llvmorg-21.1.8 `lib/Sema/SemaLookup.cpp`:223-225, `lib/AST/DeclBase.cpp`:936-938,
-    // `lib/Parse/ParseExpr.cpp`:1325); PHP looks a plain name called up among functions, and a construction is a `new`,
-    // whose record has a receiver
+    // `lib/Parse/ParseExpr.cpp`:1325)
     fn names_a_type(&self, call: &Call, symbol: &StoredSymbol) -> bool {
         (call.calls_a_method || call.names_no_type)
             && (symbol.kind.is_type() || self.is_constructor(symbol))
@@ -3050,6 +3049,11 @@ impl<'g> Cascade<'g> {
     }
 
     fn resolve_by_scope_or_name(&self, call: &Call) -> Result<Bound, Miss> {
+        if self.conventions.free_functions == FreeFunctions::OwnNamespaceFirst
+            && call.receiver.is_none()
+        {
+            return self.function_of_the_full_name(call);
+        }
         let candidates = self.candidates(call);
         if self.constructs_through_the_library(call) {
             return self.construction_in_the_library(call, &candidates);
@@ -3284,8 +3288,7 @@ impl<'g> Cascade<'g> {
             Some(at) if self.is_pasted_where_called(call, at) => Ok((at, confidence::UNIQUE)),
             Some(_) => Err(Miss::NotIncluded),
             None => self
-                .function_of_the_namespace(call, &shape, targets.clone())
-                .or_else(|| self.one_type_outside_tests(call, &shape, targets))
+                .one_type_outside_tests(call, &shape, targets)
                 .filter(|&at| self.is_in_the_caller_s_scope(call, at))
                 .or_else(|| self.offered_where_pasted(call, candidates, reach))
                 .map(|at| (at, confidence::UNIQUE))
@@ -3792,38 +3795,42 @@ impl<'g> Cascade<'g> {
         offered
     }
 
-    // constraint: PHP looks an unqualified function name up under the namespace of its file, and only where that holds
-    // none among the global functions (`ZEND_INIT_NS_FCALL_BY_NAME`, `Zend/zend_vm_def.h`), in any letter case
-    // (`zend_add_ns_func_name_literal`, `Zend/zend_compile.c`)
-    /// The one function of `targets` in the namespace of a bare call's caller, else outside every namespace, under
-    /// [`FreeFunctions::OwnNamespaceFirst`].
-    fn function_of_the_namespace(
-        &self,
-        call: &Call,
-        shape: &Shape,
-        targets: impl Iterator<Item = SymbolAt> + Clone,
-    ) -> Option<SymbolAt> {
-        if self.conventions.free_functions != FreeFunctions::OwnNamespaceFirst
-            || call.receiver.is_some()
-        {
-            return None;
+    // constraint: PHP holds one function of a full name (`do_bind_function`, `Zend/zend_compile.c`). It looks a plain
+    // name up in the namespace of its file, and only where that holds none outside every namespace
+    // (`ZEND_INIT_NS_FCALL_BY_NAME`, `Zend/zend_vm_def.h`), in any letter case (`zend_add_ns_func_name_literal`,
+    // `Zend/zend_compile.c`). PHP's own functions stand outside every namespace, where a function of the graph can be a
+    // stub or a polyfill of one
+    /// What a bare call binds under [`FreeFunctions::OwnNamespaceFirst`]: a function of the full name that the callee
+    /// spells from the root, or for any other callee one of the caller's namespace, else one outside every namespace.
+    fn function_of_the_full_name(&self, call: &Call) -> Result<Bound, Miss> {
+        let written = self.graph.strings.resolve(call.callee);
+        let (namespace, name) = written.strip_prefix('\\').map_or_else(
+            || {
+                let caller = call.caller_at();
+                let body = self.holder(caller).unwrap_or(caller);
+                let own = self.graph.qualifier(self.class_of(body).unwrap_or(body));
+                (own.unwrap_or_default(), written)
+            },
+            |rooted| rooted.split_at(rooted.len() - last_segment(rooted).len()),
+        );
+        let named = self.graph.named_as(name);
+        let functions = |namespace: &str| -> Vec<SymbolAt> {
+            let of_the_name = named.iter().copied().filter(|&at| {
+                self.graph.sym(at).kind == SymbolKind::Function
+                    && (self.graph.qualifier(at))
+                        .is_some_and(|own| own.eq_ignore_ascii_case(namespace))
+                    && self.can_bind_by_name(call, at)
+            });
+            self.call_targets(call, of_the_name).collect()
+        };
+        let mut meant = functions(namespace);
+        if let ([at], false) = (&*meant, namespace.is_empty()) {
+            return Ok((*at, confidence::QUALIFIED));
         }
-        let caller = call.caller_at();
-        let body = self.holder(caller).unwrap_or(caller);
-        let own = self
-            .graph
-            .qualifier(self.class_of(body).unwrap_or(body))
-            .unwrap_or_default();
-        let is_in = |namespace: &str, at| {
-            (self.graph.qualifier(at))
-                .is_some_and(|qualifier| qualifier.eq_ignore_ascii_case(namespace))
-        };
-        let namespace = if targets.clone().any(|at| is_in(own, at)) {
-            own
-        } else {
-            ""
-        };
-        self.one_callable(shape, targets.filter(|&at| is_in(namespace, at)))
+        if meant.is_empty() && name == written {
+            meant = functions("");
+        }
+        self.bound_by_name(call, &Candidates::scanned(&meant.clone(), meant, false))
     }
 
     // constraint: a type test code defines stands in for the type outside test code that it shares the name of, or
