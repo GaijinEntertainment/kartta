@@ -20,11 +20,26 @@ pub(crate) struct Declaration {
     pub(crate) end: usize,
 }
 
+/// A directive that decides which definitions of a macro are in force past it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Directive {
+    /// An `#undef`, with the span of the name in the file.
+    Undefines(Range<usize>),
+    /// An `#if`, an `#ifdef` or an `#ifndef`, DSHL's `##if` among them.
+    Opens,
+    /// An `#elif` or an `#else`.
+    Branches,
+    /// An `#endif`.
+    Closes,
+}
+
 /// The C++ copy of HLSL text, and the declarations the C++ extraction makes no symbol of, in the order of their heads.
 #[derive(Debug)]
 pub(crate) struct Copy {
     pub(crate) text: Vec<u8>,
     pub(crate) declarations: Vec<Declaration>,
+    /// Each directive at the offset of its `#`, in the order of the text.
+    pub(crate) directives: Vec<(usize, Directive)>,
 }
 
 // constraint: each word is an HLSL keyword (DXC `TokenKinds.def:484-518`) that qualifies the declaration after it, and
@@ -88,11 +103,13 @@ pub(crate) fn copy(source: &[u8], blocks: Option<&[Range<usize>]>) -> Copy {
         case_label: false,
         braces: Vec::new(),
         declarations: Vec::new(),
+        directives: Vec::new(),
     };
     rewriter.run();
     Copy {
         text: rewriter.text,
         declarations: rewriter.declarations,
+        directives: rewriter.directives,
     }
 }
 
@@ -116,6 +133,7 @@ struct Rewriter {
     case_label: bool,
     braces: Vec<Option<usize>>,
     declarations: Vec<Declaration>,
+    directives: Vec<(usize, Directive)>,
 }
 
 const fn is_word_start(byte: u8) -> bool {
@@ -179,21 +197,35 @@ impl Rewriter {
         let name = self.past_spaces(start + 2);
         let dshl = self.byte(start + 1) == b'#' && is_word_start(self.byte(name));
         self.skip_directive();
-        if dshl {
-            self.dshl_directive(start..self.at, name);
+        let keyword = if dshl {
+            name
         } else {
-            self.define(start..self.at);
+            self.past_spaces(start + 1)
+        };
+        let keyword = keyword..self.past_word(keyword);
+        let conditional = match &self.text[keyword.clone()] {
+            b"if" | b"ifdef" | b"ifndef" => Some(Directive::Opens),
+            b"elif" | b"else" => Some(Directive::Branches),
+            b"endif" => Some(Directive::Closes),
+            _ => None,
+        };
+        (self.directives).extend(conditional.map(|directive| (start, directive)));
+        if dshl {
+            self.dshl_directive(start..self.at, keyword);
+        } else {
+            self.define(start..self.at, keyword);
         }
     }
 
     // constraint: a parenthesis right after the name of a `#define` opens its parameter list, and one after a blank
     // opens the text of a macro with no parameter list (DXC `Lex/PPDirectives.cpp:2123-2130`)
-    fn define(&mut self, line: Range<usize>) {
-        let keyword = self.past_spaces(line.start + 1);
-        let keyword_end = self.past_word(keyword);
-        let name = self.past_spaces(keyword_end);
+    fn define(&mut self, line: Range<usize>, keyword: Range<usize>) {
+        let name = self.past_spaces(keyword.end);
         let name_end = self.past_word(name);
-        if &self.text[keyword..keyword_end] != b"define" || name == name_end {
+        if &self.text[keyword.clone()] == b"undef" {
+            (self.directives).push((line.start, Directive::Undefines(name..name_end)));
+        }
+        if &self.text[keyword] != b"define" || name == name_end {
             return;
         }
         if let Some(parameters_end) = self.past_parens(name_end) {
@@ -206,14 +238,13 @@ impl Rewriter {
         }
     }
 
-    fn dshl_directive(&mut self, line: Range<usize>, name: usize) {
-        let name_end = self.past_word(name);
-        match &self.text[name..name_end] {
+    fn dshl_directive(&mut self, line: Range<usize>, keyword: Range<usize>) {
+        match &self.text[keyword.clone()] {
             b"if" | b"elif" => {
-                self.blank(name_end..line.end);
+                self.blank(keyword.end..line.end);
                 self.text[line.start] = b' ';
-                if name_end + 1 < line.end {
-                    self.text[name_end + 1] = b'1';
+                if keyword.end + 1 < line.end {
+                    self.text[keyword.end + 1] = b'1';
                 }
             }
             b"else" | b"endif" => self.text[line.start] = b' ',

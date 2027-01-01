@@ -1099,12 +1099,16 @@ pub enum CallsOnValues {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum CallsApart {
-    /// None: a call can bind a macro or anything else of its name, as a dshl one does.
+    /// None: a call can bind a macro or anything else of its name.
     #[default]
     None,
     /// Those marked [`CallRef::binds_apart`](crate::CallRef::binds_apart): such a call binds only a macro, as Rust's
     /// `name!()` beside `name()` does, and any other call no macro.
     Marked,
+    /// Those marked [`CallRef::binds_apart`](crate::CallRef::binds_apart): such a call binds no definition of its own
+    /// file, as a shader call above the `#define` of its name, or past the `#undef`, means what the file includes. Any
+    /// other call can bind a macro or anything else of its name.
+    PastTheirFile,
 }
 
 /// What a call reaches where the tier that binds it, its caller's file or the type its receiver names, holds several

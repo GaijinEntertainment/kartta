@@ -163,6 +163,58 @@ fn a_read_binds_the_global_an_included_file_declares_past_a_macro_of_its_name() 
     }
 }
 
+const SCALES: &str = "#define SCALE(x) ((x) * 2)\n\
+                      float first(float v) { return SCALE(v); }\n\
+                      #undef SCALE\n\
+                      #define SCALE(x) ((x) * 3)\n\
+                      float second(float v) { return SCALE(v); }\n\
+                      #undef SCALE\n\
+                      float SCALE(float v) { return v; }\n\
+                      float third(float v) { return SCALE(v); }\n";
+
+#[test]
+fn a_call_binds_the_macro_or_the_function_in_force_where_it_stands() {
+    let (_tree, engine) = build(&[("s.hlsl", SCALES)]);
+    let graph = graph(&engine, "s.hlsl");
+
+    for (caller, line) in [("first", 1), ("second", 4), ("third", 7)] {
+        assert_eq!(
+            callees(graph, caller),
+            [("s.hlsl", line, confidence::SAME_FILE)],
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn a_call_above_the_define_of_its_name_binds_what_its_file_includes() {
+    let mask = "#include \"mask.hlsl\"\nfloat above(float v) { return mask(v); }\n#define mask(x) (x)\n\
+                float below(float v) { return mask(v); }\n";
+    let function = "float mask(float v) { return v; }\n";
+    let copies: Vec<(String, &str)> = (0..70)
+        .map(|at| (format!("other/{at}/mask.hlsl"), function))
+        .collect();
+    for copies in [&copies[..0], &copies] {
+        let mut files = vec![("s/mask.hlsl", function), ("s/main.hlsl", mask)];
+        files.extend(copies.iter().map(|(path, source)| (path.as_str(), *source)));
+        let (_tree, engine) = build(&files);
+        let main = graph(&engine, "s/main.hlsl");
+
+        assert_eq!(
+            callees(main, "above"),
+            [("s/mask.hlsl", 1, confidence::INCLUDE)]
+        );
+        assert_eq!(
+            callees(main, "below"),
+            [("s/main.hlsl", 3, confidence::SAME_FILE)]
+        );
+
+        files.remove(0);
+        let (_tree, engine) = build(&files);
+        assert_eq!(callees(graph(&engine, "s/main.hlsl"), "above"), []);
+    }
+}
+
 const RAY: &str = "struct RayState {\n  float3 origin;\n  float3 go();\n};\n";
 
 const TRACE: &str = "#include \"ray.hlsli\"\nstruct Trace {\n  RayState state;\n};\n";
