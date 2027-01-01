@@ -64,7 +64,8 @@
 //!   the read that shows its lines.
 //! - **Namesakes.** Each graph's pick, then the definitions it passed over that have sites, those outside vendored code
 //!   first, answer as sections, [`DEFINITIONS`] at most; the rest are named with their counts of sites, the uses of
-//!   their kind that their language leaves out of those counts, all or some, and `file:line` to pin.
+//!   their kind that their language leaves out of those counts, all or some, and `file:line` to pin. One that no pin
+//!   tells from an answered one of its qualified name on its line is among the rest, whatever its sites, and says so.
 //! - **Ambiguous sites** ([ADR 4.12](/design-docs/adr/4.12-ambiguous-call-counts.md)) follow the bound ones in the
 //!   engine's order, nearest the definition first, alike sites of one line merged, 20 lines at most, and those in
 //!   vendored code counted apart for a definition that is not vendored. A callable lists the calls, then the uses of
@@ -637,8 +638,9 @@ impl<'g> Ask<'g, '_> {
         }
     }
 
-    /// The usages of `pick` while fewer than [`DEFINITIONS`] sections are `answered` and it is a family's own pick or
-    /// has sites; else the pick with its count of sites and the uses of its kind that count holds none of, to name.
+    /// The usages of `pick` while fewer than [`DEFINITIONS`] sections are `answered` and it is a family's own pick, or
+    /// has sites and is the one its pin selects; else the pick with its count of sites and the uses of its kind that
+    /// count holds none of, to name.
     fn answered(
         &self,
         pick: Pick<'_, 'g>,
@@ -650,7 +652,9 @@ impl<'g> Ask<'g, '_> {
             return Err(named);
         }
         let references = (pick.references).or_else(|| {
-            (pick.queries).references(pinned(&pick.symbol), SiteQuery::new(usize::MAX))
+            (pick.queries)
+                .references(pinned(&pick.symbol), SiteQuery::new(usize::MAX))
+                .filter(|selected| selected.symbol == pick.symbol)
         });
         references
             .map(|references| self.usages((pick.family, pick.graph), pick.queries, &references))

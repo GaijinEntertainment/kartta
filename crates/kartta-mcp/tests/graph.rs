@@ -11204,6 +11204,66 @@ fn a_name_several_symbols_of_one_file_end_with_names_the_line_that_picks_one() {
     );
 }
 
+#[test]
+fn a_candidate_on_the_line_of_a_definition_of_its_name_says_that_a_path_and_a_line_cannot_pick_it()
+{
+    let twin = json!({"name": "twin", "path_prefix": "a.js", "line": 1});
+
+    let answers = answers_over(
+        &[
+            (
+                "a.js",
+                "function one() { function twin() { return 1; } return twin(); } \
+                 function two() { function twin() { return 2; } return twin(); }\n",
+            ),
+            (
+                "b.ts",
+                "function three() { class Base { run() {} } class Left extends Base { run() {} } } \
+                 function four() { class Base { run() {} } class Right extends Base { run() {} } }\n",
+            ),
+        ],
+        &[
+            ("find_callers", twin.clone()),
+            ("find_callees", twin.clone()),
+            ("find_references", twin),
+            ("find_call_path", json!({"from": "one", "to": "twin"})),
+            ("find_implementations", json!({"name": "Base"})),
+            ("find_implementations", json!({"name": "Base.run"})),
+        ],
+    );
+
+    assert_eq!(
+        answers[0],
+        lines(&[
+            r#"<callers of="twin" total="1">"#,
+            r#"<match lang="jsts" of="twin" loc="a.js:1" total="1" passed_over="1" consumers="1">"#,
+            r#"<ref name="one" loc="a.js:1" role="consumer" hops="1" at="1"/>"#,
+            r#"<candidate name="twin" kind="function" loc="a.js:1" callers="1"/>"#,
+            "a path and a line cannot tell the symbol answered from the candidate that has its qualified name and its \
+             line",
+            "</match>",
+            "</callers>",
+        ])
+    );
+    let after_the_candidate = |answer: &String| {
+        let mut lines = answer.lines();
+        lines.find(|line| line.starts_with("<candidate "))?;
+        lines.next().map(str::to_owned)
+    };
+    let said: Vec<_> = answers.iter().map(after_the_candidate).collect();
+    assert_eq!(
+        said,
+        vec![
+            Some(
+                "a path and a line cannot tell the symbol answered from the candidate that has its qualified name and \
+                 its line"
+                    .to_owned()
+            );
+            6
+        ]
+    );
+}
+
 /// The answers to `calls` over two copies of a package: `a`'s `Run` has a caller and reads `Limit` once, `b`'s `Run`
 /// has none and `b` reads its `Limit` on two lines.
 fn answers_over_run_and_limit_copies(calls: &[(&str, Value)]) -> Vec<String> {

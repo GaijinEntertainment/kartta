@@ -1494,6 +1494,38 @@ fn a_name_several_definitions_carry_names_the_rest_to_pin_and_lists_the_calls_th
 }
 
 #[test]
+fn a_namesake_on_the_line_of_another_says_that_no_pin_tells_it_apart_and_gets_no_section() {
+    let tree = tree(&[(
+        "a.js",
+        "function one() { function twin() {} return twin(); } \
+         function two() { function twin() {} return twin(); }\n\
+         function three() {\n  function twin() {}\n}\n",
+    )]);
+    let mut client = compact(tree.path());
+
+    let named = usages(&mut client, tree.path(), &json!({"of": "twin"}));
+    let pinned = usages(&mut client, tree.path(), &json!({"of": "twin@a.js:1"}));
+
+    let section = "== twin (jsts function) a.js:1: 1 call in 1 file\na.js\n  \
+                   1: function one() { function twin() {} return twin(); } \
+                   function two() { function twin() {} return twin(); }  [call in one]";
+    assert_eq!(
+        named,
+        format!(
+            "twin names 3 definitions; 1 answered below; pin another as Name@path:line - twin (function, 1 site) \
+             a.js:1 (no pin tells it from the one below on that line), twin (function, 0 sites) a.js:3\n{section}"
+        )
+    );
+    assert_eq!(
+        pinned,
+        format!(
+            "twin names 2 definitions; 1 answered below; pin another as Name@path:line - twin (function, 1 site) \
+             a.js:1 (no pin tells it from the one below on that line)\n{section}"
+        )
+    );
+}
+
+#[test]
 fn a_namesake_named_to_pin_says_which_uses_its_language_records_none_of() {
     let tree = tree(&[
         ("Cargo.toml", "[package]\nname = \"app\"\n"),

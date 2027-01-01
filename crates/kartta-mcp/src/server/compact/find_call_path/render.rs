@@ -6,7 +6,7 @@ use kartta::confidence::Certainty;
 use kartta::{CallPath, Candidate, Definition, Miss, Reach, Reached, Selector, UnmatchedKind};
 
 use super::{HOPS, PATH_MAX_SYMBOLS};
-use crate::render::{NameMiss, Unmatched, kind, span};
+use crate::render::{NameMiss, Unmatched, kind, span, twin_line};
 use crate::server::compact::{counted, push_unrecorded_definitions};
 
 /// How many of the calls a miss could not follow that name several definitions it lists.
@@ -58,9 +58,14 @@ pub(super) fn paths(paths: &[(&str, CallPath<'_>)], lines: &[Vec<CallLine>]) -> 
         }
         passed_over(
             &mut answer,
-            ("from", &path.candidates.0, path.passed_over.0),
+            ("from", &path.from),
+            (&path.candidates.0, path.passed_over.0),
         );
-        passed_over(&mut answer, ("to", &path.candidates.1, path.passed_over.1));
+        passed_over(
+            &mut answer,
+            ("to", &path.to),
+            (&path.candidates.1, path.passed_over.1),
+        );
     }
     let legend: Vec<String> = MARKS
         .iter()
@@ -262,9 +267,13 @@ fn reached(answer: &mut String, reach: &Reach<'_>, from: &Definition<'_>) {
     }
 }
 
-/// Writes the other definitions an end's name selects, none called more than the one searched, with the form that picks
-/// one.
-fn passed_over(answer: &mut String, (end, listed, passed_over): (&str, &[Candidate<'_>], usize)) {
+/// Writes the other definitions an end's name selects, none called more than the one `searched`, with the form that
+/// picks one, and the [`twin_line`] of `searched`.
+fn passed_over(
+    answer: &mut String,
+    (end, searched): (&str, &Definition<'_>),
+    (listed, passed_over): (&[Candidate<'_>], usize),
+) {
     let Some(first) = listed.first() else {
         return;
     };
@@ -273,7 +282,7 @@ fn passed_over(answer: &mut String, (end, listed, passed_over): (&str, &[Candida
         answer,
         "\n{end} also names {} not searched, none with more callers - pick one as {end}: {}@{}:{}",
         counted(passed_over, "definition", "definitions"),
-        symbol.name,
+        symbol.qualified_name,
         symbol.file,
         symbol.line
     );
@@ -284,6 +293,9 @@ fn passed_over(answer: &mut String, (end, listed, passed_over): (&str, &[Candida
             place(&candidate.symbol),
             counted(candidate.count, "caller", "callers")
         );
+    }
+    if let Some(line) = twin_line(searched, listed) {
+        let _ = write!(answer, "\n  {line}");
     }
     if passed_over > listed.len() {
         let _ = write!(answer, "\n  and {} more", passed_over - listed.len());

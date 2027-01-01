@@ -15,8 +15,8 @@ use std::path::Path;
 
 use kartta::confidence::Certainty;
 use kartta::{
-    Conventions, Definition, Engine, EngineChange, Entry, EntryKind, FileScope, Graph, Region,
-    Resolution, Selector, SymbolFlags, SymbolKind, Symlink, TypeUses, UnmatchedKind,
+    Candidate, Conventions, Definition, Engine, EngineChange, Entry, EntryKind, FileScope, Graph,
+    Region, Resolution, Selector, SymbolFlags, SymbolKind, Symlink, TypeUses, UnmatchedKind,
 };
 
 pub(crate) use self::calls::{
@@ -614,6 +614,21 @@ fn candidate(definition: &Definition<'_>) -> Element {
     named("candidate", definition)
         .attr("kind", kind(definition.kind))
         .attr("loc", span(definition))
+}
+
+/// Whether a path and a line cannot tell `one` from `other`: they share the qualified name, the file and the line.
+pub(crate) fn are_twins(one: &Definition<'_>, other: &Definition<'_>) -> bool {
+    (one.qualified_name, one.file, one.line) == (other.qualified_name, other.file, other.line)
+}
+
+/// The line that follows `listed`, the symbols that the name of `answered` also selects, when one of them is its twin.
+pub(crate) fn twin_line(
+    answered: &Definition<'_>,
+    listed: &[Candidate<'_>],
+) -> Option<&'static str> {
+    (listed.iter().any(|candidate| are_twins(answered, &candidate.symbol))).then_some(
+        "a path and a line cannot tell the symbol answered from the candidate that has its qualified name and its line",
+    )
 }
 
 /// An element holding `text`, then the `<candidate>` records, on one line when there are none.
