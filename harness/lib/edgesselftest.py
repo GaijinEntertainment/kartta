@@ -275,6 +275,16 @@ class Delta(unittest.TestCase):
         base, head = kinded(EDGES_BASE, "func"), kinded(EDGES_HEAD, "method")
         self.assertEqual(self.compare(DELTA, base=base, head=head)[0], self.compare(DELTA)[0])
 
+    def test_a_name_reads_back_from_its_escapes_and_prints_on_one_line(self):
+        head = ("a.ts\tApp\\\\tests\t1\tb.ts\ttakes\\ta tab\t10\t3\t2\tfunc\n"
+                "a.ts\tApp\\\\tests\t1\tb.ts\ttakes\\na line\t20\t3\t4\tfunc\n")
+        lines = self.compare(DELTA, "--sample", "5", "--target", "takes\ta", base="", head=head)
+        self.assertEqual(lines[-1], "  3 a.ts:2 App\\tests -> takes\\ta tab @ b.ts:10  was: nothing at that line")
+        lines = self.compare(DELTA, "--by-caller", "1", "--by-target", "2", "--sample", "5", base="", head=head)
+        self.assertIn("       2 App\\tests @ a.ts", lines)
+        self.assertIn("       1 takes\\na line @ b.ts", lines)
+        self.assertEqual(lines[-1], "  3 a.ts:4 App\\tests -> takes\\na line @ b.ts:20  was: nothing at that line")
+
     def test_a_sites_dump_without_its_kind_is_refused(self):
         legacy = self.root / "legacy.tsv"
         legacy.write_text("".join(row.rsplit("\t", 1)[0] + "\n" for row in SITES_BASE.splitlines()), encoding="utf-8")
@@ -303,7 +313,7 @@ class Delta(unittest.TestCase):
         self.assertEqual(lines[-1], "  3 a.rs:4 main -> New @ b.rs:10  was:   3 a.rs:4 main -> Old @ b.rs:10")
 
     def test_defs_split_the_pairs_moved_to_another_caller_by_its_span(self):
-        base = ("a.rs\t\\App\\run\t30\tb.rs\thelper\t10\t2\t31\na.rs\tinner\t40\tb.rs\thelper\t10\t2\t41\n"
+        base = ("a.rs\t\\\\App\\\\run\t30\tb.rs\thelper\t10\t2\t31\na.rs\tinner\t40\tb.rs\thelper\t10\t2\t41\n"
                 "a.rs\tleft\t60\tb.rs\thelper\t10\t2\t61\na.rs\tlost\t90\tb.rs\thelper\t10\t2\t91\n")
         head = ("a.rs\tRunner::run\t30\tb.rs\thelper\t10\t2\t31\na.rs\touter\t38\tb.rs\thelper\t10\t2\t41\n"
                 "a.rs\tright\t70\tb.rs\thelper\t10\t2\t61\na.rs\tghost\t88\tb.rs\thelper\t10\t2\t91\n")
@@ -342,7 +352,7 @@ class Delta(unittest.TestCase):
             encoding="utf-8")
         (self.root / "edges.tsv").write_text(
             "a.rs\tmain\t1\tb.rs\thelper\t10\t3\t2\tfunc\na.rs\tselfish\t30\ta.rs\tselfish\t30\t3\t31\tfunc\n"
-            "a.rs\tmain\t1\tb.rs\t\\SHAPE\t40\t3\t4\n", encoding="utf-8")
+            "a.rs\tmain\t1\tb.rs\t\\\\SHAPE\t40\t3\t4\n", encoding="utf-8")
         tree = self.root / "tree"
         (tree / "a.rs").parent.mkdir(exist_ok=True)
         (tree / "a.rs").write_text("\n" * 19 + "fn never() {}\n", encoding="utf-8")
@@ -369,6 +379,13 @@ class Delta(unittest.TestCase):
             "func uncalled sample: 4 of 4", "a.rs:1 main func", "      | ", "a.rs:20 never func",
             "      | fn never() {}", "a.rs:30 selfish func", "      | ?", "b.rs:50 helper func", "      | ?"])
         self.assertEqual(self.uncalled("--kind", "func", "--sample", "-1").returncode, 2)
+
+    def test_uncalled_prints_a_name_that_holds_a_line_feed_on_one_line(self):
+        (self.root / "defs.tsv").write_text("b.ts\ttakes\\na line\tmethod\t20\t21\n", encoding="utf-8")
+        (self.root / "edges.tsv").write_text("", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(UNCALLED), str(self.root / "defs.tsv"), str(self.root / "edges.tsv"),
+                               "--kind", "method", "--sample", "1"], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.stdout.splitlines()[2:], ["b.ts:20 takes\\na line method"])
 
     def test_uncalled_matches_a_callee_by_the_kind_its_row_names(self):
         (self.root / "defs.tsv").write_text("a.rs\tm\tfunc\t1\t2\na.rs\tm\tmacro\t1\t2\n", encoding="utf-8")
@@ -529,7 +546,7 @@ class Unbound(unittest.TestCase):
     def test_the_rows_a_delta_moves_are_joined_to_the_miss_on_their_line(self):
         edges = (self.write("base-edges.tsv", "app.py\trun\t1\tlib.py\tStore.save\t3\t2\t2\n"
                                               "app.py\trun\t1\tlib.py\tStore.save\t3\t2\t4\n"
-                                              "d\\e.py\trun\t1\tlib.py\tgo\t3\t2\t2\n"
+                                              "d\\\\e.py\trun\t1\tlib.py\tgo\t3\t2\t2\n"
                                               "app.py\trun\t1\tlib.py\thelper\t1\t2\t3\n"
                                               "app.py\trun\t1\tlib.py\told\t9\t2\t7\n"
                                               "app.py\trun\t1\tlib.py\tStore.load\t4\t2\t8\n"

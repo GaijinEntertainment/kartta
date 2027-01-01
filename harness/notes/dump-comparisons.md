@@ -69,13 +69,12 @@ figure is judged on.
   with on the other side.
 - `edges uncalled <defs.tsv> <edges.tsv> --kind K[,K...] [--sample N --seed S --root TREE]` counts per kind the
   definitions of a `defs` dump that no pair of the `edges` dump of the same revision, tree and languages calls, a
-  self-call left out, and samples each kind's on its own. An `edges` row whose path holds a tab splits into more fields
-  and is skipped, so its callee can read as uncalled.
-- `edges ambiguous <base.tsv> <tip.tsv> [--sample N --seed S --root TREE]` joins two `ambiguous` dumps on the
-  definition and counts the definitions whose ambiguous count moved, by direction (`up`, `down`, `from_0`, `to_0`),
-  beside each side's sums. `--sample` prints each drawn definition's counts on both sides and the listed sites only one
-  side lists, and `--root` their source lines. A definition with no row counts 0, so one that a change adds or removes
-  reads `from_0` or `to_0`. `edges selftest` checks it over fixture dumps.
+  self-call left out, and samples each kind's on its own.
+- `edges ambiguous <base.tsv> <tip.tsv> [--sample N --seed S --root TREE]` joins two `ambiguous` dumps on the definition
+  and counts the definitions whose ambiguous count moved, by direction (`up`, `down`, `from_0`, `to_0`), beside each
+  side's sums. `--sample` prints each drawn definition's counts on both sides and the listed sites only one side lists,
+  and `--root` their source lines. A definition with no row counts 0, so one that a change adds or removes reads
+  `from_0` or `to_0`. `edges selftest` checks it over fixture dumps.
 - `edges fields <base.tsv> <head.tsv> <root> [--show added|removed --field RE --top N]` keys each row a delta adds (or
   removes) whose line reads one field of `self` or `this` before the target's name on the caller's owner and that field,
   and counts the other rows apart (`no_field`, `mixed`, `unread`). It counts the files of the pool side's dump that

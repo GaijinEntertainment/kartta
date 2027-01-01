@@ -24,6 +24,8 @@ import json
 import re
 import sys
 
+from delta import cells
+
 COUNTS = re.compile(
     r' (callers|callees|reach|reach_files|reach_band|shown|of|count|footprint|footprint_files|unexpanded|hops|'
     r'truncated|omitted|more|consumers|tests|entries|generated|passed_over|ambiguous|at_depth_bound|found|'
@@ -84,7 +86,7 @@ class Delta:
         """Each row's key as `edges delta` keys it (a `sites` row's with its line and access) and its call line."""
         with open(path, encoding="utf-8") as handle:
             for line in handle:
-                parts = line.rstrip("\n").split("\t")
+                parts = cells(line)
                 if len(parts) == 9 and parts[8] in ("read", "write", "update"):
                     sys.exit(f"{path}: a `sites` dump without the kind column, written before it; dump it again")
                 if len(parts) in (8, 9):

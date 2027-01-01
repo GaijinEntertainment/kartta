@@ -2,11 +2,9 @@
 //! its receiver, whether it is bare, and the definition it binds or why it binds none, so a count of one call shape is
 //! one filter. The `edges` dump holds a caller and callee pair once, at one of its calls' lines; this dump holds every
 //! call. A call made at file scope has no record to list: the graph keeps only the names a file's top level spells.
-//! The languages of one family, as `java,kotlin`, build that family's graph from all of them; a family with no file in
-//! the tree lists nothing. A backslash, tab, line feed or carriage return inside a path, a name or a receiver is
-//! written as `\\`, `\t`, `\n` or `\r`, so each field reads back exactly.
+//! `family.rs` states the arguments, the progress and the escapes that the dumps share.
 //!
-//! usage: calls <root> <out.tsv> [language[,language...]=rust]
+//! usage: calls <root> <out.tsv> <language[,language...]>
 //! out.tsv: caller_file \t caller_qn \t caller_line \t line \t callee \t receiver \t bare \t callee_file \t callee_qn
 //! \t callee_line \t confidence, in the index's path order and within a file, its calls by name before its local calls.
 //! callee is the callee as the call writes it, receiver the receiver as the extraction spells it
@@ -17,85 +15,32 @@
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
-use std::io::{BufWriter, Write};
-use std::path::Path;
-use std::time::Instant;
+use std::io::Write;
 
-use kartta::{BuildOptions, CallSite, Engine, IgnoreSources};
-use rayon::prelude::*;
+use kartta::CallSite;
 
-const BATCH: usize = 4096;
+use crate::family::{Family, each_file, escaped};
+
+mod family;
 
 fn main() {
-    let usage = "usage: calls <root> <out.tsv> [language,...]";
-    let mut args = std::env::args().skip(1);
-    let root = args.next().expect(usage);
-    if root == "--help" || root == "-h" {
-        println!("{usage}");
-        return;
-    }
-    let out_path = args.next().expect(usage);
-    let names = args.next().unwrap_or_else(|| "rust".to_owned());
-    let names: Vec<&str> = names.split(',').collect();
-
-    let mut options = BuildOptions::default();
-    options.ignore_sources = IgnoreSources::InTree;
-    let started = Instant::now();
-    let languages = kartta_languages::select(&names).expect("known languages");
-    let outcome = Engine::build(Path::new(&root), &options, languages, None).expect("build");
-    assert!(
-        outcome.errors.is_empty(),
-        "{} build errors, the first {:?}",
-        outcome.errors.len(),
-        outcome.errors.first()
-    );
-    let engine = outcome.engine;
-    eprintln!("built in {:.2}s", started.elapsed().as_secs_f64());
-
-    let family = engine
-        .languages()
-        .find(|&(name, _)| name == names[0])
-        .map_or(names[0], |(_, family)| family);
-    let mut out = BufWriter::new(std::fs::File::create(&out_path).expect("the output file"));
-    let Some((_, graph)) = engine.graphs().find(|(name, _)| *name == family) else {
-        out.flush().expect("the output file");
-        eprintln!("no {family} graph");
-        return;
-    };
-    let index = engine.index();
-    let mut reader = index.paths();
+    let (family, mut out, _) = Family::from_args("usage: calls <root> <out.tsv> <language[,language...]>");
+    let graph = family.graph();
     let (mut rows, mut bound) = (0usize, 0usize);
-    let mut flush = |batch: &mut Vec<String>| {
-        let per_file: Vec<(String, usize, usize)> = batch
-            .par_iter()
-            .map(|path| {
-                let sites = graph.call_sites(path).unwrap_or_default();
-                let mut lines = String::new();
-                for site in &sites {
-                    row(&mut lines, site);
-                }
-                let bound = sites.iter().filter(|site| site.binding.is_ok()).count();
-                (lines, sites.len(), bound)
-            })
-            .collect();
-        for (lines, file_rows, file_bound) in per_file {
-            rows += file_rows;
-            bound += file_bound;
-            out.write_all(lines.as_bytes()).expect("the output file");
+    let read = |path: &str| {
+        let sites = graph.call_sites(path).unwrap_or_default();
+        let mut lines = String::new();
+        for site in &sites {
+            row(&mut lines, site);
         }
-        batch.clear();
+        let bound = sites.iter().filter(|site| site.binding.is_ok()).count();
+        (lines, sites.len(), bound)
     };
-    let mut batch = Vec::with_capacity(BATCH);
-    for at in 0..index.len() {
-        let path = reader.get(at);
-        if engine.graph_of(path).is_some_and(|(name, _)| name == family) {
-            batch.push(path.to_owned());
-            if batch.len() == BATCH {
-                flush(&mut batch);
-            }
-        }
-    }
-    flush(&mut batch);
+    each_file(&family.files(), read, |_, (lines, file_rows, file_bound)| {
+        rows += file_rows;
+        bound += file_bound;
+        out.write_all(lines.as_bytes()).expect("the output file");
+    });
     out.flush().expect("the output file");
     let sites = graph.resolution(0).sites;
     eprintln!("rows={rows} bound={bound} unbound={} sites={sites}", rows - bound);
@@ -127,16 +72,4 @@ fn row(lines: &mut String, site: &CallSite<'_>) {
         Err(miss) => writeln!(lines, "-\t-\t-\t{}", miss.label()),
     }
     .expect("a String takes every write");
-}
-
-fn escaped(text: &str) -> Cow<'_, str> {
-    if !text.contains(['\\', '\t', '\n', '\r']) {
-        return Cow::Borrowed(text);
-    }
-    Cow::Owned(
-        text.replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r"),
-    )
 }
