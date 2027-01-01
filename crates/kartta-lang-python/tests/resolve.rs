@@ -437,56 +437,66 @@ fn an_import_binds_the_name_it_writes_to_the_file_of_the_module() {
 }
 
 #[test]
-fn a_module_another_directory_holds_as_well_binds_no_name() {
-    for (files, source) in [
-        (["pkg/tool.py", "other/tool.py"].as_slice(), "import tool\n"),
-        (&["pkg/tool.py", "other/tool.py"], "import tool as t\n"),
-        (&["tool.py", "other/tool.py"], "import tool\n"),
-        (
-            &["pkg/app/tool.py", "other/app/tool.py"],
-            "from app import tool\n",
-        ),
-        (
-            &["pkg/app/tool.py", "other/app/tool.py"],
-            "import app.tool as t\n",
-        ),
-        (&["pkg/tool.pyi", "other/tool.pyi"], "import tool\n"),
-        (&["pkg/tool.pyi", "other/tool.py"], "import tool\n"),
-        (
-            &[
-                "pkg/app/__init__.py",
-                "pkg/app/tool.py",
-                "other/app/tool.py",
-            ],
-            "from app import tool\n",
-        ),
-        (
-            &[
-                "pkg/__init__.py",
-                "pkg/tool.py",
-                "other/__init__.py",
-                "other/tool.py",
-            ],
-            "import tool\n",
-        ),
-        (
-            &["pkg/__init__.py", "pkg/tool/__init__.py", "other/tool.py"],
-            "import tool\n",
-        ),
-    ] {
-        let bound = bound_modules_among(files, source.as_bytes());
+fn a_file_beside_the_importing_one_in_a_package_answers_a_relative_import_alone() {
+    let files = ["pkg/__init__.py", "pkg/json.py"];
+    let outside = [("json".to_owned(), None)];
+    let near = [to_file("json", "pkg/json.py")];
 
-        assert_eq!(bound, [], "{source} among {files:?}");
-        let included = includes(files, source.as_bytes(), "pkg/service.py");
-        assert!(!included.is_empty(), "{source} among {files:?}");
+    assert_eq!(bound_modules_among(&files, b"import json\n"), outside);
+    assert_eq!(
+        bound_modules_among(&["pkg/__init__.pyi", "pkg/json.py"], b"import json\n"),
+        outside
+    );
+    assert_eq!(bound_modules_among(&files, b"from . import json\n"), near);
+    assert_eq!(
+        bound_modules_among(&["pkg/json.py"], b"import json\n"),
+        near,
+        "a directory that is no package can be that of a script"
+    );
+    assert_eq!(
+        includes(
+            &["__init__.py", "json.py", "main.py"],
+            b"import json\n",
+            "main.py"
+        ),
+        ["json.py"],
+        "the tree does not hold the directory around a package at its root"
+    );
+    let among = ["a/pkg/__init__.py", "a/pkg/app/tool.py", "a/app/tool.py"];
+    for source in ["import app.tool\n", "from app import tool\n"] {
+        assert_eq!(
+            includes(&among, source.as_bytes(), "a/pkg/main.py"),
+            ["a/app/tool.py"],
+            "{source}"
+        );
     }
 }
 
 #[test]
-fn a_file_the_import_does_not_name_leaves_the_module_its_name() {
+fn a_module_of_the_nearest_import_root_takes_its_name_whatever_another_directory_holds() {
     for (files, source, bound) in [
         (
-            ["tool.py", "other/__init__.py", "other/tool.py"].as_slice(),
+            ["tool.py", "pkg/tool.py", "other/tool.py"].as_slice(),
+            "import tool\n",
+            to_file("tool", "pkg/tool.py"),
+        ),
+        (
+            &["tool.py", "other/tool.py"],
+            "import tool as t\n",
+            to_file("t", "tool.py"),
+        ),
+        (
+            &["app/tool.py", "pkg/app/tool.py"],
+            "import app.tool as t\n",
+            to_file("t", "pkg/app/tool.py"),
+        ),
+        (
+            &["pkg/app/tool.py", "other/app/tool.py"],
+            "from app import tool\n",
+            to_file("tool", "pkg/app/tool.py"),
+        ),
+        (
+            &["tool.py", "other/__init__.py", "other/tool.py"],
             "import tool\n",
             to_file("tool", "tool.py"),
         ),
@@ -549,6 +559,7 @@ fn a_package_no_directory_around_the_file_holds_is_found_by_its_name() {
             "lib/kit/__init__.pyi",
             "lib/kit/part.py",
             "lib/kit/sub/__init__.py",
+            "lib/kit/sub/kit.py",
             "lib/bit.py",
             "stubs/kit/__init__.pyi",
             "stubs/kit/part.pyi",
@@ -829,14 +840,14 @@ fn an_absolute_module_falls_back_to_a_directory_around_the_importing_file() {
 }
 
 #[test]
-fn the_repository_root_wins_over_a_directory_around_the_importing_file() {
+fn the_nearest_directory_around_the_importing_file_wins_over_the_repository_root() {
     let targets = includes(
         &["app/db.py", "src/app/db.py", "src/app/main.py"],
         b"import app.db\n",
         "src/app/main.py",
     );
 
-    assert_eq!(targets, ["app/db.py"]);
+    assert_eq!(targets, ["src/app/db.py"]);
 }
 
 #[test]

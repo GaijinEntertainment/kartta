@@ -166,10 +166,11 @@ fn a_call_on_a_module_that_answers_names_its_file_does_not_show_binds_by_the_nam
 }
 
 #[test]
-fn a_call_on_a_module_two_directories_hold_binds_by_the_name() {
-    let source = "import shared\n\ndef run():\n    shared.theirs()\n";
+fn a_call_on_a_module_two_directories_hold_binds_what_the_one_around_the_caller_does() {
+    let source = "import shared\n\ndef run():\n    shared.ours()\n";
 
-    assert_eq!(callees(source), bound("scripts.shared.theirs", 60));
+    assert_eq!(callees(source), bound("shared.ours", 95));
+    assert_eq!(callees(&source.replace("ours", "theirs")), Vec::new());
 }
 
 #[test]
