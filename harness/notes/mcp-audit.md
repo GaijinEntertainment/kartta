@@ -40,9 +40,9 @@
   which `parity perf` reports neither of.
 - `audit candidates <binary> <tree> <script.json> label:VAR=V,limit=N ...` runs one server per candidate switched by an
   environment variable, and prints each answer's characters and per candidate the answers under 50,000 characters.
-- `audit ctxsizes` (grep bytes per `context_lines`), `audit cutlines` (what each fixed cap adds), `audit limitcut`
-  (every list a `limit` cut ends with `LIMIT_CUT`), `audit grepmask` (grep answers that differ once `ruled_out` and
-  `unsearched` are stripped), `audit cancel` and `audit handshake`.
+- `audit ctxsizes` (grep bytes per `context_lines`, or the compact set's `context`), `audit cutlines` (what each fixed
+  cap adds), `audit limitcut` (every list a `limit` cut ends with `LIMIT_CUT`), `audit grepmask` (grep answers that
+  differ once `ruled_out` and `unsearched` are stripped), `audit cancel` and `audit handshake`.
 - `audit agent <kartta-mcp> <questions.json> <out-dir> [--root R] [--threads N] [--parallel N] [--tools SET]` asks
   each question through `claude -p` with the server as its only tool, started on the root, and grades the first tool,
   the arguments and the answer. `audit/questions.json` holds 38 questions about this repository at 23ced88b for the
@@ -59,9 +59,9 @@
 
 - A server told nothing keeps a content cache under the user's cache directory: the harness sets `KARTTA_CACHE_DIR`
   and `KARTTA_GREP_INDEX` empty, so a cold run stays cold. Pass `--env` or `--warm` to ask for one.
-- Every script here but `handshake`, which reads the protocol version alone, and `agent`, which takes `--tools`, starts
-  the server with `KARTTA_TOOLS=explicit`, the set its steps and measures speak; `client --env KARTTA_TOOLS=compact`
-  drives the compact set.
+- Every script here but `handshake`, which reads the protocol version alone, `agent`, which takes `--tools`, and
+  `ctxsizes`, which takes the set its answers file records, starts the server with `KARTTA_TOOLS=explicit`, the set its
+  steps and measures speak; `client --env KARTTA_TOOLS=compact` drives the compact set.
 - `client` sets `KARTTA_THREADS=2` unless `--env` overrides it; `sizes` fixes 2. Two sessions differ by about 40 ms
   on the same call: compare medians within one session.
 - `/usr/bin/time -l` over `audit client` measures the client's footprint, not the server's; only the max RSS covers

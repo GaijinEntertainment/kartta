@@ -52,7 +52,11 @@ harness/harness parity answers "$A" "$(harness/harness config tree tokio)" /tmp/
 harness/harness parity answers "$B" "$(harness/harness config tree tokio)" /tmp/tip.jsonl --threads 4
 harness/harness parity compare /tmp/base.jsonl /tmp/tip.jsonl --show 3
 harness/harness parity pair --threads 4 <base> <tip> /tmp/pair <tree-path>...
+harness/harness parity pair --tools compact --threads 4 <base> <tip> /tmp/pair-compact <tree-path>...
 ```
+
+`--tools compact` on `answers`, `pair`, `call` and `diffcall` asks the tool set a server serves by default, with a plan
+of its own; without it they ask the explicit set.
 
 `call` and `diffcall` chase one call by hand, `tools` lists each tool's parameters, `perf` times index builds of two
 binaries, `raw` compares the raw `initialize` and `tools/list` replies, and `building` times one build to the ready
@@ -229,7 +233,8 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   `targets/<head12>-<digest8>/`. A build made by hand, outside `rev` and `dump one`, takes a `CARGO_TARGET_DIR` of its
   own per revision: two revisions built by hand into one target reused each other's path-crate artifacts and failed to
   compile (#1627).
-- `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off`
+- `answers` starts the server with every `KARTTA_*` variable removed, `KARTTA_TOOLS=explicit` unless `--tools` names
+  the compact set, `KARTTA_WATCH=off`
   and `KARTTA_UPDATE_CHECK=off`, the default of every server the harness starts, which `audit client --env`,
   `audit agent`'s question file or `--tools`, and an eval arm's `env` can change,
   runs `index_repo` on the tree, then runs the plan below. A server that lists `index_root` (kartta #170 on) gets it as
@@ -242,7 +247,8 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   differ, only-a, only-b. A call is one-sided when one run never asked it, because its inputs came from an answer that
   differed. compare follows its `parents` to the nearest answer both runs hold that differs, and counts it under that
   answer's tool. It already counts there as a difference, so the one-sided call is not noise. A one-sided call with no
-  differing ancestor is listed as UNTRACED: that is a plan bug. Then for each tool it prints a unified diff of the
+  differing ancestor is listed as UNTRACED: that is a plan bug. Two files of different tool sets are refused with exit
+  2. Then for each tool it prints a unified diff of the
   first `--show` differences. It warns when the two runs differ in plan version, stride, sample, tree or grep index.
   `--timing` adds per tool the ms each run's calls took, summed over the calls both runs asked, and lists each such
   call of 1 s or more on either side, slowest first; the verdict ignores `ms` either way.
@@ -330,6 +336,29 @@ from.
 4. Last, each path tool on each of `FOREIGN_PATHS` (absolute, drive, backslash, `..`, and a well-formed path no tree
    holds since plan 5), and from plan 5 `find_callers`, `find_callees`, `find_references` and `find_implementations`
    of `main` with that `path_prefix`, and `find_call_path` with it as `from_path_prefix`; `refresh` comes last.
+
+### The compact plan
+
+`--tools compact` picks the same files and symbols by the same code. The picks come from a second server of the same
+binary that serves the explicit set, because a compact answer cuts its lists; its answers stay out of the file, and the
+run holds two indexes. Each answer picked from has a compact call in its place, which the calls derived from it name as
+their parent: `glob` for the family's listing, the outline of `read_definitions` for `file_outline`, `find_usages` for
+`find_callers`. A call one side alone asks reads UNTRACED when the listing it was picked from moved past the cut of the
+compact `glob`: it comes from a change of the explicit answers, which the explicit plan shows.
+
+1. `index_stats`, and `glob` of the root, of `**`, of the Markdown files and of the top directories.
+2. Per family:
+   - `read_definitions` of every outlined file, and `find_usages` of `sample/2` of them.
+   - Every sampled symbol: `find_usages` of its name with the family, and of `Name@path:line` with one variant in
+     rotation: `exact`, depth 2, or depth 3 with `exact`.
+   - Callables and types: `find_usages` of the definition's span.
+   - Callables: `find_call_path` from the farthest caller, and between consecutive sampled pairs.
+   - Batches of 10 mixed names: `find_usages` and `read_definitions` of the whole batch, past the 8 subjects the first
+     answers, and `read_definitions` of its first symbol alone.
+   - `sample/4` callables with an identifier name: `grep` of `\bName\b` in the symbol's directory with 1 context line,
+     unscoped for the first two, and `glob` of the file's name and its directory. One `grep` of two names lists files
+     alone.
+3. Last, `find_usages`, `read_definitions`, `find_call_path`, `grep` and `glob` of a name no tree holds.
 
 ## Layout
 

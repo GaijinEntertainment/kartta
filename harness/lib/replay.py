@@ -2,7 +2,8 @@
 """usage: harness parity replay <kartta-mcp> <tree> <answers.jsonl> <tool> <threads> <passes> [language,...]
            [--match REGEX] [--stride K] [--bound MS] [--each] [--sample S] [--other <kartta-mcp>]
 
-Indexes <tree> on a fresh server (watch off, no content cache), with index_repo's `languages` set when given, then asks
+Indexes <tree> on a fresh server (watch off, no content cache) of the tool set the answers file records, with
+index_repo's `languages` set when given, which the compact set ignores: it indexes every language. Then asks
 every <tool> call the answers file holds, in its order, <passes> times. `--match REGEX` keeps the calls whose arguments,
 as JSON the way `--each` prints them, or whose recorded answer text it finds a match in; `--stride K` then asks every
 Kth of them, the first included. Prints per pass the call count, the calls that failed, and over the rest the summed
@@ -101,13 +102,14 @@ def main(argv=None):
         matching = f" matching {args.match.pattern}" if args.match else ""
         return f"harness parity replay: {args.answers} holds no {args.tool} call{matching}"
     binaries = {"a ": args.binary, "b ": args.other} if args.other else {"": args.binary}
+    env = parity.server_env(threads=args.threads, tools=parity.tool_set(args.answers))
     servers, samplers = {}, []
     index = {"root": str(Path(args.tree).resolve())}
     if args.languages:
         index["languages"] = args.languages
     try:
         for side, binary in binaries.items():
-            server = servers[side] = parity.Server([binary], parity.server_env(threads=args.threads))
+            server = servers[side] = parity.Server([binary], env)
             parity.log(f"{side}server pid {server.proc.pid}")
             text, failed = parity.wait_built(server.call, *server.call("index_repo", index))
             if failed:

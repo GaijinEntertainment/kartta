@@ -73,6 +73,9 @@ You measure to steer the design. The verifier judges the result, so draw no samp
 figure only where it decides between two candidates.
 
 - Read the section **Measuring** of `harness/verify.md`: it holds for you too.
+- Say in your report when the change can move an answer of the default tool set, as one to
+  `crates/kartta-mcp/src/server/compact/` can: the verifier then runs the compact plan, `harness parity` with
+  `--tools compact`, beside the explicit one.
 - Dump the base and your change on the trees that hold what it moves, and read moved pairs until you can say which rule
   moves each kind. A pair the change should not move is a defect to fix before you report.
 - Before you commit a change to how `crates/kartta-graph` binds names, run

@@ -8,16 +8,18 @@ difference consists of.
 - `parity rev <commit|checkout> [--jobs N] [--example CRATE:NAME]` builds the release `kartta-mcp` of a revision once
   and prints its path; `--example kartta-fs:probe` builds that crate's example instead, for a change to the walk or
   the index (`notes/timing.md`). A checkout path builds the checkout as it stands, uncommitted edits included.
-- `parity answers <binary> <tree> <out.jsonl> [--stride K] [--sample N] [--threads T] [--below REL]` runs the plan
-  (`README.md`, "The query plan"). It waits for a ready index before it records `index_repo`, and an index call that
-  answers an error stops it with exit 1 and the server's message, so a tree that does not exist cannot read IDENTICAL.
-  `--below REL` ends the plan by indexing `<tree>/REL` as a root of its own, for a change to how a root below its
-  repository's top is read.
-- `parity compare <a.jsonl> <b.jsonl>` prints `calls: a= b= differ= one-sided=`, a per-tool table and the first
-  `--show` differences per tool; the last line is `IDENTICAL` or `DIFFERENT`, exit 0 or 1. It warns when the sides
-  differ in plan version, stride, sample, tree or grep index, and compares them all the same. It reads a refresh
-  answer without its `elapsed_ms`, the time the refresh took, as it ignores each call's `ms`. `--timing` prints the
-  latency of the two runs: per tool the ms summed over the calls both asked, and each call of 1 s or more.
+- `parity answers <binary> <tree> <out.jsonl> [--stride K] [--sample N] [--threads T] [--below REL] [--tools explicit|compact]`
+  runs the plan (`README.md`, "The query plan"; "The compact plan" under `--tools compact`). It waits for a ready index
+  before it records its first call, `index_repo`, or `glob` in a compact run, and an index call that answers an error
+  stops it with exit 1 and the server's message. A run writes `<out.jsonl>.partial` and gives it its name once the plan
+  ends, so a tree that does not exist, or a run cut short, cannot read IDENTICAL. `--below REL` ends the plan by
+  indexing `<tree>/REL` as a root of its own, for a change to how a root below its repository's top is read.
+- `parity compare <a.jsonl> <b.jsonl>` prints `calls: a= b= differ= one-sided=`, a per-tool table and the first `--show`
+  differences per tool; the last line is `IDENTICAL` or `DIFFERENT`, exit 0 or 1. It warns when the sides differ in plan
+  version, stride, sample, tree or grep index, and compares them all the same. It refuses two files of different tool
+  sets with exit 2; a file written before the set was recorded holds the explicit one. It reads a refresh answer without
+  its `elapsed_ms`, the time the refresh took, as it ignores each call's `ms`. `--timing` prints the latency of the two
+  runs: per tool the ms summed over the calls both asked, and each call of 1 s or more.
 - `parity pair [--threads N] [--stride N] [--sample N] [<compare options>] <base> <tip> <out-dir> <tree>...` runs `rev`
   once for each side, then `answers` and `compare` per tree, with every option of these two but `--out`. Each tree's
   whole report goes to `<out-dir>/<tree>-compare.txt`; the output keeps its counts and verdict and ends with one summary
@@ -109,7 +111,15 @@ difference consists of.
 - `rev` keys a binary by commit, so an ADR-only commit builds again: `git diff --stat` shows when an earlier target
   serves. A variant read from an environment variable needs its own `KARTTA_CACHE_DIR`.
 - `answers` and `call` remove every `KARTTA_*` variable, so cap threads with `--threads`, not the environment. Every
-  server the parity flows start serves the explicit set by `KARTTA_TOOLS=explicit`, the set the plan speaks.
+  server the parity flows start serves the explicit set by `KARTTA_TOOLS=explicit`, unless `--tools compact` on
+  `answers`, `pair`, `call` or `diffcall` asks for the set a server serves by default. `diffcall --from` takes the set
+  its files record.
+- A compact answer holds plain lines and no records: `diffcall` prints the diff of the whole answers in place of the
+  record lines, and `compare --records`, `--by-language`, `--mask` and `--mask-graph` find nothing in it. Read the diffs
+  `compare` prints, and mask with `--mask-text` or `--drop-lines`.
+- The compact `find_usages` and `read_definitions` name the kinds of definition a graph leaves out on a miss only where
+  the server keeps a content index, which the parity flows turn off: give `answers` or `pair` `--grep-index memory` for
+  a change to those lines.
 - `parity perf` reads 0% on a change whose cost lands at the first graph resolve, since `index_repo` resolves no call:
   the `resolution` bin shows it (`notes/timing.md`).
 - Each server is spoken to as its own `tools/list` says (`index_repo`, or `index_root` with a `root` on every call),

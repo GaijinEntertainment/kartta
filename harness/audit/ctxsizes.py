@@ -4,10 +4,10 @@
 usage: harness audit ctxsizes <binary> <tree> <answers.jsonl> <contexts,comma,separated> [--env K=V ...] [--threads N]
        [--every K] [--dump out.jsonl]
 
-Takes every grep call of a parity answers file (every Kth with --every), replaces its context_lines by each value in
-turn, and asks it of one server built once on the tree. Prints, per context value: calls, bytes max / p50 / p90, calls
-past 50,000 characters, ms total / p50 / max, and the calls whose answer carries context_shown. Names nothing from the
-tree. An index or a grep call that fails stops it.
+Takes every grep call of a parity answers file (every Kth with --every), replaces its context_lines, or the compact
+set's context, by each value in turn, and asks it of one server of the file's tool set, built once on the tree. Prints,
+per context value: calls, bytes max / p50 / p90, calls past 50,000 characters, ms total / p50 / max, and the calls whose
+answer carries context_shown. Names nothing from the tree. An index or a grep call that fails stops it.
 --dump writes one line per call (context, args, bytes, ms, the attribute line) for a later diff.
 """
 import argparse
@@ -43,7 +43,9 @@ def main():
                 calls.append(record["args"])
     calls = calls[:: args.every]
 
-    env = parity.server_env(threads=args.threads)
+    tools = parity.tool_set(args.answers)
+    parameter = "context" if tools == "compact" else "context_lines"
+    env = parity.server_env(threads=args.threads, tools=tools)
     for pair in args.env:
         name, value = pair.split("=", 1)
         env[name] = value
@@ -64,9 +66,9 @@ def main():
         for call in calls:
             asked = dict(call)
             if context:
-                asked["context_lines"] = context
+                asked[parameter] = context
             else:
-                asked.pop("context_lines", None)
+                asked.pop(parameter, None)
             begun = time.monotonic()
             text, failed = server.call("grep", asked)
             elapsed = (time.monotonic() - begun) * 1000

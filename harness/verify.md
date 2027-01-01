@@ -73,12 +73,15 @@ or tool a row needs that this machine lacks: the row is unverified there.
 
 - **MCP answers**, owed by every change that can move an MCP or wire answer, an extraction or a binding change included:
   `harness parity` (`harness/notes/mcp-answers.md`): `answers` for the base and the tip on the trees above, the private
-  ones among them, then `compare`; `harness parity pair` runs the lot for several trees in one call. Every differing
-  call traces to the change; count them per tool. A change that moves no answer shows IDENTICAL. To show that the
-  differences are only the ones the change means, pass `compare --mask` the attributes it moves and `--mask-text` the
-  notes it rewords, instead of a classifier of your own; `diffcall` lists the records one call gains or loses between
-  two binaries. IDENTICAL says nothing of a site the plan never asks about: where a dump shows a delta, show a moved
-  site with `diffcall` too.
+  ones among them, then `compare`; `harness parity pair` runs the lot for several trees in one call. Without an option
+  it asks the explicit tools. A change to `crates/kartta-mcp/src/server/compact/`, or to code of `crates/kartta-mcp` or
+  an engine query that a compact tool reads, owes the compact plan too: the same command with `--tools compact`. A
+  change to extraction or binding alone owes the explicit plan alone, since both sets read the same graph. Every
+  differing call traces to the change; count them per tool. A change that moves no answer shows IDENTICAL. To show that
+  the differences are only the ones the change means, pass `compare --mask` the attributes it moves and `--mask-text`
+  the notes it rewords, instead of a classifier of your own; `diffcall` lists the records one call gains or loses
+  between two binaries. IDENTICAL says nothing of a site the plan never asks about: where a dump shows a delta, show a
+  moved site with `diffcall` too.
 
 - **Graph answers**, owed by a change that moves edges, bindings or listings: sample 30 changed ones of each kind (all,
   when fewer) and check each against the source. A side passes at about 90% right (root `CLAUDE.md` `<answers>`). Draw
