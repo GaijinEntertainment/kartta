@@ -16,7 +16,7 @@ use kartta_lang::{
 };
 
 use crate::candidates::{CandidateSet, Candidates, Gate, INDEXED_FROM};
-use crate::confidence;
+use crate::confidence::{self, Certainty};
 use crate::graph::{
     Graph, QUALIFIER_SEPARATORS, is_call_target_symbol, last_segment, or_if_none, tails,
 };
@@ -2105,7 +2105,11 @@ impl<'g> Cascade<'g> {
             };
         }
         if reads_fields {
-            return self.with_a_declared_type(call, spelled);
+            return if spelled.contains("()") {
+                self.on_a_returned_class(call, spelled)
+            } else {
+                self.with_a_declared_type(call, spelled)
+            };
         }
         if let Some(union) = call.receiver.filter(|_| spelled.starts_with('|')) {
             return self.on_a_union(call, union);
@@ -2194,6 +2198,27 @@ impl<'g> Cascade<'g> {
             receiver,
             type_arguments: (call.type_arguments).filter(|_| receiver == written),
             arguments: call.arguments.saturating_add(u8::from(hidden.is_some())),
+            ..call
+        }
+    }
+
+    /// `call` on the class that the path of calls `spelled` gives under [`Receivers::InheritedFields`], else on the
+    /// value after the path's `|`.
+    fn on_a_returned_class(&self, call: Call, spelled: &str) -> Call {
+        let strings = &self.graph.strings;
+        let (path, value) = spelled.split_once('|').unwrap_or((spelled, ""));
+        let class = path.split_once("()").and_then(|(head, rest)| {
+            let (owner, method) = head.rsplit_once("::").unwrap_or(("", head));
+            let owner = match owner.strip_prefix("->") {
+                Some(field) => strings.resolve(self.class_of_an_inherited_field(&call, field)?),
+                None => owner,
+            };
+            // constraint: a start that the graph guesses among several functions of its full name tells no type
+            self.returned_owner(&call, ((owner, method), call.caller_at()), rest)
+                .filter(|&(_, _, tier)| Certainty::of(tier) != Certainty::Guess)
+        });
+        Call {
+            receiver: class.map_or_else(|| strings.get(value), |(class, ..)| Some(class)),
             ..call
         }
     }
@@ -2801,7 +2826,10 @@ impl<'g> Cascade<'g> {
                 (None, None) => returned,
                 _ => return None,
             };
-            owner = returned;
+            // constraint: a PHP method that returns `static` gives an object of the class it was called on
+            if returned != "static" {
+                owner = returned;
+            }
             if rest.is_empty() {
                 return Some((strings.get(owner)?, site, tier));
             }

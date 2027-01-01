@@ -331,9 +331,9 @@ pub struct Symbol {
     /// a `~`, and a function type, defined or aliased, records its results after one `()` path, which tells them from
     /// the path a type or an alias names. There a function without results that a range calls, or a type of one,
     /// records the values the range yields, `[Item]` for one and `[Key]Item` for two. Where they are
-    /// [`Receivers::InheritedFields`](crate::Receivers::InheritedFields), a field's is the class it holds, written from
-    /// the root, or a receiver the language lists for the caller's own type, and an alias's is the class it stands for,
-    /// written as a receiver names one. Where they are
+    /// [`Receivers::InheritedFields`](crate::Receivers::InheritedFields), a field's is the class it holds and a
+    /// function's the one its return type names, written from the root, or a receiver the language lists for the
+    /// caller's own type, and an alias's is the class it stands for, written as a receiver names one. Where they are
     /// [`Receivers::PastedBodies`](crate::Receivers::PastedBodies), a definition in such a body records its name. Under
     /// [`ReceiverMembers::InheritedUpToAnyField`](crate::ReceiverMembers::InheritedUpToAnyField), one empty path marks
     /// a field that a class only declares and holds no value of. Where they are

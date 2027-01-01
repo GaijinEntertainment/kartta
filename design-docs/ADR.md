@@ -369,6 +369,7 @@ lost, and what would reopen it.
 - [3.292 Type a C# call's receiver by what its own file writes, and bind a call on an untyped value by its name alone](/design-docs/adr/3.292-csharp-receiver-types.md)
 - [3.294 Follow a name a Python import takes to the definition it leads to](/design-docs/adr/3.294-python-imported-names.md)
 - [3.298 Bind a PHP function call by the full name that PHP gives the function](/design-docs/adr/3.298-php-function-names.md)
+- [3.299 Follow a PHP call to the class that the called function declares as its return type](/design-docs/adr/3.299-php-return-types.md)
 
 ## crates/kartta-languages
 

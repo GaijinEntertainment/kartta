@@ -89,6 +89,8 @@ class Job {
     function __construct(private LoggerInterface $log, private Inside $inside) {}
     function run() { $this->log->error('run'); }
     function given(LoggerInterface $log) { $log->error('given'); }
+    function logger(): LoggerInterface { return $this->log; }
+    function returned() { $this->logger()->error('returned'); }
     function control() { $this->inside->warn('control'); }
     function info() { $this->log->info('info'); }
 }
@@ -102,6 +104,7 @@ class Job {
         [
             vec![
                 r"App\Job::given through [Psr\Log\LoggerInterface]",
+                r"App\Job::returned through [Psr\Log\LoggerInterface]",
                 r"App\Job::run through [Psr\Log\LoggerInterface]"
             ],
             vec![r"App\Job::control through App\Inside::warn"],

@@ -431,7 +431,6 @@ function free() { $this->c->m(); }
 fn a_receiver_past_the_property_keeps_its_shape() {
     for read in [
         "$this->c->d->m();",
-        "$this->c()->m();",
         "$other->c->m();",
         "$this->$c->m();",
         "$this->c[0]->m();",
@@ -738,6 +737,7 @@ fn a_field_with_no_class_a_child_can_name_holds_none() {
         "trait K { protected self $c; }",
         "trait K { protected parent $c; }",
         "class K { protected $c; function f() { $this->c = new class {}; } }",
+        "class K { protected $c; function f() { $this->c = Container::make(); } }",
     ] {
         assert_eq!(
             field_types(declaration),
@@ -758,7 +758,6 @@ fn a_scoped_call_past_the_class_around_it_or_a_computed_name_names_none() {
         "self::$$c::m();",
         "$this->c->d::m();",
         "$this->c::$d::m();",
-        "$this->c()::m();",
     ] {
         assert_eq!(
             static_receiver(read, "private Container $c;").as_deref(),
