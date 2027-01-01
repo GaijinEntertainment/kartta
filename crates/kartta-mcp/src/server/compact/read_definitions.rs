@@ -7,7 +7,7 @@
 //!   names without one and alone answers its outline; `language` narrows the lookup of names, not an outline. An
 //!   absolute path is read from the repository, and a place the index does not hold answers the nearest held paths.
 //! - **A definition.** `path:start-end (family kind qualified-name)`, `path:line` for one on a single line, with
-//!   `, test`, `, generated` or `, vendored` after the name, and a note when its file changed size since the build;
+//!   `, test`, `, generated` or `, vendored` after the name, and a note when its file changed since the build;
 //!   then its lines from the doc comment above it, each `<line>\t<text>`, a line past 1,024 bytes cut and marked with
 //!   the bytes it lost. Past [`BODY_LINES`] the body stops, and a doc comment that leaves no room for the definition's
 //!   first line loses its head on `(<n> lines left out: <a>-<b>)`.

@@ -2221,15 +2221,15 @@ fn a_use_in_a_file_whose_size_changed_since_the_build_is_marked_with_the_way_to_
          \x20 c.ts:2: export function go(x: any): void {  [call in go] (changed since indexed)\n\
          ~import bound through what the caller's file imports or includes, or to one of several overloads; unmarked \
          bound exactly, and exact: true lists those alone\n\
-         a file marked (changed since indexed) no longer has the size the index read, so a use may sit on another \
-         line now; index_stats with root and refresh: true reads it again"
+         a file marked (changed since indexed) is not as the index read it, so a use may sit on another line now; \
+         index_stats with root and refresh: true reads it again"
     );
     assert!(
         exact.contains("\nm.ts (changed since indexed)\n")
             && !exact.contains("n.ts (changed")
             && exact.ends_with(
-                "\na file marked (changed since indexed) no longer has the size the index read, so a use may sit \
-                 on another line now; index_stats with root and refresh: true reads it again"
+                "\na file marked (changed since indexed) is not as the index read it, so a use may sit on another \
+                 line now; index_stats with root and refresh: true reads it again"
             ),
         "{exact}"
     );

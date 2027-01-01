@@ -228,6 +228,27 @@ fn a_file_edited_since_the_build_answers_its_lines_now_and_says_its_size_changed
 }
 
 #[test]
+fn an_engine_with_stamps_says_that_a_file_changed_after_an_edit_that_keeps_its_size() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let path = dir.path().join("a.blocks");
+    fs::write(&path, FILE).expect("write file");
+    let mut options = BuildOptions::default();
+    options.stamps = true;
+    let engine = Engine::build(dir.path(), &options, vec![Box::new(Blocks)], None)
+        .expect("build the engine")
+        .engine;
+    let before = source(&engine, "parse", SourceOptions::default());
+    // constraint: a filesystem may give two writes within one tick of its clock the same time
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(&path, FILE.replace("body", "BODY")).expect("rewrite the file");
+
+    let after = source(&engine, "parse", SourceOptions::default());
+
+    assert!(!before.resized, "{before:?}");
+    assert!(after.resized, "{after:?}");
+}
+
+#[test]
 fn a_file_deleted_since_the_build_answers_an_error_naming_it() {
     let (dir, engine) = tree(&[("a.blocks", FILE), ("b.blocks", "def other\nend\n")]);
     fs::remove_file(dir.path().join("a.blocks")).expect("delete the file");

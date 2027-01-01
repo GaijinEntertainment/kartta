@@ -1043,7 +1043,8 @@ include of its file reaches the symbol.
 - `lines` (integer, always): How many lines `text` holds from `first_line`.
 - `text` (string, always): The lines, each without its line ending, joined by a newline.
 - `cut_lines` (array of [`CutLine`](#cutline), always): The lines of `text` the byte cap cut.
-- `resized` (boolean, always): The file's size differs from the size the build read, so the lines may have moved.
+- `resized` (boolean, always): The file changed since the build read it, so the lines may have moved: its size differs,
+  or, in a build with `stamps`, the time it last changed.
 
 ### CutLine
 

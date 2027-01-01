@@ -15,7 +15,7 @@ use super::{
     unrecorded_definition_notes, unresolved,
 };
 use crate::llmxml::Element;
-use crate::server::{SOURCE_LINE_BYTES, SOURCE_LINES};
+use crate::server::SOURCE_LINE_BYTES;
 use crate::state::GraphRow;
 
 /// What a `find_symbols` search found across the graphs it searched.
@@ -350,9 +350,7 @@ fn definition(read: &Read<'_>, body: Option<&Body>, shown: usize) -> (String, bo
         whole.text.len()
     };
     let mut body = whole.text[..end].to_owned();
-    let ended_by_file = usize::try_from(source.lines).is_ok_and(|lines| lines < SOURCE_LINES)
-        && source.first_line + source.lines <= definition.end_line;
-    let way = (!source.resized && !ended_by_file).then(|| {
+    let way = (!source.resized).then(|| {
         format!(
             "a read of lines {}-{} of its file",
             source.first_line + lines,

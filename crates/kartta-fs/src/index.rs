@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
+use std::fs::Metadata;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
@@ -32,7 +33,7 @@ use crate::policy::{
 };
 use crate::pruned::PrunedNames;
 use crate::requirement::Requirement;
-use crate::stamp::{Stamp, Stamping, UNTRUSTED};
+use crate::stamp::{self, Stamp, Stamping, UNTRUSTED};
 use crate::tracked::Tracked;
 use crate::worktree::Checkout;
 
@@ -1033,6 +1034,32 @@ impl Index {
         }
 
         self.inspection.size(at, || self.root.join(path))
+    }
+
+    /// Whether the file at this root-relative forward-slash path changed since the index read it, by `now`, a stat of
+    /// it: its size differs, or the time it last changed, as [`FileStamp`](crate::FileStamp) reads one. A file whose
+    /// time changed and whose content did not reads as changed. True for a file the index did not read.
+    ///
+    /// An index built without [`BuildOptions::stamps`] keeps no time, so an edit that keeps the size goes unseen there.
+    /// An edit the filesystem gives the time of the one before it goes unseen too, when it keeps the size.
+    ///
+    /// The index keeps no way from a path to its stamp, so an ask costs a pass over four bytes for each file it read.
+    #[must_use]
+    pub fn changed_since_read(&self, path: &str, now: &Metadata) -> bool {
+        let Some(at) = self.position(path) else {
+            return true;
+        };
+        if self.inspection.known_size(at) != Some(now.len()) {
+            return true;
+        }
+
+        let at = node_sized(at);
+        let Some(slot) = self.content_positions.iter().position(|&held| held == at) else {
+            return true;
+        };
+        self.content_stamps
+            .as_deref()
+            .is_some_and(|stamps| stamp::written_since(stamps[slot], now))
     }
 
     /// Whether the regular file at this root-relative forward-slash path holds binary content.

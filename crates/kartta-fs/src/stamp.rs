@@ -8,6 +8,7 @@ pub(crate) type Stamp = u64;
 
 pub(crate) const UNTRUSTED: Stamp = 0;
 const VISITED: Stamp = 1 << 63;
+const RACED: Stamp = 1 << 62;
 
 // constraint: a filesystem whose clock ticks coarsely gives a write landing after the read the time the read saw, so
 // a file changed this close to the walk's start is read again rather than trusted
@@ -29,16 +30,10 @@ impl Stamping {
     }
 
     pub(crate) fn stamp(self, metadata: &Metadata, visited: bool) -> Stamp {
-        match changed(metadata) {
-            Some(time) if time != UNTRUSTED && time < self.trusted_before && time < VISITED => {
-                if visited {
-                    time | VISITED
-                } else {
-                    time
-                }
-            }
-            _ => UNTRUSTED,
-        }
+        let time = held_time(metadata);
+        let raced = if time < self.trusted_before { 0 } else { RACED };
+        let visited = if visited { VISITED } else { 0 };
+        time | raced | visited
     }
 }
 
@@ -87,7 +82,7 @@ impl FileStamp {
         let metadata = fs::metadata(path).ok().filter(Metadata::is_file)?;
         let changed = Stamping::starting_now().stamp(&metadata, false);
 
-        (changed != UNTRUSTED).then_some(Self {
+        (changed != UNTRUSTED && (changed & RACED) == 0).then_some(Self {
             size: metadata.len(),
             changed,
         })
@@ -102,6 +97,19 @@ pub(crate) fn unchanged(stamp: Stamp, size: Option<u64>, seen: Seen, visit: bool
         && handed_over_if_wanted
         && size == Some(seen.size)
         && seen.changed == Some(time)
+}
+
+/// Whether a stat of a file shows another time than `stamp` holds. A stamp too recent to carry the file over still
+/// tells a later write.
+pub(crate) fn written_since(stamp: Stamp, now: &Metadata) -> bool {
+    stamp & !(VISITED | RACED) != held_time(now)
+}
+
+/// The time of a file as a stamp holds it, [`UNTRUSTED`] for one before 1970 or too late for the bits of a stamp.
+fn held_time(metadata: &Metadata) -> Stamp {
+    changed(metadata)
+        .filter(|&time| time < RACED)
+        .unwrap_or(UNTRUSTED)
 }
 
 // constraint: the stamp is the inode change time where there is one, because a tool that keeps modification times
