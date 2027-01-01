@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use kartta_lang::tree::{Closures, child_nodes, line, named_child_nodes, signature, text};
+use kartta_lang::tree::{Closures, bytes, child_nodes, line, named_child_nodes, signature, text};
 use kartta_lang::{
     Banner, FILE_SCOPE, ImplementsAssertion, RawDirective, RawExtraction, Symbol, SymbolFlags,
     SymbolId, SymbolKind,
@@ -566,6 +566,7 @@ impl<'a> Emitter<'a> {
         symbol.name = name;
         symbol.owner = owner;
         symbol.flags = SymbolFlags::empty().with_generated(self.file_is_generated);
+        symbol.bytes = bytes(node);
 
         symbol
     }

@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use kartta_lang::RawExtraction;
 use kartta_lang::path::base;
-use kartta_lang::tree::{node_types_digest, parse};
+use kartta_lang::tree::{hold, node_types_digest, parse};
 use tree_sitter::Language;
 
 use crate::generated::is_generated_source;
@@ -47,6 +47,7 @@ impl Flavor {
             if is_module(tree.root_node()) || (commonjs && self == Self::JavaScript) {
                 walk::mark_module(&mut raw);
             }
+            hold(&mut raw, &tree);
             raw
         })
     }

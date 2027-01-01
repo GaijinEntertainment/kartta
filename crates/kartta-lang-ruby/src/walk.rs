@@ -1,4 +1,4 @@
-use kartta_lang::tree::{line, named_child_nodes, preorder, signature, text};
+use kartta_lang::tree::{bytes, line, named_child_nodes, preorder, signature, text};
 use kartta_lang::{
     Banner, CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags,
     SymbolId, SymbolKind, UseRef,
@@ -604,6 +604,7 @@ pub(crate) fn declared(
         line(span.end_position().row),
     );
     symbol.qualified_name = qualified;
+    symbol.bytes = bytes(span);
     symbol
 }
 

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use kartta_lang::tree::{line, named_child_nodes, preorder, signature_from, text};
+use kartta_lang::tree::{bytes, line, named_child_nodes, preorder, signature_from, text};
 use kartta_lang::{
     Access, Banner, CallRef, FILE_SCOPE, LocalCall, RawDirective, RawExtraction, Receiver, Symbol,
     SymbolFlags, SymbolId, SymbolKind, UseRef,
@@ -691,6 +691,7 @@ impl<'a> Emitter<'a> {
         symbol.name = name;
         symbol.owner = owner;
         symbol.flags = self.flags;
+        symbol.bytes = bytes(node);
         symbol
     }
 

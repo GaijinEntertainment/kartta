@@ -683,7 +683,7 @@ fn run<T>(entries: &[T], key: u32, key_of: impl Fn(&T) -> u32) -> Range<usize> {
     start..start + entries[start..].partition_point(|entry| key_of(entry) == key)
 }
 
-fn of_symbol<T>(entries: &[T], index: u32, symbol_of: impl Fn(&T) -> u32) -> Option<&T> {
+pub(crate) fn of_symbol<T>(entries: &[T], index: u32, symbol_of: impl Fn(&T) -> u32) -> Option<&T> {
     let at = entries.binary_search_by_key(&index, symbol_of).ok()?;
     entries.get(at)
 }

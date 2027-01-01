@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::Range;
 
 /// A symbol's position in the [`RawExtraction::symbols`](crate::RawExtraction::symbols) of its own file.
 ///
@@ -360,6 +361,9 @@ pub struct Symbol {
     /// its type overloads, and on a type of its primary constructor where it declares others, as
     /// [`Overload`](crate::arguments::Overload) reads them.
     pub parameter_types: Option<String>,
+    /// The bytes of the file the definition spans, for [`tree::hold`](crate::tree::hold), which takes them to tell
+    /// what holds each definition. Empty where the language gives none, and in every extraction a language hands out.
+    pub bytes: Range<u32>,
 }
 
 impl Symbol {
@@ -384,6 +388,7 @@ impl Symbol {
             most_arguments: u8::MAX,
             fewest_arguments: 0,
             parameter_types: None,
+            bytes: 0..0,
         }
     }
 }

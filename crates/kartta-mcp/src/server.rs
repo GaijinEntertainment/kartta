@@ -1523,10 +1523,10 @@ impl Server {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the definitions of one known file in source order: \"where in this file is X?\" when the \
-                       file is known and the place is not. Each <symbol/> carries its kind, lines= span, sig, owner, \
-                       and in= the qn of the listed definition holding it. Read the one span you need instead of the \
-                       whole file or a guessed window. A file no code graph holds and a file with no recorded \
+        description = "List the definitions of a known file in source order: \"where in this file is X?\". Each \
+                       <symbol/> carries its kind, lines= span, sig, owner, and in= the qn of the listed definition \
+                       holding it, or (anon) for an unlisted function or block. Read the one span you need instead of \
+                       the whole file or a guessed window. A file no code graph holds and a file with no recorded \
                        definition both answer total=\"0\", told apart by the note. The limit goes to the \
                        definitions outside the labels, the bodies a macro call or a test registration heads, before \
                        the labels, and what it keeps stays in source order; a cut outline counts the labels with the \
@@ -1541,17 +1541,14 @@ impl Server {
             let file = &*held_file(indexed.engine.index(), &p.file, ToolSet::Explicit)?;
             let claimed = indexed.engine.graph_of(file);
             let held = claimed
-                .and_then(|(family, graph)| {
-                    let unrecorded = UnrecordedDefinitions::of(family, graph);
-                    Some((graph.outline(file)?, unrecorded))
-                })
+                .and_then(|(family, graph)| Some((family, graph, graph.outline(file)?)))
                 .ok_or_else(|| {
                     let family = claimed.map(|(family, _)| family);
                     Graphless::of(&indexed.engine, file, family).note()
                 })
-                .and_then(|(definitions, unrecorded)| {
+                .and_then(|(family, graph, definitions)| {
                     let definitions = read_outline(&indexed.engine, file, definitions)?;
-                    Ok((definitions, unrecorded))
+                    Ok((family, graph, definitions))
                 });
             let listed = p.limit.map_or(OUTLINE_LISTED, NonZeroUsize::get);
             Ok(render::outline(file, held, listed))

@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use kartta_lang::tree::{child_nodes, line, named_child_nodes, signature, signature_from, text};
+use kartta_lang::tree::{
+    bytes, child_nodes, line, named_child_nodes, signature, signature_from, text,
+};
 use kartta_lang::{
     CallRef, FILE_SCOPE, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags, SymbolId,
     SymbolKind, UseRef,
@@ -237,12 +239,7 @@ impl<'s> Emitter<'s> {
             return;
         }
 
-        let mut symbol = function(
-            name,
-            owner,
-            line(node.start_position().row),
-            line(node.end_position().row),
-        );
+        let mut symbol = function(name, owner, node, node);
         symbol.exported = !child_nodes(node).any(|child| child.kind() == "local");
         symbol.signature = signature(node, self.source);
         let id = self.push(symbol);
@@ -275,12 +272,7 @@ impl<'s> Emitter<'s> {
                 continue;
             }
 
-            let mut symbol = function(
-                name,
-                owner,
-                line(variable.start_position().row),
-                line(value.end_position().row),
-            );
+            let mut symbol = function(name, owner, variable, value);
             symbol.exported = exported;
             symbol.signature = signature(value, self.source)
                 .map(|header| format!("{} = {header}", text(variable, self.source)));
@@ -325,12 +317,7 @@ impl<'s> Emitter<'s> {
         }
 
         let owner = table_binding(node, self.source);
-        let mut symbol = function(
-            name,
-            owner,
-            line(node.start_position().row),
-            line(value.end_position().row),
-        );
+        let mut symbol = function(name, owner, node, value);
         symbol.exported = true;
         symbol.signature = signature_from(node.start_byte(), value, self.source);
         let id = self.push(symbol);
@@ -379,15 +366,20 @@ impl<'s> Emitter<'s> {
     }
 }
 
-fn function(name: String, owner: Option<String>, line: u32, end_line: u32) -> Symbol {
-    let Some(owner) = owner else {
-        return Symbol::new(name, SymbolKind::Function, line, end_line);
-    };
-
-    let qualified_name = format!("{owner}.{name}");
-    let mut symbol = Symbol::new(name, SymbolKind::Method, line, end_line);
-    symbol.qualified_name = qualified_name;
-    symbol.owner = Some(owner);
+/// The symbol of a function whose definition `first` opens and `last` ends.
+fn function(name: String, owner: Option<String>, first: Node<'_>, last: Node<'_>) -> Symbol {
+    let mut symbol = Symbol::new(
+        name,
+        SymbolKind::Function,
+        line(first.start_position().row),
+        line(last.end_position().row),
+    );
+    symbol.bytes = bytes(first).start..bytes(last).end;
+    if let Some(owner) = owner {
+        symbol.kind = SymbolKind::Method;
+        symbol.qualified_name = format!("{owner}.{}", symbol.name);
+        symbol.owner = Some(owner);
+    }
     symbol
 }
 

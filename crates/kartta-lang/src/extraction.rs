@@ -28,6 +28,8 @@ pub struct RawExtraction {
     pub uses: Vec<UseRef>,
     /// The symbols declared inside a body, local to it; see [`Extraction::local_symbols`].
     pub local_symbols: Vec<SymbolId>,
+    /// What holds the symbols whose lines do not say it; see [`Extraction::held_symbols`].
+    pub held_symbols: Vec<HeldSymbol>,
     /// Re-exports, their specifiers as written; empty for a language without them.
     pub re_exports: Vec<RawReExport>,
     /// The package or module the file declares itself part of; `None` for a language without one.
@@ -70,6 +72,7 @@ impl RawExtraction {
             local_calls,
             uses,
             local_symbols,
+            held_symbols,
             re_exports,
             package,
             assertions,
@@ -89,6 +92,7 @@ impl RawExtraction {
             local_calls,
             uses,
             local_symbols,
+            held_symbols,
             re_exports: re_exports.into_iter().map(ReExport::from).collect(),
             package,
             assertions,
@@ -163,6 +167,11 @@ pub struct Extraction {
     /// it must be the caller of the calls in the body, or the holder of that caller where this list names the caller
     /// too. A local with no such symbol before it is its own holder, and no call of another symbol binds it.
     pub local_symbols: Vec<SymbolId>,
+    /// What holds each symbol without an owner that the lines of the file do not place, in the order of the symbols:
+    /// one that starts on the first or the last line of the function around it, and one that a function or a block
+    /// without a name holds and no definition does. Empty for a language that gives no [`Symbol::bytes`]. No call and
+    /// no use binds by it, unlike `local_symbols`.
+    pub held_symbols: Vec<HeldSymbol>,
     /// The files this file includes, resolved.
     pub includes: Vec<IncludeRef>,
     /// Re-exports, their specifiers as written.
@@ -216,6 +225,24 @@ impl Extraction {
         for symbol in &mut self.symbols {
             symbol.flags = symbol.flags.union(flags);
         }
+    }
+}
+
+/// What holds a symbol where the lines of its file do not say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct HeldSymbol {
+    /// The symbol.
+    pub symbol: SymbolId,
+    /// The innermost function or method around it, or `None` where only functions or blocks without a name are.
+    pub holder: Option<SymbolId>,
+}
+
+impl HeldSymbol {
+    /// The record that `holder` holds `symbol`.
+    #[must_use]
+    pub const fn new(symbol: SymbolId, holder: Option<SymbolId>) -> Self {
+        Self { symbol, holder }
     }
 }
 

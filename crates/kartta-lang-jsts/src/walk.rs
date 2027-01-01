@@ -9,7 +9,7 @@ mod uses;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use kartta_lang::tree::{Closures, preorder, signature, signature_from, text};
+use kartta_lang::tree::{Closures, bytes, preorder, signature, signature_from, text};
 use kartta_lang::{
     Callable, CallableRole, FILE_SCOPE, RawExtraction, Symbol, SymbolFlags, SymbolId, SymbolKind,
 };
@@ -1317,6 +1317,7 @@ impl<'s> Emitter<'s> {
 
     fn unowned(&self, name: String, kind: SymbolKind, node: Node<'_>) -> Symbol {
         let mut symbol = Symbol::new(name, kind, declaration_start_line(node), end_line(node));
+        symbol.bytes = bytes(node);
         symbol.flags = SymbolFlags::empty().with_generated(self.file_is_generated);
         symbol
     }
