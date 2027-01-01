@@ -1,5 +1,5 @@
-use std::collections::{BTreeSet, HashMap};
-use std::iter;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{iter, mem};
 
 use kartta_lang::Repository;
 use kartta_lang::path::{dir, forward_slashes, has_extension, join};
@@ -7,10 +7,12 @@ use kartta_lang::tree::{self, named_child_nodes, text};
 use tree_sitter::Node;
 
 /// The directories each shader build configuration of `repository` has the compiler search, in the order it searches
-/// them, once for the configurations that search the same.
+/// them, with the source files that the configurations searching the same list, as written.
 ///
 /// A configuration is a `.blk` file that states such a directory and lies in a directory above a DSHL file.
-pub(crate) fn searched_dirs(repository: &dyn Repository) -> BTreeSet<Vec<String>> {
+pub(crate) fn sources_by_searched_dirs(
+    repository: &dyn Repository,
+) -> BTreeMap<Vec<String>, Vec<String>> {
     let mut above_shaders = BTreeSet::new();
     for shader in repository.files_with_extension("dshl") {
         let mut above = dir(&shader);
@@ -23,16 +25,20 @@ pub(crate) fn searched_dirs(repository: &dyn Repository) -> BTreeSet<Vec<String>
         repository,
         read: HashMap::new(),
     };
-    above_shaders
+    let mut sources: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
+    for path in above_shaders
         .iter()
         .flat_map(|dir| repository.files_in_dir(dir))
         .filter(|path| has_extension(path, &["blk"]))
-        .filter_map(|path| {
-            let mut configuration = Configuration::default();
-            configuration.paste(&mut files, &path, false);
-            configuration.searched_from(dir(&path))
-        })
-        .collect()
+    {
+        let mut configuration = Configuration::default();
+        configuration.paste(&mut files, &path, false);
+        let listed = mem::take(&mut configuration.sources);
+        if let Some(searched) = configuration.searched_from(dir(&path)) {
+            sources.entry(searched).or_default().extend(listed);
+        }
+    }
+    sources
 }
 
 struct Files<'r> {
@@ -52,6 +58,8 @@ enum Kind {
     MountPoint,
     IncDir,
     IncludePath,
+    Source,
+    SourceDeletion,
 }
 
 impl Files<'_> {
@@ -78,15 +86,20 @@ fn read_block(block: Node<'_>, content: &[u8], in_source: bool, statements: &mut
             ("parameter", Some("mountPoint")) => Kind::MountPoint,
             ("parameter", Some("incDir")) => Kind::IncDir,
             ("parameter", Some("includePath")) => Kind::IncludePath,
-            ("block", Some("source")) if !in_source => {
+            ("parameter", Some("file")) => Kind::Source,
+            // constraint: `@override:source` adds its parameters to the `source` block before it, and `@delete:source`
+            // takes that block out (`prog/engine/ioSys/dataBlock/blk_parser.cpp:1073-1138`)
+            ("block", Some("source" | "@override:source")) if !in_source => {
                 read_block(node, content, true, statements);
                 continue;
             }
+            ("block", Some("@delete:source")) => Kind::SourceDeletion,
             _ => continue,
         };
         statements.extend(
             field("file")
                 .or_else(|| field("value"))
+                .or_else(|| field("name"))
                 .map(|path| Statement {
                     kind,
                     path,
@@ -102,11 +115,13 @@ struct Configuration {
     mount_points: Vec<String>,
     inc_dirs: Vec<String>,
     include_paths: Vec<String>,
+    sources: Vec<String>,
 }
 
 impl Configuration {
     // constraint: an include pastes its file's statements in place (`blk_parser.cpp:1467-1580`), and the shader
-    // compiler reads `mountPoint` and `incDir` at the root and `includePath` in `source` (`main.cpp:1695-1725`)
+    // compiler reads `mountPoint` and `incDir` at the root and `includePath` and `file` in `source`
+    // (`main.cpp:1695-1725`)
     fn paste(&mut self, files: &mut Files<'_>, path: &str, in_source: bool) {
         let statements = files
             .read
@@ -121,6 +136,11 @@ impl Configuration {
                 (Kind::MountPoint, false) => self.mount_points.push(statement.path.clone()),
                 (Kind::IncDir, false) => self.inc_dirs.push(statement.path.clone()),
                 (Kind::IncludePath, true) => self.include_paths.push(statement.path.clone()),
+                (Kind::Source, true) => self.sources.push(statement.path.clone()),
+                (Kind::SourceDeletion, false) => {
+                    self.include_paths.clear();
+                    self.sources.clear();
+                }
                 _ => {}
             }
         }

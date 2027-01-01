@@ -322,12 +322,35 @@ fn declares_a_binding(body: Node<'_>) -> bool {
     })
 }
 
+/// The spelling and the form of each include that `source`, the text of a shader file, writes outside a line comment.
+pub(crate) fn includes(source: &[u8]) -> Vec<(String, u32)> {
+    let source = String::from_utf8_lossy(source);
+    (source.match_indices("include"))
+        .filter_map(|(at, keyword)| {
+            let (before, rest) = (&source[..at], &source[at + keyword.len()..]);
+            let before = before.rsplit_once('\n').map_or(before, |(_, row)| row);
+            if before.contains("//") {
+                return None;
+            }
+            let form = if before.trim_end().ends_with('#') {
+                HLSL_INCLUDE
+            } else {
+                INCLUDE
+            };
+            let rest = rest.strip_prefix("_optional").unwrap_or(rest);
+            Some((spelling(rest.as_bytes())?, form))
+        })
+        .collect()
+}
+
 fn hlsl_include(row: &[u8]) -> Option<String> {
     let rest = row.trim_ascii_start().strip_prefix(b"#")?;
-    let rest = rest
-        .trim_ascii_start()
-        .strip_prefix(b"include")?
-        .trim_ascii_start();
+    spelling(rest.trim_ascii_start().strip_prefix(b"include")?)
+}
+
+/// The spelling of the include whose keyword `rest` follows.
+fn spelling(rest: &[u8]) -> Option<String> {
+    let rest = rest.trim_ascii_start();
     let close = match rest.first()? {
         b'"' => b'"',
         b'<' => b'>',
