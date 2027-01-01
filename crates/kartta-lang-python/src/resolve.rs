@@ -142,7 +142,7 @@ impl Imports<'_> {
             return None;
         }
         match &found {
-            Some((_, Some(package))) => self.submodules(package, Some(&module), names),
+            Some((_, Some(package))) => self.submodules(package, names),
             Some((_, None)) => {}
             None => self.namespace(&module, names),
         }
@@ -241,12 +241,8 @@ impl Imports<'_> {
     // (`Doc/reference/simple_stmts.rst` of cpython, The import statement)
     fn bind_imported_module(&mut self, module: &str, alias: Option<&String>) {
         let bound = alias.map_or_else(|| top_level(module), |_| module);
-        let found = self.search_path(module).find_map(|anchor| {
-            let path = child(&anchor, bound);
-            self.probe(&path).map(|(target, _)| (path, target))
-        });
-        let target = found.filter(|(path, target)| !self.is_contested(bound, path, target));
-        if let Some((_, target)) = target {
+        let found = (self.search_path(module)).find_map(|root| self.probe(&child(&root, bound)));
+        if let Some((target, _)) = found {
             self.bind_module(alias.map_or(bound, String::as_str), target);
         }
     }
@@ -309,7 +305,7 @@ impl Imports<'_> {
     }
 
     fn holds(&self, module: &str) -> bool {
-        anchors(self.path).any(|anchor| self.probe(&child(anchor, module)).is_some())
+        (self.import_roots()).any(|root| self.probe(&child(root, module)).is_some())
     }
 
     // constraint: neither a package nor a directory below one is on `sys.path` itself, so `functions/datetime.py` is no
@@ -348,36 +344,30 @@ impl Imports<'_> {
             })
     }
 
-    // constraint: `sys.path`, which no file shows, picks the directory an absolute import is read from
-    // (`Doc/reference/import.rst` of cpython, The Path Based Finder), so a module file under two directories is known
-    // by neither, and a call on it binds by its name; a module inside a package is imported by the package's name, so
-    // one contests no module outside every package; an import never runs a stub, so a stub contests only a stub
-    /// Whether another directory than the one around `path` holds `module`, the module at `path` as an absolute import
-    /// writes it and whose file is `target`, and is as likely to be the one the import reads.
-    fn is_contested(&self, module: &str, path: &str, target: &str) -> bool {
-        let around = path.strip_suffix(module).unwrap_or_default();
-        let is_elsewhere = |extension: &str| {
-            let file = format!("{module}{extension}");
-            (self.under(&file, |other| {
-                other != around && (!self.is_package(other) || self.is_package(around))
-            }))
-            .next()
-            .is_some()
-        };
-        is_elsewhere(".py") || (target.rsplit('.').next() == Some("pyi") && is_elsewhere(".pyi"))
+    // constraint: a script runs with its own directory on `sys.path`, and the modules of a package are read from the
+    // directory around the package (`Doc/reference/import.rst` of cpython, The Path Based Finder), so a file beside the
+    // importing one in a package answers a relative import alone
+    /// The directories around the file that hold what an absolute import names, nearest first: each that is no package,
+    /// and the root of the repository.
+    fn import_roots(&self) -> impl Iterator<Item = &str> {
+        anchors(self.path).filter(|dir| dir.is_empty() || !self.is_package(dir))
     }
 
-    /// The directories an absolute import of `module` is probed under, in order: each anchor of the file, then the one
-    /// directory elsewhere that holds the top-level package of `module`.
+    /// The directories an absolute import of `module` is probed under, in order: each import root around the file, then
+    /// the one directory elsewhere that holds the top-level package of `module`, where no other holds a module file of
+    /// its name outside every package.
     fn search_path(&self, module: &str) -> impl Iterator<Item = Cow<'_, str>> {
         let package = top_level(module);
         let elsewhere = move || {
             sole(self.package_roots(package).into_iter()).filter(|root| {
-                let path = child(root, package);
-                !self.is_contested(package, &path, &path)
+                let is_another =
+                    |dir: &str| dir.trim_end_matches('/') != root && !self.is_package(dir);
+                self.under(&format!("{package}.py"), is_another)
+                    .next()
+                    .is_none()
             })
         };
-        (anchors(self.path).map(Cow::Borrowed))
+        (self.import_roots().map(Cow::Borrowed))
             .chain(iter::once_with(elsewhere).flatten().map(Cow::Owned))
     }
 
@@ -400,26 +390,26 @@ impl Imports<'_> {
             .unwrap_or_default()
     }
 
-    // constraint: an absolute module is probed from the repository root first, then from each directory around the
-    // importing file, nearest first, as a src layout places it; with `app/db.py` and `src/app/db.py` both present,
-    // `import app.db` from under `src/` takes the root one
     fn absolute(&mut self, module: &str) -> Option<(String, Option<String>)> {
         let found =
-            (self.search_path(module)).find_map(|anchor| self.probe(&child(&anchor, module)))?;
+            (self.search_path(module)).find_map(|root| self.probe(&child(&root, module)))?;
         self.includes.push(IncludeRef::new(found.0.clone()));
         Some(found)
     }
 
     // constraint: a module found nowhere may be a namespace package, a directory without an `__init__.py`; its names
-    // are probed under the anchors in the order a module is, and the first anchor that holds one of them is the
-    // package, so a portion of it under a later anchor is not merged
+    // are probed under the import roots in the order a module is, and the first root that holds one of them is the
+    // package, so a portion of it under a later root is not merged
     fn namespace(&mut self, module: &str, names: &[Taken<'_>]) {
         if names.is_empty() {
             return;
         }
-        for anchor in anchors(self.path) {
+        let packages: Vec<String> = (self.import_roots())
+            .map(|root| child(root, module))
+            .collect();
+        for package in packages {
             let found = self.includes.len();
-            self.submodules(&child(anchor, module), Some(module), names);
+            self.submodules(&package, names);
             if self.includes.len() > found {
                 return;
             }
@@ -439,24 +429,17 @@ impl Imports<'_> {
             self.includes.push(IncludeRef::new(target.clone()));
         }
         if !matches!(found, Some((_, None))) {
-            self.submodules(&package, None, names);
+            self.submodules(&package, names);
         }
         found.map(|(file, _)| file)
     }
 
     // constraint: an imported name that is no file under the package is a symbol of it and adds no include
-    /// Includes each of the names that is a module of `package`, which an absolute import writes as `written`, and
-    /// binds it.
-    fn submodules(&mut self, package: &str, written: Option<&str>, names: &[Taken<'_>]) {
+    /// Includes each of the names that is a module of `package`, and binds it.
+    fn submodules(&mut self, package: &str, names: &[Taken<'_>]) {
         for taken in names {
-            let name = taken.name;
-            let path = child(package, name);
-            let Some((target, _)) = self.probe(&path) else {
-                continue;
-            };
-            self.includes.push(IncludeRef::new(target.clone()));
-            let is_contested = |written| self.is_contested(&child(written, name), &path, &target);
-            if !written.is_some_and(is_contested) {
+            if let Some((target, _)) = self.probe(&child(package, taken.name)) {
+                self.includes.push(IncludeRef::new(target.clone()));
                 self.bind_module(taken.bound(), target);
             }
         }
@@ -536,11 +519,12 @@ fn top_level(module: &str) -> &str {
     module.split_once('/').map_or(module, |(first, _)| first)
 }
 
+/// Each directory around `path`, nearest first, down to the empty one of the repository's root.
 fn anchors(path: &str) -> impl Iterator<Item = &str> {
     let around = iter::successors(Some(dir(path)).filter(|from| *from != "."), |from| {
         from.rsplit_once('/').map(|(parent, _)| parent)
     });
-    iter::once("").chain(around)
+    around.chain(iter::once(""))
 }
 
 fn dotted_path(dotted: &str) -> String {
