@@ -230,6 +230,7 @@ lost, and what would reopen it.
 - [3.293 Reach from a PHP call on a type outside the graph the methods of the classes below that type](/design-docs/adr/3.293-calls-on-outside-types.md)
 - [3.295 Read a TypeScript type's name as the type its file declares or imports](/design-docs/adr/3.295-jsts-imported-types.md)
 - [3.296 Count beside a reach the uses that it leaves out](/design-docs/adr/3.296-uses-beside-a-reach.md)
+- [3.297 Read a Kotlin type alias as the type it stands for, when a query asks](/design-docs/adr/3.297-kotlin-type-aliases.md)
 - [4.89 Name the definition that encloses a grep match](/design-docs/adr/4.89-grep-enclosing-definition.md)
 - [4.105 Count the C++ calls of a method that no include of their file reaches](/design-docs/adr/4.105-calls-no-include-reaches.md)
 

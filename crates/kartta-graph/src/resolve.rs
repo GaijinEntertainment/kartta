@@ -2090,18 +2090,7 @@ impl<'g> Cascade<'g> {
             };
         }
         if reads_fields {
-            let hidden = (self.package_named(&call))
-                .filter(|name| !name.contains('.') && self.reads_a_property(&call, name));
-            let Some(field) = spelled.strip_prefix("->").or(hidden) else {
-                return call;
-            };
-            return Call {
-                receiver: self
-                    .class_of_an_inherited_field(&call, field)
-                    .or(Some(Str::EMPTY)),
-                arguments: call.arguments.saturating_add(u8::from(hidden.is_some())),
-                ..call
-            };
+            return self.with_a_declared_type(call, spelled);
         }
         if let Some(union) = call.receiver.filter(|_| spelled.starts_with('|')) {
             return self.on_a_union(call, union);
@@ -2174,6 +2163,24 @@ impl<'g> Cascade<'g> {
     pub(crate) fn reads_types_through_imports(&self) -> bool {
         self.conventions.receivers == Receivers::ReturnPaths
             && self.conventions.value_uses == ValueUses::Imported
+    }
+
+    /// `call` on the type its receiver, written `spelled`, names under [`Receivers::InheritedFields`]: the one the
+    /// field it names is declared as, past the type aliases.
+    fn with_a_declared_type(&self, call: Call, spelled: &str) -> Call {
+        let hidden = (self.package_named(&call))
+            .filter(|name| !name.contains('.') && self.reads_a_property(&call, name));
+        let written = (spelled.strip_prefix("->").or(hidden)).map_or(call.receiver, |field| {
+            self.class_of_an_inherited_field(&call, field)
+                .or(Some(Str::EMPTY))
+        });
+        let receiver = written.map(|written| self.unaliased(call.file, written));
+        Call {
+            receiver,
+            type_arguments: (call.type_arguments).filter(|_| receiver == written),
+            arguments: call.arguments.saturating_add(u8::from(hidden.is_some())),
+            ..call
+        }
     }
 
     // constraint: a receiver that starts with `..` is a value whose type its file shows to lie outside the tree

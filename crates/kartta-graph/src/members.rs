@@ -248,6 +248,7 @@ impl<'g> Cascade<'g> {
         (owner, on_a_class): (Str, bool),
         name: Str,
     ) -> Result<Bound, UseMiss> {
+        let owner = self.unaliased_path(site.file, owner);
         if let Some(at) = self.member_in(site.file, (owner, on_a_class), name) {
             return Ok((at, confidence::RECEIVER));
         }

@@ -111,6 +111,10 @@ receiver type, is a value of the type it extends. So a call, a read or a write o
 type. A value of a type parameter binds by its first bound alone, by `Any` where it has none, and a bound that names
 another type parameter is followed.
 
+In Kotlin, a type alias stands for the type it names, through each alias on the way. So a call, a read or a write on a
+value of the alias, or on the alias itself, `Lens.make()`, binds what one on that type binds, and an extension of either
+is one of both. An alias of a function type names no class.
+
 A call written with its package, `fx.util.twice(a)`, binds a function at the top level of that package alone. The names
 before the function are a package's where the file's package, an import or the standard library is that package or
 directly under it. For several names it is enough that one of these starts with the first. No local, property or import

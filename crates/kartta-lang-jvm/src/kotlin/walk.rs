@@ -746,6 +746,10 @@ impl Walk<'_> {
         symbol.qualified_name = self.in_package(&name);
         symbol.exported = exported(node);
         symbol.signature = signature_before(node, None, self.source);
+        symbol.value_types = named_child_nodes(node)
+            .filter_map(|part| type_written(part, self.source))
+            .collect();
+        self.names.declare_type(&name, &symbol.qualified_name);
         self.raw.push_symbol(symbol);
     }
 
