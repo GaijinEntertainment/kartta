@@ -2885,9 +2885,10 @@ impl Cascade<'_> {
     }
 
     /// What a call through one of [`kartta_lang::Conventions::base_receivers`] binds: the member of the name that the
-    /// first base the caller's class declares holds, else the nearest class above that base, and nothing where the
-    /// graph holds neither or a field hides the member. `None` for any other receiver, and for a caller in no class the
-    /// graph holds, as a method of a class the language writes without a name, whose call the tiers below bind.
+    /// first base the caller's class declares, in any of its parts, holds, else the nearest class above that base, and
+    /// nothing where the graph holds neither or a field hides the member. `None` for any other receiver, and for a
+    /// caller in no class the graph holds, as a method of a class the language writes without a name, whose call the
+    /// tiers below bind.
     pub(crate) fn member_of_the_caller_s_base(&self, call: &Call) -> Option<Result<Bound, Miss>> {
         let receiver = self.named_receiver(call)?;
         if !(self.conventions.base_receivers).contains(&self.graph.strings.resolve(receiver)) {
@@ -2903,12 +2904,15 @@ impl Cascade<'_> {
     }
 
     // constraint: the base receiver names the class the caller's class extends, which a language writes as its first
-    // base, PHP's `extends` before its interfaces and its traits; above that class, the member is the one the nearest
+    // base, PHP's `extends` before its interfaces and its traits, and C# in any one of the parts of a class, where
+    // another can name an interface first (`classes.md`:868); above that class, the member is the one the nearest
     // type holds, a class's traits before the class it extends in turn
     fn held_by_a_base(&self, class: SymbolAt, candidates: &Candidates<'_>) -> Option<SymbolAt> {
-        let base = *self.declared_bases(class).first()?;
-        let mut level = self.base_types(base, class, holds_a_body);
-        level.retain(|&ty| self.graph.sym(ty).kind != SymbolKind::Trait);
+        let level = (self.parts(class))
+            .filter_map(|part| Some((part, *self.declared_bases(part).first()?)))
+            .flat_map(|(part, base)| self.base_types(base, part, holds_a_body))
+            .filter(|&ty| self.graph.sym(ty).kind != SymbolKind::Trait)
+            .collect();
         self.nearest_holder((class, level), candidates, holds_a_body)
     }
 

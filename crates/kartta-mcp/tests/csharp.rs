@@ -3103,6 +3103,50 @@ fn a_base_that_no_namespace_or_using_brings_is_every_type_of_the_name_as_near() 
 }
 
 #[test]
+fn a_call_on_base_in_a_part_that_names_no_base_class_binds_the_class_that_another_part_names() {
+    let found = names(
+        &[
+            (
+                "App/Root.cs",
+                "namespace Fx.App;\n\npublic class Root { public virtual void Run() { } }\n",
+            ),
+            (
+                "App/Runs.cs",
+                "namespace Fx.App;\n\npublic interface Runs { void Run(); }\n",
+            ),
+            (
+                "App/Leaf.cs",
+                concat!(
+                    "namespace Fx.App;\n\npublic partial class Leaf : Root\n{\n",
+                    "    public override void Run() { }\n}\n",
+                ),
+            ),
+            (
+                "App/Leaf.Bare.cs",
+                "namespace Fx.App;\n\npublic partial class Leaf { public void Bare() { base.Run(); } }\n",
+            ),
+            (
+                "App/Leaf.Runs.cs",
+                "namespace Fx.App;\n\npublic partial class Leaf : Runs { public void Call() { base.Run(); } }\n",
+            ),
+            (
+                "App/Low.cs",
+                "namespace Fx.App;\n\npublic class Low : Leaf { public override void Run() { } }\n",
+            ),
+        ],
+        &[
+            ("find_callers", "Fx.App.Root.Run", "Fx.App.Leaf.Bare"),
+            ("find_callers", "Fx.App.Root.Run", "Fx.App.Leaf.Call"),
+            ("find_callers", "Fx.App.Leaf.Run", "Fx.App.Leaf.Bare"),
+            ("find_callers", "Fx.App.Low.Run", "Fx.App.Leaf.Bare"),
+            ("find_callers", "Fx.App.Low.Run", "Fx.App.Leaf.Call"),
+        ],
+    );
+
+    assert_eq!(found, [true, true, false, false, false]);
+}
+
+#[test]
 fn a_call_on_base_binds_the_class_that_the_namespaces_around_its_class_or_its_qualifier_name() {
     let root = |namespace: &str| {
         format!(
