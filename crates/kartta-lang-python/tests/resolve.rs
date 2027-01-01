@@ -615,6 +615,35 @@ fn a_fixture_package_leaves_the_import_of_its_name_outside() {
 }
 
 #[test]
+fn a_module_of_a_package_leaves_the_import_of_its_one_name_outside() {
+    let files = [
+        "app/__init__.py",
+        "app/core/__init__.py",
+        "app/core/json.py",
+        "app/core/feat/parse.py",
+        "app/core/data/deep/gc.py",
+    ];
+    let stubs = ["stubs/__init__.pyi", "stubs/json.pyi"];
+    let outside = [("json".to_owned(), None)];
+
+    assert_eq!(bound_modules_among(&files, b"import json\n"), outside);
+    assert_eq!(
+        bound_modules_among(&files, b"import gc\n"),
+        [("gc".to_owned(), None)],
+        "a directory with no initializer below a package is no place of a module of one name"
+    );
+    assert_eq!(bound_modules_among(&stubs, b"import json\n"), outside);
+    assert_eq!(
+        items(&files, "from json import dumps\n"),
+        [(None, "dumps".to_owned(), None, "json".to_owned())]
+    );
+    assert_eq!(
+        items(&files, "from feat.parse import run\n"),
+        [item(None, "run", "app/core/feat/parse.py")]
+    );
+}
+
+#[test]
 fn a_name_that_may_hold_something_else_than_the_module_is_bound_to_none() {
     for source in [
         "try:\n    from . import near\nexcept ImportError:\n    near = None\n",

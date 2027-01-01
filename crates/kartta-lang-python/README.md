@@ -105,7 +105,9 @@ An import that includes no file, such as one of the standard library, is recorde
 the names it writes, `json` for `import json` or `np` for `import numpy as np`, to code outside the repository, so a
 call through such a name or of it binds no function of the repository. It binds none where the repository holds the
 module's own file, `a/b.py` or `a/b.pyi`, or that of a name it imports as a submodule, at any depth, as one a `sys.path`
-entry reaches, or where one of several directories that hold its top-level package holds the module.
+entry reaches, or where one of several directories that hold its top-level package holds the module. A module file
+with an `__init__.py` or an `__init__.pyi` in its directory or in one above it does not count for a module of one name:
+`functions/datetime.py` is no `datetime`.
 
 A `test_*`, `*_test` or `conftest` file, or a file below a `test` or `tests` directory in any case, is test code. A
 `*_pb2` or `*_pb2_grpc` file, or one whose opening comments or module docstring say that a tool
