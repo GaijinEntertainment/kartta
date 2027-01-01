@@ -3,7 +3,8 @@
 
 Runs `edges judge` per language over a small tree and two dumps that hold a right, a wrong and an unsettled row of each
 side, as `calls` and `sites` write them, and checks the table, the reasons and the wrong rows it draws. Then it checks
-what each language's probe names for the constructs of the language.
+what each language's probe names for the constructs of the language. TypeScript is skipped, with a line that says why,
+where `harness setup compilers` has not fetched what runs it; Python needs no configuration.
 """
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import unittest
 from pathlib import Path
 
 import judge
+import setup
 
 ROUTER = Path(__file__).resolve().parent.parent / "harness"
 
@@ -61,6 +63,76 @@ class Judged(unittest.TestCase):
                  for place, (named, reason) in said.items()}
         self.assertEqual(found, {place: ({(at, lines[0], lines[-1]) for at, *lines in names}, reason)
                                  for place, (names, reason) in expected.items()})
+
+
+def skip_unless_fetched(language, *names):
+    try:
+        for name in names:
+            setup.compiler(name)
+    except SystemExit as stopped:
+        print(f"SKIP {language}: {stopped}")
+        raise unittest.SkipTest(str(stopped)) from None
+
+
+class TypeScript(Judged):
+    @classmethod
+    def setUpClass(cls):
+        skip_unless_fetched("typescript", "node", "typescript-npm")
+
+    def test_a_row_of_each_side_gets_each_verdict(self):
+        self.write({
+            "tree/shape.ts": "export interface Shape {\n  sides: number;\n}\n"
+                             "export interface Other {\n  sides: number;\n}\n",
+            "tree/app.ts": "import type { Shape } from './shape';\nexport function use(shape: Shape, loose: any) {\n"
+                           + "  shape.sides;\n" * 6 + "  loose.sides;\n" * 3 + "}\n",
+        })
+        drawn = self.check_each_verdict(
+            "typescript",
+            lambda line, name, at: f"app.ts\tuse\t2\tshape.ts\t{name}\t{at}\t85\t{line}\tread\tfield\n",
+            range(3, 9), range(9, 12), ("Shape.sides", 2), ("Other.sides", 5), "the type of its value is any")
+        self.assertEqual(drawn[:3], [
+            "wrong added: 1 of 1, seed 203",
+            "app.ts:4 sides -> Other.sides @ shape.ts:5; the language names shape.ts:2",
+            "    | shape.sides;",
+        ])
+
+    def test_the_checker_names_members_types_values_and_constructors(self):
+        self.write({
+            "tree/tsconfig.json": '{"compilerOptions": {"strict": true}}',
+            "tree/lib.ts": "export interface Shape {\n  sides: number;\n}\nexport function make(): Shape;\n"
+                           "export function make(size?: number): Shape {\n  return { sides: 4 };\n}\n"
+                           "export interface Shape {\n  name?: string;\n}\nexport const LIMIT = 4;\n",
+            "tree/app.ts": "import { lost } from 'not-installed';\nimport { make as build, LIMIT } from './lib';\n"
+                           "import type { Shape } from './lib';\nclass Box {\n  constructor(size: number) {}\n}\n"
+                           "const shape: Shape = build();\nnew Box(LIMIT);\nconst { sides } = shape;\n"
+                           "const other: Shape = { sides };\nlost.sides;\nbuild().sides;\nshape.gone;\n"
+                           "const pad = (text: string) => text;\nclass Deep {\n  @mark\n  depth = 1;\n}\n"
+                           "new Deep().depth;\n",
+        })
+        self.check_names("typescript", "app.ts", {
+            (7, "Shape"): ([("lib.ts", 1), ("lib.ts", 8)], None),
+            (7, "make"): ([("app.ts", 7), ("lib.ts", 1), ("lib.ts", 4), ("lib.ts", 5), ("lib.ts", 8)], None),
+            (8, "Box"): ([("app.ts", 4), ("app.ts", 5)], None),
+            (8, "LIMIT"): ([("lib.ts", 11)], None),
+            (9, "sides"): ([("app.ts", 9), ("lib.ts", 2)], None),
+            (10, "sides"): ([("app.ts", 9), ("app.ts", 10), ("lib.ts", 2)], None),
+            (11, "sides"): ([], "the type of its value is not found, as where a package is not installed"),
+            (12, "sides"): ([("lib.ts", 2)], None),
+            (13, "gone"): ([], "the type of its value has no such member"),
+            (14, "text"): ([], None),
+            (19, "depth"): ([("app.ts", 16, 17)], None),
+        })
+
+    def test_a_string_literal_names_a_property(self):
+        self.write({"tree/app.ts": "interface Box {\n  value: number;\n  other: number;\n}\n"
+                                   "function use(box: Box, value: string) {\n  box['value'];\n"
+                                   "  const made: Box = { 'value': 1 };\n  box[value];\n}\n"})
+        row = "app.ts\tuse\t5\tapp.ts\tBox.{}\t{}\t85\t{}\tread\tfield\n".format
+        for name, at, added in (("value", 2, "added          3       2       1          0   66.7%"),
+                                ("other", 3, "added          3       0       3          0    0.0%")):
+            lines = self.judge("typescript", [], [row(name, at, line) for line in (6, 7, 8)]).stdout.splitlines()
+            self.assertEqual(lines[1], added)
+            self.assertIn("app.ts:8 value" if name == "value" else "app.ts:6 other", " ".join(lines[5:]))
 
 
 class Python(Judged):

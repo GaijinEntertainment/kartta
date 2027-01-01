@@ -66,9 +66,10 @@ sections **Machine budget**, **Hard rules** and **The kartta MCP** too: they hol
   moved, and prints `n` of each with its source line; `--show removed --unbound` keeps the removed pairs whose line
   binds nothing now. `harness edges calls <base.tsv> <head.tsv> --sample <n> --root <tree>` tells of two `calls` dumps
   which calls gained a binding, lost one or moved to another definition.
-- `harness edges judge <language> <tree> <base.tsv> <head.tsv>`, for `python`, tells by the lookup rules of Python's
-  import system and scopes whether each row added, removed or moved between two `calls`, `sites` or `includes` dumps is
-  right. `unsettled` rows are those that the rules cannot tell, each with its reason.
+- `harness edges judge <language> <tree> <base.tsv> <head.tsv>`, for `typescript` (JavaScript too) and `python`, tells
+  whether each row added, removed or moved between two `calls`, `sites` or, for `python`, `includes` dumps is right. The
+  TypeScript checker answers, and for `python` the lookup rules of its import system and scopes. `unsettled` rows are
+  those that they cannot tell, each with its reason.
 - `harness symbols extracts` counts what moved between two `extracts` dumps, per field, and `harness symbols symfield`
   lists the symbols whose one field, `exported` say, moved in place.
 
@@ -89,18 +90,18 @@ or tool a row needs that this machine lacks: the row is unverified there.
   between two binaries. IDENTICAL says nothing of a site the plan never asks about: where a dump shows a delta, show a
   moved site with `diffcall` too.
 
-- **Graph answers**, owed by a change that moves edges, bindings or listings. For Python, dump `calls`, `sites` and
-  `includes` of both sides on each measured tree, and run `harness edges judge` on the two dumps of each: it judges
-  every changed row. Report the counts of each side, and check the wrong rows it draws against the source. For any other
-  language, for a listing, and for a side that `edges judge` marks as more than half unsettled, sample 30 changed ones
-  of each kind (all, when fewer) and check each against the source. A side passes at about 90% right (root `CLAUDE.md`
-  `<answers>`). Draw each side over all the measured trees at once with
-  `harness edges pooled --show added|removed|moved`, one `<base>=<head>@<root>` argument per tree: it weighs each tree
-  by the pairs it moves. For `find_unused`, run `harness unused list` on both sides, and `harness unused draw` on the
-  rows that `comm` of the two sorted lists shows on one side alone. `harness answers sample` draws the records an MCP
-  answer gained or lost. A side near the bar gets a second draw, with another `--seed`, before you call it. Judge a pair
-  that only changes tier too: of 30 sampled moved pairs, a demotion is right when the pair is wrong and a promotion when
-  it is right. Save each classified sample under `<scratch>`, and list each wrong row in the report with its source
+- **Graph answers**, owed by a change that moves edges, bindings or listings. For TypeScript, JavaScript and Python,
+  dump `calls` and `sites`, and for Python `includes`, of both sides on each measured tree, and run
+  `harness edges judge` on the two dumps of each: it judges every changed row. Report the counts of each side, and check
+  the wrong rows it draws against the source. For any other language, for a listing, and for a side that `edges judge`
+  marks as more than half unsettled, sample 30 changed ones of each kind (all, when fewer) and check each against the
+  source. A side passes at about 90% right (root `CLAUDE.md` `<answers>`). Draw each side over all the measured trees at
+  once with `harness edges pooled --show added|removed|moved`, one `<base>=<head>@<root>` argument per tree: it weighs
+  each tree by the pairs it moves. For `find_unused`, run `harness unused list` on both sides, and `harness unused draw`
+  on the rows that `comm` of the two sorted lists shows on one side alone. `harness answers sample` draws the records an
+  MCP answer gained or lost. A side near the bar gets a second draw, with another `--seed`, before you call it. Judge a
+  pair that only changes tier too: of 30 sampled moved pairs, a demotion is right when the pair is wrong and a promotion
+  when it is right. Save each classified sample under `<scratch>`, and list each wrong row in the report with its source
   line.
 
 - **Extraction**, owed by a change that can alter what a file extracts to, in a walk, a repair or a resolver: every file
