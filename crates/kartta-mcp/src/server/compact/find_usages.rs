@@ -74,6 +74,10 @@
 //!   then ends, outside the budget, with the line `read_definitions` ends a miss with for each graph whose language
 //!   leaves kinds of definition out and of whose files one spells the name
 //!   ([ADR 4.104](/design-docs/adr/4.104-unrecorded-definitions.md)).
+//! - **A span past the budget.** It shows the definitions whose change reaches widest, the first in the file among
+//!   equal ones, in the order of the lines: as many as fit an equal part of the room with their counts, the first line
+//!   that uses each and the names of the other files. A line counts the others and names what answers them: a shorter
+//!   range, one by its name, or the file.
 //! - **The budget.** 20,000 bytes, the line that names the repository among them. An answer that fits is written whole;
 //!   past it each section takes a share of the budget by its estimated size, 600 bytes at least, and passes what it
 //!   leaves to the next. A section shows each file whose lines fit what is left, in the order of its files, and names

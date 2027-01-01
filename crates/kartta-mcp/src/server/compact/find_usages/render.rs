@@ -2,10 +2,12 @@
 //! resolved to and its counts, then the files that use it, a line each use, cut to a shared budget that names what it
 //! leaves out.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
+use std::ops::Range;
 use std::path::Path;
 
 use kartta::confidence::{self, Certainty};
@@ -72,7 +74,8 @@ const CHANGED_LINE: &str = "a file marked (changed since indexed) is not as the 
 
 /// Writes the answer of `subjects`, read from the files of `index`, and the line that names the subjects past
 /// those a call answers. An answer that passes [`BUDGET`] is written again, each list then leaving the later ones the
-/// bytes they take at least. Where the sections together still take more, each list names fewer files.
+/// bytes they take at least, and a span showing the definitions of widest reach that fit. Where the sections together
+/// still take more, each list names fewer files.
 pub(super) fn answer(index: &Index, subjects: &[Subject<'_>], left_out: &[String]) -> String {
     let mut drafts: Vec<Draft<'_, '_>> = subjects.iter().flat_map(drafts).collect();
     let echoes: Vec<String> = (left_out.iter())
@@ -89,6 +92,13 @@ pub(super) fn answer(index: &Index, subjects: &[Subject<'_>], left_out: &[String
     }
     let usable = usable.saturating_sub(repository);
     writer.measure(&mut drafts);
+    let mut smallest_first: Vec<&mut Draft<'_, '_>> = drafts.iter_mut().collect();
+    smallest_first.sort_by_key(|draft| (draft.overlapping.is_some(), draft.takes_least()));
+    let (mut room, sections) = (usable, smallest_first.len());
+    for (at, draft) in smallest_first.into_iter().enumerate() {
+        draft.narrow(room / (sections - at));
+        room = room.saturating_sub(draft.takes_least());
+    }
     if drafts.iter().map(Draft::takes_least).sum::<usize>() > usable {
         writer.name_bytes = NAMED_BYTES / drafts.len();
         writer.measure(&mut drafts);
@@ -257,6 +267,31 @@ struct Draft<'s, 'g> {
     pieces: Vec<Piece<'s, 'g>>,
     /// The bytes each piece takes at least, measured once an answer has passed [`BUDGET`]; empty before.
     least: Vec<usize>,
+    /// The definitions of a span's section, which give way to the budget whole.
+    overlapping: Option<Overlapping<'g>>,
+}
+
+/// The definitions a span of `file` overlaps, each by its reach and the pieces that show it, in the order of the lines.
+#[derive(Debug)]
+struct Overlapping<'g> {
+    file: &'g str,
+    definitions: Vec<(usize, Range<usize>)>,
+}
+
+impl Overlapping<'_> {
+    /// The line that counts the definitions left out and names the calls that answer them.
+    fn rest(&self, left_out: usize) -> String {
+        format!(
+            "{}, none of wider reach than those shown: find_usages of a shorter range or of one by name shows them, \
+             and of {} the users of the whole file",
+            counted(
+                left_out,
+                "more definition overlaps",
+                "more definitions overlap"
+            ),
+            self.file
+        )
+    }
 }
 
 /// One part of a section.
@@ -331,6 +366,43 @@ impl Draft<'_, '_> {
     /// The bytes the section takes at least, 0 before its pieces are measured.
     fn takes_least(&self) -> usize {
         self.least.iter().sum()
+    }
+
+    /// Leaves out the definitions of a span that `share` bytes do not hold at their least, those of widest reach
+    /// shown, the first always, as `impact_of_edit` ranks them, and adds the line that counts the others.
+    fn narrow(&mut self, share: usize) {
+        let whole = self.takes_least();
+        let Some(overlapping) = self.overlapping.as_mut().filter(|_| whole > share) else {
+            return;
+        };
+        let rest = overlapping.rest(overlapping.definitions.len()).len() + 1;
+        let definitions = &mut overlapping.definitions;
+        let Some(end) = definitions.last().map(|(_, pieces)| pieces.end) else {
+            return;
+        };
+        let least = |pieces: &Range<usize>| self.least[pieces.clone()].iter().sum::<usize>();
+        let all: usize = definitions.iter().map(|(_, pieces)| least(pieces)).sum();
+        let mut room = share.saturating_sub(whole - all + rest);
+        definitions.sort_by_key(|(reach, _)| Reverse(*reach));
+        let shown = (definitions.iter())
+            .take_while(|(_, pieces)| {
+                let fits = least(pieces) <= room;
+                room = room.saturating_sub(least(pieces));
+                fits
+            })
+            .count();
+        let mut left_out = definitions.split_off(shown.clamp(1, definitions.len()));
+        if left_out.is_empty() {
+            return;
+        }
+        let rest = overlapping.rest(left_out.len());
+        self.least.insert(end, rest.len() + 1);
+        self.pieces.insert(end, Piece::Line(rest));
+        left_out.sort_by_key(|(_, pieces)| Reverse(pieces.start));
+        for (_, pieces) in left_out {
+            self.least.drain(pieces.clone());
+            self.pieces.drain(pieces);
+        }
     }
 
     /// The bytes the section is reckoned to take written whole, each line of code at [`TEXT_ESTIMATE`].
@@ -817,7 +889,7 @@ fn file_head(users: &FileUsers<'_>, using: usize) -> String {
 fn file<'s, 'g>(users: &'s FileUsers<'g>) -> Draft<'s, 'g> {
     let mut draft = Draft::default();
     let using = blocks(users.rows.iter(), |block| {
-        (std::cmp::Reverse(block.rows.len()), block.file)
+        (Reverse(block.rows.len()), block.file)
     });
     let top = (!users.top_level.is_empty()).then(|| TopLevel {
         head: format!(
@@ -922,33 +994,10 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
     if reach.symbols.is_empty() {
         draft.line(NO_DEFINITION.to_owned());
     }
+    let mut definitions = Vec::new();
     for symbol in &reach.symbols {
-        let definition = &symbol.definition;
-        let by_depth: Vec<String> = symbol.by_depth.iter().map(ToString::to_string).collect();
-        let mut head = format!(
-            "-- {} ({}) {}: {}; a change reaches {} within {REACH_DEPTH} calls",
-            definition.qualified_name,
-            kind(definition.kind),
-            span(definition),
-            if symbol.users {
-                counted(symbol.rows.len(), "direct user", "direct users")
-            } else {
-                counted(symbol.rows.len(), "direct caller", "direct callers")
-            },
-            symbol.reach
-        );
-        if !by_depth.is_empty() {
-            let _ = write!(head, " ({} by level)", by_depth.join(", "));
-        }
-        let _ = write!(
-            head,
-            " in {}",
-            counted(symbol.affected_files, "other file", "other files")
-        );
-        if symbol.truncated {
-            let _ = write!(head, ", the walk stopped at {WALKED} symbols");
-        }
-        draft.line(head);
+        let first = draft.pieces.len();
+        draft.line(reached_head(symbol));
         let rows = blocks(symbol.rows.iter(), |block| block.file);
         if !rows.is_empty() {
             draft.pieces.push(Piece::Files(rows));
@@ -970,12 +1019,47 @@ fn lines<'s, 'g>(reach: &'s SpanReach<'g>) -> Draft<'s, 'g> {
         draft
             .pieces
             .extend(unwalked(symbol, reach.file).map(Piece::Line));
+        definitions.push((symbol.reach, first..draft.pieces.len()));
     }
+    draft.overlapping = Some(Overlapping {
+        file: reach.file,
+        definitions,
+    });
     if !reach.included_by.is_empty() {
         let includers = reach.included_by.iter().map(|file| (*file).to_owned());
         draft.line(format!("imported or included by: {}", named(includers)));
     }
     draft
+}
+
+/// The line that opens a definition a span overlaps: its direct callers or users and the reach of a change to it.
+fn reached_head(symbol: &Reached<'_>) -> String {
+    let definition = &symbol.definition;
+    let by_depth: Vec<String> = symbol.by_depth.iter().map(ToString::to_string).collect();
+    let mut head = format!(
+        "-- {} ({}) {}: {}; a change reaches {} within {REACH_DEPTH} calls",
+        definition.qualified_name,
+        kind(definition.kind),
+        span(definition),
+        if symbol.users {
+            counted(symbol.rows.len(), "direct user", "direct users")
+        } else {
+            counted(symbol.rows.len(), "direct caller", "direct callers")
+        },
+        symbol.reach
+    );
+    if !by_depth.is_empty() {
+        let _ = write!(head, " ({} by level)", by_depth.join(", "));
+    }
+    let _ = write!(
+        head,
+        " in {}",
+        counted(symbol.affected_files, "other file", "other files")
+    );
+    if symbol.truncated {
+        let _ = write!(head, ", the walk stopped at {WALKED} symbols");
+    }
+    head
 }
 
 /// The line that counts the uses of `symbol`, which `file` defines, that its reach leaves out: a function's or a
@@ -1053,21 +1137,27 @@ impl<'i> Writer<'i> {
         }
     }
 
-    /// Writes `drafts`, each within its share of `usable` bytes, `tail` and the legend.
+    /// Writes `drafts`, each within its share of `usable` bytes, which holds the bytes it takes at least once they are
+    /// measured, `tail` and the legend.
     fn answer(&mut self, drafts: &[Draft<'_, '_>], usable: usize, tail: &str) -> String {
         let full: usize = drafts.iter().map(Draft::estimate).sum();
+        let least: usize = drafts.iter().map(Draft::takes_least).sum();
+        let floor = if least == 0 { FLOOR } else { 0 };
+        let unclaimed = usable.saturating_sub(least);
         let mut answer = String::new();
         let mut allowed = 0;
         for draft in drafts {
             if !answer.is_empty() {
                 answer.push_str("\n\n");
             }
-            allowed += (usable * draft.estimate() / full.max(1)).max(FLOOR);
-            let share = if full <= usable {
-                usable.saturating_sub(answer.len()).max(FLOOR)
+            allowed +=
+                (draft.takes_least() + unclaimed * draft.estimate() / full.max(1)).max(floor);
+            let end = if least == 0 && full <= usable {
+                usable
             } else {
-                allowed.saturating_sub(answer.len()).max(FLOOR)
+                allowed
             };
+            let share = end.saturating_sub(answer.len()).max(floor);
             self.draft(&mut answer, draft, share);
         }
         answer.push_str(tail);
