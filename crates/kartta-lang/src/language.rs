@@ -666,9 +666,9 @@ pub enum FreeFunctions {
     /// Any package's.
     #[default]
     OfAnyPackage,
-    /// Any namespace's, and no member or type of the name counts beside it: a PHP call by a plain name reads the
-    /// functions alone. Of several, the one of the caller's own namespace, and where that holds none, the one outside
-    /// every namespace.
+    /// Those of the full name the call has, and nothing else of the name, as PHP looks a function up. A callee that
+    /// starts with `\` spells the full name from the root, `\App\run`. Any other is a plain name: a function of the
+    /// caller's own namespace, and where that holds none, one outside every namespace.
     OwnNamespaceFirst,
     /// Those of the caller's own package, those its file imports, by name or with their whole package, as an
     /// [`ImportBinding`](crate::ImportBinding) under `.` with no directory names either, and those of the packages

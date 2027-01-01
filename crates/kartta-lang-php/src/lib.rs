@@ -30,8 +30,9 @@
 //! says nothing of records `->pool`, and a property with a class holds it from the root as its value type, for the
 //! graph to read up the parents. A qualified scope is the name
 //! PHP compiles it to, from the root: `Sub\Logger::log()` in the namespace `App` is the receiver `\App\Sub\Logger::`. A
-//! qualified function call,
-//! `\App\run()`, and a construction, `new \App\User()`, call the last segment of the name. A construction of the alias
+//! function call records the full name from the root where the file settles it: a qualified name, `Sub\run()` the
+//! callee `\App\Sub\run`, and a plain one that a `use function` binds. Any other plain name is recorded as written. A
+//! construction, `new \App\User()`, calls the last segment of the name. A construction of the alias
 //! of a `use` calls `__construct` with the class's name from the root as its receiver, `\App\Model` for `new Eloquent`
 //! after `use App\Model as Eloquent;`. `new self`, `new static` and `new parent`, in any case, call nothing. A closure
 //! assigned to a variable, `$f = function () {}`, makes the calls
@@ -59,7 +60,9 @@
 //! to, or else, for a `use function` or a `use const`, the file it maps the name's namespace to; a `use` that maps to
 //! no file of the repository is an import as written. A call on the alias of a `use` has the class's name from the
 //! root as its receiver, `\App\Model::` for `Eloquent::boot()` after `use App\Model as Eloquent;`, which reads the type
-//! of exactly that qualified name, and no type of the graph where the class lies outside the tree.
+//! of exactly that qualified name, and no type of the graph where the class lies outside the tree. A function call
+//! binds a function of its full name alone: one of the recorded name, or for a plain name one of the caller's
+//! namespace, else one outside every namespace.
 //!
 //! A file whose name ends in `Test.php`, or under a `test` or `tests` directory in any case, is test code. A file
 //! named `*.generated.php` or `*_pb.php`, or whose opening comments hold a [`Banner`](kartta_lang::Banner), is

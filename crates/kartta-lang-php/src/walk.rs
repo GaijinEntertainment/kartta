@@ -95,8 +95,8 @@ struct Frame {
     itself: Option<usize>,
 }
 
-// constraint: a class `use` binds the name at `alias`, or the imported name's last segment, to that name, which the
-// `use`'s directive holds; `use function` and `use const` bind their names in tables of their own
+// constraint: a `use` binds the name at `alias`, or the imported name's last segment, to that name, which the `use`'s
+// directive holds, and PHP keeps the names of classes, of functions and of constants apart; no constant's is kept
 struct Import {
     alias: Range<usize>,
     directive: usize,
@@ -224,23 +224,11 @@ impl<'s> Emitter<'s> {
 
     // constraint: a function that takes a callable takes it as a string naming a function, `'trim'`, or a static
     // method, `'Cache::flush'`, in the positional argument the table names; the table names global functions, so a
-    // call spelled through a namespace, `App\array_map()`, calls a function of the repository instead
+    // call of `App\array_map()` calls a function of the repository instead
     fn callable_argument(&mut self, callee: &str, call: Node<'_>) {
         let Some(position) = callable_position(callee) else {
             return;
         };
-        let global = call
-            .child_by_field_name("function")
-            .is_some_and(|function| {
-                let spelled = &self.source[function.byte_range()];
-                !spelled
-                    .strip_prefix(b"\\")
-                    .unwrap_or(spelled)
-                    .contains(&b'\\')
-            });
-        if !global {
-            return;
-        }
         let Some(argument) = call
             .child_by_field_name("arguments")
             .and_then(|arguments| {
@@ -395,17 +383,43 @@ impl<'s> Emitter<'s> {
             .map_or((written.as_str(), None), |(first, rest)| {
                 (first, Some(rest))
             });
-        match (self.import(first.as_bytes()).map(imported_class), rest) {
+        match (
+            self.import(USE_FORM, first.as_bytes()).map(imported_name),
+            rest,
+        ) {
             (Some(class), Some(rest)) => format!("{class}\\{rest}"),
             (Some(class), None) => class.to_owned(),
             (None, _) => self.qualify(&written),
         }
     }
 
-    fn import(&self, alias: &[u8]) -> Option<&RawDirective> {
-        let import = (self.imports.iter())
-            .find(|import| self.source[import.alias.clone()].eq_ignore_ascii_case(alias))?;
-        Some(&self.raw.directives[import.directive])
+    fn import(&self, form: u32, alias: &[u8]) -> Option<&RawDirective> {
+        (self.imports.iter())
+            .filter(|import| self.source[import.alias.clone()].eq_ignore_ascii_case(alias))
+            .map(|import| &self.raw.directives[import.directive])
+            .find(|directive| directive.form == form)
+    }
+
+    // constraint: PHP compiles a qualified function name as it does a class's, and a plain one through the file's
+    // `use function` names, in any case (`zend_resolve_non_class_name`, `Zend/zend_compile.c`); any other plain name
+    // is looked up as the code runs, in the namespace and then outside every one (`ZEND_INIT_NS_FCALL_BY_NAME`,
+    // `Zend/zend_vm_def.h`), so it stays as written
+    /// The function that `call` names: from the root where the file settles its full name, and empty where the call
+    /// writes no name.
+    fn called_function(&self, call: Node<'_>) -> String {
+        let Some(function) = call.child_by_field_name("function") else {
+            return String::new();
+        };
+        match function.kind() {
+            "name" => {
+                let written = text(function, self.source);
+                self.import(FUNCTION_OR_CONST_USE_FORM, written.as_bytes())
+                    .map(|import| format!("\\{}", imported_name(import)))
+                    .unwrap_or(written)
+            }
+            "qualified_name" | "relative_name" => format!("\\{}", self.class_name(function)),
+            _ => String::new(),
+        }
     }
 
     // constraint: a name a `use ... as` binds in this namespace names the class from the root, which the graph reads
@@ -414,8 +428,8 @@ impl<'s> Emitter<'s> {
         if name.kind() != "name" {
             return None;
         }
-        let import = self.import(&self.source[name.byte_range()])?;
-        (!import.names.is_empty()).then(|| format!("\\{}", imported_class(import)))
+        let import = self.import(USE_FORM, &self.source[name.byte_range()])?;
+        (!import.names.is_empty()).then(|| format!("\\{}", imported_name(import)))
     }
 
     // constraint: a qualified scope names the class from the root as an alias does, so a namesake of its last name
@@ -898,9 +912,10 @@ impl<'s> Emitter<'s> {
     // `Zend/zend_vm_def.h`), `$f(...)` makes a callable of it and runs nothing (`ZEND_CALLABLE_CONVERT`), and
     // `extract($values)` writes the variables the keys of `$values` name
     fn function_call(&mut self, call: Node<'_>) {
-        let (callee, receiver) = call_target(call, self.source);
-        self.callable_argument(&callee, call);
-        if callee.eq_ignore_ascii_case("extract") {
+        let callee = self.called_function(call);
+        let unrooted = callee.strip_prefix('\\').unwrap_or(&callee);
+        self.callable_argument(unrooted, call);
+        if unrooted.eq_ignore_ascii_case("extract") {
             self.forget(call, None, call.end_byte());
         }
         let value = call.child_by_field_name("function").map(assigned_value);
@@ -915,7 +930,7 @@ impl<'s> Emitter<'s> {
                 line(call.start_position().row),
             ));
         }
-        self.call(callee, receiver, call);
+        self.call(callee, None, call);
     }
 
     // constraint: a call on a `new` or on a variable that holds a class is a call on that class, so its receiver is the
@@ -1243,14 +1258,16 @@ impl<'s> Emitter<'s> {
         else {
             return;
         };
-        let form = if [declaration, clause]
+        let kind = [declaration, clause]
             .iter()
-            .any(|node| node.child_by_field_name("type").is_some())
-        {
+            .find_map(|node| node.child_by_field_name("type"));
+        let form = if kind.is_some() {
             FUNCTION_OR_CONST_USE_FORM
         } else {
             USE_FORM
         };
+        let imports_a_constant =
+            kind.is_some_and(|kind| self.source[kind.byte_range()].eq_ignore_ascii_case(b"const"));
         let written_alias = clause.child_by_field_name("alias");
         let alias = written_alias
             .or_else(|| named_child_nodes(name).rfind(|segment| segment.kind() == "name"))
@@ -1267,11 +1284,13 @@ impl<'s> Emitter<'s> {
         }
 
         let mut directive = RawDirective::new(form, name, line(declaration.start_position().row));
-        if form == USE_FORM {
+        if !imports_a_constant {
             self.imports.push(Import {
                 alias,
                 directive: self.raw.directives.len(),
             });
+        }
+        if form == USE_FORM {
             directive
                 .names
                 .extend(written_alias.map(|alias| text(alias, self.source)));
@@ -1439,22 +1458,12 @@ fn declared(name: String, qualified: String, kind: SymbolKind, node: Node<'_>) -
 
 // constraint: a member call names the receiver only by a variable and a scoped call only by a leaf scope, a class
 // name, `self`, `parent`, `static` or a variable; a chained or computed one is the empty receiver, as a qualified scope
-// is here, whose class the emitter reads through the file's imports. A qualified function name reduces to its last
-// segment. PHP reads a keyword in any case, and the graph's lists hold it in lower case. A constant in braces is a
-// name PHP computes, which the call records as it does `$this->$name()`, under a `$` no symbol's name holds. A name in
-// parentheses is a constant's value (`constant`, `Zend/zend_language_parser.y`), so only a variable reads past them.
+// is here, whose class the emitter reads through the file's imports. PHP reads a keyword in any case, and the graph's
+// lists hold it in lower case. A constant in braces is a name PHP computes, which the call records as it does
+// `$this->$name()`, under a `$` no symbol's name holds. A name in parentheses is a constant's value (`constant`,
+// `Zend/zend_language_parser.y`), so only a variable reads past them.
 fn call_target(node: Node<'_>, source: &[u8]) -> (String, Option<String>) {
     let (receiver, leaves): (&str, &[&str]) = match node.kind() {
-        "function_call_expression" => {
-            let callee =
-                node.child_by_field_name("function")
-                    .and_then(|function| match function.kind() {
-                        "name" => Some(text(function, source)),
-                        "qualified_name" | "relative_name" => last_segment(function, source),
-                        _ => None,
-                    });
-            return (callee.unwrap_or_default(), None);
-        }
         "member_call_expression" | "nullsafe_member_call_expression" => {
             ("object", &["variable_name"])
         }
@@ -1862,7 +1871,7 @@ fn string_text<'s>(node: Node<'_>, source: &'s [u8]) -> Option<&'s str> {
         .flatten()
 }
 
-fn imported_class(import: &RawDirective) -> &str {
+fn imported_name(import: &RawDirective) -> &str {
     import.spec.strip_prefix('\\').unwrap_or(&import.spec)
 }
 

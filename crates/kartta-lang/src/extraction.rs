@@ -233,7 +233,8 @@ impl Extraction {
 pub struct CallRef {
     /// The symbol whose body makes the call, or [`FILE_SCOPE`](crate::FILE_SCOPE) at file scope.
     pub site_of: SymbolId,
-    /// The called name as written.
+    /// The called name as written, or the full name the file gives it where the language's
+    /// [`FreeFunctions`](crate::FreeFunctions) reads one.
     pub callee: String,
     /// The type of the receiver of a member call, where the language and the call's form name one, spelled as the
     /// language's [`Receivers`](crate::Receivers) convention says. Empty for a member call on an expression the
