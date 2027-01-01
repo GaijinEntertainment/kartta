@@ -55,7 +55,7 @@ CATALOGUE = {
                  "cppmarks < <list>"),
     "rust": ("script", "Rust impl census and sites over a tree, and crate manifests: implcensus.py, implsites.py, "
              "manifests.py"),
-    "python": ("script", "Python MRO check of a delta's pairs: mrocheck.py"),
+    "python": ("script", "what edges judge asks of Python's imports and method resolution order: probe.py"),
     "release": ("script", "release audits, kept as examples that RELEASING.md does not run: packaging (packagejob.py, "
                 "check.py), link, musl and glibc-floor probes, and the Windows link images under windows/"),
     "abi": ("script", "C ABI audit, kept as an example: musl-build.sh and musl-probe.sh, the engine probe crate "

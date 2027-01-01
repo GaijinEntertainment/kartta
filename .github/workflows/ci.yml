@@ -236,6 +236,9 @@ jobs:
         run: harness/harness dump selftest
       - name: the ambiguous-count and unbound readers name each definition or site that moved and no other
         run: harness/harness edges selftest
+      - name: edges judge tells a right row from a wrong and an unsettled one on each side of a delta, counts each
+          reason and draws the wrong rows by the seed
+        run: harness/harness edges judge-selftest
       - name: answers classify sorts apart the calls an edges delta explains and lists the lines it leaves; answers
           sample pools each moved match once per tree and prints its records' source lines; answers get finds the
           answers of a symbol by its location
@@ -317,6 +320,7 @@ jobs:
       - run: harness/harness parity selftest
       - run: harness/harness dump selftest
       - run: harness/harness edges selftest
+      - run: harness/harness edges judge-selftest
       - run: harness/harness time selftest
       - run: rustup toolchain install
       - run: harness/harness gates selftest

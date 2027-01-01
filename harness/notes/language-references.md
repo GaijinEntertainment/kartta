@@ -41,11 +41,12 @@ commits none, since each of their bumps would leave it behind.
   matches of a tree-sitter query, for a shape of more than one level; both print a sample of the sites (`--sample N`,
   20 by default) that does not depend on the walk's order. `--threads N` caps the walk and the parses, which
   otherwise take every core.
-- Censuses against a language's own toolchain: `rangecensus` (go/types, run with `GOPROXY=off`), `phpfieldcensus`
-  (PHP on the pinned `php:8.5.12-cli` image: `docker run --rm --cpus N -v <dir>:/p:ro php:8.5.12-cli php /p/<file>`),
-  `rust` (impl census, impl sites and crate manifests), `python` (an MRO check of a delta's pairs) and `kotlin`
-  (`run.sh kotlinc` compiles a fixture with the pinned compiler on the pinned JDK, `run.sh kotlin` runs it; it runs
-  on `darwin-arm64` alone, the one host `archives.tsv` pins a JDK for, and refuses a tool at no pin).
+- Censuses against a language's own toolchain: `rangecensus` (go/types, run with `GOPROXY=off`), `phpfieldcensus` (PHP
+  on the pinned `php:8.5.12-cli` image: `docker run --rm --cpus N -v <dir>:/p:ro php:8.5.12-cli php /p/<file>`), `rust`
+  (impl census, impl sites and crate manifests) and `kotlin` (`run.sh kotlinc` compiles a fixture with the pinned
+  compiler on the pinned JDK, `run.sh kotlin` runs it; it runs on `darwin-arm64` alone, the one host `archives.tsv` pins
+  a JDK for, and refuses a tool at no pin).
+- `python` judges the rows of two dumps for `harness edges judge`, which starts it (`notes/dump-comparisons.md`).
 - Scratch-worktree probes, which no dump bin holds: `through` (callers a walk adds through a parent method),
   `filescope` (file-scope listings), `outside` (`find_implementations` of parents outside the graph) and
   `refreshprobe`. Each is a source file to place in a scratch worktree of kartta, with a `.sub` that adds the census

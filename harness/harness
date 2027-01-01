@@ -107,6 +107,8 @@ GROUPS = {
         "reach": ("reach.py", [], (), "a delta's pairs by include reach from the caller's file to the callee's"),
         "builds": ("builds.py", [], (), "C# rows of a delta scored by the project builds that compile their lines"),
         "uncalled": ("uncalled.py", [], (), "the definitions of some kinds no pair of an edges dump calls, sampled"),
+        "judge": ("judge.py", [], (), "each row two dumps hold apart, right or wrong by the language's own rules"),
+        "judge-selftest": ("judgeselftest.py", [], (), "the verdicts of judge, and what each language's probe names"),
         "selftest": ("edgesselftest.py", [], (), "check what edges ambiguous and edges unbound count and sample"),
     }),
     "symbols": ("compare extractions: symbols, fields, uses", {
