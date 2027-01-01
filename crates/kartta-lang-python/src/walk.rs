@@ -822,16 +822,29 @@ impl<'a> Emitter<'a> {
         Some(self.push_symbol(symbol))
     }
 
-    // constraint: only a bare identifier on the left is a symbol, so `a = b = 1` defines `a` alone and `a, b = 1, 2`
-    // defines nothing; at module level it is a variable, and directly in a class body a field
+    // constraint: only a bare identifier on the left is a symbol, so `a = b = 1` defines both and `a, b = 1, 2`
+    // nothing; at module level it is a variable, and directly in a class body a field; the grammar nests `b = 1` as the
+    // right side of `a`, and a node finds its parent from the root, so a chain is read from its first assignment down
     fn assignment(&mut self, node: Node<'_>) {
         let left = node.child_by_field_name("left");
         if let Some(attribute) = left.filter(|left| left.kind() == "attribute") {
             self.attribute_assignment(attribute, node);
-            return;
         }
-        let left = left.filter(|left| left.kind() == IDENTIFIER);
-        let (Some(left), Some(parent)) = (left, statement_parent(node)) else {
+        let Some(parent) = statement_parent(node) else {
+            return;
+        };
+        let chain = iter::successors(Some(node), |around| around.child_by_field_name("right"))
+            .take_while(|nested| nested.kind() == "assignment");
+        for assignment in chain {
+            self.assigned_name(assignment, parent);
+        }
+    }
+
+    /// Records the name that `node`, an assignment of the statement that sits in `parent`, binds.
+    fn assigned_name(&mut self, node: Node<'_>, parent: Node<'_>) {
+        let Some(left) =
+            (node.child_by_field_name("left")).filter(|left| left.kind() == IDENTIFIER)
+        else {
             return;
         };
         if parent.kind() == MODULE {
@@ -852,7 +865,7 @@ impl<'a> Emitter<'a> {
         if !in_class_body {
             return;
         }
-        let Some(owner) = enclosing_classes(node, self.source) else {
+        let Some(owner) = enclosing_classes(parent, self.source) else {
             return;
         };
         let name = text(left, self.source);

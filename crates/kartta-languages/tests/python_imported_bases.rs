@@ -279,6 +279,23 @@ fn a_base_an_import_binds_names_the_class_past_a_value_its_module_gives_the_name
 }
 
 #[test]
+fn a_base_of_the_same_file_names_the_class_past_a_value_the_name_holds_first() {
+    let (_tree, engine) = build(&[(
+        "a.py",
+        "Other = Root = None\n\n\nclass Root:\n    def up(self):\n        pass\n\n\n\
+         class Child(Root):\n    def go(self):\n        self.up()\n\n\n\
+         class Around:\n    Held = None\n\n    class Held:\n        pass\n\n    class Near(Held):\n        pass\n",
+    )]);
+
+    assert_eq!(implementors(&engine, "a.Root"), ["a.Child"]);
+    assert_eq!(implementors(&engine, "a.Around.Held"), ["a.Around.Near"]);
+    assert_eq!(
+        callers(&engine, "a.Root.up"),
+        [("a.Child.go".to_owned(), None, 85)]
+    );
+}
+
+#[test]
 fn a_base_an_import_renames_names_the_class_it_takes_and_lends_its_members() {
     let namesake = "class Base:\n    def readable(self):\n        pass\n\n\ndef aid():\n    pass\n";
     let chat = "class Chat(Base):\n    def write(self):\n        self.readable()\n";

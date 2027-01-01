@@ -532,16 +532,23 @@ fn an_annotated_class_attribute_is_a_field_and_a_method_local_is_nothing() {
 }
 
 #[test]
-fn only_the_first_name_of_a_chained_assignment_and_no_tuple_is_a_symbol() {
-    let raw = extract(b"a = b = 1\nc, d = 1, 2\nclass K:\n    state = 0\n    typed: int = 0\n");
+fn each_name_of_a_chained_assignment_is_a_symbol_and_none_of_a_tuple() {
+    let raw = extract(
+        b"a = b = (c, d) = e = 1\nf, g = 1, 2\na.x = h = 1\n\
+          class K:\n    state = shown = state = 0\n    typed: int = 0\n",
+    );
     let names: Vec<&str> = raw
         .symbols
         .iter()
         .map(|symbol| symbol.qualified_name.as_str())
         .collect();
 
-    assert_eq!(names, ["a", "K", "K.state", "K.typed"]);
-    assert_eq!(qualified(&raw, "K.state").kind, SymbolKind::Field);
+    assert_eq!(
+        names,
+        ["a", "b", "e", "h", "K", "K.state", "K.shown", "K.typed"]
+    );
+    assert_eq!(qualified(&raw, "b").kind, SymbolKind::Variable);
+    assert_eq!(qualified(&raw, "K.shown").kind, SymbolKind::Field);
 }
 
 #[test]

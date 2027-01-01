@@ -741,17 +741,25 @@ impl<'g> Cascade<'g> {
     fn pick(
         &self,
         pick: Pick<'_>,
-        mut candidates: impl Iterator<Item = SymbolAt> + Clone,
+        candidates: impl Iterator<Item = SymbolAt> + Clone,
     ) -> Option<SymbolAt> {
         match pick {
             Pick::FreeTarget(call) => self.free_target(call, candidates),
             // constraint: a use writes no parenthesis after the name, and without one the name of a shader's macro
-            // invokes nothing (DXC `Lex/Preprocessor.cpp:659`)
-            Pick::PackageLevel => candidates.find(|&at| {
-                self.is_package_level(at)
-                    && (self.conventions.value_uses != ValueUses::ImportedThenReached
-                        || self.graph.sym(at).kind != SymbolKind::Macro)
-            }),
+            // invokes nothing (DXC `Lex/Preprocessor.cpp:659`); a Python module gives a name a value beside a function
+            // or a class of it most often to hold the place of that definition, `Flag = None` above `class Flag`
+            Pick::PackageLevel => {
+                let mut admitted = candidates.filter(|&at| {
+                    self.is_package_level(at)
+                        && (self.conventions.value_uses != ValueUses::ImportedThenReached
+                            || self.graph.sym(at).kind != SymbolKind::Macro)
+                });
+                if self.modules_are_namespaces() {
+                    admitted.min_by_key(|&at| is_value(self.graph.sym(at).kind))
+                } else {
+                    admitted.next()
+                }
+            }
         }
     }
 

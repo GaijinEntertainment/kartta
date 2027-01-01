@@ -5,9 +5,9 @@
 //!
 //! # What a file extracts to
 //!
-//! Every function, method and class is a symbol, and so is a variable assigned to a bare name at module level, the
-//! first name of a chain alone: `a = b = 1` defines `a`, and `a, b = 1, 2` defines nothing. A name assigned in a class
-//! body, `name: str = ""` or `count = 0`, is a field of its class, and so is an attribute a method assigns on its first
+//! Every function, method and class is a symbol, and so is a variable assigned to a bare name at module level, each
+//! name of a chain: `a = b = 1` defines both, and `a, b = 1, 2` defines nothing. A name assigned in a class body so,
+//! `name: str = ""` or `count = 0`, is a field of its class, and so is an attribute a method assigns on its first
 //! parameter, `self.size = size`, declared once where it is first assigned unless the class body declares a member of
 //! its name; a static method has no such parameter. A symbol is qualified by the module its path names and by the
 //! classes around it: `pkg.service.Service.greet` for a method of `Service` in `pkg/service.py`, and `pkg.Service` for

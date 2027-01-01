@@ -916,8 +916,9 @@ impl Cascade<'_> {
 
     fn base_named(&self, qualified: &str, base_kind: fn(SymbolKind) -> bool) -> Option<Str> {
         let qualified = self.graph.strings.get(qualified)?;
-        let at = self.qualified(qualified)?;
-        base_kind(self.graph.sym(at).kind).then_some(qualified)
+        (self.qualified_as(qualified))
+            .any(|at| base_kind(self.graph.sym(at).kind))
+            .then_some(qualified)
     }
 
     fn located_types(
