@@ -996,6 +996,92 @@ fn a_call_of_an_imported_name_binds_what_a_test_file_exports_and_no_value_a_body
 }
 
 #[test]
+fn a_call_on_a_global_from_outside_the_tree_binds_no_member_of_its_name() {
+    let reader = "import { Codec } from './codec';
+
+export class Reader {
+  parse(text: string): unknown {
+    return JSON.parse(text);
+  }
+
+  solo(): unknown {
+    return JSON.solo();
+  }
+
+  declared(): unknown {
+    return Table.declared();
+  }
+
+  imported(): unknown {
+    return Codec.imported();
+  }
+
+  lower(): unknown {
+    return codec.lower();
+  }
+
+  hidden(): unknown {
+    return Hidden.hidden();
+  }
+
+  owned(): unknown {
+    return Kept.told();
+  }
+}
+
+const Table = opened();
+
+register(class Step {
+  run(): unknown {
+    return Step.make();
+  }
+
+  static make(): unknown {
+    return 1;
+  }
+});
+";
+    let (_tree, engine) = build(&[
+        ("app/codec.ts", "export const Codec = opened();\n"),
+        (
+            "app/expression.ts",
+            "register(class Kept {\n  static told(): void {}\n});\n",
+        ),
+        (
+            "app/hidden.ts",
+            "class Hidden {}\n\nexport const held = new Hidden();\n",
+        ),
+        ("app/one.ts", "export class One {\n  solo(): void {}\n}\n"),
+        ("app/reader.ts", reader),
+    ]);
+
+    for caller in ["parse", "solo"] {
+        assert_eq!(
+            bound(&engine, "app/reader.ts", (caller, caller)),
+            Err(Miss::NotAdmitted),
+            "{caller}"
+        );
+    }
+    for (caller, callee, member) in [
+        ("declared", "declared", "Reader.declared"),
+        ("imported", "imported", "Reader.imported"),
+        ("lower", "lower", "Reader.lower"),
+        ("hidden", "hidden", "Reader.hidden"),
+        ("run", "make", "Step.make"),
+    ] {
+        assert_eq!(
+            bound(&engine, "app/reader.ts", (caller, callee)),
+            Ok(("app/reader.ts", member, confidence::SAME_FILE)),
+            "{caller}"
+        );
+    }
+    assert_eq!(
+        bound(&engine, "app/reader.ts", ("owned", "told")),
+        Ok(("app/expression.ts", "Kept.told", confidence::UNIQUE))
+    );
+}
+
+#[test]
 fn a_call_on_a_value_that_no_file_declares_binds_an_interface_s_member_of_its_name_as_likely() {
     let (_tree, engine) = build(&[
         ("clock.d.ts", "interface Clock {\n  now(): number;\n}\n"),
