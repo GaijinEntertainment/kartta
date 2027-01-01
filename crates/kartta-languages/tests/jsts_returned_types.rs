@@ -489,6 +489,70 @@ const API: &str = "import { Part } from './part';\n\n\
      \x20 run(): number {\n    return 1;\n  }\n}\n\n\
      export function opened(): Api {\n  return new Api();\n}\n";
 
+const PART: &str = "export class Part {\n  run(): number {\n    return 1;\n  }\n}\n";
+
+#[test]
+fn a_call_on_a_result_binds_the_member_of_the_type_that_the_function_s_file_imports() {
+    for module in ["one", "two"] {
+        let user = format!(
+            "import {{ Api }} from '../{module}/api';\nimport * as lib from '../{module}/api';\n\
+             import {{ handed, held }} from './hand';\nimport {{ Part }} from './part';\n\n\
+             export function make(): Api {{\n  return new Api();\n}}\n\n\
+             export function returned() {{\n  return make().run();\n}}\n\n\
+             export function chained(api: Api) {{\n  return api.part().run();\n}}\n\n\
+             export function constructed() {{\n  const api = new Api();\n  return api.part().run();\n}}\n\n\
+             export function named() {{\n  return lib.opened().run();\n}}\n\n\
+             export function elsewhere() {{\n  return handed().part().run();\n}}\n\n\
+             export function shadowed(part: Part) {{\n  class Api {{\n    run() {{}}\n  }}\n\
+             \x20 return make().run();\n}}\n\n\
+             export function namespaced() {{\n  return held.make().run();\n}}\n"
+        );
+        let hand = format!(
+            "import {{ Api as Held }} from '../{module}/api';\n\n\
+             export function handed(): Held {{\n  return new Held();\n}}\n\n\
+             export namespace held {{\n  export class Held {{\n    run() {{}}\n  }}\n\n\
+             \x20 export function make(): Held {{\n    return new Held();\n  }}\n}}\n"
+        );
+        let namesake = "import { Part } from './part';\n\n\
+                        export class lib {\n  static opened(): Part {\n    return new Part();\n  }\n}\n";
+        let (_tree, engine) = build(&[
+            ("one/api.ts", API),
+            ("one/part.ts", PART),
+            ("two/api.ts", API),
+            ("two/part.ts", PART),
+            ("app/hand.ts", &hand),
+            ("app/lib.ts", namesake),
+            ("app/part.ts", PART),
+            ("app/user.ts", &user),
+        ]);
+        let (_, graph) = engine
+            .graph_of("app/user.ts")
+            .expect("a language claims the file");
+        let sites = graph.call_sites("app/user.ts").expect("the file is held");
+
+        let [api, part] = ["api", "part"].map(|name| format!("{module}/{name}.ts"));
+        for (caller, file, member) in [
+            ("returned", api.as_str(), "Api.run"),
+            ("chained", &part, "Part.run"),
+            ("constructed", &part, "Part.run"),
+            ("named", &api, "Api.run"),
+            ("elsewhere", &part, "Part.run"),
+            ("shadowed", &api, "Api.run"),
+            ("namespaced", "app/hand.ts", "held.Held.run"),
+        ] {
+            let site = (sites.iter())
+                .find(|site| site.caller.name == caller && site.callee == "run")
+                .expect("the function makes the call");
+            assert_eq!(
+                site.binding
+                    .map(|(held, confidence)| (held.file, held.qualified_name, confidence)),
+                Ok((file, member, confidence::RECEIVER)),
+                "{caller}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_call_on_the_result_of_a_function_the_name_alone_finds_is_as_likely_as_that_function() {
     let (_tree, engine) = build(&[

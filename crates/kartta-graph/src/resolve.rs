@@ -2124,7 +2124,6 @@ impl<'g> Cascade<'g> {
         };
         if let Some((union, site, tier)) = owner
             && self.reads_types_through_imports()
-            && self.spells_a_type_of_the_file(union, site)
         {
             let on_the_result = Call {
                 receiver: Some(union),
@@ -2415,13 +2414,6 @@ impl<'g> Cascade<'g> {
                     .filter(|&at| !self.is_private_to_its_file(at));
                 self.held(namesakes.collect(), confidence::UNIQUE)
             })
-    }
-
-    /// Whether `spelled` is a union, or names a type that the file of `site` declares.
-    fn spells_a_type_of_the_file(&self, spelled: Str, site: SymbolAt) -> bool {
-        let spelled = self.graph.strings.resolve(spelled);
-        spelled.starts_with('|')
-            || (self.owners_written(spelled, Some(site.file), Meaning::Type)).any(|_| true)
     }
 
     fn held(&self, types: Vec<SymbolAt>, tier: u8) -> Option<HeldType> {
@@ -2715,10 +2707,10 @@ impl<'g> Cascade<'g> {
         self.returned_owner(call, ((strings.resolve(declared), head), at), rest)
     }
 
-    // constraint: each method of the path is found as the owner tier finds a call's, a path's first call written on no
-    // owner as a bare call binds, and its value type gives the next owner, as a type such a call constructs does; a `?`
-    // after a call takes what an `Option`, a `Result` or a `Promise` holds, a value type marked `?` spells only that,
-    // and the two meet or the path reaches no type
+    // constraint: each method of the path is found as the owner tier finds a call's, or on the type its owner names in
+    // the file that writes it, a path's first call written on no owner as a bare call binds, and its value type gives
+    // the next owner, as a type such a call constructs does; a `?` after a call takes what an `Option`, a `Result` or a
+    // `Promise` holds, a value type marked `?` spells only that, and the two meet or the path reaches no type
     /// The owner the path gives, the definition that spells it, and the confidence at which a call on it binds: a
     /// function that the name alone finds gives a value as likely as the function.
     fn returned_owner(
@@ -2746,6 +2738,18 @@ impl<'g> Cascade<'g> {
                     .filter(|&bound| bound <= confidence::UNIQUE)
                     .unwrap_or(tier);
                 at
+            } else if self.reads_types_through_imports() {
+                let step = Call {
+                    callee,
+                    receiver: strings.get(owner),
+                    receiver_site: site,
+                    receiver_tier: tier,
+                    arguments: 0,
+                    ..*call
+                };
+                let on_the_owner = self.on_the_owner_of_a_path(step)?;
+                tier = on_the_owner.1;
+                on_the_owner.0
             } else {
                 let step = Call {
                     callee,
@@ -2762,7 +2766,9 @@ impl<'g> Cascade<'g> {
             // is the one of the innermost scope around it
             let names_its_own = owner.is_empty() && symbol.kind.is_type() && at.file == call.file;
             site = if names_its_own { call.caller_at() } else { at };
-            let types = if owner.is_empty() && symbol.kind.is_type() {
+            let types = if symbol.kind.is_type()
+                && (owner.is_empty() || self.reads_types_through_imports())
+            {
                 symbol.qualified_name
             } else {
                 self.graph.file(at.file).value_types(at.index)?
@@ -2821,6 +2827,25 @@ impl<'g> Cascade<'g> {
         let (method, rest) = rest.strip_prefix("::")?.split_once("()")?;
         let owner = self.graph.strings.resolve(held.name);
         self.returned_owner(call, ((owner, method), site), rest)
+    }
+
+    // constraint: where a path starts, its owner is the type of a value or a name a member is written on, a class, a
+    // namespace or a module, which the path does not tell apart; past it, a type a file spells
+    /// What `step`, a call of a path on its owner, binds.
+    fn on_the_owner_of_a_path(&self, step: Call) -> Option<Bound> {
+        let owner = step.receiver?;
+        let on_the_type = self.on_a_union(step, owner);
+        let bound = |on: Call| on.local.map(|at| (at, on.receiver_tier));
+        bound(on_the_type).or_else(|| {
+            if step.receiver_site != step.caller_at() {
+                return None;
+            }
+            let on_the_name = Call {
+                on_a_class: true,
+                ..step
+            };
+            bound(self.on_a_union(on_the_name, owner)).or_else(|| self.through_binding(&step)?.ok())
+        })
     }
 
     // constraint: a qualified name written inside a namespace is looked up from the scopes around the call outward, so
