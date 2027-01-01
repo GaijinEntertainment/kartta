@@ -83,6 +83,7 @@ harness/harness dump many --bin edges --language rust --threads 4 base=<base> ti
 ### Comparing dumps: `harness edges`, `harness symbols`, `harness unused` (`notes/dump-comparisons.md`)
 
 `edges delta` counts the pairs added, removed and moved between two dumps and samples each side with its source line;
+`edges calls` does so call by call, for the calls that gained a binding, lost one or moved to another definition;
 `edges pooled` draws one seeded sample over several trees, weighed by what each tree moves, which is the sample a
 precision figure is judged on. The other `edges` actions split or key a delta for a change that moves symbols or
 owners. `symbols` compares `extracts` dumps and extraction bins; `unused` lists and samples `find_unused`.

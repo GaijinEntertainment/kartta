@@ -25,6 +25,13 @@ figure is judged on.
   target under another caller by the new caller's span against the old one's (same, enclosing, elsewhere, unknown), and
   counts the added and removed pairs whose selected definition, a `sites` target or an `edges` caller, shares its file,
   name and start line with another, marking each sampled one `[shares its line]`.
+- `edges calls <base.tsv> <tip.tsv> [--sample N --seed S --root TREE]` compares two `calls` dumps call by call, where
+  `delta` reads a call that a change binds to another definition as one pair removed and one added. A call is the same
+  in both by its file, line, caller, receiver and name, and by its place among those equal in all of these; a call left
+  over pairs without its receiver, which a change to the extraction respells, and counts as `respelled`. It counts
+  the calls that gained a binding, lost one and moved to another definition, each by the confidence or the reason on
+  both sides, and the calls that only one side holds, which it compares no further. `--sample N` draws N of each of the
+  three.
 - `edges pooled <base>=<head>[@<root>]... [--from FILE|- --show added|removed|moved --sample N --seed S --tier T
   --from-tier T --target RE --source RE --target-decl RE --owners N --exclude-path RE --verdicts FILE]` draws one random
   sample over the pairs several trees move, tagged by tree (the tree directory's name), after printing each tree's pool
@@ -133,8 +140,9 @@ figure is judged on.
   negative lookahead. A sample from an old base holds only if the per-tier counts match on the new one.
 - `pooled --show moved` reads `moved=0` for a change of access, since a `sites` row keys on it: draw from `--show
   added`. `pooled` piped to `head` dies on a broken pipe and leaves no `--out` file.
-- A read that moves between misses shows in no `edges` or `sites` dump: compare two `unbound` runs with `edges unbound`.
-  A file-scope call has no caller symbol, so it shows in no dump: ask its name with `parity diffcall ... find_callers`.
+- A read that moves between misses shows in no `edges` or `sites` dump: compare two `unbound` runs with `edges unbound`,
+  or count such reads in the `reason` line of `edges calls`. A file-scope call has no caller symbol, so it shows in no
+  dump: ask its name with `parity diffcall ... find_callers`.
 - `symfield --field signature` reads `moved=0`, since it takes a field's first `Debug` line: use `sigdiff`.
   `usediff`, `symfield` and `symdiff` parse the `Debug` text, so they break when a record changes shape, and
   `extracts` hashes `Debug` text, field names included: a field rename moves every file with that field.
