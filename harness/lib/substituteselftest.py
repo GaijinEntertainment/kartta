@@ -99,12 +99,13 @@ class Substitute(unittest.TestCase):
 
     def test_apply_then_reverse_restores_the_file(self):
         once = self.sub("once.sub", "fn a() {}")
+        (self.root / "src/lib.rs").write_bytes(SOURCE.replace("\n", "\r\n").encode())
         done = self.run_substitute(str(self.root), once)
         self.assertEqual((done.returncode, done.stdout), (0, "src/lib.rs\n"), done.stderr)
-        self.assertEqual((self.root / "src/lib.rs").read_text(encoding="utf-8"), SOURCE.replace("fn a", "fn x", 1))
+        self.assertEqual((self.root / "src/lib.rs").read_bytes(), SOURCE.replace("fn a", "fn x", 1).encode())
         done = self.run_substitute("--reverse", str(self.root), once)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual((self.root / "src/lib.rs").read_text(encoding="utf-8"), SOURCE)
+        self.assertEqual((self.root / "src/lib.rs").read_bytes(), SOURCE.encode())
 
 
 class Probes(unittest.TestCase):

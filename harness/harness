@@ -160,7 +160,8 @@ GROUPS = {
         "deps": ("depgates.sh", [], ("paths.cache",), "cargo deny check per commit at the version CI pins"),
     }),
     "proof": ("show a test pins a behaviour", {
-        "mutate": ("mutate.sh", [], (), "apply each disabling change and report which tests fail"),
+        "mutate": ("mutate.py", [], (), "apply each disabling change and report which tests fail"),
+        "mutate-selftest": ("mutateselftest.py", [], (), "what mutate reports and puts back, over a tiny crate"),
         "substitute": ("substitute.py", [], (), "apply or reverse a substitution file"),
         "reduce": ("reduce.py", [], (), "delete lines of a fixture while a command still passes on it"),
         "selftest": ("substituteselftest.py", [], (), "check, apply and reverse substitution files; reduce a fixture"),

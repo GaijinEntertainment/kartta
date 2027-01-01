@@ -53,6 +53,10 @@ def locate(worktree, substitution, reverse):
     return path, text, found[0], replace
 
 
+def write(worktree, path, text, match, replace):
+    (worktree / path).write_text(text[:match.start()] + replace + text[match.end():], encoding="utf-8", newline="\n")
+
+
 def main():
     arguments = sys.argv[1:]
     reverse = arguments[:1] == ["--reverse"]
@@ -72,14 +76,14 @@ def main():
         sys.exit(2 if stale else 0)
     substitution = Path(arguments[1])
     try:
-        path, text, match, replace = locate(worktree, substitution, reverse)
+        located = locate(worktree, substitution, reverse)
     except ValueError as error:
         sys.exit(f"{substitution}: {error}")
     except LookupError as error:
         print(f"{substitution}: {error}", file=sys.stderr)
         sys.exit(2)
-    (worktree / path).write_text(text[:match.start()] + replace + text[match.end():], encoding="utf-8")
-    print(path)
+    write(worktree, *located)
+    print(located[0])
 
 
 if __name__ == "__main__":
