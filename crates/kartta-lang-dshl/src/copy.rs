@@ -25,6 +25,8 @@ pub(crate) struct Declaration {
 pub(crate) enum Directive {
     /// An `#undef`, with the span of the name in the file.
     Undefines(Range<usize>),
+    /// A `#define` without arguments whose text is one name, with the span of its own name and that of the text.
+    Renames(Range<usize>, Range<usize>),
     /// An `#if`, an `#ifdef` or an `#ifndef`, DSHL's `##if` among them.
     Opens,
     /// An `#elif` or an `#else`.
@@ -258,6 +260,13 @@ impl Rewriter {
             });
             self.declarations.len() - 1
         });
+        let text = self.skip_blank(name_end);
+        let text_end = self.past_word(text);
+        let is_one_name = is_word_start(self.byte(text)) && self.skip_blank(text_end) >= line.end;
+        if text < line.end && is_one_name {
+            let renames = Directive::Renames(name..name_end, text..text_end);
+            self.directives.push((line.start, renames));
+        }
         let parameters = name_end..parameters_end.unwrap_or(name_end);
         self.text_calls(declaration, parameters, line.end);
     }

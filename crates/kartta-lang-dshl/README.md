@@ -47,7 +47,8 @@ that text alone, and resolves by its name where only the rest of the file define
 Each name that the text of a `#define` passes arguments to is a call. The macro makes it, or file scope where the
 `#define` is no macro. It binds as a call in a function of the file does, and a definition below the text answers it
 where none above it is in force. A parameter of the `#define`, a name that `##` builds and a member call are not
-recorded.
+recorded. A `#define` without parameters whose text is one name, `#define BlurPixels Blur9`, gives that name to each
+call of its own where it is in force.
 
 A `cbuffer` is a namespace symbol whose members stay globals. Every declaration outside a body is exported, since an
 include pastes its file's text in.
