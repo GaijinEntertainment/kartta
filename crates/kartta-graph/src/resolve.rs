@@ -2216,12 +2216,26 @@ impl<'g> Cascade<'g> {
                     ..call
                 };
             }
+            if self.is_on_a_global_from_outside(&call, class) {
+                return on_the_class;
+            }
             return Call {
                 receiver_type: ReceiverType::NoClass,
                 ..call
             };
         }
         on_the_class
+    }
+
+    // constraint: a class expression that is an argument is no symbol, and its name is the owner of its members alone
+    /// Whether `name`, which `call` is made on, is written as a class's, and neither its file nor an import of it
+    /// declares it, nor does the graph hold a type of it or a member that it owns by the call's name.
+    fn is_on_a_global_from_outside(&self, call: &Call, name: Str) -> bool {
+        (self.graph.strings.resolve(name)).starts_with(|first: char| first.is_uppercase())
+            && self.holds_no_type(name)
+            && self.graph.in_file(self.named(name), call.file).is_empty()
+            && self.led_by_an_import(call.file, (name, "")).is_none()
+            && (self.named(call.callee).iter()).all(|&at| self.owner(at) != Some(name))
     }
 
     // constraint: a Rust path reads its types through `of_the_receiver_s_type`

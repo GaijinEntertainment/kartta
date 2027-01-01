@@ -45,7 +45,9 @@ A call on a name that no declaration shows to be a value, as a class or an impor
 end, `Shape.` for `Shape.make()`, so it differs from a call on a value of type `Shape`. `this`, a value's type and a
 name that `import * as` binds have no such ending. `ns.Shape.make()` records the whole name before the last dot,
 `ns.Shape.`, where `ns` is a name that an import or a `require` binds, or a function or a class of the file's top level,
-and none where `ns` is any other name, as an ordinary `const ns`.
+and none where `ns` is any other name, as an ordinary `const ns`. A call on a name that starts with an upper-case letter
+and that neither the file nor its imports declare, as `JSON.parse()`, binds nothing, unless the repository holds a type
+of that name, or a `parse` whose owner is a `JSON`.
 
 A call on a value the file declares before it, a parameter or a variable, names none inside the scope that declares it,
 because a value's name names no type. These values are the exceptions and name their type:
