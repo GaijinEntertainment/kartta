@@ -800,7 +800,8 @@ impl Cascade<'_> {
     // constraint: a private declaration at the top level of a file is visible inside that file alone, Kotlin
     // specification `declarations.md`, "Declaration visibility"
     /// How near `file` sees the definition at `at`: in itself, in another file of its package, or in a file it
-    /// includes; `None` for a private one of another file.
+    /// includes; `None` for a private one of another file, and for a function of an included file that `file` does not
+    /// import where [`FreeFunctions`](kartta_lang::FreeFunctions) are `Imported`.
     pub(crate) fn extension_seen_from(&self, file: u32, at: SymbolAt) -> Option<u8> {
         let package = |slot: u32| self.graph.file(slot).package;
         if at.file == file {
@@ -810,8 +811,7 @@ impl Cascade<'_> {
         } else if package(file).is_some() && package(file) == package(at.file) {
             Some(confidence::PACKAGE)
         } else {
-            self.includes(file)
-                .contains(&at.file)
+            (self.includes(file).contains(&at.file) && !self.is_of_an_unimported_package(file, at))
                 .then_some(confidence::INCLUDE)
         }
     }
