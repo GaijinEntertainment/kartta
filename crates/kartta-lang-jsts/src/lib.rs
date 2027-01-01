@@ -23,7 +23,9 @@
 //!   `const Box = class {}`, `A.Box` inside `namespace A`, and flat, as an object key is, `Box` for `ns.Box = class {}`
 //!   and `{ Box: class {} }`; the methods of one that nothing names are free functions. A type alias owns the members
 //!   its type spells, as an interface does: `open` in `type Api = { open(): void }` is `Api.open`. One that names
-//!   types, `type Api = Client | Server`, records them, and a call on a value of it is one on a value of those. A
+//!   types, `type Api = Client | Server`, records them, and a call on a value of it is one on a value of those. A class
+//!   or an interface records each type it extends or implements as written, `ns.Base`, and a call on a value of it
+//!   that no member of its own answers binds the one the nearest of them declares ([`ReceiverMembers::Inherited`]). A
 //!   parameter that a class's constructor declares with `public`, `private`, `protected`, `readonly` or `override` is a
 //!   field of the class too, as one the class's body declares: `shape` in `constructor(private shape: Shape) {}`. In
 //!   the constructor the bare name is the parameter.
@@ -198,8 +200,8 @@ mod walk;
 
 use kartta_lang::{
     CallsApart, CallsOnValues, Conventions, DocComments, IncludedRuntimeMembers, Language,
-    LocalFunctions, MemberCalls, NamedMemberCalls, Overloads, OwnMembers, RawExtraction, Receivers,
-    Repository, Resolver, TypeUses, UntypedMembers, ValueUses,
+    LocalFunctions, MemberCalls, NamedMemberCalls, Overloads, OwnMembers, RawExtraction,
+    ReceiverMembers, Receivers, Repository, Resolver, TypeUses, UntypedMembers, ValueUses,
 };
 
 use crate::flavor::Flavor;
@@ -217,6 +219,7 @@ const CONVENTIONS: Conventions = {
     conventions.member_calls = MemberCalls::NearbyFreeFunctionsUnlessTyped;
     conventions.receivers = Receivers::ReturnPaths;
     conventions.named_member_calls = NamedMemberCalls::OnWrittenClasses(walk::MEMBER_ACCESS);
+    conventions.receiver_members = ReceiverMembers::Inherited;
     conventions.calls_apart = CallsApart::Marked;
     conventions.calls_on_values = CallsOnValues::GuessedInFile;
     conventions.runtime_methods = runtime::METHODS;

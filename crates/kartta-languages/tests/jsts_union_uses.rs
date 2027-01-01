@@ -157,6 +157,39 @@ fn a_property_on_a_union_names_each_type_as_a_property_on_that_type_alone_does()
 }
 
 #[test]
+fn a_property_on_this_binds_the_field_of_the_parent_that_a_namespace_import_names() {
+    let board = "import * as shapes from './shapes.js';\n\n\
+         export class Board extends shapes.Shape {\n  read(): number {\n    return this.sides;\n  }\n}\n";
+    let (_tree, engine) = build(&[("board.ts", board), ("shapes.ts", SHAPES)]);
+
+    assert_eq!(
+        users(&engine, "shapes.ts", "Shape.sides"),
+        [("read", Access::Read, confidence::SAME_FILE)]
+    );
+}
+
+#[test]
+fn a_property_that_one_of_several_declarations_of_an_interface_gives_binds_through_its_children() {
+    let shapes = "export interface Solid {\n  faces: number;\n}\n\n\
+         export interface Shape {\n  edge: number;\n}\n\n\
+         export interface Shape extends Solid {\n  sides: number;\n}\n\n\
+         export interface Tile extends Shape {}\n";
+    let user = "import type { Shape, Tile } from './shapes.js';\n\n\
+         export function inherited(tile: Tile): number {\n  return tile.sides + tile.faces;\n}\n\n\
+         export function own(shape: Shape | null): number {\n  return shape ? shape.faces : 0;\n}\n";
+    let (_tree, engine) = build(&[("shapes.ts", shapes), ("user.ts", user)]);
+
+    assert_eq!(
+        users(&engine, "shapes.ts", "Shape.sides"),
+        [("inherited", Access::Read, confidence::SAME_FILE)]
+    );
+    assert_eq!(
+        users(&engine, "shapes.ts", "Solid.faces"),
+        ["inherited", "own"].map(|user| (user, Access::Read, confidence::SAME_FILE))
+    );
+}
+
+#[test]
 fn a_property_on_a_type_that_no_import_names_binds_the_field_of_a_namesake_as_likely() {
     let user = "export function read(p: Shape | null): number {\n  return p ? p.sides : 0;\n}\n";
     let (_tree, engine) = build(&[("shapes.ts", SHAPES), ("user.ts", user)]);

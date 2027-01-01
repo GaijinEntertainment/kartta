@@ -50,14 +50,13 @@ because a value's name names no type. These values are the exceptions and name t
 
 - A parameter or a variable written as one name with an annotation. It names the types of the annotation, one or those
   of a union. A parameter with no annotation takes one from its function's context, an annotation the file writes.
-  `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor type are left out.
-  A call binds a member of the one type that declares it and is ambiguous where several do. Where none does, a method
-  of the file answers only if it belongs to a type above. A call on types the repository does not hold, `p: Buffer` or
-  `p: string`, binds nothing.
+  `null`, `undefined`, a primitive, a literal, an array, a tuple, a function type and a constructor type are left out. A
+  call binds the member that one of the types declares or inherits, and is ambiguous where several have different ones.
+  A call on types the repository does not hold, `p: Buffer` or `p: string`, binds nothing.
 - A type of the annotation can have no name to give: a type parameter, an object type, `any`, `unknown`, `object`, and
   an alias of the standard library that makes its type from its arguments, as `Readonly` and `ReturnType` do. An alias
   is told by its spelling, so a generic type of the same name that the repository declares counts as one. Where no other
-  type declares the member, the call binds as one on a value that names no type.
+  type declares or inherits the member, the call binds as one on a value that names no type.
 - A variable written as one name whose `new` spells its type. A `new` or an object literal goes ahead of an annotation
   that spells no single name. Any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless only
   types with no name to give are left of it.

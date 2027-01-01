@@ -211,7 +211,7 @@ fn parent_name(entry: Node<'_>, source: &[u8]) -> Option<String> {
                 last.kind(),
                 "identifier" | "type_identifier" | "property_identifier"
             )
-            .then(|| text(last, source))
+            .then(|| text(entry, source))
         }
         _ => None,
     }

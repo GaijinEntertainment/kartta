@@ -89,7 +89,7 @@ impl<'g> Cascade<'g> {
         let class = class_body
             .or_else(|| self.class_around(site, owner))
             .ok_or(UseMiss::Ambiguous)?;
-        self.inherited_member(class, name)
+        self.inherited_member(&[class], name)
     }
 
     /// A bare name, looked up as C++ looks one up inside a member, where a bare name in a member reads the class
@@ -200,13 +200,13 @@ impl<'g> Cascade<'g> {
     ) -> Option<Result<Bound, UseMiss>> {
         self.held_types(site, union, Meaning::Type)
             .iter()
-            .filter_map(|held| {
+            .map(|held| {
                 let declared = held.types.iter().find_map(|&ty| self.declared_by(ty, name));
-                let found = match declared {
-                    Some(at) => Ok((at, confidence::RECEIVER)),
-                    None => self.inherited_member(*held.types.first()?, name),
-                };
-                Some(found.map(|(at, tier)| (at, tier.min(held.tier))))
+                let found = declared.map_or_else(
+                    || self.inherited_member(&held.types, name),
+                    |at| Ok((at, confidence::RECEIVER)),
+                );
+                found.map(|(at, tier)| (at, tier.min(held.tier)))
             })
             .filter(|found| *found != Err(UseMiss::Elsewhere))
             .reduce(|one, other| match (one, other) {
@@ -281,7 +281,7 @@ impl<'g> Cascade<'g> {
         if let Some(at) = self.declared_by(ty, name) {
             return Ok((at, confidence::RECEIVER));
         }
-        self.inherited_member(ty, name)
+        self.inherited_member(&[ty], name)
     }
 
     // constraint: where includes paste text in place, an owner names a class by its bare name, which several classes
@@ -693,11 +693,14 @@ impl<'g> Cascade<'g> {
             .map(|_| self.graph.strings.resolve(path))
     }
 
-    fn inherited_member(&self, ty: SymbolAt, name: Str) -> Result<Bound, UseMiss> {
-        let mut searched = HashSet::default();
-        searched.insert(ty);
-        match self.inherited(ty, name, &mut searched) {
-            Inherited::Member(at) => Ok((at, confidence::SAME_FILE.min(self.member_tier(ty, at)))),
+    /// The member `name` that the declarations `types` of one type inherit.
+    fn inherited_member(&self, types: &[SymbolAt], name: Str) -> Result<Bound, UseMiss> {
+        let mut searched: HashSet<SymbolAt, FixedState> = types.iter().copied().collect();
+        match self.inherited(types, name, &mut searched) {
+            Inherited::Member(at) => {
+                let tiers = types.iter().map(|&ty| self.member_tier(ty, at));
+                Ok((at, tiers.fold(confidence::SAME_FILE, u8::min)))
+            }
             Inherited::Nothing => Err(UseMiss::Elsewhere),
             Inherited::Unknown => Err(UseMiss::Ambiguous),
         }
@@ -722,22 +725,29 @@ impl<'g> Cascade<'g> {
     // first time
     fn inherited(
         &self,
-        ty: SymbolAt,
+        types: &[SymbolAt],
         name: Str,
         searched: &mut HashSet<SymbolAt, FixedState>,
     ) -> Inherited {
-        for parent in self.graph.file(ty.file).parents_of(ty.index) {
-            let in_scope = self.parent_in_scope(ty, parent.written);
-            let Some(base) = self.type_seen_from(ty, parent.written, in_scope) else {
-                return Inherited::Unknown;
+        let parents_of = |&ty: &SymbolAt| {
+            let parents = self.graph.file(ty.file).parents_of(ty.index).iter();
+            parents.map(move |parent| (ty, parent))
+        };
+        for (ty, parent) in types.iter().flat_map(parents_of) {
+            let mut bases = if self.reads_types_through_imports() {
+                self.types_of_a_parent(ty, parent, derives)
+            } else {
+                let in_scope = self.parent_in_scope(ty, parent.written);
+                Vec::from_iter(self.type_seen_from(ty, parent.written, in_scope))
             };
-            if !searched.insert(base) {
-                continue;
+            if bases.is_empty() {
+                return Inherited::Unknown;
             }
-            if let Some(at) = self.declared_by(base, name) {
+            bases.retain(|&base| searched.insert(base));
+            if let Some(at) = bases.iter().find_map(|&base| self.declared_by(base, name)) {
                 return Inherited::Member(at);
             }
-            match self.inherited(base, name, searched) {
+            match self.inherited(&bases, name, searched) {
                 Inherited::Nothing => {}
                 found @ (Inherited::Member(_) | Inherited::Unknown) => return found,
             }

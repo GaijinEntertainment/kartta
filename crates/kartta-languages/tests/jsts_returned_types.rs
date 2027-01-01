@@ -478,7 +478,7 @@ fn a_call_on_a_returned_union_binds_a_method_its_type_inherits_from_the_caller_s
         reached(&engine, "src/user.ts", "user"),
         [
             ("src/open.ts", "open", confidence::IMPORT),
-            ("src/user.ts", "area", confidence::SAME_FILE),
+            ("src/user.ts", "area", confidence::RECEIVER),
         ]
     );
 }

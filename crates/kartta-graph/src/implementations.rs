@@ -875,6 +875,13 @@ impl Types<'_> {
         if conventions.directory_packages {
             return (self.in_packages(child.file, written, asked), false);
         }
+        if self.cascade.reads_types_through_imports() && written.contains(QUALIFIER_SEPARATORS) {
+            let named = self
+                .cascade
+                .types_of_a_parent(child, parent, names_as_parent);
+            let asked = asked.types.iter().copied();
+            return (asked.filter(|ty| named.contains(ty)).collect(), false);
+        }
         if conventions.owner_chain_separator.is_some() {
             if let Some((owner, imported)) =
                 self.cascade.base_read(child, as_written, names_as_parent)

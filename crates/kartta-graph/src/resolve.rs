@@ -2171,7 +2171,7 @@ impl<'g> Cascade<'g> {
     }
 
     // constraint: a Rust path reads its types through `of_the_receiver_s_type`
-    fn reads_types_through_imports(&self) -> bool {
+    pub(crate) fn reads_types_through_imports(&self) -> bool {
         self.conventions.receivers == Receivers::ReturnPaths
             && self.conventions.value_uses == ValueUses::Imported
     }
