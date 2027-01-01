@@ -87,15 +87,15 @@ harness/harness dump many --bin edges --language rust --threads 4 base=<base> ti
 `edges delta` counts the pairs added, removed and moved between two dumps and samples each side with its source line;
 `edges calls` does so call by call, for the calls that gained a binding, lost one or moved to another definition;
 `edges pooled` draws one seeded sample over several trees, weighed by what each tree moves, which is the sample a
-precision figure is judged on. `edges judge` asks the lookup rules of Python's import system and scopes whether each row
-that two `calls` or `sites` dumps hold apart is right, and prints the share of each side and the wrong rows drawn by a
-seed. The other `edges` actions split or key a delta for a change that moves symbols or owners. `symbols` compares
-`extracts` dumps and extraction bins; `unused` lists and samples `find_unused`.
+precision figure is judged on. `edges judge` asks the TypeScript checker, or for Python the lookup rules of its import
+system and scopes, whether each row that two `calls` or `sites` dumps hold apart is right, and prints the share of each
+side and the wrong rows drawn by a seed. The other `edges` actions split or key a delta for a change that moves symbols
+or owners. `symbols` compares `extracts` dumps and extraction bins; `unused` lists and samples `find_unused`.
 
 ```sh
 harness/harness edges delta <base.tsv> <tip.tsv> --sample 30 --root <tree-path>
 harness/harness edges pooled <base.tsv>=<tip.tsv>@<tree-path>... --show added --sample 30 --seed 1
-harness/harness edges judge python <tree-path> <base.tsv> <tip.tsv>
+harness/harness edges judge typescript <tree-path> <base.tsv> <tip.tsv>
 ```
 
 ### Time and memory: `harness time`, `harness parity perf` (`notes/timing.md`)

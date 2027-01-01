@@ -27,6 +27,7 @@ import harnesscfg
 
 LAYOUT = ["targets", "dumps", "runs", "scratch", "series", "trees", "compilers", "probes", "perf-cache", "grep-index"]
 COMPILERS = harnesscfg.ROOT / "compilers"
+HOST = f"{platform.system()}-{platform.machine()}".lower()
 
 
 def git(*args, cwd=None):
@@ -122,19 +123,40 @@ def compilers(names):
     archives(names)
 
 
+def pinned(name):
+    """The row of archives.tsv for an archive on this host, or None."""
+    return next((row for row in read_tsv(COMPILERS / "archives.tsv") if row[:2] == [name, HOST]), None)
+
+
+def stamped(path):
+    """The checksum of the archive that `path` was unpacked from."""
+    stamp = path / ".sha256"
+    return stamp.read_text().strip() if stamp.exists() else "no pin stamp"
+
+
+def compiler(name):
+    """The directory of an unpacked archive, for a probe that runs it: at its pin, or the command stops."""
+    row, path = pinned(name), harnesscfg.cache("compilers", name)
+    if row is None:
+        harnesscfg.fail(f"{name}: archives.tsv has no row for {HOST}")
+    if stamped(path) != row[3]:
+        harnesscfg.fail(f"{path} is missing or not at its pin in archives.tsv; move it away and run "
+                        f"harness setup compilers {name}")
+    return path
+
+
 def archives(names):
-    host = f"{platform.system().lower()}-{platform.machine()}"
-    rows = [row for row in read_tsv(COMPILERS / "archives.tsv") if not names or row[0] in names]
-    for name in dict.fromkeys(row[0] for row in rows):
-        pinned = [row for row in rows if row[0] == name and row[1] == host]
-        if not pinned:
-            print(f"skip {name}: archives.tsv has no row for {host}")
+    for name in dict.fromkeys(row[0] for row in read_tsv(COMPILERS / "archives.tsv")):
+        if names and name not in names:
             continue
-        _, _, version, sha256, root, url = pinned[0]
+        row = pinned(name)
+        if row is None:
+            print(f"skip {name}: archives.tsv has no row for {HOST}")
+            continue
+        _, _, version, sha256, root, url = row
         path = harnesscfg.cache("compilers", name)
         if path.exists():
-            stamp = path / ".sha256"
-            at = stamp.read_text().strip() if stamp.exists() else "no pin stamp"
+            at = stamped(path)
             state = "at its pin" if at == sha256 else f"at {at}, NOT its pin {sha256}"
             print(f"have {name}: {path} {state}")
             continue

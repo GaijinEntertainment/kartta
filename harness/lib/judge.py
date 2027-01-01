@@ -3,10 +3,10 @@
 
 usage: harness edges judge <language> <tree> <base.tsv> <head.tsv> [--sample N] [--seed S]
 
-<language> is python; the dumps are two of `--bin calls`, `sites` or `includes` of that language on <tree>, a directory.
-A row is one place that binds one definition, by the file and the line of each. `added` rows are those of head alone,
-`removed` those of base alone, and a place that binds another definition in head is one `moved` row. A change of
-confidence moves no row.
+<language> is typescript (JavaScript too) or python; the dumps are two of `--bin calls` or `sites` of that language on
+<tree>, a directory, and for python of `--bin includes` too. A row is one place that binds one definition, by the file
+and the line of each. `added` rows are those of head alone, `removed` those of base alone, and a place that binds
+another definition in head is one `moved` row. A change of confidence moves no row.
   right      added, moved: the language names the definition that head binds; removed: it does not name that of base
   wrong      the other way round
   unsettled  the language cannot tell, for a reason that is counted under the table, as a package that is not installed
@@ -17,9 +17,11 @@ the right rows among the settled ones. An empty base judges every row of head.
 --sample N draws N wrong rows of each side by the seed, 10 by default, with what the language names and their code.
 
 What answers, in probes/<language>/, reads the sources of the tree alone: it installs, builds and runs nothing of it.
+  typescript  the checker of the pinned TypeScript, a program per nearest tsconfig.json or jsconfig.json
   python      the scopes and imports that `ast` reads, the finders of importlib and the interpreter's own __mro__, by
               the Python that runs the harness; a member of a value that no import, class, `self`, `cls` or
               `super()` names is unsettled, since only its type tells
+`harness setup compilers node typescript-npm` fetches what the first runs.
 """
 import argparse
 import json
@@ -30,6 +32,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import harnesscfg
+import setup
 from delta import CONTROLS, cells, last_name, source_line
 
 PROBES = harnesscfg.ROOT / "probes"
@@ -38,11 +41,18 @@ SIDES = ("added", "removed", "moved")
 ANY_NAME = ""
 
 
+def typescript(tree, ask):
+    node, package = setup.compiler("node"), setup.compiler("typescript-npm")
+    program = node / "node.exe" if (node / "node.exe").exists() else node / "bin" / "node"
+    return ask([program, "--max-old-space-size=16384", PROBES / "typescript" / "probe.mjs",
+                package / "lib" / "typescript.js", tree])
+
+
 def python(tree, ask):
     return ask([sys.executable, "-I", PROBES / "python" / "probe.py", tree])
 
 
-LANGUAGES = {"python": python}
+LANGUAGES = {"typescript": typescript, "python": python}
 
 
 class Dump:

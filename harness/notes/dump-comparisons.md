@@ -51,13 +51,20 @@ figure is judged on.
   `--context BIN` prints what `delta --context` prints under each sampled pair, running BIN per tree on 200 of its
   sampled files at a time, and needs every `@<root>`.
 - `edges judge <language> <tree> <base.tsv> <head.tsv> [--sample N --seed S]` asks the language itself about each row
-  that two dumps of `calls` or `sites`, or for Python of `includes`, hold apart. It prints per side the rows, how many
-  are `right`, `wrong` and `unsettled`, and the share of the right rows among the settled ones, then each reason of the
+  that two dumps of `calls` or `sites`, and for Python `includes`, hold apart. It prints per side the rows, how many are
+  `right`, `wrong` and `unsettled`, and the share of the right rows among the settled ones, then each reason of the
   unsettled rows with its count, then N wrong rows of each side with what the language names and their source line. Its
-  `--help` gives the rules; `/dev/null` as the base judges a whole dump. Each probe reads the sources of the tree alone.
-  `edges judge-selftest` checks it.
+  `--help` gives the rules; `/dev/null` as the base judges a whole dump. Each probe reads the sources of the tree alone,
+  so a name that comes from a package the tree does not hold is unsettled in TypeScript. `edges judge-selftest` checks
+  it, and skips a language whose compiler `setup compilers` has not fetched.
+  - TypeScript and JavaScript: the checker of the pinned TypeScript, one program per nearest `tsconfig.json` or
+    `jsconfig.json`. A narrowed value of a union names the members of the arms that are left.
   - Python: the syntax alone, by the interpreter that runs the harness. It settles a name of a scope, of an import or of
     a class on the method resolution order; a member of any other value is unsettled.
+  - The cost of a probe, as the lowest and the median seconds of 4 runs in turn and the median peak of the private
+    bytes, on Windows: TypeScript on vscode (11,784 entries, 37,435 rows) 19.8 s, 20.4 s and 3,017 MB; Python on django
+    (10,135 entries, 7,470 rows) 7.1 s, 7.2 s and 473 MB, and on sympy (2,303 entries, 17,764 rows) 17.0 s, 17.1 s and
+    1,209 MB.
 - `edges between <edges.tsv> [--caller-path RE --callee-path RE --tier T[,T...]|T+ --source RE --root TREE]`: the
   pairs one dump holds between two parts of a tree, with the caller files, a count per confidence and the most-bound
   callees. `--source` keeps the pairs whose call line matches, over the whole dump rather than a delta's pool, and
