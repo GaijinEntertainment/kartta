@@ -16,7 +16,7 @@ use crate::confidence;
 use crate::dispatch::signatures;
 use crate::graph::{QUALIFIER_SEPARATORS, agree, distinct, last_segment, tails};
 use crate::resolution::Miss;
-use crate::resolve::{Bound, Call, Cascade, LocalTypes, derived, derives};
+use crate::resolve::{Bound, Call, Cascade, LocalTypes, Meaning, derived, derives};
 use crate::stored::{Parent, StoredSymbol, SymbolAt, VALUE_TYPE_SEPARATOR};
 use crate::strings::Str;
 use crate::twins::{Twin, holder_depth, kept, names_one_scope, unargued};
@@ -2978,18 +2978,39 @@ impl Cascade<'_> {
                 let parents = self.graph.file(ty.file).parents_of(ty.index).iter();
                 parents
                     .filter(move |parent| passes(ty, parent.written))
-                    .filter_map(move |parent| {
-                        Some(DeclaredBase {
-                            owner: self.parent_name(ty, parent.written)?,
-                            written: parent.written,
-                            written_from_root: parent.written_from_root,
-                        })
-                    })
-                    .flat_map(move |base| self.base_types(base, ty, admitted))
+                    .flat_map(move |parent| self.types_of_a_parent(ty, parent, admitted))
             })
             .collect();
         parents.sort_by_key(|&ty| self.graph.sym(ty).kind != SymbolKind::Trait);
         parents
+    }
+
+    /// The types of a kind `admitted` admits that `ty` names by `parent`: where a file's imports tell its types, those
+    /// it declares or imports by the name.
+    pub(crate) fn types_of_a_parent(
+        &self,
+        ty: SymbolAt,
+        parent: &Parent,
+        admitted: fn(SymbolKind) -> bool,
+    ) -> Vec<SymbolAt> {
+        if self.reads_types_through_imports() {
+            return self
+                .held_types(ty, parent.written, Meaning::Type)
+                .into_iter()
+                .filter(|held| held.tier == confidence::RECEIVER)
+                .flat_map(|held| held.types)
+                .filter(|&above| above != ty && admitted(self.graph.sym(above).kind))
+                .collect();
+        }
+        let Some(owner) = self.parent_name(ty, parent.written) else {
+            return Vec::new();
+        };
+        let base = DeclaredBase {
+            owner,
+            written: parent.written,
+            written_from_root: parent.written_from_root,
+        };
+        self.base_types(base, ty, admitted)
     }
 
     // constraint: a parent is often a class of another module, which no scope around the child spells, so the walk

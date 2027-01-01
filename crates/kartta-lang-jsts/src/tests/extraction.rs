@@ -1683,7 +1683,7 @@ fn tsx_flavor_parses_components() {
 }
 
 #[test]
-fn generic_and_qualified_heritage_entries_keep_their_base_name() {
+fn generic_and_qualified_heritage_entries_keep_their_name_without_its_arguments() {
     let extraction = extracted(
         "src/h.ts",
         r"
@@ -1694,7 +1694,7 @@ interface Page extends Layout<Slots> {}
     );
 
     assert_eq!(symbol(&extraction, "Repo").parents, ["Base", "Comparable"]);
-    assert_eq!(symbol(&extraction, "Widget").parents, ["Component"]);
+    assert_eq!(symbol(&extraction, "Widget").parents, ["React.Component"]);
     assert_eq!(symbol(&extraction, "Page").parents, ["Layout"]);
 }
 
@@ -1715,8 +1715,8 @@ class Root extends null {}
 
         let parents = |name| symbol(&extraction, name).parents.as_slice();
         assert_eq!(parents("Controller"), ["Target"], "{path}");
-        assert_eq!(parents("Widget"), ["Component"], "{path}");
-        assert_eq!(parents("Deep"), ["Base"], "{path}");
+        assert_eq!(parents("Widget"), ["React.Component"], "{path}");
+        assert_eq!(parents("Deep"), ["a.b.Base"], "{path}");
         for name in ["Mixed", "Chosen", "Keyed", "Root"] {
             assert_eq!(parents(name), [] as [&str; 0], "{path} {name}");
         }

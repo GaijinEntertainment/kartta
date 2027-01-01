@@ -332,7 +332,6 @@ fn a_call_on_a_value_annotated_with_no_type_the_graph_holds_binds_nothing() {
 #[test]
 fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may_be_that_type_s() {
     let issue = Ok(("Issue.getUri".to_owned(), confidence::RECEIVER));
-    let in_file = Ok(("Issue.getUri".to_owned(), confidence::SAME_FILE));
     let guessed = Ok(("Issue.getUri".to_owned(), confidence::UNIQUE));
     for (declared, annotation, bound) in [
         (
@@ -346,8 +345,8 @@ fn a_call_on_a_value_of_one_type_reaches_the_file_s_own_method_only_where_it_may
             "Plain",
             Err(Miss::NotAdmitted),
         ),
-        ("class Plain extends Issue {}\n", "Plain", in_file.clone()),
-        ("interface Plain extends Issue {}\n", "Plain", in_file),
+        ("class Plain extends Issue {}\n", "Plain", issue.clone()),
+        ("interface Plain extends Issue {}\n", "Plain", issue.clone()),
         ("type Plain = Issue;\n", "Plain", issue),
         ("", "Readonly<Issue>", guessed.clone()),
         ("", "Partial<Issue>", guessed.clone()),
@@ -441,11 +440,11 @@ fn a_call_on_a_union_of_several_types_that_declare_the_method_is_ambiguous_among
 
 #[test]
 fn a_union_s_type_that_declares_no_such_method_reaches_the_file_s_own_only_where_it_inherits_it() {
-    let issue = |confidence| vec![Ok(("Issue.getUri".to_owned(), confidence))];
+    let issue = vec![Ok(("Issue.getUri".to_owned(), confidence::RECEIVER))];
     for (declared, bound) in [
         ("class Plain {}", vec![Err(Miss::NotAdmitted)]),
-        ("class Plain extends Issue {}", issue(confidence::SAME_FILE)),
-        ("type Plain = Issue;", issue(confidence::RECEIVER)),
+        ("class Plain extends Issue {}", issue.clone()),
+        ("type Plain = Issue;", issue),
     ] {
         for union in ["Plain | null", "Empty | Plain", "Plain | Empty"] {
             let source = format!(

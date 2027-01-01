@@ -53,7 +53,7 @@ fn an_own_receiver_reaches_the_member_of_the_class_a_javascript_class_extends() 
     let reached: Vec<(&str, u8)> = (callees.reached.iter())
         .map(|reached| (reached.symbol.qualified_name, reached.confidence))
         .collect();
-    assert_eq!(reached, [("Target.dispatchEvent", 70)]);
+    assert_eq!(reached, [("Target.dispatchEvent", 85)]);
 }
 
 #[test]
