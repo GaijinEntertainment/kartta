@@ -88,8 +88,8 @@ impl FileReader for Documentation {
     }
 }
 
-/// The first line of what documents `definition`, read from its file now, and none where the size of the file changed
-/// since the index read it.
+/// The first line of what documents `definition`, read from its file now, and none where the file changed since
+/// the index read it.
 pub(crate) fn summary(engine: &Engine, definition: &Definition<'_>) -> Option<String> {
     let mut from_first_line = *definition;
     from_first_line.line = 1;

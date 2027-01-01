@@ -519,6 +519,85 @@ fn a_file_stamp_is_trusted_once_the_file_settled_and_tells_every_write_after_it(
 }
 
 #[test]
+fn an_edit_that_keeps_the_size_reads_as_changed_until_a_refresh_reads_it() {
+    let dir = settled_tree(&[("settled.rs", "a"), ("kept.rs", "a")]);
+    write(dir.path(), "fresh.rs", "a");
+    let mut index = build(dir.path(), &stamped(), Some(&Ids::default()));
+    let unstamped = build(dir.path(), &BuildOptions::default(), Some(&Ids::default()));
+    let changed = |index: &Index| {
+        ["fresh.rs", "kept.rs", "settled.rs", "unheld.rs"].map(|path| {
+            let held = dir.path().join(path);
+            let now = held.metadata().or_else(|_| dir.path().metadata());
+            index.changed_since_read(path, &now.expect("stat the file"))
+        })
+    };
+
+    let before = changed(&index);
+    // constraint: a filesystem may give two writes within one tick of its clock the same time
+    std::thread::sleep(Duration::from_millis(50));
+    write(dir.path(), "settled.rs", "b");
+    write(dir.path(), "fresh.rs", "b");
+    let after = changed(&index);
+    let after_unstamped = changed(&unstamped);
+    index
+        .refresh(Some(&Ids::default()), None)
+        .expect("refresh the tree");
+
+    assert_eq!(before, [false, false, false, true]);
+    assert_eq!(after, [true, false, true, true]);
+    assert_eq!(after_unstamped, [false, false, false, true]);
+    assert_eq!(changed(&index), [false, false, false, true]);
+}
+
+#[cfg(not(unix))]
+#[test]
+fn a_file_of_a_time_no_stamp_can_hold_reads_as_changed_once_it_is_written() {
+    use std::time::UNIX_EPOCH;
+
+    let dir = tree(&[("epoch.rs", "a"), ("before.rs", "a"), ("late.rs", "a")]);
+    let times = [
+        ("epoch.rs", UNIX_EPOCH),
+        ("before.rs", UNIX_EPOCH - Duration::from_secs(1)),
+        ("late.rs", UNIX_EPOCH + Duration::from_secs(5_000_000_000)),
+    ];
+    for (path, time) in times {
+        fs::File::options()
+            .write(true)
+            .open(dir.path().join(path))
+            .and_then(|file| file.set_modified(time))
+            .expect("set the modification time");
+    }
+    let index = build(dir.path(), &stamped(), Some(&Ids::default()));
+    let changed = || {
+        times.map(|(path, _)| {
+            let now = dir.path().join(path).metadata().expect("stat the file");
+            index.changed_since_read(path, &now)
+        })
+    };
+
+    let before = changed();
+    for (path, _) in times {
+        write(dir.path(), path, "b");
+    }
+
+    assert_eq!(before, [false; 3]);
+    assert_eq!(changed(), [true; 3]);
+}
+
+#[test]
+fn a_file_the_index_did_not_read_reads_as_changed_once_its_size_is_known() {
+    let dir = tree(&[("a.rs", "a")]);
+    let now = dir.path().join("a.rs").metadata().expect("stat the file");
+
+    for options in [stamped(), BuildOptions::default()] {
+        let index = build(dir.path(), &options, None);
+
+        assert_eq!(index.size("a.rs"), Some(1));
+        assert!(index.changed_since_read("a.rs", &now));
+    }
+}
+
+#[test]
 fn a_stamped_refresh_hands_the_visitor_a_file_it_was_never_handed() {
     let dir = settled_tree(&[("a.rs", "a")]);
     let mut options = stamped();

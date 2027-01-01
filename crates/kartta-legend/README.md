@@ -64,7 +64,7 @@ Text that documents none of these is not kept, and neither is what a generated f
 
 A record holds the position of its definition among those of the file, which the graph's `Definition::position` gives
 too, and the words as 32-bit hashes. The records of one file stand together, since an edit replaces them all. An answer
-reads the line it shows from the file itself, and shows none of a file whose size changed since it was indexed.
+reads the line it shows from the file itself, and shows none of a file that changed since it was indexed.
 
 The records are in temporary files that go when the process does, and memory holds none of them. A search reads them and
 every name and signature of the graph once, so it takes time in proportion to the tree. A refresh adds the records of

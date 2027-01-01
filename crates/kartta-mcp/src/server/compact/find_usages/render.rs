@@ -4,6 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::fs::{File, Metadata};
+use std::io::{self, Read};
+use std::path::Path;
 
 use kartta::confidence::{self, Certainty};
 use kartta::{
@@ -55,12 +58,12 @@ const AMBIGUOUS_LISTED: usize = crate::render::AMBIGUOUS_LISTED;
 /// Why a call or a use of a name that several definitions have bound none.
 const SEVERAL: &str = "several may be meant";
 
-/// What follows the path of a file that is gone or no longer has the size the index read.
+/// What follows the path of a file that is gone or changed since the index read it.
 const CHANGED: &str = " (changed since indexed)";
 
 /// The line that ends an answer showing a file marked [`CHANGED`], outside the budget.
-const CHANGED_LINE: &str = "a file marked (changed since indexed) no longer has the size the index read, so a use \
-                            may sit on another line now; index_stats with root and refresh: true reads it again";
+const CHANGED_LINE: &str = "a file marked (changed since indexed) is not as the index read it, so a use may sit on \
+                            another line now; index_stats with root and refresh: true reads it again";
 
 /// Writes the answer of `subjects`, read from the files of `index`, and the line that names the subjects past
 /// those a call answers.
@@ -1297,12 +1300,24 @@ struct Texts<'i> {
 }
 
 /// A file's bytes and the offset each of its lines starts at, so a row finds its line without a scan, both empty for a
-/// file that cannot be read, and whether it changed since indexed: it cannot be read, or its size is not the size the
-/// index read, so the lines the graph recorded may have moved. An edit that keeps the size goes unseen.
+/// file that cannot be read, and whether it changed since indexed: it cannot be read, or it is not as the index read
+/// it, so the lines the graph recorded may have moved.
 struct Text {
     bytes: Vec<u8>,
     starts: Vec<usize>,
     changed: bool,
+}
+
+/// The bytes of the file at `path`, and a stat of the same open file after the read.
+fn read(path: &Path) -> io::Result<(Vec<u8>, Metadata)> {
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::new();
+    #[expect(
+        clippy::verbose_file_reads,
+        reason = "the stat takes the handle that the read took"
+    )]
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, file.metadata()?))
 }
 
 impl<'i> Texts<'i> {
@@ -1316,9 +1331,9 @@ impl<'i> Texts<'i> {
     /// The text of `file`, read on the first ask.
     fn text(&mut self, file: &str) -> &Text {
         if !self.read.contains_key(file) {
-            let text = match std::fs::read(self.index.root().join(file)) {
-                Ok(bytes) => {
-                    let changed = self.index.size(file) != u64::try_from(bytes.len()).ok();
+            let text = match read(&self.index.root().join(file)) {
+                Ok((bytes, now)) => {
+                    let changed = self.index.changed_since_read(file, &now);
                     let ends = (bytes.iter().enumerate())
                         .filter_map(|(at, &byte)| (byte == b'\n').then_some(at + 1));
                     let starts = std::iter::once(0).chain(ends).collect();

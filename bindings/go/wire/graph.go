@@ -509,7 +509,8 @@ type Source struct {
 	Text      string `json:"text"`
 	// CutLines are the lines of Text the byte cap cut.
 	CutLines []CutLine `json:"cut_lines"`
-	// Resized reports that the file's size differs from the size the build read, so the lines may have moved.
+	// Resized reports that the file changed since the build read it, so the lines may have moved: its size differs, or,
+	// in a build with Stamps, the time it last changed.
 	Resized bool `json:"resized"`
 }
 

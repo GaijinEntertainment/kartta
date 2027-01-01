@@ -800,7 +800,7 @@ fn grep_marks_a_file_whose_size_changed_since_the_build_and_names_the_way_to_rea
          notes.md\n\
          5:hit1\n\
          \n\
-         a file marked (changed since indexed) no longer has the size the index read, so a definition named over its \
+         a file marked (changed since indexed) is not as the index read it, so a definition named over its \
          lines may not hold them now; index_stats with root and refresh: true reads it again"
     );
     assert_eq!(files, "== hit1: 2 files\nm.ts\nnotes.md");
@@ -810,7 +810,7 @@ fn grep_marks_a_file_whose_size_changed_since_the_build_and_names_the_way_to_rea
     );
     assert!(
         cut.ends_with(
-            "\n\na file marked (changed since indexed) no longer has the size the index read, so a definition named \
+            "\n\na file marked (changed since indexed) is not as the index read it, so a definition named \
              over its lines may not hold them now; index_stats with root and refresh: true reads it again"
         ),
         "{cut}"

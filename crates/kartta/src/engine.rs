@@ -793,7 +793,7 @@ impl Engine {
     /// on.
     ///
     /// The graph holds the lines the build found a definition on, so a file edited since the build answers its new
-    /// text at those lines, and [`Source::resized`] says when its size changed. An element is the error of opening or
+    /// text at those lines, and [`Source::resized`] says that it changed. An element is the error of opening or
     /// reading the file where that failed, its message naming the file: a file deleted since the build answers
     /// [`io::ErrorKind::NotFound`].
     #[must_use]
@@ -830,7 +830,7 @@ impl Engine {
     fn file_lines(&self, path: &str, through: u32) -> io::Result<FileLines> {
         FileLines::read(
             &self.index.root().join(path),
-            self.index.size(path),
+            |now| self.index.changed_since_read(path, now),
             through,
         )
     }

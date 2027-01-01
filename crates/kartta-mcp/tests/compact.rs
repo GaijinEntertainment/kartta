@@ -119,6 +119,57 @@ fn compact_index_stats_refreshes_a_named_index_with_the_watch_off() {
 }
 
 #[test]
+fn an_edit_that_keeps_the_size_marks_the_file_in_each_answer_that_shows_its_lines() {
+    let code = "def alpha():\n    return beta()\n\n\ndef beta():\n    return gamma()\n\n\ndef gamma():\n    return 1\n";
+    let tree = common::tree(&[("a.py", code), ("b.py", "def delta():\n    return 2\n")]);
+    let mut command = Client::command(&[tree.path()], "off");
+    command.env("KARTTA_TOOLS", "compact");
+    let mut client = Client::launch(command);
+    let asked = [
+        ("find_call_path", json!({"from": "alpha", "to": "gamma"})),
+        ("find_usages", json!({"name": "beta"})),
+        ("read_definitions", json!({"name": "alpha"})),
+        ("grep", json!({"pattern": "return"})),
+    ];
+    let mut answers = || {
+        asked
+            .each_ref()
+            .map(|(tool, arguments)| client.answer(tool, arguments))
+    };
+
+    let before = answers();
+    // constraint: a filesystem may give two writes within one tick of its clock the same time
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(
+        tree.path().join("a.py"),
+        code.replace("beta()\n\n", "zeta()\n\n"),
+    )
+    .expect("the file is written");
+    let [path, usages, definitions, grep] = answers();
+
+    for answer in before {
+        assert!(!answer.contains("changed since"), "{answer}");
+    }
+    assert!(
+        path.contains("\n  2 - the file changed since it was indexed\n"),
+        "{path}"
+    );
+    assert!(
+        usages.contains("\na.py (changed since indexed)\n"),
+        "{usages}"
+    );
+    assert!(
+        definitions
+            .contains(" - its file changed since it was indexed, so these lines may have moved"),
+        "{definitions}"
+    );
+    assert!(
+        grep.contains("\na.py (changed since indexed)\n") && grep.contains("\nb.py\n"),
+        "{grep}"
+    );
+}
+
+#[test]
 fn the_compact_index_stats_lists_each_root_in_plain_lines() {
     let tree = go_module();
     let mut client = compact(&[tree.path()]);

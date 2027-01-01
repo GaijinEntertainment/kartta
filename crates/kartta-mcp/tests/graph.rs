@@ -536,13 +536,13 @@ fn read_definitions_names_no_read_past_the_end_of_a_file_that_ends_before_the_sp
     assert_eq!(
         answers,
         [
-            answer(r#"truncated="true""#, &[&kept]),
+            answer(r#"truncated="true" resized="true""#, &[&kept]),
             lines(&[
                 r#"<definitions total="1">"#,
                 r#"<name of="Long" total="1">"#,
                 concat!(
                     r#"<definition name="Long" qn="a.Long" kind="function" lang="go" loc="a/a.go:3-8" scope="other" "#,
-                    r#"truncated="true" sig="func Long() int"/>"#,
+                    r#"truncated="true" resized="true" sig="func Long() int"/>"#,
                 ),
                 "</name>",
                 "</definitions>",
@@ -553,48 +553,6 @@ fn read_definitions_names_no_read_past_the_end_of_a_file_that_ends_before_the_sp
             ),
         ]
     );
-}
-
-#[test]
-fn read_definitions_names_fewer_names_past_a_size_cut_in_a_file_that_ends_before_its_span() {
-    let filler = format!("\t_ = \"{}\"", "x".repeat(40));
-    let tree = long_bodies(&filler);
-    let mut client = Client::unwatched(&[]);
-    client.index(tree.path());
-    let path = tree.path().join("long/long.go");
-    let source = std::fs::read_to_string(&path).expect("the file");
-    let held: usize = source.split_inclusive('\n').take(1513).map(str::len).sum();
-    std::fs::write(
-        &path,
-        format!("{}{}", &source[..held], source[held..].replace('\n', " ")),
-    )
-    .expect("the file keeps its size and ends on line 1514, inside Long3");
-
-    let answer = client.answer("read_definitions", &json!({"names": LONG_BODIES}));
-
-    let shown = answer
-        .lines()
-        .filter(|line| line.ends_with(&filler))
-        .count()
-        / 4;
-    let cut: Vec<&str> = (answer.lines())
-        .filter(|line| line.starts_with("the answer's size cut this body"))
-        .collect();
-    let mut lines: Vec<String> = (0..3)
-        .map(|at| {
-            let start = 5 + 403 * at;
-            format!(
-                "the answer's size cut this body - a read of lines {}-{} of its file lists the rest",
-                start + 1 + shown,
-                start + 401
-            )
-        })
-        .collect();
-    lines.push(
-        "the answer's size cut this body - read_definitions of fewer names lists the rest"
-            .to_owned(),
-    );
-    assert_eq!(cut, lines, "Long3 shows its first {shown} lines: {answer}");
 }
 
 #[test]

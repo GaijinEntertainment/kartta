@@ -298,9 +298,7 @@ fn push_definition(
         }
     };
     if source.resized {
-        header.push_str(
-            " - its file changed size since it was indexed, so these lines may have moved",
-        );
+        header.push_str(" - its file changed since it was indexed, so these lines may have moved");
     }
     parts.push(Part::Text(header));
     if source.text.is_empty() {

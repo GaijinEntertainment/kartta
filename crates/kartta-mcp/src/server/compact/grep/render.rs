@@ -26,13 +26,13 @@ const HITS: usize = 6;
 /// How many bytes of a pattern its section's header shows.
 const PATTERN_BYTES: usize = 200;
 
-/// What follows the path of a file a graph holds that no longer has the size the index read.
+/// What follows the path of a file a graph holds that changed since the index read it.
 const CHANGED: &str = " (changed since indexed)";
 
 /// The line that ends an answer showing a file marked [`CHANGED`], outside the budget.
-const CHANGED_LINE: &str = "a file marked (changed since indexed) no longer has the size the index read, so a \
-                            definition named over its lines may not hold them now; index_stats with root and refresh: \
-                            true reads it again";
+const CHANGED_LINE: &str = "a file marked (changed since indexed) is not as the index read it, so a definition \
+                            named over its lines may not hold them now; index_stats with root and refresh: true reads \
+                            it again";
 
 /// How a call asks its sections to be shown.
 #[derive(Debug, Clone, Copy)]
@@ -198,8 +198,7 @@ struct File<'a> {
 }
 
 /// Each match line of a file that heads a run of matches one definition holds, with the line that names it, and
-/// whether a graph holds the file and it no longer has the size the index read, so those definitions may have moved.
-/// An edit that keeps the size goes unseen.
+/// whether a graph holds the file and it changed since the index read it, so those definitions may have moved.
 #[derive(Debug, Default)]
 struct Holders {
     records: Vec<(u64, String)>,
@@ -533,14 +532,14 @@ fn holders(engine: &Engine, path: &str, lines: &[Line]) -> Holders {
     }
     Holders {
         records,
-        changed: resized(engine.index(), path),
+        changed: changed(engine.index(), path),
     }
 }
 
-/// Whether the file at `path` no longer has the size `index` read: a stat of it now answers another, or none.
-fn resized(index: &Index, path: &str) -> bool {
+/// Whether the file at `path` changed since `index` read it, by a stat of it now, or no longer answers one.
+fn changed(index: &Index, path: &str) -> bool {
     std::fs::metadata(index.root().join(path))
-        .map_or(true, |now| index.size(path) != Some(now.len()))
+        .map_or(true, |now| index.changed_since_read(path, &now))
 }
 
 /// `: <lines> in <files>`, the lines and files a pattern matched, or `: <files>` alone where `files_only` lists the

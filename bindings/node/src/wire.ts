@@ -1055,7 +1055,10 @@ export type Source = {
 	text: string;
 	/** The lines of `text` the byte cap cut, each with how many bytes of it the cut left out. */
 	cut_lines: Array<{line: number; bytes: number}>;
-	/** The file's size differs from the size the build read, so the lines may have moved. */
+	/**
+	 * The file changed since the build read it, so the lines may have moved: its size differs, or, in a build with
+	 * `stamps`, the time it last changed.
+	 */
 	resized: boolean;
 };
 

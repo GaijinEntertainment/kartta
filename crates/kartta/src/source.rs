@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, BufRead, BufReader};
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -61,8 +61,9 @@ pub struct Source {
     pub text: String,
     /// The lines of `text` the byte cap cut, in line order.
     pub cut_lines: Vec<CutLine>,
-    /// Whether the file's size now differs from the size the build read, so the lines the graph holds for the
-    /// definition may no longer be its own. An edit that keeps the size goes unseen.
+    /// Whether the file changed since the build read it, as [`kartta_fs::Index::changed_since_read`] tells, so the
+    /// lines the graph holds for the definition may no longer be its own. An engine built without
+    /// [stamps](kartta_fs::BuildOptions::stamps) compares the size alone.
     pub resized: bool,
 }
 
@@ -83,9 +84,13 @@ pub(crate) struct FileLines {
 }
 
 impl FileLines {
-    pub(crate) fn read(path: &Path, size_read: Option<u64>, through: u32) -> io::Result<Self> {
+    pub(crate) fn read(
+        path: &Path,
+        changed: impl FnOnce(&Metadata) -> bool,
+        through: u32,
+    ) -> io::Result<Self> {
         let file = File::open(path)?;
-        let resized = size_read != Some(file.metadata()?.len());
+        let resized = changed(&file.metadata()?);
         let through = usize::try_from(through).unwrap_or(usize::MAX);
         let mut reader = BufReader::new(file);
         let mut lines = Self {
