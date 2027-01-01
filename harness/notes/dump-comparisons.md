@@ -141,8 +141,8 @@ figure is judged on.
 - `pooled --show moved` reads `moved=0` for a change of access, since a `sites` row keys on it: draw from `--show
   added`. `pooled` piped to `head` dies on a broken pipe and leaves no `--out` file.
 - A read that moves between misses shows in no `edges` or `sites` dump: compare two `unbound` runs with `edges unbound`,
-  or count such reads in the `reason` line of `edges calls`. A file-scope call has no caller symbol, so it shows in no
-  dump: ask its name with `parity diffcall ... find_callers`.
+  or count such reads in the `reason` line of `edges calls`. A file-scope call has no caller symbol, so only `walks`
+  shows it, in a `file_scope` row of the definition it reaches: ask one name with `parity diffcall ... find_callers`.
 - `symfield --field signature` reads `moved=0`, since it takes a field's first `Debug` line: use `sigdiff`.
   `usediff`, `symfield` and `symdiff` parse the `Debug` text, so they break when a record changes shape, and
   `extracts` hashes `Debug` text, field names included: a field rename moves every file with that field.

@@ -53,10 +53,11 @@ sections **Machine budget**, **Hard rules** and **The kartta MCP** too: they hol
     repository. `harness dump families <main> <tip> <tree> --skip <the families meant to move>` shows that every other
     family is unchanged.
   - **Structural work** (the index, walk, refresh, watch, graph storage): add the 16 copies.
-- **Dumps** come from `harness dump one <rev|checkout> <tree-root> --bin B [--language L[,L...]] --threads N`, with
-  `B` a bin that `harness/notes/dumps.md` lists, which prints the dump's path. `edges` dumps
-  call pairs, `sites` the uses outside calls, `includes` the resolved includes, `extracts` per-field extraction
-  hashes. A change to a symbol's parents runs the five bins `harness/notes/dumps.md` names for it.
+- **Dumps** come from `harness dump one <rev|checkout> <tree-root> --bin B [--language L[,L...]] --threads N`, with `B`
+  a bin that `harness/notes/dumps.md` lists, which prints the dump's path. `edges` dumps call pairs, `sites` the uses
+  outside calls, `includes` the resolved includes, `extracts` per-field extraction hashes, `calls` each call with what
+  it binds, `walks` the callers and callees past one call. A change to a symbol's parents runs the bins
+  `harness/notes/dumps.md` names for it.
   `harness dump many [--bin B --language L --threads N] <side>=<rev>... -- <tree>...` dumps several sides over several
   trees and prints one tab-separated `<side> <tree> <dump>` line each. It builds each revision's bins once and keeps
   each dump, so `main`'s side is shared with every other unit. A commit of the unit works, and so does the path of a

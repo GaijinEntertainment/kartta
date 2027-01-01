@@ -8,19 +8,21 @@
   the revision once, dumps the tree once, and prints the dump's path on the last line. `B` is `edges` (call pairs,
   self-calls included, each with its callee's kind), `sites` (uses outside calls, one row per site and access, each with
   its target's kind), `implementors` (one-deep implementor pairs in the first eight `edges` columns), `includes` (each
-  resolved include as an including/included pair),
-  `extracts` (each claimed file's raw extraction, hashed whole and per field) or `ambiguous` (each definition whose
-  name's calls or uses bound none because several may be meant, with that count, its calls and uses, and the first
-  sites the answer lists). `defs` lists each definition with its kind and its start and end lines, keyed as `edges`
-  keys one, for `edges uncalled` and `edges delta --defs`; `implementations` writes a row per type with implementors
-  or blanket impls, as `find_usages` reads it: listed, total, by method set, and each blanket impl's place, which
-  `find_usages` only counts. `calls` writes a row per call record a definition's body makes, with its receiver,
-  whether it is bare, and the definition it binds or why it binds none (#1627).
-  A change to a symbol's parents runs `edges`, `sites`, `implementors`, `ambiguous` and
-  `implementations`, because the last four read parent relations past the dispatch `edges` follows.
-  Each `extracts` row ends with `exports_only` as the file's family resolves it, so `rg 'exports_only=false$'` over
-  a dump's JS/TS rows lists the files the extraction reads as scripts, with the declaration files (`.d.ts`, `.d.mts`,
-  `.d.cts`), which read `false` too (#1627).
+  resolved include as an including/included pair), `extracts` (each claimed file's raw extraction, hashed whole and per
+  field) or `ambiguous` (each definition whose name's calls or uses bound none because several may be meant, with that
+  count, its calls and uses, and the first sites the answer lists). `defs` lists each definition with its kind and its
+  start and end lines, keyed as `edges` keys one, for `edges uncalled` and `edges delta --defs`; `implementations`
+  writes a row per type with implementors or blanket impls, as `find_usages` reads it: listed, total, by method set, and
+  each blanket impl's place, which `find_usages` only counts. `calls` writes a row per call record a definition's body
+  makes, with its receiver, whether it is bare, and the definition it binds or why it binds none (#1627). `walks`
+  writes, for each definition, a row per caller and callee up to `--depth N` calls away (1 by default), with the
+  parent's member a call reaches it through, then a row per definition that `find_unused` lists, so what `find_callers`,
+  `find_callees` and `find_unused` answer can be compared over a whole tree. No action compares two: sort each and read
+  them with `comm`. A change to a symbol's parents runs `edges`, `sites`, `implementors`, `ambiguous`, `implementations`
+  and `walks`, because the last five read parent relations past the dispatch `edges` follows. Each `extracts` row ends
+  with `exports_only` as the file's family resolves it, so `rg 'exports_only=false$'` over a dump's JS/TS rows lists the
+  files the extraction reads as scripts, with the declaration files (`.d.ts`, `.d.mts`, `.d.cts`), which read `false`
+  too (#1627).
 - `dump one <rev|checkout> --bin B --print-bin` builds a measuring bin and prints its path: `extract <file>...` (a
   file's raw extraction, printed whole), `extract-time`, `build-time <root> <languages>` (one build and no query),
   `dhat <root> [cache-dir]`, `resolution <root> <languages> <runs>`, `resolver`, `warm`, `follow`, `refresh`,
@@ -121,6 +123,9 @@
   bundle holds, answer as one. An `edges` row gives the confidence that bound a pair, not the tier.
 - A `sites` dump costs, per name, its sites times its definitions: on wasmtime at one thread `sites` runs 33 s where
   `edges` runs 3.9 s. A full `sites` dump of linux takes about 17 minutes at 8 threads.
+- A `walks` dump asks each definition for its callers, so it costs what a `sites` dump costs, and its rows grow with the
+  depth: VS Code (6,453 TS/JS files) at 4 threads takes about 6.5 minutes at depth 1 and fills 211 MB; SQLAlchemy (690
+  Python files) fills 28 MB at depth 1 and 116 MB at depth 3.
 - The TypeScript compiler's clone, `<cache>/compilers/typescript`, is no configured tree, and 31,933 of its 52,529
   TS/JS files are expected outputs under `tests/baselines/reference` and `tsc/testdata/baselines/reference`: dump its
   `src` or one of its test-case roots as a tree of its own, never the whole clone. `language-references.md` names its
