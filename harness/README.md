@@ -28,9 +28,10 @@ action's usage. A command that needs the configuration reads `harness/config.tom
 The harness of a unit's worktree, which holds no `config.toml`, reads the main checkout's.
 
 On Windows, from Git Bash, these run as on macOS, and CI runs their selftests there: `harness parity` `rev`, `answers`,
-`compare`, `call`, `diffcall` and `pair`, `harness dump` `one`, `many`, `families`, `bisect` and `prune`, and
-`harness edges`. Git Bash rewrites an argument that looks like a path, as `/etc/hosts`, unless `MSYS_NO_PATHCONV=1` is
-set; with it set, write each path as `C:/trees/tokio`, since `/c/trees/tokio` then reaches the harness as it stands.
+`compare`, `call`, `diffcall` and `pair`, `harness dump` `one`, `many`, `families`, `bisect` and `prune`,
+`harness edges`, `harness gates rust` and `harness proof mutate`. Git Bash rewrites an argument that looks like a path,
+as `/etc/hosts`, unless `MSYS_NO_PATHCONV=1` is set; with it set, write each path as `C:/trees/tokio`, since
+`/c/trees/tokio` then reaches the harness as it stands.
 
 ## Flows
 

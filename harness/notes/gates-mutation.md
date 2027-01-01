@@ -18,7 +18,8 @@
   series; delete the file to run them all again. `gates rust --width <repo> <commit>...` runs the width check alone, in
   any checkout, with no checkout of the commits and no build. `--log <file>`, before the other arguments, appends each
   line of the result to the file as it is printed, so a caller killed or a reader gone in the middle of a series leaves
-  the results of the commits gated so far.
+  the results of the commits gated so far. `gates selftest`, which CI runs on Linux and Windows, checks all this over a
+  tiny crate.
 - `HARNESS_WRAPPER` names a command that runs each build or test of `gates rust` and each test run of `proof mutate`,
   such as the queue of a shared machine: `HARNESS_WRAPPER="bash /path/to/queue.sh"`. It takes a slot per command; put
   the queue before `harness/harness` itself to hold one slot for the whole run.
@@ -73,6 +74,7 @@
   `edges ambiguous`, `edges unbound`) when it does not. It runs the tests on the unchanged tree first and stops if they
   fail. `-- vp test run <file>` runs in `bindings/node`, `-- go test ...` in `bindings/go`, `-- sh <script>` a script
   whose exit is the check, which reads `FAILED <change> (pinned: the script exited N)` with its last three lines.
+  `proof mutate-selftest`, which CI runs on Linux and Windows, checks the runner over a tiny crate.
 - A change is a `git diff --no-renames` patch or a substitution file `*.sub` (`harness proof substitute --help`): a
   path, the lines to find and the lines that replace them, which applies wherever the lines moved and refuses lines that
   occur nowhere or more than once. Join changes with `+` to apply them as one mutation.
