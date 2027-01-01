@@ -130,6 +130,117 @@ fn a_call_on_an_imported_class_binds_the_member_of_the_file_the_import_names() {
 }
 
 #[test]
+fn a_call_on_a_new_binds_the_member_of_the_class_it_constructs_and_no_namesake_of_the_file() {
+    let user = "import { Api } from '../two/api';
+import * as lib from '../two/api';
+
+export class Own {
+  run(): number {
+    return 3;
+  }
+
+  named(): number {
+    return new Api().run();
+  }
+
+  qualified(): number {
+    return (new lib.Api()).run();
+  }
+}
+";
+    let (_tree, engine) = build(&[
+        ("one/api.ts", ONE),
+        ("two/api.ts", TWO),
+        ("app/user.ts", user),
+    ]);
+
+    for caller in ["named", "qualified"] {
+        assert_eq!(
+            bound(&engine, "app/user.ts", (caller, "run")),
+            Ok(("two/api.ts", "Api.run", confidence::RECEIVER)),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_new_binds_no_member_of_the_class_or_the_namespace_that_a_value_hides() {
+    let user = "import { Api } from '../one/api';
+import * as lib from '../two/api';
+
+export function plain(Api: typeof lib.Api): number {
+  return new Api().run();
+}
+
+export function kept(Api: typeof lib.Api): number {
+  const made = new Api();
+  return made.run();
+}
+
+export function local(): number {
+  const Api = choose();
+  return new Api().run();
+}
+
+{
+  const Api = choose();
+
+  function blocked(): number {
+    return new Api().run();
+  }
+}
+
+export function called(lib: { Api: typeof Api }): number {
+  return new lib.Api().run();
+}
+
+export function held(lib: { Api: typeof Api }): number {
+  const made = new lib.Api();
+  return made.run();
+}
+";
+    let (_tree, engine) = build(&[
+        ("one/api.ts", ONE),
+        ("two/api.ts", TWO),
+        ("app/user.ts", user),
+    ]);
+
+    for caller in ["plain", "kept", "local", "blocked", "called", "held"] {
+        assert_eq!(
+            bound(&engine, "app/user.ts", (caller, "run")),
+            Err(Miss::Ambiguous),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn a_call_on_a_new_of_a_top_level_value_binds_the_class_of_the_value_s_name() {
+    let user = "const { Api } = load();
+
+export function called(): number {
+  return new Api().run();
+}
+";
+    let other = "export class Other {
+  run(): number {
+    return 4;
+  }
+}
+";
+    let (_tree, engine) = build(&[
+        ("one/api.ts", ONE),
+        ("two/other.ts", other),
+        ("app/user.ts", user),
+    ]);
+
+    assert_eq!(
+        bound(&engine, "app/user.ts", ("called", "run")),
+        Ok(("one/api.ts", "Api.run", confidence::UNIQUE))
+    );
+}
+
+#[test]
 fn a_call_on_an_imported_class_follows_the_re_exports_of_the_file_the_import_names() {
     for (index, imported) in [
         ("export { Api } from '../two/api';\n", "Api"),

@@ -57,13 +57,17 @@ because a value's name names no type. These values are the exceptions and name t
   an alias of the standard library that makes its type from its arguments, as `Readonly` and `ReturnType` do. An alias
   is told by its spelling, so a generic type of the same name that the repository declares counts as one. Where no other
   type declares or inherits the member, the call binds as one on a value that names no type.
-- A variable written as one name whose `new` spells its type. A `new` or an object literal goes ahead of an annotation
-  that spells no single name. Any annotation goes ahead of a call, an alias alone as `Readonly<Shape>` too, unless only
-  types with no name to give are left of it.
+- A variable written as one name whose `new` spells its type, as `new Shape()` does unless `Shape` is a parameter, or
+  a variable of a function or of a block, and `new ns.Shape()` unless the file declares `ns` as a value, a parameter or
+  a variable. A `new` or an object literal goes ahead of an annotation that spells no single name. Any annotation goes
+  ahead of a call, an alias alone as `Readonly<Shape>` too, unless only types with no name to give are left of it.
 - A variable written as one name that a call initializes. It names the types the call's return annotation names, one or
   those of a union, where the call's definition has one. An alias such as `Readonly` names itself there. Where the
   repository holds none of those types, a call on the variable binds nothing; a single type the repository holds keeps
   every tier.
+
+A call on a `new`, `new Shape().area()`, names what one on a variable with no annotation that the `new` initializes
+names, but in a generated file it names none.
 
 A `!` asserts nothing of the type, so `p!` names what `p` names, and `opened()!` what `opened()` names.
 

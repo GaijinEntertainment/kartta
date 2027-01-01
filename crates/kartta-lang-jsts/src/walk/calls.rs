@@ -221,8 +221,9 @@ impl Emitter<'_> {
     }
 
     /// The path of calls a call spells from the owner it is written on: `opened()`, `Kartta::open()`,
-    /// `Kartta::open()::child()`, with `?` after a call an `await` takes. A call on a value of no known type spells
-    /// none, nor does a bare call of a value or a parameter, or a chain of more than [`PATH_CALLS`] calls.
+    /// `Kartta::open()::child()`, with `?` after a call an `await` takes, and `Kartta()` for a `new Kartta()`. A call
+    /// on a value of no known type spells none, nor does a bare call of a value or a parameter, or a chain of more than
+    /// [`PATH_CALLS`] calls.
     pub(super) fn returned_path(&self, value: Node<'_>) -> Option<String> {
         let mut outer_calls = Vec::new();
         let mut next = unwrapped(value);
@@ -231,11 +232,11 @@ impl Emitter<'_> {
                 "await_expression" => (unwrapped(next.named_child(0)?), "?"),
                 _ => (next, ""),
             };
-            if call.kind() != "call_expression" || outer_calls.len() == PATH_CALLS {
-                return None;
-            }
-            let (callee, written, _) = call_target(call, self.source);
-            if callee.is_empty() {
+            let (callee, written, _) = match call.kind() {
+                "new_expression" => (self.spelled(self.constructed_type(call)?), None, call),
+                _ => call_target(call, self.source),
+            };
+            if callee.is_empty() || outer_calls.len() == PATH_CALLS {
                 return None;
             }
             if let Some(object) = called_object(call) {
@@ -414,14 +415,18 @@ pub(super) const fn names_a_class(kind: SymbolKind) -> bool {
     )
 }
 
-/// The call a member call is written on, awaited or not: `opened()` in `opened()!.build()`, and `await opened()` in
-/// `(await opened()).build()`.
+/// The call or the `new` a member call is written on, awaited or not: `opened()` in `opened()!.build()`, and
+/// `await opened()` in `(await opened()).build()`.
 fn called_object(call: Node<'_>) -> Option<Node<'_>> {
     let object = (call.child_by_field_name("function"))
         .filter(|function| function.kind() == "member_expression")?
         .child_by_field_name("object")?;
     let object = unwrapped(object);
-    matches!(object.kind(), "call_expression" | "await_expression").then_some(object)
+    matches!(
+        object.kind(),
+        "call_expression" | "await_expression" | "new_expression"
+    )
+    .then_some(object)
 }
 
 /// The owner a path of calls starts from: the one named type of a union, every other type of which the walk can name,

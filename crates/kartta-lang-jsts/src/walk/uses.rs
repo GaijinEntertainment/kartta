@@ -185,6 +185,20 @@ impl Emitter<'_> {
             .or_else(|| self.module_bindings.get(name))
     }
 
+    // constraint: a value of the file's top level is mostly the class that a loader hands out under its own name, as in
+    // `const { Shape } = load()`
+    /// The name that `new`, a `new` expression, constructs; `None` for any other expression, for the name of a
+    /// parameter or a local, and for a dotted name whose first name the file declares as a value.
+    pub(super) fn constructed_type(&self, new: Node<'_>) -> Option<Span> {
+        let class = new.child_by_field_name("constructor")?;
+        let is_a_value = match self.binding(&self.source[named_from(class)?.byte_range()]) {
+            Some(Binding::Value(_) | Binding::Local(..) | Binding::Parameter(_)) => true,
+            Some(Binding::Module(_)) => class.kind() == "member_expression",
+            _ => false,
+        };
+        (!is_a_value).then(|| (class.start_byte(), class.end_byte()))
+    }
+
     pub(super) fn spelled(&self, (start, end): Span) -> String {
         String::from_utf8_lossy(&self.source[start..end]).into_owned()
     }
@@ -289,14 +303,6 @@ fn access_of(site: Node<'_>) -> Access {
 
 fn literal_type(object: Node<'_>) -> Option<Span> {
     annotated_type(literal_annotation(object)?)
-}
-
-pub(super) fn constructed_type(declarator: Node<'_>) -> Option<Span> {
-    let class = constructor_of(declarator)?;
-    if class.kind() == "member_expression" {
-        return named_from(class).map(|_| (class.start_byte(), class.end_byte()));
-    }
-    annotated_type(class)
 }
 
 /// What the `new` that initializes a declaration is written on.

@@ -1612,6 +1612,10 @@ fn a_call_on_a_call_s_result_records_the_path_of_the_calls_it_is_written_on() {
          \x20   const sure = opened()!;\n    sure.p();\n\
          \x20   (opened()!).q();\n\
          \x20   const awaited = (await connect()!)!;\n    awaited.r();\n\
+         \x20   (new ns.Kartta<number>()).child().t();\n\
+         \x20   new (pick(value))().u();\n\
+         \x20   new value.Kartta().v();\n\
+         \x20   const past = new value.Kartta();\n    past.w();\n\
          \x20 }\n\
          }\n",
     );
@@ -1634,7 +1638,7 @@ fn a_call_on_a_call_s_result_records_the_path_of_the_calls_it_is_written_on() {
     assert_eq!(receiver_of("h"), Some(""));
     assert_eq!(receiver_of("i"), Some(""));
     assert_eq!(receiver_of("j"), Some("connect()?"));
-    assert_eq!(receiver_of("k"), Some(""));
+    assert_eq!(receiver_of("k"), Some("Kartta()"));
     assert_eq!(receiver_of("l"), Some("connect()?::child()"));
     assert_eq!(receiver_of("m"), Some(""));
     assert_eq!(receiver_of("n"), Some("opened()"));
@@ -1642,12 +1646,24 @@ fn a_call_on_a_call_s_result_records_the_path_of_the_calls_it_is_written_on() {
     assert_eq!(receiver_of("p"), Some("opened()"));
     assert_eq!(receiver_of("q"), Some("opened()"));
     assert_eq!(receiver_of("r"), Some("connect()?"));
+    assert_eq!(receiver_of("t"), Some("ns.Kartta()::child()"));
+    for past_a_value in ["u", "v", "w"] {
+        assert_eq!(receiver_of(past_a_value), Some(""), "{past_a_value}");
+    }
 
     let generated = extracted(
         "src/g.ts",
-        "// @generated\nexport function g() {\n  opened().a();\n}\n",
+        "// @generated\nexport function g() {\n  opened().a();\n  new Shape().area();\n}\n",
     );
-    assert_eq!(calls(&generated), [("a", Some("")), ("opened", None)]);
+    assert_eq!(
+        calls(&generated),
+        [
+            ("a", Some("")),
+            ("opened", None),
+            ("area", Some("")),
+            ("Shape", None)
+        ]
+    );
 }
 
 #[test]

@@ -24,7 +24,7 @@ pub(crate) use self::exports::{
 use self::exports::{binds_a_require, writes_an_export};
 use self::literals::Literals;
 use self::locals::Locals;
-use self::uses::{constructed_type, constructor_of, named_from, names_a_value};
+use self::uses::{constructor_of, named_from, names_a_value};
 use crate::flavor::Flavor;
 use crate::syntax::{
     BLOCK_STATEMENTS, child_nodes, declaration_start_line, declarator_kind, declared_var, end_line,
@@ -717,12 +717,12 @@ impl<'s> Emitter<'s> {
 
     fn held_by(&mut self, declarator: Node<'_>) -> Option<Held> {
         let annotation = declarator.child_by_field_name("type");
+        let value = declarator.child_by_field_name("value");
         annotation
             .and_then(|annotation| self.held_type(annotation))
             .map(Held::Type)
-            .or_else(|| constructed_type(declarator).map(Held::Constructed))
+            .or_else(|| self.constructed_type(value?).map(Held::Constructed))
             .or_else(|| {
-                let value = declarator.child_by_field_name("value");
                 if let Some(literal) = value.filter(|value| value.kind() == "object") {
                     return Some(Held::Literal(literal.start_byte()));
                 }
