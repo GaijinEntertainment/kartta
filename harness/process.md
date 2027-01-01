@@ -42,8 +42,7 @@ Done, on the issue's files:
 Where: worktree D:/src/kartta-wt/unit-1745, branch unit-1745, base 87953e85. Commit each finished step.
 Boundaries: C# unit 1866 edits crates/kartta-graph/src/calls.rs at the same time. #1760 is out of scope.
 ADR number: 3.292.
-Core budget N = 3. Host: Windows, without zsh and python3: run the gates of .claude/rules/rust.md as cargo commands, and
-build the harness's Rust bins with cargo.
+Core budget N = 3. Host: Windows, without zsh.
 </example>
 
 ## Brief the verifier

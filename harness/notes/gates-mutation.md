@@ -5,17 +5,23 @@
 ## Gates
 
 - `gates rust <scratch-worktree> <target-dir> <jobs> <commit>...` checks out each commit in a detached worktree of your
-  own (it refuses one on a branch, which it would detach) and runs fmt, `width` (120 characters) on the lines the commit
-  adds to `.rs` files, the notices check where `notices/generate.py` exists, clippy, `msrv` (CI's `msrv`
-  command on the installed toolchain the commit's `rust-version` names), doc and the workspace tests with
-  every feature, as CI runs them, in one warm target. It prints `tests passed=N failed=N suites=N` per commit,
-  `FAIL <gate> <commit>` per failure, then `== done fail=<0|1>`, and exits with that value. Give it a target only
-  scratch worktrees build into. A commit that passes every gate goes into `<target-dir>/gates-passed`, keyed by its
-  tree, its parent's tree and the script's own blob, and a later run prints `SKIP <commit>` for a commit that matches,
-  a reworded one or an unchanged prefix of a folded series; delete the file to run them all again. `gates rust --width
-  <repo> <commit>...` runs the width check alone, in any checkout, with no checkout of the commits and no build.
-  `--log <file>`, before the other arguments, appends each line of the result to the file as it is printed, so a
-  caller killed or a reader gone in the middle of a series leaves the results of the commits gated so far.
+  own (it refuses one on a branch, which it would detach, and one that holds changes) and runs the gates that
+  `.claude/rules/rust.md` lists, in one warm target: it reads each gate's name and command from that list. It prints
+  `PASS`, `FAIL`, `FLAKY` or `SKIP` with `<gate> <commit>` for each gate, the long lines, the test counts and the failed
+  tests under their gate, then `== done fail=<0|1>`, and exits with that value; what the commands print goes to stderr.
+  Every gate and every suite runs, whatever failed before it. The failed tests run once more one by one, and a test that
+  passes then is a flake: `FLAKY test` says that every failure was one, and the commit passes. A run of no test fails.
+  `deny` and `notices` run on a commit that changes the dependencies or the toolchain, and `deny` needs `cargo-deny` on
+  `PATH`. `width` reads the lines the commit adds. Give it a target only scratch worktrees build into. A commit that no
+  gate fails goes into `<target-dir>/gates-passed`, keyed by its tree, its parent's tree, the program and the rule file,
+  and a later run prints `SKIP <commit>` for a commit that matches, a reworded one or an unchanged prefix of a folded
+  series; delete the file to run them all again. `gates rust --width <repo> <commit>...` runs the width check alone, in
+  any checkout, with no checkout of the commits and no build. `--log <file>`, before the other arguments, appends each
+  line of the result to the file as it is printed, so a caller killed or a reader gone in the middle of a series leaves
+  the results of the commits gated so far.
+- `HARNESS_WRAPPER` names a command that runs each build or test of `gates rust`, such as the queue of a shared
+  machine: `HARNESS_WRAPPER="bash /path/to/queue.sh"`. It takes a slot per command; put the queue before
+  `harness/harness` itself to hold one slot for the whole run.
 - `gates lint <repo> <sha>...`: a non-Rust change's gates per commit, in seconds: `actionlint`, `shellcheck
   scripts/*.sh`, `rumdl check .`, `gates links` on the Markdown the commit changes, and `scripts/version.sh --check`.
 - `gates go <repo> <target-dir> <threads> <sha>...`: builds `libkartta_ffi.a`, then `go vet`, `go test -race` and
