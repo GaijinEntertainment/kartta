@@ -7,14 +7,14 @@ usage: harness time cacheshare <wirecall> <cache-dir> <root>... [--processes N] 
 <wirecall> is `wirecall` in the release directory `harness probe build wireprobe` prints, or `probes/wireprobe/at.sh`
 prints for another checkout.
 The command starts N processes together (default one per root given, the roots taken in turn when N is larger), each
-`/usr/bin/time -l <wirecall> <root> <build> stats {}`: one build through the C ABI wire with --build's parameters
+`<wirecall> <root> <build> stats {}`: one build through the C ABI wire with --build's parameters
 (default none), `content_cache` set to <cache-dir> and `threads` to T (default 2) unless --build names it, then one
 `stats` call. --merger K leaves the merge to process K alone: process K builds with `content_cache_skip_merge` false
 and every other process with it true. `refresh revisions` tags revisions in one clone; a process builds a revision
 from a clone of its own checked out at one tag, as that action's usage shows.
 Prints the cache directory's packs (`*.pack` directly in it, the ones the cache opens), their bytes and every file's
 bytes before the batch; per process its root, the entries and the `content_cache` counts its `stats` answer holds, its
-wall seconds, instructions retired and peak footprint; the batch's wall time, from the first start to the last end; the
+figures as `time ab` prints them; the batch's wall time, from the first start to the last end; the
 directory again after the batch; the counts added up over the processes that answered them, with how many did; and
 `uptime` before and after the batch. A process that fails or answers no `content_cache` prints the end of its output,
 and the command exits 1 after the batch.
@@ -22,18 +22,12 @@ and the command exits 1 after the batch.
 
 import argparse
 import json
-import re
-import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-FIELDS = {
-    "secs": re.compile(r"^\s*([\d.]+) real", re.M),
-    "instructions": re.compile(r"^\s*(\d+)\s+instructions retired", re.M),
-    "footprint_mb": re.compile(r"^\s*(\d+)\s+peak memory footprint", re.M),
-}
+from measure import run, shown, uptime
 
 
 def survey(directory):
@@ -48,20 +42,10 @@ def survey(directory):
     return packs, pack_bytes, files, file_bytes
 
 
-def uptime():
-    return subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip()
-
-
-def launch(command):
-    """Run one process: its exit code, stdout and stderr."""
-    done = subprocess.run(command, capture_output=True, text=True)
-    return done.returncode, done.stdout, done.stderr
-
-
 def timed(command):
     started = time.monotonic()
-    code, out, err = launch(command)
-    return started, time.monotonic(), code, out, err
+    code, out, err, cost = run(command)
+    return started, time.monotonic(), code, out, err, cost
 
 
 def stats_of(stdout):
@@ -73,15 +57,6 @@ def stats_of(stdout):
         return {}
     ok = answer.get("ok") if isinstance(answer, dict) else None
     return ok if isinstance(ok, dict) else {}
-
-
-def figures(stderr):
-    found = {}
-    for field, pattern in FIELDS.items():
-        match = pattern.search(stderr)
-        found[field] = float(match.group(1)) if match else float("nan")
-    found["footprint_mb"] /= 1e6
-    return found
 
 
 def show(label, directory):
@@ -116,8 +91,7 @@ def main():
     roots = [str(Path(args.roots[at % len(args.roots)]).resolve()) for at in range(processes)]
     builds = [build if args.merger is None else dict(build, content_cache_skip_merge=number != args.merger)
               for number in range(1, processes + 1)]
-    commands = [["/usr/bin/time", "-l", args.wirecall, root, json.dumps(one), "stats", "{}"]
-                for root, one in zip(roots, builds)]
+    commands = [[args.wirecall, root, json.dumps(one), "stats", "{}"] for root, one in zip(roots, builds)]
 
     print(f"uptime before: {uptime()}")
     show("before", cache)
@@ -125,12 +99,10 @@ def main():
         results = list(pool.map(timed, commands))
     after = uptime()
     failed, totals = 0, {}
-    for number, (root, (started, ended, code, out, err)) in enumerate(zip(roots, results), 1):
-        found, stats = figures(err), stats_of(out)
+    for number, (root, (started, ended, code, out, err, cost)) in enumerate(zip(roots, results), 1):
+        stats = stats_of(out)
         counts = stats.get("content_cache")
-        print(f"process {number} root={root} entries={stats.get('entries', '?')} secs={found['secs']:.2f} "
-              f"instructions={found['instructions'] / 1e9:.3f}G "
-              f"footprint={found['footprint_mb']:.0f}MB exit={code}")
+        print(f"process {number} root={root} entries={stats.get('entries', '?')} {shown(cost)} exit={code}")
         if code != 0 or counts is None:
             failed += 1
             print(f"  FAILED: {'exit ' + str(code) if code else 'no content_cache in its stats answer'}; "
