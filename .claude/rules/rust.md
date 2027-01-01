@@ -44,12 +44,14 @@ paths:
 
 - Run these gates before you report a change as done:
   - `cargo fmt --all`
+  - the check of `.claude/rules/line-width.md`
   - `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
   - `cargo +<version> check --locked --workspace --exclude kartta-node --all-features`, where `<version>` is the
     `rust-version` of the root `Cargo.toml` as a full version
   - `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps`
-  - `cargo test --locked --workspace`
-  - `cargo deny check`, after a change to the dependencies
+  - `cargo test --locked --workspace --all-features`
+  - `cargo deny check` and `python notices/generate.py`, which has to leave `notices/` unchanged, after a change to the
+    dependencies or the toolchain
 - Run tests with `cargo test`, not `cargo nextest run`.
 
 </verification>

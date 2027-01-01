@@ -97,4 +97,5 @@ build the harness's Rust bins with cargo.
 - Merge with `harness land pr <pr> <branch> <issue>...`, which does not wait for CI: run it once `ci-ok` passed,
   within the root `CLAUDE.md` `<autonomy>`.
 - File each defect the reports name and no issue holds, with its evidence, through the `the-workflow:task-creation`
-  skill, as the root `CLAUDE.md` `<tracker>` says. Fold the harness feedback files into the harness, then delete them.
+  skill, as the root `CLAUDE.md` `<tracker>` says. Fold the harness feedback files into the harness, or file
+  an issue for a gap that needs work of its own, then delete them.

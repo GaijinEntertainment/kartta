@@ -16,7 +16,8 @@ sections **Machine budget**, **Hard rules** and **The kartta MCP** too: they hol
   step of your procedure that runs the project's checks.
   `harness proof tests-on-base <base> <tip> <crate>` shows whether the unit's tests fail without the change. A new
   test that passes there does not show the fix: name each one and say what it pins.
-- Build and experiment in a scratch worktree of your own, removed after, never in the one you verify.
+- Build and experiment in a scratch worktree of your own with a target directory of its own, both removed after, never
+  in the worktree you verify: two checkouts that share a target directory can run each other's code.
 - Say of each wrong answer you find whether the base gives it too.
 
 ## Measuring
@@ -25,8 +26,7 @@ sections **Machine budget**, **Hard rules** and **The kartta MCP** too: they hol
   anything, then the `harness/notes/<area>.md` file each command you use names, and run each command with `--help` for
   its usage. A shared command that covers most of what the proof needs beats a script of your own. Never edit a
   harness file on the unit's branch. Write what the harness lacks under `<scratch>`, where it survives
-  `/tmp` cleanup, and name it in your harness feedback (`harness/feedback.md`), so the manager folds it into the
-  harness.
+  `/tmp` cleanup, and name it in your harness feedback, as `harness/feedback.md` says.
 - **Which trees.** Measure only on the trees that hold what the change can move. This narrows
   CLAUDE.md's large-tree rule, which applies to structural work only.
   - **One language's extraction or binding:** the configured trees whose `languages` hold that language, private ones
@@ -48,10 +48,10 @@ sections **Machine budget**, **Hard rules** and **The kartta MCP** too: they hol
       koreader 39, wasmtime 37, kong 18, symfony 10, neovim 9. This repository tracks a few under `harness/`.
     - Puppet, and any language whose trees show too little: name the public repositories that would show more, and the
       manager adds them to the configuration. The cargo registry is no substitute.
-  - **Cross-language engine work** (a resolver contract, a shared graph tier, and any edit under `crates/kartta-graph`,
-    however one-language the rule reads): the configured private trees and this repository.
-    `harness dump families <main> <tip> <tree> --skip <the families meant to move>` shows
-    that every other family is unchanged.
+  - **Cross-language engine work** (a resolver contract, a shared graph tier, and any change to how
+    `crates/kartta-graph` binds names, however one-language the rule reads): the configured private trees and this
+    repository. `harness dump families <main> <tip> <tree> --skip <the families meant to move>` shows that every other
+    family is unchanged.
   - **Structural work** (the index, walk, refresh, watch, graph storage): add the 16 copies.
 - **Dumps** come from `harness dump one <rev|checkout> <tree-root> --bin B [--language L[,L...]] --threads N`, with
   `B` a bin that `harness/notes/dumps.md` lists, which prints the dump's path. `edges` dumps

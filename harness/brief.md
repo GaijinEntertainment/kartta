@@ -75,7 +75,7 @@ figure only where it decides between two candidates.
 - Read the section **Measuring** of `harness/verify.md`: it holds for you too.
 - Dump the base and your change on the trees that hold what it moves, and read moved pairs until you can say which rule
   moves each kind. A pair the change should not move is a defect to fix before you report.
-- Before you commit an edit under `crates/kartta-graph`, run
+- Before you commit a change to how `crates/kartta-graph` binds names, run
   `harness dump families <base> <tip> <tree> --skip <the families meant to move>`: a rule meant for one family can move
   another, and no other family may move. The dumps stay in the cache, where the verifier's run finds them.
 - Whatever `main` gains while you work, stay on your base until the manager asks for the rebase, so that every figure of
@@ -93,20 +93,18 @@ figure only where it decides between two candidates.
   passes a test `clippy` refuses. Run `rumdl check` on each Markdown file you touched: a reworded ADR line past 120
   characters fails CI's `markdown` job.
 - Gates on each commit alone, in a scratch worktree (`git worktree add --detach`, removed after) built into one
-  `CARGO_TARGET_DIR` that you keep warm for all of the unit's gate runs, `<scratch>/gate-target`, and
-  delete at the unit's end. Only scratch worktrees build into it: your unit's worktree builds elsewhere, because a
-  mutation's artifacts left there read as fresh. The gates are those of `.claude/rules/rust.md`, which
-  `harness gates rust` runs on each commit in turn; `go vet`, `go test -race`, `govulncheck` when Go
-  changes; `vp fmt --check`, `vp lint`, `vp run typecheck`, `vp run build`, `vp test` when Node changes;
-  `cargo deny check` when dependencies change. CI's `clippy`, `test`, `go` and `node` jobs run on Linux, macOS and
-  Windows for each PR, so the local Linux run is only for a change to OS-specific code:
-  `cfg(target_os)` paths, the watch backends, filesystem stamps. For those, at the tip:
-  `docker run --rm --cpus N -v <worktree>:/src:ro -v <own-target>:/target -w /src -e CARGO_TARGET_DIR=/target
-  -e CARGO_BUILD_JOBS=N -e RUST_TEST_THREADS=N -e RAYON_NUM_THREADS=N
-  kartta-linux-gates:1.101.0 sh -c 'cargo clippy --locked --workspace --all-targets --all-features -- -D warnings &&
-  cargo test --locked --workspace --all-features'`. The image carries the pinned toolchain; if it is missing, build it
-  with the command in `harness/linux-gates.Dockerfile`. Windows is checked by CI alone, so name in the report what a
+  `CARGO_TARGET_DIR` that you keep warm for all of the unit's gate runs, `<scratch>/gate-target`, and delete at the
+  unit's end. Your unit's worktree builds into another one. The gates are those of `.claude/rules/rust.md`, which
+  `harness gates rust` runs on each commit in turn; `go vet`, `go test -race`, `govulncheck` when Go changes;
+  `vp fmt --check`, `vp lint`, `vp run typecheck`, `vp run build`, `vp test` when Node changes. CI's `clippy`, `test`,
+  `go` and `node` jobs run on Linux, macOS and Windows for each PR, so the local Linux run is only for a change to
+  OS-specific code: `cfg(target_os)` paths, the watch backends, filesystem stamps. For those, run at the tip the
+  commands that `harness/linux-gates.Dockerfile` states. Windows is checked by CI alone, so name in the report what a
   Windows path does and why you expect it to pass.
+- Two checkouts of kartta never share a target directory, for a build, a test, a dump or a mutation: Cargo can take what
+  one built as fresh for the other, and a test or a bin then runs the other's code. Scratch worktrees that follow each
+  other at one path are one checkout here; remove a mutation before the next commit builds. What `harness dump` builds
+  for itself is keyed by revision and is no such case.
 - `harness leak check --git <worktree> "$(git merge-base origin/main HEAD)"..HEAD` finds nothing before you report,
   because the review sends each commit to a provider.
 - When the manager asks for a rebase, resolve the conflicts yourself, run the gates on
@@ -129,7 +127,8 @@ at most N threads. Shell state does not persist between commands, so prefix each
 - **Containers:** `docker run --cpus N`, with the same variables inside.
 
 Run one heavy computation at a time: never perf beside a harness, and never two builds at once. Both sides of a
-comparison run under the same N, and every timing you report names N and the `uptime` load.
+comparison run under the same N, and every timing you report names N and the load of the machine, as `uptime` prints it
+where the system has it.
 
 Hold at most two target directories of your own at a time, each under `<scratch>`, and delete the gate target at the
 unit's end and any other as soon as you have its binary or its result: incremental artifacts alone can grow one target
@@ -157,8 +156,9 @@ past 70 GB.
   checked with `rg -n '^.{121,}$' <files>` (rg counts characters). Pinned versions; `Cargo.lock` under `--locked`.
 - Leave the measured trees as you found them. Kill only processes you started, by PID. Every container runs with
   `--rm`; before the report, remove any of yours still listed (`docker rm -f -v <id>`), never another's.
-- Delete the scratch target directories you created; shared harnesses stay. What you wrote under
-  `<scratch>` also stays, named in your harness feedback (`harness/feedback.md`).
+- Delete the scratch target directories you created; shared harnesses stay. What you wrote under `<scratch>` stays
+  until the unit lands. Copy a script that another unit could use to `<work>/tools/<topic>/`, as `harness/feedback.md`
+  says.
 - On macOS the shell is zsh. It does not split an unquoted variable into words, so `P="python3 -I x.py"; $P` fails:
   call a tool by its path. It expands a word that starts with `=`, so `echo ====` fails: quote it. There is no
   `timeout` and no `fd`.
