@@ -707,6 +707,19 @@ fn accessor_decorated(head: &str, (getters, setter): (&[&str], &str)) -> Accesso
     }
 }
 
+/// How many of `uses` are bound at `floor` or above, and how many of those below [`confidence::SAME_FILE`], which
+/// makes them loose.
+fn counted<'u>(uses: impl Iterator<Item = &'u (Edge, Access)>, floor: u8) -> (usize, usize) {
+    uses.map(|(edge, _)| edge.confidence)
+        .filter(|&confidence| confidence >= floor)
+        .fold((0, 0), |(all, loose), confidence| {
+            (
+                all + 1,
+                loose + usize::from(confidence < confidence::SAME_FILE),
+            )
+        })
+}
+
 fn keep_stronger<K: Eq + Hash>(strongest: &mut HashMap<K, Edge, FixedState>, key: K, edge: Edge) {
     strongest
         .entry(key)
@@ -766,7 +779,7 @@ impl Graph {
         calls.expanded = Some(Vec::new());
         let mut walk = calls.walk(WalkState::new(root, limits), Calls::callers_of);
         let expanded = calls.expanded.take().unwrap_or_default();
-        walk.value_reads = calls.value_reads(root, limits.min_confidence);
+        (walk.value_reads, _) = calls.value_reads(root, limits.min_confidence);
         walk.accessor = self.accessor(root).any();
         let listed = (expanded.into_iter())
             .filter(|&(at, _)| calls.cascade.is_call_target(self.sym(at)))
@@ -2117,32 +2130,31 @@ impl<'g> Calls<'g> {
     }
 
     /// The recorded uses of a function or a method that read it as a value outside a call, at `floor` or above, one a
-    /// line for each way a line reads it; 0 for an accessor and for a symbol of any other kind.
-    pub(crate) fn value_reads(&mut self, target: SymbolAt, floor: u8) -> usize {
+    /// line for each way a line reads it, and how many of them [`counted`] takes as loose; 0 for an accessor and for a
+    /// symbol of any other kind.
+    pub(crate) fn value_reads(&mut self, target: SymbolAt, floor: u8) -> (usize, usize) {
         let symbol = self.graph.sym(target);
         if !is_function_value(symbol.kind) || self.graph.accessor(target).any() {
-            return 0;
+            return (0, 0);
         }
         self.resolve_uses(symbol.name);
-        (listed(&self.uses, &target).iter())
-            .filter(|(edge, access)| access.reads() && edge.confidence >= floor)
-            .count()
+        let reads = (listed(&self.uses, &target).iter()).filter(|(_, access)| access.reads());
+        counted(reads, floor)
     }
 
     /// The recorded uses of a type inside definitions that are no call and stand outside the type's own lines, at
-    /// `floor` or above, one a line for each way a line uses it, and none in code at the top level of a file; 0 for a
-    /// symbol of any other kind.
-    pub(crate) fn type_uses(&mut self, target: SymbolAt, floor: u8) -> usize {
+    /// `floor` or above, one a line for each way a line uses it, and none in code at the top level of a file, and how
+    /// many of them [`counted`] takes as loose; 0 for a symbol of any other kind.
+    pub(crate) fn type_uses(&mut self, target: SymbolAt, floor: u8) -> (usize, usize) {
         let symbol = self.graph.sym(target);
         if !symbol.kind.is_type() {
-            return 0;
+            return (0, 0);
         }
         let own = symbol.line..=symbol.end_line.max(symbol.line);
         self.resolve_uses(symbol.name);
-        (listed(&self.uses, &target).iter())
-            .filter(|(edge, _)| edge.confidence >= floor)
-            .filter(|(edge, _)| edge.far.file != target.file || !own.contains(&edge.line))
-            .count()
+        let uses = (listed(&self.uses, &target).iter())
+            .filter(|(edge, _)| edge.far.file != target.file || !own.contains(&edge.line));
+        counted(uses, floor)
     }
 
     pub(crate) fn caller_edges(&mut self, target: SymbolAt) -> &[Edge] {

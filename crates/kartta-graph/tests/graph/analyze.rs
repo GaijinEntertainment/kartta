@@ -518,22 +518,23 @@ fn a_function_counts_its_reads_as_a_value_whether_or_not_a_caller_reaches_it() {
             symbol.value_reads,
             seed.value_reads,
             walk.value_reads,
+            symbol.loose_uses,
         ]
     };
 
     assert_eq!(
         counted("run"),
-        [0, 1, 1, 1],
-        "no caller reaches run, and main reads it once and assigns it once"
+        [0, 1, 1, 1, 1],
+        "no caller reaches run, and main reads it once, through its include, and assigns it once"
     );
     assert_eq!(
         counted("Options"),
-        [0, 0, 0, 0],
+        [0, 0, 0, 0, 0],
         "no call reaches the struct main reads, and a struct is no function"
     );
     assert_eq!(
         counted("step"),
-        [1, 1, 1, 1],
+        [1, 1, 1, 1, 1],
         "main calls step and reads it once, and the call does not hide the read"
     );
     assert_eq!(
@@ -573,20 +574,21 @@ fn a_type_counts_its_recorded_uses_outside_its_own_lines_in_every_language() {
             .find(|seed| seed.symbol.name == "Node")
             .expect("the change holds it");
         assert_eq!(segment.symbols[1].type_uses, 0, "grow is no type");
-        [segment.symbols[0].type_uses, seed.type_uses]
+        let node = &segment.symbols[0];
+        [node.type_uses, seed.type_uses, node.loose_uses]
     };
 
     for type_uses in [TypeUses::Nowhere, TypeUses::Partial, TypeUses::Every] {
         assert_eq!(
             counted(type_uses, 0),
-            [3, 3],
-            "the use on line 2 of the struct itself is part of the edit, and line 2 of another file is not: \
-             {type_uses:?}"
+            [3, 3, 1],
+            "the use on line 2 of the struct itself is part of the edit, and line 2 of another file, which its \
+             package alone binds, is not: {type_uses:?}"
         );
     }
     assert_eq!(
         counted(TypeUses::Partial, 100),
-        [0, 0],
+        [0, 0, 0],
         "no use passes a floor above every tier"
     );
 }

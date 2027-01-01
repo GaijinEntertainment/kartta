@@ -357,8 +357,8 @@ impl<'g> Analysis<'g> {
             (consumers(graph, &direct, floor), Vec::new())
         };
         let symbol = graph.sym(at);
-        let value_reads = self.calls.value_reads(canonical, floor);
-        let type_uses = self.calls.type_uses(canonical, floor);
+        let (value_reads, _) = self.calls.value_reads(canonical, floor);
+        let (type_uses, _) = self.calls.type_uses(canonical, floor);
         let (file_scope, file_scope_below_confidence) =
             graph.file_scope_of(&self.calls, canonical, floor);
 

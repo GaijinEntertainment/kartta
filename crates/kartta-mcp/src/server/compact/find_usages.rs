@@ -13,8 +13,9 @@
 //! - **`exact`.** `exact: true` lists only the uses the explicit set leaves unmarked: the callers walk takes
 //!   `SAME_FILE` as its floor, so a deeper level follows exact calls alone, and the other uses and file-level users
 //!   bound below it are dropped. A section counts what it left out, the callers and file-level users the walk's floor
-//!   left out as the engine counts them; a span's reach still counts every bound call. The schema declares it, and the
-//!   legend of an answer that holds a mark names it too.
+//!   left out as the engine counts them. A span's line on the uses beside the calls of a definition counts those
+//!   `exact` keeps, and its reach still counts every bound call. The schema declares it, and the legend of an answer
+//!   that holds a mark names it too.
 //! - **The queries.** A name's references query selects as the explicit `find_references` does, and each definition
 //!   answered asks it once, the passed-over ones pinned by file and line. For a function, a method, a macro or a symbol
 //!   with calls, a callers walk to `depth`, at most [`WALKED`] symbols, adds the callers through an interface method or
@@ -482,7 +483,8 @@ pub(super) struct SpanReach<'g> {
     pub(super) includers: Option<&'static str>,
     /// What the file's language leaves out of the uses of a type, where the span overlaps one.
     pub(super) unrecorded: Option<&'static str>,
-    /// The direct callers and users, and the files whose top level uses a definition, `exact` left out.
+    /// The direct callers and users, the uses beside the calls, and the files whose top level uses a definition that
+    /// `exact` left out.
     pub(super) loose: usize,
 }
 
@@ -857,19 +859,24 @@ impl<'g> Ask<'g, '_> {
         let section = match selected {
             None | Some((_, _, Some(None))) => Section::Said(render::graphless(engine, file)),
             Some((family, _, None)) => Section::Said(left_out_by_language(file, family)),
-            Some((family, graph, Some(Some(segment)))) => {
+            Some((family, graph, Some(Some(mut segment)))) => {
                 let unrecorded = (segment.symbols.iter())
                     .map(|symbol| symbol.definition.kind)
                     .find(|kind| kind.is_type())
                     .and_then(|kind| unrecorded((family, graph), kind));
+                let mut loose = if self.floor > 0 {
+                    segment.symbols.iter_mut().map(drop_loose_uses).sum()
+                } else {
+                    0
+                };
                 let mut symbols: Vec<Reached<'_>> =
                     segment.symbols.into_iter().map(reached).collect();
-                let loose = (symbols.iter_mut())
+                loose += (symbols.iter_mut())
                     .map(|symbol| {
                         below(&mut symbol.rows, self.floor, |row| row.confidence)
                             + below(&mut symbol.file_scope, self.floor, |scope| scope.confidence)
                     })
-                    .sum();
+                    .sum::<usize>();
                 Section::Span(SpanReach {
                     file,
                     family,
@@ -1236,6 +1243,17 @@ fn direct<'s, 'g>(
         confidence: caller.confidence,
         in_closure: caller.in_closure,
     })
+}
+
+/// Takes the loosely bound uses of `symbol` beside its calls out of their count, and answers how many they are.
+const fn drop_loose_uses(symbol: &mut kartta::SegmentSymbol<'_>) -> usize {
+    let uses = if symbol.type_uses > 0 {
+        &mut symbol.type_uses
+    } else {
+        &mut symbol.value_reads
+    };
+    *uses -= symbol.loose_uses;
+    symbol.loose_uses
 }
 
 /// One definition a span overlaps, as its analysis answers it: its direct callers, or a value's users.
