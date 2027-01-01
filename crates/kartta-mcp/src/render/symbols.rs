@@ -3,8 +3,8 @@ use std::fmt::Write;
 use std::io;
 
 use kartta::{
-    Definition, Dependents, Hit, Implementations, Implementor, Nearness, OutsideImplementations,
-    Overrides, Selector, Source, SymbolKind,
+    Definition, Dependents, Graph, Hit, Implementations, Implementor, Nearness,
+    OutsideImplementations, Overrides, Selector, Source, SymbolKind,
 };
 
 use super::calls::{DIRECT_RECORD_BYTES, records_shown};
@@ -910,18 +910,21 @@ pub(crate) fn importers(
 
 /// The `file_outline` answer: a `<symbol/>` per definition of the file in source order, `listed` of them at most,
 /// `in` naming the definition that holds one without an owner. The definitions outside every label take the limit
-/// first, and the labels with the definitions they hold share what it leaves, in source order. `held` is what the
-/// file's graph holds of it, or why it holds none; a `<note>` ends the outline of a language that leaves kinds of
-/// definition out.
+/// first, and the labels with the definitions they hold share what it leaves, in source order. `held` is the family
+/// of the file's graph, that graph and what it holds of the file, or why it holds none; a `<note>` ends the outline of
+/// a language that leaves kinds of definition out.
 pub(crate) fn outline(
     file: &str,
-    held: Result<(Vec<Definition<'_>>, Option<UnrecordedDefinitions<'_>>), String>,
+    held: Result<(&str, &Graph, Vec<Definition<'_>>), String>,
     listed: usize,
 ) -> String {
     let element = Element::new("outline").attr("of", file);
-    let (definitions, unrecorded) = match held {
+    let (graph, definitions, unrecorded) = match held {
         Err(why) => return element.attr("total", 0).inline(&why),
-        Ok((definitions, unrecorded)) => (definitions, unrecorded_definition_notes(&unrecorded)),
+        Ok((family, graph, definitions)) => {
+            let unrecorded = UnrecordedDefinitions::of(family, graph);
+            (graph, definitions, unrecorded_definition_notes(&unrecorded))
+        }
     };
     match &definitions[..] {
         [] => noted(
@@ -944,7 +947,7 @@ pub(crate) fn outline(
                 .iter()
                 .zip(&in_label)
                 .filter_map(|(definition, &held)| {
-                    let holder = holder(&mut open, definition);
+                    let holder = holder(graph, &mut open, definition);
                     let room = &mut room[usize::from(held)];
                     *room = room.checked_sub(1)?;
                     Some(
@@ -988,10 +991,15 @@ fn labelled<'o, 'g>(labels: &mut Vec<&'o Definition<'g>>, definition: &'o Defini
     held
 }
 
-/// The qualified name of the innermost definition of `open` that holds `definition`, when it has no owner; `open` then
-/// drops the innermost definitions that end before its line, and opens `definition`. `open` holds earlier definitions
-/// of one outline.
+/// What `in=` says of a definition that only functions or blocks without a name hold.
+const NAMELESS: &str = "(anon)";
+
+/// The qualified name of the definition that holds `definition`, when it has no owner: the one `graph` records, or
+/// else the innermost of `open` whose lines hold it, or else [`NAMELESS`] where `graph` records a holder without a
+/// name. `open` then drops the innermost definitions that end before its line, and opens `definition`. `open` holds
+/// earlier definitions of one outline.
 fn holder<'o, 'g>(
+    graph: &'g Graph,
     open: &mut Vec<&'o Definition<'g>>,
     definition: &'o Definition<'g>,
 ) -> Option<&'g str> {
@@ -1002,9 +1010,14 @@ fn holder<'o, 'g>(
         open.pop();
     }
     let holder = if definition.owner.is_none() {
-        (open.iter().rev())
-            .find(|outer| holds(outer, definition))
-            .map(|outer| outer.qualified_name)
+        let recorded = graph.holder_past_lines(definition);
+        (recorded.filter(|name| !name.is_empty()))
+            .or_else(|| {
+                (open.iter().rev())
+                    .find(|outer| holds(outer, definition))
+                    .map(|outer| outer.qualified_name)
+            })
+            .or_else(|| recorded.map(|_| NAMELESS))
     } else {
         None
     };

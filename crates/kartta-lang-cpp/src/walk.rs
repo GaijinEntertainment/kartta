@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 use kartta_lang::scalar::READ_AS_C;
 use kartta_lang::tree::{
-    Closures, child_nodes, line, preorder, signature, signature_from, text, uncommented,
+    Closures, bytes, child_nodes, hold, line, preorder, signature, signature_from, text,
+    uncommented,
 };
 use kartta_lang::{
     Banner, CallRef, Callable, CallableRole, FILE_SCOPE, FoldedDeclaration, RawDirective,
@@ -49,6 +50,7 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8], objc_copy: bool) -> RawExtrac
     replayer.free_namespace_members();
     replayer.keep_free_parameter_types();
     replayer.drop_cpp_readings_of_c();
+    hold(&mut replayer.raw, tree);
     replayer.raw
 }
 
@@ -315,6 +317,7 @@ impl<'s, 't> Replayer<'s, 't> {
         let (end, body) = match misread_body {
             Some(body) => {
                 symbol.end_line = line(body.end_position().row);
+                symbol.bytes.end = bytes(body).end;
                 let written = uncommented(node, node.start_byte()..body.start_byte(), self.source);
                 symbol.signature = Some(written.trim_end().to_owned());
                 (body.end_byte(), body.start_byte())
@@ -353,6 +356,7 @@ impl<'s, 't> Replayer<'s, 't> {
         let mut symbol = exported_symbol(sanitize_name(&written), SymbolKind::Function, head);
         self.attribute_to_class(&mut symbol);
         symbol.end_line = line(body.end_position().row);
+        symbol.bytes.end = bytes(body).end;
         symbol.signature = Some(written);
         symbol.flags = self.base_flags().with_label(true).with_entry(true);
         let id = self.push_symbol(symbol);
@@ -1215,6 +1219,7 @@ fn exported_symbol(name: String, kind: SymbolKind, node: Node<'_>) -> Symbol {
         line(node.end_position().row),
     );
     symbol.exported = true;
+    symbol.bytes = bytes(node);
     symbol
 }
 

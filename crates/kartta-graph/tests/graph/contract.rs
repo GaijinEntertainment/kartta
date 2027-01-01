@@ -1,7 +1,10 @@
 //! The graph's contract: what it answers about the files it holds, and how a file going in or out changes that.
 
 use kartta_graph::{Definitions, Graph, Limits, Nearness, Selector, SiteQuery};
-use kartta_lang::{Conventions, Extraction, IncludeRef, Symbol, SymbolFlags, SymbolKind, TypeUses};
+use kartta_lang::{
+    Conventions, Extraction, HeldSymbol, IncludeRef, Symbol, SymbolFlags, SymbolId, SymbolKind,
+    TypeUses,
+};
 
 use crate::{call, file, function, graph};
 
@@ -332,6 +335,30 @@ fn a_file_inserted_again_replaces_what_it_defined() {
     assert_eq!(graph.definitions("Old", None, 10).total, 0);
     assert_eq!(graph.definitions("New", None, 10).total, 1);
     assert_eq!((graph.stats().files, graph.stats().symbols), (1, 1));
+}
+
+#[test]
+fn a_file_inserted_again_forgets_what_held_its_definitions() {
+    let holder_of_inner = |graph: &Graph| {
+        let outline = graph.outline("a.js").unwrap_or_default();
+        graph.holder_past_lines(&outline[1]).map(str::to_owned)
+    };
+    let unheld = file(
+        "a.js",
+        vec![
+            symbol("outer", "outer", 1, 1),
+            symbol("inner", "inner", 1, 1),
+        ],
+    );
+    let mut held = unheld.clone();
+    held.held_symbols = vec![HeldSymbol::new(SymbolId(1), Some(SymbolId(0)))];
+    let mut graph = graph(&[held]);
+
+    let before = holder_of_inner(&graph);
+    graph.insert(&unheld);
+
+    assert_eq!(before.as_deref(), Some("outer"));
+    assert_eq!(holder_of_inner(&graph), None);
 }
 
 #[test]

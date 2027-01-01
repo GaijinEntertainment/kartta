@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::{iter, ptr};
 
 use kartta_lang::tree::{
-    child_nodes, line, named_child_nodes, preorder, signature, signature_from, text,
+    bytes, child_nodes, line, named_child_nodes, preorder, signature, signature_from, text,
 };
 use kartta_lang::{
     CallRef, FILE_SCOPE, LocalCall, RawDirective, RawExtraction, Receiver, Symbol, SymbolFlags,
@@ -1408,6 +1408,7 @@ impl<'s> Emitter<'s> {
             line(node.end_position().row),
         );
         symbol.signature = signature_from(node.start_byte(), closure, self.source);
+        symbol.bytes = bytes(node);
         let id = self.open_scope(symbol, closure.end_byte());
         self.raw.local_symbols.push(id);
         let shared = self.holders[self.first_holder()..].iter().any(|holder| {
@@ -1519,6 +1520,7 @@ fn declared(name: String, qualified: String, kind: SymbolKind, node: Node<'_>) -
     );
     symbol.name = name;
     symbol.qualified_name = qualified;
+    symbol.bytes = bytes(node);
     symbol
 }
 

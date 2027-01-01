@@ -506,3 +506,158 @@ fn definitions_sharing_a_declaration_name_nothing_as_holding_each_other() {
         ])
     );
 }
+
+/// The name and the `in=` of each `<symbol/>` of `answer`, as `name in=holder`, or the name alone without one.
+fn held(answer: &str) -> Vec<String> {
+    let value = |record: &str, attribute: &str| {
+        let (_, rest) = record.split_once(&format!(" {attribute}=\""))?;
+        rest.split_once('"').map(|(value, _)| value.to_owned())
+    };
+    (answer.lines().filter(|line| line.starts_with("<symbol ")))
+        .map(|record| {
+            let name = value(record, "name").expect("a record names its symbol");
+            value(record, "in").map_or_else(|| name.clone(), |holder| format!("{name} in={holder}"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_definition_on_the_line_of_the_function_around_it_names_that_function() {
+    let javascript = outline(
+        "a.js",
+        "function whole() {\n  function held() { return 1; }\n  return held();\n}\n\
+         function first() { function onFirst() { return 1; }\n  return onFirst();\n}\n\
+         function one() { function twin() { return 1; } return twin(); } \
+         function two() { function twin() { return 2; } return twin(); }\n\
+         console.log(whole(), first(), one(), two());\n",
+    );
+    let go = outline(
+        "a.go",
+        "package p\n\nfunc F() { type T int; var a, b T; _, _ = a, b }\n\nvar (\n\tx, y int\n)\n",
+    );
+    let lua = outline(
+        "a.lua",
+        "local first, second = function() end, function() end\n",
+    );
+    let cpp = outline(
+        "a.cpp",
+        "int f() { struct Local {}; return 0; } typedef struct Tag {} Name;\nnamespace n { int g() { return 1; } }\n\
+         struct Made {} make(void);\nTEST(Suite, Case) { struct Fixture {}; }\n\
+         void lock(ns::id_t token) ACQUIRE()\n{ struct Misread {}; }\n",
+    );
+
+    assert_eq!(
+        held(&javascript),
+        [
+            "whole",
+            "held in=whole",
+            "first",
+            "onFirst in=first",
+            "one",
+            "twin in=one",
+            "two",
+            "twin in=two"
+        ]
+    );
+    assert_eq!(
+        held(&go),
+        ["F", "T in=p.F", "a in=p.F", "b in=p.F", "x", "y"]
+    );
+    assert_eq!(held(&lua), ["first", "second"]);
+    assert_eq!(
+        held(&cpp),
+        [
+            "f",
+            "Local in=f",
+            "Name",
+            "Tag",
+            "g",
+            "Made",
+            "make",
+            "TEST(Suite, Case)",
+            "Fixture in=TEST(Suite, Case)",
+            "lock",
+            "Misread in=lock"
+        ]
+    );
+}
+
+#[test]
+fn a_definition_that_only_functions_or_blocks_without_a_name_hold_says_so() {
+    let held_by = |file, source| held(&outline(file, source));
+
+    assert_eq!(
+        held_by(
+            "a.js",
+            "function named() {\n  function held() { return 1; }\n  return held();\n}\nnamed();\n\
+             [1].forEach(function () {\n  function inside() { return 2; }\n  console.log(inside());\n});\n",
+        ),
+        ["named", "held in=named", "inside in=(anon)"]
+    );
+    assert_eq!(
+        held_by(
+            "minified.js",
+            "(()=>{function a(){function b(){}}const c=()=>{};[].map(function(){var d=1})})();function e(){}\
+             run(function*(){var f=1})\n",
+        ),
+        [
+            "a in=(anon)",
+            "b in=a",
+            "c in=(anon)",
+            "d in=(anon)",
+            "e",
+            "f in=(anon)"
+        ]
+    );
+    assert_eq!(
+        held_by(
+            "a.ts",
+            "export const kept = wrap(() => {\n  const inner = 1;\n  return inner;\n});\n\
+             const Plain = () => { const local = 1; return local; };\n",
+        ),
+        ["kept", "inner in=kept", "Plain", "local in=Plain"]
+    );
+    assert_eq!(
+        held_by(
+            "a.rb",
+            "configure do\n  def helper\n  end\nend\neach { def braced; end }\ndef top\nend\n",
+        ),
+        ["helper in=(anon)", "braced in=(anon)", "top"]
+    );
+    assert_eq!(
+        held_by(
+            "a.go",
+            "package p\n\nvar _ = run(func() {\n\ttype inner struct{}\n})\n\nfunc F() {\n}\n",
+        ),
+        ["inner in=(anon)", "F"]
+    );
+    assert_eq!(
+        held_by(
+            "a.lua",
+            "run(function()\n  local function inner() end\nend)\n\
+             do\n  local function top() end\n  top()\nend\n",
+        ),
+        ["inner in=(anon)", "top"]
+    );
+    assert_eq!(
+        held_by(
+            "a.nut",
+            "run(function() {\n  local function inner() {}\n})\nfunction top() {}\n",
+        ),
+        ["inner in=(anon)", "top"]
+    );
+    assert_eq!(
+        held_by(
+            "a.cpp",
+            "int x = [] { struct Inner {}; return 1; }();\nnamespace n {\nint f() {\n  return 1;\n}\n}\n",
+        ),
+        ["x", "Inner in=(anon)", "f"]
+    );
+    assert_eq!(
+        held_by(
+            "a.php",
+            "<?php\nrun(function () {\n    function inner() {}\n});\nfunction top() {}\n",
+        ),
+        ["inner in=(anon)", "top"]
+    );
+}

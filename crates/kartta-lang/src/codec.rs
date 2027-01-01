@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::extraction::{
-    Access, Accessor, BlanketImpl, CallRef, Callable, CallableRole, FoldedDeclaration,
+    Access, Accessor, BlanketImpl, CallRef, Callable, CallableRole, FoldedDeclaration, HeldSymbol,
     ImplementsAssertion, LocalCall, OutsideTypeImpl, RawDirective, RawExtraction, RawReExport,
     Receiver, Registration, UseRef,
 };
@@ -84,7 +84,7 @@ impl RawExtraction {
                 .map(|symbol| symbol.parameter_types.as_deref()),
         );
         writer.typed(self.calls.iter().map(|call| call.argument_types.as_deref()));
-        writer.marks(&self.calls, &self.local_calls, &self.uses);
+        writer.marks(self);
     }
 
     /// The extraction [`RawExtraction::encode`] wrote into `bytes`, or `None` when `bytes` is not exactly one such
@@ -115,6 +115,7 @@ impl RawExtraction {
                 reader.seq(|reader| reader.use_ref(&mut spelled))?
             },
             local_symbols: reader.seq(Reader::id)?,
+            held_symbols: Vec::new(),
             re_exports: reader.seq(Reader::re_export)?,
             package: reader.optional()?,
             assertions: reader
@@ -175,6 +176,20 @@ impl RawExtraction {
                     accessor,
                 )?;
             }
+        }
+        for held in reader
+            .trailing(|reader| reader.seq(Reader::uint))?
+            .chunks(2)
+        {
+            let &[symbol, holder] = held else {
+                return Err(Malformed);
+            };
+            let holder = holder.checked_sub(1);
+            if symbol.max(holder.unwrap_or(0)) as usize >= self.symbols.len() {
+                return Err(Malformed);
+            }
+            self.held_symbols
+                .push(HeldSymbol::new(SymbolId(symbol), holder.map(SymbolId)));
         }
         Ok(())
     }
@@ -283,10 +298,22 @@ impl Writer<'_> {
 
     // constraint: the marks ride after every other record, as the positions of the calls a closure holds, then of the
     // local calls, then of the uses a closure holds, then of the calls on an unseen value, then as distances the calls
-    // a getter holds, those a setter holds, and the uses each of them holds; an extraction with none writes nothing,
-    // and one that lacks the last of these marks writes no list for them, so each is written as before the marks it
-    // lacks existed
-    fn marks(&mut self, calls: &[CallRef], local_calls: &[LocalCall], uses: &[UseRef]) {
+    // a getter holds, those a setter holds, and the uses each of them holds, then a pair for each held symbol, its
+    // position and the one after its holder's, 0 where no symbol holds it; an extraction with none writes nothing, and
+    // one that lacks the last of these marks writes no list for them, so each is written as before the marks it lacks
+    // existed
+    fn marks(&mut self, raw: &RawExtraction) {
+        let RawExtraction {
+            calls,
+            local_calls,
+            uses,
+            held_symbols,
+            ..
+        } = raw;
+        let held = held_symbols.iter().flat_map(|held| {
+            [held.symbol.0, held.holder.map_or(0, |holder| holder.0 + 1)]
+                .map(|at| usize::try_from(at).unwrap_or(usize::MAX))
+        });
         let (getter, setter) = (Some(Accessor::Getter), Some(Accessor::Setter));
         let lists = [
             marked(calls.iter().map(|call| call.in_closure)),
@@ -297,6 +324,7 @@ impl Writer<'_> {
             spaced(calls.iter().map(|call| call.accessor == setter)),
             spaced(uses.iter().map(|site| site.accessor == getter)),
             spaced(uses.iter().map(|site| site.accessor == setter)),
+            held.collect(),
         ];
         let Some(last) = lists.iter().rposition(|positions| !positions.is_empty()) else {
             return;
@@ -708,6 +736,7 @@ mod tests {
             }],
             uses,
             local_symbols: vec![SymbolId(1)],
+            held_symbols: vec![HeldSymbol::new(SymbolId(1), None)],
             re_exports: vec![RawReExport {
                 local_name: "*".to_owned(),
                 source_name: "Foo".to_owned(),
@@ -944,6 +973,28 @@ mod tests {
         assert_eq!(RawExtraction::decode(&bytes), Some(marked));
         for lists in [&[0, 0, 0][..], &[0, 0, 0, 0], &[0, 0, 0, 1, 2]] {
             assert_eq!(RawExtraction::decode(&with_lists(lists)), None, "{lists:?}");
+        }
+    }
+
+    #[test]
+    fn the_held_symbols_ride_as_a_ninth_list_whose_pairs_name_symbols_of_the_file() {
+        let unmarked = RawExtraction {
+            symbols: vec![
+                Symbol::new("f", SymbolKind::Function, 1, 1),
+                Symbol::new("g", SymbolKind::Function, 1, 1),
+            ],
+            ..RawExtraction::default()
+        };
+        let mut marked = unmarked.clone();
+        marked.held_symbols = vec![HeldSymbol::new(SymbolId(1), Some(SymbolId(0)))];
+        let with_pairs = |pairs: &[u8]| [&encoded(&unmarked), &[0; 8][..], pairs].concat();
+
+        let bytes = encoded(&marked);
+
+        assert_eq!(bytes, with_pairs(&[2, 1, 1]));
+        assert_eq!(RawExtraction::decode(&bytes), Some(marked));
+        for pairs in [&[0][..], &[1, 1], &[2, 2, 0], &[2, 1, 3]] {
+            assert_eq!(RawExtraction::decode(&with_pairs(pairs)), None, "{pairs:?}");
         }
     }
 

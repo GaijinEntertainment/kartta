@@ -1,4 +1,4 @@
-use kartta_lang::tree::{signature, text, uncommented};
+use kartta_lang::tree::{bytes, signature, text, uncommented};
 use kartta_lang::{Symbol, SymbolKind};
 use tree_sitter::Node;
 
@@ -18,6 +18,11 @@ pub(super) fn function_symbol(node: Node<'_>, source: &[u8]) -> Option<Symbol> {
     };
 
     let mut symbol = exported_symbol(name, SymbolKind::Function, node);
+    // constraint: a type the return type defines, `struct S { int n; } f(void);`, stands outside the function, and so
+    // does one a macro after its body makes the grammar read so, `struct S { int n; } ALIGNED(16);`
+    if let Some(declarator) = node.child_by_field_name("declarator") {
+        symbol.bytes.start = bytes(declarator).start;
+    }
     if let Some(scope) = scope {
         symbol.kind = SymbolKind::Method;
         symbol.qualified_name = format!("{scope}::{}", symbol.name);

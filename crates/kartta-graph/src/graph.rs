@@ -18,7 +18,7 @@ use crate::stored::{
     Entry, Folded, Local, Occurrence, Parent, Site, StoredAssertion, StoredBinding, StoredCall,
     StoredCallable, StoredFile, StoredImplSite, StoredLocalCall, StoredReExport,
     StoredRegistration, StoredSymbol, StoredUse, SymbolAt, TypeTexts, UseAt, UseReceiver,
-    VALUE_TYPE_SEPARATOR, ValueTypes,
+    VALUE_TYPE_SEPARATOR, ValueTypes, of_symbol,
 };
 use crate::strings::{Str, Strings};
 use crate::task::TaskTerms;
@@ -70,6 +70,9 @@ pub struct Graph {
     // constraint: by slot and apart from `StoredFile`, as only a C++ file that names its library's namespace in a
     // `using` holds one, and few of those
     library_uses: HashMap<u32, Box<[HeldLibraryUse]>, FixedState>,
+    // constraint: by slot and apart from `StoredFile`, as only a file whose lines do not place a definition holds one;
+    // a definition that only functions or blocks without a name hold is its own holder
+    held_symbols: HashMap<u32, Box<[Local]>, FixedState>,
     pub(crate) task_terms: TaskTerms,
     pub(crate) symbols: usize,
 }
@@ -319,6 +322,7 @@ impl Graph {
             registrations,
             local_bindings,
             library_uses,
+            held_symbols,
             task_terms,
             symbols: _,
         } = self;
@@ -359,6 +363,7 @@ impl Graph {
             + boxes(registrations)
             + boxes(local_bindings)
             + boxes(library_uses)
+            + boxes(held_symbols)
             + task_terms.allocated_bytes()
     }
 
@@ -436,6 +441,7 @@ impl Graph {
                 .collect();
             self.library_uses.insert(slot, held);
         }
+        self.hold_symbols(slot, extraction);
         self.index(slot);
         for target in &extraction.test_includes {
             let Some(target) = self.strings.get(target) else {
@@ -471,6 +477,22 @@ impl Graph {
         let slot = self.slot_of(self.strings.get(path)?)?;
         let whole = self.overlapping(slot, &(0..=u32::MAX));
         Some(whole.into_iter().map(|at| self.definition_at(at)).collect())
+    }
+
+    /// What holds `definition`, one this graph answered, where the lines of its file do not say it: the qualified name
+    /// of the innermost function or method around it, whose first or last line it starts on, or an empty text where
+    /// only functions or blocks without a name are around it. `None` where the lines say what holds it, where it has an
+    /// owner, where nothing holds it, and where its language records no such holder.
+    #[must_use]
+    pub fn holder_past_lines(&self, definition: &Definition<'_>) -> Option<&str> {
+        let slot = self.slot_of(self.strings.get(definition.file)?)?;
+        let held = self.held_symbols.get(&slot)?;
+        let held = of_symbol(held, definition.position, |held| held.symbol)?;
+        if held.holder == held.symbol {
+            return Some("");
+        }
+        let holder = self.sym(SymbolAt::new(slot, held.holder));
+        Some(self.strings.resolve(holder.qualified_name))
     }
 
     /// Whether the file at `path` is generated code, as the flags of its definitions say. `false` for a file with no
@@ -1449,6 +1471,19 @@ impl Graph {
             .collect()
     }
 
+    fn hold_symbols(&mut self, slot: u32, extraction: &Extraction) {
+        if extraction.held_symbols.is_empty() {
+            return;
+        }
+        let held = (extraction.held_symbols.iter())
+            .map(|held| Local {
+                symbol: held.symbol.0,
+                holder: held.holder.unwrap_or(held.symbol).0,
+            })
+            .collect();
+        self.held_symbols.insert(slot, held);
+    }
+
     fn hold_local_bindings(&mut self, slot: u32, extraction: &Extraction) {
         let held: Box<[LocalBinding]> = (extraction.bindings.iter())
             .filter_map(|binding| Some((binding.scope?.0, self.store_binding(binding))))
@@ -1632,6 +1667,7 @@ impl Graph {
         self.registrations.remove(&slot);
         let local_bindings = self.local_bindings.remove(&slot).unwrap_or_default();
         self.library_uses.remove(&slot);
+        self.held_symbols.remove(&slot);
         for key in parent_keys {
             unlist(&mut self.parented, key, |&held| held != slot);
         }

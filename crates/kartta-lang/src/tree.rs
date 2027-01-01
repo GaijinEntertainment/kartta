@@ -2,12 +2,13 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::ops::Range;
 
 use tree_sitter::{Language, Node, Parser, Tree};
 
-use crate::RawExtraction;
 use crate::fingerprint::{OFFSET, fnv};
+use crate::{HeldSymbol, RawExtraction, Symbol, SymbolId, SymbolKind};
 
 /// The tree of `source` in `grammar`, or `None` when this tree-sitter cannot load the grammar.
 ///
@@ -37,14 +38,121 @@ pub fn parse(grammar: &Language, source: &[u8]) -> Option<Tree> {
     })
 }
 
-/// What `walk` extracts from the tree of `source` in `grammar`, or nothing when this tree-sitter cannot load the
-/// grammar.
+/// What `walk` extracts from the tree of `source` in `grammar`, with what [holds](hold) its definitions, or nothing
+/// when this tree-sitter cannot load the grammar.
 pub fn extract(
     grammar: &Language,
     source: &[u8],
     walk: impl FnOnce(&Tree, &[u8]) -> RawExtraction,
 ) -> RawExtraction {
-    parse(grammar, source).map_or_else(RawExtraction::default, |tree| walk(&tree, source))
+    parse(grammar, source).map_or_else(RawExtraction::default, |tree| {
+        let mut raw = walk(&tree, source);
+        hold(&mut raw, &tree);
+        raw
+    })
+}
+
+/// Records in `raw` what holds each definition of `tree` whose lines do not say it
+/// ([`Extraction::held_symbols`](crate::Extraction::held_symbols)), and takes the [bytes](Symbol::bytes) it reads that
+/// from.
+pub fn hold(raw: &mut RawExtraction, tree: &Tree) {
+    let mut placed: Vec<Placed> = (raw.symbols.iter_mut().zip(0..))
+        .map(|(symbol, id)| (std::mem::take(&mut symbol.bytes), SymbolId(id)))
+        .filter(|(bytes, _)| !bytes.is_empty())
+        .collect();
+    placed.sort_by_key(|(bytes, _)| (bytes.start, Reverse(bytes.end)));
+
+    let mut open: Vec<&Placed> = Vec::new();
+    let mut unheld = Vec::new();
+    for definition in &placed {
+        while (open.pop_if(|(outer, _)| outer.end <= definition.0.start)).is_some() {}
+        match past_lines(&raw.symbols, &open, definition) {
+            Some(held) if held.holder.is_some() => raw.held_symbols.push(held),
+            Some(_) => unheld.push(definition),
+            None => {}
+        }
+        open.push(definition);
+    }
+    hold_in_nameless(&unheld, tree, &mut raw.held_symbols);
+    (raw.held_symbols).sort_unstable_by_key(|held| held.symbol);
+}
+
+type Placed = (Range<u32>, SymbolId);
+
+/// The innermost function of `open` around `definition`, or none, where `definition` has no owner and the lines do not
+/// say what holds it.
+fn past_lines(symbols: &[Symbol], open: &[&Placed], (bytes, id): &Placed) -> Option<HeldSymbol> {
+    let symbol = &symbols[id.0 as usize];
+    if symbol.owner.is_some() {
+        return None;
+    }
+    let mut around = (open.iter().rev())
+        .filter(|(outer, _)| outer.end >= bytes.end)
+        .map(|&&(_, outer)| (outer, &symbols[outer.0 as usize]));
+    let function = (around.clone()).find(|(_, outer)| is_function(outer.kind));
+    let said = function.map_or_else(
+        || around.any(|(_, outer)| lines_hold(outer, symbol)),
+        |(_, outer)| lines_hold(outer, symbol),
+    );
+    (!said).then(|| HeldSymbol::new(*id, function.map(|(holder, _)| holder)))
+}
+
+/// Adds to `held` each of `definitions`, in source order, that a function or a block without a name holds.
+fn hold_in_nameless(definitions: &[&Placed], tree: &Tree, held: &mut Vec<HeldSymbol>) {
+    let mut waiting = definitions.iter().peekable();
+    if waiting.peek().is_none() {
+        return;
+    }
+    preorder(tree.root_node(), |node| {
+        let around = bytes(node);
+        while let Some((inner, symbol)) = waiting.peek() {
+            if inner.start >= around.end {
+                return false;
+            }
+            let holds = around != *inner && around.start <= inner.start && inner.end <= around.end;
+            if holds && !is_nameless(node) {
+                return true;
+            }
+            if holds {
+                held.push(HeldSymbol::new(*symbol, None));
+            }
+            waiting.next();
+        }
+        false
+    });
+}
+
+const fn is_function(kind: SymbolKind) -> bool {
+    matches!(kind, SymbolKind::Function | SymbolKind::Method)
+}
+
+/// Whether the lines of `outer`, whose bytes hold `inner`, say that it does, as an outline reads them: `inner` starts
+/// strictly inside them, or is a field or a method in the signature of a function.
+const fn lines_hold(outer: &Symbol, inner: &Symbol) -> bool {
+    let line = inner.line;
+    (outer.line < line && line < outer.end_line)
+        || (is_function(outer.kind) && matches!(inner.kind, SymbolKind::Field | SymbolKind::Method))
+}
+
+/// Whether `node` is a function or a block without a name, in the grammars of the languages that give
+/// [`Symbol::bytes`].
+fn is_nameless(node: Node<'_>) -> bool {
+    match node.kind() {
+        "anonymous_function"
+        | "arrow_function"
+        | "do_block"
+        | "function_expression"
+        | "function_literal"
+        | "generator_function"
+        | "lambda_expression" => true,
+        // constraint: a `block` with a body is Ruby's `{ }`; in the other grammars it is the body of a function or of
+        // a statement, and has no field
+        "block" => node.child_by_field_name("body").is_some(),
+        // constraint: Lua's grammar names a function without a name so, and C++'s every function, whose node is wider
+        // than the bytes of its symbol, which start at the declarator
+        "function_definition" => node.child_by_field_name("declarator").is_none(),
+        _ => false,
+    }
 }
 
 /// The [fingerprint](crate::Language::fingerprint) of the calling language crate, built once per process.
@@ -138,6 +246,13 @@ pub fn preorder<'t>(node: Node<'t>, mut visit: impl FnMut(Node<'t>) -> bool) {
 #[must_use]
 pub fn line(row: usize) -> u32 {
     u32::try_from(row).map_or(u32::MAX, |row| row.saturating_add(1))
+}
+
+/// The bytes `node` spans, as [`Symbol::bytes`] holds them.
+#[must_use]
+pub fn bytes(node: Node<'_>) -> Range<u32> {
+    let at = |byte| u32::try_from(byte).unwrap_or(u32::MAX);
+    at(node.start_byte())..at(node.end_byte())
 }
 
 /// The text of `node` in `source`, decoded lossily where it is not UTF-8, so a name with a stray byte keeps its

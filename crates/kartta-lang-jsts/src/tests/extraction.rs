@@ -53,6 +53,28 @@ fn calls_that_may_bind(extraction: &Extraction) -> Vec<&str> {
 }
 
 #[test]
+fn only_a_definition_that_neither_its_owner_nor_the_lines_place_records_what_holds_it() {
+    let source = r"run(() => { class Held { member() {} } });
+function lines(shape: { field: number }) {
+    const inside = 1;
+}
+const wrapped = wrap(() => {
+    const inside = 1;
+});
+function first() { const beside = 1;
+}
+";
+    let extraction = extracted("src/held.ts", source);
+
+    let name = |id: SymbolId| extraction.symbols[id.0 as usize].name.as_str();
+    let held: Vec<_> = (extraction.held_symbols.iter())
+        .map(|held| (name(held.symbol), held.holder.map(name)))
+        .collect();
+
+    assert_eq!(held, [("Held", None), ("beside", Some("first"))]);
+}
+
+#[test]
 fn a_call_inside_a_function_no_name_binds_is_marked_and_one_in_a_body_is_not() {
     let source = r#"export function direct() {
     return parse("a");
