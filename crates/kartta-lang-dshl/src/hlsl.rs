@@ -1,6 +1,6 @@
 use std::ops::{Range, RangeInclusive};
 
-use kartta_lang::{FILE_SCOPE, Language, RawExtraction, Symbol, SymbolId, SymbolKind};
+use kartta_lang::{CallRef, FILE_SCOPE, Language, RawExtraction, Symbol, SymbolId, SymbolKind};
 use kartta_lang_cpp::Cpp;
 
 use crate::copy::{self, Copy};
@@ -18,6 +18,7 @@ pub(crate) fn extract(
         text,
         declarations,
         directives,
+        calls,
     } = copy::copy(source, blocks);
     let mut raw = Cpp::new().extract(&text);
     drop(text);
@@ -49,6 +50,7 @@ pub(crate) fn extract(
     }
 
     let mut line_of = lines(source);
+    let mut callers = Vec::new();
     for declaration in declarations {
         let start = declaration.head.start;
         let line = line_of(start);
@@ -58,6 +60,7 @@ pub(crate) fn extract(
         if declaration.kind == SymbolKind::Macro
             && (names_a_builtin(&name) || names_an_object_method(&name))
         {
+            callers.push(FILE_SCOPE);
             continue;
         }
 
@@ -66,7 +69,17 @@ pub(crate) fn extract(
         symbol.exported = true;
         let head = String::from_utf8_lossy(source[declaration.head].trim_ascii()).into_owned();
         symbol.signature = Some(head);
-        raw.push_symbol(symbol);
+        callers.push(raw.push_symbol(symbol));
+    }
+
+    let mut line_of = lines(source);
+    for (declaration, name) in calls {
+        let line = line_of(name.start);
+        let callee = String::from_utf8_lossy(&source[name]).into_owned();
+        if !names_a_builtin(callee.trim_start_matches("::")) {
+            let site_of = declaration.map_or(FILE_SCOPE, |at| callers[at]);
+            (raw.calls).push(CallRef::new(site_of, callee, None, line));
+        }
     }
 
     let mut line_of = lines(source);

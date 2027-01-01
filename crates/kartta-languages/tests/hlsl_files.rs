@@ -215,6 +215,50 @@ fn a_call_above_the_define_of_its_name_binds_what_its_file_includes() {
     }
 }
 
+fn unused(graph: &Graph) -> Vec<&str> {
+    (graph.dead_code(&[], None, usize::MAX).found.iter())
+        .map(|dead| dead.definition.qualified_name)
+        .collect()
+}
+
+const TONE: &str = "#define HASH(x) frac(SEED(x))\n\
+                    #define SEED(x) ((x) * 7)\n\
+                    float scale(float x) { return x * 2; }\n\
+                    #define SCALED(x) scale(x)\n\
+                    float unused(float x) { return x; }\n\
+                    float4 main_ps(float4 pos : SV_Position) : SV_Target { return SCALED(HASH(pos.x)); }\n";
+
+#[test]
+fn a_define_with_arguments_calls_what_its_text_calls() {
+    let (_tree, engine) = build(&[("tone.hlsl", TONE)]);
+    let graph = graph(&engine, "tone.hlsl");
+
+    assert_eq!(callers(graph, "SEED"), [("HASH", confidence::SAME_FILE)]);
+    assert_eq!(callers(graph, "scale"), [("SCALED", confidence::SAME_FILE)]);
+    assert_eq!(unused(graph), ["unused", "main_ps"]);
+    let path = (graph.call_path("main_ps", "scale", Limits::new(5))).expect("both are defined");
+    let hops: Vec<&str> = (path.hops.iter())
+        .map(|hop| hop.symbol.qualified_name)
+        .collect();
+    assert_eq!(hops, ["main_ps", "SCALED"]);
+}
+
+#[test]
+fn a_define_without_arguments_calls_from_the_top_level_of_its_file() {
+    let (_tree, engine) = build(&[(
+        "glow.hlsl",
+        "float fade(float x) { return x; }\n#define CURVE(x) x\n#define GLOW fade(CURVE(2.0))\n\
+         float4 main_ps() : SV_Target { return GLOW; }\n",
+    )]);
+    let graph = graph(&engine, "glow.hlsl");
+
+    assert_eq!(unused(graph), ["main_ps"]);
+    assert_eq!(callers(graph, "fade"), []);
+    let walk = (graph.callers("fade", Limits::new(1))).expect("the name is defined");
+    let files: Vec<&str> = walk.file_scope.iter().map(|scope| scope.file).collect();
+    assert_eq!(files, ["glow.hlsl"]);
+}
+
 const RAY: &str = "struct RayState {\n  float3 origin;\n  float3 go();\n};\n";
 
 const TRACE: &str = "#include \"ray.hlsli\"\nstruct Trace {\n  RayState state;\n};\n";

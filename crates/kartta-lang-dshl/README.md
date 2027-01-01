@@ -42,9 +42,15 @@ parameter list is a macro that a call of its name binds, whatever count of argum
 defines a function or a method of its name. Where the file defines such a name more than once, a call binds the nearest
 definition above it that no `#undef` ends and that stands in no other branch of a conditional around the call. Where
 there is none, the call binds what the file includes. In the text of a DSHL `macro`, a call reads the definitions of
-that text alone, and resolves by its name where only the rest of the file defines it. A `cbuffer` is a namespace symbol
-whose members stay globals.
-Every declaration outside a body is exported, since an include pastes its file's text in.
+that text alone, and resolves by its name where only the rest of the file defines it.
+
+Each name that the text of a `#define` passes arguments to is a call. The macro makes it, or file scope where the
+`#define` is no macro. It binds as a call in a function of the file does, and a definition below the text answers it
+where none above it is in force. A parameter of the `#define`, a name that `##` builds and a member call are not
+recorded.
+
+A `cbuffer` is a namespace symbol whose members stay globals. Every declaration outside a body is exported, since an
+include pastes its file's text in.
 
 ## Calls and uses
 
