@@ -1,5 +1,7 @@
 //! How a member call binds an extension function, a function declared outside the type it is called on.
 
+use std::cmp::Reverse;
+
 use kartta_lang::{BareExtensions, ExtensionCallers, MemberCalls, MemberExtensions, SymbolKind};
 
 use crate::aliases::split_scope;
@@ -18,7 +20,7 @@ enum Tie {
     Alone,
     /// Overloads in its own file, told apart by types no call records.
     Overloads,
-    /// One in another file of that nearness.
+    /// One in another file as near, which leaves the call ambiguous.
     Apart,
 }
 
@@ -33,11 +35,11 @@ impl Tie {
     }
 
     /// What a call binds at `tier` where the first is `at`.
-    fn bound(self, at: SymbolAt, tier: u8) -> Option<Bound> {
+    fn bound(self, at: SymbolAt, tier: u8) -> Result<Bound, Miss> {
         match self {
-            Self::Alone => Some((at, tier)),
-            Self::Overloads => Some((at, tier.min(confidence::INCLUDE))),
-            Self::Apart => None,
+            Self::Alone => Ok((at, tier)),
+            Self::Overloads => Ok((at, tier.min(confidence::INCLUDE))),
+            Self::Apart => Err(Miss::Ambiguous),
         }
     }
 }
@@ -88,10 +90,11 @@ impl Cascade<'_> {
     // imported one, Kotlin specification overload-resolution.md:186-208
     /// The extension function a member call binds under [`MemberCalls::MembersOrExtensions`] where no member of its
     /// receiver's type answers it: of the functions of its name that extend a type, the one the caller's file sees
-    /// nearest, its own file's at [`confidence::SAME_FILE`], its package's at [`confidence::PACKAGE`] or a file it
-    /// includes at [`confidence::INCLUDE`], and nothing where files of that nearness offer several; of several that
-    /// one file offers, the first, at [`confidence::INCLUDE`] at most, as a call binds tied overloads. A receiver whose
-    /// type the call shows takes one that extends that type or a type above it; any other, one of any type, as a guess.
+    /// nearest, its own file's at [`confidence::SAME_FILE`], its package's at [`confidence::PACKAGE`] or one it imports
+    /// at [`confidence::INCLUDE`], from the nearest module as [`Self::of_the_nearest_module`] says. The call is
+    /// [`Miss::Ambiguous`] where several files are as near; of several that one file offers, it binds the first, at
+    /// [`confidence::INCLUDE`] at most, as a call binds tied overloads. A receiver whose type the call shows takes one
+    /// that extends that type or a type above it; any other, one of any type, as a guess.
     /// A receiver written as the name of a class takes one of the companion object of that class before these, a member
     /// extension of it first.
     /// A receiver no import roots, `Job` where an on-demand import supplies `Job`, shows the one class of that name its
@@ -125,30 +128,29 @@ impl Cascade<'_> {
         if typed {
             return receiving
                 .and_then(|receiving| self.extension_on(call, Some(receiving), true))
-                .map(Ok);
+                .filter(Result::is_ok);
         }
         if call.on_a_class {
             let companion = Some(Receiving::CompanionOf(receiver));
             let members = self.member_extensions(call, companion);
             let of_the_companion = self
                 .member_extension(call, &members, true)
+                .map(Ok)
                 .or_else(|| self.extension_on(call, companion, false));
-            if let Some(bound) = of_the_companion {
-                return Some(Ok(bound));
+            if of_the_companion.is_some() {
+                return of_the_companion;
             }
         }
         let members = self.member_extensions(call, receiving);
         if let Some(bound) = self.member_extension(call, &members, true) {
             return Some(Ok(bound));
         }
-        let of_any_type = || self.member_extension(call, &members, false);
+        let of_any_type = || self.member_extension(call, &members, false).map(Ok);
         if by_name.is_some() {
-            return of_any_type().map(Ok);
+            return of_any_type();
         }
         if receiving.is_none() {
-            return of_any_type()
-                .or_else(|| self.extension_on(call, None, false))
-                .map(Ok);
+            return of_any_type().or_else(|| self.extension_on(call, None, false));
         }
         // constraint: a receiver no import roots finds its class by the last name alone, and the types above a class
         // the graph does not hold are unknown, so no extension of the class so found answering does not show that no
@@ -157,20 +159,19 @@ impl Cascade<'_> {
         let bound = self
             .extension_on(call, receiving, false)
             .or_else(of_any_type)
-            .or_else(|| self.extension_of_an_unseen_value(call, &members))
+            .or_else(|| self.extension_of_an_unseen_value(call, &members).map(Ok))
             .or_else(|| {
                 unrooted
                     .then(|| self.extension_on(call, None, false))
                     .flatten()
             });
         if bound.is_some() || !matches!(receiving, Some(Receiving::Named { .. })) {
-            return bound.map(Ok);
+            return bound;
         }
         (receiver.strip_prefix('.'))
             .and_then(|path| self.package_outside(call.file, path))
             .map(Receiving::OfThePackage)
             .and_then(|of_the_package| self.extension_on(call, Some(of_the_package), false))
-            .map(Ok)
             .or_else(|| {
                 self.may_run_an_extension_of_an_outside_type(call)
                     .then_some(Err(Miss::Ambiguous))
@@ -432,7 +433,7 @@ impl Cascade<'_> {
                 .clone()
                 .filter(|member| self.offers(&value, nested, member));
             if let Some((at, tie)) = self.lowest(call.file, offered) {
-                return tie.bound(at, tier);
+                return tie.bound(at, tier).ok();
             }
             if let InScope::Around(class) = value {
                 nested = class;
@@ -440,7 +441,7 @@ impl Cascade<'_> {
         }
         let imported = members.filter(|member| self.imports_a_member(call.file, member.at));
         let (at, tie) = self.lowest(call.file, imported)?;
-        tie.bound(at, confidence::INCLUDE)
+        tie.bound(at, confidence::INCLUDE).ok()
     }
 
     /// The one member extension of the value's type that `call` reaches where it may run on a value no definition
@@ -525,7 +526,7 @@ impl Cascade<'_> {
         call: &Call,
         receiving: Option<Receiving<'_>>,
         methods: bool,
-    ) -> Option<Bound> {
+    ) -> Option<Result<Bound, Miss>> {
         let candidates = self.named(call.callee).iter().filter_map(|&at| {
             let extended = self.type_extended_for(call, at, methods)?;
             let distance = match receiving {
@@ -535,38 +536,47 @@ impl Cascade<'_> {
             Some((at, distance))
         });
         let mut taken = None;
-        let seen = candidates.filter_map(|(at, distance)| {
+        let mut best = None;
+        let mut offered = Vec::new();
+        for (at, distance) in candidates {
             let shadowed = distance > 0
                 && *taken.get_or_insert_with(|| {
                     receiving.is_some_and(|receiving| self.library_takes(call, receiving))
                 });
-            (!shadowed).then_some(())?;
-            Some((self.extension_seen_from(call.file, at)?, distance, at))
-        });
-        let mut nearest: Option<(u8, u8, SymbolAt, Tie)> = None;
-        for (tier, distance, at) in seen {
-            nearest = Some(match nearest {
-                Some((best, near, first, tie)) if (tier, distance) == (best, near) => {
-                    (best, near, first, tie.with(at.file == first.file))
-                }
-                Some(kept @ (best, near, ..))
-                    if tier < best || (tier == best && distance > near) =>
-                {
-                    kept
-                }
-                _ => (tier, distance, at, Tie::Alone),
-            });
+            let Some(tier) = (!shadowed)
+                .then(|| self.extension_seen_from(call.file, at))
+                .flatten()
+            else {
+                continue;
+            };
+            // constraint: an extension that an import names comes before one of a package imported whole, Kotlin
+            // specification `overload-resolution.md`:204-207
+            let rank = Some((
+                tier,
+                Reverse(distance),
+                self.imports_a_member(call.file, at),
+            ));
+            if rank > best {
+                best = rank;
+                offered.clear();
+            }
+            if rank == best {
+                offered.push(at);
+            }
         }
-        let (tier, _, at, tie) = nearest?;
+        let (tier, ..) = best?;
+        if !methods && tier == confidence::INCLUDE {
+            offered = self.of_the_nearest_module(call.file, offered);
+        }
+        let (&at, others) = offered.split_first()?;
+        let tie = (others.iter()).fold(Tie::Alone, |tie, other| tie.with(other.file == at.file));
         let is_known = !matches!(receiving, None | Some(Receiving::OfThePackage(_)));
-        tie.bound(
-            at,
-            if is_known {
-                tier
-            } else {
-                confidence::FIRST_PARTY
-            },
-        )
+        let tier = if is_known {
+            tier
+        } else {
+            confidence::FIRST_PARTY
+        };
+        Some(tie.bound(at, tier))
     }
 
     /// The type of the value the receiver spells: the class of the caller's own receiver, and the class a
@@ -800,8 +810,8 @@ impl Cascade<'_> {
     // constraint: a private declaration at the top level of a file is visible inside that file alone, Kotlin
     // specification `declarations.md`, "Declaration visibility"
     /// How near `file` sees the definition at `at`: in itself, in another file of its package, or in a file it
-    /// includes; `None` for a private one of another file, and for a function of an included file that `file` does not
-    /// import where [`FreeFunctions`](kartta_lang::FreeFunctions) are `Imported`.
+    /// includes, or for a function where [`FreeFunctions`](kartta_lang::FreeFunctions) are `Imported`, in any file it
+    /// imports the function from; `None` for a private one of another file.
     pub(crate) fn extension_seen_from(&self, file: u32, at: SymbolAt) -> Option<u8> {
         let package = |slot: u32| self.graph.file(slot).package;
         if at.file == file {
@@ -811,7 +821,8 @@ impl Cascade<'_> {
         } else if package(file).is_some() && package(file) == package(at.file) {
             Some(confidence::PACKAGE)
         } else {
-            (self.includes(file).contains(&at.file) && !self.is_of_an_unimported_package(file, at))
+            (self.imports_function(file, at))
+                .unwrap_or_else(|| self.includes(file).contains(&at.file))
                 .then_some(confidence::INCLUDE)
         }
     }

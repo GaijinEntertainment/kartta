@@ -829,6 +829,15 @@ impl Graph {
             .copied()
     }
 
+    /// Of `defined`, the definitions in the files that share the most directories from the root with that at `slot`.
+    pub(crate) fn nearest(&self, slot: u32, mut defined: Vec<SymbolAt>) -> Vec<SymbolAt> {
+        let dir = |slot: u32| self.strings.resolve(self.file(slot).dir);
+        let shared = |at: &SymbolAt| path::shared_segments(dir(slot), dir(at.file));
+        let most = defined.iter().map(shared).max();
+        defined.retain(|at| Some(shared(at)) == most);
+        defined
+    }
+
     /// The files of this graph whose includes name the file at `path`, which the graph need not hold, as a file of
     /// another language, in path order.
     #[must_use]

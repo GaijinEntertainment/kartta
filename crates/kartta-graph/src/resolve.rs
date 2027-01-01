@@ -1554,18 +1554,7 @@ impl<'g> Cascade<'g> {
         if !matches!(symbol.kind, SymbolKind::Class | SymbolKind::Struct) {
             return (Vec::new(), confidence);
         }
-        let run: Vec<SymbolAt> = (self.named(symbol.name).iter().copied())
-            .filter(|&at| {
-                let constructor = self.graph.sym(at);
-                self.is_constructor(constructor)
-                    && (call.made_by_a_container
-                        || (constructor.fewest_arguments()..=constructor.most_arguments)
-                            .contains(&call.arguments))
-                    && self.class_of(at).is_some_and(|owner| {
-                        self.graph.sym(owner).qualified_name == symbol.qualified_name
-                    })
-            })
-            .collect();
+        let run: Vec<SymbolAt> = self.constructors_taking(call, symbol).collect();
         let counts = (symbol.fewest_arguments(), symbol.most_arguments);
         let primary = counts != (0, u8::MAX)
             && (call.made_by_a_container || (counts.0..=counts.1).contains(&call.arguments));
@@ -1580,6 +1569,34 @@ impl<'g> Cascade<'g> {
             return (selected.into_iter().collect(), confidence);
         }
         (run, confidence.min(confidence::INCLUDE))
+    }
+
+    /// The constructors that `class` declares apart from its head and that take `call`'s count of arguments, or every
+    /// one where a container makes the call.
+    fn constructors_taking(
+        &self,
+        call: &Call,
+        class: &StoredSymbol,
+    ) -> impl Iterator<Item = SymbolAt> {
+        (self.named(class.name).iter().copied()).filter(move |&at| {
+            let constructor = self.graph.sym(at);
+            self.is_constructor(constructor)
+                && (call.made_by_a_container
+                    || (constructor.fewest_arguments()..=constructor.most_arguments)
+                        .contains(&call.arguments))
+                && self.class_of(at).is_some_and(|owner| {
+                    self.graph.sym(owner).qualified_name == class.qualified_name
+                })
+        })
+    }
+
+    /// Whether the definition at `at` is a class with a constructor that takes `call`'s count of arguments, or one
+    /// whose head records no count.
+    fn may_construct(&self, call: &Call, at: SymbolAt) -> bool {
+        let symbol = self.graph.sym(at);
+        symbol.kind == SymbolKind::Class
+            && ((symbol.fewest_arguments()..=symbol.most_arguments).contains(&call.arguments)
+                || self.constructors_taking(call, symbol).next().is_some())
     }
 
     // constraint: where includes paste text in place, a translation unit holds one definition of a callable, so a
@@ -3378,7 +3395,7 @@ impl<'g> Cascade<'g> {
             return self.is_out_of_a_call_s_name(call, at);
         }
         self.is_private_to_its_file(at)
-            || self.is_of_an_unimported_package(call.file, at)
+            || self.imports_function(call.file, at) == Some(false)
             || self.extends_no_receiver_in_scope(call, at)
     }
 
@@ -3389,21 +3406,25 @@ impl<'g> Cascade<'g> {
 
     // constraint: a Kotlin file's scope holds the functions of its own package, those it imports and those of the
     // packages the compiler imports into every file, `ImportingScopes.kt`:45-111 (`computeImportingScopes`)
-    pub(crate) fn is_of_an_unimported_package(&self, file: u32, at: SymbolAt) -> bool {
+    /// Whether `file` imports the function at `at`, by its name or with its package, under
+    /// [`FreeFunctions::Imported`]; `None` for a function of the file's own package, and for any other definition.
+    pub(crate) fn imports_function(&self, file: u32, at: SymbolAt) -> Option<bool> {
         let FreeFunctions::Imported(defaults) = self.conventions.free_functions else {
-            return false;
+            return None;
         };
         let symbol = self.graph.sym(at);
         let package = self.graph.file(at.file).package;
         let caller = self.graph.file(file);
         if symbol.kind != SymbolKind::Function || package == caller.package {
-            return false;
+            return None;
         }
         let defaults = (defaults.0)(self.graph.strings.resolve(caller.path));
         let imported = |&name: &Str| name == symbol.qualified_name || Some(name) == package;
-        !self.bindings(file).dot_names.iter().any(imported)
-            && !package
-                .is_some_and(|package| defaults.contains(&self.graph.strings.resolve(package)))
+        Some(
+            self.bindings(file).dot_names.iter().any(imported)
+                || package
+                    .is_some_and(|package| defaults.contains(&self.graph.strings.resolve(package))),
+        )
     }
 
     // constraint: an import names a member of an object or a companion object by its path, Kotlin specification
@@ -4516,6 +4537,11 @@ impl<'g> Cascade<'g> {
         candidates: &Candidates<'_>,
         reach: Option<&Reach>,
     ) -> Option<SymbolAt> {
+        match self.imported_function(call, candidates, reach) {
+            Scoped::One(at) => return Some(at),
+            Scoped::Several => return None,
+            Scoped::Nothing => {}
+        }
         let includes = self.includes(call.file);
         let defined_directly = includes
             .iter()
@@ -4525,6 +4551,93 @@ impl<'g> Cascade<'g> {
             Scoped::Several => None,
             Scoped::Nothing => self.through_includes(call, candidates, reach),
         }
+    }
+
+    // constraint: an import names a function of a package, whichever file of the tree holds it, and the functions that
+    // imports name come first, then those of the caller's own package, then those of a package imported whole, Kotlin
+    // specification `overload-resolution.md`:316-320
+    /// The function that the imports of a bare `call`'s file bring in, as [`Self::imports_function`] says, or the class
+    /// that one of them names, where one file of the nearest module offers it, as [`Self::of_the_nearest_module`] says.
+    fn imported_function(
+        &self,
+        call: &Call,
+        candidates: &Candidates<'_>,
+        reach: Option<&Reach>,
+    ) -> Scoped {
+        if call.receiver.is_some()
+            || !matches!(self.conventions.free_functions, FreeFunctions::Imported(_))
+        {
+            return Scoped::Nothing;
+        }
+        let kind = |at: SymbolAt| self.graph.sym(at).kind;
+        let is_visible = |at: SymbolAt| {
+            !self.is_private(at) && !self.is_kept_from(call, at) && self.can_bind_by_name(call, at)
+        };
+        // constraint: an import names a class and a function of one name at once, and both are callables of one set,
+        // Kotlin specification `packages.md`:32-34 and `overload-resolution.md`:316-320
+        let may_run = |at: SymbolAt, by_name: bool| match kind(at) {
+            SymbolKind::Function => by_name || self.imports_function(call.file, at) == Some(true),
+            SymbolKind::TypeAlias => by_name,
+            _ => by_name && self.may_construct(call, at),
+        };
+        let offered = |by_name: bool| {
+            let mut imported: Vec<SymbolAt> = (candidates.targets.iter().copied())
+                .filter(|&at| {
+                    self.imports_a_member(call.file, at) == by_name
+                        && may_run(at, by_name)
+                        && is_visible(at)
+                })
+                .collect();
+            // constraint: the constructors an alias gives are those of a class the graph may not hold, and a function
+            // named as the alias is most often declared for the calls that no such constructor takes
+            if (imported.iter()).any(|&at| kind(at) == SymbolKind::Function) {
+                imported.retain(|&at| kind(at) != SymbolKind::TypeAlias);
+            }
+            let nearest = self.of_the_nearest_module(call.file, imported);
+            self.offered(
+                call,
+                reach,
+                nearest.chunk_by(|left, right| left.file == right.file),
+            )
+        };
+        let named = offered(true);
+        let package = self.graph.file(call.file).package;
+        let is_of_the_package = |&at: &SymbolAt| {
+            kind(at) == SymbolKind::Function
+                && self.graph.file(at.file).package == package
+                && is_visible(at)
+        };
+        if named != Scoped::Nothing || candidates.targets.iter().any(is_of_the_package) {
+            return named;
+        }
+        offered(false)
+    }
+
+    // constraint: no path tells the module of a file, and modules that declare one package do not see each other unless
+    // one depends on the other. A file includes the files of a package it imports under its own source root, and those
+    // of the types it imports, which most often declare the extensions it imports with them, `flatMap` with `Either`;
+    // past these, the directories that a file shares with the caller's are the nearest sign of its module
+    /// Of `offered`, functions of one name that `file` sees alike, those in the files it includes, where it includes
+    /// one, and of these those in the files that share the most directories with it; of functions of several packages,
+    /// all that the first rule leaves, since no nearness tells which package a call means.
+    pub(crate) fn of_the_nearest_module(
+        &self,
+        file: u32,
+        mut offered: Vec<SymbolAt>,
+    ) -> Vec<SymbolAt> {
+        if offered.iter().all(|at| at.file == offered[0].file) {
+            return offered;
+        }
+        let includes = self.includes(file);
+        let is_included = |at: &SymbolAt| includes.contains(&at.file);
+        if offered.iter().any(is_included) {
+            offered.retain(is_included);
+        }
+        let package = |at: &SymbolAt| self.graph.file(at.file).package;
+        if offered.iter().any(|at| package(at) != package(&offered[0])) {
+            return offered;
+        }
+        self.graph.nearest(file, offered)
     }
 
     // constraint: past the direct includes a name binds only where few definitions share it and one file of those the
@@ -4590,7 +4703,7 @@ impl<'g> Cascade<'g> {
         let mut unique = Scoped::Nothing;
         for defined in defined_per_file.filter(|defined| !defined.is_empty()) {
             let offered = (defined.iter().copied())
-                .filter(|&at| !self.is_of_an_unimported_package(call.file, at));
+                .filter(|&at| self.imports_function(call.file, at) != Some(false));
             match self.scoped(call, offered.filter(|&at| turns_away || kept(at)), reach) {
                 Scoped::One(at) if !kept(at) => turned_away = true,
                 Scoped::Nothing => {}
