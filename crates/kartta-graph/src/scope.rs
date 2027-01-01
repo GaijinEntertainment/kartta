@@ -2669,7 +2669,7 @@ impl Cascade<'_> {
     }
 
     /// The field among `named` that the body of `ty` declares.
-    fn field_declared_by(&self, ty: SymbolAt, named: &[SymbolAt]) -> Option<SymbolAt> {
+    pub(crate) fn field_declared_by(&self, ty: SymbolAt, named: &[SymbolAt]) -> Option<SymbolAt> {
         let symbol = self.graph.sym(ty);
         let body = self.body(ty);
         (self.graph.in_file(named, ty.file).iter().copied()).find(|&at| {

@@ -555,6 +555,16 @@ impl<'g> Cascade<'g> {
         if fields.is_empty() {
             return None;
         }
+        // constraint: namespaces share the names of classes, and a using directive can bring in a namesake of the use's
+        // class, whose members are no members of this one, C# standard `expressions.md` 12.8.4
+        if self.conventions.namespace_types == NamespaceTypes::Enclosing
+            && let Some(class) = self.class_of(site)
+            && let Some(field) = (self.parts(class))
+                .find_map(|part| self.field_declared_by(part, fields))
+                .filter(|&field| !self.is_explicit(field))
+        {
+            return Some(Ok((field, confidence::RECEIVER)));
+        }
         let held = named.fields.with_owner(self.graph, own);
         let reached = kept(&held, |&at| !self.is_explicit(at));
         if let Some(found) = self.reached_owner(site, &reached, self.spelling(own)) {
