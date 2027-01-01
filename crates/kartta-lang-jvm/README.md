@@ -87,8 +87,11 @@ a walk reaches it from no use.
 A Kotlin extension function or property, `fun String.shout()`, names the type it extends as its parent, and after a type
 parameter its bound, which a bare call alone reads. A Kotlin call on a value that no member of the value's type answers,
 `s.shout()`, binds the top-level extension function of its name that the file sees nearest: its own, its package's or an
-imported file's, whose type is the value's or one above it. On a value whose type the walk cannot name, it binds one of
-any type, as a guess.
+imported file's, one marked `private` in its own file alone, whose type is the value's or one above it. On a value whose
+type the walk cannot name, it binds one of any type, as a guess. On a value of a library's type, which no indexed file
+declares, it binds one of another library type of the same package, as a guess: `file.name()` on a `KtFile` binds
+`fun KtElement.name()`. Where the file sees only ones of library types of other packages, the call binds nothing, and
+the usages of each count it as one that may run it.
 
 An extension function that a class, an interface or an object declares as its member comes ahead of those, where a value
 in scope declares or inherits it: an instance of a class around the call, which a nested class has of the class around

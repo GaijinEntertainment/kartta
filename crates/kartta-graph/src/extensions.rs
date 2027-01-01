@@ -2,8 +2,10 @@
 
 use kartta_lang::{BareExtensions, ExtensionCallers, MemberCalls, MemberExtensions, SymbolKind};
 
+use crate::aliases::split_scope;
 use crate::confidence;
 use crate::graph::QUALIFIER_SEPARATORS;
+use crate::resolution::Miss;
 use crate::resolve::{Bound, Call, Cascade, derives};
 use crate::scope::has_values;
 use crate::stored::{StoredSymbol, SymbolAt};
@@ -48,6 +50,8 @@ enum Receiving<'g> {
     /// A type the graph does not hold, by its last name, and whether the call's file names it from the root, so that no
     /// class the graph holds under another path is it.
     Named { name: &'g str, is_rooted: bool },
+    /// Any type of this package that the graph does not hold, `java.io.` up to the first name in upper case.
+    OfThePackage(&'g str),
     /// The companion object of the class that this receiver names, from the root after a `.`.
     CompanionOf(&'g str),
 }
@@ -92,6 +96,8 @@ impl Cascade<'_> {
     /// extension of it first.
     /// A receiver no import roots, `Job` where an on-demand import supplies `Job`, shows the one class of that name its
     /// file sees or the graph holds, and where no extension of that class answers, binds as a value of no named type.
+    /// Where no extension answers on a value of a type the graph does not hold, one of another such type of its package
+    /// does, as a guess, and the call is [`Miss::Ambiguous`] where the file sees only ones of other such types.
     /// Under [`MemberExtensions::OfReceiversInScope`] a member extension of the value's type that a value in scope
     /// offers comes ahead of these, and ahead of `by_name`, what the call binds by its name below
     /// [`confidence::RECEIVER`], at [`confidence::SAME_FILE`], and one the file imports by its path next, at
@@ -103,29 +109,23 @@ impl Cascade<'_> {
     /// lists the value's type, an extension of a type it converts to answers too, the fewest conversions away first,
     /// unless a method of the type takes as many arguments as the call passes.
     /// A call in a file whose path [`ExtensionCallers`] refuses binds none.
-    pub(crate) fn extension(&self, call: &Call, by_name: Option<Bound>) -> Option<Bound> {
+    pub(crate) fn extension(
+        &self,
+        call: &Call,
+        by_name: Option<Bound>,
+    ) -> Option<Result<Bound, Miss>> {
         if by_name.is_some_and(|(_, tier)| {
             tier >= confidence::RECEIVER
                 || self.conventions.member_extensions == MemberExtensions::ByName
         }) {
             return None;
         }
-        let (typed, calls_extensions) = match self.conventions.member_calls {
-            MemberCalls::MembersOrExtensions(ExtensionCallers(calls)) => (false, calls),
-            MemberCalls::MembersOrTypedExtensions(ExtensionCallers(calls)) => (true, calls),
-            _ => return None,
-        };
-        if !calls_extensions(self.graph.strings.resolve(self.graph.file(call.file).path)) {
-            return None;
-        }
-        let receiver = self.graph.strings.resolve(call.receiver?);
-        if self.conventions.base_receivers.contains(&receiver) || self.package_named(call).is_some()
-        {
-            return None;
-        }
+        let (receiver, typed) = self.extended_receiver(call)?;
         let receiving = self.receiving(call, receiver, typed);
         if typed {
-            return receiving.and_then(|receiving| self.extension_on(call, Some(receiving), true));
+            return receiving
+                .and_then(|receiving| self.extension_on(call, Some(receiving), true))
+                .map(Ok);
         }
         if call.on_a_class {
             let companion = Some(Receiving::CompanionOf(receiver));
@@ -133,33 +133,126 @@ impl Cascade<'_> {
             let of_the_companion = self
                 .member_extension(call, &members, true)
                 .or_else(|| self.extension_on(call, companion, false));
-            if of_the_companion.is_some() {
-                return of_the_companion;
+            if let Some(bound) = of_the_companion {
+                return Some(Ok(bound));
             }
         }
         let members = self.member_extensions(call, receiving);
-        if let of_its_type @ Some(_) = self.member_extension(call, &members, true) {
-            return of_its_type;
+        if let Some(bound) = self.member_extension(call, &members, true) {
+            return Some(Ok(bound));
         }
         let of_any_type = || self.member_extension(call, &members, false);
         if by_name.is_some() {
-            return of_any_type();
+            return of_any_type().map(Ok);
         }
         if receiving.is_none() {
-            return of_any_type().or_else(|| self.extension_on(call, None, false));
+            return of_any_type()
+                .or_else(|| self.extension_on(call, None, false))
+                .map(Ok);
         }
         // constraint: a receiver no import roots finds its class by the last name alone, and the types above a class
         // the graph does not hold are unknown, so no extension of the class so found answering does not show that no
         // extension answers
         let unrooted = !receiver.starts_with(QUALIFIER_SEPARATORS) && !self.is_own_type(receiver);
-        self.extension_on(call, receiving, false)
+        let bound = self
+            .extension_on(call, receiving, false)
             .or_else(of_any_type)
             .or_else(|| self.extension_of_an_unseen_value(call, &members))
             .or_else(|| {
                 unrooted
                     .then(|| self.extension_on(call, None, false))
                     .flatten()
+            });
+        if bound.is_some() || !matches!(receiving, Some(Receiving::Named { .. })) {
+            return bound.map(Ok);
+        }
+        (receiver.strip_prefix('.'))
+            .and_then(|path| self.package_outside(call.file, path))
+            .map(Receiving::OfThePackage)
+            .and_then(|of_the_package| self.extension_on(call, Some(of_the_package), false))
+            .map(Ok)
+            .or_else(|| {
+                self.may_run_an_extension_of_an_outside_type(call)
+                    .then_some(Err(Miss::Ambiguous))
             })
+    }
+
+    /// The receiver of `call` where it spells a value that an extension function may be called on, and whether it is
+    /// typed as the file writes it, under [`MemberCalls::MembersOrTypedExtensions`]; `None` in a file whose path
+    /// [`ExtensionCallers`] refuses.
+    fn extended_receiver(&self, call: &Call) -> Option<(&str, bool)> {
+        let (typed, calls_extensions) = match self.conventions.member_calls {
+            MemberCalls::MembersOrExtensions(ExtensionCallers(calls)) => (false, calls),
+            MemberCalls::MembersOrTypedExtensions(ExtensionCallers(calls)) => (true, calls),
+            _ => return None,
+        };
+        let receiver = self.graph.strings.resolve(call.receiver?);
+        (calls_extensions(self.graph.strings.resolve(self.graph.file(call.file).path))
+            && !self.conventions.base_receivers.contains(&receiver)
+            && self.package_named(call).is_none())
+        .then_some((receiver, typed))
+    }
+
+    /// Whether the file of `call`, one [on a type outside the graph](Self::is_on_an_outside_type), sees an extension
+    /// function that the call may run.
+    pub(crate) fn may_run_an_extension_of_an_outside_type(&self, call: &Call) -> bool {
+        (self.named(call.callee).iter()).any(|&at| self.may_extend_an_outside_type(call, at))
+    }
+
+    /// Whether `call` is on a value of a type that the graph does not hold, or on the name of one, under
+    /// [`MemberCalls::MembersOrExtensions`].
+    pub(crate) fn is_on_an_outside_type(&self, call: &Call) -> bool {
+        (self.extended_receiver(call)).is_some_and(|(receiver, typed)| {
+            !typed
+                && matches!(
+                    self.receiving(call, receiver, typed),
+                    Some(Receiving::Named { .. })
+                )
+        })
+    }
+
+    // constraint: the types above a type the graph does not hold are unknown, so an extension of another such type may
+    // be of its values as well
+    /// Whether `at` is an extension function of a type that the graph does not hold, which the file of `call` sees and
+    /// which takes its arguments, so that a call on a value of such a type may run it.
+    pub(crate) fn may_extend_an_outside_type(&self, call: &Call, at: SymbolAt) -> bool {
+        self.type_extended_for(call, at, false)
+            .is_some_and(|extended| self.is_outside(at.file, extended))
+            && self.extension_seen_from(call.file, at).is_some()
+    }
+
+    /// Whether the graph holds neither the type that `written` names in `file` nor the class around it.
+    fn is_outside(&self, file: u32, written: Str) -> bool {
+        let strings = &self.graph.strings;
+        let holds =
+            |written| (self.types_meant(file, written)).is_some_and(|held| !held.is_empty());
+        let around = split_scope(strings.resolve(written)).0;
+        !holds(written)
+            && !(around.and_then(|around| strings.get(around))).is_some_and(|around| {
+                self.qualified_as(around)
+                    .any(|at| derives(self.graph.sym(at).kind))
+            })
+    }
+
+    // constraint: by the naming convention a package's name starts in lower case and a type's in upper case, and a type
+    // an on-demand import supplies is written as one of the file's own package
+    /// The package of the type `path`, a name from the root in `file`, with its last `.`; `None` where the file does
+    /// not name the package.
+    fn package_outside<'p>(&self, file: u32, path: &'p str) -> Option<&'p str> {
+        let type_name = path.find(char::is_uppercase)?;
+        (!self.may_be_included(file, split_scope(path).0)).then(|| &path[..type_name])
+    }
+
+    /// The type that the definition at `at` extends, as its file writes it, where it is an extension function that
+    /// takes the arguments `call` passes, a method among them where `methods` holds, and test code only for such.
+    fn type_extended_for(&self, call: &Call, at: SymbolAt, methods: bool) -> Option<Str> {
+        let symbol = self.graph.sym(at);
+        let extended = self.graph.file(at.file).parents_of(at.index).first()?;
+        (((symbol.kind == SymbolKind::Function && symbol.owner.is_none())
+            || (methods && symbol.kind == SymbolKind::Method))
+            && (!symbol.flags.is_test() || self.graph.flags(call.caller_at()).is_test())
+            && takes_the_arguments(call, symbol))
+        .then_some(extended.written)
     }
 
     // constraint: a call written on no value runs an extension only on an implicit receiver of its scope, whose type
@@ -433,20 +526,8 @@ impl Cascade<'_> {
         receiving: Option<Receiving<'_>>,
         methods: bool,
     ) -> Option<Bound> {
-        let test = self.graph.flags(call.caller_at()).is_test();
         let candidates = self.named(call.callee).iter().filter_map(|&at| {
-            let symbol = self.graph.sym(at);
-            let extended = self
-                .graph
-                .file(at.file)
-                .parents_of(at.index)
-                .first()?
-                .written;
-            ((symbol.kind == SymbolKind::Function && symbol.owner.is_none())
-                || (methods && symbol.kind == SymbolKind::Method))
-                .then_some(())?;
-            ((test || !symbol.flags.is_test()) && takes_the_arguments(call, symbol))
-                .then_some(())?;
+            let extended = self.type_extended_for(call, at, methods)?;
             let distance = match receiving {
                 Some(receiving) => self.conforms(receiving, extended, at.file)?,
                 None => 0,
@@ -477,7 +558,15 @@ impl Cascade<'_> {
             });
         }
         let (tier, _, at, tie) = nearest?;
-        tie.bound(at, receiving.map_or(confidence::FIRST_PARTY, |_| tier))
+        let is_known = !matches!(receiving, None | Some(Receiving::OfThePackage(_)));
+        tie.bound(
+            at,
+            if is_known {
+                tier
+            } else {
+                confidence::FIRST_PARTY
+            },
+        )
     }
 
     /// The type of the value the receiver spells: the class of the caller's own receiver, and the class a
@@ -552,6 +641,7 @@ impl Cascade<'_> {
                 .iter()
                 .copied()
                 .filter(|&at| derives(self.graph.sym(at).kind))
+                .filter(|&at| at.file == file || !self.is_private(at))
         };
         if held().next().is_none() {
             return Some(Receiving::Named {
@@ -618,6 +708,10 @@ impl Cascade<'_> {
                     )
                 })
                 .then_some(0),
+            Receiving::OfThePackage(package) => (self.package_outside(file, written))
+                .is_some_and(|other| other == package)
+                .then_some(0)
+                .filter(|_| self.is_outside(file, extended)),
             Receiving::Named { name, .. } => (name == last || name.split('`').next() == Some(last))
                 .then_some(0)
                 .or_else(|| {
@@ -703,11 +797,16 @@ impl Cascade<'_> {
         None
     }
 
-    /// How near `file` sees the function at `at`: in itself, in another file of its package, or in a file it includes.
+    // constraint: a private declaration at the top level of a file is visible inside that file alone, Kotlin
+    // specification `declarations.md`, "Declaration visibility"
+    /// How near `file` sees the definition at `at`: in itself, in another file of its package, or in a file it
+    /// includes; `None` for a private one of another file.
     pub(crate) fn extension_seen_from(&self, file: u32, at: SymbolAt) -> Option<u8> {
         let package = |slot: u32| self.graph.file(slot).package;
         if at.file == file {
             Some(confidence::SAME_FILE)
+        } else if self.is_private(at) {
+            None
         } else if package(file).is_some() && package(file) == package(at.file) {
             Some(confidence::PACKAGE)
         } else {

@@ -222,7 +222,8 @@ impl<'g> Cascade<'g> {
         let (scope, last) = split_scope(spelled);
         let is_named = |at: &SymbolAt| {
             let kind = self.graph.sym(*at).kind;
-            kind == SymbolKind::TypeAlias || derives(kind)
+            (kind == SymbolKind::TypeAlias || derives(kind))
+                && (at.file == file || !self.is_private(*at))
         };
         let rooted = spelled.strip_prefix('.').unwrap_or(spelled);
         let mut named: Vec<SymbolAt> = (scope.and_then(|_| strings.get(rooted)).into_iter())

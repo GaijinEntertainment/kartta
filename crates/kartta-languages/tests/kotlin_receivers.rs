@@ -20,7 +20,7 @@ fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
             .expect("the directory is made");
         fs::write(path, source).expect("the file is written");
     }
-    let languages = kartta_languages::select(["kotlin"]).expect("the language is known");
+    let languages = kartta_languages::select(["java", "kotlin"]).expect("the languages are known");
     let outcome = Engine::build(tree.path(), &BuildOptions::default(), languages, None)
         .expect("the tree builds");
     assert!(outcome.errors.is_empty());
@@ -54,6 +54,19 @@ fn assert_binds_nothing(engine: &Engine, caller: &str, function: &str) -> Miss {
     let unbound: Vec<_> = walk.unbound.iter().map(|call| call.callee).collect();
     assert_eq!(unbound, [function], "{caller}");
     walk.unbound[0].miss
+}
+
+/// The callers whose ambiguous calls may run `function`.
+fn may_reach(engine: &Engine, function: &str) -> Vec<String> {
+    let (_, graph) = engine.graphs().next().expect("the files build one graph");
+    let walk = graph
+        .callers(function, Limits::new(1).with_ambiguous(usize::MAX))
+        .expect("the name is defined");
+    let sites: Vec<_> = (walk.ambiguous_sites.iter())
+        .map(|site| site.site_of.qualified_name.to_owned())
+        .collect();
+    assert_eq!(sites.len(), walk.ambiguous);
+    sites
 }
 
 /// Asserts that each caller calls what its control does, and that the control calls the definition on its line alone.
@@ -1235,4 +1248,224 @@ fun ofTheLibrary(record: External) = record.save()
     for caller in ["p.ofTheAlias", "p.ofTheLibrary"] {
         assert_binds_nothing(&engine, caller, "save");
     }
+}
+
+#[test]
+fn a_call_on_a_value_of_a_library_type_may_run_an_extension_of_another_library_type() {
+    let (_tree, engine) = build(&[
+        (
+            "p/Excluded.kt",
+            r"package p
+
+import lib.Declaration
+import lib.NamedFunction
+import lib.tree.Visitor
+import other.Listener
+
+class Kept
+
+fun Declaration.excluded(): Int = 1
+
+fun Kept.kept(): Int = 2
+
+fun Listener.heard(): Int = 3
+
+class Owner {
+  fun heard(): Int = 4
+}
+
+fun below(function: NamedFunction) = function.excluded()
+
+fun nested(system: Declaration.System) = system.excluded()
+
+fun control(declaration: Declaration) = declaration.excluded()
+
+fun ofTheTree(kept: Kept) = kept.excluded()
+
+fun aboveIsOfTheTree(function: NamedFunction) = function.kept()
+
+fun ofAnotherPackage(visitor: Visitor) = visitor.heard()
+
+fun ofItsOwnPackage(missing: Missing) = missing.heard()
+
+fun Absent.absent(): Int = 5
+
+fun bothOfItsOwnPackage(missing: Missing) = missing.absent()
+
+fun Declaration.shared(): Int = 6
+
+fun Listener.shared(): Int = 7
+
+fun ofBothPackages(function: NamedFunction) = function.shared()
+",
+        ),
+        (
+            "q/Star.kt",
+            r"package q
+
+import lib.*
+import p.excluded
+
+fun starred(function: NamedFunction) = function.excluded()
+",
+        ),
+    ]);
+
+    for (caller, name, line, tier) in [
+        ("p.below", "p.excluded", 10, 15),
+        ("p.nested", "p.excluded", 10, 15),
+        ("p.control", "p.excluded", 10, 80),
+        ("q.starred", "p.excluded", 10, 15),
+        ("p.ofBothPackages", "p.shared", 38, 15),
+    ] {
+        let target = (name.to_owned(), line, tier);
+        assert_eq!(callees(&engine, caller), [target], "{caller}");
+    }
+    for (caller, function, miss) in [
+        ("p.ofTheTree", "excluded", Miss::NotAdmitted),
+        ("p.aboveIsOfTheTree", "kept", Miss::NotAdmitted),
+        ("p.ofAnotherPackage", "heard", Miss::Ambiguous),
+        ("p.ofItsOwnPackage", "heard", Miss::Ambiguous),
+        ("p.bothOfItsOwnPackage", "absent", Miss::Ambiguous),
+    ] {
+        assert_eq!(
+            assert_binds_nothing(&engine, caller, function),
+            miss,
+            "{caller}"
+        );
+    }
+    assert_eq!(
+        may_reach(&engine, "p.heard"),
+        ["p.ofAnotherPackage", "p.ofItsOwnPackage"]
+    );
+    assert_eq!(may_reach(&engine, "p.Owner.heard"), [] as [&str; 0]);
+    assert_eq!(may_reach(&engine, "p.kept"), [] as [&str; 0]);
+}
+
+#[test]
+fn an_ambiguous_call_that_runs_no_extension_counts_for_the_members_of_its_name() {
+    const BASE: &str = "package p\n\nopen class Base(val x: Int) {\n  constructor() : this(1)\n}\n";
+    let (_tree, engine) = build(&[
+        (
+            "p/First.java",
+            "package p;\npublic class First { public int touched() { return 1; } }\n",
+        ),
+        (
+            "p/Second.java",
+            "package p;\npublic class Second { public int touched() { return 2; } }\n",
+        ),
+        (
+            "p/Touched.kt",
+            "package p\n\nimport lib.Parent\n\nfun Parent.touched(): Int = 3\n",
+        ),
+        (
+            "p/Caller.java",
+            r"package p;
+import lib.Child;
+import other.*;
+public class Caller {
+  int direct(Child child) { return child.touched(); }
+  int starred(Input input) { return input.touched(); }
+  int chained(Child child) { return child.other().touched(); }
+}
+",
+        ),
+        ("r/Input.kt", "package r\n\ntypealias Input = lib.Source\n"),
+        (
+            "q/Starred.kt",
+            "package q\n\nimport other.*\n\nfun starred(input: Input) = input.touched()\n",
+        ),
+        ("jvm/Base.kt", BASE),
+        ("js/Base.kt", BASE),
+        (
+            "q/Derived.kt",
+            "package q\n\nimport p.Base\n\nclass Derived : Base()\n",
+        ),
+    ]);
+
+    assert_eq!(
+        may_reach(&engine, "p.First.touched"),
+        ["p.Caller.starred", "p.Caller.chained", "q.starred"]
+    );
+    assert_eq!(may_reach(&engine, "p.touched"), [] as [&str; 0]);
+    assert_eq!(may_reach(&engine, "p.Base.Base"), ["q.Derived"]);
+}
+
+#[test]
+fn a_private_definition_answers_the_calls_of_its_own_file_alone() {
+    let (_tree, engine) = build(&[
+        (
+            "p/Private.kt",
+            r"package p
+
+import lib.Child
+import lib.Parent
+
+open class Kept
+
+private fun Parent.hidden(): Int = 1
+
+private typealias Short = Kept
+
+private class Guarded : Kept()
+
+class Made private constructor()
+
+fun Kept.kept(): Int = 2
+
+fun Made.made(): Int = 3
+
+fun ownGuess(child: Child) = child.hidden()
+
+fun ownAlias(short: Short) = short.kept()
+",
+        ),
+        (
+            "p/Calls.kt",
+            r"package p
+
+import lib.*
+import lib.Child
+import lib.Parent
+import other.Listener
+
+fun exact(parent: Parent) = parent.hidden()
+
+fun below(child: Child) = child.hidden()
+
+fun ofAnotherPackage(listener: Listener) = listener.hidden()
+
+fun ofTheAlias(short: Short) = short.kept()
+
+fun ofTheClass(guarded: Guarded) = guarded.kept()
+
+fun ofAPrivateConstructor(made: Made) = made.made()
+",
+        ),
+        (
+            "p/Other.kt",
+            "package p\n\nclass Other\n\nprivate typealias Short = Other\n\nfun Other.kept(): Int = 4\n",
+        ),
+        ("q/Made.kt", "package q\n\nclass Made\n"),
+    ]);
+
+    for (caller, name, line, tier) in [
+        ("p.ownGuess", "p.hidden", 8, 15),
+        ("p.ownAlias", "p.kept", 16, 80),
+        ("p.ofAPrivateConstructor", "p.made", 18, 75),
+    ] {
+        let target = (name.to_owned(), line, tier);
+        assert_eq!(callees(&engine, caller), [target], "{caller}");
+    }
+    for (caller, function) in [
+        ("p.exact", "hidden"),
+        ("p.below", "hidden"),
+        ("p.ofAnotherPackage", "hidden"),
+        ("p.ofTheAlias", "kept"),
+        ("p.ofTheClass", "kept"),
+    ] {
+        let miss = assert_binds_nothing(&engine, caller, function);
+        assert_eq!(miss, Miss::NotAdmitted, "{caller}");
+    }
+    assert_eq!(may_reach(&engine, "p.hidden"), [] as [&str; 0]);
 }

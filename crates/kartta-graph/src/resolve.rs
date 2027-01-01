@@ -669,10 +669,18 @@ impl<'g> Cascade<'g> {
         arguments <= most && (arguments == 0 || arguments >= fewest)
     }
 
+    // constraint: the receiver an extension function is called on fills its receiver parameter, which its counts leave
+    // out
     /// Whether a call made through a receiver or bare, as `through_a_receiver` says, that passes `arguments` may run
     /// the definition at `at`, always where the call counts none.
     pub(crate) fn may_take(&self, at: SymbolAt, through_a_receiver: bool, arguments: u8) -> bool {
-        Self::takes_a_count(arguments, through_a_receiver, self.graph.sym(at))
+        let symbol = self.graph.sym(at);
+        let is_an_extension_function = symbol.kind == SymbolKind::Function
+            && !self.graph.file(at.file).parents_of(at.index).is_empty();
+        if through_a_receiver && arguments > 0 && is_an_extension_function {
+            return (symbol.fewest_arguments()..=symbol.most_arguments).contains(&(arguments - 1));
+        }
+        Self::takes_a_count(arguments, through_a_receiver, symbol)
     }
 
     const fn passes_too_many(call: &Call, symbol: &StoredSymbol) -> bool {
@@ -1291,7 +1299,7 @@ impl<'g> Cascade<'g> {
                 .ok_or(Miss::NotAdmitted)
         });
         let resolved = (self.extension(call, by_name.ok()))
-            .map_or(by_name, Ok)
+            .unwrap_or(by_name)
             .and_then(|(at, confidence)| {
                 if self.is_unbound_namespace(at) || !self.constant_receiver_reaches(call, at) {
                     Err(Miss::NotAdmitted)
