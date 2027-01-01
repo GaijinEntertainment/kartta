@@ -136,8 +136,13 @@ namespace:
 Each remaining segment names a directory or a dotted part of one. The types of those directories are in the file's
 scope, as those of its own directory are.
 
-A static using directive and an alias include the file of the type's name in a directory of its namespace. An alias of a
-namespace includes the namespace's files. A directive that reaches no file of the repository is an import as written.
+A static using directive and an alias include the file of the type's name in a directory of its namespace. A type of the
+global namespace is looked for in the importing file's directory and in each one above it. An alias of a namespace
+includes the namespace's files.
+
+A directive inside a namespace names what the innermost namespace around it holds under that name: `using Models;` in
+`Fx.Core` names `Fx.Core.Models`, else `Fx.Models`, else `Models`. A directive written with `global::` names what the
+global namespace holds. A directive that reaches no file of the repository is an import as written.
 
 A file is test code when it lies under a `test` or `tests` directory, or under one whose name ends in `Test` or `Tests`,
 or when its own name ends so. A file whose opening comments say that a tool generated it is

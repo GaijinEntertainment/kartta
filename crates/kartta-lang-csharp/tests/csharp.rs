@@ -1000,6 +1000,102 @@ fn a_using_of_a_namespace_includes_the_files_its_project_places_it_in() {
 }
 
 #[test]
+fn a_using_inside_a_namespace_names_what_the_innermost_namespace_around_it_holds() {
+    let tree = [
+        "Fx.csproj",
+        "App/Use.cs",
+        "App/Near/Item.cs",
+        "Near/Item.cs",
+        "Model/Item.cs",
+        "Model/Tools.cs",
+        "Globals.cs",
+    ];
+    let in_app = |directive: &str| {
+        let source = format!("namespace Fx.App\n{{\n    {directive}\n\n    class Use {{ }}\n}}\n");
+        let extraction = resolve(&source, "App/Use.cs", &tree);
+        let imported: Vec<String> = (extraction.bindings.iter().skip(1))
+            .filter_map(|binding| binding.target_dir.clone())
+            .collect();
+        let included = includes(&extraction).join(" ");
+        (included, imports(&extraction).join(" "), imported.join(" "))
+    };
+    let included =
+        |files: &str, imported: &str| (files.to_owned(), String::new(), imported.to_owned());
+
+    assert_eq!(
+        in_app("using Model;"),
+        included("Model/Item.cs Model/Tools.cs", "Model")
+    );
+    assert_eq!(
+        in_app("using Near;"),
+        included("App/Near/Item.cs", "App/Near"),
+        "the inner namespace's comes before the outer one's"
+    );
+    assert_eq!(in_app("using Fx.Near;"), included("Near/Item.cs", "Near"));
+    assert_eq!(
+        in_app("using static Model.Tools;"),
+        included("Model/Tools.cs", "Fx.Model.Tools")
+    );
+    assert_eq!(in_app("using static Globals;").0, "Globals.cs");
+    assert_eq!(
+        in_app("using Held = Model.Item;"),
+        included("Model/Item.cs", "")
+    );
+    assert_eq!(
+        in_app("using Held = Model;"),
+        included("Model/Item.cs Model/Tools.cs", "")
+    );
+    for package in ["Lib.Model", "static Lib.Tools"] {
+        let name = package.trim_start_matches("static ");
+        let (included, imports, _) = in_app(&format!("using {package};"));
+        assert_eq!((included.as_str(), imports.as_str()), ("", name));
+    }
+}
+
+#[test]
+fn a_using_written_with_global_names_what_the_global_namespace_holds() {
+    let tree = [
+        "Fx.csproj",
+        "App/Use.cs",
+        "App/Fx/Model/Item.cs",
+        "Model/Item.cs",
+        "Model/Tools.cs",
+    ];
+    let in_app = |directive: &str| {
+        let source = format!("namespace Fx.App\n{{\n    using {directive};\n}}\n");
+        let extraction = resolve(&source, "App/Use.cs", &tree);
+        [
+            includes(&extraction).join(" "),
+            imports(&extraction).join(" "),
+        ]
+    };
+
+    assert_eq!(in_app("Fx.Model"), ["App/Fx/Model/Item.cs", ""]);
+    assert_eq!(
+        in_app("global::Fx.Model"),
+        ["Model/Item.cs Model/Tools.cs", ""]
+    );
+    assert_eq!(
+        in_app("static global::Fx.Model.Tools"),
+        ["Model/Tools.cs", ""]
+    );
+    assert_eq!(
+        in_app("Held = global::Fx.Model.Item"),
+        ["Model/Item.cs", ""]
+    );
+    assert_eq!(in_app("global::Model"), ["", "global::Model"]);
+    assert_eq!(in_app("global::Lib.Net"), ["", "global::Lib.Net"]);
+}
+
+#[test]
+fn a_base_named_by_an_alias_written_with_global_is_the_type_it_names() {
+    let raw =
+        extract("using Held = global::Fx.Model.Item;\n\nnamespace Fx;\n\nclass C : Held {}\n");
+
+    assert_eq!(raw.symbols[0].parents, ["Fx.Model.Item"]);
+}
+
+#[test]
 fn a_using_written_with_the_verbatim_prefix_includes_the_files_of_the_name_without_it() {
     let tree = [
         "Fx/Fx.csproj",

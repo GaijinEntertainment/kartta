@@ -39,7 +39,10 @@
 //! directory or a dotted part of one, so `Fx.Core.Data.Sql` is `Data/Sql` or `Data.Sql` under `src/Fx.Core`. The types
 //! of those directories are in the file's scope, as those of its own directory are. A static using directive, `using
 //! static Fx.Core.Util.Strings;`, and an alias, `using Mailer = Fx.Mail.Sender;`, include the file of the type's name
-//! in a directory of its namespace, `Strings.cs`; an alias of a namespace includes the namespace's files. A directive
+//! in a directory of its namespace, `Strings.cs`, or for a type of the global namespace in the importing file's
+//! directory or one above it; an alias of a namespace includes the namespace's files. A directive inside a namespace
+//! names what the innermost namespace around it holds under that name, `using Models;` in `Fx.Core` the namespace
+//! `Fx.Core.Models`, and one written with `global::` what the global namespace holds. A directive
 //! that reaches no file of the repository is an import as written. A file under a `test` or `tests` directory, or one
 //! whose name ends in `Test` or `Tests`, as `Fx.Tests` does, or whose own name does, is test code.
 //!
