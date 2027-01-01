@@ -41,9 +41,11 @@ registration that passes a factory or an instance records nothing.
 A call written on a type, `Strings.Join(a)`, or on a local, a parameter, a field or a property the file declares with
 its type, `user.Save()`, binds a member of that type or one it inherits. A call written on `this` or `base` binds a
 member of the caller's class or of its base. A base is the type that the innermost namespace or type around the class
-declares by that name, or that a using directive brings there. A call on a field or a property of another name, written
-in lower case or after `_`, binds a member of the type a base class declares it as. A capitalized name that no local and
-no member of a type of the file takes reads as a type, an inherited property's among them.
+declares by that name, or that a using directive brings there. A bare name binds the member that the class around it
+declares in any of its parts, else the one that the nearest base declares, wherever its file sits. A call on a field or
+a property of another name, written in lower case or after `_`, binds a member of the type a base class declares it as.
+A capitalized name that no local and no member of a type of the file takes reads as a type, an inherited property's
+among them.
 
 A call on any other value, a call's result among them, binds only the one method of its name, as a guess where the
 caller shares that name, or the one method of the name that the files its using directives import declare. So does a
@@ -117,8 +119,7 @@ whose type the file names. A type is a use when it is named in a declaration, a 
 class `Note`.
 
 An assignment in an object initializer, `new User { Name = n }`, writes the member of the class created. A type whose
-name a type around it gives a field or a property, `Color` beside `public Color Color`, records no use, since the graph
-would bind the member.
+name a type around it gives a field or a property, `Color` beside `public Color Color`, records no use.
 
 A member read or written on any other value, a lambda's parameter or a call's result among them, binds only the one
 field or property of its name its own file declares. That binding is likely where the repository holds no other of the

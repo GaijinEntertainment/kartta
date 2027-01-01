@@ -2743,6 +2743,113 @@ fn a_bare_read_binds_the_field_of_its_own_class_and_not_of_an_imported_class_of_
 }
 
 #[test]
+fn a_bare_name_binds_the_member_that_its_class_declares_or_inherits_and_no_namesake() {
+    let members = |class: &str, field: &str| {
+        format!(
+            "public partial class {class}\n{{\n    {field}\n    public void One(int x) {{ }}\n    \
+             public void Two(int x) {{ }}\n    public void Two(string x) {{ }}\n    \
+             public void Own() {{ }}\n}}\n"
+        )
+    };
+    let (root, stray) = (
+        members("Root", "protected int Children;"),
+        members(
+            "Stray",
+            "public int Children, Depth;\n    public void More() { }\n    public void More(int x) { }",
+        ),
+    );
+    let (root, stray) = (
+        format!("namespace Fx.App;\n\n{root}"),
+        format!("namespace Fx.Other;\n\n{stray}"),
+    );
+    let found = names(
+        &[
+            (
+                "App/Leaf.cs",
+                concat!(
+                    "namespace Fx.App;\n\npublic partial class Leaf : Root\n{\n",
+                    "    public void Run() { One(1); Two(1); Own(); }\n",
+                    "    public int Read() { return Children; }\n}\n",
+                ),
+            ),
+            (
+                "App/Base/Root.More.cs",
+                concat!(
+                    "namespace Fx.App;\n\npublic partial class Root\n{\n    internal int Depth;\n",
+                    "    protected void More() { }\n    protected void More(int x) { }\n}\n",
+                ),
+            ),
+            (
+                "App/Leaf.More.cs",
+                concat!(
+                    "namespace Fx.App;\n\npublic partial class Leaf\n{\n    private void Own() { }\n",
+                    "    public void Later() { More(); }\n    public int Deep() { return Depth; }\n}\n",
+                ),
+            ),
+            ("App/Root.cs", &root),
+            ("Other/Stray.cs", &stray),
+        ],
+        &[
+            ("find_callers", "Fx.App.Root.One", "Fx.App.Leaf.Run"),
+            ("find_callers", "Fx.App.Root.Two", "Fx.App.Leaf.Run"),
+            (
+                "find_references",
+                "Fx.App.Root.Children",
+                "Fx.App.Leaf.Read",
+            ),
+            ("find_callers", "Fx.App.Root.More", "Fx.App.Leaf.Later"),
+            ("find_references", "Fx.App.Root.Depth", "Fx.App.Leaf.Deep"),
+            ("find_callers", "Fx.App.Leaf.Own", "Fx.App.Leaf.Run"),
+            ("find_callers", "Fx.App.Root.Own", "Fx.App.Leaf.Run"),
+            ("find_callers", "Fx.Other.Stray.One", "Fx.App.Leaf.Run"),
+            ("find_callers", "Fx.Other.Stray.Two", "Fx.App.Leaf.Run"),
+            (
+                "find_references",
+                "Fx.Other.Stray.Children",
+                "Fx.App.Leaf.Read",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        found,
+        [
+            true, true, true, true, true, true, false, false, false, false
+        ]
+    );
+}
+
+#[test]
+fn a_type_written_where_an_inherited_member_has_its_name_is_the_type() {
+    let found = names(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            (
+                "App/Item.cs",
+                "namespace Fx.App;\n\npublic class Item { }\n",
+            ),
+            (
+                "App/Holder.cs",
+                "namespace Fx.App;\n\npublic class Holder { public Item Item; }\n",
+            ),
+            (
+                "App/Use.cs",
+                concat!(
+                    "namespace Fx.App;\n\npublic class Use : Holder\n{\n",
+                    "    public void Run(Item item) { }\n}\n",
+                ),
+            ),
+        ],
+        &[
+            ("find_references", "Fx.App.Item", "Fx.App.Use.Run"),
+            ("find_references", "Fx.App.Holder.Item", "Fx.App.Use.Run"),
+        ],
+    );
+
+    assert_eq!(found, [true, false]);
+}
+
+#[test]
 fn a_using_of_the_file_s_own_directory_keeps_the_types_beside_the_file_in_scope() {
     let answer = answers(
         &[
