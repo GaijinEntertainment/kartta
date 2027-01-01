@@ -1,56 +1,26 @@
 //! Dumps every direct implementor pair of one language family's graph: each type `implementations` answers for at
 //! depth 1, selected by its file and line, with each type that names it as a parent. The columns follow `edges`, so
-//! `edges/tools/delta.py` compares two dumps: the implementor stands as the caller, the type as the callee.
+//! `harness edges delta` compares two dumps: the implementor stands as the caller, the type as the callee.
 //!
-//! usage: implementors <root> <out.tsv> [language[,language...]=typescript,tsx,javascript]
+//! usage: implementors <root> <out.tsv> <language[,language...]>
 //! out.tsv: impl_file \t impl_qn \t impl_line \t type_file \t type_qn \t type_line \t 0 \t impl_line
 //! stderr: build time, pair and type counts.
-//! A tab, line feed or carriage return inside a path is written as `\t`, `\n` or `\r`, so each row keeps its field
-//! count; a backslash is written as it is, so a reader that takes a path field as written reads every other path.
+//! `family.rs` states the arguments and the escapes that the dumps share.
 
-use std::borrow::Cow;
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::time::Instant;
 
-use kartta::{BuildOptions, Engine, IgnoreSources, Selector, is_parent};
+use kartta::{Selector, is_parent};
 use rayon::prelude::*;
 
+use crate::family::{Family, escaped};
+
+mod family;
+
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let usage = "usage: implementors <root> <out.tsv> [language,...]";
-    let root = args.next().expect(usage);
-    let out_path = args.next().expect(usage);
-    let names = args.next().unwrap_or_else(|| "typescript,tsx,javascript".to_owned());
-    let names: Vec<&str> = names.split(',').collect();
-
-    let mut options = BuildOptions::default();
-    options.ignore_sources = IgnoreSources::InTree;
-    let started = Instant::now();
-    let languages = kartta_languages::select(&names).expect("known languages");
-    let outcome = Engine::build(std::path::Path::new(&root), &options, languages, None).expect("build");
-    assert!(
-        outcome.errors.is_empty(),
-        "{} build errors, the first {:?}",
-        outcome.errors.len(),
-        outcome.errors.first()
-    );
-    let engine = outcome.engine;
-    eprintln!("built in {:.2}s", started.elapsed().as_secs_f64());
-
-    let language = engine
-        .languages()
-        .find(|&(name, _)| name == names[0])
-        .map_or(names[0].to_owned(), |(_, family)| family.to_owned());
-    let Some((_, graph)) = engine.graphs().find(|(family, _)| *family == language) else {
-        eprintln!("no {language} graph");
-        return;
-    };
-    let paths: Vec<String> = engine
-        .index()
-        .entries()
-        .map(|entry| entry.path().to_owned())
-        .filter(|path| engine.graph_of(path).is_some_and(|(family, _)| family == language))
-        .collect();
+    let (family, mut out, _) = Family::from_args("usage: implementors <root> <out.tsv> <language[,language...]>");
+    let graph = family.graph();
+    let paths = family.files();
     let queried = Instant::now();
     let per_file: Vec<(Vec<String>, usize)> = paths
         .par_iter()
@@ -72,16 +42,16 @@ fn main() {
                     continue;
                 }
                 types += 1;
-                let type_file = escaped(ty.file);
+                let (type_file, type_name) = (escaped(ty.file), escaped(ty.qualified_name));
                 for implementor in &answer.found {
                     let symbol = implementor.symbol;
                     lines.push(format!(
                         "{}\t{}\t{}\t{}\t{}\t{}\t0\t{}",
                         escaped(symbol.file),
-                        symbol.qualified_name,
+                        escaped(symbol.qualified_name),
                         symbol.line,
                         type_file,
-                        ty.qualified_name,
+                        type_name,
                         ty.line,
                         symbol.line
                     ));
@@ -92,7 +62,6 @@ fn main() {
         .collect();
     eprintln!("queried in {:.2}s", queried.elapsed().as_secs_f64());
 
-    let mut out = BufWriter::new(std::fs::File::create(&out_path).expect("the output file"));
     let (mut pairs, mut types) = (0usize, 0usize);
     for (lines, file_types) in per_file {
         types += file_types;
@@ -103,11 +72,4 @@ fn main() {
     }
     out.flush().expect("the output file");
     eprintln!("pairs={pairs} types={types}");
-}
-
-fn escaped(text: &str) -> Cow<'_, str> {
-    if !text.contains(['\t', '\n', '\r']) {
-        return Cow::Borrowed(text);
-    }
-    Cow::Owned(text.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
 }

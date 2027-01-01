@@ -5,86 +5,50 @@
 //! reads as 0. It asks `find_references`' query per definition, as `sites` does, so it costs what a `sites` dump
 //! costs.
 //!
-//! usage: ambiguous <root> <out.tsv> [language[,language...]=rust]
+//! usage: ambiguous <root> <out.tsv> <language[,language...]>
 //! out.tsv: file \t qn \t line \t ambiguous \t calls \t uses [\t site]...
 //! Each site is `kind:file:line`, kind `call` or a use's access (read, write, update, type), the first 20 the answer
-//! lists in its order, as kartta-mcp's `AMBIGUOUS_LISTED` caps them. A backslash, tab, line feed or carriage return
-//! inside a file or a qn is written as `\\`, `\t`, `\n` or `\r`, as the `unbound` bin writes them.
+//! lists in its order, as kartta-mcp's `AMBIGUOUS_LISTED` caps them. `family.rs` states the arguments, the progress and
+//! the escapes that the dumps share.
 //! stderr: build time, the rows, the sums of the three counts, and `unsplit=`, the rows whose calls and uses do not add
 //! up to the count.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::io::{BufWriter, Write};
-use std::time::Instant;
+use std::io::Write;
 
-use kartta::{BuildOptions, Definition, Engine, Graph, IgnoreSources, Selector, SiteQuery};
-use rayon::prelude::*;
+use kartta::{Definition, Graph, Selector, SiteQuery};
+
+use crate::family::{Family, each_file, escaped};
+
+mod family;
 
 const LISTED: usize = 20;
 
 fn main() {
-    let usage = "usage: ambiguous <root> <out.tsv> [language,...]";
-    let mut args = std::env::args().skip(1);
-    let root = args.next().expect(usage);
-    let out_path = args.next().expect(usage);
-    let names = args.next().unwrap_or_else(|| "rust".to_owned());
-    let names: Vec<&str> = names.split(',').collect();
-
-    let mut options = BuildOptions::default();
-    options.ignore_sources = IgnoreSources::InTree;
-    let started = Instant::now();
-    let languages = kartta_languages::select(&names).expect("known languages");
-    let outcome = Engine::build(std::path::Path::new(&root), &options, languages, None).expect("build");
-    assert!(
-        outcome.errors.is_empty(),
-        "{} build errors, the first {:?}",
-        outcome.errors.len(),
-        outcome.errors.first()
-    );
-    let engine = outcome.engine;
-    eprintln!("built in {:.2}s", started.elapsed().as_secs_f64());
-
-    let family = engine
-        .languages()
-        .find(|&(name, _)| name == names[0])
-        .map_or(names[0].to_owned(), |(_, family)| family.to_owned());
-    let Some((_, graph)) = engine.graphs().find(|(name, _)| *name == family) else {
-        eprintln!("no {family} graph");
-        return;
-    };
-
-    let paths: Vec<String> = engine
-        .index()
-        .entries()
-        .map(|entry| entry.path().to_owned())
-        .filter(|path| engine.graph_of(path).is_some_and(|(name, _)| name == family))
-        .collect();
-    let per_file: Vec<Vec<(String, [usize; 3])>> = paths
-        .par_iter()
-        .map(|path| {
-            let mut rows = Vec::new();
-            let mut seen = HashSet::new();
-            for definition in graph.outline(path).unwrap_or_default() {
-                if seen.insert((definition.line, definition.qualified_name)) {
-                    rows.extend(row(graph, path, &definition));
-                }
-            }
-            rows
-        })
-        .collect();
-
-    let mut out = BufWriter::new(std::fs::File::create(&out_path).expect("the output file"));
+    let (family, mut out, _) = Family::from_args("usage: ambiguous <root> <out.tsv> <language[,language...]>");
+    let graph = family.graph();
     let (mut rows, mut sums, mut unsplit) = (0usize, [0usize; 3], 0usize);
-    for (row, [ambiguous, calls, uses]) in per_file.into_iter().flatten() {
-        rows += 1;
-        sums[0] += ambiguous;
-        sums[1] += calls;
-        sums[2] += uses;
-        unsplit += usize::from(calls + uses != ambiguous);
-        writeln!(out, "{row}").expect("the output file");
-    }
+    let read = |path: &str| {
+        let mut rows = Vec::new();
+        let mut seen = HashSet::new();
+        for definition in graph.outline(path).unwrap_or_default() {
+            if seen.insert((definition.line, definition.qualified_name)) {
+                rows.extend(row(graph, path, &definition));
+            }
+        }
+        rows
+    };
+    each_file(&family.files(), read, |_, found| {
+        for (row, [ambiguous, calls, uses]) in found {
+            rows += 1;
+            sums[0] += ambiguous;
+            sums[1] += calls;
+            sums[2] += uses;
+            unsplit += usize::from(calls + uses != ambiguous);
+            writeln!(out, "{row}").expect("the output file");
+        }
+    });
     out.flush().expect("the output file");
     eprintln!(
         "rows={rows} ambiguous={} calls={} uses={} unsplit={unsplit}",
@@ -115,16 +79,4 @@ fn row(graph: &Graph, path: &str, definition: &Definition<'_>) -> Option<(String
         write!(row, "\t{kind}:{}:{}", escaped(site.site_of.file), site.line).expect("a String");
     }
     Some((row, [references.ambiguous, calls, uses]))
-}
-
-fn escaped(text: &str) -> Cow<'_, str> {
-    if !text.contains(['\\', '\t', '\n', '\r']) {
-        return Cow::Borrowed(text);
-    }
-    Cow::Owned(
-        text.replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r"),
-    )
 }

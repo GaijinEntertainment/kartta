@@ -5,11 +5,11 @@ between.
 usage: harness edges unbound <base.tsv> <tip.tsv> [--show added|removed|moved] [--reason REGEX] [--sample N] [--seed S]
                              [--root TREE] [--edges <base-edges.tsv> <tip-edges.tsv>]
 
-A row is `reason, path:line, caller, callee, receiver`, each field escaped as the `unbound` bin's header says. A site is
-keyed by its path, line, callee and receiver, so a renamed caller keeps its site, and the calls of one key on one line
-pair up by caller, then by reason. Counts the sites each side holds, those that kept their reason, moved to another
-reason, added (they miss in tip alone) and removed (they miss in base alone), then the count of each move
-`base -> tip`, where `-` is the side on which the site misses nothing: it binds, or no call is recorded there.
+A row is `reason, path:line, caller, callee, receiver`, its cells escaped as `crates/edges/src/family.rs` says. A site
+is keyed by its path, line, callee and receiver, so a renamed caller keeps its site, and the calls of one key on one
+line pair up by caller, then by reason. Counts the sites each side holds, those that kept their reason, moved to another
+reason, added (they miss in tip alone) and removed (they miss in base alone), then the count of each move `base -> tip`,
+where `-` is the side on which the site misses nothing: it binds, or no call is recorded there.
 
 --show picks the pool, `added` by default, that --reason narrows to the moves it matches (as `Ambiguous -> -`) and
 --sample N draws from, seeded, every site when N is past the pool; the sample's first line names its pool and size.
@@ -25,14 +25,9 @@ import random
 import re
 from collections import Counter, defaultdict
 
-from delta import load, source_line
+from delta import load, source_line, unescaped
 
-UNESCAPES = {"\\\\": "\\", "\\t": "\t", "\\n": "\n", "\\r": "\r"}
 NONE = "-"
-
-
-def unescaped(field):
-    return re.sub(r"\\[\\tnr]", lambda match: UNESCAPES[match.group()], field)
 
 
 def sites(path):
@@ -105,7 +100,7 @@ def last_word(name):
 def misses_by_line(held):
     lines = defaultdict(set)
     for (place, line, callee, _), rows in held.items():
-        site, word = (unescaped(place), line), last_word(callee)
+        site, word = (unescaped(place), line), last_word(unescaped(callee))
         for reason, _ in rows:
             lines[site].add((reason, word))
     return lines

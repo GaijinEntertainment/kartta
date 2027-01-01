@@ -27,7 +27,7 @@ import random
 import re
 from collections import Counter, defaultdict, deque
 
-from delta import fmt, load
+from delta import cells, fmt, load
 
 CLASSES = ("same_file", "reached", "via_includer", "unreached")
 DIRECTIVE = re.compile(r'^\s*#\s*(?:include|include_next|import)\s*[<"]([^>"]+)[>"]')
@@ -40,7 +40,7 @@ class Includes:
         self.ids, self.files, self.out, self.into = {}, [], [], []
         with open(path, encoding="utf-8") as handle:
             for line in handle:
-                parts = line.rstrip("\n").split("\t")
+                parts = cells(line)
                 if len(parts) == 8 and parts[1] == "includes":
                     includer, included = self.id(parts[0]), self.id(parts[3])
                     self.out[includer].append(included)

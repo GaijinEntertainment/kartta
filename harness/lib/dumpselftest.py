@@ -22,6 +22,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agentevalselftest import install  # noqa: E402 -- a sibling module
@@ -129,6 +130,13 @@ class SameBySource(unittest.TestCase):
     def test_a_shared_crate_dumps_every_family(self):
         head = self.change("crates/kartta-graph/src/lib.rs")
         self.assertEqual(self.dumped(self.base, head), ({"kartta-graph"}, set(self.families.FAMILIES)))
+
+    def test_the_module_the_family_bins_share_keys_their_dumps_and_no_measuring_bin(self):
+        import dumpcache
+        before = {name: dumpcache.source_digest(name) for name in ("edges", "extract")}
+        with mock.patch.object(dumpcache, "SHARED", dumpcache.SOURCES["merge"]):
+            self.assertNotEqual(dumpcache.source_digest("edges"), before["edges"])
+            self.assertEqual(dumpcache.source_digest("extract"), before["extract"])
 
     def test_bisect_dumps_only_commits_that_change_the_family_s_sources_and_names_the_one_that_moved_it(self):
         import familybisect
@@ -353,7 +361,7 @@ if role == "cargo":
     release.mkdir(parents=True, exist_ok=True)
     shutil.copy(program, release / (sys.argv[sys.argv.index("--bin") + 1] + sysconfig.get_config_var("EXE")))
 else:
-    rows = {"0": "", "line-break": "\\n", "self": f"{program}\\tcallee\\n"}
+    rows = {"0": "", "self": f"{program}\\tcallee\\n"}
     out = next(argument for argument in sys.argv if argument.endswith(".partial"))
     Path(out).write_text(rows.get(os.environ.get("STAND_IN_ROWS"), "caller\\tcallee\\n"), newline="\\n")
 """
@@ -362,8 +370,7 @@ else:
 class DumpOne(unittest.TestCase):
     """`dump one` run through the router over a throwaway repository and configuration, with a stand-in cargo whose
     every bin writes its arguments, one per line, to STAND_IN_CALLS, and one row to its output: none under
-    STAND_IN_ROWS=0, a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break, and its
-    own path as the caller, which differs per key, under STAND_IN_ROWS=self.
+    STAND_IN_ROWS=0, and its own path as the caller, which differs per key, under STAND_IN_ROWS=self.
     Under STAND_IN_BUILD_FAILS, the stand-in cargo prints an error and exits 101 before it builds any bin.
     Under STAND_IN_STALL=cargo or STAND_IN_STALL=bin, that stand-in holds the lock file STAND_IN_STALLED and sleeps for
     a minute first."""
@@ -523,32 +530,18 @@ class DumpOne(unittest.TestCase):
         self.assertIsNone(called)
         self.assertEqual(list((self.root / "cache" / "dumps" / self.key / "bin").glob("sites-*")), [])
 
-    def test_unbound_dumps_with_its_languages_before_its_output(self):
-        tree = self.tree("unbound")
-        done, called = self.dump(tree, "--bin", "unbound", "--language", "rust")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(called[:2], [str(tree), "rust"])
-        self.assertTrue(called[2].endswith(".partial"), called)
-        dumped = Path(done.stdout.splitlines()[-1])
-        self.assertTrue(dumped.is_file() and dumped.suffix == ".tsv", done.stdout)
-
-    def test_defs_dumps_its_family_after_its_output(self):
-        tree = self.tree("defs")
-        done, called = self.dump(tree, "--bin", "defs", "--language", "rust")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(called), 3, called)
-        self.assertEqual(called[0], str(tree))
-        self.assertTrue(called[1].endswith(".partial"), called)
-        self.assertEqual(called[2], "rust")
-
-    def test_calls_dumps_its_family_after_its_output(self):
-        tree = self.tree("calls")
-        done, called = self.dump(tree, "--bin", "calls", "--language", "rust")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(called), 3, called)
-        self.assertEqual(called[0], str(tree))
-        self.assertTrue(called[1].endswith(".partial"), called)
-        self.assertEqual(called[2], "rust")
+    def test_a_bin_is_given_the_tree_its_output_and_then_its_languages(self):
+        tree = self.tree("arguments")
+        for name in ("unbound", "defs", "calls"):
+            with self.subTest(bin=name):
+                done, called = self.dump(tree, "--bin", name, "--language", "rust")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(len(called), 3, called)
+                self.assertEqual(called[0], str(tree))
+                self.assertTrue(called[1].endswith(".partial"), called)
+                self.assertEqual(called[2], "rust")
+                dumped = Path(done.stdout.splitlines()[-1])
+                self.assertTrue(dumped.is_file() and dumped.suffix == ".tsv", done.stdout)
 
     def test_a_family_s_languages_in_any_order_or_repeated_share_one_dump(self):
         tree = self.tree("spelled")
@@ -574,12 +567,6 @@ class DumpOne(unittest.TestCase):
             self.assertIn(served, done.stderr)
             self.assertIn(f"the edges dump of {tree} holds 0 rows for --language rust", done.stderr)
             self.assertTrue(Path(done.stdout.splitlines()[-1]).is_file(), done.stdout)
-
-    def test_a_dump_of_a_lone_line_break_warns(self):
-        tree = self.tree("line-break")
-        done, _ = self.dump(tree, "--bin", "unbound", "--language", "rust", STAND_IN_ROWS="line-break")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn(f"the unbound dump of {tree} holds 0 rows for --language rust", done.stderr)
 
     def test_a_dump_with_rows_does_not_warn(self):
         done, _ = self.dump(self.tree("rows"))

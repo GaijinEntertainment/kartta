@@ -5,67 +5,31 @@
 //! any depth, listing at most `LISTED`. A type with no implementor and no blanket impl has no row, so a missing row
 //! reads as 0.
 //!
-//! usage: implementations <root> <out.tsv> [language[,language...]=rust]
+//! usage: implementations <root> <out.tsv> <language[,language...]>
 //! out.tsv: file \t qn \t line \t kind \t listed \t total \t by_method_set [\t blanket:file:line]...
 //! listed is at most `LISTED`; total counts every implementor within the depth; by_method_set counts the listed ones
 //! that name the type nowhere. Each blanket impl is one column, in path order.
 //! stderr: build time, the rows, and the sums of listed, total and blanket impls.
-//! A tab, line feed or carriage return inside a path is written as `\t`, `\n` or `\r`, so each row keeps its field
-//! count; a backslash is written as it is, so a reader that takes a path field as written reads every other path.
+//! `family.rs` states the arguments and the escapes that the dumps share.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::io::{BufWriter, Write};
-use std::time::Instant;
+use std::io::Write;
 
-use kartta::{BuildOptions, Definition, Engine, Graph, IgnoreSources, Selector, is_parent};
+use kartta::{Definition, Graph, Selector, is_parent};
 use rayon::prelude::*;
+
+use crate::family::{Family, escaped};
+
+mod family;
 
 /// The implementors kartta-mcp's `find_usages` reads per type, its `IMPLEMENTORS`.
 const LISTED: usize = 500;
 
 fn main() {
-    let usage = "usage: implementations <root> <out.tsv> [language,...]";
-    let mut args = std::env::args().skip(1);
-    let root = args.next().expect(usage);
-    let out_path = args.next().expect(usage);
-    let names = args.next().unwrap_or_else(|| "rust".to_owned());
-    let names: Vec<&str> = names.split(',').collect();
-
-    let mut options = BuildOptions::default();
-    options.ignore_sources = IgnoreSources::InTree;
-    let started = Instant::now();
-    let languages = kartta_languages::select(&names).expect("known languages");
-    let outcome = Engine::build(std::path::Path::new(&root), &options, languages, None).expect("build");
-    assert!(
-        outcome.errors.is_empty(),
-        "{} build errors, the first {:?}",
-        outcome.errors.len(),
-        outcome.errors.first()
-    );
-    let engine = outcome.engine;
-    eprintln!("built in {:.2}s", started.elapsed().as_secs_f64());
-
-    let family = engine
-        .languages()
-        .find(|&(name, _)| name == names[0])
-        .map_or(names[0].to_owned(), |(_, family)| family.to_owned());
-    let Some((_, graph)) = engine.graphs().find(|(name, _)| *name == family) else {
-        eprintln!("no {family} graph");
-        return;
-    };
-    let index = engine.index();
-    let mut reader = index.paths();
-    let paths: Vec<String> = (0..index.len())
-        .filter_map(|at| {
-            let path = reader.get(at);
-            engine
-                .graph_of(path)
-                .is_some_and(|(name, _)| name == family)
-                .then(|| path.to_owned())
-        })
-        .collect();
+    let (family, mut out, _) = Family::from_args("usage: implementations <root> <out.tsv> <language[,language...]>");
+    let graph = family.graph();
+    let paths = family.files();
     let per_file: Vec<Vec<(String, [usize; 3])>> = paths
         .par_iter()
         .map(|path| {
@@ -80,7 +44,6 @@ fn main() {
         })
         .collect();
 
-    let mut out = BufWriter::new(std::fs::File::create(&out_path).expect("the output file"));
     let (mut rows, mut sums) = (0usize, [0usize; 3]);
     for (row, counts) in per_file.into_iter().flatten() {
         rows += 1;
@@ -117,7 +80,7 @@ fn row(graph: &Graph, definition: &Definition<'_>) -> Option<(String, [usize; 3]
     let mut row = format!(
         "{}\t{}\t{}\t{}\t{}\t{}\t{by_method_set}",
         escaped(ty.file),
-        ty.qualified_name,
+        escaped(ty.qualified_name),
         ty.line,
         ty.kind,
         answer.found.len(),
@@ -127,11 +90,4 @@ fn row(graph: &Graph, definition: &Definition<'_>) -> Option<(String, [usize; 3]
         write!(row, "\tblanket:{}:{}", escaped(blanket.file), blanket.line).expect("a String");
     }
     Some((row, [answer.found.len(), answer.total, answer.blanket_impls.len()]))
-}
-
-fn escaped(text: &str) -> Cow<'_, str> {
-    if !text.contains(['\t', '\n', '\r']) {
-        return Cow::Borrowed(text);
-    }
-    Cow::Owned(text.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r"))
 }

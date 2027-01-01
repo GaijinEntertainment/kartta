@@ -84,7 +84,7 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   43.6-46.7 s against 44.1-48.4 s, 1,342-1,522 against 1,297-1,387 MiB. The server's extra steps show in none of them,
   and its 0.4 to 0.8% fewer instructions are unexplained; its start counts in its instructions and peak, not in
   `parity perf`'s seconds. `parity perf` times the build from the client and prints MiB; `time ab` times the whole
-  process and prints MB (10^6 bytes). `build-time` builds Rust alone unless given languages: name all 24 to compare it
+  process and prints MB (10^6 bytes). `build-time` builds the languages that it is given: name all 24 to compare it
   with the server.
 - The first call of a server session runs slower than the next: time a call with `parity call --repeat 3` and read the
   later ones.

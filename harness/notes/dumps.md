@@ -22,17 +22,21 @@
   a dump's JS/TS rows lists the files the extraction reads as scripts, with the declaration files (`.d.ts`, `.d.mts`,
   `.d.cts`), which read `false` too (#1627).
 - `dump one <rev|checkout> --bin B --print-bin` builds a measuring bin and prints its path: `extract <file>...` (a
-  file's raw extraction, printed whole), `extract-time`, `build-time <root> [languages]` (one build and no query; it
-  builds Rust only unless given languages), `dhat <root> [cache-dir]`, `resolution <root> <languages> <runs>`,
-  `resolver`, `warm`, `follow`, `refresh`, `whole <root> <rounds>` and `unbound <root> <languages> <out.tsv>` (each
-  unbound call site of the family's graph with its reason: `edges unbound` over two sides counts the sites whose reason
-  moved), `fingerprints` (each shipped language's fingerprint and `kartta-lang`'s, to diff two revisions'),
+  file's raw extraction, printed whole), `extract-time`, `build-time <root> <languages>` (one build and no query),
+  `dhat <root> [cache-dir]`, `resolution <root> <languages> <runs>`, `resolver`, `warm`, `follow`, `refresh`,
+  `whole <root> <rounds>` and `unbound <root> <out.tsv> <languages>` (each unbound call site of the family's graph with
+  its reason: `edges unbound` over two sides counts the sites whose reason moved), `fingerprints` (each shipped
+  language's fingerprint and `kartta-lang`'s, to diff two revisions'),
   `fsindex <root> <cache-dir|none> <runs> [--skip-merge]` (kartta-fs index builds alone, with a content index and,
   unless `none`, a content cache) and `merge <cache-dir> <rounds> [ttl-seconds]` (`Store::merge` alone, over a copy of a
-  cache directory no build writes meanwhile). Each bin's header in `crates/edges/src` states its output. `languages`
-  are one family's, comma-separated, as `--language` takes them. The `edges` and `sites` bins, run by hand as
-  `<bin> <root> <out.tsv> <languages> <ms.tsv>`, also write each file's query time in milliseconds, to find the files a
-  long dump spends its time on.
+  cache directory no build writes meanwhile). Each bin's header in `crates/edges/src` states its output. `languages` are
+  one family's, comma-separated, as `--language` takes them.
+- Every bin that dumps one family runs by hand as `<bin> <root> <out.tsv> <languages>`, and ends with its usage and
+  status 2 where one of them is missing. Each escapes the cells of its rows in one way, which
+  `crates/edges/src/family.rs` states for a reader outside the harness. `edges`, `sites`, `ambiguous` and `calls` write
+  on stderr every ten seconds how many files they have read, and `dump one` names the file that holds a running bin's
+  stderr. The `edges` and `sites` bins, given `<ms.tsv>` after the languages, also write each file's query time in
+  milliseconds, to find the files a long dump spends its time on.
 - `dump many [--bin B --language L --threads N] <side>=<rev|checkout>... -- <tree>...` runs `one` for every side and
   tree and prints one tab-separated `<side> <tree> <dump>` line each, `<side> <tree> FAILED` for a side that failed.
   A line on stderr names each side and tree as its dump starts, so a dump that runs for an hour shows it is alive, and
@@ -101,9 +105,9 @@
 
 ## Traps
 
-- `--language` takes kartta's language names: C and C++ are one language, `cpp`, and `c,cpp` panics the bin.
-  TypeScript is `typescript,tsx,javascript`: `tsx` is a language of its own, and a list without it hides every `.tsx`
-  site. A family name such as `jsts` panics the bin. A bin that fails ends `dump one` with the last lines of its log.
+- `--language` takes kartta's language names: C and C++ are one language, `cpp`, and the bin refuses `c,cpp`. TypeScript
+  is `typescript,tsx,javascript`: `tsx` is a language of its own, and a list without it hides every `.tsx` site. The bin
+  refuses a family name such as `jsts` too. A bin that fails ends `dump one` with the last lines of its log.
 - `--bin extracts` reads every language whatever `--language` says, so its dump is named `-all`. Over a commit, filter
   `dump many`'s output with `rg '^(base|tip)\t'` and run `symbols extracts` once per tree.
 - `dump one` keeps a bin's stderr beside the dump in `<dump>.log`, the dump's whole file name with `.log` added after

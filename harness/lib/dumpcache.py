@@ -46,7 +46,7 @@ again.
 The measuring bins are not cached: --print-bin prints the built binary's path to run by hand.
   extract       a file's raw extraction, printed whole or a row per record, with no build: extract [--rows] <file>...
   extract-time  extraction alone, per language and round: extract-time <root> [rounds] [language,...]
-  build-time    one build and no query, to run under harness time ab: build-time <root> [language,...]
+  build-time    one build and no query, to run under harness time ab: build-time <root> <language,...>
   dhat          the heap of one build: [DHAT_OUT=<profile.json>] dhat <root> [cache-dir]; compare with harness time dhat
   resolution    resolving one family's graph again: resolution <root> <language[,language...]> <runs>
   resolver      the Rust resolver alone: resolver <root> <runs>
@@ -122,6 +122,7 @@ SOURCES = {
 DUMPS = {"edges", "sites", "implementors", "includes", "extracts", "ambiguous", "unbound", "defs", "implementations",
          "calls"}
 PER_FAMILY = DUMPS - {"extracts"}
+SHARED = EDGES / "src" / "family.rs"
 # only what the bins build from keys a commit or a checkout, so an ADR or README edit reuses the built bins
 BUILT_FROM = ["--", "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]
 
@@ -150,6 +151,12 @@ def tree_state(tree):
     files = sorted(path for path in tree.rglob("*") if path.is_file())
     listing = "".join(f"{path.relative_to(tree)} {path.stat().st_size} {path.stat().st_mtime_ns}\n" for path in files)
     return f"files {digest(listing, 16)}\n"
+
+
+def source_digest(bin_name):
+    """What keys a built bin and its dumps: its source, with the module that the bins of one family share."""
+    shared = SHARED.read_text() if bin_name in PER_FAMILY else ""
+    return digest(SOURCES[bin_name].read_text() + shared, 10)
 
 
 def manifest(checkout):
@@ -263,9 +270,8 @@ def resolve(rev):
 
 def binary(key, source_of, bin_name, threads):
     revision = CACHE / key
-    source = SOURCES[bin_name].read_text()
     exe = sysconfig.get_config_var("EXE")
-    built = revision / "bin" / f"{bin_name}-{digest(source, 10)}{exe}"
+    built = revision / "bin" / f"{bin_name}-{source_digest(bin_name)}{exe}"
     if built.exists():
         return built
     with locked(CACHE / ".build.lock"):
@@ -389,9 +395,8 @@ def main():
         os.utime(revision)
         return
     tree = tree_root(args.tree)
-    source = SOURCES[args.bin].read_text()
     language = family_languages(args.language) if args.bin in PER_FAMILY else "all"
-    name = f"{args.bin}-{digest(source, 10)}-{tree.name}-{digest(str(tree), 8)}-{language.replace(',', '+')}.tsv"
+    name = f"{args.bin}-{source_digest(args.bin)}-{tree.name}-{digest(str(tree), 8)}-{language.replace(',', '+')}.tsv"
     out = revision / name
     recorded = revision / f"{name}.tree"
     state = tree_state(tree)
@@ -405,13 +410,11 @@ def main():
             if not is_current():
                 recorded.unlink(missing_ok=True)
                 partial = out.with_suffix(".partial")
-                if args.bin == "unbound":
-                    command = [str(built), str(tree), language, str(partial)]
-                else:
-                    command = [str(built), str(tree), str(partial)] + ([language] if args.bin in PER_FAMILY else [])
+                command = [str(built), str(tree), str(partial)] + ([language] if args.bin in PER_FAMILY else [])
                 env = dict(os.environ, RAYON_NUM_THREADS=str(args.threads))
                 started = time.monotonic()
                 log_path = revision / f"{name}.log"
+                print(f"dumping; the bin's stderr goes to {log_path}", file=sys.stderr)
                 with log_path.open("w") as log:
                     run = subprocess.run(command, check=False, env=env, stderr=log)
                 if run.returncode != 0:
@@ -426,8 +429,7 @@ def main():
     log = revision / f"{name}.log"
     if log.exists():
         sys.stderr.write(log.read_text())
-    # constraint: the unbound bin writes a lone line break for no row, the other dump bins an empty file
-    if out.stat().st_size <= 1:
+    if out.stat().st_size == 0:
         print(f"dump one: the {args.bin} dump of {tree} holds 0 rows for --language {language}; a tree with no file "
               "of those languages dumps none", file=sys.stderr)
     print(out)

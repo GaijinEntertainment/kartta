@@ -46,6 +46,19 @@ from pathlib import Path
 
 # constraint: a `sites` row of nine columns holds its access last, which no kind label but `type` spells
 ACCESSES = ("read", "write", "update")
+UNESCAPES = {"\\\\": "\\", "\\t": "\t", "\\n": "\n", "\\r": "\r"}
+CONTROLS = str.maketrans({"\t": "\\t", "\n": "\\n", "\r": "\\r"})
+
+
+def unescaped(field):
+    """A dump's cell as the source spells it, read back from the escapes `crates/edges/src/family.rs` states."""
+    return re.sub(r"\\[\\tnr]", lambda match: UNESCAPES[match.group()], field)
+
+
+def cells(line):
+    """A dump's row, each of its cells read back from its escapes."""
+    row = line.rstrip("\n").split("\t")
+    return [unescaped(cell) for cell in row] if "\\" in line else row
 
 
 def load(path, rows=None):
@@ -54,7 +67,7 @@ def load(path, rows=None):
     edges = {}
     with open(path, encoding="utf-8") as handle:
         for line in handle:
-            parts = line.rstrip("\n").split("\t")
+            parts = cells(line)
             if len(parts) == 9 and parts[8] in ACCESSES:
                 sys.exit(f"{path}: a `sites` dump without the kind column, written before it; dump it again")
             if len(parts) in (8, 9):
@@ -73,7 +86,8 @@ def load(path, rows=None):
 def fmt(key, confidence, line):
     caller_file, caller, _, callee_file, callee, callee_line = key[:6]
     access = f" {key[7]}" if len(key) == 8 else ""
-    return f"{confidence:>3} {caller_file}:{line} {caller} ->{access} {callee} @ {callee_file}:{callee_line}"
+    text = f"{confidence:>3} {caller_file}:{line} {caller} ->{access} {callee} @ {callee_file}:{callee_line}"
+    return text.translate(CONTROLS)
 
 
 def by_site(edges):
@@ -103,7 +117,6 @@ def source_line(root, path, line):
 
 
 INCLUDE_WORD = re.compile(r"\b(include|require|import|use)")
-UNESCAPES = {"\\\\": "\\", "\\t": "\t", "\\n": "\n", "\\r": "\r"}
 
 
 def pair_line(root, key, line):
@@ -126,7 +139,6 @@ def pair_line(root, key, line):
     return named or "?"
 
 
-ESCAPED = {"t": "\t", "n": "\n", "r": "\r"}
 NAME_END = re.compile(r"[^.:#\\]+$")
 TYPE_ARGUMENTS = re.compile(r"(?:::)?<[^<>]*>")
 OWNER_END = re.compile(r"(::|\.|#)[^.:#]*$")
@@ -153,10 +165,6 @@ def extracted(bin_path, root, paths):
             rows.setdefault(unescaped(parts[0]), []).append(
                 (parts[1], unescaped(parts[2]), unescaped(parts[3]), int(parts[4]), fields))
     return rows
-
-
-def unescaped(cell):
-    return re.sub(r"\\(.)", lambda found: ESCAPED.get(found[1], found[1]), cell)
 
 
 def last_name(name):
@@ -249,11 +257,6 @@ def renames(base_rows, head_rows, base, head):
     return found
 
 
-def unescaped(field):
-    """A `defs` field as the source spells it, read back from the escapes the bin writes it with."""
-    return re.sub(r"\\[\\tnr]", lambda match: UNESCAPES[match.group()], field)
-
-
 def spans(path):
     """Each definition of a `defs` dump by its file, qualified name and start line, as `edges` keys a caller, with the
     line it ends on: the latest, where several definitions share the key; and the keys several definitions share, of
@@ -261,9 +264,9 @@ def spans(path):
     found, shared = {}, set()
     with open(path, encoding="utf-8") as handle:
         for line in handle:
-            parts = line.rstrip("\n").split("\t")
+            parts = cells(line)
             if len(parts) == 5:
-                key = (unescaped(parts[0]), unescaped(parts[1]), parts[3])
+                key = (parts[0], parts[1], parts[3])
                 if key in found:
                     shared.add(key)
                 found[key] = max(found.get(key, 0), int(parts[4]))
@@ -428,7 +431,7 @@ def main():
             if largest:
                 print(f"{show} by {label}:")
                 for name, count in Counter(part(key) for key in pool).most_common(largest):
-                    print(f"  {count:>6} {name}")
+                    print(f"  {count:>6} {name}".translate(CONTROLS))
         if not args.sample:
             continue
         other = by_site(base) if show == "added" else by_site(head) if show == "removed" else None
