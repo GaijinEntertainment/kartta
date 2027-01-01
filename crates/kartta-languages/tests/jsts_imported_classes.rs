@@ -900,6 +900,50 @@ export function looped(api: Loop): number {
 }
 
 #[test]
+fn a_call_on_an_alias_of_any_binds_as_one_on_a_value_of_any() {
+    let user = "import type { Again, Loose, Written } from './names';
+
+export class Circle {
+  area(): number {
+    return 1;
+  }
+
+  plain(held: any): number {
+    return held.area();
+  }
+
+  alias(held: Loose): number {
+    return held.area();
+  }
+
+  again(held: Again): number {
+    return held.area();
+  }
+
+  written(held: Written): number {
+    return held.area();
+  }
+}
+";
+    let names = "export type Loose = any;\nexport type Again = Loose;\n\
+                 export type Written = { size: number };\n";
+    let (_tree, engine) = build(&[("app/names.ts", names), ("app/user.ts", user)]);
+
+    for (caller, confidence) in [
+        ("plain", confidence::FIRST_PARTY),
+        ("alias", confidence::FIRST_PARTY),
+        ("again", confidence::FIRST_PARTY),
+        ("written", confidence::SAME_FILE),
+    ] {
+        assert_eq!(
+            bound(&engine, "app/user.ts", (caller, "area")),
+            Ok(("app/user.ts", "Circle.area", confidence)),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
 fn a_class_that_a_body_declares_hides_the_import_of_its_name_inside_that_body_alone() {
     let user = "import { Api } from '../two/api';
 

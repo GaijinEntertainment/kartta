@@ -2411,7 +2411,7 @@ impl<'g> Cascade<'g> {
                     };
                 }
                 Some(member) => declaring = Some((name, member)),
-                None => undeclaring = undeclaring.or(Some(name)),
+                None => undeclaring = undeclaring.filter(|_| name != Str::EMPTY).or(Some(name)),
             }
         }
         let bound = declaring.map(|(_, member)| member);
@@ -2468,7 +2468,8 @@ impl<'g> Cascade<'g> {
     // constraint: a type alias is the type it names and no new one (`src/compiler/checker.ts:13500`,
     // getDeclaredTypeOfTypeAlias), and what it names beside the types of the graph is not recorded
     /// The types that `union` names where `site` spells it, of the kinds `meaning` admits, those outside the graph
-    /// left out; past an alias, the types it names in its own file.
+    /// left out; past an alias, the types it names in its own file. Past an alias of `any` follows the empty name, that
+    /// of a value of no known type, with no type.
     pub(crate) fn held_types(&self, site: SymbolAt, union: Str, meaning: Meaning) -> Vec<HeldType> {
         let strings = &self.graph.strings;
         let mut held: Vec<HeldType> = types_of(strings.resolve(union))
@@ -2487,7 +2488,16 @@ impl<'g> Cascade<'g> {
             let Some(named) = self.graph.file(alias.file).value_types(alias.index) else {
                 continue;
             };
-            let meant: Vec<HeldType> = types_of(strings.resolve(named))
+            let named = strings.resolve(named);
+            if named == "| ?" {
+                held.push(HeldType {
+                    name: Str::EMPTY,
+                    types: Vec::new(),
+                    tier,
+                });
+                continue;
+            }
+            let meant: Vec<HeldType> = types_of(named)
                 .filter_map(|written| self.type_in_the_graph(alias, written, meaning))
                 .filter(|meant| held.iter().all(|other| other.types != meant.types))
                 .map(|meant| HeldType {

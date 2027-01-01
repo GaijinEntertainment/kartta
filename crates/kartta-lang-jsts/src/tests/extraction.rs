@@ -649,6 +649,8 @@ fn an_alias_records_the_types_it_names() {
          type Text = string | undefined;\n\
          type Held<T> = T;\n\
          type Written = { area(): number };\n\
+         type Loose = any;\n\
+         type Unread = unknown;\n\
          type Frozen = Readonly<Kartta>;\n",
     );
 
@@ -656,7 +658,8 @@ fn an_alias_records_the_types_it_names() {
     assert_eq!(value_types("One"), ["| Kartta"]);
     assert_eq!(value_types("Taken"), ["| ns.Shape"]);
     assert_eq!(value_types("Several"), ["| Kartta | ns.Shape | ?"]);
-    for name in ["Text", "Held", "Written", "Frozen"] {
+    assert_eq!(value_types("Loose"), ["| ?"]);
+    for name in ["Text", "Held", "Written", "Unread", "Frozen"] {
         assert!(value_types(name).is_empty(), "{name}");
     }
 }
