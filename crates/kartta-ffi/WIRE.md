@@ -46,7 +46,8 @@ is no substitute: its `-lunwind` fails on Alpine, where gcc brings the unwinder.
 - A count left out of an answer reads as 0, except `fuzzy_total`, `matched`, `total_files`, `total_lines` and a
   [`DeadCode`](#deadcode)'s `exported`, whose fields say when they are counted: there, absent means not counted.
 - A count holds what the graph records, so 0 does not show that nothing uses a symbol: a language records only some
-  uses, and `type_uses_unrecorded` and `data_uses_unrecorded` name where it records none of a kind.
+  uses. `type_uses_unrecorded` and `data_uses_unrecorded` name where it records none of a kind, and
+  `some_uses_unrecorded` a field without a recorded use where it records some.
 - `version` and `merge_cache` need no build and read nothing the handle holds. Every other method but `build` and
   `cancel` asks what the last finished build made, and
   answers `not_built` or `building` when there is none. `fuzzy`, `glob`, `grep`, `list` and `stats` also answer from the
@@ -957,6 +958,10 @@ The fields of [`References`](#references), and:
   function body. No graph records the reads and writes of such a local, a function's uses as a value and a type's uses
   as a type or a value among them. `sites` then hold only uses that spell the name as something else, such as a call,
   never one of its reads or writes, so an empty `sites` does not show that nothing uses it.
+- `some_uses_unrecorded` (boolean, optional): Present, and true, when `symbol` is a field, its graph records only some
+  uses of a field, and the answer holds none of the access kept: `total` and `below_confidence` are 0 and `file_scope`
+  is absent. Code can use the field in a form the graph does not record, such as a destructured parameter or a name in
+  a string. Never beside `data_uses_unrecorded`, which says that the graph records no read or write of a field.
 
 ### CandidateView
 

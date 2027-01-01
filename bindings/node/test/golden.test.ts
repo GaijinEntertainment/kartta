@@ -98,6 +98,7 @@ import referencesCandidateLimit from '#golden/references-candidate_limit.json' w
 import referencesFileScope from '#golden/references-file_scope.json' with {type: 'json'};
 import referencesInClosure from '#golden/references-in_closure.json' with {type: 'json'};
 import referencesLocalValue from '#golden/references-local_value.json' with {type: 'json'};
+import referencesSomeUsesUnrecorded from '#golden/references-some_uses_unrecorded.json' with {type: 'json'};
 import referencesSuggestUnmatched from '#golden/references-suggest_unmatched.json' with {type: 'json'};
 import referencesSuggested from '#golden/references-suggested.json' with {type: 'json'};
 import referencesType from '#golden/references-type.json' with {type: 'json'};
@@ -222,6 +223,7 @@ const laterGoldens = {
 	'references-file_scope': referencesFileScope,
 	'references-in_closure': referencesInClosure,
 	'references-local_value': referencesLocalValue,
+	'references-some_uses_unrecorded': referencesSomeUsesUnrecorded,
 	'references-suggest_unmatched': referencesSuggestUnmatched,
 	'references-suggested': referencesSuggested,
 	'references-type': referencesType,

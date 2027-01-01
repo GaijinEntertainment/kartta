@@ -1,0 +1,42 @@
+{
+  "answer": {
+    "ok": {
+      "matches": [
+        {
+          "ambiguous": 0,
+          "below_confidence": 0,
+          "counts": {
+            "calls": 0,
+            "reads": 1,
+            "types": 0,
+            "updates": 0,
+            "writes": 0
+          },
+          "graph": "cpp",
+          "passed_over": 0,
+          "sites": [],
+          "some_uses_unrecorded": true,
+          "symbol": {
+            "end_line": 2,
+            "exported": true,
+            "file": "cpp/stat.c",
+            "kind": "field",
+            "line": 2,
+            "name": "size",
+            "owner": "stat",
+            "qualified_name": "stat::size",
+            "signature": "int size"
+          },
+          "total": 0
+        }
+      ]
+    }
+  },
+  "method": "references",
+  "params": {
+    "access": "write",
+    "lang": "cpp",
+    "limit": 500,
+    "name": "size"
+  }
+}

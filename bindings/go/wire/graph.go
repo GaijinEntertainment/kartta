@@ -396,6 +396,11 @@ type References struct {
 	// then hold only uses that spell the name as something else, such as a call, never one of its reads or writes, so
 	// an empty Sites does not show that nothing uses the symbol.
 	DataUsesUnrecorded bool `json:"data_uses_unrecorded,omitempty"`
+	// SomeUsesUnrecorded is set when Symbol is a field, its graph records only some uses of a field, and the answer holds
+	// none of the access kept: Total and BelowConfidence are 0 and FileScope is empty. Code can use the field in a form
+	// the graph does not record, such as a destructured parameter or a name in a string. It is never set beside
+	// DataUsesUnrecorded.
+	SomeUsesUnrecorded bool `json:"some_uses_unrecorded,omitempty"`
 	// AmbiguousSites lists the first of the calls and uses Ambiguous counts that Access keeps, at most Limit, those in
 	// the files that see Symbol first: its own file, then its package where a package is a directory, then the files
 	// that include or import its file, then the rest, each part by file and line. The order ranks and rules none out.

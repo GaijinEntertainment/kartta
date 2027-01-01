@@ -948,6 +948,13 @@ export type References = {
 	 */
 	data_uses_unrecorded?: boolean;
 	/**
+	 * Present, and `true`, when `symbol` is a field, its graph records only some uses of a field, and the answer holds
+	 * none of the access kept: `total` and `below_confidence` are 0 and `file_scope` is absent. Code can use the field
+	 * in a form the graph does not record, such as a destructured parameter or a name in a string. Never beside
+	 * `data_uses_unrecorded`.
+	 */
+	some_uses_unrecorded?: boolean;
+	/**
 	 * The first of the calls and uses `ambiguous` counts that `access` keeps, at most `limit`, those in the files that
 	 * see `symbol` first: its own file, then its package where a package is a directory, then the files that include or
 	 * import its file, then the rest, each part by file and line. The order ranks and rules none out.
