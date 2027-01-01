@@ -21,7 +21,8 @@ pub struct RawExtraction {
     pub folded_declarations: Vec<FoldedDeclaration>,
     /// The calls in the file, unresolved, except those in `local_calls`.
     pub calls: Vec<CallRef>,
-    /// Calls the language's own scoping binds to a symbol in `local_symbols`, or to their own caller.
+    /// Calls the language's own scoping binds to a symbol of the file: one in `local_symbols`, their own caller, or the
+    /// macro in force where the call stands.
     pub local_calls: Vec<LocalCall>,
     /// Uses of a name outside a call, unresolved; empty for a language that records none.
     pub uses: Vec<UseRef>,
@@ -149,7 +150,8 @@ pub struct Extraction {
     pub folded_declarations: Vec<FoldedDeclaration>,
     /// The calls in the file, unresolved, except those in `local_calls`.
     pub calls: Vec<CallRef>,
-    /// Calls the language's own scoping binds to a symbol in `local_symbols`, or to their own caller.
+    /// Calls the language's own scoping binds to a symbol of the file: one in `local_symbols`, their own caller, or the
+    /// macro in force where the call stands.
     pub local_calls: Vec<LocalCall>,
     /// Uses of a name outside a call, unresolved.
     pub uses: Vec<UseRef>,
@@ -242,10 +244,12 @@ pub struct CallRef {
     /// The one-based line that writes the callee's name, so each call of a chain across several lines has its own,
     /// or the line the call starts on where it writes no name of its callee, as Kotlin's `this(1)`.
     pub line: u32,
-    /// Whether the call binds apart from the definitions other calls of its name bind, under
-    /// [`CallsApart::Marked`](crate::CallsApart::Marked): only a macro, which in a language with no macro leaves a site
-    /// that binds no definition. Rust marks `name!()`, written beside `name()`, and TypeScript a bare call of a
-    /// parameter. False for every other call.
+    /// Whether the call binds apart from the definitions other calls of its name bind. Under
+    /// [`CallsApart::Marked`](crate::CallsApart::Marked), it binds only a macro, which in a language with no macro
+    /// leaves a site that binds no definition: Rust marks `name!()`, written beside `name()`, and TypeScript a bare
+    /// call of a parameter. Under [`CallsApart::PastTheirFile`](crate::CallsApart::PastTheirFile), it binds no
+    /// definition of its own file: HLSL marks a call of a macro's name where no definition of its file is in force.
+    /// False for every other call.
     pub binds_apart: bool,
     /// Whether the call is written as a member call where the language reads a member alone through that form, as
     /// Rust's `x.f()` and C++'s `x.f()` and `p->f()` are: such a call binds no variable, constant, type or constructor.
@@ -346,13 +350,14 @@ impl CallRef {
     }
 }
 
-/// A call the language's own scoping binds to a local symbol in scope, or to its own caller.
+/// A call the language's own scoping binds to a symbol of its file: a local one in scope, its own caller, or the macro
+/// in force where it stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct LocalCall {
     /// The symbol whose body makes the call, or [`FILE_SCOPE`](crate::FILE_SCOPE) at file scope.
     pub site_of: SymbolId,
-    /// The called local, a symbol in the extraction's `local_symbols`, or `site_of` itself.
+    /// The called symbol of the same file.
     pub local: SymbolId,
     /// The one-based line of the call, as [`CallRef::line`] says.
     pub line: u32,

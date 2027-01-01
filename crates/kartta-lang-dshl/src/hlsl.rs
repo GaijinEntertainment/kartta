@@ -1,15 +1,24 @@
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use kartta_lang::{FILE_SCOPE, Language, RawExtraction, Symbol, SymbolId, SymbolKind};
 use kartta_lang_cpp::Cpp;
 
 use crate::copy::{self, Copy};
+use crate::in_force;
 use crate::resolve::HLSL_INCLUDE;
 
 /// The extraction of the HLSL text of `source`, all of it, or the spans `blocks` names alone, as the C++ extraction
-/// reads its copy.
-pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtraction {
-    let Copy { text, declarations } = copy::copy(source, blocks);
+/// reads its copy. `pasted` are the lines of the DSHL macros, whose text stands where they are expanded.
+pub(crate) fn extract(
+    source: &[u8],
+    blocks: Option<&[Range<usize>]>,
+    pasted: &[RangeInclusive<u32>],
+) -> RawExtraction {
+    let Copy {
+        text,
+        declarations,
+        directives,
+    } = copy::copy(source, blocks);
     let mut raw = Cpp::new().extract(&text);
     drop(text);
     for directive in &mut raw.directives {
@@ -39,12 +48,10 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
         symbol.exported |= !local;
     }
 
-    let mut line = 1;
-    let mut counted = 0;
+    let mut line_of = lines(source);
     for declaration in declarations {
         let start = declaration.head.start;
-        line += newlines(&source[counted..start]);
-        counted = start;
+        let line = line_of(start);
         let name = String::from_utf8_lossy(&source[declaration.name]).into_owned();
         // constraint: no call of a function or a method that HLSL defines is recorded, so a macro of its name,
         // `tex2D(a, uv)`, would only take the member calls on a value whose type the graph does not hold
@@ -61,6 +68,10 @@ pub(crate) fn extract(source: &[u8], blocks: Option<&[Range<usize>]>) -> RawExtr
         symbol.signature = Some(head);
         raw.push_symbol(symbol);
     }
+
+    let mut line_of = lines(source);
+    let directives = (directives.into_iter()).map(|(at, directive)| (line_of(at), directive));
+    in_force::bind(&mut raw, source, directives, pasted);
     raw
 }
 
@@ -205,6 +216,16 @@ const OBJECT_TYPES: [&str; 58] = [
     "vk::SampledTexture1DArray", "vk::SampledTexture2D", "vk::SampledTexture2DArray", "vk::SampledTexture2DMS",
     "vk::SampledTexture2DMSArray", "vk::SampledTexture3D", "vk::SampledTextureCUBE", "vk::SampledTextureCUBEArray",
 ];
+
+/// The one-based line of each offset of `source` it is asked for, one after another in the order of the text.
+fn lines(source: &[u8]) -> impl FnMut(usize) -> u32 {
+    let (mut line, mut counted) = (1, 0);
+    move |at| {
+        line += newlines(&source[counted..at]);
+        counted = at;
+        line
+    }
+}
 
 fn newlines(text: &[u8]) -> u32 {
     let lines = text.split(|&byte| byte == b'\n').count();

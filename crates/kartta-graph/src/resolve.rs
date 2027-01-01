@@ -472,7 +472,8 @@ impl<'g> Cascade<'g> {
     fn is_candidate_in(&self, (scope, call): (SymbolAt, &Call), at: SymbolAt) -> bool {
         let file = self.graph.file(at.file);
         let symbol = &file.symbols[at.index as usize];
-        self.is_call_target(symbol)
+        !(at.file == call.file && self.binds_past_its_file(call))
+            && self.is_call_target(symbol)
             && self.is_of_the_call_s_form(call, symbol.kind)
             && !self.names_a_type(call, symbol)
             && self.answers_the_send(call, symbol)
@@ -485,6 +486,11 @@ impl<'g> Cascade<'g> {
                     (symbol.owner.is_some() && SymbolAt::new(at.file, holder) == scope)
                         || (self.reaches_escaped_locals(call) && !is_value(symbol.kind))
                 }))
+    }
+
+    /// Whether `call` binds no definition of its own file, as [`CallsApart::PastTheirFile`] says.
+    const fn binds_past_its_file(&self, call: &Call) -> bool {
+        call.binds_apart && matches!(self.conventions.calls_apart, CallsApart::PastTheirFile)
     }
 
     // constraint: an extension method is a static method whose first parameter takes the value a call on a value is
@@ -529,7 +535,7 @@ impl<'g> Cascade<'g> {
 
     // constraint: a method call calls a method, never the value of a variable or a constant
     const fn is_of_the_call_s_form(&self, call: &Call, kind: SymbolKind) -> bool {
-        (matches!(self.conventions.calls_apart, CallsApart::None)
+        (!matches!(self.conventions.calls_apart, CallsApart::Marked)
             || call.binds_apart == matches!(kind, SymbolKind::Macro))
             && !(call.calls_a_method && is_value(kind))
     }
@@ -2550,7 +2556,7 @@ impl<'g> Cascade<'g> {
                 .collect();
             CandidateSet::Own(Candidates::scanned(named, targets, turned_away))
         };
-        if named.len() < INDEXED_FROM {
+        if named.len() < INDEXED_FROM || self.binds_past_its_file(call) {
             return scoped();
         }
         let shared = self.shared_candidates(call, named);

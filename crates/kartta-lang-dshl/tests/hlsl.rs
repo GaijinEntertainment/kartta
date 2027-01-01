@@ -195,6 +195,138 @@ fn a_define_is_a_macro_only_where_it_takes_arguments_and_hlsl_defines_no_such_na
     assert_eq!(macros(&Dshl::new().extract(block.as_bytes())), expected(3));
 }
 
+/// The line of the definition that each call of `F` binds in its own file, in the order of their lines, or 0 for one
+/// that binds no definition of the file, with the calls left to their name apart.
+fn bound(raw: &RawExtraction) -> (Vec<(u32, u32)>, Vec<u32>) {
+    let within =
+        |call: &kartta_lang::LocalCall| (call.line, raw.symbols[call.local.0 as usize].line);
+    let of_name = |apart| {
+        (raw.calls.iter()).filter(move |call| call.callee == "F" && call.binds_apart == apart)
+    };
+    let mut bound: Vec<(u32, u32)> = raw.local_calls.iter().map(within).collect();
+    bound.extend(of_name(true).map(|call| (call.line, 0)));
+    bound.sort_unstable();
+    (bound, of_name(false).map(|call| call.line).collect())
+}
+
+#[test]
+fn a_call_binds_the_definition_in_force_above_it() {
+    let (define, call) = ("#define F(x) (x)\n", "float f() { return F(1); }\n");
+    let function = "float F(float x) { return x; }\n";
+    for (source, lines) in [
+        (vec![define, call], vec![(2, 1)]),
+        (vec![define, define, call], vec![(3, 2)]),
+        (vec![define, "#undef F\n", define, call], vec![(4, 3)]),
+        (vec![define, "# undef F\n", call], vec![(3, 0)]),
+        (
+            vec![define, "#undef G\n", "float v = F(1);\n"],
+            vec![(3, 1)],
+        ),
+        (vec![call, define], vec![(1, 0)]),
+        (vec![function, call, define, call], vec![(2, 1), (4, 3)]),
+        (vec![define, "#undef F\n", function, call], vec![(4, 3)]),
+        (vec![function, define, "#undef F\n", call], vec![(4, 1)]),
+        (
+            vec![
+                define,
+                "#undef F\n",
+                function,
+                "float F(float x, float y) { return F(x * y); }\n",
+            ],
+            vec![(4, 3)],
+        ),
+        (
+            vec!["#if A\n", define, "#else\n", call, define, "#endif\n", call],
+            vec![(4, 0), (7, 5)],
+        ),
+        (
+            vec![
+                define,
+                "#ifdef A\n",
+                define,
+                "#elif B\n",
+                call,
+                "#else\n",
+                call,
+                "#endif\n",
+            ],
+            vec![(5, 1), (7, 1)],
+        ),
+        (
+            vec![
+                "#ifndef A\n",
+                define,
+                "#if B\n",
+                call,
+                "#else\n",
+                "#undef F\n#endif\n#else\n",
+                function,
+                call,
+                "#endif\n",
+                call,
+            ],
+            vec![(4, 2), (10, 9), (12, 9)],
+        ),
+        (
+            vec![
+                define,
+                "#ifndef A\n#undef F\n#else\n",
+                call,
+                "#endif\n",
+                call,
+            ],
+            vec![(5, 1), (7, 0)],
+        ),
+        (vec!["#endif\n", "#else\n", define, call], vec![(4, 3)]),
+    ] {
+        let source = source.concat();
+        assert_eq!(bound(&hlsl(&source)), (lines.clone(), vec![]), "{source}");
+
+        let dshl = source
+            .replace("#if A", "##if A")
+            .replace("#elif B", "##elif B");
+        let block = format!("shader s {{ hlsl {{\n{dshl}}} }}\n");
+        let shifted: Vec<(u32, u32)> = (lines.iter())
+            .map(|&(call, definition)| (call + 1, if definition == 0 { 0 } else { definition + 1 }))
+            .collect();
+        let raw = Dshl::new().extract(block.as_bytes());
+        assert_eq!(bound(&raw), (shifted, vec![]), "{block}");
+    }
+}
+
+#[test]
+fn a_call_in_the_text_of_a_dshl_macro_binds_what_that_text_has_in_force() {
+    let call = "    float f() { return F(1); }\n";
+    let define = "    #define F(x) x\n";
+    for (text, after, lines, left) in [
+        ([define, call], "", vec![(4, 3)], vec![]),
+        ([call, define], "", vec![(3, 0)], vec![]),
+        ([call, ""], define, vec![], vec![3]),
+        ([call, define], define, vec![], vec![3]),
+        ([define, "    #undef F\n"], call, vec![(10, 0)], vec![]),
+    ] {
+        let text = text.concat();
+        let source = format!(
+            "macro USE()\n  hlsl {{\n{text}  }}\nendmacro\nshader s\n{{\n  hlsl {{\n{after}  }}\n  USE()\n}}\n"
+        );
+        let raw = Dshl::new().extract(source.as_bytes());
+        assert_eq!(bound(&raw), (lines, left), "{source}");
+    }
+}
+
+#[test]
+fn a_call_that_no_define_of_its_file_answers_is_left_to_its_name() {
+    let functions = "float F(float x) { return x; }\nfloat f() { return F(1); }\n";
+    assert_eq!(bound(&hlsl(functions)), (vec![], vec![2]));
+
+    let misread = "bool f()\n{\n  int first =\n  #define F(x, y) 1 +\n  #define G(x) 0;\n  return a == b;\n}\n";
+    assert_eq!(bound(&hlsl(misread)), (vec![(4, 0)], vec![]));
+
+    let member = "#define F(x) x\nstruct S { float F(float x) { return x; } };\n\
+                  float f(S s) { return s.F(1); }\n";
+    assert_eq!(bound(&hlsl(member)), (vec![], vec![3]));
+}
+
 #[test]
 fn an_include_is_a_directive_of_its_spelling() {
     let raw = hlsl("#include \"common.hlsli\"\n#include <lights/tiled.hlsli>\n");

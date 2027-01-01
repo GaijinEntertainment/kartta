@@ -39,8 +39,12 @@ HLSL writes and C++ does not is blanked and every byte keeps its offset. The cop
 
 In HLSL, a function, a structure and its fields and a global are symbols, as C++ names them. A `#define` with a
 parameter list is a macro that a call of its name binds, whatever count of arguments it passes, unless HLSL itself
-defines a function or a method of its name. A `cbuffer` is a namespace symbol whose members stay globals. Every
-declaration outside a body is exported, since an include pastes its file's text in.
+defines a function or a method of its name. Where the file defines such a name more than once, a call binds the nearest
+definition above it that no `#undef` ends and that stands in no other branch of a conditional around the call. Where
+there is none, the call binds what the file includes. In the text of a DSHL `macro`, a call reads the definitions of
+that text alone, and resolves by its name where only the rest of the file defines it. A `cbuffer` is a namespace symbol
+whose members stay globals.
+Every declaration outside a body is exported, since an include pastes its file's text in.
 
 ## Calls and uses
 

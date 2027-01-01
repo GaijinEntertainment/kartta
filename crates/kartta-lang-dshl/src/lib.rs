@@ -46,8 +46,10 @@
 //!
 //! What the C++ extraction finds is a symbol, as C++'s rules name it: a function, a structure and its fields, a
 //! global. A `#define` with a parameter list is a macro that a call of its name binds, whatever count of arguments it
-//! passes, unless HLSL itself defines a function or a method of its name. A `cbuffer` or a `tbuffer` is a namespace
-//! symbol of its name whose members stay globals. Every declaration outside a body is exported, `static` included,
+//! passes, unless HLSL itself defines a function or a method of its name. Of several definitions of such a name in the
+//! file, a call binds the nearest one above it that no `#undef` ends and no branch of a conditional rules out, and
+//! where there is none, what the file includes. A `cbuffer` or a `tbuffer` is a namespace symbol of its name whose
+//! members stay globals. Every declaration outside a body is exported, `static` included,
 //! since an include pastes its file's text in. A call spelled by one of HLSL's own scalar, vector or matrix types,
 //! `float4(...)`, or by one of its intrinsic functions, `saturate(...)`, is not recorded: the compiler defines them,
 //! and a namesake a file declares is most often a stand-in for the compiler's. Neither is a member call on a parameter
@@ -119,8 +121,8 @@ use std::sync::OnceLock;
 
 use kartta_lang::path::has_extension;
 use kartta_lang::{
-    Banner, Conventions, DocComments, IncludeLookup, IncludeReach, Language, OwnMembers,
-    RawExtraction, Receivers, Recursion, Repository, Resolver, ValueUses,
+    Banner, CallsApart, Conventions, DocComments, IncludeLookup, IncludeReach, Language,
+    OwnMembers, RawExtraction, Receivers, Recursion, Repository, Resolver, ValueUses,
 };
 use kartta_lang_cpp::Cpp;
 
@@ -129,6 +131,7 @@ use crate::resolve::DshlResolver;
 mod configurations;
 mod copy;
 mod hlsl;
+mod in_force;
 mod resolve;
 mod walk;
 
@@ -159,6 +162,7 @@ const CONVENTIONS: Conventions = {
     // owners, a block a macro declares, as scopes
     conventions.receivers = Receivers::FieldChains;
     conventions.recursion = Recursion::Rejected;
+    conventions.calls_apart = CallsApart::PastTheirFile;
     conventions.includers =
         Some("the files whose include, or #include inside an hlsl block, names this file");
     conventions.foreign_includers = Some(
@@ -243,7 +247,7 @@ impl Language for Hlsl {
     }
 
     fn extract(&self, source: &[u8]) -> RawExtraction {
-        flagged_by_its_header(hlsl::extract(source, None), source)
+        flagged_by_its_header(hlsl::extract(source, None, &[]), source)
     }
 
     fn resolver(&self, repository: &dyn Repository) -> Box<dyn Resolver> {

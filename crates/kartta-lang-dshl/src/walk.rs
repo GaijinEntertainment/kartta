@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use kartta_lang::tree::{self, signature, text};
 use kartta_lang::{
@@ -40,7 +40,11 @@ pub(crate) fn raw_walk(tree: &Tree, source: &[u8]) -> RawExtraction {
     }
 
     if !walker.hlsl.is_empty() {
-        let hlsl = crate::hlsl::extract(source, Some(&walker.hlsl));
+        let macros: Vec<RangeInclusive<u32>> = (walker.raw.symbols.iter())
+            .filter(|symbol| symbol.kind == SymbolKind::Macro)
+            .map(|symbol| symbol.line..=symbol.end_line)
+            .collect();
+        let hlsl = crate::hlsl::extract(source, Some(&walker.hlsl), &macros);
         crate::hlsl::append(&mut walker.raw, hlsl);
     }
     walker.raw
