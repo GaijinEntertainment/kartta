@@ -19,9 +19,9 @@
   any checkout, with no checkout of the commits and no build. `--log <file>`, before the other arguments, appends each
   line of the result to the file as it is printed, so a caller killed or a reader gone in the middle of a series leaves
   the results of the commits gated so far.
-- `HARNESS_WRAPPER` names a command that runs each build or test of `gates rust`, such as the queue of a shared
-  machine: `HARNESS_WRAPPER="bash /path/to/queue.sh"`. It takes a slot per command; put the queue before
-  `harness/harness` itself to hold one slot for the whole run.
+- `HARNESS_WRAPPER` names a command that runs each build or test of `gates rust` and each test run of `proof mutate`,
+  such as the queue of a shared machine: `HARNESS_WRAPPER="bash /path/to/queue.sh"`. It takes a slot per command; put
+  the queue before `harness/harness` itself to hold one slot for the whole run.
 - `gates lint <repo> <sha>...`: a non-Rust change's gates per commit, in seconds: `actionlint`, `shellcheck
   scripts/*.sh`, `rumdl check .`, `gates links` on the Markdown the commit changes, and `scripts/version.sh --check`.
 - `gates go <repo> <target-dir> <threads> <sha>...`: builds `libkartta_ffi.a`, then `go vet`, `go test -race` and
@@ -60,22 +60,24 @@
 ## Mutation
 
 - `proof mutate [--rev <commit>] [--log <file>] <scratch-worktree> <target-dir> <change>... -- <cargo test args>`
-  applies each change that disables a behaviour in a clean scratch worktree, runs the tests, restores the tree, and
-  prints `FAILED <change> (pinned) failing=N` with the failing tests and their count,
-  `PASSED <change> (the tests do not pin it)`, `BROKEN <change>` with up to three of its error lines for a run that
-  fails with no failing test (a Go package that does not build, a vitest run that collects no test), or `HUNG` past
-  `MUTATE_TIMEOUT` seconds. The last line is `== done unpinned=N hung=M`. `--log <file>` appends each of those lines to
-  the file as it prints them, so a caller killed mid-run keeps the results so far; a file inside the scratch worktree is
-  refused. `--dump <tree> [--bin B] [--language L] [--threads N]` (`edges` and `rust` by default) dumps the unchanged
-  worktree and each PASSED mutant through `dump one`, and prints under the PASSED line whether the mutant's dump equals
-  the unchanged one, with the bin's delta (`edges delta`, `symbols extracts`, `edges ambiguous`, `edges unbound`) when
-  it does not. It runs the tests on the unchanged tree first and stops if they fail. `-- vp test run <file>` runs in
-  `bindings/node`, `-- go test ...` in `bindings/go`, `-- sh <script>` a script whose exit is the check, which reads
-  `FAILED <change> (pinned: the script exited N)` with its last three lines.
-- A change is a `git diff` patch or a substitution file `*.sub` (`harness proof substitute --help`): a path, the lines
-  to find and the lines that replace them, which applies wherever the lines moved and refuses lines that occur nowhere
-  or more than once. Join changes with `+` to apply them as one mutation. `proof substitute --check <worktree>
-  <file.sub>...` checks several at once, naming each that would not apply; `proof selftest` checks it, and CI runs it.
+  applies each change that disables a behaviour in a clean scratch worktree, runs the tests, writes back what each
+  changed file held before, after an interrupt too, and prints `FAILED <change> (pinned) failing=N` with the failing
+  tests and their count, `PASSED <change> (the tests do not pin it)`, `BROKEN <change>` with up to three of its error
+  lines for a run that fails with no failing test (a Go package that does not build, a vitest run that collects no
+  test), or `HUNG` past `MUTATE_TIMEOUT` seconds. A change that does not apply reads `STALE` before the build, and a
+  tracked file that is not as it was after a change is put back ends the run with its path. The last line is
+  `== done unpinned=N hung=M`. `--log <file>` appends each of those lines to the file as it prints them, so a caller
+  killed mid-run keeps the results so far. `--dump <tree> [--bin B] [--language L] [--threads N]` (`edges` and `rust` by
+  default) dumps the unchanged worktree and each PASSED mutant through `dump one`, and prints under the PASSED line
+  whether the mutant's dump equals the unchanged one, with the bin's delta (`edges delta`, `symbols extracts`,
+  `edges ambiguous`, `edges unbound`) when it does not. It runs the tests on the unchanged tree first and stops if they
+  fail. `-- vp test run <file>` runs in `bindings/node`, `-- go test ...` in `bindings/go`, `-- sh <script>` a script
+  whose exit is the check, which reads `FAILED <change> (pinned: the script exited N)` with its last three lines.
+- A change is a `git diff --no-renames` patch or a substitution file `*.sub` (`harness proof substitute --help`): a
+  path, the lines to find and the lines that replace them, which applies wherever the lines moved and refuses lines that
+  occur nowhere or more than once. Join changes with `+` to apply them as one mutation.
+  `proof substitute --check <worktree> <file.sub>...` checks several at once, naming each that would not apply;
+  `proof selftest` checks it, and CI runs it.
 - `proof reduce <file> -- <command>...` cuts a fixture down in place: it deletes runs of lines, from half the file to
   one line, while the command still exits 0 on the file, until no single line can go, and prints
   `reduced <file>: <before> -> <after> lines, <runs> runs`. It exits 2, changing nothing, when the command fails on the
