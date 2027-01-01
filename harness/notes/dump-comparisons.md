@@ -50,6 +50,14 @@ figure is judged on.
   `--sample 0` prints counts alone, and ends in a blank line, so select `^all` rather than `tail -1`.
   `--context BIN` prints what `delta --context` prints under each sampled pair, running BIN per tree on 200 of its
   sampled files at a time, and needs every `@<root>`.
+- `edges judge <language> <tree> <base.tsv> <head.tsv> [--sample N --seed S]` asks the language itself about each row
+  that two dumps of `calls` or `sites`, or for Python of `includes`, hold apart. It prints per side the rows, how many
+  are `right`, `wrong` and `unsettled`, and the share of the right rows among the settled ones, then each reason of the
+  unsettled rows with its count, then N wrong rows of each side with what the language names and their source line. Its
+  `--help` gives the rules; `/dev/null` as the base judges a whole dump. Each probe reads the sources of the tree alone.
+  `edges judge-selftest` checks it.
+  - Python: the syntax alone, by the interpreter that runs the harness. It settles a name of a scope, of an import or of
+    a class on the method resolution order; a member of any other value is unsettled.
 - `edges between <edges.tsv> [--caller-path RE --callee-path RE --tier T[,T...]|T+ --source RE --root TREE]`: the
   pairs one dump holds between two parts of a tree, with the caller files, a count per confidence and the most-bound
   callees. `--source` keeps the pairs whose call line matches, over the whole dump rather than a delta's pool, and
