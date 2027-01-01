@@ -45,8 +45,9 @@ impl Tie {
 enum Receiving<'g> {
     /// A class the graph holds.
     Class(SymbolAt),
-    /// A type the graph does not hold, by its last name.
-    Named(&'g str),
+    /// A type the graph does not hold, by its last name, and whether the call's file names it from the root, so that no
+    /// class the graph holds under another path is it.
+    Named { name: &'g str, is_rooted: bool },
     /// The companion object of the class that this receiver names, from the root after a `.`.
     CompanionOf(&'g str),
 }
@@ -191,7 +192,8 @@ impl Cascade<'_> {
         if !shown(self.graph.strings.resolve(self.graph.file(call.file).path)) {
             return false;
         }
-        let extended = (self.types_meant(extended.written)).filter(|held| !held.is_empty());
+        let extended =
+            (self.types_meant(at.file, extended.written)).filter(|held| !held.is_empty());
         !self
             .receivers_in_scope(call.caller_at())
             .any(|value| match (value.types(), &extended) {
@@ -207,7 +209,7 @@ impl Cascade<'_> {
         let is_a_type = has_values(symbol.kind);
         let extended = (self.graph.file(caller.file).parents_of(caller.index).last())
             .filter(|_| !is_a_type)
-            .map(|extended| InScope::Extended(self.types_meant(extended.written)));
+            .map(|extended| InScope::Extended(self.types_meant(caller.file, extended.written)));
         let class_around = |at: SymbolAt| self.graph.sym(at).owner.map(|_| self.type_around(at));
         let innermost = if is_a_type {
             Some(Some(caller))
@@ -368,8 +370,7 @@ impl Cascade<'_> {
     /// Whether `value`, around the class `nested` that holds the caller, declares or inherits `member`.
     fn offers(&self, value: &InScope, nested: Option<SymbolAt>, member: &MemberExtension) -> bool {
         let holder = self.graph.sym(member.class);
-        let of_the_companion = self.qualified_owner(member.at)
-            != Some(self.graph.strings.resolve(holder.qualified_name));
+        let of_the_companion = self.is_of_a_companion(member.at, member.class);
         let in_scope = match *value {
             InScope::Extended(_) => !of_the_companion,
             InScope::Around(class) if of_the_companion => {
@@ -495,7 +496,10 @@ impl Cascade<'_> {
         }
         if typed && !receiver.is_empty() {
             return Some(self.receiver_class(call, call.receiver?).map_or_else(
-                || Receiving::Named(receiver.rsplit('.').next().unwrap_or(receiver)),
+                || Receiving::Named {
+                    name: receiver.rsplit('.').next().unwrap_or(receiver),
+                    is_rooted: false,
+                },
                 Receiving::Class,
             ));
         }
@@ -504,7 +508,10 @@ impl Cascade<'_> {
             return self.type_named(call.file, name);
         };
         Some(self.class_from_the_root(call, call.receiver?).map_or_else(
-            || Receiving::Named(rooted.rsplit('.').next().unwrap_or(rooted)),
+            || Receiving::Named {
+                name: rooted.rsplit('.').next().unwrap_or(rooted),
+                is_rooted: true,
+            },
             Receiving::Class,
         ))
     }
@@ -523,7 +530,8 @@ impl Cascade<'_> {
         let Some(extended) = extended else {
             return self.class_of(caller);
         };
-        only((self.qualified_as(extended.written)).filter(|&at| derives(self.graph.sym(at).kind)))
+        let extended = self.unaliased_path(caller.file, extended.written);
+        only((self.qualified_as(extended)).filter(|&at| derives(self.graph.sym(at).kind)))
     }
 
     fn is_own_type(&self, receiver: &str) -> bool {
@@ -546,7 +554,10 @@ impl Cascade<'_> {
                 .filter(|&at| derives(self.graph.sym(at).kind))
         };
         if held().next().is_none() {
-            return Some(Receiving::Named(name));
+            return Some(Receiving::Named {
+                name,
+                is_rooted: false,
+            });
         }
         only(held().filter(|&at| self.extension_seen_from(file, at).is_some()))
             .or_else(|| only(held()))
@@ -569,19 +580,27 @@ impl Cascade<'_> {
     /// namesakes.
     fn conforms(&self, receiving: Receiving<'_>, extended: Str, file: u32) -> Option<u8> {
         let strings = &self.graph.strings;
+        let extended = self.unaliased_path(file, extended);
         let written = strings.resolve(extended);
         let last = written.rsplit('.').next().unwrap_or(written);
         let listed = || !self.sees_type(file, last);
         if (self.conventions.library_types).is_some_and(|library| library.top == last) && listed() {
             return Some(u8::MAX);
         }
-        if let Receiving::Class(class) = receiving {
-            let mut held = (self.qualified_as(extended))
-                .filter(|&at| derives(self.graph.sym(at).kind))
-                .peekable();
-            if held.peek().is_some() {
-                return (held.any(|ty| ty == class) || self.has_located_ancestor(class, extended))
+        let mut held = (self.qualified_as(extended))
+            .filter(|&at| derives(self.graph.sym(at).kind))
+            .peekable();
+        if held.peek().is_some() {
+            match receiving {
+                Receiving::Class(class) => {
+                    return (held.any(|ty| ty == class)
+                        || self.has_located_ancestor(class, extended))
                     .then_some(0);
+                }
+                Receiving::Named {
+                    is_rooted: false, ..
+                } => {}
+                _ => return None,
             }
         }
         match receiving {
@@ -598,11 +617,8 @@ impl Cascade<'_> {
                         |rooted| rooted == owner,
                     )
                 })
-                .then_some(0)
-                .filter(|_| {
-                    !(self.qualified_as(extended)).any(|at| derives(self.graph.sym(at).kind))
-                }),
-            Receiving::Named(name) => (name == last || name.split('`').next() == Some(last))
+                .then_some(0),
+            Receiving::Named { name, .. } => (name == last || name.split('`').next() == Some(last))
                 .then_some(0)
                 .or_else(|| {
                     listed()
@@ -642,7 +658,7 @@ impl Cascade<'_> {
         let name = self.graph.strings.resolve(call.callee);
         let passed = call.arguments.saturating_sub(1);
         let mut pending = vec![library.top];
-        if let Receiving::Named(named) = receiving {
+        if let Receiving::Named { name: named, .. } = receiving {
             pending.push(named);
         }
         let mut seen = Vec::new();
@@ -688,7 +704,7 @@ impl Cascade<'_> {
     }
 
     /// How near `file` sees the function at `at`: in itself, in another file of its package, or in a file it includes.
-    fn extension_seen_from(&self, file: u32, at: SymbolAt) -> Option<u8> {
+    pub(crate) fn extension_seen_from(&self, file: u32, at: SymbolAt) -> Option<u8> {
         let package = |slot: u32| self.graph.file(slot).package;
         if at.file == file {
             Some(confidence::SAME_FILE)

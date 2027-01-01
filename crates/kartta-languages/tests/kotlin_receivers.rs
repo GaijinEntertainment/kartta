@@ -1,6 +1,6 @@
 //! What the receiver of a Kotlin call names: `this` with a label and in an extension is the value the label or the
 //! extension names, a value of a type parameter is one of the parameter's bound, a package gives the functions of its
-//! top level, and the name of a class is its companion object.
+//! top level, the name of a class is its companion object, and a type alias is the type it stands for.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -916,5 +916,323 @@ fn a_call_on_the_name_of_a_class_binds_an_extension_of_its_companion_object() {
         ("t.ofTheOther", "printed"),
     ] {
         assert_binds_nothing(&engine, caller, function);
+    }
+}
+
+const ALIASES: [(&str, &str); 9] = [
+    (
+        "p/Lens.kt",
+        r"package p
+
+class PLens<S, T> {
+  fun get(): Int = 1; var depth: Int = 2
+
+  companion object {
+    fun make(): Int = 2
+  }
+}
+
+typealias Lens<S> = PLens<S, S>
+
+typealias Twice<S> = Lens<S>
+
+typealias Outside = lib.Lens
+
+typealias Action = () -> Int
+
+typealias One = Two
+
+typealias Two = One
+
+fun PLens<Int, Int>.size(): Int = 3
+
+fun Lens<Int>.width(): Int = this.get()
+
+fun PLens.Companion.token(): Int = 4
+
+fun Outside.far(): Int = 5
+
+fun Outside.bare() = read()
+
+fun Reader.read(): Int = 6
+
+fun Action.run(): Int = 7
+
+class Reader
+",
+    ),
+    (
+        "p/Prism.kt",
+        r"package p
+
+interface PSetter {
+  companion object {
+    fun every(): Int = 1
+  }
+}
+
+interface PPrism : PSetter {
+  companion object
+}
+
+typealias Prism = PPrism
+
+fun PPrism.Companion.every(): Int = 2
+
+fun everyOfTheAlias() = Prism.every()
+
+fun everyOfTheClass() = PPrism.every()
+
+fun everyOfTheTypeAbove() = PSetter.every()
+",
+    ),
+    (
+        "p/Clock.kt",
+        "package p\n\nexpect class Clock {\n  fun tick(): Int\n}\n",
+    ),
+    (
+        "p/ClockJvm.kt",
+        "package p\n\nactual typealias Clock = java.time.Clock\n",
+    ),
+    (
+        "q/Calls.kt",
+        r"package q
+
+import p.Action
+import p.Clock
+import p.Lens
+import p.Lens as Renamed
+import p.One
+import p.Outside
+import p.PLens
+import p.Twice
+import p.far
+import p.run
+import p.size
+import p.token
+import p.width
+
+fun member(lens: Lens<Int>) = lens.get()
+
+fun controlMember(lens: PLens<Int, Int>) = lens.get()
+
+fun extension(lens: Lens<Int>) = lens.size()
+
+fun controlExtension(lens: PLens<Int, Int>) = lens.size()
+
+fun companionMember() = Lens.make()
+
+fun controlCompanionMember() = PLens.make()
+
+fun companionExtension() = Lens.token()
+
+fun controlCompanionExtension() = PLens.token()
+
+fun twice(lens: Twice<Int>) = lens.get()
+
+fun renamed(lens: Renamed<Int>) = lens.get()
+
+fun ofTheAlias(lens: Lens<Int>) = lens.width()
+
+fun ofTheAliasOnTheClass(lens: PLens<Int, Int>) = lens.width()
+
+fun outsideMember(lens: Outside) = lens.get()
+
+fun outsideExtension(lens: Outside) = lens.size()
+
+fun outsideOwnExtension(lens: Outside) = lens.far()
+
+fun ofAFunction(action: Action) = action.run()
+
+fun inACircle(one: One) = one.get()
+
+fun expected(clock: Clock) = clock.tick()
+
+open class Holder(val lens: Lens<Int>)
+
+fun read(lens: Lens<Int>) = lens.depth
+
+fun controlRead(lens: PLens<Int, Int>) = lens.depth
+",
+    ),
+    (
+        "r/Starred.kt",
+        r"package r
+
+import p.*
+
+fun member(lens: Lens<Int>) = lens.get()
+
+fun controlMember(lens: PLens<Int, Int>) = lens.get()
+
+fun Lens<Int>.height(): Int = 1
+
+fun companionExtension() = Lens.token()
+
+fun controlCompanionExtension() = PLens.token()
+",
+    ),
+    (
+        "s/Near.kt",
+        r"package s
+
+import p.PLens
+import q.Holder
+import r.height
+
+class Lens {
+  fun get(): Int = 8
+}
+
+fun ofItsPackage(lens: Lens) = lens.get()
+
+fun ofAStarredAlias(lens: PLens<Int, Int>) = lens.height()
+
+class Held : Holder() {
+  fun field() = lens.get()
+}
+",
+    ),
+    (
+        "u/Imported.kt",
+        r"package u
+
+import far.Lens
+import p.PLens
+
+fun Lens.beside() = shown()
+
+fun PLens<Int, Int>.shown(): Int = 9
+",
+    ),
+    (
+        "t/Chained.kt",
+        r"package t
+
+import r.*
+import p.*
+
+typealias Local = PLens<Int, Int>
+
+fun throughAStar(lens: Local) = lens.get()
+
+typealias Reader = PLens<Int, Int>
+
+fun ofItsFile(reader: Reader) = reader.get()
+",
+    ),
+];
+
+#[test]
+fn a_receiver_named_as_a_type_alias_binds_as_the_type_the_alias_stands_for() {
+    let (_tree, engine) = build(&ALIASES);
+
+    assert_binds_as(
+        &engine,
+        &[
+            ("q.member", "q.controlMember", 4),
+            ("q.extension", "q.controlExtension", 23),
+            ("q.companionMember", "q.controlCompanionMember", 7),
+            ("q.companionExtension", "q.controlCompanionExtension", 27),
+            ("q.twice", "q.controlMember", 4),
+            ("q.renamed", "q.controlMember", 4),
+            ("r.member", "r.controlMember", 4),
+            ("r.companionExtension", "r.controlCompanionExtension", 27),
+        ],
+    );
+    for (caller, name, line, tier) in [
+        ("q.controlMember", "p.PLens.get", 4, 85),
+        ("q.controlExtension", "p.size", 23, 70),
+        ("q.controlCompanionMember", "p.PLens.make", 7, 85),
+        ("q.ofTheAlias", "p.width", 25, 70),
+        ("q.ofTheAliasOnTheClass", "p.width", 25, 70),
+        ("q.outsideOwnExtension", "p.far", 29, 70),
+        ("q.ofAFunction", "p.run", 35, 70),
+        ("q.expected", "p.Clock.tick", 4, 85),
+        ("p.width", "p.PLens.get", 4, 85),
+        ("s.ofItsPackage", "s.Lens.get", 8, 85),
+        ("s.ofAStarredAlias", "r.height", 9, 70),
+        ("s.Held.field", "p.PLens.get", 4, 85),
+        ("t.throughAStar", "p.PLens.get", 4, 85),
+        ("t.ofItsFile", "p.PLens.get", 4, 85),
+        ("p.everyOfTheAlias", "p.every", 15, 80),
+        ("p.everyOfTheClass", "p.every", 15, 80),
+        ("p.everyOfTheTypeAbove", "p.PSetter.Companion.every", 5, 85),
+    ] {
+        let target = (name.to_owned(), line, tier);
+        assert_eq!(callees(&engine, caller), [target], "{caller}");
+    }
+    for (caller, function) in [
+        ("q.outsideMember", "get"),
+        ("q.outsideExtension", "size"),
+        ("q.inACircle", "get"),
+        ("p.bare", "read"),
+        ("u.beside", "shown"),
+    ] {
+        assert_binds_nothing(&engine, caller, function);
+    }
+    assert_eq!(
+        users(&engine, "p.PLens.depth", Access::Read),
+        ["q.read", "q.controlRead"]
+    );
+}
+
+#[test]
+fn a_call_through_a_type_alias_reaches_the_overrides_that_one_on_its_type_does() {
+    let (_tree, engine) = build(&[(
+        "p/Codec.kt",
+        r"package p
+
+interface Codec<A, B> {
+  fun code(): Int
+}
+
+typealias Flipped<A, B> = Codec<B, A>
+
+class TextInt : Codec<String, Int> {
+  override fun code(): Int = 1
+}
+
+fun aliased(codec: Flipped<Int, String>) = codec.code()
+",
+    )]);
+
+    assert_eq!(
+        callees(&engine, "p.aliased"),
+        [
+            ("p.Codec.code".to_owned(), 4, 85),
+            ("p.TextInt.code".to_owned(), 10, 85),
+        ]
+    );
+}
+
+#[test]
+fn a_value_of_a_library_type_is_none_of_a_class_that_has_its_last_name() {
+    let (_tree, engine) = build(&[(
+        "p/Record.kt",
+        r"package p
+
+import lib.Record as External
+
+class Record
+
+typealias Remote = External
+
+fun Record.save(): Int = 1
+
+fun control(record: Record) = record.save()
+
+fun ofTheAlias(record: Remote) = record.save()
+
+fun ofTheLibrary(record: External) = record.save()
+",
+    )]);
+
+    assert_eq!(
+        callees(&engine, "p.control"),
+        [("p.save".to_owned(), 9, 80)]
+    );
+    for caller in ["p.ofTheAlias", "p.ofTheLibrary"] {
+        assert_binds_nothing(&engine, caller, "save");
     }
 }

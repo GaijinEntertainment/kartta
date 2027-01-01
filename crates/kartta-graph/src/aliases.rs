@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use kartta_lang::SymbolKind;
+use kartta_lang::{ParentSpelling, SymbolKind};
 
 use crate::resolve::{Call, Cascade, derives};
 use crate::stored::SymbolAt;
@@ -183,6 +183,76 @@ impl<'g> Cascade<'g> {
         }
     }
 
+    // constraint: a type alias introduces no new type, Kotlin specification `declarations.md`:1728
+    /// What `written`, a type as `file` names it, names under [`ParentSpelling::FromRoot`] past the type
+    /// aliases that it names and each of them names in turn: the type the last one stands for, as that one records it,
+    /// or `written` itself where it names no alias, or one that records no type.
+    pub(crate) fn unaliased(&self, file: u32, written: Str) -> Str {
+        if self.conventions.parent_spelling != ParentSpelling::FromRoot {
+            return written;
+        }
+        let mut reached = (written, file);
+        let mut passed = Vec::new();
+        while let Some((named, alias)) = self.one_named_type(&self.aliases_of_the_name(reached))
+            && !passed.contains(&alias)
+        {
+            passed.push(alias);
+            reached = (named, alias.file);
+        }
+        reached.0
+    }
+
+    /// What [`unaliased`](Self::unaliased) gives, without the `.` of the root where the graph holds that spelling, as a
+    /// qualified name is written.
+    pub(crate) fn unaliased_path(&self, file: u32, written: Str) -> Str {
+        let strings = &self.graph.strings;
+        let named = self.unaliased(file, written);
+        (strings.resolve(named).strip_prefix('.'))
+            .and_then(|path| strings.get(path))
+            .unwrap_or(named)
+    }
+
+    // constraint: an `actual typealias` has the name of the `expect` class whose members its type must have,
+    // `AbstractExpectActualChecker.kt`:107-117 and :184-188 of Kotlin 2.4.21
+    /// The type aliases that `written` names in `file`: of that qualified name, or of the last name where the file's
+    /// package or a package it imports on demand may hold it, those the file sees; none where a class has the name too.
+    fn aliases_of_the_name(&self, (written, file): (Str, u32)) -> Vec<SymbolAt> {
+        let strings = &self.graph.strings;
+        let spelled = strings.resolve(written);
+        let (scope, last) = split_scope(spelled);
+        let is_named = |at: &SymbolAt| {
+            let kind = self.graph.sym(*at).kind;
+            kind == SymbolKind::TypeAlias || derives(kind)
+        };
+        let rooted = spelled.strip_prefix('.').unwrap_or(spelled);
+        let mut named: Vec<SymbolAt> = (scope.and_then(|_| strings.get(rooted)).into_iter())
+            .flat_map(|path| self.qualified_as(path))
+            .filter(is_named)
+            .collect();
+        if named.is_empty()
+            && self.may_be_included(file, scope)
+            && let Some(last) = strings.get(last)
+        {
+            named = kept(self.named(last), |at| {
+                is_named(at) && self.extension_seen_from(file, *at).is_some()
+            })
+            .into_owned();
+        }
+        if named.iter().any(|at| derives(self.graph.sym(*at).kind)) {
+            named.clear();
+        }
+        named
+    }
+
+    /// Whether a type that `file` writes under `scope` may be one of a package it imports on demand: a bare name, or
+    /// one of the file's own package, as a parent that such a package may hold is written.
+    pub(crate) fn may_be_included(&self, file: u32, scope: Option<&str>) -> bool {
+        scope.is_none_or(|scope| {
+            (self.graph.file(file).package)
+                .is_some_and(|package| self.graph.strings.resolve(package) == scope)
+        })
+    }
+
     /// The type the aliases of `tier` name and the first of them, where they all name one.
     fn one_named_type(&self, tier: &[SymbolAt]) -> Option<(Str, SymbolAt)> {
         let value_type = |at: &SymbolAt| self.graph.file(at.file).value_types(at.index);
@@ -192,4 +262,10 @@ impl<'g> Cascade<'g> {
             .all(|at| value_type(at) == Some(named_type))
             .then_some((named_type, *first))
     }
+}
+
+/// The scope a dotted path writes before its last name, `None` for a bare name, and that name.
+pub(crate) fn split_scope(path: &str) -> (Option<&str>, &str) {
+    path.rsplit_once('.')
+        .map_or((None, path), |(scope, last)| (Some(scope), last))
 }

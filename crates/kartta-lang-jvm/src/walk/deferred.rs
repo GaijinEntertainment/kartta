@@ -179,6 +179,11 @@ pub(crate) fn finish(
         raw.symbols[at as usize].parents = parents;
     }
     for symbol in &mut raw.symbols {
+        if symbol.kind == SymbolKind::TypeAlias {
+            for written in &mut symbol.value_types {
+                *written = names.receiver_in(written, package, &symbol.qualified_name);
+            }
+        }
         if symbol.kind != SymbolKind::Field {
             continue;
         }

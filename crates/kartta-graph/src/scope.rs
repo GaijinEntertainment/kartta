@@ -11,6 +11,7 @@ use kartta_lang::{
     path,
 };
 
+use crate::aliases::split_scope;
 use crate::candidates::Candidates;
 use crate::confidence;
 use crate::dispatch::signatures;
@@ -1037,18 +1038,31 @@ impl Cascade<'_> {
         })
     }
 
-    /// The types the graph holds that `written` may name: those of that qualified name, else those of its last name;
-    /// `None` where the last name is also a type alias's, which may stand for any type.
-    pub(crate) fn types_meant(&self, written: Str) -> Option<Vec<SymbolAt>> {
+    /// The types the graph holds that `written` may name in `file`: those of that qualified name, or of the one that
+    /// the type alias it names stands for, else those of its last name; `None` where the last name is also that of a
+    /// type alias that `written` may name and no type is read for, which may stand for any type.
+    pub(crate) fn types_meant(&self, file: u32, written: Str) -> Option<Vec<SymbolAt>> {
+        let strings = &self.graph.strings;
         let types = |at: &SymbolAt| has_values(self.graph.sym(*at).kind);
-        let exact: Vec<SymbolAt> = self.qualified_as(written).filter(types).collect();
-        if !exact.is_empty() {
+        let named = strings.resolve(self.unaliased(file, written));
+        let rooted = named.strip_prefix('.');
+        let path = strings.get(rooted.unwrap_or(named));
+        let exact: Vec<SymbolAt> = (path.into_iter())
+            .flat_map(|path| self.qualified_as(path))
+            .filter(types)
+            .collect();
+        if rooted.is_some() || !exact.is_empty() {
             return Some(exact);
         }
-        let last = last_segment(self.graph.strings.resolve(written));
-        let named = (self.graph.strings.get(last)).map_or(&[][..], |last| self.named(last));
-        let aliased = |&at: &SymbolAt| self.graph.sym(at).kind == SymbolKind::TypeAlias;
-        (!named.iter().any(aliased)).then(|| named.iter().copied().filter(types).collect())
+        let (scope, last) = split_scope(named);
+        let named = (strings.get(last)).map_or(&[][..], |last| self.named(last));
+        let may_be_included = self.may_be_included(file, scope);
+        let is_an_alias = |&at: &SymbolAt| {
+            let symbol = self.graph.sym(at);
+            symbol.kind == SymbolKind::TypeAlias
+                && (may_be_included || Some(symbol.qualified_name) == path)
+        };
+        (!named.iter().any(is_an_alias)).then(|| named.iter().copied().filter(types).collect())
     }
 
     /// Whether one of `types` is one of `wanted`, or its bases lead to one, each base read as every type it may name;
@@ -1057,7 +1071,7 @@ impl Cascade<'_> {
         let base_types = |base: DeclaredBase, ty: SymbolAt| {
             Some(self.located_base_types(base, ty))
                 .filter(|located| !located.is_empty())
-                .or_else(|| self.types_meant(base.written))
+                .or_else(|| self.types_meant(ty.file, base.written))
         };
         let mut walked: HashSet<SymbolAt, FixedState> = HashSet::default();
         let mut pending = types;
@@ -2121,8 +2135,15 @@ impl Cascade<'_> {
             if self.graph.sym(class).name == call.callee {
                 return Some(class);
             }
+            // constraint: the name of a class is a value of its own companion object and of none above it, Kotlin
+            // specification `overload-resolution.md`:234
+            let answers = |&at: &SymbolAt| {
+                !call.on_a_class
+                    || (self.type_around(at))
+                        .is_none_or(|holder| !self.is_of_a_companion(at, holder))
+            };
             return (self.held_by(class, candidates))
-                .or_else(|| self.member_above(class, candidates));
+                .or_else(|| (self.member_above(class, candidates)).filter(answers));
         }
         if let Some(at) = self.member_above_the_receiver_s_class(call, receiver, candidates) {
             return Some(at);
@@ -3150,6 +3171,11 @@ impl Cascade<'_> {
             .qualifier(at)?
             .trim_end_matches(QUALIFIER_SEPARATORS);
         (!owner.is_empty()).then_some(owner)
+    }
+
+    /// Whether `at`, a member of `holder`, is qualified through the companion object of `holder`.
+    pub(crate) fn is_of_a_companion(&self, at: SymbolAt, holder: SymbolAt) -> bool {
+        self.qualified_owner(at) != Some(self.qualified_name(holder))
     }
 
     pub(crate) fn chain_ends_in(&self, owner: Str, receiver: Str, separator: &str) -> bool {
