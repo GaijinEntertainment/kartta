@@ -290,6 +290,23 @@ jobs:
           and after the batch and adds up the processes' cache counts
         run: harness/harness time cacheshare-selftest
 
+  # The groups of the harness that harness/README.md names for Windows, whose locks, process trees and program starts
+  # differ.
+  harness-windows:
+    runs-on: windows-2025-vs2026
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The floor harness/README.md states, at the last 3.11 with an installer for Windows.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11.9"
+      - run: harness/harness parity selftest
+      - run: harness/harness dump selftest
+      - run: harness/harness edges selftest
+
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race
   # detector. The header's signatures are held to the library's by the kartta-ffi reference test.
@@ -594,6 +611,7 @@ jobs:
       - library-types
       - npm-audit
       - harness
+      - harness-windows
     runs-on: ubuntu-24.04
     steps:
       - name: verify all jobs succeeded
