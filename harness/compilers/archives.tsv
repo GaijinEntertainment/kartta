@@ -6,3 +6,6 @@ node	darwin-arm64	26.15.1	61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f1
 typescript-npm	windows-amd64	6.0.3	33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a	package	https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz
 typescript-npm	linux-x86_64	6.0.3	33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a	package	https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz
 typescript-npm	darwin-arm64	6.0.3	33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a	package	https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz
+dotnet	windows-amd64	11.0.101	de706aea182b1552e652f6e8827ccf0b8d6ee3e6ab52f924df6b2aebc34286e2	.	https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-win-x64.zip
+dotnet	linux-x86_64	11.0.101	1cd08a89c9ec94222d3f2fdcc20afa744e1350c3d1f05f491eb294b3a6ccaef4	.	https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-linux-x64.tar.gz
+dotnet	darwin-arm64	11.0.101	16e112174b7fb592eee2d0acd1c1cc9191ff4f365fc1b16fb6c2f55ea82de041	.	https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-osx-arm64.tar.gz

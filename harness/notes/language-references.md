@@ -10,14 +10,14 @@
   and pinned. They are read and never built. `compilers/git` answers how git lays out a repository, a worktree or a
   gitfile.
 - `compilers/archives.tsv` pins the tools a probe runs, one row per archive and host (name, platform as
-  `<system>-<machine>` in lower case, version, sha256, the directory inside the archive that becomes the tool's home,
-  and the URL). The same `setup compilers` downloads the row for this host, refuses an archive whose sha256 differs
-  before it unpacks anything, and moves that directory to `<cache>/compilers/<name>`, with the checksum in its
+  `<system>-<machine>` in lower case, version, sha256, the directory inside the archive that becomes the tool's
+  home, and the URL). The same `setup compilers` downloads the row for this host, refuses an archive whose sha256
+  differs before it unpacks anything, and moves that directory to `<cache>/compilers/<name>`, with the checksum in its
   `.sha256`. A name with no row for this host is skipped with a line that says so. `jdk` is Temurin, for `darwin-arm64`
   alone: `<cache>/compilers/jdk/bin/java`. `kotlinc` is the Kotlin compiler's release archive, beside the JDK, at the
-  release `kotlin` is cloned at: raise both together. `node` and `typescript-npm` run what `edges judge` asks;
-  `typescript-npm` stays at 6.0.3, whose package holds the compiler API in JavaScript, which that of 7.0 and later does
-  not. Nothing is installed outside the cache.
+  release `kotlin` is cloned at: raise both together. `node`, `typescript-npm` and `dotnet`, the .NET SDK with its
+  Roslyn and reference assemblies, run what `edges judge` asks; `typescript-npm` stays at 6.0.3, whose package holds
+  the compiler API in JavaScript, which that of 7.0 and later does not. Nothing is installed outside the cache.
 - `typescript` at `v7.0.2` holds two compilers: the one written in TypeScript under `src` (`src/compiler`) and
   TypeScript 7's Go port under `tsc` (`tsc/internal`, `tsc/README.md`). Its test cases lie under two roots,
   `tests/cases` and `tsc/testdata/tests/cases`, their expected outputs under `tests/baselines/reference` and
@@ -48,7 +48,7 @@ commits none, since each of their bumps would leave it behind.
   (impl census, impl sites and crate manifests) and `kotlin` (`run.sh kotlinc` compiles a fixture with the pinned
   compiler on the pinned JDK, `run.sh kotlin` runs it; it runs on `darwin-arm64` alone, the one host `archives.tsv` pins
   a JDK for, and refuses a tool at no pin).
-- `typescript` and `python` judge the rows of two dumps for `harness edges judge`, which starts them
+- `typescript`, `csharp` and `python` judge the rows of two dumps for `harness edges judge`, which starts them
   (`notes/dump-comparisons.md`).
 - Scratch-worktree probes, which no dump bin holds: `through` (callers a walk adds through a parent method),
   `filescope` (file-scope listings), `outside` (`find_implementations` of parents outside the graph) and
