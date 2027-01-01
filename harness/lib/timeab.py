@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
-"""Two to 26 binaries on the same arguments under `/usr/bin/time -l`, in turn, for a measuring bin `parity.py perf`
-cannot run (`resolution`, `resolver`, `warm`, `whole` ...).
+"""Two to 26 binaries on the same arguments, in turn, for a measuring bin `parity.py perf` cannot run (`resolution`,
+`resolver`, `warm`, `whole` ...).
 
 usage: harness time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [[<name>=]<bin-c> ...] [--env K=V ...] [--out FILE]
                        [--before CMD] -- <args...>
@@ -9,13 +9,14 @@ A side is named by the text before the first `=` of its argument, a revision or 
 b, c ... in the order given; an argument that names an existing file is a bin, whatever it holds. Round r runs the
 sides in their order rotated by r, so two sides alternate and, over a multiple of the side count of rounds, each side
 goes first and last equally often.
-Prints each run's wall seconds, instructions retired and peak memory footprint, then per side the min, max and median
-of each, and a last three lines with each field's medians and each later side's change against the first's, so
-`tail -3` keeps them.
-`uptime` before and after. --out FILE keeps the figures as JSON, written again after each run: the arguments and the
---before command, the uptimes, each side's name and bin, and each run's round, place in the round and figures; a
-missing directory of FILE is made before the first run. The binaries' own output goes to /dev/null; run one by hand
-to read it.
+Prints each run's wall and CPU seconds, the instructions retired on macOS, which alone gives them, and the peak memory
+in MB of 10^6 bytes: `footprint` on macOS, `peak_private`, the peak of the private bytes, on Windows, and `peak_rss`,
+the peak resident set, on Linux. Then per side the min, max and median of each, and a last line per field with its
+medians and each later side's change against the first's, so `tail -4` keeps them on macOS and `tail -3` elsewhere.
+`uptime` before and after, or that the system gives no load. --out FILE keeps the figures as JSON, written again after
+each run: the arguments and the --before command, the uptimes, each side's name and bin, and each run's round, place in
+the round and figures; a missing directory of FILE is made before the first run. The binaries' own output goes to
+/dev/null; run one by hand to read it.
 --before CMD runs CMD through `sh -c` before each run, outside its measurement, with the run's environment and
 TIMEAB_SIDE set to the side's name, to drop a cache or reset a side's state; a CMD that fails stops the run.
 """
@@ -23,37 +24,21 @@ TIMEAB_SIDE set to the side's name, to drop a cache or reset a side's state; a C
 import argparse
 import json
 import os
-import re
 import statistics
 import string
 import subprocess
 import sys
 import tempfile
 
-FIELDS = {
-    "secs": re.compile(r"^\s*([\d.]+) real"),
-    "instructions": re.compile(r"^\s*(\d+)\s+instructions retired"),
-    "footprint_mb": re.compile(r"^\s*(\d+)\s+peak memory footprint"),
-}
-
-
-def uptime():
-    return subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip()
+import measure
+from measure import shown, uptime
 
 
 def run(binary, args, env):
-    done = subprocess.run(["/usr/bin/time", "-l", binary, *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                          text=True, env=env)
-    if done.returncode != 0:
-        sys.exit(f"{binary} exited {done.returncode}:\n{done.stderr[-2000:]}")
-    found = {}
-    for line in done.stderr.splitlines():
-        for field, pattern in FIELDS.items():
-            match = pattern.match(line)
-            if match:
-                found[field] = float(match.group(1))
-    found["footprint_mb"] = found.get("footprint_mb", float("nan")) / 1e6
-    return found
+    code, _, err, cost = measure.run([binary, *args], stdout=subprocess.DEVNULL, env=env)
+    if code != 0:
+        sys.exit(f"{binary} exited {code}:\n{err[-2000:]}")
+    return cost
 
 
 def name_sides(bins):
@@ -112,23 +97,22 @@ def main():
             found = run(sides[side], rest, env)
             results[side].append(dict(found, round=round_ + 1, place=place))
             keep(args.out, record)
-            print(f"{side} round {round_ + 1} secs={found['secs']:.2f} instructions={found['instructions'] / 1e9:.2f}G "
-                  f"footprint={found['footprint_mb']:.0f}MB", flush=True)
+            print(f"{side} round {round_ + 1} {shown(found)}", flush=True)
     record["uptime_after"] = uptime()
     keep(args.out, record)
     print(f"uptime after: {record['uptime_after']}")
     medians = {}
     for side, binary in sides.items():
         print(f"{side}: {binary}")
-        for field in FIELDS:
-            values = [found[field] for found in results[side]]
+        for field in found:
+            values = [kept[field] for kept in results[side]]
             medians[(side, field)] = statistics.median(values)
-            print(f"  {field:13} min {min(values):14.2f}  max {max(values):14.2f}  "
+            print(f"  {field:15} min {min(values):14.2f}  max {max(values):14.2f}  "
                   f"median {medians[(side, field)]:14.2f}")
     first, later = names[0], names[1:]
-    for field in FIELDS:
+    for field in found:
         base = medians[(first, field)]
-        line = f"{','.join(later)} vs {first} median {field:13} {first} {base:14.2f}"
+        line = f"{','.join(later)} vs {first} median {field:15} {first} {base:14.2f}"
         for side in later:
             head = medians[(side, field)]
             change = (head - base) / base * 100 if base else float("nan")

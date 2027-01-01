@@ -19,9 +19,9 @@ import measure  # noqa: E402
 import timeab  # noqa: E402
 
 FIGURES = {
-    "p-bin": {"secs": 10.0, "instructions": 4e9, "footprint_mb": 100.0},
-    "q-bin": {"secs": 12.0, "instructions": 5e9, "footprint_mb": 100.0},
-    "r-bin": {"secs": 9.0, "instructions": 3e9, "footprint_mb": 150.0},
+    "p-bin": {"secs": 10.0, "cpu_secs": 20.0, "instructions": 4e9, measure.PEAK: 100.0},
+    "q-bin": {"secs": 12.0, "cpu_secs": 21.0, "instructions": 5e9, measure.PEAK: 100.0},
+    "r-bin": {"secs": 9.0, "cpu_secs": 15.0, "instructions": 3e9, measure.PEAK: 150.0},
 }
 
 
@@ -70,16 +70,17 @@ class TimeAb(unittest.TestCase):
 
     def test_last_lines_give_each_sides_median_and_its_change_against_the_first(self):
         calls, code, out, err = self.ab("3", "p-bin", "q-bin", "r-bin", "--", "tree")
-        self.assertEqual(out[-3:], [
-            f"b,c vs a median {'secs':13} a {10:14.2f}  b {12:14.2f}  {20:+6.2f}%  c {9:14.2f}  {-10:+6.2f}%",
-            f"b,c vs a median {'instructions':13} a {4e9:14.2f}  b {5e9:14.2f}  {25:+6.2f}%"
+        self.assertEqual(out[-4:], [
+            f"b,c vs a median {'secs':15} a {10:14.2f}  b {12:14.2f}  {20:+6.2f}%  c {9:14.2f}  {-10:+6.2f}%",
+            f"b,c vs a median {'cpu_secs':15} a {20:14.2f}  b {21:14.2f}  {5:+6.2f}%  c {15:14.2f}  {-25:+6.2f}%",
+            f"b,c vs a median {'instructions':15} a {4e9:14.2f}  b {5e9:14.2f}  {25:+6.2f}%"
             f"  c {3e9:14.2f}  {-25:+6.2f}%",
-            f"b,c vs a median {'footprint_mb':13} a {100:14.2f}  b {100:14.2f}  {0:+6.2f}%  c {150:14.2f}  {50:+6.2f}%",
+            f"b,c vs a median {measure.PEAK:15} a {100:14.2f}  b {100:14.2f}  {0:+6.2f}%  c {150:14.2f}  {50:+6.2f}%",
         ])
 
     def test_two_sides_keep_one_change_per_line(self):
         calls, code, out, err = self.ab("3", "p-bin", "q-bin", "--", "tree")
-        self.assertEqual(out[-3], f"b vs a median {'secs':13} a {10:14.2f}  b {12:14.2f}  {20:+6.2f}%")
+        self.assertEqual(out[-4], f"b vs a median {'secs':15} a {10:14.2f}  b {12:14.2f}  {20:+6.2f}%")
 
     def test_names_each_side_by_the_text_before_its_equals_sign(self):
         calls, code, out, err = self.ab("3", "base=p-bin", "tip=q-bin", "--", "tree")
@@ -88,7 +89,7 @@ class TimeAb(unittest.TestCase):
         self.assertEqual([line.split(" secs=")[0] for line in out if " secs=" in line],
                          ["base round 1", "tip round 1", "tip round 2", "base round 2", "base round 3", "tip round 3"])
         self.assertIn("base: p-bin", out)
-        self.assertEqual(out[-3], f"tip vs base median {'secs':13} base {10:14.2f}  tip {12:14.2f}  {20:+6.2f}%")
+        self.assertEqual(out[-4], f"tip vs base median {'secs':15} base {10:14.2f}  tip {12:14.2f}  {20:+6.2f}%")
 
     def test_reads_an_existing_file_as_a_bin_whatever_it_holds(self):
         with tempfile.TemporaryDirectory(prefix="timeab-selftest.") as held:

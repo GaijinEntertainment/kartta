@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
-"""Split an extraction's instruction gap by the work behind it: one `extract-time` bin, run under `/usr/bin/time -l`
-once per named environment switch and once with none.
+"""Split an extraction's instruction gap by the work behind it: one `extract-time` bin, run once per named
+environment switch and once with none. It reads the instructions retired, which macOS alone gives.
 
 usage: harness time switches <rev|checkout|bin> <root> <name>=<VAR>=<V>[,<VAR>=<V>...]... [--language L[,L...]]
                              [--rounds N] [--threads N] [--out FILE]
@@ -12,8 +12,8 @@ stands. The side `none` sets no switch, and no side inherits a switch's variable
 Round r runs `none` and then the switches in their order, rotated by r, each with RAYON_NUM_THREADS set to --threads
 (default 2, and no switch sets it) and one extraction round of the languages --language names (default every
 language); --rounds defaults to 1.
-Prints each run's wall seconds, instructions retired and peak footprint, then per side the min, max and median of each,
-and last one line per switch: the median instructions `none` retires beyond the switch's, which is what the work the
+Prints each run's figures as `time ab` does, then per side the min, max and median of each, and last one line per
+switch: the median instructions `none` retires beyond the switch's, which is what the work the
 switch turns off costs, also as a share of `none`'s, beside the min-max range of `none`'s runs. A switch the bin does
 not read saves nothing beyond that range. `uptime` before and after. --out FILE keeps the figures as JSON, written again
 after each run: the arguments, the bin, the uptimes, and each side's switch and runs.
@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 import timeab
+from measure import shown
 
 NONE = "none"
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -95,20 +96,21 @@ def main():
         turn = round_ % len(names)
         for place, name in enumerate(names[turn:] + names[:turn], 1):
             found = timeab.run(binary, run_args, dict(inherited, **sides[name]))
+            if "instructions" not in found:
+                sys.exit("time switches compares the instructions retired, which macOS alone gives")
             results[name].append(dict(found, round=round_ + 1, place=place))
             timeab.keep(args.out, record)
-            print(f"{name} round {round_ + 1} secs={found['secs']:.2f} instructions={found['instructions'] / 1e9:.3f}G "
-                  f"footprint={found['footprint_mb']:.0f}MB", flush=True)
+            print(f"{name} round {round_ + 1} {shown(found)}", flush=True)
     record["uptime_after"] = timeab.uptime()
     timeab.keep(args.out, record)
     print(f"uptime after: {record['uptime_after']}")
     medians = {}
     for name, settings in sides.items():
         print(f"{name}: {','.join(f'{key}={value}' for key, value in settings.items()) or 'no switch'}")
-        for field in timeab.FIELDS:
-            values = [found[field] for found in results[name]]
+        for field in found:
+            values = [kept[field] for kept in results[name]]
             medians[(name, field)] = statistics.median(values)
-            print(f"  {field:13} min {min(values):14.2f}  max {max(values):14.2f}  "
+            print(f"  {field:15} min {min(values):14.2f}  max {max(values):14.2f}  "
                   f"median {medians[(name, field)]:14.2f}")
     base = medians[(NONE, "instructions")]
     spread = [found["instructions"] / 1e9 for found in results[NONE]]

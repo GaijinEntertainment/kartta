@@ -3,6 +3,25 @@
 `harness time` and `harness parity perf`: whether a change costs time or memory. Run both sides under the same thread
 cap, one heavy run at a time, and report each figure in absolute units with `uptime`.
 
+## What each system gives
+
+`lib/measure.py` starts each measured program and reads what it cost. The wall seconds are the same
+everywhere, and the rest is not:
+
+| | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| CPU seconds | `wait4` | `wait4` | `GetProcessTimes` |
+| Peak memory | `footprint_mb`, the peak memory footprint | `peak_rss_mb`, the peak resident set | `peak_private_mb`, the peak of the private bytes |
+| Instructions retired | `/usr/bin/time -l` | none | none |
+| Load | `uptime` | `uptime` | none, and the output says so |
+
+- Never compare a figure of one system with one of another: the three peaks count different memory, so each goes by its
+  own name. Memory is in MB of 10^6 bytes.
+- The CPU seconds hold every thread. On Windows they and the peak memory are those of the program alone, without its
+  children; on macOS and Linux the CPU seconds hold those of the children it waited for too.
+- On Linux a program's peak starts at the harness's own resident set, which the kernel carries over an exec
+  (`exec_mm_put_old` in `fs/exec.c`), so a program smaller than the harness reads as the harness.
+
 ## The flow
 
 - `parity perf <bin-a> <bin-b> <tree>... <rounds> [--modes cold,warm] [--warm] [--settle S] [--threads T]`
@@ -19,8 +38,8 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
   `--limit` (default 1800 s) stops the run, and a whole volume or a home directory is refused before any build.
 - `time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [...] [--env K=V] [--out FILE] [--before CMD] -- <args...>` runs
   2 to 26 measuring bins on the same arguments, each round rotating their order, so that over a multiple of the side
-  count of rounds each side takes each place equally often, and prints wall seconds, instructions retired and peak
-  footprint per run, then the medians (`tail -3`). A side goes by the name before its `=`, a revision or a label, or
+  count of rounds each side takes each place equally often, and prints what each run cost, then the medians
+  (`tail -4` on macOS, `tail -3` elsewhere). A side goes by the name before its `=`, a revision or a label, or
   else by its letter; `--out` keeps every run's figures as JSON, written again after each run, so a run stopped halfway
   keeps what it measured; `--before` runs a shell command ahead of each run, outside its measurement, with
   `TIMEAB_SIDE` set to the side's name. For a build's cost time `dump one --bin build-time --print-bin` with the
@@ -33,15 +52,15 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
 - `time switches <rev|checkout|bin> <root> <name>=<VAR>=<V>[,...]... [--language L --rounds N --threads N --out FILE]`
   splits a gap by the work behind it when `samplediff` spreads it thin over inlined frames: add to a checkout one
   environment variable per new piece of work that skips it, and the action builds the checkout's `extract-time` bin
-  once and runs it under `/usr/bin/time -l` with each switch and with none, and prints per switch the instructions
-  retired that the work it turns off costs.
+  once and runs it with each switch and with none, and prints per switch the instructions retired that the work it turns
+  off costs; it stops where the system gives no instructions.
 - `time dhat <base.json> <head.json>`: two dhat profiles by bytes live at the peak, per kartta frame; the profiles come
   from `dump one --bin dhat --print-bin` run with `DHAT_OUT=<file>`. `time dhatpair <base> <tip> <tree> <threads>`
   runs a cold and a warm dhat build per side, each bin built and run at `<threads>`, and diffs each pair, in a directory
   of its own per pair, tree and thread count under `<cache>/scratch/dhatpair/`, which it prints first with the count.
 - `time cacheshare <wirecall> <cache-dir> <root>... [--processes N --threads T --build JSON --merger K]` starts N
-  wire builds at once over one content cache directory, each under `/usr/bin/time -l`, and prints each one's figures
-  and `content_cache` counts, the batch's wall time and the directory's packs and bytes before and after; `--merger`
+  wire builds at once over one content cache directory, and prints each one's cost and `content_cache` counts,
+  the batch's wall time and the directory's packs and bytes before and after; `--merger`
   leaves the merge to one process. `refresh revisions` tags revisions in one clone; each process builds a clone of its
   own checked out at one tag.
 - `time roots [--at-once] <kartta-mcp> <threads> <root>...`: one server's memory as it indexes each root in turn, or all
@@ -67,8 +86,9 @@ cap, one heavy run at a time, and report each figure in absolute units with `upt
 ## Traps
 
 - Past a load of about 8, one revision's wall times spread by up to 50%: report the instructions retired beside them,
-  which hold within 0.2%. On wasmtime's one-thread Rust extraction one binary's runs spread by up to 0.9% in
-  instructions, and two builds of the same logic differ by up to 0.15%: a smaller difference is code layout.
+  which hold within 0.2%, or the CPU seconds where the system gives no instructions. On wasmtime's one-thread Rust
+  extraction one binary's runs spread by up to 0.9% in instructions, and two builds of the same logic differ by up to
+  0.15%: a smaller difference is code layout.
 - `parity perf --warm` reads link layout as a footprint gap: a doc-comment-only control build shows the size of that
   noise. A footprint gap gets a heap comparison before it is called layout.
 - `parity perf` reads 0% on a change whose cost lands at the first graph resolve: `index_repo` resolves no call. The

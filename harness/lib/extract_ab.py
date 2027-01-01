@@ -7,35 +7,32 @@ Build each side's bin with `dumpcache.py <rev|checkout> --bin extract-time --pri
 the other, the two taking turns going first, with RAYON_NUM_THREADS set to --threads, so neither a warmer cache nor a
 load that drifts during the run favours one side. Use an even --rounds.
 Prints, per language, both sides' seconds per round, their medians in seconds and the head's change; each side's
-median instructions retired per run, from `/usr/bin/time -l`, which count the whole process, the walk and the reads
-before the round included, and hold steadier than seconds under load; and the `uptime` load before the first round
-and after the last.
+median instructions retired per run, on macOS, which alone gives them: they count the whole process, the walk and the
+reads before the round included, and hold steadier than seconds under load; and the load averages before the first round
+and after the last, or `none` where the system gives none.
 """
 
 import argparse
 import os
-import re
 import statistics
-import subprocess
+import sys
 from collections import defaultdict
 
-INSTRUCTIONS = re.compile(r"^\s*(\d+)\s+instructions retired", re.M)
+from measure import load_averages, run
 
 
 def one_round(binary, root, language, threads):
-    command = ["/usr/bin/time", "-l", binary, root, "1"] + ([language] if language else [])
+    command = [binary, root, "1"] + ([language] if language else [])
     env = dict(os.environ, RAYON_NUM_THREADS=str(threads))
-    done = subprocess.run(command, check=True, capture_output=True, text=True, env=env)
+    code, out, err, cost = run(command, env=env)
+    if code != 0:
+        sys.exit(f"{binary} exited {code}:\n{err[-2000:]}")
     seconds = {}
-    for line in done.stdout.splitlines():
+    for line in out.splitlines():
         parts = line.split()
         if parts[:1] == ["round"] and "secs" in parts:
             seconds[parts[2]] = float(parts[parts.index("secs") + 1])
-    return seconds, int(INSTRUCTIONS.search(done.stderr).group(1))
-
-
-def load():
-    return subprocess.run(["uptime"], check=True, capture_output=True, text=True).stdout.strip().split("averages:")[-1]
+    return seconds, cost.get("instructions")
 
 
 def main():
@@ -48,7 +45,7 @@ def main():
     parser.add_argument("--threads", type=int, default=2)
     args = parser.parse_args()
 
-    print(f"load before:{load()}")
+    print(f"load before: {load_averages()}")
     sides = {"base": defaultdict(list), "head": defaultdict(list)}
     instructions = {"base": [], "head": []}
     order = (("base", args.base), ("head", args.head))
@@ -59,11 +56,13 @@ def main():
             instructions[side].append(retired)
             for language, secs in seconds.items():
                 sides[side][language].append(secs)
-    print(f"load after:{load()}")
-    ib, ih = statistics.median(instructions["base"]), statistics.median(instructions["head"])
-    print(f"instructions per run median base {ib / 1e9:.3f} G head {ih / 1e9:.3f} G ({(ih - ib) / ib * 100:+.2f}%), "
-          f"ranges base {min(instructions['base']) / 1e9:.3f}-{max(instructions['base']) / 1e9:.3f} G "
-          f"head {min(instructions['head']) / 1e9:.3f}-{max(instructions['head']) / 1e9:.3f} G")
+    print(f"load after: {load_averages()}")
+    if sys.platform == "darwin":
+        ib, ih = statistics.median(instructions["base"]), statistics.median(instructions["head"])
+        print(f"instructions per run median base {ib / 1e9:.3f} G head {ih / 1e9:.3f} G "
+              f"({(ih - ib) / ib * 100:+.2f}%), "
+              f"ranges base {min(instructions['base']) / 1e9:.3f}-{max(instructions['base']) / 1e9:.3f} G "
+              f"head {min(instructions['head']) / 1e9:.3f}-{max(instructions['head']) / 1e9:.3f} G")
     for language in sorted(sides["base"]):
         base, head = sides["base"][language], sides["head"].get(language, [])
         if not head:

@@ -3,7 +3,7 @@
 
 Checks what `time switches` runs and prints over a stand-in run: the environment each side runs with, the order of the
 sides in each round, the instructions each switch turns off and the switches it refuses. The runs and the build are
-stand-ins, so it needs no /usr/bin/time, no uptime, no cargo and no configuration.
+stand-ins, so it needs no uptime, no cargo and no configuration.
 """
 import contextlib
 import io
@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import measure  # noqa: E402
 import switches  # noqa: E402
 import timeab  # noqa: E402
 
@@ -26,7 +27,7 @@ SPREAD = (1.02, 1.0, 0.99)
 
 
 class Switches(unittest.TestCase):
-    def switches(self, *argv, environ=None, built="built-bin", on_run=lambda: None):
+    def switches(self, *argv, environ=None, built="built-bin", on_run=lambda: None, gives_instructions=True):
         """`time switches` with `argv` over a stand-in run that calls `on_run` and a stand-in build: each run's bin,
         arguments, switch variables of SAVES and thread cap, the targets it asked to build, its exit code, its lines and
         its stderr."""
@@ -40,7 +41,8 @@ class Switches(unittest.TestCase):
             counts[key] = counts.get(key, 0) + 1
             runs.append((binary, args, switched, env.get("RAYON_NUM_THREADS")))
             retired = (10e9 - sum(SAVES.get(name, 0) for name in switched)) * scale
-            return {"secs": 1.0, "instructions": retired, "footprint_mb": 50.0}
+            return {"secs": 1.0, "cpu_secs": 2.0, **({"instructions": retired} if gives_instructions else {}),
+                    measure.PEAK: 50.0}
 
         def build(target, threads):
             builds.append((target, threads))
@@ -108,9 +110,9 @@ class Switches(unittest.TestCase):
         self.assertEqual([(side["name"], side["switch"], len(side["runs"])) for side in record["sides"]],
                          [("none", {}, 2), ("a", {"SKIP_A": "1"}, 2)])
         self.assertEqual(record["sides"][1]["runs"], [
-            {"secs": 1.0, "instructions": 6e9 * SPREAD[0], "footprint_mb": 50.0, "round": 1, "place": 2},
-            {"secs": 1.0, "instructions": 6e9 * SPREAD[1], "footprint_mb": 50.0, "round": 2, "place": 1}])
-        self.assertIn("a round 1 secs=1.00 instructions=6.120G footprint=50MB", out)
+            {"secs": 1.0, "cpu_secs": 2.0, "instructions": 6e9 * scale, measure.PEAK: 50.0, "round": number,
+             "place": place} for scale, number, place in ((SPREAD[0], 1, 2), (SPREAD[1], 2, 1))])
+        self.assertIn(f"a round 1 {measure.shown(record['sides'][1]['runs'][0])}", out)
 
     def test_refuses_a_switch_it_cannot_read(self):
         for arg, says in (("none=SKIP_A=1", "a name other than 'none'"), ("=SKIP_A=1", "a name other than"),
@@ -120,6 +122,11 @@ class Switches(unittest.TestCase):
                 runs, builds, code, out, err = self.switches("abc123", "tree", arg)
                 self.assertIn(says, code)
                 self.assertEqual((runs, builds), ([], []))
+
+    def test_stops_after_one_run_where_the_system_gives_no_instructions(self):
+        runs, builds, code, out, err = self.switches("abc123", "tree", "a=SKIP_A=1", gives_instructions=False)
+        self.assertEqual(code, "time switches compares the instructions retired, which macOS alone gives")
+        self.assertEqual(len(runs), 1)
 
     def test_refuses_two_switches_of_one_name(self):
         runs, builds, code, out, err = self.switches("abc123", "tree", "a=SKIP_A=1", "a=SKIP_B=1")
