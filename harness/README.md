@@ -102,8 +102,8 @@ harness/harness time ab 6 "$(harness/harness dump one <base> --bin build-time --
 
 ### Gates and mutation: `harness gates`, `harness proof` (`notes/gates-mutation.md`)
 
-`gates rust` runs fmt, width, notices, clippy, msrv, doc and the workspace tests on each commit alone in a scratch
-worktree with one warm target; `gates lint`, `go` and `node` do the same for the other planes, `gates ci-step` runs one
+`gates rust` runs the gates that `.claude/rules/rust.md` lists on each commit alone in a scratch worktree with one warm
+target; `gates lint`, `go` and `node` do the same for the other planes, `gates ci-step` runs one
 CI step locally. `proof mutate` applies each change that disables a behaviour and reports whether a test fails,
 `proof tests-on-base` runs a tip's tests on the base's code, `proof layouts` builds ten git repository layouts, and
 `proof reduce` deletes the lines of a fixture that a command passing on it does not need.

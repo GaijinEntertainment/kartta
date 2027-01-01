@@ -57,14 +57,7 @@ Rust floor ([ADR 4.50](/design-docs/adr/4.50-rust-floor.md)), the Go floor
 Windows, and its `ci-ok` job fails when any other job failed or was cancelled. Run the gates for what you changed before
 you open the pull request.
 
-- For Rust, run the gates from the repository root, as [`.claude/rules/rust.md`](/.claude/rules/rust.md) lists them:
-  - `cargo fmt --all`
-  - `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
-  - `cargo +<version> check --locked --workspace --exclude kartta-node --all-features`, where `<version>` is the
-    `rust-version` of the root `Cargo.toml` as a full version
-  - `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps`
-  - `cargo test --locked --workspace`
-  - `cargo deny check`, after a change to the dependencies
+- For Rust, run the gates that [`.claude/rules/rust.md`](/.claude/rules/rust.md) lists, from the repository root.
 - For Markdown, run `rumdl fmt <file>`, then `rumdl check <file>`, with the rumdl version the `markdown` job of `ci.yml`
   names, installed by `cargo install --locked rumdl@<version>`
   ([`.claude/rules/markdown.md`](/.claude/rules/markdown.md)).

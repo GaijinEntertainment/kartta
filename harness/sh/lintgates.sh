@@ -2,8 +2,8 @@
 # Usage: harness gates lint <repo> <sha>...: the gates of a change that touches no Rust, on each commit alone in a scratch
 # worktree: actionlint on every workflow, shellcheck on scripts/*.sh, rumdl check on the tree, mdlinks.py on the
 # Markdown files the commit changes (local links only; run mdlinks.py --urls by hand for the web ones) and
-# scripts/version.sh --check. Builds nothing, so it takes seconds where gates.sh builds and tests the workspace. Exits
-# with the number of failed gates.
+# scripts/version.sh --check. Builds nothing, so it takes seconds where `gates rust` builds and tests the
+# workspace. Exits with the number of failed gates.
 set -u
 (( $# >= 2 )) || { print -u2 -- "usage: harness gates lint <repo> <sha>..."; exit 64; }
 repo=${1:a}

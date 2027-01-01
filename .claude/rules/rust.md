@@ -42,16 +42,17 @@ paths:
 
 <verification>
 
-- Run these gates before you report a change as done:
-  - `cargo fmt --all`
-  - the check of `.claude/rules/line-width.md`
-  - `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
-  - `cargo +<version> check --locked --workspace --exclude kartta-node --all-features`, where `<version>` is the
+- Run these gates before you report a change as done. `harness/harness gates rust` reads each one from this list, by its
+  name and its command, and runs them on each commit it is given:
+  - fmt: `cargo fmt --all --check`
+  - width: the check of `.claude/rules/line-width.md`
+  - clippy: `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+  - msrv: `cargo +<version> check --locked --workspace --exclude kartta-node --all-features`, where `<version>` is the
     `rust-version` of the root `Cargo.toml` as a full version
-  - `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps`
-  - `cargo test --locked --workspace --all-features`
-  - `cargo deny check` and `python notices/generate.py`, which has to leave `notices/` unchanged, after a change to the
-    dependencies or the toolchain
+  - doc: `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps`
+  - test: `cargo test --locked --workspace --all-features --no-fail-fast`
+  - deny: `cargo deny --locked check`, after a change to the dependencies or the toolchain
+  - notices: `python notices/generate.py`, which has to leave `notices/` unchanged, after the same change
 - Run tests with `cargo test`, not `cargo nextest run`.
 
 </verification>

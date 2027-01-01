@@ -95,12 +95,12 @@ figure only where it decides between two candidates.
 - Gates on each commit alone, in a scratch worktree (`git worktree add --detach`, removed after) built into one
   `CARGO_TARGET_DIR` that you keep warm for all of the unit's gate runs, `<scratch>/gate-target`, and delete at the
   unit's end. Your unit's worktree builds into another one. The gates are those of `.claude/rules/rust.md`, which
-  `harness gates rust` runs on each commit in turn; `go vet`, `go test -race`, `govulncheck` when Go changes;
-  `vp fmt --check`, `vp lint`, `vp run typecheck`, `vp run build`, `vp test` when Node changes. CI's `clippy`, `test`,
-  `go` and `node` jobs run on Linux, macOS and Windows for each PR, so the local Linux run is only for a change to
-  OS-specific code: `cfg(target_os)` paths, the watch backends, filesystem stamps. For those, run at the tip the
-  commands that `harness/linux-gates.Dockerfile` states. Windows is checked by CI alone, so name in the report what a
-  Windows path does and why you expect it to pass.
+  `harness gates rust` runs on each commit in turn, each build behind `HARNESS_WRAPPER` where the machine has a queue;
+  `go vet`, `go test -race`, `govulncheck` when Go changes; `vp fmt --check`, `vp lint`, `vp run typecheck`,
+  `vp run build`, `vp test` when Node changes. CI's `clippy`, `test`, `go` and `node` jobs run on Linux, macOS and
+  Windows for each PR, so the local Linux run is only for a change to OS-specific code: `cfg(target_os)` paths, the
+  watch backends, filesystem stamps. For those, run at the tip the commands that `harness/linux-gates.Dockerfile`
+  states. Windows is checked by CI alone, so name in the report what a Windows path does and why you expect it to pass.
 - Two checkouts of kartta never share a target directory, for a build, a test, a dump or a mutation: Cargo can take what
   one built as fresh for the other, and a test or a bin then runs the other's code. Scratch worktrees that follow each
   other at one path are one checkout here; remove a mutation before the next commit builds. What `harness dump` builds
